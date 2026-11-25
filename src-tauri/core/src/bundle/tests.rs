@@ -566,6 +566,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
             size_cap_bytes: None,
             approved_fetch: approved,
             fetcher: Some(&fetcher),
+            ..BundleOptions::default()
         };
         let e = export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o)
             .unwrap_err();
@@ -579,6 +580,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
         size_cap_bytes: None,
         approved_fetch: &yes,
         fetcher: Some(&fetcher),
+        ..BundleOptions::default()
     };
     export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o).unwrap();
     assert_eq!(calls.get(), 1);
@@ -601,6 +603,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
         size_cap_bytes: None,
         approved_fetch: &yes,
         fetcher: None,
+        ..BundleOptions::default()
     };
     let e = export_bundle_with(
         &p.cx,
@@ -2339,6 +2342,66 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
         })
         .contains("runs runtime model@1, which the manifest does not list")
     );
+    // The kit record: modules stored once, listed by a widget in dependency
+    // order, placed by profile (this manifest is a folder's).
+    let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
+    let kit = |m: &mut Value| {
+        m["kit"] = json!({"version": "m-kit@1", "modules": {
+            "scales": module(&[], "scales"), "axes": module(&["scales"], "axes")}});
+        m["widgets"][i]["kit"] = json!(["scales", "axes"]);
+    };
+    for (f, msg) in [
+        (
+            &(|m: &mut Value| m["widgets"][i]["kit"] = json!(["axes", "scales"]))
+                as &dyn Fn(&mut Value),
+            "runs kit module `axes` before `scales`",
+        ),
+        (
+            &|m| m["widgets"][i]["kit"] = json!(["scales", "tooltip"]),
+            "does not store",
+        ),
+        (
+            &|m| m["widgets"][i]["kit"] = json!(["scales"]),
+            "stored but no widget runs it",
+        ),
+        (&|m| m["widgets"][i]["kit"] = json!([]), "schema"),
+        (
+            &|m| m["widgets"][j]["kit"] = json!(["scales"]),
+            "runs no runtime but lists kit",
+        ),
+        (
+            &|m| m["kit"]["version"] = "m-kit@2".into(),
+            "not a version this build reads",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["path"] = "kit/other.js".into(),
+            "wrong place",
+        ),
+        (
+            &|m| {
+                m["kit"]["modules"]["axes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("path");
+            },
+            "wrong place",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["extra"] = 1.into(),
+            "schema",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["sha256"] = "x".into(),
+            "schema",
+        ),
+    ] {
+        let mut m = good.clone();
+        kit(&mut m);
+        validate_manifest(&m).unwrap();
+        f(&mut m);
+        let e = validate_manifest(&m).unwrap_err();
+        assert!(e.contains(msg), "{msg}: {e}");
+    }
 }
 
 /// Writes the single-file WASM proof bundle (the WASM-declaring runtime
@@ -2396,6 +2459,212 @@ fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
     if let Some(to) = std::env::var_os("MALEFICIUM_WASM_PROOF") {
         std::fs::copy(&d, to).unwrap();
     }
+}
+
+// ---- kit delivery -----------------------------------------------------------
+
+/// Synthetic kit modules (their scripts and the build's `modules.json`):
+/// `axes` reads `scales`.
+fn synthetic_kit() -> crate::kit::KitSet {
+    let sources: Vec<(&str, String)> = ["controls", "scales", "axes", "tooltip"]
+        .iter()
+        .map(|n| {
+            (
+                *n,
+                // What the module finds already spliced when it runs.
+                format!(
+                    "this.mkit=this.mkit||{{}};this.mkit.{n}={{seen:Object.keys(this.mkit).join()}};"
+                ),
+            )
+        })
+        .collect();
+    let sources: Vec<(&str, &str)> = sources.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let index = r#"{"controls":{"deps":[],"bytes":1},"scales":{"deps":[],"bytes":1},
+        "axes":{"deps":["scales"],"bytes":1},"tooltip":{"deps":[],"bytes":1}}"#;
+    crate::kit::KitSet::from_parts(&sources, index).unwrap()
+}
+
+/// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip: three
+/// kit declarations of the four stored modules, `axes` shared.
+fn kit_project(name: &str) -> (Project, PathBuf) {
+    let sidecar = REAL_SIDECAR
+        .replace(CHART_LINE, HEAT_LINE)
+        .replace(DEMO_LINE, WASM_LINE);
+    let p = project(name, &sidecar);
+    std::fs::write(p.root.join("data/grid.csv"), GRID).unwrap();
+    for (r, modules) in [
+        ("heatmap@1", json!(["controls", "axes"])),
+        ("wasm-sum@1", json!(["axes", "tooltip"])),
+    ] {
+        let dir = p.root.join("runtimes").join(r);
+        copy_sample(r, &dir);
+        let path = dir.join("runtime.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["contract"] = 3.into();
+        m["kit"] = json!({"version": "m-kit@1", "modules": modules});
+        std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    }
+    converts_to(
+        &p,
+        Ok(clean_conversion()
+            .replace("m-widget m-widget-chart", "m-widget m-widget-custom")
+            .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
+        &[],
+    );
+    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&base);
+    allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
+    allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
+    (p, base)
+}
+
+fn export_with_kit(
+    p: &Project,
+    base: &Path,
+    kit: &crate::kit::KitSet,
+    name: &str,
+    profile: BundleProfile,
+    article: bool,
+) -> (String, BundleExported) {
+    let d = dest(p, name);
+    let opts = BundleOptions {
+        kit: Some(kit),
+        ..BundleOptions::default()
+    };
+    let gate = if article {
+        Gate::Article(base)
+    } else {
+        Gate::Approvals(base)
+    };
+    let r = export_inner(&p.cx, &p.id, "main.tex", &d, profile, &opts, gate).unwrap();
+    (d, r)
+}
+
+#[test]
+fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
+    let (p, base) = kit_project("kit-delivery");
+    let kit = synthetic_kit();
+    let source = |n: &str| kit.get(n).unwrap().source.clone();
+    let chart = json!(["controls", "scales", "axes"]);
+    let demo = json!(["scales", "axes", "tooltip"]);
+    let sha = |n: &str| sha_of(source(n).as_bytes());
+    let check = |m: &Value, folder: bool| {
+        validate_manifest(m).unwrap();
+        assert_eq!(widget_json(m, "fig-chart")["kit"], chart);
+        assert_eq!(widget_json(m, "fig-demo")["kit"], demo);
+        assert_eq!(m["kit"]["version"], "m-kit@1");
+        let modules = m["kit"]["modules"].as_object().unwrap();
+        assert_eq!(
+            modules.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["axes", "controls", "scales", "tooltip"],
+            "each module once, whichever widgets list it"
+        );
+        for (n, e) in modules {
+            assert_eq!(e["sha256"], sha(n), "{n}");
+            assert_eq!(e["bytes"], source(n).len(), "{n}");
+            assert_eq!(e.get("path").is_some(), folder, "{n}");
+        }
+        assert_eq!(modules["axes"]["deps"], json!(["scales"]));
+    };
+
+    // Single file: the modules sit once in one island, never in a widget's
+    // own document.
+    let (d, _) = export_with_kit(&p, &base, &kit, "k.html", BundleProfile::SingleFile, false);
+    let html = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&html, "mfw-manifest"), false);
+    let island = island_json(&html, "mfw-kit");
+    assert_eq!(island.as_object().unwrap().len(), 4);
+    for n in ["controls", "scales", "axes", "tooltip"] {
+        assert_eq!(island[n], source(n).as_str(), "{n}");
+        assert_eq!(
+            html.matches(&source(n)).count(),
+            1,
+            "{n} appears once in the page"
+        );
+    }
+    let docs = island_json(&html, "mfw-widgets");
+    for id in ["fig-chart", "fig-demo"] {
+        assert!(!docs[id].as_str().unwrap().contains("this.mkit"), "{id}");
+    }
+    // The in-app article is the same single file.
+    let (a, _) = export_with_kit(&p, &base, &kit, "a.html", BundleProfile::SingleFile, true);
+    assert_eq!(
+        island_json(&std::fs::read_to_string(&a).unwrap(), "mfw-kit"),
+        island
+    );
+
+    // The reader cells (e2e/reader-run.mjs) load the same two bundles.
+    if let Some(to) = std::env::var_os("MALEFICIUM_KIT_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&d, to.join("kit-single.html")).unwrap();
+        let (f, _) = export_with_kit(&p, &base, &kit, "kp", BundleProfile::Folder, false);
+        copy_dir(Path::new(&f), &to.join("kit-folder"));
+    }
+
+    // Folder and hosted: one file per module, fetched by path; the reader
+    // srcdocs a kit widget, so its policy carries media and the token.
+    for (name, profile) in [("kf", BundleProfile::Folder), ("kh", BundleProfile::Hosted)] {
+        let (d, _) = export_with_kit(&p, &base, &kit, name, profile, false);
+        let root = Path::new(&d);
+        let m = manifest_of(root);
+        check(&m, true);
+        let files = files_under(root);
+        let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+        assert_eq!(
+            stored,
+            [
+                "kit/axes.js",
+                "kit/controls.js",
+                "kit/scales.js",
+                "kit/tooltip.js"
+            ],
+            "{name}"
+        );
+        for n in ["controls", "scales", "axes", "tooltip"] {
+            assert_eq!(
+                std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
+                source(n)
+            );
+            assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
+        }
+        for id in ["fig-chart", "fig-demo"] {
+            let doc =
+                std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
+            assert!(!doc.contains("this.mkit"), "{id}");
+        }
+        let index = std::fs::read_to_string(root.join("index.html")).unwrap();
+        let policy = fold::policy_of(&index);
+        assert!(policy.contains("media-src data: blob:;"), "{policy}");
+        assert!(
+            policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
+            "{policy}"
+        );
+        assert!(policy.contains("frame-src 'self';"), "{policy}");
+        assert!(!index.contains("id=\"mfw-kit\""));
+    }
+
+    // A module this build lacks leaves its widget a poster, with the reason.
+    let d = dest(&p, "empty.html");
+    let r = export_bundle_at(
+        &base,
+        &p.cx,
+        &p.id,
+        "main.tex",
+        &d,
+        BundleProfile::SingleFile,
+    )
+    .unwrap();
+    let why: Vec<_> = runtime_warnings(&r).into_iter().collect();
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(
+        why[0].contains("kit module `controls` is not in this build"),
+        "{why:?}"
+    );
+    let html = std::fs::read_to_string(&d).unwrap();
+    let m = island_json(&html, "mfw-manifest");
+    assert!(m.get("kit").is_none() && !html.contains("id=\"mfw-kit\""));
+    assert!(widget_json(&m, "fig-chart").get("kit").is_none());
 }
 
 /// Writes the single-file proof bundle (one approved custom runtime live,

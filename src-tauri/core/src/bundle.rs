@@ -71,6 +71,8 @@ pub struct BundleOptions<'a> {
     pub approved_fetch: &'a [String],
     /// Who fetches an approved url.
     pub fetcher: Option<&'a dyn Fetcher>,
+    /// The kit modules a runtime may list; this build's own when absent.
+    pub kit: Option<&'a crate::kit::KitSet>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -512,6 +514,11 @@ struct Plan<'a> {
     /// Custom widgets that fall back to their posters, by runtime: why, and
     /// which widgets.
     fallbacks: BTreeMap<String, (Fallback, Vec<String>)>,
+    /// The kit a widget's runtime may list.
+    kit: &'a crate::kit::KitSet,
+    /// The kit modules a live widget runs, spliced in at mount: each is
+    /// stored once, whatever the number of widgets listing it.
+    kit_used: BTreeSet<String>,
     /// Whether a live custom widget declares `capabilities.wasm`: a
     /// single-file bundle srcdocs its widgets, so the reader page inherits
     /// down and must carry the token too (its own frame-src union's
@@ -603,9 +610,9 @@ struct ValidRuntime {
     verdict: Option<Fallback>,
 }
 
-/// A custom widget's folded document and bound options, both absent when
-/// it falls back to its poster.
-type CustomPlan = (Option<String>, Option<Map<String, Value>>);
+/// A runtime widget's folded document, bound options and kit modules, the
+/// first two absent when it falls back to its poster.
+type CustomPlan = (Option<String>, Option<Map<String, Value>>, Vec<String>);
 
 impl Plan<'_> {
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
@@ -639,6 +646,11 @@ impl Plan<'_> {
                 }
                 Some(manifest) => {
                     use crate::widget_approval::WidgetApprovalStatus as S;
+                    if let Err(why) = self.kit_of(&manifest) {
+                        let used = std::rc::Rc::new(RuntimeUse::Unusable(Fallback::Invalid(why)));
+                        self.runtimes.insert(r.to_string(), used.clone());
+                        return Ok(used);
+                    }
                     let verdict = match (self.gate, status) {
                         (Gate::Preview, _) => None,
                         (_, Some(S::Approved(_))) => None,
@@ -665,6 +677,19 @@ impl Plan<'_> {
         let used = std::rc::Rc::new(used);
         self.runtimes.insert(r.to_string(), used.clone());
         Ok(used)
+    }
+
+    /// The kit modules a runtime's widgets get, in splice order, as names.
+    fn kit_of(&self, m: &crate::runtimes::RuntimeManifest) -> Result<Vec<String>, String> {
+        let Some(kit) = &m.kit else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .kit
+            .resolve(&kit.modules)?
+            .iter()
+            .map(|m| m.name.clone())
+            .collect())
     }
 
     fn fall_back(&mut self, r: &str, id: &str, why: Fallback) {
@@ -1052,15 +1077,17 @@ fn plan_runtime(
         (None, Some(RuntimeUse::Valid(v))) => (&v.manifest, Some(&**v)),
         (None, Some(RuntimeUse::Unusable(why))) => {
             p.fall_back(&r, &id, why.clone());
-            return Ok((None, None));
+            return Ok((None, None, Vec::new()));
         }
         (None, None) => unreachable!("a custom runtime is always read"),
     };
     let bound = crate::runtimes::bind(w, m)?;
     if let Some(why) = custom.and_then(|v| v.verdict.as_ref()) {
         p.fall_back(&r, &id, why.clone());
-        return Ok((None, None));
+        return Ok((None, None, Vec::new()));
     }
+    let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
+    p.kit_used.extend(kit.iter().cloned());
     // A live declaring widget runs srcdoc'd under the single-file reader
     // page: the page's own policy must carry the token, or the inherited
     // one blocks the compile. Folder widgets are documents of their own.
@@ -1127,7 +1154,7 @@ fn plan_runtime(
             })).collect::<Vec<_>>(),
         }),
     );
-    Ok((Some(doc), Some(bound.options)))
+    Ok((Some(doc), Some(bound.options), kit))
 }
 
 /// A built-in whose poster is its typeset area: `poster=` is ignored, as
@@ -1212,6 +1239,7 @@ fn plan_widget(
     let mut csp: Option<crate::widgets::WidgetCsp> = None;
     // A live runtime widget's bound options.
     let mut bound_options: Option<Map<String, Value>> = None;
+    let mut widget_kit: Vec<String> = Vec::new();
 
     let doc: Option<String> = if w.kind == WidgetType::Html {
         let target = crate::widget_approval::WidgetTarget::of(p.main_rel, w)?
@@ -1262,8 +1290,9 @@ fn plan_widget(
             Some(folded.html)
         }
     } else {
-        let (doc, options) = plan_runtime(p, w, &mut sources, inline_opt)?;
+        let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
         bound_options = options;
+        widget_kit = kit;
         doc
     };
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
@@ -1280,6 +1309,9 @@ fn plan_widget(
     }
     if let Some(e) = entry {
         j.insert("entry".into(), e.into());
+    }
+    if !widget_kit.is_empty() {
+        j.insert("kit".into(), json!(widget_kit));
     }
     j.insert("page".into(), w.page.into());
     j.insert(
@@ -1330,6 +1362,11 @@ fn plan_widget(
 }
 
 // ---- the theme ------------------------------------------------------------
+
+/// Where a folder bundle keeps kit module `name`.
+fn kit_path(name: &str) -> String {
+    format!("kit/{name}.js")
+}
 
 fn theme_json(id: &str) -> String {
     let v = json!({
@@ -1434,6 +1471,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err(format!("widget {id} has an entry in a single-file bundle"));
         }
     }
+    validate_kit(m, &widgets, profile)?;
     // Runtimes: every live runtime widget's runtime is listed and every
     // listed runtime is run by a live widget; a listed runtime's name and
     // major match its ref; a built-in is flagged, known to this build and
@@ -1505,6 +1543,67 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
         return Err("a folder or hosted bundle keeps its pdf at paper.pdf".to_string());
+    }
+    Ok(())
+}
+
+/// The kit record: every module a widget lists is stored, every stored
+/// module is listed by a widget, a widget's list runs each module after the
+/// modules it reads, and a folder bundle names where each module sits.
+fn validate_kit(m: &Value, widgets: &[Value], profile: &str) -> Result<(), String> {
+    let modules = m["kit"]["modules"].as_object().cloned().unwrap_or_default();
+    if m.get("kit").is_some()
+        && m["kit"]["version"]
+            != format!(
+                "{}@{}",
+                crate::runtimes::KIT_NAME,
+                crate::runtimes::KIT_MAJOR
+            )
+    {
+        return Err("the kit is not a version this build reads".to_string());
+    }
+    let mut used = BTreeSet::new();
+    for w in widgets {
+        let id = w["id"].as_str().unwrap_or("");
+        let Some(list) = w.get("kit").and_then(Value::as_array) else {
+            continue;
+        };
+        if w["type"] == "html" || w.get("fallback").is_some() {
+            return Err(format!("widget {id} runs no runtime but lists kit modules"));
+        }
+        let mut seen = BTreeSet::new();
+        for n in list.iter().map(|n| n.as_str().unwrap_or("")) {
+            let Some(e) = modules.get(n) else {
+                return Err(format!(
+                    "widget {id} lists kit module `{n}`, which the manifest does not store"
+                ));
+            };
+            for d in e["deps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !seen.contains(d) {
+                    return Err(format!(
+                        "widget {id} runs kit module `{n}` before `{d}`, which it reads"
+                    ));
+                }
+            }
+            seen.insert(n);
+            used.insert(n.to_string());
+        }
+    }
+    for (n, e) in &modules {
+        if !used.contains(n) {
+            return Err(format!("kit module `{n}` is stored but no widget runs it"));
+        }
+        let has_path = e.get("path").is_some();
+        if has_path == (profile == "single-file") || (has_path && e["path"] != kit_path(n)) {
+            return Err(format!(
+                "kit module `{n}` has the wrong place for a {profile} bundle"
+            ));
+        }
     }
     Ok(())
 }
@@ -2145,6 +2244,8 @@ fn export_inner(
         users: BTreeMap::new(),
         runtimes: BTreeMap::new(),
         runtime_entries: Map::new(),
+        kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
+        kit_used: BTreeSet::new(),
         fallbacks: BTreeMap::new(),
         wasm_live: false,
         notes: BTreeMap::new(),
@@ -2344,6 +2445,33 @@ fn export_inner(
             Value::Object(std::mem::take(&mut plan.runtime_entries)),
         );
     }
+    // The kit modules the widgets run, each stored once: its script's hash
+    // and size, what it reads from the others, and (folder) where it sits.
+    let kit = plan.kit;
+    let kit_files: Vec<&crate::kit::KitModule> =
+        plan.kit_used.iter().filter_map(|n| kit.get(n)).collect();
+    if !kit_files.is_empty() {
+        let modules: Map<String, Value> = kit_files
+            .iter()
+            .map(|m| {
+                let mut e = Map::new();
+                e.insert("sha256".into(), sha_of(m.source.as_bytes()).into());
+                e.insert("bytes".into(), m.source.len().into());
+                e.insert("deps".into(), json!(m.deps));
+                if !single {
+                    e.insert("path".into(), kit_path(&m.name).into());
+                }
+                (m.name.clone(), Value::Object(e))
+            })
+            .collect();
+        manifest.insert(
+            "kit".into(),
+            json!({
+                "version": format!("{}@{}", crate::runtimes::KIT_NAME, crate::runtimes::KIT_MAJOR),
+                "modules": modules,
+            }),
+        );
+    }
     manifest.insert(
         "assets".into(),
         Value::Object(
@@ -2402,9 +2530,19 @@ fn export_inner(
             if let Some(doc) = &liveeq_doc {
                 widgets.insert(reader::LIVEEQ_REF.into(), doc.clone().into());
             }
+            let kit_island = if kit_files.is_empty() {
+                String::new()
+            } else {
+                let sources: Map<String, Value> = kit_files
+                    .iter()
+                    .map(|m| (m.name.clone(), m.source.clone().into()))
+                    .collect();
+                island("mfw-kit", &Value::Object(sources))
+            };
             let islands = [
                 island("mfw-manifest", &manifest),
                 island("mfw-widgets", &Value::Object(widgets)),
+                kit_island,
                 island("mfw-assets", &Value::Object(assets)),
             ]
             .concat();
@@ -2423,6 +2561,7 @@ fn export_inner(
                 author_css: &author_css,
                 equations: !equations.is_empty(),
                 plates: &plates,
+                kit: !kit_files.is_empty(),
             });
             std::fs::write(&stage, html.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
@@ -2456,6 +2595,9 @@ fn export_inner(
             }
             if let Some(doc) = &liveeq_doc {
                 put(&stage, reader::LIVEEQ_ENTRY, doc.as_bytes(), &mut total)?;
+            }
+            for m in &kit_files {
+                put(&stage, &kit_path(&m.name), m.source.as_bytes(), &mut total)?;
             }
             let mut inline = Map::new();
             let mut stored = BTreeSet::new();
@@ -2516,6 +2658,7 @@ fn export_inner(
                 author_css: &author_css,
                 equations: !equations.is_empty(),
                 plates: &plates,
+                kit: !kit_files.is_empty(),
             });
             put(&stage, "index.html", html.as_bytes(), &mut total)?;
         }
