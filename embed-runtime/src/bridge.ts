@@ -1,9 +1,12 @@
-// Bridge protocol 1, the runtime side (notes/interactive-papers/
-// 2026-09-30-custom-runtimes-spike.md section 4). The only channel between a
-// widget frame and its host is postMessage. A runtime accepts a message only
-// from window.parent, with mfw === 1 and a known type, and never trusts the
-// shape of what it carries. Sources arrive as bytes in `init`; a runtime never
-// fetches anything (connect-src 'none').
+// The widget bridge, the runtime side (docs/RUNTIMES.md, Bridge messages).
+// The only channel between a widget frame and its host is postMessage. A
+// runtime accepts a message only from window.parent, with mfw === 1 and a
+// known type, and never trusts the shape of what it carries. Sources arrive
+// as bytes in `init`; a runtime never fetches anything (connect-src 'none').
+// `ready` lists the protocols this side speaks; the host answers in the
+// highest both know. Protocol 2 adds document params: `init` carries the
+// params the widget binds, the host sends `param` when one changes, and the
+// widget sends `param-set` for one it owns.
 
 export interface SourceBytes {
   name: string;
@@ -17,13 +20,33 @@ export interface Theme {
   tokens: Record<string, string>;
 }
 
+/** One document param as a widget binds it, under its local name. */
+export interface Param {
+  value: ParamValue;
+  /** Whether this widget owns the param and may set it. */
+  writable: boolean;
+  type: 'string' | 'number' | 'integer' | 'boolean';
+  minimum?: number;
+  maximum?: number;
+  step?: number;
+  enum?: string[];
+}
+
+export type ParamValue = string | number | boolean;
+
+/** The protocols this side speaks, announced in `ready`. */
+export const PROTOCOLS = [1, 2] as const;
+
 export interface Init {
+  protocol: 1 | 2;
   widgetId: string;
   runtime: string;
   alt: string;
   options: Record<string, unknown>;
   sources: Record<string, SourceBytes>;
   theme: Theme;
+  /** Protocol 2: the document params this widget binds; empty in protocol 1. */
+  params: Record<string, Param>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -77,9 +100,43 @@ export function parseTheme(v: unknown): Theme | null {
   return { mode: v.mode, tokens: cleanTokens(v.tokens) };
 }
 
+const PARAM_TYPES = ['string', 'number', 'integer', 'boolean'];
+const NAME = /^[a-z][a-z0-9]{0,23}$/;
+
+/** A param value of the shape a host may send: a short string, a finite number or a boolean. */
+export function paramValueOk(v: unknown): v is ParamValue {
+  if (typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  return typeof v === 'string' && v.length <= 200;
+}
+
+/** Validates protocol 2's `params` record; a malformed entry is dropped. */
+export function parseParams(v: unknown): Record<string, Param> {
+  const out: Record<string, Param> = {};
+  if (!isObject(v)) return out;
+  for (const [k, p] of Object.entries(v)) {
+    if (!NAME.test(k) || !isObject(p) || !paramValueOk(p.value)) continue;
+    if (typeof p.type !== 'string' || !PARAM_TYPES.includes(p.type)) continue;
+    const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
+    const param: Param = {
+      value: p.value,
+      writable: p.writable === true,
+      type: p.type as Param['type'],
+    };
+    const [minimum, maximum, step] = [num(p.minimum), num(p.maximum), num(p.step)];
+    if (minimum !== undefined) param.minimum = minimum;
+    if (maximum !== undefined) param.maximum = maximum;
+    if (step !== undefined) param.step = step;
+    if (Array.isArray(p.enum) && p.enum.every((e) => typeof e === 'string')) param.enum = p.enum;
+    out[k] = param;
+  }
+  return out;
+}
+
 /** Validates an `init` message body; null when its shape is wrong. */
 export function parseInit(data: unknown): Init | null {
-  if (!isObject(data) || data.type !== 'init' || data.protocol !== 1) return null;
+  if (!isObject(data) || data.type !== 'init') return null;
+  if (data.protocol !== 1 && data.protocol !== 2) return null;
   const theme = parseTheme(data.theme);
   if (!theme || !isObject(data.sources)) return null;
   const sources: Record<string, SourceBytes> = {};
@@ -93,12 +150,14 @@ export function parseInit(data: unknown): Init | null {
     };
   }
   return {
+    protocol: data.protocol,
     widgetId: typeof data.widgetId === 'string' ? data.widgetId : '',
     runtime: typeof data.runtime === 'string' ? data.runtime : '',
     alt: typeof data.alt === 'string' ? data.alt : '',
     options: isObject(data.options) ? data.options : {},
     sources,
     theme,
+    params: data.protocol === 2 ? parseParams(data.params) : {},
   };
 }
 
@@ -127,6 +186,17 @@ export interface Handlers {
   onTheme(theme: Theme): void;
   /** A PNG data URL of the current view, or null when there is none. */
   onSnapshot(): string | null;
+  /** Protocol 2: a bound param changed (another widget or the document set it). */
+  onParam?(name: string, value: ParamValue): void;
+}
+
+/**
+ * Protocol 2: sets a param this widget owns (`writable` in its `init`).
+ * The host checks ownership and the param's rules, and drops the change
+ * otherwise; it does not echo an accepted change back.
+ */
+export function setParam(name: string, value: ParamValue): void {
+  post({ type: 'param-set', name, value });
 }
 
 /** Installs the one message listener and announces `ready`. */
@@ -143,6 +213,8 @@ export function startBridge(h: Handlers): void {
       } else if (d.type === 'theme') {
         const theme = parseTheme(d);
         if (theme) h.onTheme(theme);
+      } else if (d.type === 'param' && typeof d.name === 'string' && paramValueOk(d.value)) {
+        h.onParam?.(d.name, d.value);
       } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
         const png = h.onSnapshot();
         if (png && png.length < 8 * 1024 * 1024) {
@@ -153,5 +225,5 @@ export function startBridge(h: Handlers): void {
       status('error', err instanceof Error ? err.message : 'the widget failed');
     }
   });
-  post({ type: 'ready' });
+  post({ type: 'ready', protocols: [...PROTOCOLS] });
 }

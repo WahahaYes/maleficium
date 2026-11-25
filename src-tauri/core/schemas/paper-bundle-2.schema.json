@@ -112,6 +112,12 @@
       "description": "live equations in document order; omitted when none",
       "items": { "$ref": "#/$defs/equation" }
     },
+    "params": {
+      "type": "object",
+      "description": "document params by name (bridge protocol 2): each one's rules, default and one owner; omitted when none",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+      "additionalProperties": { "$ref": "#/$defs/param" }
+    },
     "runtimes": {
       "type": "object",
       "description": "every runtime a live widget runs, by ref, built-in or custom; omitted when none",
@@ -126,6 +132,26 @@
   },
   "$defs": {
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "default", "owner"],
+      "properties": {
+        "type": { "enum": ["string", "number", "integer", "boolean"] },
+        "default": { "type": ["string", "number", "boolean"] },
+        "owner": {
+          "type": "string",
+          "description": "`paper`, or the id of the widget that owns it",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "description": { "type": "string" },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "enum": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "maxLength": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    },
     "license": {
       "enum": [
         "MIT",
@@ -328,6 +354,12 @@
           "type": "object",
           "description": "runtime inputs by role, e.g. {\"model\": \"mesh\"}; values are asset refs",
           "additionalProperties": { "$ref": "#/$defs/assetRef" }
+        },
+        "params": {
+          "type": "object",
+          "description": "the document params this widget binds: its local name to the document's; omitted when none",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+          "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$" }
         },
         "options": {
           "type": "object",

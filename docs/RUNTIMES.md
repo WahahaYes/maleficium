@@ -48,15 +48,21 @@ The only channel between the widget and its host is `postMessage`. Every message
 
 Host to runtime:
 
-- `init {protocol: 1, widgetId, runtime, alt, options, sources, theme}`. Each source arrives as bytes (`ArrayBuffer`) under its role name.
+- `init {protocol, widgetId, runtime, alt, options, sources, theme, params?}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is the highest one both sides speak (see `ready`); `params` comes with protocol 2.
 - `theme {mode, tokens}` when the colour mode changes.
 - `snapshot-request {requestId}`. Never sent before `init`.
+- Protocol 2: `param {name, value}` when a document param this widget binds changes. Never sent before `init`, and never to the widget whose change it was.
 
 Runtime to host:
 
-- `ready`, once.
+- `ready {protocols?}`, once. `protocols` lists the protocols the runtime speaks, `[1, 2]`; a runtime that lists none gets protocol 1.
 - `status {state: loading|loaded|error, message?}`, message at most 200 characters.
 - `snapshot {requestId, png}`, a PNG data URL under 8 MiB.
+- Protocol 2: `param-set {name, value}` sets a document param the widget owns.
+
+### Document params (protocol 2)
+
+A document param has one owner: the paper, or one widget. The bundle manifest's `params` gives each param's type, rules, default and owner, and each widget's `params` maps its local names to the document's. In protocol 2, `init` carries every param the widget binds under its local name: `{value, writable, type, minimum?, maximum?, step?, enum?}`, where `writable` is true only for the owner. The reader holds the values. It relays an owner's `param-set` to every other widget that binds the param, and a widget that starts later gets the current value in its `init`. A `param-set` from a widget that does not own the param, for a name it does not bind, or with a value outside the param's rules is dropped, and the reader logs a warning. Values are strings of up to 200 characters, finite numbers or booleans.
 
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
 

@@ -74,6 +74,74 @@
     if (w && typeof w.id === 'string') widgets[w.id] = w;
   });
   var frames = [];
+  // Document params (bridge protocol 2). The manifest declares each param
+  // once (`params`: its type, rules, default and one owner, `paper` or a
+  // widget id), and each widget the params it binds (`widget.params`: its
+  // local name to the document's). The reader holds every value and relays
+  // a change from its owner to every other widget that binds it; a write
+  // from anyone else, or a value outside the param's rules, is dropped and
+  // logged. A widget mounted later gets the current value in its init.
+  var params = {};
+  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
+  function valueOk(spec, v) {
+    if (spec.type === 'boolean') return typeof v === 'boolean';
+    if (spec.type === 'string') {
+      if (typeof v !== 'string' || v.length > (spec.maxLength || 200)) return false;
+      return !Array.isArray(spec.enum) || spec.enum.indexOf(v) >= 0;
+    }
+    if (typeof v !== 'number' || !isFinite(v)) return false;
+    if (spec.type === 'integer' && Math.floor(v) !== v) return false;
+    if (spec.type !== 'number' && spec.type !== 'integer') return false;
+    if (typeof spec.minimum === 'number' && v < spec.minimum) return false;
+    return !(typeof spec.maximum === 'number' && v > spec.maximum);
+  }
+  Object.keys(declared).forEach(function (n) {
+    var spec = declared[n];
+    if (spec && typeof spec === 'object' && valueOk(spec, spec.default)) {
+      params[n] = { spec: spec, value: spec.default };
+    }
+  });
+  function bindsOf(w) {
+    return w && w.params && typeof w.params === 'object' ? w.params : {};
+  }
+  // What a protocol 2 init carries: each bound param under its local name.
+  function paramsFor(w) {
+    var b = bindsOf(w),
+      out = {};
+    Object.keys(b).forEach(function (local) {
+      var p = params[b[local]];
+      if (!p) return;
+      var s = p.spec,
+        e = { value: p.value, writable: s.owner === w.id, type: s.type };
+      ['minimum', 'maximum', 'step', 'enum'].forEach(function (k) {
+        if (s[k] !== undefined) e[k] = s[k];
+      });
+      out[local] = e;
+    });
+    return out;
+  }
+  function refuse(w, local, why) {
+    console.warn('maleficium: widget ' + w.id + ' cannot set param ' + local + ': ' + why);
+  }
+  // A change the owner made: every other initialised protocol 2 frame that
+  // binds the param hears it under its own local name.
+  function setParam(rec, local, value) {
+    var w = widgets[rec.id],
+      name = bindsOf(w)[local],
+      p = params[name];
+    if (typeof local !== 'string' || !p) return refuse(w, String(local), 'it binds no such param');
+    if (p.spec.owner !== w.id) return refuse(w, local, 'it belongs to ' + p.spec.owner);
+    if (!valueOk(p.spec, value)) return refuse(w, local, 'the value breaks its rules');
+    if (p.value === value) return;
+    p.value = value;
+    frames.forEach(function (f) {
+      if (f === rec || f.protocol !== 2 || !f.inited) return;
+      var b = bindsOf(widgets[f.id]);
+      Object.keys(b).forEach(function (l) {
+        if (b[l] === name) f.win.postMessage({ mfw: 1, type: 'param', name: l, value: value }, '*');
+      });
+    });
+  }
   // A widget that fails gives its place back to the poster: the frame is
   // hidden again and the caption says so. A figure goes live only when its
   // widget reports painted (`status loaded`): until then the poster covers
@@ -126,17 +194,20 @@
           {
             mfw: 1,
             type: 'init',
-            protocol: 1,
+            protocol: rec.protocol,
             widgetId: w.id,
             runtime: w.runtime || '',
             alt: w.alt || '',
             options: w.options || {},
             theme: theme(rec.id),
             sources: sources,
+            params: rec.protocol === 2 ? paramsFor(w) : undefined,
           },
           '*',
           bufs,
         );
+        // Its init holds every value up to now; later changes are relayed.
+        rec.inited = true;
         // An html widget that also speaks the bridge went live when its
         // frame loaded: it stays live, never back to loading.
         if (!rec.fig.classList.contains('live')) rec.fig.setAttribute('data-state', 'loading');
@@ -152,6 +223,9 @@
       if (frames[i].win !== e.source) continue;
       if (d.type === 'ready' && !frames[i].started) {
         frames[i].started = true;
+        // The highest protocol both sides speak: a runtime that lists none
+        // is protocol 1, and never hears a param message.
+        frames[i].protocol = Array.isArray(d.protocols) && d.protocols.indexOf(2) >= 0 ? 2 : 1;
         try {
           init(frames[i]);
         } catch (_) {
@@ -167,6 +241,8 @@
         fig.setAttribute('data-state', 'ready');
       } else if (d.type === 'status' && d.state === 'error') fail(frames[i].fig);
       else if (d.type === 'size') size(frames[i], d.height);
+      else if (d.type === 'param-set' && frames[i].protocol === 2)
+        setParam(frames[i], d.name, d.value);
       return;
     }
   });

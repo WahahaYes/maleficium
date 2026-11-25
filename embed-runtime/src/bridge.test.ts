@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTokens, parseInit, parseTheme, tokenValueOk } from './bridge';
+import { cleanTokens, parseInit, parseParams, parseTheme, tokenValueOk } from './bridge';
 
 const theme = { mode: 'dark', tokens: { '--m-color-text': '#fff', color: 'red', '--m-x': 3 } };
 const good = {
@@ -71,11 +71,43 @@ describe('bridge parsing', () => {
     expect(i?.theme.tokens).toEqual({ '--m-color-text': '#fff' });
   });
   it('rejects wrong protocol, missing bytes and a bad theme', () => {
-    expect(parseInit({ ...good, protocol: 2 })).toBeNull();
+    expect(parseInit({ ...good, protocol: 3 })).toBeNull();
     expect(parseInit({ ...good, sources: { data: { name: 'x', bytes: 'text' } } })).toBeNull();
     expect(parseInit({ ...good, theme: { mode: 'sepia', tokens: {} } })).toBeNull();
     expect(parseInit({ ...good, sources: null })).toBeNull();
     expect(parseInit('init')).toBeNull();
     expect(parseTheme({ mode: 'light' })).toEqual({ mode: 'light', tokens: {} });
+  });
+});
+
+describe('protocol 2 params', () => {
+  const params = {
+    gain: { value: 2, writable: true, type: 'number', minimum: 0, maximum: 9, step: 0.5 },
+    mode: { value: 'a', writable: false, type: 'string', enum: ['a', 'b'] },
+  };
+  it('reads params in protocol 2 and none in protocol 1', () => {
+    const two = parseInit({ ...good, protocol: 2, params });
+    expect(two?.protocol).toBe(2);
+    expect(two?.params).toEqual(params);
+    const one = parseInit({ ...good, params });
+    expect(one?.protocol).toBe(1);
+    expect(one?.params).toEqual({});
+    expect(parseInit({ ...good, protocol: 3 })).toBeNull();
+  });
+  it('drops malformed params and keeps the rest', () => {
+    const got = parseParams({
+      ok: { value: true, type: 'boolean' },
+      'bad name': { value: 1, type: 'number' },
+      noType: { value: 1 },
+      inf: { value: Infinity, type: 'number' },
+      obj: { value: { x: 1 }, type: 'string' },
+      long: { value: 'x'.repeat(201), type: 'string' },
+      odd: { value: 1, type: 'number', minimum: 'no', enum: [1] },
+    });
+    expect(got).toEqual({
+      ok: { value: true, writable: false, type: 'boolean' },
+      odd: { value: 1, writable: false, type: 'number' },
+    });
+    expect(parseParams(null)).toEqual({});
   });
 });
