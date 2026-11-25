@@ -137,6 +137,21 @@
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}$" },
       "additionalProperties": { "$ref": "#/$defs/runtime" }
     },
+    "kit": {
+      "type": "object",
+      "description": "the kit modules the widgets run, stored once each; omitted when no widget runs one",
+      "additionalProperties": false,
+      "required": ["version", "modules"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^m-kit@[1-9][0-9]{0,3}$" },
+        "modules": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "$ref": "#/$defs/kitModule" }
+        }
+      }
+    },
     "assets": {
       "type": "object",
       "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]*$" },
@@ -145,6 +160,27 @@
   },
   "$defs": {
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "kitName": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "kitModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "bytes", "deps"],
+      "properties": {
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "deps": {
+          "type": "array",
+          "description": "the kit modules this one reads, spliced before it",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/kitName" }
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^kit/[a-z][a-z0-9-]*\\.js$",
+          "description": "kit/<name>.js in a folder or hosted bundle; absent in single-file, where the script sits in the page"
+        }
+      }
+    },
     "param": {
       "type": "object",
       "additionalProperties": false,
@@ -367,6 +403,13 @@
           "type": "object",
           "description": "runtime inputs by role, e.g. {\"model\": \"mesh\"}; values are asset refs",
           "additionalProperties": { "$ref": "#/$defs/assetRef" }
+        },
+        "kit": {
+          "type": "array",
+          "description": "the kit modules spliced into this widget's document at mount, dependencies first; absent when it runs none",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/kitName" }
         },
         "params": {
           "type": "object",

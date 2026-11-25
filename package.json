@@ -32,7 +32,8 @@
     "format:check": "prettier --check .",
     "clean": "sh scripts/clean.sh",
     "clean-cache": "sh scripts/clean.sh --cache",
-    "build:runtimes": "node scripts/build-runtimes.mjs"
+    "build:runtimes": "node scripts/build-runtimes.mjs",
+    "build:kit": "vite build --config embed-runtime/vite.config.ts --mode kit"
   },
   "dependencies": {
     "@codemirror/language": "^6.13.1",

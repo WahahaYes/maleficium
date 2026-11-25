@@ -41,7 +41,7 @@ pub const KIT_MAJOR: u32 = 1;
 pub const KIT_MODULES: &[&str] = &["controls", "scales", "axes", "legend", "tooltip", "layout"];
 /// Contract 3 fields a package may declare but this build cannot run yet;
 /// each entry goes when its delivery lands.
-const UNDELIVERED: [&str; 3] = ["kit", "params", "extends"];
+const UNDELIVERED: [&str; 2] = ["params", "extends"];
 /// Name prefixes the package keeps for itself.
 pub const RESERVED_PREFIXES: [&str; 2] = ["m-", "maleficium"];
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
@@ -1003,7 +1003,6 @@ pub fn check_package(
         .map_err(|e| fail(format!("{MANIFEST} is not valid JSON: {e}")))?;
     let m = parse_manifest(reference, text)?;
     let declared = [
-        ("kit", m.kit.is_some()),
         ("params", !m.params.is_empty()),
         ("extends", m.extends.is_some()),
     ];

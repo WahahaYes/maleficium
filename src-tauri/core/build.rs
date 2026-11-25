@@ -165,7 +165,47 @@ fn embed_builtins() {
     std::fs::write(out, src).expect("builtins table written");
 }
 
+/// Embeds the kit build (`embed-runtime/built/kit/`, from `npm run
+/// build:kit`) as `KIT_MODULES_JSON` and `KIT_SOURCES: &[(name, script)]`:
+/// one entry per module `modules.json` lists.
+fn embed_kit() -> Result<(), Box<dyn std::error::Error>> {
+    let dir =
+        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?).join("../../embed-runtime/built/kit");
+    let index = dir.join("modules.json");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    println!("cargo:rerun-if-changed={}", index.display());
+    let text = std::fs::read_to_string(&index)
+        .map_err(|e| format!("{}: {e}; run npm run build:kit", index.display()))?;
+    let m: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", index.display()))?;
+    let names = m.as_object().ok_or("modules.json is not an object")?;
+    let mut src = format!(
+        "const KIT_MODULES_JSON: &str = include_str!({:?});\n",
+        index.display().to_string()
+    );
+    src.push_str("const KIT_SOURCES: &[(&str, &str)] = &[\n");
+    for name in names.keys() {
+        let js = dir.join(format!("{name}.js"));
+        println!("cargo:rerun-if-changed={}", js.display());
+        if !js.is_file() {
+            return Err(format!("{} missing: run npm run build:kit", js.display()).into());
+        }
+        writeln!(
+            src,
+            "    ({name:?}, include_str!({:?})),",
+            js.display().to_string()
+        )?;
+    }
+    src.push_str("];\n");
+    let out = PathBuf::from(std::env::var("OUT_DIR")?).join("kit.rs");
+    std::fs::write(out, src)?;
+    Ok(())
+}
+
 fn main() {
     embed_templates();
     embed_builtins();
+    if let Err(e) = embed_kit() {
+        panic!("kit: {e}");
+    }
 }

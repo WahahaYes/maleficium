@@ -511,6 +511,14 @@ MALEFICIUM_RUNTIME_PROOF_BAD="$BAD_PROOF" cargo test -q --manifest-path "$DEVROO
   || fail "cannot regenerate the bad-cdn proof bundle"
 [ -s "$BAD_PROOF" ] || fail "bad-cdn proof bundle missing after the test: $BAD_PROOF"
 
+# Kit delivery over a proof pair (bundle/tests.rs writes the single-file and
+# folder exports of one paper with MALEFICIUM_KIT_PROOF set): two custom
+# widgets listing kit modules, which the reader splices in at mount.
+KIT_PROOF="$SCRATCH/out/kit-proof"
+MALEFICIUM_KIT_PROOF="$KIT_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib kit_modules_are_stored_once \
+  || fail "cannot regenerate the kit proof bundles"
+[ -s "$KIT_PROOF/kit-single.html" ] && [ -s "$KIT_PROOF/kit-folder/index.html" ] || fail "kit proof bundles missing after the test"
+
 # The reader page, in each headless browser, over the bundles just
 # exported, then the declared-origin cells over the two-widget variant.
 for browser in chromium firefox webkit; do
@@ -519,7 +527,8 @@ for browser in chromium firefox webkit; do
     --embed-single "$SCRATCH/out/embed-single.html" --embed-folder "$SCRATCH/out/embed-folder" \
     --embed-ports "$(cat "$SCRATCH/embed/ports")" \
     --cert "$SCRATCH/embed/cert.pem" --key "$SCRATCH/embed/key.pem" \
-    --custom-proof "$PROOF" --custom-proof-bad "$BAD_PROOF" || fail "reader run failed in $browser"
+    --custom-proof "$PROOF" --custom-proof-bad "$BAD_PROOF" \
+    --kit-single "$KIT_PROOF/kit-single.html" --kit-folder "$KIT_PROOF/kit-folder" || fail "reader run failed in $browser"
 done
 
 # Contract 2 WASM cells: wasm-sum@1 declaring and live, heatmap@1 as the

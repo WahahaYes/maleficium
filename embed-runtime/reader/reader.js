@@ -28,6 +28,9 @@
   // The single-file widget documents are read on the first mount, not at
   // load: a page whose widgets stay off screen never parses them.
   var docs = null;
+  // The kit modules a bundle stores once (a single file's island), read at
+  // the first mount of a widget that runs some.
+  var kitSources = null;
   var blobs = island('mfw-assets');
   // The paper's theme record, the one the page's CSS was written from:
   // every widget gets the same values the chrome is styled with.
@@ -411,13 +414,69 @@
   }
   // The document a widget's frame gets: the folded document of a
   // single-file bundle (null when it carries none), or the folder's own
-  // file. Read only here, at mount, so work done per widget when it is
-  // shown (splicing shared modules into its document) has one place to go.
+  // file. Read only here, at mount.
   function documentOf(w) {
     if (FOLDER) return w.entry;
     if (docs === null) docs = island('mfw-widgets');
     var key = w.type === 'liveeq' ? w.runtime : w.id;
     return typeof docs[key] === 'string' ? docs[key] : null;
+  }
+  // The kit modules a widget runs, in the order they are spliced in
+  // (dependencies first); html widgets and liveeq have none.
+  function kitOf(w) {
+    return Array.isArray(w.kit) ? w.kit : [];
+  }
+  // `doc` with one inline classic script per module source ahead of its
+  // first script, so the widget's own scripts find `mkit.<name>`.
+  function splice(doc, scripts) {
+    var tags = scripts
+      .map(function (src) {
+        return '<script>' + src + '<\/script>';
+      })
+      .join('');
+    var at = doc.search(/<script[\s>]/i);
+    return at < 0 ? doc + tags : doc.slice(0, at) + tags + doc.slice(at);
+  }
+  function text(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(url + ': ' + r.status);
+      return r.text();
+    });
+  }
+  // The document with the widget's kit modules in it, to `done`; `missing`
+  // when the bundle lacks one. A single file reads them from its island, a
+  // folder fetches its own files, as it does an asset.
+  function withKit(w, names, done, missing) {
+    var record = (manifest.kit || {}).modules || {};
+    if (!FOLDER) {
+      if (kitSources === null) kitSources = island('mfw-kit');
+      var doc = documentOf(w);
+      var scripts = names.map(function (n) {
+        return kitSources[n];
+      });
+      var whole = scripts.every(function (s) {
+        return typeof s === 'string';
+      });
+      if (doc === null || !whole) missing();
+      else done(splice(doc, scripts));
+      return;
+    }
+    var urls = [w.entry].concat(
+      names.map(function (n) {
+        return (record[n] || {}).path;
+      }),
+    );
+    if (
+      urls.some(function (u) {
+        return typeof u !== 'string';
+      })
+    ) {
+      missing();
+      return;
+    }
+    Promise.all(urls.map(text)).then(function (parts) {
+      done(splice(parts[0], parts.slice(1)));
+    }, missing);
   }
   // A live equation with mode=widget runs as the liveeq@1 widget, which the
   // bundle ships once (a folder's equations/index.html, or the widget island
@@ -515,7 +574,29 @@
   });
   flush();
   function mount(fig, w) {
-    var doc = documentOf(w);
+    var names = kitOf(w);
+    if (names.length === 0) {
+      mountFrame(fig, w, documentOf(w), false);
+      return;
+    }
+    withKit(
+      w,
+      names,
+      function (doc) {
+        try {
+          mountFrame(fig, w, doc, true);
+        } catch (_) {
+          fail(fig);
+        }
+      },
+      function () {
+        posterOnly(fig, w);
+      },
+    );
+  }
+  // Mounts the frame. A folder widget without the kit is its own file; every
+  // other document is the frame's own text.
+  function mountFrame(fig, w, doc, spliced) {
     if (doc === null) {
       posterOnly(fig, w);
       return;
@@ -537,7 +618,7 @@
         applySize(rec);
       });
     }
-    if (FOLDER) f.src = doc;
+    if (FOLDER && !spliced) f.src = doc;
     else f.srcdoc = wrap(w, doc);
   }
 })();
