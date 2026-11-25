@@ -42,6 +42,8 @@ const arg = (name) => {
 const singleFile = arg('--single');
 const customProof = arg('--custom-proof');
 const customProofBad = arg('--custom-proof-bad');
+const kitSingle = arg('--kit-single');
+const kitFolder = arg('--kit-folder');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -591,6 +593,89 @@ if (customProof) {
     JSON.stringify([c?.csp?.slice(0, 60), await page.evaluate(() => window.__csp)]),
   );
   await ctx.close();
+}
+
+// ---- kit delivery: modules spliced into each widget at mount ----
+// --kit-single and --kit-folder point at the same paper exported both ways
+// (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
+// widgets whose runtimes list kit modules (controls and axes; axes and
+// tooltip), where axes reads scales. The bundle stores each module once;
+// at mount the reader splices each widget's modules, dependencies first,
+// as inline classic scripts ahead of the widget's own, in the folder too
+// (which then mounts from a fetched document), with no CSP violation.
+if (kitSingle && kitFolder) {
+  const expected = {
+    'fig-chart': ['controls', 'scales', 'axes'],
+    'fig-demo': ['scales', 'axes', 'tooltip'],
+  };
+  for (const [label, root, file] of [
+    ['single-file', join(kitSingle, '..'), kitSingle],
+    ['folder', kitFolder, join(kitFolder, 'index.html')],
+  ]) {
+    const kit = await host(root, file);
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${kit.origin}/`);
+    await scrollThrough(page);
+    const settled = await until(async () => {
+      const s = await inspect(page);
+      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => id in expected);
+      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
+    });
+    check(`kit ${label}: both kit widgets reach live`, !!settled, JSON.stringify(settled?.frames));
+    // The widget's own document is the innermost frame: it holds its modules.
+    const spliced = [];
+    for (const f of page.frames()) {
+      const got = await f
+        .evaluate(() => ({
+          mkit: typeof mkit === 'undefined' ? null : Object.keys(mkit),
+          seen:
+            typeof mkit === 'undefined'
+              ? null
+              : Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
+          scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
+        }))
+        .catch(() => null);
+      if (got?.mkit) spliced.push(got);
+    }
+    const names = spliced.map((g) => g.mkit.join(',')).sort();
+    check(
+      `kit ${label}: each widget runs its modules in dependency order`,
+      JSON.stringify(names) ===
+        JSON.stringify([expected['fig-chart'].join(','), expected['fig-demo'].join(',')].sort()),
+      JSON.stringify(names),
+    );
+    check(
+      `kit ${label}: a module finds its dependencies already spliced`,
+      spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
+      JSON.stringify(spliced.map((g) => g.seen)),
+    );
+    check(
+      `kit ${label}: the modules come before the widget's own scripts`,
+      spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
+      JSON.stringify(spliced.map((g) => g.scripts)),
+    );
+    const csp = await page.evaluate(() => window.__csp);
+    check(`kit ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    if (label === 'folder') {
+      const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
+      check(
+        'kit folder: only the modules the widgets list are fetched',
+        [...new Set(kitRequests)].sort().join() ===
+          '/kit/axes.js,/kit/controls.js,/kit/scales.js,/kit/tooltip.js',
+        kitRequests.join(','),
+      );
+    }
+    await ctx.close();
+    kit.server.close();
+  }
 }
 
 // ---- custom runtimes, red: a scan-failed runtime is poster-only ----
