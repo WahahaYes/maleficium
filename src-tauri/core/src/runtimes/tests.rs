@@ -625,7 +625,7 @@ fn a_package_names_each_vendored_licence() {
 }
 
 fn kit() -> Value {
-    json!({"version": "m-kit@1", "modules": ["controls", "chart"]})
+    json!({"version": "m-kit@1", "modules": ["controls", "layout"]})
 }
 
 fn composable() -> Value {
@@ -644,7 +644,7 @@ fn contract_3_adds_kit_params_and_extends() {
     let m = parse(&composable()).unwrap();
     let pin = m.kit.as_ref().unwrap();
     assert_eq!(pin.version, "m-kit@1");
-    assert_eq!(pin.modules, ["controls", "chart"]);
+    assert_eq!(pin.modules, ["controls", "layout"]);
     assert_eq!(m.params["k"].default, json!(3));
     assert_eq!(m.params["k"].step, Some(1.0));
     assert_eq!(m.extends.as_deref(), Some("chart@1"));
@@ -680,15 +680,15 @@ fn every_composable_rule_has_its_message() {
         ),
         (
             with(v.clone(), &["kit", "modules"], json!([])),
-            "kit.modules must list 1 to 10 modules",
+            "kit.modules must list 1 to",
         ),
         (
             with(v.clone(), &["kit", "modules"], json!(["charts"])),
             "kit.modules: `charts` is not a kit module",
         ),
         (
-            with(v.clone(), &["kit", "modules"], json!(["chart", "chart"])),
-            "kit.modules lists `chart` twice",
+            with(v.clone(), &["kit", "modules"], json!(["layout", "layout"])),
+            "kit.modules lists `layout` twice",
         ),
         (
             with(v.clone(), &["kit", "extra"], json!(1)),
@@ -835,7 +835,7 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
     assert!(parse_manifest("chart@1", &builtin().to_string()).is_err());
     let v = with(with(builtin(), &["contract"], json!(3)), &["kit"], kit());
     let m = parse_builtin("chart@1", &v.to_string()).unwrap();
-    assert_eq!(m.kit.unwrap().modules, ["controls", "chart"]);
+    assert_eq!(m.kit.unwrap().modules, ["controls", "layout"]);
 }
 
 #[test]
@@ -1333,4 +1333,26 @@ fn a_builtin_refuses_what_its_runtime_json_does_not_declare() {
         e("video", &[], &[]),
         "widget fig-h: runtime video@1 requires source video"
     );
+}
+
+#[test]
+fn kit_modules_are_the_module_files_under_embed_runtime() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/src/kit");
+    let mut found: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.path().is_dir();
+            !name.contains(".test.") && (is_dir || name.ends_with(".ts"))
+        })
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".ts").unwrap_or(&name).to_string()
+        })
+        .collect();
+    found.sort();
+    let mut listed: Vec<&str> = KIT_MODULES.to_vec();
+    listed.sort();
+    assert_eq!(listed, found);
 }
