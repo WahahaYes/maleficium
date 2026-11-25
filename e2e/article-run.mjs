@@ -324,6 +324,97 @@ const liveOf = (page) =>
   await ctx.close();
 }
 
+// ---- document params ----
+// The playground's `cutoff` (default 0.80, owned by the paper): with scripts
+// off its text, its control's place and the equation using it show the
+// PDF's value. With scripts on its control moves the text, an inline
+// equation, a widget-mode equation and the bound chart (bars at or above
+// the cutoff in the accent colour) together.
+const docOf = (page) =>
+  page.evaluate(() => {
+    const m = document.querySelector('math.m-liveeq-eq-margin');
+    return {
+      texts: [...document.querySelectorAll('.m-docparam-cutoff')].map((t) => t.textContent),
+      control: document.querySelector('.m-paramcontrol-cutoff')?.textContent ?? null,
+      inputs: document.querySelectorAll('.m-paramcontrol-cutoff input').length,
+      eq: m?.querySelector('.m-param-cutoff')?.textContent ?? null,
+      margin: m?.querySelector('.m-result-1')?.textContent ?? null,
+    };
+  });
+const ACCENT = '#2a78d6';
+const accentBars = (frame) =>
+  frame
+    .locator('.mark-rect path')
+    .evaluateAll(
+      (ps, c) => ps.filter((p) => (p.getAttribute('fill') || '').toLowerCase() === c).length,
+      ACCENT,
+    );
+async function ready(page, id) {
+  const fig = page.locator(`figure[data-widget="${id}"]`);
+  await fig.scrollIntoViewIfNeeded();
+  let state = null;
+  for (let i = 0; i < 100 && state !== 'ready'; i++) {
+    await sleep(100);
+    state = await fig.getAttribute('data-state');
+  }
+  return state;
+}
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const d = await docOf(page);
+  check(
+    "scripts off: a document param shows the PDF's value everywhere",
+    d.texts.length === 2 &&
+      d.texts.every((t) => t === '0.80') &&
+      d.control === '0.80' &&
+      d.inputs === 0 &&
+      d.eq === '0.80' &&
+      d.margin === '0.09',
+    JSON.stringify(d),
+  );
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open();
+  let d = await docOf(page);
+  check(
+    'its control becomes a slider and a number box, at the default',
+    d.inputs === 2 && d.texts.every((t) => t === '0.80') && d.margin === '0.09',
+    JSON.stringify(d),
+  );
+  check('the chart bound to it reaches ready', (await ready(page, 'fig-cutoff')) === 'ready');
+  const chart = page.frameLocator('figure[data-widget="fig-cutoff"] iframe').frameLocator('iframe');
+  const before = await accentBars(chart);
+  check('the bound chart starts at the default cutoff', before === 3, String(before));
+  check('the widget-mode equation reaches ready', (await ready(page, 'eq-gap')) === 'ready');
+  const gap = page.frameLocator('figure[data-widget="eq-gap"] iframe').frameLocator('iframe');
+  check(
+    'a widget-mode equation draws no control for a document param',
+    (await gap.locator('input[aria-label="cutoff"]').count()) === 0 &&
+      (await gap.locator('input[aria-label="g"]').count()) === 1,
+  );
+  await page.locator('.m-paramcontrol-cutoff input[type=range]').fill('0.85');
+  d = await docOf(page);
+  check(
+    'moving the control moves its text and the inline equation',
+    d.texts.every((t) => t === '0.85') && d.eq === '0.85' && d.margin === '0.04',
+    JSON.stringify(d),
+  );
+  let after = before;
+  for (let i = 0; i < 50 && after === before; i++) {
+    await sleep(100);
+    after = await accentBars(chart);
+  }
+  check('the bound chart follows the cutoff', after === 2, String(after));
+  const gapText = await gap.locator('.m-result-1').textContent();
+  check('the widget-mode equation follows the cutoff', gapText === '0.14', String(gapText));
+  check(
+    'no csp violations with document params',
+    (await page.evaluate(() => window.__csp)).length === 0,
+  );
+  await ctx.close();
+}
+
 await browser.close();
 console.log(
   failed

@@ -66,9 +66,10 @@ pub(super) struct Reader<'a> {
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
-    /// Whether the manifest lists live equations: the page then carries the
-    /// formula interpreter.
-    pub equations: bool,
+    /// Whether the page carries the formula interpreter: the manifest lists
+    /// live equations or document params (it formats their values as the
+    /// PDF does).
+    pub expr: bool,
     /// Whether a live widget gets kit modules: the reader then mounts it
     /// from a document it has spliced them into (`srcdoc`), in a folder
     /// too.
@@ -165,7 +166,7 @@ pub(super) fn render(r: &Reader) -> String {
     }
     page.push_str(&super::island("mfw-theme", &theme));
     let js = JS.replace("__FOLDER__", if r.folder { "true" } else { "false" });
-    if r.equations {
+    if r.expr {
         page.push_str(&format!("<script>{EXPR}</script>"));
     }
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
@@ -197,7 +198,7 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css: "",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
             kit: false,
         })
@@ -218,7 +219,7 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css: "",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
             kit: false,
         })
@@ -241,7 +242,7 @@ mod tests {
             theme: &theme,
             theme_css: &theme_css,
             author_css: ".m-reader .ltx_title_document{border-bottom:2px solid red}",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
             kit: false,
         });

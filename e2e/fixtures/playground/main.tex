@@ -332,6 +332,30 @@ figure plate, instead of in the article's text:
   \qquad x = \maleficiumparam{x}
 \end{liveequation*}
 
+\subsection{Document params}
+A document param is a number the whole paper shares. The accuracy cutoff is
+\maleficiumparam{cutoff}{0.80}[0.70,0.90,0.01]; move it here:
+\paramcontrol{cutoff}. The text shows it again (\maleficiumparam{cutoff}),
+Equation~\eqref{eq:margin} and the equation below it follow it, and
+Figure~\ref{fig:cutoff} colours the methods at or above it.
+\begin{liveequation}[id=eq-margin,
+    alt={How far the best method clears the accuracy cutoff}]
+  0.89 - \maleficiumparam{cutoff} = \liveresult{0.89 - cutoff}
+  \label{eq:margin}
+\end{liveequation}
+\begin{liveequation*}[id=eq-gap, mode=widget,
+    alt={How far the cutoff sits above the baseline, scaled by a live factor g}]
+  \maleficiumparam{g}{1}[0.5,2,0.5] \cdot (\maleficiumparam{cutoff} - 0.71)
+    = \liveresult{g*(cutoff - 0.71)}
+\end{liveequation*}
+\begin{figure}[ht]
+\centering
+\caption{Accuracy by method, the bars at or above the cutoff in colour.}
+\label{fig:cutoff}
+\interactiveruntime[runtime=chart@1, height=5cm, id=fig-cutoff, bind={cutoff=cutoff},
+  alt={Bar chart of accuracy by method, methods at or above the cutoff coloured}]{charts/cutoff.vl.json}
+\end{figure}
+
 \section{What each widget does}\label{sec:guide}
 \begin{description}
 \item[Model] \verb|runtime=model@1| loads a glTF model (\texttt{.glb}) for orbiting
@@ -375,6 +399,11 @@ figure plate, instead of in the article's text:
   (Equation~\eqref{eq:binary-entropy}). A widget may also sit in the text
   outside any float, at the author's width, with no number; the live equation
   runs there by default and in a frame of its own with \verb|mode=widget|.
+\item[Document param] \verb|\maleficiumparam{name}{default}[min,max,step]|
+  outside any equation, \verb|\paramcontrol{name}| for its control, and
+  \verb|bind={local=name}| on a widget: the PDF typesets the default, the HTML
+  paper moves the text, the equations and the bound chart together
+  (Figure~\ref{fig:cutoff}).
 \item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
   reader in light and dark mode alike; its tokens reach every widget and the
   posters Maleficium renders (the bridge widget's accent chip shows them).

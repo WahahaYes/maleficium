@@ -1,1 +1,30 @@
-{}
+{
+  "axes": {
+    "deps": [
+      "scales"
+    ],
+    "bytes": 2543
+  },
+  "controls": {
+    "deps": [],
+    "bytes": 4841
+  },
+  "layout": {
+    "deps": [],
+    "bytes": 3048
+  },
+  "legend": {
+    "deps": [
+      "scales"
+    ],
+    "bytes": 3406
+  },
+  "scales": {
+    "deps": [],
+    "bytes": 2549
+  },
+  "tooltip": {
+    "deps": [],
+    "bytes": 3068
+  }
+}

@@ -108,8 +108,8 @@ pub enum BundleWarningKind {
     /// The author's reader stylesheet was refused (a remote or escaping
     /// url(), @import, or script); the page keeps the theme alone.
     ReaderStyle,
-    /// The article's live equations and the sidecar disagree; their results
-    /// show `?` and stay static.
+    /// The article's live equations or document params and the sidecar
+    /// disagree; those values show `?` or stay as converted, and static.
     LiveEquation,
 }
 
@@ -1082,6 +1082,12 @@ fn plan_runtime(
         (None, None) => unreachable!("a custom runtime is always read"),
     };
     let bound = crate::runtimes::bind(w, m)?;
+    if let Some(b) = w.binds.iter().find(|b| m.params.contains_key(&b.local)) {
+        return Err(format!(
+            "widget {id}: bind= local name `{}` is one of the runtime's own params, which cannot follow a document param",
+            b.local
+        ));
+    }
     if let Some(why) = custom.and_then(|v| v.verdict.as_ref()) {
         p.fall_back(&r, &id, why.clone());
         return Ok((None, None, Vec::new()));
@@ -1328,6 +1334,17 @@ fn plan_widget(
     j.insert("alt".into(), w.alt.clone().into());
     if w.kind != WidgetType::Html {
         j.insert("sources".into(), Value::Object(sources));
+    }
+    if !w.binds.is_empty() {
+        j.insert(
+            "params".into(),
+            Value::Object(
+                w.binds
+                    .iter()
+                    .map(|b| (b.local.clone(), b.param.clone().into()))
+                    .collect(),
+            ),
+        );
     }
     if w.kind != WidgetType::Html {
         match bound_options {
@@ -1870,6 +1887,10 @@ fn article_warnings(
             Issue::Equations(why) => BundleWarning {
                 kind: BundleWarningKind::LiveEquation,
                 message: format!("the live equations could not be filled in ({why}); their results show ?"),
+            },
+            Issue::Params(why) => BundleWarning {
+                kind: BundleWarningKind::LiveEquation,
+                message: format!("the document params could not be filled in ({why})"),
             },
             Issue::Figure(w) => BundleWarning {
                 kind: BundleWarningKind::Figure,
@@ -2425,11 +2446,22 @@ fn export_inner(
         "widgets".into(),
         Value::Array(planned.iter().map(|p| p.json.clone()).collect()),
     );
-    let equations = sidecar
+    let (equations, doc_params) = sidecar
         .as_deref()
         .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| s.equations)
+        .map(|s| (s.equations, s.params))
         .unwrap_or_default();
+    if !doc_params.is_empty() {
+        manifest.insert(
+            "params".into(),
+            Value::Object(
+                doc_params
+                    .iter()
+                    .map(|p| (p.name.clone(), p.to_document_json()))
+                    .collect(),
+            ),
+        );
+    }
     if !equations.is_empty() {
         manifest.insert(
             "equations".into(),
@@ -2559,7 +2591,7 @@ fn export_inner(
                 theme: &theme,
                 theme_css: &theme_css,
                 author_css: &author_css,
-                equations: !equations.is_empty(),
+                expr: !equations.is_empty() || !doc_params.is_empty(),
                 plates: &plates,
                 kit: !kit_files.is_empty(),
             });
@@ -2656,7 +2688,7 @@ fn export_inner(
                 theme: &theme,
                 theme_css: &theme_css,
                 author_css: &author_css,
-                equations: !equations.is_empty(),
+                expr: !equations.is_empty() || !doc_params.is_empty(),
                 plates: &plates,
                 kit: !kit_files.is_empty(),
             });

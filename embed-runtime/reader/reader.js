@@ -1,3 +1,69 @@
+// Document params (bridge protocol 2), shared by every part of the page:
+// the widget frames, the inline live equations, and the values and controls
+// a paper places in its text. The manifest declares each param once
+// (`params`: its type, rules, default and one owner, `paper` or a widget
+// id). The store holds every value; `set` takes a change only from the
+// owner and within the rules, and tells every listener with its source.
+var mfwParams = (function () {
+  'use strict';
+  var manifest = {};
+  try {
+    var el = document.getElementById('mfw-manifest');
+    manifest = el ? JSON.parse(el.textContent) || {} : {};
+  } catch (_) {
+    manifest = {};
+  }
+  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
+  var params = {},
+    listeners = [];
+  function valueOk(spec, v) {
+    if (spec.type === 'boolean') return typeof v === 'boolean';
+    if (spec.type === 'string') {
+      if (typeof v !== 'string' || v.length > (spec.maxLength || 200)) return false;
+      return !Array.isArray(spec.enum) || spec.enum.indexOf(v) >= 0;
+    }
+    if (typeof v !== 'number' || !isFinite(v)) return false;
+    if (spec.type === 'integer' && Math.floor(v) !== v) return false;
+    if (spec.type !== 'number' && spec.type !== 'integer') return false;
+    if (typeof spec.minimum === 'number' && v < spec.minimum) return false;
+    return !(typeof spec.maximum === 'number' && v > spec.maximum);
+  }
+  Object.keys(declared).forEach(function (n) {
+    var spec = declared[n];
+    if (spec && typeof spec === 'object' && valueOk(spec, spec.default)) {
+      params[n] = { spec: spec, value: spec.default };
+    }
+  });
+  return {
+    /** The param's rules, or undefined when the page has no such param. */
+    spec: function (name) {
+      return params[name] && params[name].spec;
+    },
+    /** The param's current value. */
+    get: function (name) {
+      return params[name] && params[name].value;
+    },
+    /** Sets the value for `source` (`paper` or a widget id): null when it
+     *  took, else why not. Listeners hear `(name, value, source)`. */
+    set: function (name, value, source) {
+      var p = params[name];
+      if (!p) return 'no such param';
+      if (p.spec.owner !== source) return 'it belongs to ' + p.spec.owner;
+      if (!valueOk(p.spec, value)) return 'the value breaks its rules';
+      if (p.value === value) return null;
+      p.value = value;
+      listeners.forEach(function (f) {
+        f(name, value, source);
+      });
+      return null;
+    },
+    /** Calls `f(name, value, source)` after every change. */
+    listen: function (f) {
+      listeners.push(f);
+    },
+  };
+})();
+
 (function () {
   'use strict';
   var FOLDER = __FOLDER__;
@@ -77,33 +143,12 @@
     if (w && typeof w.id === 'string') widgets[w.id] = w;
   });
   var frames = [];
-  // Document params (bridge protocol 2). The manifest declares each param
-  // once (`params`: its type, rules, default and one owner, `paper` or a
-  // widget id), and each widget the params it binds (`widget.params`: its
-  // local name to the document's). The reader holds every value and relays
-  // a change from its owner to every other widget that binds it; a write
-  // from anyone else, or a value outside the param's rules, is dropped and
-  // logged. A widget mounted later gets the current value in its init.
-  var params = {};
-  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
-  function valueOk(spec, v) {
-    if (spec.type === 'boolean') return typeof v === 'boolean';
-    if (spec.type === 'string') {
-      if (typeof v !== 'string' || v.length > (spec.maxLength || 200)) return false;
-      return !Array.isArray(spec.enum) || spec.enum.indexOf(v) >= 0;
-    }
-    if (typeof v !== 'number' || !isFinite(v)) return false;
-    if (spec.type === 'integer' && Math.floor(v) !== v) return false;
-    if (spec.type !== 'number' && spec.type !== 'integer') return false;
-    if (typeof spec.minimum === 'number' && v < spec.minimum) return false;
-    return !(typeof spec.maximum === 'number' && v > spec.maximum);
-  }
-  Object.keys(declared).forEach(function (n) {
-    var spec = declared[n];
-    if (spec && typeof spec === 'object' && valueOk(spec, spec.default)) {
-      params[n] = { spec: spec, value: spec.default };
-    }
-  });
+  // Each widget binds params under its own local names (`widget.params`:
+  // local name to the document's). The reader relays every change (from
+  // the owner, through mfwParams) to every other widget that binds the
+  // param; a write from anyone else, or a value outside the param's rules,
+  // is dropped and logged. A widget mounted later gets the current value in
+  // its init.
   function bindsOf(w) {
     return w && w.params && typeof w.params === 'object' ? w.params : {};
   }
@@ -112,10 +157,9 @@
     var b = bindsOf(w),
       out = {};
     Object.keys(b).forEach(function (local) {
-      var p = params[b[local]];
-      if (!p) return;
-      var s = p.spec,
-        e = { value: p.value, writable: s.owner === w.id, type: s.type };
+      var s = mfwParams.spec(b[local]);
+      if (!s) return;
+      var e = { value: mfwParams.get(b[local]), writable: s.owner === w.id, type: s.type };
       ['minimum', 'maximum', 'step', 'enum'].forEach(function (k) {
         if (s[k] !== undefined) e[k] = s[k];
       });
@@ -126,25 +170,26 @@
   function refuse(w, local, why) {
     console.warn('maleficium: widget ' + w.id + ' cannot set param ' + local + ': ' + why);
   }
-  // A change the owner made: every other initialised protocol 2 frame that
-  // binds the param hears it under its own local name.
+  // A widget's own write, under its local name.
   function setParam(rec, local, value) {
     var w = widgets[rec.id],
-      name = bindsOf(w)[local],
-      p = params[name];
-    if (typeof local !== 'string' || !p) return refuse(w, String(local), 'it binds no such param');
-    if (p.spec.owner !== w.id) return refuse(w, local, 'it belongs to ' + p.spec.owner);
-    if (!valueOk(p.spec, value)) return refuse(w, local, 'the value breaks its rules');
-    if (p.value === value) return;
-    p.value = value;
+      name = bindsOf(w)[local];
+    if (typeof local !== 'string' || !name || !mfwParams.spec(name))
+      return refuse(w, String(local), 'it binds no such param');
+    var why = mfwParams.set(name, value, w.id);
+    if (why) refuse(w, local, why);
+  }
+  // A change from anyone: every other initialised protocol 2 frame that
+  // binds the param hears it under its own local name.
+  mfwParams.listen(function (name, value, source) {
     frames.forEach(function (f) {
-      if (f === rec || f.protocol !== 2 || !f.inited) return;
+      if (f.id === source || f.protocol !== 2 || !f.inited) return;
       var b = bindsOf(widgets[f.id]);
       Object.keys(b).forEach(function (l) {
         if (b[l] === name) f.win.postMessage({ mfw: 1, type: 'param', name: l, value: value }, '*');
       });
     });
-  }
+  });
   // A widget that fails gives its place back to the poster: the frame is
   // hidden again and the caption says so. A figure goes live only when its
   // widget reports painted (`status loaded`): until then the poster covers
@@ -508,6 +553,11 @@
       entry: 'equations/index.html',
       options: { equation: eq, mathml: math.outerHTML },
       sources: {},
+      // The document params it uses, each under its own name.
+      params: (eq.params || []).reduce(function (b, p) {
+        if (p.document) b[p.name] = p.name;
+        return b;
+      }, {}),
     };
   });
   // Widgets mount lazily: each figure shows its poster until it comes near
@@ -1046,11 +1096,14 @@
 })();
 
 // Live equations (manifest.equations) with mode=inline: under each one, a slider and a
-// number box per param and a reset. Moving one rewrites the param's tokens
+// number box per param of its own and a reset. Moving one rewrites the param's tokens
 // and recomputes every result in the equation's MathML in place, with the
 // formula interpreter the page carries as mfwExpr (embed-runtime/src/
-// expr.ts: data, never eval). The article holds the PDF's values, so with
-// scripts off it reads as the PDF does.
+// expr.ts: data, never eval). A document param the equation uses has no
+// control there: the equation follows mfwParams. Each document param the
+// paper owns also shows its value where the text names it, and a slider
+// and number box where the text places its control. The article holds the
+// PDF's values, so with scripts off it reads as the PDF does.
 (function () {
   'use strict';
   var expr = window.mfwExpr;
@@ -1062,7 +1115,7 @@
     manifest = {};
   }
   var eqs = Array.isArray(manifest.equations) ? manifest.equations : [];
-  if (!expr || !eqs.length) return;
+  if (!expr) return;
   function shown(v, places) {
     var s = expr.format(v, places);
     return s === null ? '?' : s.replace(/^-/, '−');
@@ -1075,13 +1128,17 @@
     var names = eq.params.map(function (p) {
       return p.name;
     });
+    var own = eq.params.filter(function (p) {
+      return !p.document;
+    });
     var results = (eq.results || []).map(function (r) {
       var p = expr.parse(String(r.formula), names);
       return { n: r.n, places: r.places, expr: p.ok ? p.expr : null };
     });
     var values = {};
     eq.params.forEach(function (p) {
-      values[p.name] = p.default;
+      var v = p.document ? mfwParams.get(p.name) : undefined;
+      values[p.name] = typeof v === 'number' ? v : p.default;
     });
     var controls = document.createElement('div');
     controls.className = 'm-liveeq-controls';
@@ -1100,6 +1157,7 @@
         Array.prototype.forEach.call(math.querySelectorAll('.m-param-' + p.name), function (t) {
           t.textContent = text;
         });
+        if (!inputs[p.name]) return;
         inputs[p.name].range.value = String(values[p.name]);
         inputs[p.name].number.value = String(values[p.name]);
       });
@@ -1114,7 +1172,7 @@
       });
       if (announce) live.textContent = said.join(', ');
     }
-    eq.params.forEach(function (p) {
+    own.forEach(function (p) {
       var row = document.createElement('label');
       row.className = 'm-liveeq-param';
       var name = document.createElement('span');
@@ -1148,20 +1206,87 @@
       row.appendChild(number);
       controls.appendChild(row);
     });
-    var reset = document.createElement('button');
-    reset.type = 'button';
-    reset.className = 'm-liveeq-reset';
-    reset.textContent = 'Reset';
-    reset.addEventListener('click', function () {
-      eq.params.forEach(function (p) {
-        values[p.name] = p.default;
+    if (own.length) {
+      var reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'm-liveeq-reset';
+      reset.textContent = 'Reset';
+      reset.addEventListener('click', function () {
+        own.forEach(function (p) {
+          values[p.name] = p.default;
+        });
+        update(true);
       });
-      update(true);
-    });
-    controls.appendChild(reset);
+      controls.appendChild(reset);
+    }
+    // An equation with no param of its own gets no controls, only the
+    // region that announces its results.
     controls.appendChild(live);
     var host = math.closest('table.ltx_equation') || math;
-    host.parentNode.insertBefore(controls, host.nextSibling);
+    host.parentNode.insertBefore(own.length ? controls : live, host.nextSibling);
+    mfwParams.listen(function (name, value) {
+      if (
+        !eq.params.some(function (p) {
+          return p.document && p.name === name;
+        })
+      )
+        return;
+      values[name] = value;
+      update(true);
+    });
     update(false);
+  });
+
+  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
+  Object.keys(declared).forEach(function (name) {
+    var spec = mfwParams.spec(name);
+    if (!spec || spec.owner !== 'paper' || spec.type !== 'number') return;
+    var places = typeof spec.places === 'number' ? spec.places : 0;
+    var texts = document.querySelectorAll('.m-docparam-' + name);
+    var inputs = [];
+    Array.prototype.forEach.call(
+      document.querySelectorAll('.m-paramcontrol-' + name),
+      function (h) {
+        var range = document.createElement('input');
+        range.type = 'range';
+        range.className = 'm-paramcontrol-range';
+        var number = document.createElement('input');
+        number.type = 'number';
+        number.className = 'm-paramcontrol-number';
+        [range, number].forEach(function (i) {
+          i.min = String(spec.minimum);
+          i.max = String(spec.maximum);
+          i.step = String(spec.step);
+        });
+        range.setAttribute('aria-label', name);
+        number.setAttribute('aria-label', name + ' value');
+        range.addEventListener('input', function () {
+          mfwParams.set(name, Number(range.value), 'paper');
+        });
+        number.addEventListener('change', function () {
+          var v = Number(number.value);
+          if (number.value !== '' && isFinite(v))
+            mfwParams.set(name, Math.min(spec.maximum, Math.max(spec.minimum, v)), 'paper');
+          show(mfwParams.get(name));
+        });
+        h.textContent = '';
+        h.appendChild(range);
+        h.appendChild(number);
+        inputs.push(range, number);
+      },
+    );
+    function show(v) {
+      var text = shown(v, places);
+      Array.prototype.forEach.call(texts, function (t) {
+        t.textContent = text;
+      });
+      inputs.forEach(function (i) {
+        i.value = String(v);
+      });
+    }
+    mfwParams.listen(function (n, v) {
+      if (n === name) show(v);
+    });
+    show(mfwParams.get(name));
   });
 })();

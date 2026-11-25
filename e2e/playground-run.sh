@@ -129,10 +129,15 @@ EXPECT = {  # id: (type, runtime, label)
     "chart-inline": ("chart", "chart@1", ""),
     "fig-pair-a": ("chart", "chart@1", ""),
     "fig-pair-b": ("chart", "chart@1", ""),
+    "fig-cutoff": ("chart", "chart@1", "fig:cutoff"),
 }
 check("sidecar lists every widget", {w[1] for w in rows} == set(EXPECT), str([w[1] for w in rows]))
 leqs = [l.split("|")[1] for l in lines if l.startswith("liveeq|")]
-check("sidecar records the live equations", leqs == ["eq-binary-entropy", "eq-parabola"], str(leqs))
+check("sidecar records the live equations", leqs == ["eq-binary-entropy", "eq-parabola", "eq-margin", "eq-gap"], str(leqs))
+docs = [l for l in lines if l.split("|")[0] in ("docparam", "bind", "docref")]
+check("sidecar records the document param, its bind and the equations using it",
+      docs == ["docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80", "docref|eq-margin|cutoff",
+               "docref|eq-gap|cutoff", "bind|fig-cutoff|cutoff|cutoff"], str(docs))
 by_id = {w[1]: w for w in rows}
 # A built-in with no package hook is recorded custom and listed as itself.
 src = os.path.join(os.environ["DEVROOT"], "embed-runtime/src")

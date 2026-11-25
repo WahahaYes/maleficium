@@ -1,0 +1,25 @@
+this.mkit=this.mkit||{},this.mkit.controls=(function(e){Object.defineProperty(e,Symbol.toStringTag,{value:`Module`});function t(e,t){for(let[n,r]of Object.entries(t))r!=null&&r!==!1&&e.setAttribute(n,r===!0?``:String(r))}function n(e,t){for(let n of t)n!=null&&n!==!1&&e.append(typeof n==`string`?document.createTextNode(n):n)}function r(e,r={},...i){let a=document.createElement(e);return t(a,r),n(a,i),a}function i(e,t){if(document.getElementById(e))return;let n=document.createElement(`style`);n.id=e,n.textContent=t,document.head.append(n)}var a=`
+.mkit-control { display: flex; flex-direction: column; gap: var(--m-space-1, 4px); min-width: 0;
+  font: var(--m-size-small, 13px) / var(--m-leading, 1.4) var(--m-font-body, system-ui, sans-serif); color: var(--m-figure-ink); }
+.mkit-control > .mkit-head { display: flex; justify-content: space-between; gap: var(--m-space-2, 8px); }
+.mkit-control .mkit-value { font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg)); }
+.mkit-control input[type=range] { width: 100%; margin: 0; accent-color: var(--m-figure-accent); min-height: 24px; }
+.mkit-control.mkit-inline { flex-direction: row; align-items: center; }
+.mkit-control select, .mkit-button { font: inherit; color: inherit; min-height: 32px; padding: 2px var(--m-space-2, 8px);
+  background: var(--m-figure-surface); border: 1px solid color-mix(in srgb, var(--m-figure-ink) 25%, var(--m-figure-bg));
+  border-radius: var(--m-radius, 4px); }
+.mkit-button { cursor: pointer; }
+.mkit-button:hover { border-color: var(--m-figure-accent); }
+.mkit-button:active { background: color-mix(in srgb, var(--m-figure-accent) 16%, var(--m-figure-surface)); }
+.mkit-button.mkit-primary { background: var(--m-figure-accent); border-color: var(--m-figure-accent); color: var(--m-figure-bg); }
+.mkit-toggle { position: relative; display: inline-flex; flex: none; width: 36px; height: 20px; }
+.mkit-toggle input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.mkit-toggle .mkit-track { width: 100%; height: 100%; border-radius: 10px; box-sizing: border-box; pointer-events: none;
+  background: var(--m-figure-surface); border: 1px solid color-mix(in srgb, var(--m-figure-ink) 30%, var(--m-figure-bg)); transition: background .12s; }
+.mkit-toggle .mkit-track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%;
+  background: color-mix(in srgb, var(--m-figure-ink) 60%, var(--m-figure-bg)); transition: transform .12s, background .12s; }
+.mkit-toggle input:checked + .mkit-track { background: var(--m-figure-accent); border-color: var(--m-figure-accent); }
+.mkit-toggle input:checked + .mkit-track::after { transform: translateX(16px); background: var(--m-figure-bg); }
+.mkit-control :focus-visible, .mkit-button:focus-visible, .mkit-toggle input:focus-visible + .mkit-track { outline: 2px solid var(--m-figure-accent); outline-offset: 2px; }
+@media (pointer: coarse) { .mkit-control input[type=range], .mkit-control select, .mkit-button { min-height: 44px; } .mkit-toggle { width: 48px; height: 28px; } }
+`;function o(e,t,n,r){if(Number.isNaN(e))return t;let i=Math.min(n,Math.max(t,e));if(r&&r>0){i=t+Math.round((i-t)/r)*r,i=Math.min(n,i);let e=(String(r).split(`.`)[1]??``).length;i=Number(i.toFixed(e))}return i}function s(e){i(`mkit-controls`,a);let t=e.format??String,n=r(`input`,{type:`range`,min:e.min,max:e.max,step:e.step??`any`}),s=r(`span`,{class:`mkit-value`}),c=r=>{let i=o(r,e.min,e.max,e.step);n.value=String(i),s.textContent=t(i)};return c(e.value??e.min),n.addEventListener(`input`,()=>{let r=o(Number(n.value),e.min,e.max,e.step);s.textContent=t(r),e.onInput?.(r)}),{el:r(`label`,{class:`mkit-control`},r(`span`,{class:`mkit-head`},r(`span`,{},e.label),s),n),value:()=>o(Number(n.value),e.min,e.max,e.step),set:c}}function c(e){i(`mkit-controls`,a);let t=r(`input`,{type:`checkbox`,role:`switch`});return t.checked=e.value??!1,t.addEventListener(`change`,()=>e.onChange?.(t.checked)),{el:r(`label`,{class:`mkit-control mkit-inline`},r(`span`,{class:`mkit-toggle`},t,r(`span`,{class:`mkit-track`})),r(`span`,{},e.label)),value:()=>t.checked,set:e=>{t.checked=e}}}function l(e){i(`mkit-controls`,a);let t=e.options.map(e=>typeof e==`string`?{value:e,label:e}:e),n=r(`select`,{},...t.map(e=>r(`option`,{value:e.value},e.label))),o=e=>{n.value=t.some(t=>t.value===e)?e:t[0]?.value??``};return o(e.value??``),n.addEventListener(`change`,()=>e.onChange?.(n.value)),{el:r(`label`,{class:`mkit-control`},r(`span`,{},e.label),n),value:()=>n.value,set:o}}function u(e){i(`mkit-controls`,a);let t=r(`button`,{type:`button`,class:e.primary?`mkit-button mkit-primary`:`mkit-button`},e.label);return t.addEventListener(`click`,()=>e.onClick?.()),t}return e.button=u,e.select=l,e.slider=s,e.snap=o,e.toggle=c,e})({});

@@ -155,6 +155,14 @@ pub struct WidgetOption {
     pub value: String,
 }
 
+/// A document param the widget follows (`bind={<local>=<param>}`): the
+/// reader gives it the param's value under its own local name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+pub struct WidgetBind {
+    pub local: String,
+    pub param: String,
+}
+
 /// Extra origins a widget declares it needs, as `widget.json` writes them
 /// (an `html` widget may also give frame and resource origins as macro
 /// options). A host renders these into that widget's policy only; they are
@@ -225,6 +233,10 @@ pub struct Widget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub line_width: Option<f64>,
+    /// The document params it follows; absent when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<WidgetBind>>", optional)]
+    pub binds: Vec<WidgetBind>,
 }
 
 impl Widget {
@@ -264,6 +276,8 @@ pub struct Record {
     pub plate: Option<String>,
     /// From the widget's `line|` line, in points.
     pub line_width: Option<f64>,
+    /// From the widget's `bind|` lines, in order.
+    pub binds: Vec<WidgetBind>,
 }
 
 fn opt(s: &str) -> Option<String> {
@@ -342,13 +356,14 @@ fn check_custom(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-/// A parsed sidecar: the widget records and the live equations in document
-/// order, and the theme the package recorded (None from a sidecar without
-/// theme lines).
+/// A parsed sidecar: the widget records, the live equations and the
+/// document params in document order, and the theme the package recorded
+/// (None from a sidecar without theme lines).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidecar {
     pub records: Vec<Record>,
     pub equations: Vec<crate::liveeq::Equation>,
+    pub params: Vec<crate::liveeq::Param>,
     pub theme: Option<crate::theme::Theme>,
 }
 
@@ -365,6 +380,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
     }
     let mut out: Vec<Record> = Vec::new();
     let mut equations = Vec::new();
+    let mut params = Vec::new();
     let mut theme = crate::theme::Lines::default();
     let mut style: Option<String> = None;
     for (n, line) in lines.enumerate() {
@@ -374,7 +390,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         let f: Vec<&str> = line.split('|').collect();
         if crate::liveeq::is_record(f[0]) {
-            crate::liveeq::add_record(&mut equations, n, line)?;
+            crate::liveeq::add_record(&mut equations, &mut params, n, line)?;
             continue;
         }
         if f[0] == "theme" {
@@ -401,6 +417,40 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
                 format!("widget sidecar line {n}: plate for unknown widget `{id}`")
             })?;
             r.plate = Some(hex.to_ascii_uppercase());
+            continue;
+        }
+        if f[0] == "bind" {
+            // `bind|<id>|<local>|<param>`: a document param the widget
+            // follows, after its widget line.
+            if f.len() != 4 {
+                return Err(format!(
+                    "widget sidecar line {n}: a bind record names a widget, a local name and a param"
+                ));
+            }
+            let (id, local, param) = (f[1], f[2], f[3]);
+            if !params
+                .iter()
+                .any(|p: &crate::liveeq::Param| p.name == param)
+            {
+                return Err(format!(
+                    "widget {id}: binds `{param}`, which is not a document param"
+                ));
+            }
+            if !crate::runtimes::valid_option_key(local) {
+                return Err(format!(
+                    "widget {id}: bind local name `{local}` is not a plain word"
+                ));
+            }
+            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                format!("widget sidecar line {n}: bind for unknown widget `{id}`")
+            })?;
+            if r.binds.iter().any(|b| b.local == local) {
+                return Err(format!("widget {id}: binds `{local}` twice"));
+            }
+            r.binds.push(WidgetBind {
+                local: local.to_string(),
+                param: param.to_string(),
+            });
             continue;
         }
         if f[0] == "line" {
@@ -528,6 +578,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
             alt: f[10].to_string(),
             plate: None,
             line_width: None,
+            binds: Vec::new(),
         };
         if kind == WidgetType::Custom {
             check_custom(&record)?;
@@ -558,6 +609,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
     Ok(Sidecar {
         records: out,
         equations,
+        params,
         theme,
     })
 }
@@ -962,6 +1014,7 @@ pub fn read(
             csp,
             plate: r.plate,
             line_width: r.line_width,
+            binds: r.binds,
         });
     }
     out.sort_by(|a, b| {

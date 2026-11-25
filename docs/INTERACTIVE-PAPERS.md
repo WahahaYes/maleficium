@@ -38,6 +38,27 @@ A `liveequation` is a display equation whose numbers a reader can change:
 
 Formulas are arithmetic that TeX also evaluates, so the PDF needs nothing beyond the package: numbers, the equation's params, `pi`, `+ - * / ^`, comparisons, `&& || !`, `? :` and `abs exp ln sqrt sin cos tan asin acos atan floor ceil trunc sign round min max`. Write `*` between factors (`2*k`, not `2k`). A formula the language refuses, or a default outside its range, fails the compile. The compile warns when a result is undefined somewhere in a param's range (`ln(x)` at `x = 0`) or needs more room there than its static value; raise `digits=` or narrow the range.
 
+## Document params
+
+A document param is a number the whole paper shares: its text, its live equations and its widgets follow it.
+
+```latex
+The cutoff is \maleficiumparam{threshold}{0.5}[0,1,0.05].
+Move it: \paramcontrol{threshold}.
+
+\begin{liveequation}[id=eq-share]
+  s = \liveresult{1 - threshold} \quad\text{at}\quad \maleficiumparam{threshold}
+\end{liveequation}
+
+\interactiveruntime[runtime=chart@1, alt={Scores above the cutoff},
+  bind={cutoff=threshold}]{charts/scores.vl.json}
+```
+
+- **Declare it** outside any equation, before its first use, with `\maleficiumparam{name}{default}[min,max,step]` (the same numbers as an equation's param). Its name is a lowercase letter then up to 23 lowercase letters or digits. The declaration typesets the default in the text, and `\maleficiumparam{name}` typesets it again. The PDF shows the default everywhere.
+- **Place its control** with `\paramcontrol{name}`: the exported paper puts a slider and a number box there, and the PDF prints the default. A param without a control still shows its value in the text, and bound widgets still follow it.
+- **In a live equation**, `\maleficiumparam{name}` with no default uses the document param. The equation has no control of its own for it and recomputes when the param moves.
+- **In a widget**, `bind={<local>=<name>, ...}` gives the widget the param under its own local name, read-only. `chart@1` sets the spec's param of that name (a Vega-Lite `params` entry, or a Vega signal), so a condition like `datum.score > cutoff` follows the paper. A custom runtime receives bound params over bridge protocol 2 ([RUNTIMES.md](RUNTIMES.md)). A local name may not be one of the runtime's own params.
+
 ## Posters
 
 In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, and HTML widgets). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
