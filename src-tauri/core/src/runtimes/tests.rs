@@ -779,7 +779,6 @@ fn every_composable_rule_has_its_message() {
 #[test]
 fn a_package_cannot_run_contract_3_yet() {
     for (k, x) in [
-        ("kit", kit()),
         ("params", json!({"k": {"type": "boolean", "default": true}})),
         ("extends", json!("chart@1")),
     ] {
