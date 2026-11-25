@@ -234,7 +234,7 @@ for bad_doc, want in [("bad-duplicate.tex", "Duplicate widget id"),
                       ("bad-liveeq-implicit.tex", "implicit multiplication is not allowed in `2k'"),
                       ("bad-liveeq-name.tex", "unknown name 'q' in `q+1'"),
                       ("bad-liveeq-range.tex", "default 3 is outside [0,2]"),
-                      ("bad-liveeq-noparam.tex", "declares no param"),
+                      ("bad-liveeq-noparam.tex", "declares or uses no param"),
                       ("bad-liveeq-outside.tex", "\\liveresult is only allowed inside liveequation"),
                       ("bad-liveeq-undefined.tex", "is undefined at the defaults: `ln(k)'"),
                       # Reader flags: one document per .sty message.
