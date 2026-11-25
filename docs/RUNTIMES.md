@@ -64,6 +64,8 @@ Runtime to host:
 
 A document param has one owner: the paper, or one widget. The bundle manifest's `params` gives each param's type, rules, default and owner, and each widget's `params` maps its local names to the document's. In protocol 2, `init` carries every param the widget binds under its local name: `{value, writable, type, minimum?, maximum?, step?, enum?}`, where `writable` is true only for the owner. The reader holds the values. It relays an owner's `param-set` to every other widget that binds the param, and a widget that starts later gets the current value in its `init`. A `param-set` from a widget that does not own the param, for a name it does not bind, or with a value outside the param's rules is dropped, and the reader logs a warning. Values are strings of up to 200 characters, finite numbers or booleans.
 
+A paper's own params are declared in its TeX ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md), "Document params"): numbers, owned by `paper`, so no widget may write them. The author binds one to a widget with `bind={<local>=<name>}`, and the runtime decides what its local name means. A local name may not be one of the runtime's own `params`.
+
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
 
 The reference implementation is `embed-runtime/src/bridge.ts`. Authors cannot import it; the scaffold copies its built form, `bridge.js`, into every draft.
