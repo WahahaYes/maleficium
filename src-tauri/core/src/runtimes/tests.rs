@@ -191,11 +191,24 @@ fn every_manifest_rule_has_its_message() {
         ),
         (
             with(good(), &["contract"], json!(2)),
-            "contract must be 1, found 2",
+            "contract must be 1 or 3, found 2",
         ),
         (
             with(good(), &["contract"], json!("1")),
-            "contract must be 1, found \"1\"",
+            "contract must be 1 or 3, found \"1\"",
+        ),
+        (with(good(), &["kit"], kit()), "`kit` needs contract 3"),
+        (
+            with(
+                good(),
+                &["params"],
+                json!({"k": {"type": "integer", "default": 1}}),
+            ),
+            "`params` needs contract 3",
+        ),
+        (
+            with(good(), &["extends"], json!("chart@1")),
+            "`extends` needs contract 3",
         ),
         (without(good(), &["contract"]), "missing field `contract`"),
         (without(good(), &["vendored"]), "missing field `vendored`"),
@@ -597,7 +610,7 @@ fn a_package_stays_on_contract_1() {
         let e = err(with(v.clone(), path, x));
         assert!(e.contains(msg), "{e}");
     }
-    assert!(err(with(v, &["contract"], json!(2))).contains("contract must be 1, found 2"));
+    assert!(err(with(v, &["contract"], json!(2))).contains("contract must be 1 or 3, found 2"));
 }
 
 #[test]
@@ -611,13 +624,173 @@ fn a_package_names_each_vendored_licence() {
     );
 }
 
+fn kit() -> Value {
+    json!({"version": "m-kit@1", "modules": ["controls", "chart"]})
+}
+
+fn composable() -> Value {
+    let v = with(good(), &["contract"], json!(3));
+    let v = with(v, &["kit"], kit());
+    let v = with(
+        v,
+        &["params"],
+        json!({"k": {"type": "integer", "default": 3, "minimum": 0, "maximum": 9, "step": 1}}),
+    );
+    with(v, &["extends"], json!("chart@1"))
+}
+
 #[test]
-fn composable_keys_are_reserved() {
+fn contract_3_adds_kit_params_and_extends() {
+    let m = parse(&composable()).unwrap();
+    let pin = m.kit.as_ref().unwrap();
+    assert_eq!(pin.version, "m-kit@1");
+    assert_eq!(pin.modules, ["controls", "chart"]);
+    assert_eq!(m.params["k"].default, json!(3));
+    assert_eq!(m.params["k"].step, Some(1.0));
+    assert_eq!(m.extends.as_deref(), Some("chart@1"));
+    let out = serde_json::to_value(&m).unwrap();
+    assert_eq!(out["kit"], kit());
+    assert_eq!(out["extends"], "chart@1");
+    // Contract 1 manifests serialize as before: no composable keys.
+    let plain = serde_json::to_value(parse(&good()).unwrap()).unwrap();
     for k in ["kit", "params", "extends"] {
-        let e = err(with(good(), &[k], json!({})));
-        assert!(
-            e.ends_with(&format!("`{k}` is reserved for a later contract")),
-            "{e}"
+        assert!(plain.get(k).is_none(), "{k}");
+    }
+    // Contract 3 with none of them is contract 1's manifest.
+    let bare = parse(&with(good(), &["contract"], json!(3))).unwrap();
+    assert_eq!(bare, parse(&good()).unwrap());
+}
+
+#[test]
+fn every_composable_rule_has_its_message() {
+    let v = composable();
+    let p = |x: Value| with(v.clone(), &["params", "k"], x);
+    let cases: Vec<(Value, &str)> = vec![
+        (
+            with(v.clone(), &["kit", "version"], json!("kit@1")),
+            "kit.version `kit@1` is not m-kit@<major>",
+        ),
+        (
+            with(v.clone(), &["kit", "version"], json!("m-kit")),
+            "is not m-kit@<major>",
+        ),
+        (
+            with(v.clone(), &["kit", "version"], json!("m-kit@2")),
+            "kit.version m-kit@2 is not one this build has (m-kit@1)",
+        ),
+        (
+            with(v.clone(), &["kit", "modules"], json!([])),
+            "kit.modules must list 1 to 10 modules",
+        ),
+        (
+            with(v.clone(), &["kit", "modules"], json!(["charts"])),
+            "kit.modules: `charts` is not a kit module",
+        ),
+        (
+            with(v.clone(), &["kit", "modules"], json!(["chart", "chart"])),
+            "kit.modules lists `chart` twice",
+        ),
+        (
+            with(v.clone(), &["kit", "extra"], json!(1)),
+            "unknown field `extra`",
+        ),
+        (with(v.clone(), &["kit"], json!("m-kit@1")), "invalid type"),
+        (p(json!({"type": "integer"})), "missing field `default`"),
+        (
+            p(json!({"type": "integer", "default": 1, "format": "scale"})),
+            "unknown field `format`",
+        ),
+        (
+            p(json!({"type": "integer", "default": 1, "pdf": true})),
+            "unknown field `pdf`",
+        ),
+        (
+            p(json!({"type": "integer", "default": 12, "maximum": 9})),
+            "params.k: default does not validate: option k=12 is above 9",
+        ),
+        (
+            p(json!({"type": "string", "default": "a", "minimum": 0})),
+            "params.k: minimum and maximum apply to number and integer options only",
+        ),
+        (
+            p(json!({"type": "string", "default": "a", "step": 1})),
+            "params.k: step applies to number and integer params only",
+        ),
+        (
+            p(json!({"type": "number", "default": 1, "step": 0})),
+            "params.k: step must be above 0",
+        ),
+        (
+            p(json!({"type": "integer", "default": 1, "step": 0.5})),
+            "whole for an integer",
+        ),
+        (
+            with(
+                v.clone(),
+                &["params", "rows"],
+                json!({"type": "integer", "default": 1}),
+            ),
+            "params: `rows` is also an option",
+        ),
+        (
+            with(
+                v.clone(),
+                &["params", "poster"],
+                json!({"type": "integer", "default": 1}),
+            ),
+            "params: `poster` is not an allowed param name",
+        ),
+        (
+            with(
+                v.clone(),
+                &["params", "scale"],
+                json!({"type": "number", "default": 1}),
+            ),
+            "params: `scale` is the package's scale option",
+        ),
+        (
+            with(
+                v.clone(),
+                &["params"],
+                Value::Object(
+                    (0..17)
+                        .map(|i| (format!("p{i}"), json!({"type": "boolean", "default": true})))
+                        .collect(),
+                ),
+            ),
+            "params: at most 16 params",
+        ),
+        (
+            with(v.clone(), &["extends"], json!("heat@1")),
+            "extends: `heat@1` is not a built-in runtime",
+        ),
+        (
+            with(v.clone(), &["extends"], json!("chart@9")),
+            "extends: `chart@9` is not a built-in runtime",
+        ),
+    ];
+    for (v, msg) in cases {
+        let e = err(v);
+        assert!(e.starts_with("runtime heat@1: "), "{e}");
+        assert!(e.contains(msg), "{msg}: {e}");
+    }
+}
+
+#[test]
+fn a_package_cannot_run_contract_3_yet() {
+    for (k, x) in [
+        ("kit", kit()),
+        ("params", json!({"k": {"type": "boolean", "default": true}})),
+        ("extends", json!("chart@1")),
+    ] {
+        let v = with(with(good(), &["contract"], json!(3)), &[k], x);
+        parse(&v).unwrap();
+        let e = check_package("heat@1", &package(&v)).unwrap_err();
+        assert_eq!(
+            e,
+            format!(
+                "runtime heat@1: `{k}` is contract 3, which this build checks but cannot run yet"
+            )
         );
     }
 }
@@ -660,6 +833,9 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
         PosterStrategy::Render
     );
     assert!(parse_manifest("chart@1", &builtin().to_string()).is_err());
+    let v = with(with(builtin(), &["contract"], json!(3)), &["kit"], kit());
+    let m = parse_builtin("chart@1", &v.to_string()).unwrap();
+    assert_eq!(m.kit.unwrap().modules, ["controls", "chart"]);
 }
 
 #[test]
@@ -668,7 +844,7 @@ fn every_builtin_rule_has_its_message() {
     let cases = [
         (
             with(v.clone(), &["contract"], json!(1)),
-            "contract must be 2, found 1",
+            "contract must be 2 or 3, found 1",
         ),
         (
             with(v.clone(), &["sources", "data", "repeat"], json!(true)),
@@ -707,7 +883,15 @@ fn every_builtin_rule_has_its_message() {
             ),
             "vendored vega: a built-in lists no files",
         ),
-        (with(v, &["kit"], json!("m-kit@1")), "`kit` is reserved"),
+        (with(v.clone(), &["kit"], kit()), "`kit` needs contract 3"),
+        (
+            with(
+                with(v, &["contract"], json!(3)),
+                &["extends"],
+                json!("table@1"),
+            ),
+            "extends: a built-in extends nothing",
+        ),
     ];
     for (v, msg) in cases {
         let e = builtin_err(v);

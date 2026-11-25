@@ -26,7 +26,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 The manifest names the runtime, its licence, the source files it accepts, its options, and its capabilities. Unknown fields are refused. The parser and every limit (patterns, lengths, counts, the licence allowlist in `LICENSES`, reserved names and option keys) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`). The fields:
 
-- `contract`: `1`.
+- `contract`: `1`, or `3` for the composable fields below.
 - `name`: matches the folder before `@`. `version`: `MAJOR.MINOR.PATCH`, with the major matching the folder.
 - `title`, `description`, `authors`, `license` (from the allowlist).
 - `sources`: the roles the widget binds files to. Each role is `{required, extensions, primary?, maxBytes?, description?}`. Exactly one role is `primary: true`, and it must be required.
@@ -34,7 +34,13 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `capabilities`: `{webgl, wasm?}`. `wasm` defaults to false; see [WebAssembly](#webassembly).
 - `vendored`: each third-party library's name, version, allowlist licence, `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
 
-`kit`, `params` and `extends` are reserved for a later contract. The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`.
+Contract 3 adds three fields. This build checks them, but refuses to install a package that uses any of them until the reader can run it:
+
+- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `controls`, `scales`, `axes`, `legend`, `tooltip`, `layout`, `chart`, `table`, `scene3d` and `video` (`KIT_MODULES`).
+- `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments.
+- `extends`: the built-in this package layers on, such as `chart@1`.
+
+The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit` and `params`; it extends nothing.
 
 ## Bridge messages
 
