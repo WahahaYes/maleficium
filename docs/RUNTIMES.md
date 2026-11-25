@@ -36,7 +36,7 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 
 Contract 3 adds three fields. This build checks them, but refuses to install a package that uses any of them until the reader can run it:
 
-- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `controls`, `scales`, `axes`, `legend`, `tooltip`, `layout`, `chart`, `table`, `scene3d` and `video` (`KIT_MODULES`).
+- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
 - `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments.
 - `extends`: the built-in this package layers on, such as `chart@1`.
 
