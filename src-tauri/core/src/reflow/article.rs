@@ -7,7 +7,8 @@
 //!    [`join::apply`] leaves a `<!--mount:ID-->` marker in each one's place;
 //! 4. the markers become mount units ([`mount_unit`]) right away, before
 //!    anything that drops comments, and the live equations get the values
-//!    the PDF typeset ([`equations::apply`]);
+//!    the PDF typeset ([`equations::apply`]), as do the document params
+//!    ([`docparams::apply`]);
 //! 5. post-processing: the article element alone (no latexml page chrome),
 //!    a contents list after the abstract, in-page links (citations to the
 //!    bibliography, references to figures) made `#fragment` links and dead
@@ -18,6 +19,7 @@
 //! sections stay unnumbered. None of the problems found stops the article:
 //! each becomes an [`Issue`] for the export report.
 
+use super::docparams;
 use super::equations;
 use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
@@ -66,6 +68,9 @@ pub enum Issue {
     Undefined(Vec<UndefinedMacro>),
     /// The live equations and the sidecar disagree: their results show `?`.
     Equations(String),
+    /// The article's document params and the sidecar disagree: those
+    /// values stay as the converter wrote them.
+    Params(String),
 }
 
 /// One undefined macro and how many article spots show its raw TeX.
@@ -253,16 +258,24 @@ pub fn build(input: Input) -> Result<Article, String> {
         .filter(|m| !placed.contains(m.id))
         .collect();
 
-    // Live equations: the values the PDF typeset, from the sidecar.
-    let equations = input
+    // Live equations and document params: the values the PDF typeset,
+    // from the sidecar.
+    let (equations, params) = input
         .sidecar
         .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| s.equations)
+        .map(|s| (s.equations, s.params))
         .unwrap_or_default();
     html = match equations::apply(&html, &equations) {
         Ok(html) => html,
         Err((html, why)) => {
             issues.push(Issue::Equations(why));
+            html
+        }
+    };
+    html = match docparams::apply(&html, &params) {
+        Ok(html) => html,
+        Err((html, why)) => {
+            issues.push(Issue::Params(why));
             html
         }
     };

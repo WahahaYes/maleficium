@@ -47,8 +47,10 @@ fn hostile_formulas_are_refused_without_overflowing() {
 }
 
 const DECAY: &str = "mfw 1
+docparam|scale|-2|-5|5|0.5|1|-2.0
 liveeq|eq-decay|eq:decay|1|inline|Exponential decay with a live rate k
 param|eq-decay|k|0.5|0|2|0.05|2|0.50
+docref|eq-decay|scale
 result|eq-decay|1|1|22.3|100*exp(-3*k)
 liveeq|eq-2|||widget|
 param|eq-2|x|1|0|10|1|0|1
@@ -66,6 +68,14 @@ fn the_sidecar_carries_live_equations() {
     assert_eq!(e.params[0].shown, "0.50");
     assert_eq!((e.params[0].default, e.params[0].places), (0.5, 2));
     assert_eq!(e.results[0].formula, "100*exp(-3*k)");
+    // A document param the equation uses comes in with its fields.
+    assert_eq!(s.params.len(), 1);
+    assert_eq!(e.params[1], s.params[0]);
+    assert!(e.params[1].document && !e.params[0].document);
+    assert_eq!(
+        (e.params[1].default, e.params[1].shown.as_str()),
+        (-2.0, "-2.0")
+    );
     let e = &s.equations[1];
     assert_eq!(
         (e.number.clone(), e.alt.clone(), e.mode),
@@ -125,6 +135,42 @@ fn malformed_live_equation_records_are_refused() {
         (
             "liveeq|eq-a|||inline|\nliveeq|eq-a|||inline|",
             "duplicate equation id",
+        ),
+        ("docparam|Scale|1|0|2|1|0|1", "invalid document param name"),
+        ("docparam|s|1|0|2|1|0", "expected 8"),
+        ("docparam|s|3|0|2|1|0|3", "default in [min, max]"),
+        (
+            "docparam|s|1|0|2|1|0|1\ndocparam|s|1|0|2|1|0|1",
+            "document param `s` twice",
+        ),
+        (
+            "liveeq|eq-a|||inline|\ndocref|eq-a|s",
+            "no document param `s`",
+        ),
+        (
+            "docparam|k|1|0|2|1|0|1\nliveeq|eq-a|||inline|\nparam|eq-a|k|1|0|2|1|0|1\ndocref|eq-a|k",
+            "param `k` twice",
+        ),
+        (
+            "docparam|s|1|0|2|1|0|1\ndocref|eq-a|s",
+            "does not follow its liveeq",
+        ),
+        (
+            format!("{widget}\nbind|eq-decay|cutoff|s").as_str(),
+            "not a document param",
+        ),
+        (
+            format!("docparam|s|1|0|2|1|0|1\n{widget}\nbind|eq-decay|Cut|s").as_str(),
+            "not a plain word",
+        ),
+        (
+            format!("docparam|s|1|0|2|1|0|1\n{widget}\nbind|eq-decay|c|s\nbind|eq-decay|c|s")
+                .as_str(),
+            "binds `c` twice",
+        ),
+        (
+            "docparam|s|1|0|2|1|0|1\nbind|w-9|c|s",
+            "unknown widget `w-9`",
         ),
     ] {
         let e = parse_sidecar(&format!("mfw 1\n{bad}\n")).unwrap_err();

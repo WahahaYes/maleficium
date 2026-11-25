@@ -562,6 +562,7 @@ pub fn typescript() -> String {
         crate::widgets::WidgetRect::decl(&cfg),
         crate::widgets::WidgetSource::decl(&cfg),
         crate::widgets::WidgetOption::decl(&cfg),
+        crate::widgets::WidgetBind::decl(&cfg),
         crate::widgets::WidgetCsp::decl(&cfg),
         crate::widgets::Widget::decl(&cfg),
         WidgetList::decl(&cfg),

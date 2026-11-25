@@ -50,8 +50,9 @@ pub const RESERVED_PREFIXES: [&str; 2] = ["m-", "maleficium"];
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
 /// arguments and the sidecar's `sources` and `primary`. Every other key
 /// belongs to the runtime that declares it.
-pub const MACRO_KEYS: [&str; 10] = [
+pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
+    "bind",
 ];
 /// Licences a runtime and every library it vendors may carry.
 pub const LICENSES: [&str; 10] = [

@@ -111,6 +111,8 @@ export type WidgetSource = { role: string, path: string, };
 
 export type WidgetOption = { key: string, value: string, };
 
+export type WidgetBind = { local: string, param: string, };
+
 export type WidgetCsp = { connectDomains: Array<string>, resourceDomains: Array<string>, frameDomains: Array<string>, };
 
 export type Widget = { id: string, type: WidgetType, 
@@ -150,7 +152,11 @@ plate?: string,
  * placed): the reader gives an author's `width=` as this fraction of
  * its column. Absent from older sidecars.
  */
-lineWidth?: number, };
+lineWidth?: number, 
+/**
+ * The document params it follows; absent when none.
+ */
+binds?: Array<WidgetBind>, };
 
 export type WidgetList = { widgets: Array<Widget>, };
 
