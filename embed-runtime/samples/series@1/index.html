@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Series</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        background: var(--m-figure-bg);
+        color: var(--m-figure-ink);
+        font-family: var(--m-font-body);
+        font-size: var(--m-size-base);
+      }
+      figure {
+        margin: 0;
+        padding: var(--m-space-3);
+      }
+      canvas {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      #msg {
+        color: var(--m-color-error);
+        padding: var(--m-space-2);
+      }
+    </style>
+  </head>
+  <body>
+    <figure>
+      <canvas id="view" width="640" height="300" role="img" aria-label="Data series"></canvas>
+      <div id="controls"></div>
+      <p id="msg" hidden></p>
+    </figure>
+    <script>
+      // The series on a canvas through mkit.scales, its cursor `at` on an
+      // mkit.controls slider. `at` is this runtime's param: private unless
+      // the document binds it. Bound and owned (writable), moving the slider
+      // sets it for the document; bound and not owned, the cursor follows
+      // the document and the slider is disabled.
+      (function () {
+        'use strict';
+        var canvas = document.getElementById('view');
+        var note = document.getElementById('msg');
+        var ctx = canvas.getContext('2d');
+        var series = [];
+        var at = 0;
+        var shared = false;
+        var cursor = null;
+        var seenInit = false;
+
+        function post(msg) {
+          msg.mfw = 1;
+          window.parent.postMessage(msg, '*');
+        }
+        function fail(message) {
+          note.hidden = false;
+          note.textContent = message;
+          post({ type: 'status', state: 'error', message: message });
+        }
+        function token(name, fallback) {
+          var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+          return v || fallback;
+        }
+        function draw() {
+          if (!series.length) {
+            return;
+          }
+          var lo = Math.min.apply(null, series);
+          var hi = Math.max.apply(null, series);
+          var pad = 16;
+          var x = mkit.scales.linear({
+            domain: [0, Math.max(1, series.length - 1)],
+            range: [pad, canvas.width - pad],
+          });
+          var y = mkit.scales.linear({
+            domain: [lo, hi === lo ? lo + 1 : hi],
+            range: [canvas.height - pad, pad],
+          });
+          ctx.fillStyle = token('--m-figure-bg', '#FFFFFF');
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.strokeStyle = token('--m-color-accent', '#2A78D6');
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          series.forEach(function (v, i) {
+            if (i === 0) {
+              ctx.moveTo(x(i), y(v));
+            } else {
+              ctx.lineTo(x(i), y(v));
+            }
+          });
+          ctx.stroke();
+          var i = Math.min(at, series.length - 1);
+          ctx.fillStyle = token('--m-figure-ink', '#1B1A1F');
+          ctx.fillRect(x(i) - 1, pad, 2, canvas.height - 2 * pad);
+          ctx.beginPath();
+          ctx.arc(x(i), y(series[i]), 5, 0, 2 * Math.PI);
+          ctx.fill();
+          document.documentElement.dataset.at = String(at);
+        }
+        function applyTheme(t) {
+          var root = document.documentElement;
+          var tokens = (t && t.tokens) || {};
+          for (var k in tokens) {
+            if (Object.prototype.hasOwnProperty.call(tokens, k)) {
+              root.style.setProperty(k, tokens[k]);
+            }
+          }
+          draw();
+        }
+        function onInit(d) {
+          seenInit = true;
+          applyTheme(d.theme);
+          canvas.setAttribute('aria-label', d.alt || 'Data series');
+          post({ type: 'status', state: 'loading' });
+          var given = d.sources && d.sources.data;
+          if (!given) {
+            return fail('this widget has no data source');
+          }
+          series = new TextDecoder('utf-8')
+            .decode(given.bytes)
+            .split(/\r?\n/)
+            .map(function (l) {
+              return l.trim();
+            })
+            .filter(function (l) {
+              return l !== '';
+            })
+            .map(Number)
+            .filter(isFinite);
+          if (!series.length) {
+            return fail('the data source holds no numbers');
+          }
+          var bound = d.protocol === 2 && d.params && d.params.at;
+          var writable = !bound || bound.writable === true;
+          shared = !!bound && writable;
+          if (bound && typeof bound.value === 'number') {
+            at = bound.value;
+          }
+          at = mkit.controls.snap(at, 0, series.length - 1, 1);
+          cursor = mkit.controls.slider({
+            label: 'Point',
+            min: 0,
+            max: series.length - 1,
+            step: 1,
+            value: at,
+            onInput: function (v) {
+              at = v;
+              draw();
+              if (shared) {
+                post({ type: 'param-set', name: 'at', value: v });
+              }
+            },
+          });
+          cursor.el.querySelector('input').disabled = !writable;
+          document.getElementById('controls').appendChild(cursor.el);
+          note.hidden = true;
+          draw();
+          post({ type: 'status', state: 'loaded' });
+        }
+        window.addEventListener('message', function (e) {
+          if (e.source !== window.parent) {
+            return;
+          }
+          var d = e.data;
+          if (!d || d.mfw !== 1) {
+            return;
+          }
+          if (d.type === 'init') {
+            onInit(d);
+          } else if (d.type === 'theme') {
+            applyTheme(d.theme);
+          } else if (d.type === 'param' && d.name === 'at' && typeof d.value === 'number') {
+            at = d.value;
+            if (cursor) {
+              cursor.set(at);
+            }
+            draw();
+          } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
+            if (!seenInit) {
+              return;
+            }
+            var png = canvas.toDataURL('image/png');
+            if (png.length < 8 * 1024 * 1024) {
+              post({ type: 'snapshot', requestId: d.requestId, png: png });
+            }
+          }
+        });
+        post({ type: 'ready', protocols: [1, 2] });
+      })();
+    </script>
+  </body>
+</html>

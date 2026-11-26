@@ -1,0 +1,30 @@
+{
+  "contract": 3,
+  "name": "series",
+  "version": "1.0.0",
+  "title": "Series",
+  "description": "Draws a CSV series as a line with a cursor the reader moves, which the document may share as a param.",
+  "authors": ["Maleficium contributors"],
+  "license": "MIT-0",
+  "sources": {
+    "data": {
+      "primary": true,
+      "required": true,
+      "extensions": ["csv"],
+      "description": "The series, one number per line."
+    }
+  },
+  "capabilities": { "webgl": false },
+  "vendored": [],
+  "kit": { "version": "m-kit@1", "modules": ["scales", "controls"] },
+  "params": {
+    "at": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 999,
+      "step": 1,
+      "description": "The cursor: the index of the point it marks."
+    }
+  }
+}
