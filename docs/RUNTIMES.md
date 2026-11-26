@@ -34,11 +34,11 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `capabilities`: `{webgl, wasm?}`. `wasm` defaults to false; see [WebAssembly](#webassembly).
 - `vendored`: each third-party library's name, version, allowlist licence, `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
 
-Contract 3 adds three fields. This build runs `kit` and `params`; it checks `extends` but refuses to install a package that uses it until the reader can run it:
+Contract 3 adds three fields:
 
 - `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
 - `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
-- `extends`: the built-in this package layers on, such as `chart@1`.
+- `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
 
 The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit` and `params`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`) and `video@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
 
@@ -140,11 +140,23 @@ An explicit `poster=` always wins. Without one, an approved runtime may propose 
 
 Proposed posters are cached by the runtime's digest, its bound sources and options, and the theme. Any change to these renders a new poster on the next compile. If an export finds a poster made for an older runtime digest, it uses the placeholder and warns with `runtime-digest-changed`.
 
+## Extending a built-in
+
+A built-in is a package like any other: `embed-runtime/built/<name>/` holds its `index.html`, one readable classic script per part, and a sample per required role. A package with `"extends": "<builtin>"` runs as that package with its own files on top: a file at the same path replaces the built-in's, a new path adds one. Its manifest is the built-in's with its own top-level fields on top: each field it gives replaces the built-in's whole, except `vendored`, whose entries add to the built-in's. It always gives its own `contract` (3), `name`, `version`, `title`, `description`, `authors` and `license`. Fields it inherits keep the meaning the built-in gives them (repeated roles, option formats, the poster strategy); fields it gives itself are checked as a package's. `table@1` and `video@1` cannot be extended: their PDF side runs hooks by runtime name.
+
+The parts are the extension points. Each runs in order and they share only globals:
+
+- `chart@1`: `tooltip.js` defines `chartTooltip` (`handler`, given to Vega's `view.tooltip`, and `hide`); `main.js` draws the chart.
+- `model@1`: `viewer.js`, the whole viewer.
+- `plotly@1`: `main.js`, the whole runtime.
+
+`embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. The scan, approval and export cover the layered result, so an app update that changes the built-in asks for approval again.
+
 ## Authoring flow: scaffold, validate, install, approve, export
 
 An agent drafts and installs the package through the app's MCP tools. Approval is the user's alone.
 
-1. **Scaffold.** `runtime_read` with the `scaffold` action writes a draft to the user library at `maleficium-runtimes/<name>@1`. By default it is a copy of caption-overlay plus `bridge.js`. With `from: model@1` it forks the built-in model viewer instead: a readable `viewer.js` you edit in place (no build step) over a vendored three.js, which validates cleanly untouched. It refuses a folder that already has files.
+1. **Scaffold.** `runtime_read` with the `scaffold` action writes a draft to the user library at `maleficium-runtimes/<name>@1`. By default it is a copy of caption-overlay plus `bridge.js`. With `extends: chart@1` (or `model@1`, `plotly@1`) it writes only a `runtime.json` that extends that built-in and a `LICENSE`: every part, sample and field is the built-in's until you replace one, so it validates cleanly untouched. It refuses a folder that already has files.
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest and scan findings for the library draft, or for a project's installed copy when given `root_id`. It changes nothing.
 3. **Install.** `runtime_install` copies a draft that validates into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to allow it in View > Widgets. A first install always needs this.
 4. **Approve.** The user allows the exact package content in View > Widgets. Auto-approval covers only an update to an allowed runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
