@@ -777,21 +777,24 @@ fn every_composable_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_cannot_run_contract_3_yet() {
-    for (k, x) in [
-        ("params", json!({"k": {"type": "boolean", "default": true}})),
-        ("extends", json!("chart@1")),
-    ] {
-        let v = with(with(good(), &["contract"], json!(3)), &[k], x);
-        parse(&v).unwrap();
-        let e = check_package("heat@1", &package(&v)).unwrap_err();
-        assert_eq!(
-            e,
-            format!(
-                "runtime heat@1: `{k}` is contract 3, which this build checks but cannot run yet"
-            )
-        );
-    }
+fn a_package_cannot_run_extends_yet_but_runs_params() {
+    let v = with(
+        with(good(), &["contract"], json!(3)),
+        &["params"],
+        json!({"k": {"type": "boolean", "default": true}}),
+    );
+    check_package("heat@1", &package(&v)).unwrap();
+    let v = with(
+        with(good(), &["contract"], json!(3)),
+        &["extends"],
+        json!("chart@1"),
+    );
+    parse(&v).unwrap();
+    let e = check_package("heat@1", &package(&v)).unwrap_err();
+    assert_eq!(
+        e,
+        "runtime heat@1: `extends` is contract 3, which this build checks but cannot run yet"
+    );
 }
 
 fn builtin() -> Value {

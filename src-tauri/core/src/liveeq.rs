@@ -53,6 +53,8 @@ pub struct Param {
     pub places: u32,
     /// The default as the PDF shows it.
     pub shown: String,
+    /// A document param the text places a `\paramcontrol` for.
+    pub control: bool,
 }
 
 /// One `\liveresult`, numbered from 1 in its equation.
@@ -137,7 +139,10 @@ pub fn valid_document_name(name: &str) -> bool {
 /// Whether a sidecar record kind is a live equation's or a document
 /// param's.
 pub(crate) fn is_record(kind: &str) -> bool {
-    matches!(kind, "liveeq" | "param" | "result" | "docparam" | "docref")
+    matches!(
+        kind,
+        "liveeq" | "param" | "result" | "docparam" | "docref" | "paramcontrol"
+    )
 }
 
 /// `name|default|min|max|step|places|shown` parsed and checked.
@@ -155,6 +160,7 @@ fn parse_param(f: &[&str], document: bool) -> Result<Param, String> {
         step: num(f[4], "step")?,
         places: places(f[5])?,
         shown: shown(f[6])?,
+        control: false,
     };
     if !(p.min < p.max && p.step > 0.0 && p.min <= p.default && p.default <= p.max) {
         return Err(format!(
@@ -250,6 +256,23 @@ pub(crate) fn add_record(
                 return Err(at(format!("document param `{name}` twice")));
             }
             docs.push(parse_param(&f[1..], true).map_err(at)?);
+            Ok(())
+        }
+        "paramcontrol" => {
+            // `paramcontrol|<name>`: the text places a control for a
+            // declared document param.
+            let f: Vec<&str> = line.split('|').collect();
+            if f.len() != 2 {
+                return Err(at(format!(
+                    "{} fields in a paramcontrol record, expected 2",
+                    f.len()
+                )));
+            }
+            let p = docs
+                .iter_mut()
+                .find(|p| p.name == f[1])
+                .ok_or_else(|| at(format!("a control for no document param `{}`", f[1])))?;
+            p.control = true;
             Ok(())
         }
         "docref" => {

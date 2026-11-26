@@ -915,12 +915,14 @@
 %   \paramcontrol{<name>}      where the article places its control; the PDF
 %                     typesets the default
 %   \interactiveruntime[bind={<local>=<name>, ...}]
-%                     the widget follows the param under its own local name
+%                     the widget follows the param under its own local name,
+%                     or exports its runtime's param <local> as <name>
 % A document param is declared before any use, and its name is a lowercase
 % letter then up to 23 lowercase letters or digits. Its numbers follow the
 % equation rules above. Sidecar lines (docparam when declared, bind after
 % its widget's line; an equation records a document param it uses as docref):
 %   docparam|<name>|<default>|<min>|<max>|<step>|<places>|<shown>
+%   paramcontrol|<name>               (each \paramcontrol, after its docparam)
 %   bind|<widget id>|<local>|<name>
 %   docref|<equation id>|<name>
 \cs_new_protected:Npn \mfw_doc_param:nn #1 #2 {
@@ -986,11 +988,17 @@
     }
   \str_set:Nx \l_mfw_leq_name_str { \tl_trim_spaces:n {#1} }
   \mfw_doc_if_declared:VTF \l_mfw_leq_name_str
-    { \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } } }
+    {
+      \mfw@open@sidecar
+      \iow_now:Nx \mfw@sidecar { paramcontrol | \l_mfw_leq_name_str }
+      \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } }
+    }
     { }
 }
 % One bind= entry of widget \mfw@s@id: local=name, local an option-shaped
-% key, name a declared document param.
+% key, name a document param name. The paper may not have declared it: a
+% widget may export one of its runtime's params under it, or follow another
+% widget's export, which only the exporter can tell (it reads runtime.json).
 \cs_new_protected:Npn \mfw@rt@bind #1 {
   \mfw@rt@kv {#1}
   \bool_lazy_and:nnTF { \legacy_if_p:n { mfw@rt@eq } } { ! \tl_if_empty_p:N \mfw@rt@v }
@@ -1005,9 +1013,15 @@
             }
         }
       \str_set:Nx \l_tmpa_str { \mfw@rt@v }
-      \mfw_doc_if_declared:VTF \l_tmpa_str
+      \regex_match:nVTF { \A[a-z][a-z0-9]{0,23}\Z } \l_tmpa_str
         { \iow_now:Nx \mfw@sidecar { bind | \mfw@s@id | \mfw@rt@k | \l_tmpa_str } }
-        { }
+        {
+          \mfw_leq_error:n
+            {
+              bind=~name~`\l_tmpa_str'~must~be~a~lowercase~letter~then~up~to~23~
+              letters~or~digits
+            }
+        }
     }
     { \mfw_leq_error:n { bind=~entry~`#1'~must~be~local=name } }
 }

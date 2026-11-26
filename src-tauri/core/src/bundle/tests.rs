@@ -2672,6 +2672,239 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     assert!(widget_json(&m, "fig-chart").get("kit").is_none());
 }
 
+/// fig-demo runs the series sample, whose own param `at` the document may
+/// export; fig-chart a Vega-Lite chart with a rule at its own `at`.
+const SERIES_LINE: &str = "widget|fig-demo|custom|series@1|||house|figures/demo.png|primary=data/series.csv|height=227.62204pt|A series with a cursor";
+const CURSOR_CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/cursor.vl.json|height=142.26378pt|The cursor on a chart";
+const CURSOR_SPEC: &str = r##"{"$schema":"https://vega.github.io/schema/vega-lite/v5.json",
+  "params":[{"name":"at","value":0}],
+  "data":{"values":[{"i":0,"v":3},{"i":1,"v":5},{"i":2,"v":4},{"i":3,"v":8},{"i":4,"v":6}]},
+  "layer":[{"mark":"line","encoding":{"x":{"field":"i","type":"quantitative"},"y":{"field":"v","type":"quantitative"}}},
+    {"mark":{"type":"rule","color":"#2A78D6"},"encoding":{"x":{"datum":{"expr":"at"},"type":"quantitative"}}}]}"##;
+
+/// The series widget and `chart` (a sidecar widget line in fig-chart's
+/// place) with `before` ahead of them and `binds` after (sidecar lines),
+/// series@1 installed and approved. When `before` declares the paper param
+/// `cursor`, the article's text shows it.
+fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> (Project, PathBuf) {
+    let sidecar = REAL_SIDECAR
+        .replacen("mfw 1\n", &format!("mfw 1\n{before}"), 1)
+        .replace(CHART_LINE, chart)
+        .replace(DEMO_LINE, SERIES_LINE)
+        + binds;
+    let p = project(name, &sidecar);
+    std::fs::write(p.root.join("data/series.csv"), "3\n5\n4\n8\n6\n").unwrap();
+    std::fs::write(p.root.join("charts/cursor.vl.json"), CURSOR_SPEC).unwrap();
+    copy_sample("series@1", &p.root.join("runtimes/series@1"));
+    let mut html = clean_conversion().replace("m-widget m-widget-html", "m-widget m-widget-custom");
+    if before.contains("docparam|cursor|") {
+        // The text shows the paper's `cursor`, as the converter writes it.
+        html = html.replace(
+            "Five widgets and two plain figures.</p>",
+            "Five widgets and two plain figures. The cursor sits at \
+             <span class=\"ltx_text m-docparam m-docparam-cursor\">0</span>.</p>",
+        );
+    }
+    converts_to(&p, Ok(html), &[]);
+    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&base);
+    let users: &[&str] = if chart.contains("series@1") {
+        &["fig-chart", "fig-demo"]
+    } else {
+        &["fig-demo"]
+    };
+    allow_runtime(&base, &p, "series@1", users);
+    (p, base)
+}
+
+#[test]
+fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
+    const BOTH: &str = "bind|fig-demo|at|cursor\nbind|fig-chart|at|cursor\n";
+    let real = crate::kit::KitSet::embedded();
+    let (p, base) = params_project("params-export", "", CURSOR_CHART_LINE, BOTH);
+    let check = |m: &Value| {
+        validate_manifest(m).unwrap();
+        assert_eq!(
+            m["params"],
+            json!({"cursor": {
+                "type": "integer", "default": 0, "minimum": 0.0, "maximum": 999.0, "step": 1.0,
+                "description": "The cursor: the index of the point it marks.",
+                "owner": "fig-demo",
+            }}),
+            "series@1's `at`, owned by the widget that exports it"
+        );
+        assert_eq!(
+            widget_json(m, "fig-demo")["params"],
+            json!({"at": "cursor"})
+        );
+        assert_eq!(
+            widget_json(m, "fig-chart")["params"],
+            json!({"at": "cursor"})
+        );
+    };
+    let (d, _) = export_with_kit(&p, &base, real, "p.html", BundleProfile::SingleFile, false);
+    let single = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&single, "mfw-manifest"));
+    let (f, _) = export_with_kit(&p, &base, real, "pf", BundleProfile::Folder, false);
+    check(&manifest_of(Path::new(&f)));
+
+    // A widget may take over a param the paper declares, so the text shows
+    // it too: the paper's default, range and places, the widget's type and
+    // ownership.
+    const TAKE: &str = "docparam|cursor|2|0|4|1|0|2\n";
+    let (p, base) = params_project("params-take", TAKE, CURSOR_CHART_LINE, BOTH);
+    let check = |m: &Value| {
+        validate_manifest(m).unwrap();
+        assert_eq!(
+            m["params"],
+            json!({"cursor": {
+                "type": "integer", "default": 2.0, "minimum": 0.0, "maximum": 4.0, "step": 1.0,
+                "places": 0, "owner": "fig-demo",
+            }})
+        );
+        assert_eq!(
+            widget_json(m, "fig-chart")["params"],
+            json!({"at": "cursor"})
+        );
+    };
+    let (d, _) = export_with_kit(&p, &base, real, "t.html", BundleProfile::SingleFile, false);
+    let single = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&single, "mfw-manifest"));
+    assert!(
+        single.contains("<span class=\"ltx_text m-docparam m-docparam-cursor\">2</span>"),
+        "the text shows the paper's default"
+    );
+    let (f, _) = export_with_kit(&p, &base, real, "tf", BundleProfile::Folder, false);
+    check(&manifest_of(Path::new(&f)));
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+
+    // The reader cells (e2e/reader-run.mjs) drive the takeover pair: the
+    // series slider moves the chart and the text.
+    if let Some(to) = std::env::var_os("MALEFICIUM_PARAMS_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&d, to.join("params-single.html")).unwrap();
+        copy_dir(Path::new(&f), &to.join("params-folder"));
+    }
+
+    // An unbound runtime param stays the widget's own.
+    let (p, base) = params_project("params-private", "", CURSOR_CHART_LINE, "");
+    let (d, _) = export_with_kit(&p, &base, real, "q.html", BundleProfile::SingleFile, false);
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    assert!(m.get("params").is_none(), "{}", m["params"]);
+    assert!(widget_json(&m, "fig-demo").get("params").is_none());
+
+    // One owner per name, a takeover the paper's numbers fit with no
+    // control of its own, no unowned bind: each refuses the export, naming
+    // the widgets.
+    let two = "widget|fig-chart|custom|series@1|||house|figures/chart.png|primary=data/series.csv|height=142.26378pt|A second series";
+    for (name, before, binds, why) in [
+        (
+            "params-control",
+            "docparam|cursor|2|0|4|1|0|2\nparamcontrol|cursor\n",
+            BOTH,
+            "widget fig-demo cannot take over document param `cursor` with its `at`: the text places a \\paramcontrol",
+        ),
+        (
+            "params-fraction",
+            "docparam|cursor|0.5|0|4|0.5|1|0.5\n",
+            BOTH,
+            "it takes whole numbers",
+        ),
+        (
+            "params-range",
+            "docparam|cursor|2|0|2000|1|0|2\n",
+            BOTH,
+            "the paper's range [0, 2000] goes outside its own [0, 999]",
+        ),
+        (
+            "params-nobody",
+            "",
+            "bind|fig-chart|at|nobody\n",
+            "widget fig-chart: binds `nobody`, which neither the paper declares nor a widget exports",
+        ),
+    ] {
+        let (p, base) = params_project(name, before, CURSOR_CHART_LINE, binds);
+        let d = dest(&p, "x.html");
+        let e = export_inner(
+            &p.cx,
+            &p.id,
+            "main.tex",
+            &d,
+            BundleProfile::SingleFile,
+            &BundleOptions {
+                kit: Some(real),
+                ..BundleOptions::default()
+            },
+            Gate::Approvals(&base),
+        )
+        .unwrap_err();
+        assert!(e.contains(why), "{name}: {e}");
+        // The compile's diagnostics say the same, before any export.
+        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex").unwrap();
+        assert_eq!(
+            (said, id.as_str()),
+            (
+                e.clone(),
+                if name == "params-nobody" {
+                    "fig-chart"
+                } else {
+                    "fig-demo"
+                }
+            )
+        );
+    }
+    let (p, base) = params_project("params-twice", "", two, BOTH);
+    let d = dest(&p, "x.html");
+    let e = export_inner(
+        &p.cx,
+        &p.id,
+        "main.tex",
+        &d,
+        BundleProfile::SingleFile,
+        &BundleOptions {
+            kit: Some(real),
+            ..BundleOptions::default()
+        },
+        Gate::Approvals(&base),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains(
+            "document param `cursor` is exported by both widget fig-chart and widget fig-demo"
+        ),
+        "{e}"
+    );
+    let said = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex");
+    assert_eq!(said, Some(("fig-chart".to_string(), e)));
+
+    // An owner left to its poster (here its runtime is not installed)
+    // exports nothing: its follower keeps its default, with a warning, and
+    // binds nothing.
+    let (p, base) = params_project("params-poster", "", CURSOR_CHART_LINE, BOTH);
+    std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
+    // Compiling, a runtime not installed may own what it binds: no error.
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+    let (d, r) = export_with_kit(&p, &base, real, "r.html", BundleProfile::SingleFile, false);
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    assert!(m.get("params").is_none(), "{}", m["params"]);
+    assert!(widget_json(&m, "fig-chart").get("params").is_none());
+    assert!(widget_json(&m, "fig-demo").get("params").is_none());
+    assert!(
+        runtime_warnings(&r).iter().any(|w| w.contains(
+            "widget fig-chart: follows `cursor`, which no live widget exports (widget fig-demo exports as a poster)"
+        )),
+        "{:?}",
+        runtime_warnings(&r)
+    );
+}
+
 /// Writes the single-file proof bundle (one approved custom runtime live,
 ///
 /// one poster-only fallback) to `MALEFICIUM_RUNTIME_PROOF` when set, for the

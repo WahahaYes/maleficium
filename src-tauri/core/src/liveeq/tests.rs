@@ -48,6 +48,7 @@ fn hostile_formulas_are_refused_without_overflowing() {
 
 const DECAY: &str = "mfw 1
 docparam|scale|-2|-5|5|0.5|1|-2.0
+paramcontrol|scale
 liveeq|eq-decay|eq:decay|1|inline|Exponential decay with a live rate k
 param|eq-decay|k|0.5|0|2|0.05|2|0.50
 docref|eq-decay|scale
@@ -72,6 +73,7 @@ fn the_sidecar_carries_live_equations() {
     assert_eq!(s.params.len(), 1);
     assert_eq!(e.params[1], s.params[0]);
     assert!(e.params[1].document && !e.params[0].document);
+    assert!(s.params[0].control, "the text places its control");
     assert_eq!(
         (e.params[1].default, e.params[1].shown.as_str()),
         (-2.0, "-2.0")
@@ -138,6 +140,7 @@ fn malformed_live_equation_records_are_refused() {
         ),
         ("docparam|Scale|1|0|2|1|0|1", "invalid document param name"),
         ("docparam|s|1|0|2|1|0", "expected 8"),
+        ("paramcontrol|s", "a control for no document param `s`"),
         ("docparam|s|3|0|2|1|0|3", "default in [min, max]"),
         (
             "docparam|s|1|0|2|1|0|1\ndocparam|s|1|0|2|1|0|1",
@@ -156,8 +159,8 @@ fn malformed_live_equation_records_are_refused() {
             "does not follow its liveeq",
         ),
         (
-            format!("{widget}\nbind|eq-decay|cutoff|s").as_str(),
-            "not a document param",
+            format!("{widget}\nbind|eq-decay|cutoff|S").as_str(),
+            "not a document param name",
         ),
         (
             format!("docparam|s|1|0|2|1|0|1\n{widget}\nbind|eq-decay|Cut|s").as_str(),

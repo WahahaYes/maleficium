@@ -20,6 +20,7 @@ pub mod kit;
 pub mod liveeq;
 pub mod mainfile;
 pub mod outputs;
+pub mod param_owners;
 pub mod presence;
 pub mod reader_style;
 pub mod readiness;

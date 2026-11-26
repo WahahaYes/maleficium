@@ -519,6 +519,9 @@ struct Plan<'a> {
     /// The kit modules a live widget runs, spliced in at mount: each is
     /// stored once, whatever the number of widgets listing it.
     kit_used: BTreeSet<String>,
+    /// Each live runtime widget's manifest, by widget id: who owns each
+    /// document param is settled from them once every widget is planned.
+    live: BTreeMap<String, crate::runtimes::RuntimeManifest>,
     /// Whether a live custom widget declares `capabilities.wasm`: a
     /// single-file bundle srcdocs its widgets, so the reader page inherits
     /// down and must carry the token too (its own frame-src union's
@@ -1082,16 +1085,11 @@ fn plan_runtime(
         (None, None) => unreachable!("a custom runtime is always read"),
     };
     let bound = crate::runtimes::bind(w, m)?;
-    if let Some(b) = w.binds.iter().find(|b| m.params.contains_key(&b.local)) {
-        return Err(format!(
-            "widget {id}: bind= local name `{}` is one of the runtime's own params, which cannot follow a document param",
-            b.local
-        ));
-    }
     if let Some(why) = custom.and_then(|v| v.verdict.as_ref()) {
         p.fall_back(&r, &id, why.clone());
         return Ok((None, None, Vec::new()));
     }
+    p.live.insert(id.clone(), m.clone());
     let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
     p.kit_used.extend(kit.iter().cloned());
     // A live declaring widget runs srcdoc'd under the single-file reader
@@ -1334,17 +1332,6 @@ fn plan_widget(
     j.insert("alt".into(), w.alt.clone().into());
     if w.kind != WidgetType::Html {
         j.insert("sources".into(), Value::Object(sources));
-    }
-    if !w.binds.is_empty() {
-        j.insert(
-            "params".into(),
-            Value::Object(
-                w.binds
-                    .iter()
-                    .map(|b| (b.local.clone(), b.param.clone().into()))
-                    .collect(),
-            ),
-        );
     }
     if w.kind != WidgetType::Html {
         match bound_options {
@@ -2267,6 +2254,7 @@ fn export_inner(
         runtime_entries: Map::new(),
         kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
         kit_used: BTreeSet::new(),
+        live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
         wasm_live: false,
         notes: BTreeMap::new(),
@@ -2320,12 +2308,42 @@ fn export_inner(
         .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
     let meta = paper_meta(&tex, &stem, &mut plan.warnings);
 
+    let sidecar = std::fs::read_to_string(o.outdir.join(format!("{stem}.mfw"))).ok();
     let mut planned = Vec::new();
     for w in &list.widgets {
         planned.push(plan_widget(&mut plan, w, &pdf, pages)?);
     }
     for (r, (why, ids)) in std::mem::take(&mut plan.fallbacks) {
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
+    }
+    let (equations, doc_params) = sidecar
+        .as_deref()
+        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
+        .map(|s| (s.equations, s.params))
+        .unwrap_or_default();
+    let owners = {
+        use crate::param_owners::Runs;
+        let runs: Vec<_> = list
+            .widgets
+            .iter()
+            .map(|w| match plan.live.get(&w.id) {
+                Some(m) => (w, Runs::Live(m)),
+                None => (w, Runs::Poster),
+            })
+            .collect();
+        crate::param_owners::settle(&runs, &doc_params)?
+    };
+    for why in &owners.warnings {
+        plan.warn(BundleWarningKind::Runtime, why.clone());
+    }
+    for d in planned.iter_mut() {
+        let Some(j) = d.json.as_object_mut() else {
+            continue;
+        };
+        match owners.binds.get(&d.id) {
+            Some(b) => j.insert("params".into(), Value::Object(b.clone())),
+            None => j.remove("params"),
+        };
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -2352,7 +2370,6 @@ fn export_inner(
         plan.warn(BundleWarningKind::Conversion, w.clone());
     }
     let converted = flag_scan.html;
-    let sidecar = std::fs::read_to_string(o.outdir.join(format!("{stem}.mfw"))).ok();
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -2446,21 +2463,8 @@ fn export_inner(
         "widgets".into(),
         Value::Array(planned.iter().map(|p| p.json.clone()).collect()),
     );
-    let (equations, doc_params) = sidecar
-        .as_deref()
-        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| (s.equations, s.params))
-        .unwrap_or_default();
-    if !doc_params.is_empty() {
-        manifest.insert(
-            "params".into(),
-            Value::Object(
-                doc_params
-                    .iter()
-                    .map(|p| (p.name.clone(), p.to_document_json()))
-                    .collect(),
-            ),
-        );
+    if !owners.params.is_empty() {
+        manifest.insert("params".into(), Value::Object(owners.params.clone()));
     }
     if !equations.is_empty() {
         manifest.insert(

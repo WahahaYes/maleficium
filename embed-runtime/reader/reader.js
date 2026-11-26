@@ -1240,12 +1240,14 @@ var mfwParams = (function () {
   var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
   Object.keys(declared).forEach(function (name) {
     var spec = mfwParams.spec(name);
-    if (!spec || spec.owner !== 'paper' || spec.type !== 'number') return;
+    if (!spec || (spec.type !== 'number' && spec.type !== 'integer')) return;
     var places = typeof spec.places === 'number' ? spec.places : 0;
     var texts = document.querySelectorAll('.m-docparam-' + name);
     var inputs = [];
+    // A param a widget took over shows in the text; only the widget sets it
+    // (the exporter refuses a \paramcontrol on it).
     Array.prototype.forEach.call(
-      document.querySelectorAll('.m-paramcontrol-' + name),
+      spec.owner === 'paper' ? document.querySelectorAll('.m-paramcontrol-' + name) : [],
       function (h) {
         var range = document.createElement('input');
         range.type = 'range';

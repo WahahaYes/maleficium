@@ -155,8 +155,9 @@ pub struct WidgetOption {
     pub value: String,
 }
 
-/// A document param the widget follows (`bind={<local>=<param>}`): the
-/// reader gives it the param's value under its own local name.
+/// A document param the widget binds (`bind={<local>=<param>}`) under its
+/// own local name: it exports `local` as `param` when `local` is one of its
+/// runtime's params, and follows `param` otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct WidgetBind {
     pub local: String,
@@ -421,19 +422,18 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         if f[0] == "bind" {
             // `bind|<id>|<local>|<param>`: a document param the widget
-            // follows, after its widget line.
+            // follows, or exports when `local` is one of its runtime's
+            // params, after its widget line. Who owns `param` is settled
+            // at export, where the runtimes are read.
             if f.len() != 4 {
                 return Err(format!(
                     "widget sidecar line {n}: a bind record names a widget, a local name and a param"
                 ));
             }
             let (id, local, param) = (f[1], f[2], f[3]);
-            if !params
-                .iter()
-                .any(|p: &crate::liveeq::Param| p.name == param)
-            {
+            if !crate::liveeq::valid_document_name(param) {
                 return Err(format!(
-                    "widget {id}: binds `{param}`, which is not a document param"
+                    "widget {id}: binds `{param}`, which is not a document param name"
                 ));
             }
             if !crate::runtimes::valid_option_key(local) {
@@ -907,7 +907,7 @@ fn join(records: Vec<Record>, marks: Vec<Mark>) -> Result<Vec<(Record, Mark)>, S
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
-fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
+pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
     o.outdir.join(format!(
         "{}.mfw",
         o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
