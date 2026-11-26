@@ -521,6 +521,13 @@ MALEFICIUM_KIT_PROOF="$KIT_PROOF" cargo test -q --manifest-path "$DEVROOT/src-ta
 [ -s "$KIT_PROOF/kit-single.html" ] && [ -s "$KIT_PROOF/kit-folder/index.html" ] || fail "kit proof bundles missing after the test"
 [ -s "$KIT_PROOF/kit-real-single.html" ] && [ -s "$KIT_PROOF/kit-real-folder/index.html" ] || fail "real-kit proof bundles missing after the test"
 
+# Widget-owned params over a proof pair (MALEFICIUM_PARAMS_PROOF): series@1
+# exports its cursor as a document param and a chart follows it.
+PARAMS_PROOF="$SCRATCH/out/params-proof"
+MALEFICIUM_PARAMS_PROOF="$PARAMS_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib a_widget_exports_its_param \
+  || fail "cannot regenerate the params proof bundles"
+[ -s "$PARAMS_PROOF/params-single.html" ] && [ -s "$PARAMS_PROOF/params-folder/index.html" ] || fail "params proof bundles missing after the test"
+
 # The reader page, in each headless browser, over the bundles just
 # exported, then the declared-origin cells over the two-widget variant.
 for browser in chromium firefox webkit; do
@@ -531,7 +538,8 @@ for browser in chromium firefox webkit; do
     --cert "$SCRATCH/embed/cert.pem" --key "$SCRATCH/embed/key.pem" \
     --custom-proof "$PROOF" --custom-proof-bad "$BAD_PROOF" \
     --kit-single "$KIT_PROOF/kit-single.html" --kit-folder "$KIT_PROOF/kit-folder" \
-    --kit-real-single "$KIT_PROOF/kit-real-single.html" --kit-real-folder "$KIT_PROOF/kit-real-folder" || fail "reader run failed in $browser"
+    --kit-real-single "$KIT_PROOF/kit-real-single.html" --kit-real-folder "$KIT_PROOF/kit-real-folder" \
+    --params-single "$PARAMS_PROOF/params-single.html" --params-folder "$PARAMS_PROOF/params-folder" || fail "reader run failed in $browser"
 done
 
 # Contract 2 WASM cells: wasm-sum@1 declaring and live, heatmap@1 as the

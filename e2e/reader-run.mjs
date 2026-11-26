@@ -46,6 +46,8 @@ const kitSingle = arg('--kit-single');
 const kitFolder = arg('--kit-folder');
 const kitRealSingle = arg('--kit-real-single');
 const kitRealFolder = arg('--kit-real-folder');
+const paramsSingle = arg('--params-single');
+const paramsFolder = arg('--params-folder');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -739,6 +741,102 @@ for (const [proof, single, folder, real] of kitProofs) {
     }
     await ctx.close();
     kit.server.close();
+  }
+}
+
+// ---- widget-owned params: one widget's slider drives another ----
+// --params-single and --params-folder are one paper exported both ways
+// (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set): fig-demo
+// runs series@1 and takes over the paper's `cursor` (default 2, shown in
+// the text) with its own param `at`; fig-chart, a chart@1 whose spec draws
+// a rule at its `at`, follows it. Moving the series slider moves the
+// chart's rule and the text; the chart's own frame cannot set the param.
+if (paramsSingle && paramsFolder) {
+  for (const [label, root, file] of [
+    ['single-file', join(paramsSingle, '..'), paramsSingle],
+    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
+  ]) {
+    const site = await host(root, file);
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${site.origin}/`);
+    await scrollThrough(page);
+    const settled = await until(async () => {
+      const s = await inspect(page);
+      const mine = s.order
+        .map((id, i) => [id, s.frames[i]])
+        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
+      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
+    });
+    check(`params ${label}: the series and the chart reach live`, !!settled);
+    const frameOf = async (probe) => {
+      for (const f of page.frames()) {
+        if (await f.evaluate(probe).catch(() => false)) return f;
+      }
+      return null;
+    };
+    const series = await frameOf(() => document.documentElement.dataset.at !== undefined);
+    const chart = await frameOf(() => !!document.querySelector('.mark-rule.role-mark line'));
+    check(`params ${label}: both widget frames found`, !!series && !!chart);
+    if (series && chart) {
+      const rule = () =>
+        chart.evaluate(() => {
+          const l = document.querySelector('.mark-rule.role-mark line');
+          const g = l?.closest('g[transform]');
+          return `${l?.getAttribute('transform') ?? ''}|${g?.getAttribute('transform') ?? ''}|${l?.getAttribute('x1') ?? ''}`;
+        });
+      const at0 = await series.evaluate(() => document.documentElement.dataset.at);
+      const disabled = await series.evaluate(
+        () => document.querySelector('input[type=range]').disabled,
+      );
+      const text = () =>
+        page.evaluate(() => document.querySelector('.m-docparam-cursor')?.textContent);
+      const text0 = await text();
+      check(
+        `params ${label}: the owner and the text start at the paper's default`,
+        at0 === '2' && !disabled && text0 === '2',
+        `${at0} ${disabled} ${text0}`,
+      );
+      const before = await rule();
+      await series.evaluate(() => {
+        const input = document.querySelector('input[type=range]');
+        input.value = '3';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const after = await until(async () => {
+        const r = await rule();
+        return r !== before ? r : null;
+      });
+      const text1 = await until(async () => ((await text()) === '3' ? '3' : null));
+      check(
+        `params ${label}: the text follows the series slider`,
+        text1 === '3',
+        String(await text()),
+      );
+      check(
+        `params ${label}: moving the series slider moves the chart's rule`,
+        !!after,
+        `${before} -> ${after}`,
+      );
+      // A follower cannot write: the reader drops a param-set from the chart.
+      await chart.evaluate(() =>
+        parent.postMessage({ mfw: 1, type: 'param-set', name: 'at', value: 1 }, '*'),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const at1 = await series.evaluate(() => document.documentElement.dataset.at);
+      check(`params ${label}: the follower cannot set the param`, at1 === '3', String(at1));
+    }
+    const csp = await page.evaluate(() => window.__csp);
+    check(`params ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    await ctx.close();
+    site.server.close();
   }
 }
 
