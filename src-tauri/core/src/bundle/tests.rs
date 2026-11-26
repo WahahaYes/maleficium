@@ -2644,17 +2644,16 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         assert!(!index.contains("id=\"mfw-kit\""));
     }
 
-    // A module this build lacks leaves its widget a poster, with the reason.
-    let d = dest(&p, "empty.html");
-    let r = export_bundle_at(
+    // A module the kit lacks leaves its widget a poster, with the reason.
+    let empty = crate::kit::KitSet::from_parts(&[], "{}").unwrap();
+    let (d, r) = export_with_kit(
+        &p,
         &base,
-        &p.cx,
-        &p.id,
-        "main.tex",
-        &d,
+        &empty,
+        "empty.html",
         BundleProfile::SingleFile,
-    )
-    .unwrap();
+        false,
+    );
     let why: Vec<_> = runtime_warnings(&r).into_iter().collect();
     assert_eq!(why.len(), 2, "{why:?}");
     assert!(
