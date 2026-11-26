@@ -6,7 +6,7 @@ Working samples live in `embed-runtime/samples/`. Read them alongside this guide
 
 ## Folder layout
 
-Export reads the project copy at `runtimes/<name>@<major>/`. Drafts live in the user library and are installed from there (see [Authoring flow](#authoring-flow-scaffold-validate-install-approve-export)).
+Export reads the project copy at `runtimes/<name>@<major>/`. Drafts live in the user library and are installed from there (see [Authoring flow](#authoring-flow-scaffold-validate-render-install-approve-export)).
 
 ```
 runtimes/caption-overlay@1/
@@ -152,12 +152,13 @@ The parts are the extension points. Each runs in order and they share only globa
 
 `embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. The scan, approval and export cover the layered result, so an app update that changes the built-in asks for approval again.
 
-## Authoring flow: scaffold, validate, install, approve, export
+## Authoring flow: scaffold, validate, render, install, approve, export
 
 An agent drafts and installs the package through the app's MCP tools. Approval is the user's alone.
 
-1. **Scaffold.** `runtime_read` with the `scaffold` action writes a draft to the user library at `maleficium-runtimes/<name>@1`. By default it is a copy of caption-overlay plus `bridge.js`. With `extends: chart@1` (or `model@1`, `plotly@1`) it writes only a `runtime.json` that extends that built-in and a `LICENSE`: every part, sample and field is the built-in's until you replace one, so it validates cleanly untouched. It refuses a folder that already has files.
+1. **Scaffold.** `runtime_read` with the `scaffold` action writes a draft to the user library at `maleficium-runtimes/<name>@1`. By default it is a copy of caption-overlay plus `bridge.js`. With `extends: chart@1` (or `model@1`, `plotly@1`) it writes only a `runtime.json` that extends that built-in and a `LICENSE`: every part, sample and field is the built-in's until you replace one, so it validates cleanly untouched. It refuses a folder that already has files. A plain draft takes `kit: "scales,axes,controls"` (any [kit modules](KIT.md)): its manifest becomes contract 3 and pins `m-kit@1` with those modules. `describe` with `cluster: runtime_read` returns the kit's API.
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest and scan findings for the library draft, or for a project's installed copy when given `root_id`. It changes nothing.
-3. **Install.** `runtime_install` copies a draft that validates into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to allow it in View > Widgets. A first install always needs this.
-4. **Approve.** The user allows the exact package content in View > Widgets. Auto-approval covers only an update to an allowed runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
-5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy, as it does an html widget. Only a denied, invalid or missing runtime exports as its poster, with a warning.
+3. **Render.** `runtime_read` with the `render` action draws the package and returns a PNG, so you can look at what you built, edit it, and render again. Its required roles get the package's own `samples/` files, so put data worth seeing there. `options` is a JSON object of option values, bound the way the paper binds them. `size` is the frame in CSS pixels (default `640x400`), and `dark` picks the dark colour set. Params stay at their defaults. The render runs in the poster renderer: a headless process with the widget's sandbox, no network and a hard time limit. It needs no approval, because nothing it draws reaches the editor or a project. A package that does not validate does not render. Each render overwrites the last PNG for that reference and colour set, in the app's data folder.
+4. **Install.** `runtime_install` copies a draft that validates into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to allow it in View > Widgets. A first install always needs this.
+5. **Approve.** The user allows the exact package content in View > Widgets. Auto-approval covers only an update to an allowed runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
+6. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy, as it does an html widget. Only a denied, invalid or missing runtime exports as its poster, with a warning.
