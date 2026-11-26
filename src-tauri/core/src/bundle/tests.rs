@@ -2600,6 +2600,12 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         std::fs::copy(&d, to.join("kit-single.html")).unwrap();
         let (f, _) = export_with_kit(&p, &base, &kit, "kp", BundleProfile::Folder, false);
         copy_dir(Path::new(&f), &to.join("kit-folder"));
+        // The same paper over the kit this build embeds, the real modules.
+        let real = crate::kit::KitSet::embedded();
+        let (s, _) = export_with_kit(&p, &base, real, "kr.html", BundleProfile::SingleFile, false);
+        std::fs::copy(&s, to.join("kit-real-single.html")).unwrap();
+        let (f, _) = export_with_kit(&p, &base, real, "krp", BundleProfile::Folder, false);
+        copy_dir(Path::new(&f), &to.join("kit-real-folder"));
     }
 
     // Folder and hosted: one file per module, fetched by path; the reader

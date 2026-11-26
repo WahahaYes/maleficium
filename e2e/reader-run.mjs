@@ -44,6 +44,8 @@ const customProof = arg('--custom-proof');
 const customProofBad = arg('--custom-proof-bad');
 const kitSingle = arg('--kit-single');
 const kitFolder = arg('--kit-folder');
+const kitRealSingle = arg('--kit-real-single');
+const kitRealFolder = arg('--kit-real-folder');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -603,14 +605,45 @@ if (customProof) {
 // at mount the reader splices each widget's modules, dependencies first,
 // as inline classic scripts ahead of the widget's own, in the folder too
 // (which then mounts from a fetched document), with no CSP violation.
-if (kitSingle && kitFolder) {
-  const expected = {
-    'fig-chart': ['controls', 'scales', 'axes'],
-    'fig-demo': ['scales', 'axes', 'tooltip'],
-  };
+// --kit-real-single and --kit-real-folder are that paper over the kit this
+// build embeds: the stored bytes are embed-runtime/built/kit's, once each,
+// and axes draws ticks through the scales spliced before it.
+const kitExpected = {
+  'fig-chart': ['controls', 'scales', 'axes'],
+  'fig-demo': ['scales', 'axes', 'tooltip'],
+};
+const kitModules = ['axes', 'controls', 'scales', 'tooltip'];
+const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
+const kitProofs = [];
+if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
+if (kitRealSingle && kitRealFolder)
+  kitProofs.push(['kit real', kitRealSingle, kitRealFolder, true]);
+for (const [proof, single, folder, real] of kitProofs) {
+  if (real) {
+    const html = readFileSync(single, 'utf8');
+    const island = JSON.parse(
+      /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
+    );
+    const once = kitModules.map((n) => {
+      const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
+      const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
+      return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
+    });
+    check(
+      `${proof}: the single file holds each built module once`,
+      Object.keys(island).sort().join() === kitModules.join() &&
+        once.every(([, same, count]) => same && count === 1),
+      JSON.stringify(once),
+    );
+    check(
+      `${proof}: the folder stores each built module as its own file`,
+      once.every(([, , , same]) => same),
+      JSON.stringify(once),
+    );
+  }
   for (const [label, root, file] of [
-    ['single-file', join(kitSingle, '..'), kitSingle],
-    ['folder', kitFolder, join(kitFolder, 'index.html')],
+    ['single-file', join(single, '..'), single],
+    ['folder', folder, join(folder, 'index.html')],
   ]) {
     const kit = await host(root, file);
     const ctx = await browser.newContext();
@@ -626,50 +659,81 @@ if (kitSingle && kitFolder) {
     await scrollThrough(page);
     const settled = await until(async () => {
       const s = await inspect(page);
-      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => id in expected);
+      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => id in kitExpected);
       return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
     });
-    check(`kit ${label}: both kit widgets reach live`, !!settled, JSON.stringify(settled?.frames));
+    check(
+      `${proof} ${label}: both kit widgets reach live`,
+      !!settled,
+      JSON.stringify(settled?.frames),
+    );
     // The widget's own document is the innermost frame: it holds its modules.
     const spliced = [];
     for (const f of page.frames()) {
       const got = await f
-        .evaluate(() => ({
-          mkit: typeof mkit === 'undefined' ? null : Object.keys(mkit),
-          seen:
-            typeof mkit === 'undefined'
-              ? null
-              : Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
-          scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
-        }))
+        .evaluate(() => {
+          if (typeof mkit === 'undefined') return null;
+          let ticks = null;
+          if (mkit.axes?.axisTicks && mkit.scales?.linear) {
+            try {
+              const scale = mkit.scales.linear({ domain: [0, 10], range: [0, 100] });
+              ticks = mkit.axes.axisTicks(scale, 3).map((t) => t.text);
+            } catch (e) {
+              ticks = String(e);
+            }
+          }
+          return {
+            mkit: Object.keys(mkit),
+            seen: Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
+            exports: Object.fromEntries(
+              Object.entries(mkit).map(([k, v]) => [k, Object.keys(v).length]),
+            ),
+            ticks,
+            scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
+          };
+        })
         .catch(() => null);
-      if (got?.mkit) spliced.push(got);
+      if (got) spliced.push(got);
     }
     const names = spliced.map((g) => g.mkit.join(',')).sort();
     check(
-      `kit ${label}: each widget runs its modules in dependency order`,
+      `${proof} ${label}: each widget runs its modules in dependency order`,
       JSON.stringify(names) ===
-        JSON.stringify([expected['fig-chart'].join(','), expected['fig-demo'].join(',')].sort()),
+        JSON.stringify(
+          [kitExpected['fig-chart'].join(','), kitExpected['fig-demo'].join(',')].sort(),
+        ),
       JSON.stringify(names),
     );
+    if (real) {
+      check(
+        `${proof} ${label}: every spliced module exports its api`,
+        spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
+        JSON.stringify(spliced.map((g) => g.exports)),
+      );
+      check(
+        `${proof} ${label}: axes draws ticks through the spliced scales`,
+        spliced.every((g) => Array.isArray(g.ticks) && g.ticks.length > 1),
+        JSON.stringify(spliced.map((g) => g.ticks)),
+      );
+    } else {
+      check(
+        `${proof} ${label}: a module finds its dependencies already spliced`,
+        spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
+        JSON.stringify(spliced.map((g) => g.seen)),
+      );
+    }
     check(
-      `kit ${label}: a module finds its dependencies already spliced`,
-      spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
-      JSON.stringify(spliced.map((g) => g.seen)),
-    );
-    check(
-      `kit ${label}: the modules come before the widget's own scripts`,
+      `${proof} ${label}: the modules come before the widget's own scripts`,
       spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
       JSON.stringify(spliced.map((g) => g.scripts)),
     );
     const csp = await page.evaluate(() => window.__csp);
-    check(`kit ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    check(`${proof} ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
     if (label === 'folder') {
       const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
       check(
-        'kit folder: only the modules the widgets list are fetched',
-        [...new Set(kitRequests)].sort().join() ===
-          '/kit/axes.js,/kit/controls.js,/kit/scales.js,/kit/tooltip.js',
+        `${proof} folder: only the modules the widgets list are fetched`,
+        [...new Set(kitRequests)].sort().join() === kitModules.map((n) => `/kit/${n}.js`).join(),
         kitRequests.join(','),
       );
     }
