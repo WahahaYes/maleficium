@@ -1130,10 +1130,63 @@ impl PosterRenderer for ProcessRenderer {
     }
 }
 
+impl ProcessRenderer {
+    /// One runtime package rendered with no paper, in the headless
+    /// renderer; the subprocess is granted only the package folder.
+    pub fn render_runtime(
+        &self,
+        req: &super::RuntimeRenderRequest,
+    ) -> Result<super::PosterRendered, String> {
+        if !display_available() {
+            return Err(String::from("no display for the poster renderer"));
+        }
+        let line = serde_json::to_string(req).map_err(|e| e.to_string())?;
+        let budget = req.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS) + PROCESS_SLACK_MS;
+        let out = run_lines(
+            &self.exe,
+            Path::new(&req.package),
+            vec![line],
+            budget,
+            &Mutex::new(None),
+            &AtomicBool::new(false),
+        )?;
+        match out.into_iter().next() {
+            Some(Ok(PosterOutcome::Rendered(r))) => Ok(r),
+            Some(Ok(PosterOutcome::ApprovalRequired(_))) => Err(String::from(
+                "the poster renderer asked for an approval a runtime render never needs",
+            )),
+            Some(Err(e)) => Err(e),
+            None => Err(String::from("the poster renderer gave no answer")),
+        }
+    }
+}
+
 fn run_process(
     exe: &Path,
     root: &Path,
     reqs: &[PosterRequest],
+    slot: &Mutex<Option<Child>>,
+    cancelled: &AtomicBool,
+) -> Result<Vec<Result<PosterOutcome, String>>, String> {
+    let mut lines = Vec::with_capacity(reqs.len());
+    for r in reqs {
+        lines.push(serde_json::to_string(r).map_err(|e| e.to_string())?);
+    }
+    let budget: u64 = reqs
+        .iter()
+        .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
+        .sum::<u64>()
+        + PROCESS_SLACK_MS;
+    run_lines(exe, root, lines, budget, slot, cancelled)
+}
+
+/// Runs the headless renderer over `root` with one request per line, and
+/// reads one outcome per line within `budget` ms.
+fn run_lines(
+    exe: &Path,
+    root: &Path,
+    lines: Vec<String>,
+    budget: u64,
     slot: &Mutex<Option<Child>>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
@@ -1148,8 +1201,8 @@ fn run_process(
         .spawn()
         .map_err(|e| format!("cannot start the poster renderer: {e}"))?;
     let mut input = String::new();
-    for r in reqs {
-        input.push_str(&serde_json::to_string(r).map_err(|e| e.to_string())?);
+    for l in &lines {
+        input.push_str(l);
         input.push('\n');
     }
     if let Some(mut stdin) = child.stdin.take() {
@@ -1168,19 +1221,14 @@ fn run_process(
             }
         }
     });
-    let budget: u64 = reqs
-        .iter()
-        .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
-        .sum::<u64>()
-        + PROCESS_SLACK_MS;
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget);
     // The renderer parks in the compile's child slot: a cancel between
     // engine runs kills it like an engine child. Plain kill and wait, as
     // for the engine.
     slot.lock().unwrap().replace(child);
-    let mut out = Vec::with_capacity(reqs.len());
+    let mut out = Vec::with_capacity(lines.len());
     let mut stopped = false;
-    while out.len() < reqs.len() {
+    while out.len() < lines.len() {
         if cancelled.load(Ordering::SeqCst) {
             stopped = true;
             break;
@@ -1217,7 +1265,7 @@ fn run_process(
     } else {
         "the poster renderer stopped before answering"
     };
-    while out.len() < reqs.len() {
+    while out.len() < lines.len() {
         out.push(Err(String::from(unanswered)));
     }
     Ok(out)

@@ -25,6 +25,9 @@
 # is rendered into .maleficium/posters and mapped, an edited one gets an
 # approval_required line and no map entry.
 #
+# Runtime renders over MCP (runtime_read render): kit, extends and sample
+# drafts render headless with no paper; refusals start no renderer.
+#
 # Speculative loading: an approved widget with static and scripted
 # preconnect links to a loopback listener renders, and the listener sees no
 # TCP connection (the renderer turns LinkPreconnect off in its webview).
@@ -480,6 +483,58 @@ after = {k: v for k, v in tree(ROOT).items() if k != "widgets/probe/probe.js"}
 check("the project is untouched, explicit posters included",
       after == {k: v for k, v in before.items() if k != "widgets/probe/probe.js"},
       str(set(after.items()) ^ set(before.items()))[:300])
+
+# --- runtime renders over MCP ---------------------------------------------------
+# runtime_read render: an agent's look at a draft, with no paper. A kit draft
+# renders on its own sample in both colour sets (two different PNGs, the
+# image riding as content); a draft extending chart@1 renders the built-in's
+# sample with the kit spliced; a library copy of series@1 renders. A draft
+# that fails the scan, or an option the manifest lacks, is refused before
+# any renderer starts.
+import base64, shutil
+mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders")
+def draw(args):
+    r = mcp.request("tools/call", {"name": "runtime_read", "arguments": {"action": "render", **args}})["result"]
+    imgs = [c for c in (r.get("content") or []) if c.get("type") == "image"]
+    if r.get("isError"):
+        return {"ok": False, "error": "".join(c.get("text", "") for c in r.get("content") or [])}
+    out = r.get("structuredContent") or {}
+    shutil.copy(out["path"], os.path.join(OUT, "render-" + os.path.basename(out["path"])))
+    return {"ok": True, "img": imgs, **out}
+s = call("runtime_read", {"action": "scaffold", "name": "kit-view", "kit": "scales,axes"})
+check("render: a kit draft scaffolds", s["ok"] and s.get("reference") == "kit-view@1", str(s)[:300])
+LIB = os.path.dirname(s.get("path") or "")
+light = draw({"reference": "kit-view@1", "options": json.dumps({"caption": "Rendered"})})
+li = png_info(light["path"]) if light["ok"] else None
+check("render: the kit draft renders a non-blank png", li is not None and li[2] is not None and li[2] > 0.05, str(light)[:300])
+check("...returned as an image block with the file's bytes",
+      light["ok"] and len(light["img"]) == 1 and light["img"][0].get("mimeType") == "image/png"
+      and base64.b64decode(light["img"][0]["data"]) == open(light["path"], "rb").read(), str(light)[:200])
+check("...outside any project", light["ok"] and not light["path"].startswith(ROOT), light.get("path", ""))
+dark = draw({"reference": "kit-view@1", "options": json.dumps({"caption": "Rendered"}), "dark": True})
+di = png_info(dark["path"]) if dark["ok"] else None
+check("render: dark gives another png than light, same options (the caption bar takes the dark accent)", di is not None and li is not None and di[3] != li[3],
+      str((dark.get("error"), li and li[4], di and di[4]))[:300])
+s = call("runtime_read", {"action": "scaffold", "name": "tip-view", "extends": "chart@1"})
+tip = draw({"reference": "tip-view@1", "size": "480x300"}) if s["ok"] else s
+ti = png_info(tip["path"]) if tip["ok"] else None
+check("render: a draft extending chart@1 renders the built-in's sample",
+      ti is not None and ti[2] is not None and ti[2] > 0.05, str(tip)[:300])
+shutil.copytree(os.path.join(os.environ["DEVROOT"], "embed-runtime", "samples", "series@1"), os.path.join(LIB, "series@1"))
+ser = draw({"reference": "series@1"})
+si = png_info(ser["path"]) if ser["ok"] else None
+# A line and a cursor: little ink.
+check("render: a library copy of series@1 (kit controls, a param) renders",
+      si is not None and si[2] is not None and si[2] > 0.005, str((si and si[:3], ser.get("error"))))
+bad = draw({"reference": "kit-view@1", "options": json.dumps({"colour": "red"})})
+check("render: an option the manifest lacks is refused", not bad["ok"] and "no option `colour`" in bad["error"], str(bad)[:300])
+entry = os.path.join(LIB, "kit-view@1", "index.html")
+open(entry, "a").write("<script>fetch('https://example.com/x');</script>\n")
+t0 = time.time()
+bad = draw({"reference": "kit-view@1"})
+check("render: a draft that fails validation is refused, fast",
+      not bad["ok"] and "does not validate" in bad["error"] and time.time() - t0 < 3, str((bad, round(time.time() - t0, 2)))[:300])
+mcp.p.kill()
 
 # --- the two-pass compile ------------------------------------------------------
 # The sidecar renders missing auto-posters through the app binary beside it;

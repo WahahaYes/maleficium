@@ -446,7 +446,27 @@ fn init(
     mode: Mode,
 ) -> Value {
     // The widget's own plate, when it names one.
-    let theme = &w.theme_for(theme);
+    bridge_init(
+        &w.id,
+        &w.alt,
+        runtime,
+        options,
+        sources,
+        &w.theme_for(theme),
+        mode,
+    )
+}
+
+/// The bridge `init` body for frame `id`, in one colour mode of `theme`.
+fn bridge_init(
+    id: &str,
+    alt: &str,
+    runtime: &str,
+    options: Map<String, Value>,
+    sources: Map<String, Value>,
+    theme: &Theme,
+    mode: Mode,
+) -> Value {
     let tokens: Map<String, Value> = theme
         .tokens(mode)
         .iter()
@@ -459,9 +479,9 @@ fn init(
     json!({
         "type": "init",
         "protocol": 1,
-        "widgetId": w.id,
+        "widgetId": id,
         "runtime": runtime,
-        "alt": w.alt,
+        "alt": alt,
         "options": options,
         "theme": { "mode": mode, "tokens": tokens },
         "sources": sources,
@@ -891,6 +911,188 @@ fn write_png(
         height,
         sha256: sha_of(png),
     })
+}
+
+/// The frame a runtime render gets when the caller names none, in CSS
+/// pixels.
+pub const RENDER_DEFAULT_SIZE: (u32, u32) = (640, 400);
+
+/// Render one runtime package with no paper: how an author (or an agent,
+/// through MCP `runtime_read` `render`) sees what a draft draws. The
+/// package's own `samples/` fill its required roles, its options bind as
+/// the export binds a widget's, and the theme is the house theme. Nothing
+/// is approved and nothing of a project is read: the package folder is
+/// the only input.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeRenderRequest {
+    /// The package ref, `<name>@<major>`.
+    pub reference: String,
+    /// Absolute path of the package folder.
+    pub package: String,
+    /// Option values by key.
+    #[serde(default)]
+    pub options: Map<String, Value>,
+    /// The frame in CSS pixels.
+    pub width: u32,
+    pub height: u32,
+    /// Render in the dark set instead of the light one.
+    #[serde(default)]
+    pub dark: bool,
+    /// Absolute path of the PNG to write; its folder must exist.
+    pub out_path: String,
+    /// Hard limit for the render, in milliseconds (default 20000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+}
+
+/// The first `samples/` file with one of `exts`, in path order.
+fn sample_for<'f>(
+    files: &'f BTreeMap<String, Vec<u8>>,
+    exts: &[String],
+) -> Option<(&'f String, &'f Vec<u8>)> {
+    files.iter().find(|(p, _)| {
+        p.starts_with("samples/")
+            && Path::new(p.as_str())
+                .extension()
+                .is_some_and(|e| exts.contains(&e.to_string_lossy().to_ascii_lowercase()))
+    })
+}
+
+/// A runtime render made ready: the package read, validated and layered,
+/// folded with its policy and kit, its options bound and its samples
+/// carried as sources. A package that does not validate runs nothing.
+pub fn prepare_runtime(req: &RuntimeRenderRequest) -> Result<PosterJob, String> {
+    let r = &req.reference;
+    let out = out_path(&req.out_path)?;
+    let timeout = Duration::from_millis(
+        req.timeout_ms
+            .unwrap_or(DEFAULT_TIMEOUT_MS)
+            .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
+    );
+    let own = crate::runtime_author::read_package(Path::new(&req.package))?;
+    let v = crate::runtime_author::validate_files(r, &own);
+    let manifest = match v.manifest {
+        Some(m) if v.errors.is_empty() => m,
+        _ => {
+            return Err(format!(
+                "runtime {r} does not validate, so it does not render: {}",
+                v.errors.join("; ")
+            ));
+        }
+    };
+    let files = crate::runtimes::layered(r, &own)?.unwrap_or(own);
+
+    let mut recorded = Vec::new();
+    for (key, value) in &req.options {
+        let value = match value {
+            Value::String(s) => s.clone(),
+            Value::Bool(_) | Value::Number(_) => value.to_string(),
+            _ => {
+                return Err(format!(
+                    "option {key}: give a string, number or boolean, as the macro would"
+                ));
+            }
+        };
+        recorded.push(super::WidgetOption {
+            key: key.clone(),
+            value,
+        });
+    }
+    let mut options = crate::runtimes::bind_options(r, &manifest, false, &recorded)?;
+    let format_key = |f: OptionFormat| {
+        manifest
+            .options
+            .as_ref()?
+            .properties
+            .iter()
+            .find(|(_, o)| o.format == Some(f))
+            .map(|(k, _)| k.clone())
+    };
+    // As a poster: a size option fixes the PNG, a scale option defaults to
+    // the poster density.
+    let mut frame = (
+        clamp_side(f64::from(req.width)),
+        clamp_side(f64::from(req.height)),
+    );
+    let mut expect = None;
+    if let Some(key) = format_key(OptionFormat::Size) {
+        match options.get(&key).and_then(Value::as_str) {
+            Some(s) => frame = params::size(s).map_err(|e| format!("runtime {r}: {e}"))?,
+            None => {
+                options.insert(key, format!("{}x{}", frame.0, frame.1).into());
+            }
+        }
+        expect = Some(frame);
+    } else if let Some(key) = format_key(OptionFormat::Scale) {
+        options.entry(key).or_insert_with(|| DEFAULT_DENSITY.into());
+    }
+
+    let mut sources = Vec::new();
+    let mut meta = Map::new();
+    for (role, spec) in manifest.sources.iter().filter(|(_, s)| s.required) {
+        let (path, bytes) = sample_for(&files, &spec.extensions)
+            .ok_or_else(|| format!("runtime {r}: samples/ has no file for required role {role}"))?;
+        if bytes.len() as u64 > spec.max_bytes {
+            return Err(format!(
+                "runtime {r}: sample {path} is {} bytes; role {role} accepts at most {}",
+                bytes.len(),
+                spec.max_bytes
+            ));
+        }
+        let name = Path::new(path.as_str())
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| role.clone());
+        let ext = Path::new(path.as_str())
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        meta.insert(
+            role.clone(),
+            json!({ "name": name, "mime": fold::mime_for(&ext), "sha256": sha_of(bytes) }),
+        );
+        sources.push(PosterSourceBytes {
+            key: role.clone(),
+            bytes: bytes.clone(),
+        });
+    }
+
+    let fold_input: BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .filter(|(path, _)| !manifest.is_metadata(path))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let folded = fold::fold_bundle(
+        &fold_input,
+        &fold::widget_policy_for(None, manifest.capabilities.wasm),
+    )
+    .map_err(|e| format!("runtime {r}: {e}"))?;
+    let document = with_kit(&folded.html, &manifest).map_err(|e| format!("runtime {r}: {e}"))?;
+    let mode = if req.dark { Mode::Dark } else { Mode::Light };
+    Ok(PosterJob {
+        widget_id: r.clone(),
+        document,
+        init: bridge_init(r, "", r, options, meta, &Theme::house(), mode),
+        dark_init: None,
+        sources,
+        frame,
+        expect,
+        seek: false,
+        timeout,
+        out,
+    })
+}
+
+/// Prepares, executes and finishes one runtime render; `exec` runs the
+/// job as [`run`]'s does.
+pub fn run_runtime(
+    req: &RuntimeRenderRequest,
+    exec: impl FnOnce(std::sync::Arc<PosterJob>) -> Result<String, String>,
+) -> Result<PosterRendered, String> {
+    let job = std::sync::Arc::new(prepare_runtime(req)?);
+    let png = exec(job.clone())?;
+    finish(&job, &png)
 }
 
 pub mod cache;

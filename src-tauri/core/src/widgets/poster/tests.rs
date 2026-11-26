@@ -1130,3 +1130,58 @@ fn proposals_must_be_sane_non_blank_pngs_that_answer_the_theme() {
     assert!(!dir.join("w.png.part").exists());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A runtime render needs only the package: its samples fill the required
+/// roles, its options bind with defaults, the kit it pins is spliced (a
+/// layered package's from the built-in), and the frame is the one asked
+/// for. A package that fails validation, or an option it lacks, runs
+/// nothing.
+#[test]
+fn a_runtime_render_prepares_from_the_package_alone() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples");
+    let out = crate::test_scratch::dir("poster-runtime-render");
+    std::fs::create_dir_all(&out).unwrap();
+    let req = |reference: &str, options: Value| RuntimeRenderRequest {
+        reference: reference.into(),
+        package: samples.join(reference).to_string_lossy().into_owned(),
+        options: options.as_object().cloned().unwrap_or_default(),
+        width: 480,
+        height: 300,
+        dark: false,
+        out_path: out.join("r.png").to_string_lossy().into_owned(),
+        timeout_ms: None,
+    };
+
+    let job = prepare_runtime(&req("caption-overlay@1", json!({"caption": "Hi"}))).unwrap();
+    assert_eq!(job.frame, (480, 300));
+    assert_eq!(
+        job.init["options"],
+        json!({"caption": "Hi", "position": "bottom"})
+    );
+    assert_eq!(job.init["sources"]["image"]["name"], "photo.svg");
+    assert_eq!(job.sources.len(), 1);
+    assert_eq!(job.init["theme"]["mode"], "light");
+
+    let job = prepare_runtime(&req("series@1", json!({}))).unwrap();
+    assert!(
+        job.document.contains("this.mkit.controls="),
+        "the kit is spliced"
+    );
+    assert_eq!(job.sources[0].key, "data");
+
+    let mut dark = req("chart-tip@1", json!({}));
+    dark.dark = true;
+    let job = prepare_runtime(&dark).unwrap();
+    assert!(
+        job.document.contains("this.mkit.chart="),
+        "the built-in's kit"
+    );
+    assert_eq!(job.init["theme"]["mode"], "dark");
+    assert!(!job.sources.is_empty(), "chart@1's sample fills data");
+
+    let e = prepare_runtime(&req("caption-overlay@1", json!({"colour": "red"}))).unwrap_err();
+    assert!(e.contains("no option `colour`"), "{e}");
+    let e = prepare_runtime(&req("bad-cdn@1", json!({}))).unwrap_err();
+    assert!(e.contains("does not validate"), "{e}");
+    assert!(!out.join("r.png").exists(), "preparing writes nothing");
+}
