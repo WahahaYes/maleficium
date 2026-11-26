@@ -1,28 +1,37 @@
 // The model runtime (`model@1`): shows the widget's glb with orbit controls,
-// from bytes delivered in `init`. See ./core.ts. The host keeps the poster over
-// this frame until `status loaded` arrives. Options: `camera` (a column-major
+// from bytes delivered in `init`, a shell over m-kit scene3d (three.js rides
+// there). The host keeps the poster over this frame until `status loaded`
+// arrives. Options: `camera` (a column-major
 // camera-to-world matrix) sets the starting view instead of the automatic
 // framing; `size` (WxH) is the pixel size of snapshots; `background`
 // (`transparent` or #rrggbb) replaces the figure background.
+import type { Material, Mesh, Object3D, Sphere as Bounds, WebGLRenderer } from 'three';
+import { applyTheme, startBridge, status, type Init } from '../bridge';
 import {
+  GLTFLoader,
+  OrbitControls,
+  THREE,
+  checkGlb,
+  clip,
+  frame,
+  parseBackground,
+  parseCamera,
+  parseSize,
+  type Size,
+} from '../kit/scene3d';
+
+const {
   Box3,
   Color,
   DirectionalLight,
   HemisphereLight,
   Matrix4,
-  Mesh,
-  Object3D,
   PerspectiveCamera,
   Scene,
   Sphere,
   Vector3,
-  WebGLRenderer,
-  type Material,
-} from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { applyTheme, startBridge, status, type Init } from '../bridge';
-import { checkGlb, clip, frame, parseBackground, parseCamera, parseSize, type Size } from './core';
+  WebGLRenderer: Renderer,
+} = THREE;
 
 const FOV = 40;
 const host = document.getElementById('view') as HTMLElement;
@@ -68,7 +77,7 @@ function resize(): void {
 
 function ensureRenderer(): WebGLRenderer {
   if (renderer) return renderer;
-  const r = new WebGLRenderer({ antialias: true, alpha: true });
+  const r = new Renderer({ antialias: true, alpha: true });
   r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   r.setClearColor(0x000000, 0);
   r.domElement.tabIndex = 0;
@@ -91,7 +100,7 @@ function dispose(o: Object3D): void {
 }
 
 /** Places the camera where the `camera` option says, orbiting the model's nearest point ahead. */
-function place(m: number[], sphere: Sphere): void {
+function place(m: number[], sphere: Bounds): void {
   new Matrix4().fromArray(m).decompose(camera.position, camera.quaternion, new Vector3());
   const forward = new Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const toCenter = sphere.center.clone().sub(camera.position);

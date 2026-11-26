@@ -1,5 +1,27 @@
-(function(three, three_addons_loaders_GLTFLoader_js, three_addons_controls_OrbitControls_js, embed_runtime_src_bridge) {
-	// embed-runtime/src/model/core.ts
+(function(embed_runtime_src_bridge, three, three_addons_loaders_GLTFLoader_js, three_addons_controls_OrbitControls_js) {
+	// \0rolldown/runtime.js
+	var __create = Object.create;
+	var __defProp = Object.defineProperty;
+	var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+	var __getOwnPropNames = Object.getOwnPropertyNames;
+	var __getProtoOf = Object.getPrototypeOf;
+	var __hasOwnProp = Object.prototype.hasOwnProperty;
+	var __copyProps = (to, from, except, desc) => {
+		if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
+			key = keys[i];
+			if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
+				get: ((k) => from[k]).bind(null, key),
+				enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+			});
+		}
+		return to;
+	};
+	var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", {
+		value: mod,
+		enumerable: true
+	}) : target, mod));
+	three = __toESM(three, 1);
+	// embed-runtime/src/kit/scene3d.ts
 	var GLB_MAGIC = 1179937895;
 	var JSON_CHUNK = 1313821514;
 	var UNSUPPORTED = [
@@ -80,6 +102,7 @@
 		};
 	}
 	// embed-runtime/src/model/main.ts
+	var { Box3, Color, DirectionalLight, HemisphereLight, Matrix4, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer: Renderer } = three;
 	var FOV = 40;
 	var host = document.getElementById("view");
 	var note = document.getElementById("msg");
@@ -91,10 +114,10 @@
 		size: null,
 		background: null
 	};
-	var scene = new three.Scene();
-	var camera = new three.PerspectiveCamera(FOV, 1, .1, 1e3);
-	camera.add(new three.DirectionalLight(16777215, 2.2));
-	scene.add(camera, new three.HemisphereLight(16777215, 9079445, 1.6));
+	var scene = new Scene();
+	var camera = new PerspectiveCamera(FOV, 1, .1, 1e3);
+	camera.add(new DirectionalLight(16777215, 2.2));
+	scene.add(camera, new HemisphereLight(16777215, 9079445, 1.6));
 	function fail(message) {
 		note.hidden = false;
 		note.textContent = message;
@@ -117,7 +140,7 @@
 	}
 	function ensureRenderer() {
 		if (renderer) return renderer;
-		const r = new three.WebGLRenderer({
+		const r = new Renderer({
 			antialias: true,
 			alpha: true
 		});
@@ -142,8 +165,8 @@
 	}
 	/** Places the camera where the `camera` option says, orbiting the model's nearest point ahead. */
 	function place(m, sphere) {
-		new three.Matrix4().fromArray(m).decompose(camera.position, camera.quaternion, new three.Vector3());
-		const forward = new three.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+		new Matrix4().fromArray(m).decompose(camera.position, camera.quaternion, new Vector3());
+		const forward = new Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
 		const toCenter = sphere.center.clone().sub(camera.position);
 		const c = clip(toCenter.length(), sphere.radius);
 		camera.near = c.near;
@@ -154,13 +177,13 @@
 		controls.update();
 	}
 	function fit(obj) {
-		const sphere = new three.Box3().setFromObject(obj).getBoundingSphere(new three.Sphere());
+		const sphere = new Box3().setFromObject(obj).getBoundingSphere(new Sphere());
 		if (view.camera) return place(view.camera, sphere);
 		const center = sphere.center;
 		const f = frame(sphere.radius, FOV, camera.aspect);
 		camera.near = f.near;
 		camera.far = f.far;
-		camera.position.copy(center).add(new three.Vector3(.6, .45, 1).normalize().multiplyScalar(f.distance));
+		camera.position.copy(center).add(new Vector3(.6, .45, 1).normalize().multiplyScalar(f.distance));
 		camera.updateProjectionMatrix();
 		controls.target.copy(center);
 		controls.update();
@@ -235,7 +258,7 @@
 		if (ctx) {
 			const bg = background();
 			if (bg !== "transparent") {
-				ctx.fillStyle = new three.Color(bg).getStyle();
+				ctx.fillStyle = new Color(bg).getStyle();
 				ctx.fillRect(0, 0, c.width, c.height);
 			}
 			ctx.drawImage(src, 0, 0);
@@ -255,4 +278,4 @@
 	});
 	window.addEventListener("resize", resize);
 	new ResizeObserver(resize).observe(host);
-})(THREE, THREE, THREE, mfwBridge);
+})(mfwBridge, THREE, THREE, THREE);

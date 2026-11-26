@@ -20,15 +20,19 @@ type Child = Node | string | null | undefined | false;
 
 /**
  * Paints the document on the figure plate: the plate's background, ink and
- * font, zero margin. Call once on load; `parent` is the element to fill
- * (default `document.body`).
+ * font, zero margin, and (`inset`, the default) the plate's padding. Call
+ * once on load; `parent` is the element to fill (default `document.body`).
+ * A widget whose content runs to the frame's edges passes `inset: false`.
  */
-export function plate(parent: HTMLElement = document.body): void {
+export function plate(
+  parent: HTMLElement = document.body,
+  { inset = true }: { inset?: boolean } = {},
+): void {
   injectStyle('mkit-layout', CSS);
   parent.classList.add('mkit-plate');
   parent.style.margin = '0';
   document.documentElement.style.background = 'var(--m-figure-bg)';
-  parent.style.padding = 'var(--m-space-3, 12px)';
+  if (inset) parent.style.padding = 'var(--m-space-3, 12px)';
 }
 
 /** Children in a column. */

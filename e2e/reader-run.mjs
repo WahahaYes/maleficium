@@ -608,7 +608,8 @@ if (customProof) {
 // --kit-single and --kit-folder point at the same paper exported both ways
 // (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
 // widgets whose runtimes list kit modules (controls and axes; axes and
-// tooltip), where axes reads scales, and table@1 on m-kit table. The bundle stores each module once;
+// tooltip), where axes reads scales, and the built-ins on theirs (table@1
+// on table, model@1 on scene3d, video@1 on layout). The bundle stores each module once;
 // at mount the reader splices each widget's modules, dependencies first,
 // as inline classic scripts ahead of the widget's own, in the folder too
 // (which then mounts from a fetched document), with no CSP violation.
@@ -619,8 +620,12 @@ const kitExpected = {
   'fig-chart': ['controls', 'scales', 'axes'],
   'fig-demo': ['scales', 'axes', 'tooltip'],
   'tab-results': ['table'],
+  'fig-mesh': ['scene3d'],
+  'fig-clip': ['layout'],
 };
-const kitModules = ['axes', 'controls', 'scales', 'table', 'tooltip'];
+// The built-ins: a synthetic module cannot run them, so there they only splice.
+const kitBuiltins = ['tab-results', 'fig-mesh', 'fig-clip'];
+const kitModules = ['axes', 'controls', 'layout', 'scales', 'scene3d', 'table', 'tooltip'];
 const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
 const kitProofs = [];
 if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
@@ -667,8 +672,7 @@ for (const [proof, single, folder, real] of kitProofs) {
     await scrollThrough(page);
     const settled = await until(async () => {
       const s = await inspect(page);
-      // A synthetic `table` cannot run table@1: there it only splices.
-      const live = Object.keys(kitExpected).filter((id) => real || id !== 'tab-results');
+      const live = Object.keys(kitExpected).filter((id) => real || !kitBuiltins.includes(id));
       const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
       return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
     });

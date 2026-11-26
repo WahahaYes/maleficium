@@ -18,7 +18,7 @@ export const RUNTIMES = readdirSync('embed-runtime/src')
   .sort();
 
 /** Runtimes shipped as one classic script: no module graph, nothing that needs CORS. */
-const CLASSIC = ['model', 'video', 'chart', 'table'];
+const CLASSIC = ['model', 'video', 'chart', 'table', 'plotly'];
 
 /** Turns the inlined module script into a classic one at the end of the body (it needs the DOM parsed). */
 function classicScript(): Plugin {
@@ -112,6 +112,8 @@ export async function buildKitModules(dir: string): Promise<Map<string, string>>
       configFile: false,
       logLevel: 'silent',
       plugins: [kitExternals(name, sources)],
+      // Some vendored code (plotly.js) names Node's `global`.
+      define: { global: 'globalThis' },
       build: {
         write: false,
         target: 'es2020',

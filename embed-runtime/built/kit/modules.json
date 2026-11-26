@@ -17,7 +17,7 @@
   },
   "layout": {
     "deps": [],
-    "bytes": 3048
+    "bytes": 3069
   },
   "legend": {
     "deps": [
@@ -25,9 +25,17 @@
     ],
     "bytes": 3406
   },
+  "plotly": {
+    "deps": [],
+    "bytes": 1709002
+  },
   "scales": {
     "deps": [],
     "bytes": 2549
+  },
+  "scene3d": {
+    "deps": [],
+    "bytes": 811234
   },
   "table": {
     "deps": [],

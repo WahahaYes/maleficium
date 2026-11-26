@@ -2499,10 +2499,16 @@ fn synthetic_kit_of(names: &[&str]) -> crate::kit::KitSet {
     crate::kit::KitSet::from_parts(&sources, &Value::Object(index).to_string()).unwrap()
 }
 
-/// The kit modules the proof paper's widgets run: its custom runtimes'
-/// and table@1's (its tab-results).
+/// The kit modules the proof paper's built-ins run (table@1, model@1 and
+/// video@1).
+const BUILTIN_KIT: [&str; 3] = ["table", "scene3d", "layout"];
+
+/// The kit modules the proof paper's widgets run: its custom runtimes' and
+/// its built-ins'.
 fn synthetic_kit() -> crate::kit::KitSet {
-    synthetic_kit_of(&["controls", "scales", "axes", "tooltip", "table"])
+    let mut names = vec!["controls", "scales", "axes", "tooltip"];
+    names.extend(BUILTIN_KIT);
+    synthetic_kit_of(&names)
 }
 
 /// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip: three
@@ -2577,7 +2583,9 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         let modules = m["kit"]["modules"].as_object().unwrap();
         assert_eq!(
             modules.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["axes", "controls", "scales", "table", "tooltip"],
+            [
+                "axes", "controls", "layout", "scales", "scene3d", "table", "tooltip"
+            ],
             "each module once, whichever widgets list it"
         );
         for (n, e) in modules {
@@ -2594,8 +2602,10 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     let html = std::fs::read_to_string(&d).unwrap();
     check(&island_json(&html, "mfw-manifest"), false);
     let island = island_json(&html, "mfw-kit");
-    assert_eq!(island.as_object().unwrap().len(), 5);
-    for n in ["controls", "scales", "axes", "tooltip", "table"] {
+    assert_eq!(island.as_object().unwrap().len(), 7);
+    for n in [
+        "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+    ] {
         assert_eq!(island[n], source(n).as_str(), "{n}");
         assert_eq!(
             html.matches(&source(n)).count(),
@@ -2643,13 +2653,17 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
             [
                 "kit/axes.js",
                 "kit/controls.js",
+                "kit/layout.js",
                 "kit/scales.js",
+                "kit/scene3d.js",
                 "kit/table.js",
                 "kit/tooltip.js"
             ],
             "{name}"
         );
-        for n in ["controls", "scales", "axes", "tooltip", "table"] {
+        for n in [
+            "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+        ] {
             assert_eq!(
                 std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
                 source(n)
@@ -2673,8 +2687,8 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     }
 
     // A module the kit lacks leaves its widget a poster, with the reason.
-    // (table@1 keeps its own: a built-in never falls back to its poster.)
-    let empty = synthetic_kit_of(&["table"]);
+    // (The built-ins keep theirs: a built-in never falls back to its poster.)
+    let empty = synthetic_kit_of(&BUILTIN_KIT);
     let (d, r) = export_with_kit(
         &p,
         &base,
@@ -2692,7 +2706,11 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     let html = std::fs::read_to_string(&d).unwrap();
     let m = island_json(&html, "mfw-manifest");
     let stored: Vec<_> = m["kit"]["modules"].as_object().unwrap().keys().collect();
-    assert_eq!(stored, ["table"], "only what a live widget runs");
+    assert_eq!(
+        stored,
+        ["layout", "scene3d", "table"],
+        "only what a live widget runs"
+    );
     assert!(widget_json(&m, "fig-chart").get("kit").is_none());
 }
 

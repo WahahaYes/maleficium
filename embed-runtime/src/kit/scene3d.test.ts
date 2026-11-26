@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { checkGlb, clip, frame, parseBackground, parseCamera, parseSize } from './core';
+import { checkGlb, clip, frame, parseBackground, parseCamera, parseSize } from './scene3d';
 
 const fixture = () => {
   const b = readFileSync('e2e/fixtures/interactive/models/mesh.glb');

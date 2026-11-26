@@ -11,14 +11,7 @@
       }
       /* The host owns the width, the content the height: nothing here
         sizes from the frame's height (the frame follows the document). */
-      html,
-      body {
-        margin: 0;
-        background: var(--m-figure-bg);
-        color: var(--m-figure-ink);
-        font: var(--m-size-small, 13px) / var(--m-leading, 1.4)
-          var(--m-font-body, system-ui, sans-serif);
-      }
+      /* The plate (margin, background, ink, font) is m-kit layout's. */
       body {
         position: relative;
         min-height: 160px;

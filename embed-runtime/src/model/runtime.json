@@ -1,5 +1,5 @@
 {
-  "contract": 2,
+  "contract": 3,
   "name": "model",
   "version": "1.0.0",
   "title": "3D model",
@@ -37,6 +37,7 @@
     }
   },
   "capabilities": { "webgl": true },
+  "kit": { "version": "m-kit@1", "modules": ["scene3d"] },
   "vendored": [
     {
       "name": "three",

@@ -1,4 +1,4 @@
-// The plotly runtime's pure parts: reading a figure and theming it.
+// m-kit plotly's pure parts: reading a figure and theming it.
 
 export type Json = Record<string, unknown>;
 export interface Figure {

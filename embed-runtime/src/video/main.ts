@@ -3,10 +3,14 @@
 // allows media from blob: and data: only). The host keeps the poster over this
 // frame until `status loaded` arrives. Options: `loop`, `muted` and `at` (the
 // moment, in seconds, the view starts on: the video seeks there before it
-// reports loaded, so a poster snapshot shows that frame).
+// reports loaded, so a poster snapshot shows that frame). Its plate is m-kit
+// layout's.
 import { applyTheme, startBridge, status, type Init } from '../bridge';
+import { plate } from '../kit/layout';
 import { flag } from '../options';
 import { isBlankFrame, mediaErrorMessage, seekTarget, videoMime } from './core';
+
+plate(document.body, { inset: false });
 
 const video = document.getElementById('v') as HTMLVideoElement;
 const note = document.getElementById('msg') as HTMLElement;

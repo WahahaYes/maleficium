@@ -1,6 +1,11 @@
-// Pure helpers of the model runtime (`model@1`): checks on the glb bytes before
-// they reach the loader, and the camera framing. No three.js here, so they test
-// without a renderer.
+// m-kit scene3d: three.js for a widget, and the one place it rides. `THREE`
+// is the whole core, with `GLTFLoader` and `OrbitControls`; the helpers check
+// glb bytes before they reach the loader and frame a camera on a bounding
+// sphere, with no renderer, so they test in node. model@1 is a shell over it.
+import * as THREE from 'three';
+export { THREE };
+export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+export { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const GLB_MAGIC = 0x46546c67; // "glTF"
 const JSON_CHUNK = 0x4e4f534a; // "JSON"

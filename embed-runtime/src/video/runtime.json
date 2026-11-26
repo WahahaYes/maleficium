@@ -1,5 +1,5 @@
 {
-  "contract": 2,
+  "contract": 3,
   "name": "video",
   "version": "1.0.0",
   "title": "Video",
@@ -34,5 +34,6 @@
     }
   },
   "capabilities": { "webgl": false },
+  "kit": { "version": "m-kit@1", "modules": ["layout"] },
   "vendored": []
 }

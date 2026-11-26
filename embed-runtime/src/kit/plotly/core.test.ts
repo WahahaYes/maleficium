@@ -146,7 +146,7 @@ describe('plotly figure', () => {
 describe('plotly traces', () => {
   it('registers exactly the supported types', async () => {
     const { readFileSync } = await import('node:fs');
-    const src = readFileSync('embed-runtime/src/plotly/plotly.ts', 'utf8');
+    const src = readFileSync('embed-runtime/src/kit/plotly/plotly.ts', 'utf8');
     const registered = [...src.matchAll(/from 'plotly\.js\/lib\/([a-z0-9]+)'/g)]
       .map((m) => m[1])
       .filter((n) => n !== 'core');
