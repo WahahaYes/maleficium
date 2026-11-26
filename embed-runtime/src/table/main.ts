@@ -1,5 +1,5 @@
 // The table runtime (`table@1`): a sortable, filterable view of the widget's
-// CSV source, delivered as bytes in `init`. See ./model.ts for the logic.
+// CSV source, delivered as bytes in `init`, a shell over m-kit table.
 import { applyTheme, decodeText, startBridge, status, type Init } from '../bridge';
 import {
   buildTable,
@@ -12,7 +12,7 @@ import {
   type Format,
   type SortKey,
   type Table,
-} from './model';
+} from '../kit/table';
 
 const app = document.getElementById('app') as HTMLElement;
 const scroll = document.querySelector('.scroll') as HTMLElement;

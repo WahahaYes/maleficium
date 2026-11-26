@@ -1,5 +1,6 @@
-// The table runtime's logic, free of the DOM so unit tests pin it: build a
-// typed table from CSV, resolve the `.sty` options, sort, filter and format.
+// m-kit table: a typed table from CSV, free of the DOM so unit tests pin
+// it. Build it, resolve the options (table@1's, from the .sty), sort,
+// filter and format. table@1 is a shell over it.
 import { parseCsv, toNumber } from '../csv';
 
 export interface Column {

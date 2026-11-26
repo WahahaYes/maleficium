@@ -121,6 +121,16 @@ fn a_model_without_size_gets_one_from_its_box_and_a_chart_gets_scale_2() {
     assert_eq!(chart.init["options"]["scale"], 2);
     assert_eq!(chart.expect, None);
     assert_eq!(chart.init["sources"]["spec"]["mime"], "application/json");
+    // chart@1 runs on m-kit chart: the job's document carries its modules,
+    // spliced ahead of the shell's own script as the reader would.
+    let kit = crate::kit::KitSet::embedded();
+    let at = |n: &str| chart.document.find(&kit.get(n).unwrap().source).unwrap();
+    assert!(at("tooltip") < at("chart"));
+    let shell = chart.document.rfind("<script>").unwrap();
+    assert!(
+        at("chart") < shell,
+        "the modules come before the shell's script"
+    );
     assert!(chart.frame.0 >= params::MIN_SIDE && chart.frame.1 >= params::MIN_SIDE);
 }
 

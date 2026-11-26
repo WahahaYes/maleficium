@@ -8,7 +8,7 @@ import {
   resolveOptions,
   visibleColumns,
   visibleRows,
-} from './model';
+} from './table';
 
 // The fixture: name,score with alpha..epsilon scoring 10..50.
 const csv = readFileSync('e2e/fixtures/interactive/data/results.csv', 'utf8');

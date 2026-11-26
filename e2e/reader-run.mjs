@@ -460,7 +460,12 @@ async function reader(label, url, expectCsp, requests = null) {
 const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
 const SINGLE_CSP = constant('SINGLE_FILE_READER_POLICY');
-const FOLDER_CSP = constant('FOLDER_READER_POLICY');
+// The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
+// widgets as srcdoc, so its reader policy carries their media.
+const FOLDER_CSP = constant('FOLDER_READER_POLICY').replace(
+  'font-src',
+  'media-src data: blob:; font-src',
+);
 
 // ---- the three loads ----
 const sH = await reader('single-file over http', `${single.origin}/`, SINGLE_CSP);
@@ -488,7 +493,7 @@ check(
 check(
   'folder over http: only bundle files were requested',
   folder.requests.every(
-    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures)\//.test(p),
+    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures|kit)\//.test(p),
   ),
   folder.requests.join(','),
 );
@@ -603,7 +608,7 @@ if (customProof) {
 // --kit-single and --kit-folder point at the same paper exported both ways
 // (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
 // widgets whose runtimes list kit modules (controls and axes; axes and
-// tooltip), where axes reads scales. The bundle stores each module once;
+// tooltip), where axes reads scales, and table@1 on m-kit table. The bundle stores each module once;
 // at mount the reader splices each widget's modules, dependencies first,
 // as inline classic scripts ahead of the widget's own, in the folder too
 // (which then mounts from a fetched document), with no CSP violation.
@@ -613,8 +618,9 @@ if (customProof) {
 const kitExpected = {
   'fig-chart': ['controls', 'scales', 'axes'],
   'fig-demo': ['scales', 'axes', 'tooltip'],
+  'tab-results': ['table'],
 };
-const kitModules = ['axes', 'controls', 'scales', 'tooltip'];
+const kitModules = ['axes', 'controls', 'scales', 'table', 'tooltip'];
 const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
 const kitProofs = [];
 if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
@@ -661,11 +667,13 @@ for (const [proof, single, folder, real] of kitProofs) {
     await scrollThrough(page);
     const settled = await until(async () => {
       const s = await inspect(page);
-      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => id in kitExpected);
-      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
+      // A synthetic `table` cannot run table@1: there it only splices.
+      const live = Object.keys(kitExpected).filter((id) => real || id !== 'tab-results');
+      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
+      return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
     });
     check(
-      `${proof} ${label}: both kit widgets reach live`,
+      `${proof} ${label}: every kit widget reaches live`,
       !!settled,
       JSON.stringify(settled?.frames),
     );
@@ -702,7 +710,9 @@ for (const [proof, single, folder, real] of kitProofs) {
       `${proof} ${label}: each widget runs its modules in dependency order`,
       JSON.stringify(names) ===
         JSON.stringify(
-          [kitExpected['fig-chart'].join(','), kitExpected['fig-demo'].join(',')].sort(),
+          Object.values(kitExpected)
+            .map((m) => m.join(','))
+            .sort(),
         ),
       JSON.stringify(names),
     );
@@ -714,7 +724,9 @@ for (const [proof, single, folder, real] of kitProofs) {
       );
       check(
         `${proof} ${label}: axes draws ticks through the spliced scales`,
-        spliced.every((g) => Array.isArray(g.ticks) && g.ticks.length > 1),
+        spliced.every(
+          (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
+        ),
         JSON.stringify(spliced.map((g) => g.ticks)),
       );
     } else {

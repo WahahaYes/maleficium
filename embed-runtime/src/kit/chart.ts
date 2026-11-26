@@ -1,12 +1,13 @@
-// The chart runtime's logic (`chart@1`), free of the DOM so unit tests render
-// the fixture spec in node: resolve the spec's data against the widget's
-// sources, compile Vega-Lite, and build a Vega view that never evals and
-// never touches the network.
+// m-kit chart: Vega and Vega-Lite for a widget, free of the DOM so unit
+// tests render the fixture spec in node. Resolve a spec's data against the
+// widget's sources, theme and compile it, and build a Vega view that never
+// evals and never touches the network. chart@1 is a shell over it.
 import { compile, type TopLevelSpec } from 'vega-lite';
 import { View, parse, loader, type Spec } from 'vega';
 import { expressionInterpreter } from 'vega-interpreter';
 import { parseCsv, toNumber } from '../csv';
 import type { SourceBytes } from '../bridge';
+import { contentOf, type TipContent } from './tooltip';
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json =>
@@ -193,4 +194,19 @@ export function parseSpec(src: SourceBytes): unknown {
 export function parseScale(v: unknown): number {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
   return Number.isFinite(n) && n > 0 && n <= 8 ? n : 1;
+}
+
+/**
+ * What a Vega tooltip value shows (`view.tooltip`'s value): nothing for no
+ * value, a lone value as the title, an object's plain fields as rows, with
+ * dates as ISO text. See m-kit tooltip for the limits.
+ */
+export function tooltipContent(value: unknown): TipContent | null {
+  const plain = (v: unknown) => (v instanceof Date ? v.toISOString() : v);
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)) {
+    const fields = Object.entries(value as Json).map(([k, v]) => [k, plain(v)]);
+    return contentOf(Object.fromEntries(fields));
+  }
+  return contentOf({ title: plain(value) });
 }

@@ -49,35 +49,10 @@
         padding: var(--m-space-3, 12px);
         color: color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg));
       }
-      #tip {
-        position: fixed;
-        z-index: 1;
-        max-width: min(20rem, calc(100vw - 8px));
-        padding: 4px 8px;
-        pointer-events: none;
-        background: var(--m-tooltip-bg);
-        color: var(--m-tooltip-fg);
-        border: 1px solid var(--m-tooltip-border);
-        border-radius: var(--m-radius, 4px);
-        box-shadow: var(--m-shadow);
-        overflow-wrap: anywhere;
-      }
-      .tip-title {
-        font-weight: 600;
-      }
-      .tip-row {
-        display: flex;
-        gap: var(--m-space-2, 8px);
-        justify-content: space-between;
-      }
-      .tip-value {
-        font-variant-numeric: tabular-nums;
-      }
     </style>
   </head>
   <body>
     <div id="chart" role="img"><div class="msg">Loading…</div></div>
-    <div id="tip" role="tooltip" hidden></div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>

@@ -405,8 +405,9 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     // never close its island.
     assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
     assert!(!fold::policy_of(&html).contains("frame-src"));
-    // Islands: manifest, widgets, assets, theme; then the script.
-    assert_eq!(html.matches("</script>").count(), 5);
+    // Islands: manifest, widgets, assets, theme, the kit modules (table@1
+    // and chart@1 run on them); then the script.
+    assert_eq!(html.matches("</script>").count(), 6);
 }
 
 #[test]
@@ -1137,7 +1138,12 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
     );
     assert!(w("fig-mesh").get("csp").is_none());
     let folder_reader = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
-    assert_eq!(doc_policy(&folder_reader), fold::FOLDER_READER_POLICY);
+    // Its kit widgets (chart@1, table@1) mount as srcdoc, so the reader's
+    // policy carries their media.
+    assert_eq!(
+        doc_policy(&folder_reader),
+        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+    );
 
     // Single-file: widgets are srcdoc documents under the reader's policy,
     // whose frame-src is exactly the union.
@@ -2346,8 +2352,8 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
     // order, placed by profile (this manifest is a folder's).
     let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
     let kit = |m: &mut Value| {
-        m["kit"] = json!({"version": "m-kit@1", "modules": {
-            "scales": module(&[], "scales"), "axes": module(&["scales"], "axes")}});
+        m["kit"]["modules"]["scales"] = module(&[], "scales");
+        m["kit"]["modules"]["axes"] = module(&["scales"], "axes");
         m["widgets"][i]["kit"] = json!(["scales", "axes"]);
     };
     for (f, msg) in [
@@ -2357,7 +2363,7 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
             "runs kit module `axes` before `scales`",
         ),
         (
-            &|m| m["widgets"][i]["kit"] = json!(["scales", "tooltip"]),
+            &|m| m["widgets"][i]["kit"] = json!(["scales", "legend"]),
             "does not store",
         ),
         (
@@ -2463,10 +2469,10 @@ fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
 
 // ---- kit delivery -----------------------------------------------------------
 
-/// Synthetic kit modules (their scripts and the build's `modules.json`):
-/// `axes` reads `scales`.
-fn synthetic_kit() -> crate::kit::KitSet {
-    let sources: Vec<(&str, String)> = ["controls", "scales", "axes", "tooltip"]
+/// Synthetic kit modules named `names` (their scripts and the build's
+/// `modules.json`): `axes` reads `scales`.
+fn synthetic_kit_of(names: &[&str]) -> crate::kit::KitSet {
+    let sources: Vec<(&str, String)> = names
         .iter()
         .map(|n| {
             (
@@ -2479,9 +2485,24 @@ fn synthetic_kit() -> crate::kit::KitSet {
         })
         .collect();
     let sources: Vec<(&str, &str)> = sources.iter().map(|(n, s)| (*n, s.as_str())).collect();
-    let index = r#"{"controls":{"deps":[],"bytes":1},"scales":{"deps":[],"bytes":1},
-        "axes":{"deps":["scales"],"bytes":1},"tooltip":{"deps":[],"bytes":1}}"#;
-    crate::kit::KitSet::from_parts(&sources, index).unwrap()
+    let index: Map<String, Value> = names
+        .iter()
+        .map(|n| {
+            let deps = if *n == "axes" {
+                json!(["scales"])
+            } else {
+                json!([])
+            };
+            (n.to_string(), json!({"deps": deps, "bytes": 1}))
+        })
+        .collect();
+    crate::kit::KitSet::from_parts(&sources, &Value::Object(index).to_string()).unwrap()
+}
+
+/// The kit modules the proof paper's widgets run: its custom runtimes'
+/// and table@1's (its tab-results).
+fn synthetic_kit() -> crate::kit::KitSet {
+    synthetic_kit_of(&["controls", "scales", "axes", "tooltip", "table"])
 }
 
 /// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip: three
@@ -2556,7 +2577,7 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         let modules = m["kit"]["modules"].as_object().unwrap();
         assert_eq!(
             modules.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["axes", "controls", "scales", "tooltip"],
+            ["axes", "controls", "scales", "table", "tooltip"],
             "each module once, whichever widgets list it"
         );
         for (n, e) in modules {
@@ -2573,8 +2594,8 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     let html = std::fs::read_to_string(&d).unwrap();
     check(&island_json(&html, "mfw-manifest"), false);
     let island = island_json(&html, "mfw-kit");
-    assert_eq!(island.as_object().unwrap().len(), 4);
-    for n in ["controls", "scales", "axes", "tooltip"] {
+    assert_eq!(island.as_object().unwrap().len(), 5);
+    for n in ["controls", "scales", "axes", "tooltip", "table"] {
         assert_eq!(island[n], source(n).as_str(), "{n}");
         assert_eq!(
             html.matches(&source(n)).count(),
@@ -2623,11 +2644,12 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
                 "kit/axes.js",
                 "kit/controls.js",
                 "kit/scales.js",
+                "kit/table.js",
                 "kit/tooltip.js"
             ],
             "{name}"
         );
-        for n in ["controls", "scales", "axes", "tooltip"] {
+        for n in ["controls", "scales", "axes", "tooltip", "table"] {
             assert_eq!(
                 std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
                 source(n)
@@ -2651,7 +2673,8 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     }
 
     // A module the kit lacks leaves its widget a poster, with the reason.
-    let empty = crate::kit::KitSet::from_parts(&[], "{}").unwrap();
+    // (table@1 keeps its own: a built-in never falls back to its poster.)
+    let empty = synthetic_kit_of(&["table"]);
     let (d, r) = export_with_kit(
         &p,
         &base,
@@ -2668,7 +2691,8 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     );
     let html = std::fs::read_to_string(&d).unwrap();
     let m = island_json(&html, "mfw-manifest");
-    assert!(m.get("kit").is_none() && !html.contains("id=\"mfw-kit\""));
+    let stored: Vec<_> = m["kit"]["modules"].as_object().unwrap().keys().collect();
+    assert_eq!(stored, ["table"], "only what a live widget runs");
     assert!(widget_json(&m, "fig-chart").get("kit").is_none());
 }
 

@@ -18,7 +18,7 @@ export const RUNTIMES = readdirSync('embed-runtime/src')
   .sort();
 
 /** Runtimes shipped as one classic script: no module graph, nothing that needs CORS. */
-const CLASSIC = ['model', 'video'];
+const CLASSIC = ['model', 'video', 'chart', 'table'];
 
 /** Turns the inlined module script into a classic one at the end of the body (it needs the DOM parsed). */
 function classicScript(): Plugin {
@@ -140,6 +140,38 @@ export async function buildKitModules(dir: string): Promise<Map<string, string>>
   return out;
 }
 
+/** A runtime's imports of kit modules stay external (`mkit.<name>`, spliced
+ *  in at mount), and each must be listed in its `runtime.json` `kit.modules`. */
+function runtimeKit(runtime: string): Plugin {
+  const sources = kitSources(KIT_SRC);
+  const ext = kitExternals('', sources);
+  const used = new Set<string>();
+  return {
+    ...ext,
+    name: 'runtime-kit',
+    resolveId(source, importer, options) {
+      const r = (ext.resolveId as (s: string, i?: string, o?: unknown) => unknown)(
+        source,
+        importer,
+        options,
+      ) as { id: string } | null;
+      if (r) used.add(r.id.slice(KIT_EXTERNAL.length));
+      return r;
+    },
+    generateBundle() {
+      const manifest = JSON.parse(
+        readFileSync(`embed-runtime/src/${runtime}/runtime.json`, 'utf8'),
+      ) as { kit?: { modules?: string[] } };
+      const listed = new Set(manifest.kit?.modules ?? []);
+      const missing = [...used].filter((n) => !listed.has(n)).sort();
+      if (missing.length)
+        throw new Error(
+          `${runtime}: imports kit modules its runtime.json does not list: ${missing}`,
+        );
+    },
+  };
+}
+
 /** Emits [`buildKitModules`]' files as the build's own output. */
 function kitBuild(): Plugin {
   const entry = '\0kit-entry';
@@ -251,7 +283,11 @@ export default defineConfig(({ mode }) => {
     process.env.RUNTIME ?? (RUNTIMES.includes(mode) || mode === 'liveeq' ? mode : 'table');
   return {
     root: `embed-runtime/src/${runtime}`,
-    plugins: [viteSingleFile(), ...(CLASSIC.includes(runtime) ? [classicScript()] : [])],
+    plugins: [
+      ...(CLASSIC.includes(runtime) ? [runtimeKit(runtime)] : []),
+      viteSingleFile(),
+      ...(CLASSIC.includes(runtime) ? [classicScript()] : []),
+    ],
     // Some vendored code (plotly.js) names Node's `global`.
     define: { global: 'globalThis' },
     build: {
@@ -262,7 +298,16 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 4000,
       rollupOptions: {
         input: `embed-runtime/src/${runtime}/index.html`,
-        ...(CLASSIC.includes(runtime) ? { output: { format: 'iife' as const } } : {}),
+        ...(CLASSIC.includes(runtime)
+          ? {
+              external: (id: string) => id.startsWith(KIT_EXTERNAL),
+              output: {
+                format: 'iife' as const,
+                globals: (id: string) =>
+                  id.startsWith(KIT_EXTERNAL) ? `mkit.${id.slice(KIT_EXTERNAL.length)}` : id,
+              },
+            }
+          : {}),
       },
     },
   };

@@ -8,7 +8,8 @@ import {
   parseSpec,
   resolveData,
   themeConfig,
-} from './core';
+  tooltipContent,
+} from './chart';
 import type { SourceBytes } from '../bridge';
 
 const bytes = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
@@ -177,5 +178,51 @@ describe('chart poster options', () => {
     expect(parseScale(2)).toBe(2);
     expect(parseScale('1.5')).toBe(1.5);
     for (const bad of [undefined, '', '0', -1, 9, 'two']) expect(parseScale(bad)).toBe(1);
+  });
+});
+
+describe('kit chart tooltip content', () => {
+  it('shows nothing for no value', () => {
+    for (const v of [null, undefined, '', [], {}, { a: {} }]) expect(tooltipContent(v)).toBeNull();
+  });
+  it('shows a lone value as the title and an object as rows', () => {
+    expect(tooltipContent(3)).toEqual({ title: '3', rows: [] });
+    expect(tooltipContent({ title: 'alpha', score: 10, ok: true, nested: { x: 1 } })).toEqual({
+      title: 'alpha',
+      rows: [
+        ['score', '10'],
+        ['ok', 'true'],
+      ],
+    });
+    const d = new Date(Date.UTC(2026, 0, 2));
+    expect(tooltipContent(d)!.title).toBe('2026-01-02T00:00:00.000Z');
+    expect(tooltipContent({ at: d })!.rows).toEqual([['at', '2026-01-02T00:00:00.000Z']]);
+  });
+  it('keeps markup as text', () => {
+    expect(tooltipContent('<img src=x onerror=alert(1)>')!.title).toBe(
+      '<img src=x onerror=alert(1)>',
+    );
+  });
+  it('gives the view a tooltip for every mark by default', async () => {
+    const view = createView(
+      compileSpec(
+        {
+          data: { values: [{ a: 'x', b: 2 }] },
+          mark: 'bar',
+          encoding: { x: { field: 'a' }, y: { field: 'b', type: 'quantitative' } },
+        },
+        {},
+        { width: 200, height: 100 },
+      ),
+    );
+    await view.runAsync();
+    const items: unknown[] = [];
+    const walk = (s: { items?: unknown[]; tooltip?: unknown }) => {
+      if (s.tooltip !== undefined) items.push(s.tooltip);
+      for (const c of s.items ?? []) walk(c as never);
+    };
+    walk((view.scenegraph() as unknown as { root: never }).root);
+    expect(items).toContainEqual({ a: 'x', b: '2' });
+    view.finalize();
   });
 });

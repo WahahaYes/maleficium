@@ -38,7 +38,9 @@ pub const COMPOSABLE_CONTRACT: u64 = 3;
 pub const KIT_NAME: &str = "m-kit";
 pub const KIT_MAJOR: u32 = 1;
 /// The modules of the kit: one file each under `embed-runtime/src/kit/`.
-pub const KIT_MODULES: &[&str] = &["controls", "scales", "axes", "legend", "tooltip", "layout"];
+pub const KIT_MODULES: &[&str] = &[
+    "controls", "scales", "axes", "legend", "tooltip", "layout", "chart", "table",
+];
 /// Contract 3 fields a package may declare but this build cannot run yet;
 /// each entry goes when its delivery lands.
 const UNDELIVERED: [&str; 1] = ["extends"];

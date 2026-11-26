@@ -1,16 +1,30 @@
-// The chart runtime (`chart@1`): renders the widget's Vega-Lite spec, with the
-// data files it names, from bytes delivered in `init`. See ./core.ts. Option:
-// `scale`, the snapshot's pixels per CSS pixel. Marks hover a tooltip (see
-// ./tooltip.ts). Each document param the widget binds (protocol 2) sets the
-// spec's param, a Vega signal, of its local name.
+// The chart runtime (`chart@1`), a shell over the kit: renders the widget's
+// Vega-Lite spec, with the data files it names, from bytes delivered in
+// `init`, through m-kit chart (Vega rides there). Option: `scale`, the
+// snapshot's pixels per CSS pixel. Marks hover an m-kit tooltip. Each
+// document param the widget binds (protocol 2) sets the spec's param, a Vega
+// signal, of its local name.
 import { applyTheme, startBridge, status, type Init, type ParamValue, type Theme } from '../bridge';
-import { compileSpec, createView, parseScale, parseSpec, resolveData } from './core';
-import { makeTip } from './tooltip';
+import {
+  compileSpec,
+  createView,
+  parseScale,
+  parseSpec,
+  resolveData,
+  tooltipContent,
+} from '../kit/chart';
+import { tooltip } from '../kit/tooltip';
 import type { View } from 'vega';
 
 const host = document.getElementById('chart') as HTMLElement;
-const tip = makeTip(document.getElementById('tip') as HTMLElement);
+const tip = tooltip(document.body);
+tip.el.id = 'tip';
 host.addEventListener('mouseleave', tip.hide);
+
+function onTip(_h: unknown, event: MouseEvent, _item: unknown, value: unknown): void {
+  if (!event) return tip.hide();
+  tip.show(tooltipContent(value), event.clientX, event.clientY);
+}
 let spec: Record<string, unknown> | null = null;
 let theme: Theme | null = null;
 let view: View | null = null;
@@ -43,7 +57,7 @@ async function draw(): Promise<boolean> {
   drawnWidth = width;
   const size = { width, height: Math.max(MIN_PLOT, Math.round(width / aspect)) };
   view = createView(compileSpec(spec, theme.tokens, size), 'svg');
-  view.tooltip(tip.handler);
+  view.tooltip(onTip);
   view.initialize(host);
   for (const [name, value] of Object.entries(bound)) setSignal(view, name, value);
   await view.runAsync();

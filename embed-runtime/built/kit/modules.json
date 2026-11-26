@@ -5,6 +5,12 @@
     ],
     "bytes": 2543
   },
+  "chart": {
+    "deps": [
+      "tooltip"
+    ],
+    "bytes": 799798
+  },
   "controls": {
     "deps": [],
     "bytes": 4841
@@ -22,6 +28,10 @@
   "scales": {
     "deps": [],
     "bytes": 2549
+  },
+  "table": {
+    "deps": [],
+    "bytes": 4646
   },
   "tooltip": {
     "deps": [],
