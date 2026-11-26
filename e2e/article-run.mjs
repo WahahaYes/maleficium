@@ -415,6 +415,91 @@ async function ready(page, id) {
   await ctx.close();
 }
 
+// ---- composed widgets ----
+// The playground's `window` (default 5) is declared by the paper and taken
+// over by smooth@1, a project runtime drawn with kit modules: its kit slider
+// is the only control, and moving it moves the text, a live equation and
+// chart-kernel@1 (chart@1 extended with its own tooltip part), which follows
+// the param: the lags inside the window in the accent colour.
+const windowOf = (page) =>
+  page.evaluate(() => {
+    const m = document.querySelector('math.m-liveeq-eq-lag');
+    return {
+      texts: [...document.querySelectorAll('.m-docparam-window')].map((t) => t.textContent),
+      controls: document.querySelectorAll('.m-paramcontrol-window').length,
+      eq: m?.querySelector('.m-param-window')?.textContent ?? null,
+      lag: m?.querySelector('.m-result-1')?.textContent ?? null,
+    };
+  });
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const d = await windowOf(page);
+  check(
+    "scripts off: a param a widget takes over shows the PDF's value",
+    d.texts.length === 1 && d.texts[0] === '5' && d.eq === '5' && d.lag === '2.0',
+    JSON.stringify(d),
+  );
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open();
+  check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
+  check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
+  const smooth = page
+    .frameLocator('figure[data-widget="fig-smooth"] iframe')
+    .frameLocator('iframe');
+  const kernel = page
+    .frameLocator('figure[data-widget="fig-kernel"] iframe')
+    .frameLocator('iframe');
+  const slider = smooth.locator('.mkit-control input[type=range]');
+  let d = await windowOf(page);
+  check(
+    "the widget's kit slider is the param's only control, at the paper's default",
+    d.controls === 0 &&
+      (await slider.count()) === 1 &&
+      (await slider.isEnabled()) &&
+      (await slider.inputValue()) === '5' &&
+      d.texts[0] === '5' &&
+      d.lag === '2.0',
+    JSON.stringify(d),
+  );
+  const before = await accentBars(kernel);
+  check('the extended chart starts at the default window', before === 5, String(before));
+  await slider.fill('9');
+  let after = before;
+  for (let i = 0; i < 50 && after === before; i++) {
+    await sleep(100);
+    after = await accentBars(kernel);
+  }
+  check('the extended chart follows the kit slider', after === 9, String(after));
+  d = await windowOf(page);
+  check(
+    'the kit slider moves the text and the live equation',
+    d.texts[0] === '9' && d.eq === '9' && d.lag === '4.0',
+    JSON.stringify(d),
+  );
+  check(
+    'the kit runtime redraws at the new window',
+    (await smooth.locator('html').getAttribute('data-window')) === '9',
+  );
+  await kernel.locator('.mark-rect path').first().hover();
+  let tip = '';
+  for (let i = 0; i < 20 && !tip.startsWith('Kernel'); i++) {
+    await sleep(100);
+    tip = (await kernel.locator('#tip').textContent()) ?? '';
+  }
+  check(
+    "hovering a bar shows the extension's tooltip, not chart@1's",
+    tip.startsWith('Kernel at lag 0') && tip.includes('0.111'),
+    JSON.stringify(tip.slice(0, 120)),
+  );
+  check(
+    'no csp violations with composed widgets',
+    (await page.evaluate(() => window.__csp)).length === 0,
+  );
+  await ctx.close();
+}
+
 await browser.close();
 console.log(
   failed

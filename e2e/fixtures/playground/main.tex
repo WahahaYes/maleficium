@@ -31,8 +31,10 @@ Figures~\ref{fig:model} and~\ref{fig:model-pose} and the clips play in
 Figures~\ref{fig:video} and~\ref{fig:video-remote}; Table~\ref{tab:results}
 reads a CSV, Figures~\ref{fig:chart}--\ref{fig:chart-styled} draw charts,
 Figures~\ref{fig:plotly-tradeoff} and~\ref{fig:plotly-latency} draw Plotly
-figures, and Figures~\ref{fig:html}--\ref{fig:wave} embed HTML pages and a
-custom runtime. Plain figures, subfigures, math and theorems follow.
+figures, Figures~\ref{fig:html}--\ref{fig:wave} embed HTML pages and a
+custom runtime, and Figures~\ref{fig:smooth} and~\ref{fig:kernel} compose
+runtimes from the widget kit and a built-in. Plain figures, subfigures, math
+and theorems follow.
 
 \section{Widgets}\label{sec:widgets}
 
@@ -356,6 +358,36 @@ Figure~\ref{fig:cutoff} colours the methods at or above it.
   alt={Bar chart of accuracy by method, methods at or above the cutoff coloured}]{charts/cutoff.vl.json}
 \end{figure}
 
+\subsection{Composed widgets}
+A project runtime can build on the widget kit and on the built-ins. The
+loss curve in Figure~\ref{fig:smooth} is drawn by a runtime of the paper's
+own from kit scales, axis ticks, layout and a kit slider. It averages the
+last \maleficiumparam{window}{5}[1,25,1] points at each step. The paper
+declares the window, and the widget takes it over, so its slider moves this
+text, the equation below and the chart in Figure~\ref{fig:kernel}.
+A trailing average of $w$ points lags the series by
+\begin{liveequation}[id=eq-lag,
+    alt={How many steps a trailing moving average lags behind its series}]
+  \frac{\maleficiumparam{window} - 1}{2} = \liveresult[digits=1]{(window - 1)/2}\ \text{steps}
+  \label{eq:lag}
+\end{liveequation}
+Figure~\ref{fig:kernel} extends the built-in chart runtime: the chart is
+the built-in's, and the tooltip naming each lag is the project's own.
+\begin{figure}[ht]
+\centering
+\caption{A noisy loss curve and its moving average, drawn with the widget kit.}
+\label{fig:smooth}
+\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth, bind={window=window},
+  alt={Line chart of a noisy loss curve and its moving average over a window the reader sets}]{data/loss.csv}
+\end{figure}
+\begin{figure}[ht]
+\centering
+\caption{The moving average's weight at each lag, following the window.}
+\label{fig:kernel}
+\interactiveruntime[runtime=chart-kernel@1, height=4cm, id=fig-kernel, bind={window=window},
+  alt={Bar chart of the moving average's weights by lag, the lags inside the window coloured}]{charts/kernel.vl.json}
+\end{figure}
+
 \section{What each widget does}\label{sec:guide}
 \begin{description}
 \item[Model] \verb|runtime=model@1| loads a glTF model (\texttt{.glb}) for orbiting
@@ -404,6 +436,12 @@ Figure~\ref{fig:cutoff} colours the methods at or above it.
   \verb|bind={local=name}| on a widget: the PDF typesets the default, the HTML
   paper moves the text, the equations and the bound chart together
   (Figure~\ref{fig:cutoff}).
+\item[Composed widgets] A runtime lists kit modules in its
+  \texttt{runtime.json} and draws with them; one that owns a param exports it
+  with \verb|bind={local=name}|, taking over the paper's param of that name,
+  and other widgets follow it with the same key (Figure~\ref{fig:smooth}). A
+  runtime that \texttt{extends} a built-in replaces only the parts it names
+  (Figure~\ref{fig:kernel}).
 \item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
   reader in light and dark mode alike; its tokens reach every widget and the
   posters Maleficium renders (the bridge widget's accent chip shows them).

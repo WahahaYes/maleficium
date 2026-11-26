@@ -4,7 +4,7 @@
 # e2e/fixtures/playground/, compiles main.tex, and asserts both that the PDF
 # builds cleanly (bibliography resolved, no undefined references) and that
 # the MCP `widget` tool (action list) lists every widget the paper declares and the
-# sidecar its live equations. Then exports the single-file bundle and drives
+# sidecar its live equations, document params and binds. Then exports the single-file bundle and drives
 # its article in each browser with e2e/article-run.mjs (whose header says
 # what it checks), and its frame under the app window's CSP with
 # e2e/article-frame-run.mjs.
@@ -130,14 +130,18 @@ EXPECT = {  # id: (type, runtime, label)
     "fig-pair-a": ("chart", "chart@1", ""),
     "fig-pair-b": ("chart", "chart@1", ""),
     "fig-cutoff": ("chart", "chart@1", "fig:cutoff"),
+    "fig-smooth": ("custom", "smooth@1", "fig:smooth"),
+    "fig-kernel": ("custom", "chart-kernel@1", "fig:kernel"),
 }
 check("sidecar lists every widget", {w[1] for w in rows} == set(EXPECT), str([w[1] for w in rows]))
 leqs = [l.split("|")[1] for l in lines if l.startswith("liveeq|")]
-check("sidecar records the live equations", leqs == ["eq-binary-entropy", "eq-parabola", "eq-margin", "eq-gap"], str(leqs))
+check("sidecar records the live equations", leqs == ["eq-binary-entropy", "eq-parabola", "eq-margin", "eq-gap", "eq-lag"], str(leqs))
 docs = [l for l in lines if l.split("|")[0] in ("docparam", "bind", "docref")]
 check("sidecar records the document param, its bind and the equations using it",
       docs == ["docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80", "docref|eq-margin|cutoff",
-               "docref|eq-gap|cutoff", "bind|fig-cutoff|cutoff|cutoff"], str(docs))
+               "docref|eq-gap|cutoff", "bind|fig-cutoff|cutoff|cutoff",
+               "docparam|window|5|1|25|1|0|5", "docref|eq-lag|window",
+               "bind|fig-smooth|window|window", "bind|fig-kernel|window|window"], str(docs))
 by_id = {w[1]: w for w in rows}
 # A built-in with no package hook is recorded custom and listed as itself.
 src = os.path.join(os.environ["DEVROOT"], "embed-runtime/src")
@@ -226,6 +230,10 @@ check("the custom runtime binds its greeting",
       wby["fig-wave"]["sources"] == [{"role": "primary", "path": "words/greeting.txt"}]
       and wby["fig-wave"].get("plate") == "#1A1233"
       and "width" in opt("fig-wave"), str(wby["fig-wave"]))
+check("the composed widgets bind their data and spec",
+      wby["fig-smooth"]["sources"] == [{"role": "primary", "path": "data/loss.csv"}]
+      and wby["fig-kernel"]["sources"] == [{"role": "primary", "path": "charts/kernel.vl.json"}],
+      str([wby[i]["sources"] for i in ("fig-smooth", "fig-kernel")]))
 check("the bridge widget takes the author's poster and no origins",
       wby["fig-bridge"].get("poster") == "figures/bridge-poster.png"
       and "csp" not in wby["fig-bridge"], str(wby["fig-bridge"]))

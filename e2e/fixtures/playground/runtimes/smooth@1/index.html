@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Smoothed series</title>
+    <style>
+      canvas {
+        width: 100%;
+        display: block;
+        touch-action: pan-y;
+      }
+      #readout {
+        margin: var(--m-space-2, 8px) 0 0;
+        font-size: var(--m-size-small, 13px);
+        font-variant-numeric: tabular-nums;
+      }
+      #msg {
+        color: var(--m-color-error);
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" role="img" aria-label="Data series and its moving average"></canvas>
+    <div id="controls"></div>
+    <p id="readout"></p>
+    <p id="msg" hidden></p>
+    <script>
+      // A series and its trailing moving average on a canvas, laid out with
+      // m-kit: scales and axis ticks from mkit.scales and mkit.axes, the
+      // window on an mkit.controls slider, the plate and width from
+      // mkit.layout. `window` is this runtime's param: private unless the
+      // document binds it. Bound and owned (writable), the slider sets it for
+      // the document; bound and not owned, the window follows the document
+      // and the slider is disabled.
+      (function () {
+        'use strict';
+        var canvas = document.getElementById('view');
+        var note = document.getElementById('msg');
+        var readout = document.getElementById('readout');
+        var ctx = canvas.getContext('2d');
+        var series = [];
+        var win = 5;
+        var shared = false;
+        var control = null;
+        var seenInit = false;
+        var width = 0;
+
+        function post(msg) {
+          msg.mfw = 1;
+          window.parent.postMessage(msg, '*');
+        }
+        function fail(message) {
+          note.hidden = false;
+          note.textContent = message;
+          post({ type: 'status', state: 'error', message: message });
+        }
+        function token(name, fallback) {
+          var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+          return v || fallback;
+        }
+        function smoothed() {
+          var out = [];
+          var sum = 0;
+          for (var i = 0; i < series.length; i++) {
+            sum += series[i];
+            if (i >= win) sum -= series[i - win];
+            out.push(sum / Math.min(i + 1, win));
+          }
+          return out;
+        }
+        function draw() {
+          if (!series.length || !width) {
+            return;
+          }
+          var height = mkit.layout.heightFor(width, 2.2, 160, 320);
+          var dpr = window.devicePixelRatio || 1;
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
+          canvas.style.height = height + 'px';
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          var area = mkit.layout.plotArea(width, height, {
+            top: 10,
+            right: 12,
+            bottom: 30,
+            left: 44,
+          });
+          var lo = Math.min.apply(null, series);
+          var hi = Math.max.apply(null, series);
+          var x = mkit.scales.linear({
+            domain: [0, series.length - 1],
+            range: [area.left, area.left + area.innerWidth],
+          });
+          var y = mkit.scales.linear({
+            domain: mkit.scales.niceDomain(lo, hi),
+            range: [area.top + area.innerHeight, area.top],
+          });
+          var ink = token('--m-figure-ink', '#1B1A1F');
+          ctx.fillStyle = token('--m-figure-bg', '#FFFFFF');
+          ctx.fillRect(0, 0, width, height);
+          ctx.font =
+            getComputedStyle(readout).fontSize + ' ' + token('--m-font-body', 'sans-serif');
+          ctx.fillStyle = ink;
+          ctx.strokeStyle = ink;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(area.left, area.top);
+          ctx.lineTo(area.left, area.top + area.innerHeight);
+          ctx.lineTo(area.left + area.innerWidth, area.top + area.innerHeight);
+          ctx.stroke();
+          ctx.globalAlpha = 0.8;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          mkit.axes.axisTicks(x, 6).forEach(function (t) {
+            ctx.fillText(t.text, t.position, area.top + area.innerHeight + 6);
+          });
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          mkit.axes.axisTicks(y, 4).forEach(function (t) {
+            ctx.fillText(t.text, area.left - 6, t.position);
+          });
+          ctx.globalAlpha = 0.3;
+          ctx.beginPath();
+          series.forEach(function (v, i) {
+            ctx[i ? 'lineTo' : 'moveTo'](x(i), y(v));
+          });
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          var avg = smoothed();
+          ctx.strokeStyle = token('--m-figure-accent', '#2A78D6');
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          avg.forEach(function (v, i) {
+            ctx[i ? 'lineTo' : 'moveTo'](x(i), y(v));
+          });
+          ctx.stroke();
+          var last = avg[avg.length - 1];
+          readout.textContent =
+            'Averaging the last ' +
+            win +
+            (win === 1 ? ' point' : ' points') +
+            '; the final smoothed value is ' +
+            mkit.scales.formatNumber(Number(last.toFixed(3))) +
+            '.';
+          document.documentElement.dataset.window = String(win);
+        }
+        function applyTheme(t) {
+          var root = document.documentElement;
+          var tokens = (t && t.tokens) || {};
+          for (var k in tokens) {
+            if (Object.prototype.hasOwnProperty.call(tokens, k)) {
+              root.style.setProperty(k, tokens[k]);
+            }
+          }
+          draw();
+        }
+        function onInit(d) {
+          seenInit = true;
+          mkit.layout.plate();
+          applyTheme(d.theme);
+          canvas.setAttribute('aria-label', d.alt || 'Data series and its moving average');
+          post({ type: 'status', state: 'loading' });
+          var given = d.sources && d.sources.data;
+          if (!given) {
+            return fail('this widget has no data source');
+          }
+          series = new TextDecoder('utf-8')
+            .decode(given.bytes)
+            .split(/\r?\n/)
+            .map(function (l) {
+              return l.trim();
+            })
+            .filter(function (l) {
+              return l !== '';
+            })
+            .map(Number)
+            .filter(isFinite);
+          if (series.length < 2) {
+            return fail('the data source needs at least two numbers');
+          }
+          var bound = d.protocol === 2 && d.params && d.params.window;
+          var writable = !bound || bound.writable === true;
+          shared = !!bound && writable;
+          var min = bound && typeof bound.minimum === 'number' ? bound.minimum : 1;
+          var max = bound && typeof bound.maximum === 'number' ? bound.maximum : 25;
+          if (bound && typeof bound.value === 'number') {
+            win = bound.value;
+          }
+          win = mkit.controls.snap(win, min, max, 1);
+          control = mkit.controls.slider({
+            label: 'Window',
+            min: min,
+            max: max,
+            step: 1,
+            value: win,
+            format: function (v) {
+              return v + (v === 1 ? ' point' : ' points');
+            },
+            onInput: function (v) {
+              win = v;
+              draw();
+              if (shared) {
+                post({ type: 'param-set', name: 'window', value: v });
+              }
+            },
+          });
+          control.el.querySelector('input').disabled = !writable;
+          document.getElementById('controls').appendChild(control.el);
+          note.hidden = true;
+          mkit.layout.onWidth(document.body, function (w) {
+            width = canvas.clientWidth || w;
+            draw();
+          });
+          post({ type: 'status', state: 'loaded' });
+        }
+        window.addEventListener('message', function (e) {
+          if (e.source !== window.parent) {
+            return;
+          }
+          var d = e.data;
+          if (!d || d.mfw !== 1) {
+            return;
+          }
+          if (d.type === 'init') {
+            onInit(d);
+          } else if (d.type === 'theme') {
+            applyTheme(d.theme);
+          } else if (d.type === 'param' && d.name === 'window' && typeof d.value === 'number') {
+            win = d.value;
+            if (control) {
+              control.set(win);
+            }
+            draw();
+          } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
+            if (!seenInit) {
+              return;
+            }
+            var png = canvas.toDataURL('image/png');
+            if (png.length < 8 * 1024 * 1024) {
+              post({ type: 'snapshot', requestId: d.requestId, png: png });
+            }
+          }
+        });
+        post({ type: 'ready', protocols: [1, 2] });
+      })();
+    </script>
+  </body>
+</html>
