@@ -75,7 +75,7 @@ tip.attach(rect, () => mkit.tooltip.contentOf({ title: 'Run 3', loss: 0.12 }));
 
 The plate and flow containers, plot margins, and a width observer.
 
-- `plate(parent?)`: paints the document on the figure plate (background, ink, font).
+- `plate(parent?, {inset?})`: paints the document on the figure plate (background, ink, font), with the plate's padding unless `inset: false` (content that runs to the frame's edges, as `video@1` and `plotly@1` do).
 - `stack(...children)`, `row(...children)`, `grid(children, minWidth?)`, `panel(title, ...children)`, `split(main, side, sideWidth?)`: containers; `row` wraps, `grid` collapses to one column, `split` goes side by side above 560 px.
 - `plotArea(width, height, margin?): PlotArea`: the inner rectangle (`left`, `top`, `innerWidth`, `innerHeight`).
 - `heightFor(width, ratio?, min?, max?)`: a height for a width.
@@ -122,4 +122,33 @@ const rows = mkit.table.visibleRows(t, {
   sort: { column: 'score', descending: true },
   filter: 'ours',
 });
+```
+
+## scene3d
+
+three.js for a widget, and the one module it rides in (about 810 KB, stored once per bundle). Needs WebGL: declare `capabilities.webgl`. `model@1` is a shell over it.
+
+- `THREE`: the whole three.js core; `GLTFLoader` and `OrbitControls` beside it.
+- `checkGlb(bytes)`: why a `.glb` cannot load offline (not a glb, a decoder extension the sandbox lacks), or null.
+- `frame(radius, fovDeg, aspect)`: the camera distance and clip planes that fit a bounding sphere; `clip(distance, radius)`.
+- `parseCamera(v)`, `parseSize(v)`, `parseBackground(v)`: `model@1`'s `camera`, `size` and `background` options.
+
+```ts
+const { Scene, PerspectiveCamera, WebGLRenderer } = mkit.scene3d.THREE;
+const why = mkit.scene3d.checkGlb(bytes);
+new mkit.scene3d.GLTFLoader().parse(bytes, '', (gltf) => scene.add(gltf.scene));
+```
+
+## plotly
+
+plotly.js for a widget, with the traces it draws offline as SVG (`TRACES`: no WebGL traces, no maps), about 1.7 MB, stored once per bundle. `plotly@1` is a shell over it.
+
+- `Plotly`: plotly.js (`Plotly.newPlot`, `Plotly.toImage`, and the rest of its API).
+- `parseFigure(text)`: a figure's `{data, layout}`, refusing traces outside `TRACES`.
+- `themeTemplate(tokens)`, `themed(figure, tokens, template)`: the figure in the `--m-*` theme (`template` `paper`), or as it is (`figure`); `mix(color, alpha)`.
+- `parseTemplate(v)`, `parseScale(v)`: `plotly@1`'s `template` and `scale` options.
+
+```ts
+const fig = mkit.plotly.themed(mkit.plotly.parseFigure(text), theme.tokens, 'paper');
+await mkit.plotly.Plotly.newPlot(host, fig.data, fig.layout, { displaylogo: false });
 ```
