@@ -1200,24 +1200,22 @@ def self_test_runtime_authoring(server):
                       ok and not red["valid"] and any("url-load" in e for e in red["errors"]),
                       red if ok else red)
             ok, fork = mcp.call("runtime_read",
-                                {"action": "scaffold", "name": "self-test-fork", "from": "model@1"})
-            check("fork-scaffold", ok, fork if not ok else fork["reference"])
+                                {"action": "scaffold", "name": "self-test-fork", "extends": "model@1"})
+            check("extends-scaffold", ok, fork if not ok else fork["reference"])
             if ok:
-                want = {"runtime.json", "index.html", "bridge.js", "viewer.js",
-                        "vendor/three/three.js", "vendor/three/LICENSE",
-                        "samples/mesh.glb", "LICENSE"}
+                want = {"runtime.json", "LICENSE"}
                 have = {os.path.relpath(os.path.join(r, f), fork["path"])
                         for r, _, fs in os.walk(fork["path"]) for f in fs}
-                check("fork-shape", fork["reference"] == "self-test-fork@1" and want == have,
+                check("extends-shape", fork["reference"] == "self-test-fork@1" and want == have,
                       sorted(have))
-                # The fork is the built-in viewer as a readable classic
-                # script over vendored three.js: untouched, it validates
-                # with a silent scan, so it can go straight to install.
+                # The draft is layered on model@1: every part, sample and
+                # field is the built-in's, so untouched it validates with a
+                # silent scan and can go straight to install.
                 ok, green = mcp.call("runtime_read", {"action": "validate", "reference": fork["reference"]})
-                check("fork-validates-untouched",
+                check("extends-validates-untouched",
                       ok and green["valid"] and not green["errors"] and not green["warnings"],
                       green if ok else green)
-                # Install: the validated fork goes into a granted project as
+                # Install: the validated draft goes into a granted project as
                 # runtimes/<ref>/, never approved; the same files again are
                 # unchanged, and an edited draft replaces only on request.
                 with tempfile.TemporaryDirectory(dir="/var/tmp") as proj:
@@ -1229,14 +1227,15 @@ def self_test_runtime_authoring(server):
                           ok and inst["outcome"] == "installed" and not inst["approved"]
                           and inst["ask_user"] and inst["hint"].startswith("Ask the user to allow")
                           and inst["path"] == "runtimes/self-test-fork@1"
-                          and os.path.isfile(os.path.join(proj, "runtimes", "self-test-fork@1", "viewer.js")),
+                          and os.path.isfile(os.path.join(proj, "runtimes", "self-test-fork@1", "runtime.json")),
                           inst)
                     ok, there = mcp.call("runtime_read", {"action": "validate", **args})
                     check("install-validates-in-project", ok and there["valid"], there)
                     ok, again = mcp.call("runtime_install", args)
                     check("install-again-unchanged", ok and again["outcome"] == "unchanged", again)
-                    with open(os.path.join(fork["path"], "viewer.js"), "a") as f:
-                        f.write("\n// edited\n")
+                    # The author replaces model@1's viewer with their own.
+                    with open(os.path.join(fork["path"], "viewer.js"), "w") as f:
+                        f.write("// edited\n")
                     ok, refused = mcp.call("runtime_install", args)
                     check("install-keeps-a-different-copy", not ok and "replace" in refused, refused)
                     ok, swapped = mcp.call("runtime_install", dict(args, replace=True))

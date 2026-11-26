@@ -6,13 +6,40 @@ import { join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
-import { RUNTIMES, buildKitModules } from '../vite.config';
+import { RUNTIMES, buildKitModules, buildRuntimePackage } from '../vite.config';
 
 type Output = { output: { fileName: string; source?: string; code?: string }[] };
 
+/** Every file under `dir`, by `/`-separated path below it. */
+function filesUnder(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? filesUnder(join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`],
+  );
+}
+
 describe('committed widget runtimes', () => {
-  // liveeq has no runtime.json (the reader mounts it), but ships the same way.
-  it.each([...RUNTIMES, 'liveeq'])(
+  // A built-in is a package: every committed file, and no other, is a fresh
+  // build's (index.html, its parts, its samples).
+  it.each(RUNTIMES)(
+    'the %s package matches a fresh build of its source',
+    async (name) => {
+      const fresh = await buildRuntimePackage(name);
+      const dir = `embed-runtime/built/${name}`;
+      expect(filesUnder(dir).sort(), 'run npm run build:runtimes').toEqual(
+        [...fresh.keys()].sort(),
+      );
+      for (const [file, bytes] of fresh) {
+        expect(
+          readFileSync(join(dir, file)).equals(Buffer.from(bytes)),
+          `${name}/${file}: run npm run build:runtimes and commit the result`,
+        ).toBe(true);
+      }
+    },
+    60_000,
+  );
+
+  // liveeq has no runtime.json (the reader mounts it): it ships as one file.
+  it.each(['liveeq'])(
     '%s/index.html matches a fresh build of its source',
     async (name) => {
       const out = (await build({
@@ -55,11 +82,6 @@ describe('committed widget runtimes', () => {
   // Committed outputs that are not widget runtimes, each against a fresh
   // build of its mode.
   it.each([
-    // The `model@1` fork the scaffold writes: vendored three.js with its
-    // licence, and the viewer as a classic script over it.
-    ['fork-three', 'three.js', 'model-fork/vendor/three/three.js'],
-    ['fork-three', 'LICENSE', 'model-fork/vendor/three/LICENSE'],
-    ['fork-viewer', 'viewer.js', 'model-fork/viewer.js'],
     // The formula interpreter the reader inlines for live equations.
     ['expr', 'expr.js', 'expr/expr.js'],
   ])(

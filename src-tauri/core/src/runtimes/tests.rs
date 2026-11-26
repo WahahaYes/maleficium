@@ -787,8 +787,8 @@ fn a_package_runs_contract_3_params() {
 }
 
 /// A package extending chart@1: its identity, `extends`, and the fields in
-/// `more`; files `tooltip.js` (replacing chart@1's), `extra.js` (added),
-/// its licence and a sample spec.
+/// `more`; files `tooltip.js` (replacing chart@1's), `extra.js` (added) and
+/// its licence. Its sample is chart@1's.
 fn extender(more: Value) -> BTreeMap<String, Vec<u8>> {
     let mut m = json!({
         "contract": 3, "name": "tip", "version": "1.0.0", "title": "Tip",
@@ -806,7 +806,6 @@ fn extender(more: Value) -> BTreeMap<String, Vec<u8>> {
         ),
         ("extra.js", "var extra=1;".to_string()),
         ("LICENSE", "MIT-0 licence text".to_string()),
-        ("samples/spec.vl.json", "{}".to_string()),
     ]
     .into_iter()
     .map(|(p, s)| (p.to_string(), s.into_bytes()))

@@ -1,0 +1,11 @@
+{
+  "data": [
+    {
+      "type": "bar",
+      "x": ["baseline", "ours"],
+      "y": [0.71, 0.84],
+      "name": "accuracy"
+    }
+  ],
+  "layout": { "yaxis": { "title": { "text": "accuracy" } } }
+}

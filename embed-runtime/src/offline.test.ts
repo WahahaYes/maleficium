@@ -55,10 +55,10 @@ function loads(html: string): string[] {
   return found;
 }
 const built = (name: string) => readFileSync(`embed-runtime/built/${name}/index.html`, 'utf8');
-/** A built package's files by name: index.html and its parts. */
+/** A built package's files by path: index.html, its parts and its samples. */
 const packageFiles = (name: string) =>
-  readdirSync(`embed-runtime/built/${name}`).map(
-    (f) => [f, readFileSync(`embed-runtime/built/${name}/${f}`, 'utf8')] as const,
+  sourceFiles(`embed-runtime/built/${name}`, /./).map(
+    (p) => [p.slice(`embed-runtime/built/${name}/`.length), readFileSync(p, 'utf8')] as const,
   );
 /** The built kit modules: each a classic script carrying its libraries. */
 const KIT = readdirSync('embed-runtime/built/kit').filter((f) => f.endsWith('.js'));
@@ -66,11 +66,12 @@ const kitModule = (f: string) => readFileSync(`embed-runtime/built/kit/${f}`, 'u
 /** What a classic script may not hold: a module graph. */
 const MODULE = /\bimport\s*\(|\bimport\.meta|^\s*import\s|^\s*export\s/m;
 
-function sourceFiles(dir: string): string[] {
+/** The files under `dir` whose names match `keep` (default: first-party source). */
+function sourceFiles(dir: string, keep = /\.(ts|html|css)$/): string[] {
   return readdirSync(dir).flatMap((f) => {
     const p = join(dir, f);
-    if (statSync(p).isDirectory()) return sourceFiles(p);
-    return /\.(ts|html|css)$/.test(f) && !f.endsWith('.test.ts') ? [p] : [];
+    if (statSync(p).isDirectory()) return sourceFiles(p, keep);
+    return keep.test(f) && !f.endsWith('.test.ts') ? [p] : [];
   });
 }
 

@@ -18,26 +18,6 @@ export const RUNTIMES = readdirSync('embed-runtime/src')
   .filter((d) => existsSync(`embed-runtime/src/${d}/runtime.json`))
   .sort();
 
-/** What a fork's viewer reads from the page's other scripts: three.js
- *  and its addons from `THREE`, the bridge from `mfwBridge`. */
-const isBridge = (id: string) => /[\\/]bridge(\.ts)?$/.test(id);
-const forkGlobal = (id: string) =>
-  isBridge(id) ? 'mfwBridge' : id === 'three' || id.startsWith('three/') ? 'THREE' : null;
-
-/** three.js's licence beside the vendored script (the fork's `licenseFile`). */
-function threeLicense(): Plugin {
-  return {
-    name: 'three-license',
-    generateBundle() {
-      this.emitFile({
-        type: 'asset',
-        fileName: 'LICENSE',
-        source: readFileSync('node_modules/three/LICENSE', 'utf8'),
-      });
-    },
-  };
-}
-
 /** Where the kit modules' sources live. */
 const KIT_SRC = 'embed-runtime/src/kit';
 
@@ -160,12 +140,12 @@ const PART = /<script type="module" src="\.\/([a-z][a-z0-9-]*)\.ts"><\/script>/g
  *  must be listed in its runtime.json) and the tag pointed at it. Parts run
  *  in order and share only globals, so a runtime extending the built-in can
  *  replace one by path. */
-export async function buildRuntimePackage(runtime: string): Promise<Map<string, string>> {
+export async function buildRuntimePackage(runtime: string): Promise<Map<string, string | Buffer>> {
   const dir = `embed-runtime/src/${runtime}`;
   const source = readFileSync(`${dir}/index.html`, 'utf8');
   const parts = [...source.matchAll(PART)].map((m) => m[1]);
   if (!parts.length) throw new Error(`${runtime}: index.html loads no ./<part>.ts script`);
-  const out = new Map<string, string>();
+  const out = new Map<string, string | Buffer>();
   for (const part of parts) {
     const result = await build({
       configFile: false,
@@ -198,6 +178,13 @@ export async function buildRuntimePackage(runtime: string): Promise<Map<string, 
     'index.html',
     source.replace(PART, (_m, part: string) => `<script src="./${part}.js"></script>`),
   );
+  // A sample per required role, which a runtime extending it inherits.
+  const samples = `${dir}/samples`;
+  if (existsSync(samples)) {
+    for (const f of readdirSync(samples).sort()) {
+      out.set(`samples/${f}`, readFileSync(`${samples}/${f}`));
+    }
+  }
   return out;
 }
 
@@ -278,46 +265,6 @@ export default defineConfig(({ mode }) => {
           formats: ['iife'],
           name: 'mfwExpr',
           fileName: () => 'expr.js',
-        },
-      },
-    };
-  }
-  // A `model@1` fork (the scaffold's `from: model@1`): three.js as a
-  // vendored classic script with its licence, and the viewer as a readable
-  // classic script over it and the bridge, both committed for the scaffold.
-  if (mode === 'fork-three') {
-    return {
-      plugins: [threeLicense()],
-      build: {
-        outDir: 'embed-runtime/built/model-fork/vendor/three',
-        emptyOutDir: true,
-        target: 'es2020',
-        chunkSizeWarningLimit: 4000,
-        lib: {
-          entry: 'embed-runtime/src/model/three-vendor.ts',
-          formats: ['iife'],
-          name: 'THREE',
-          fileName: () => 'three.js',
-        },
-      },
-    };
-  }
-  if (mode === 'fork-viewer') {
-    return {
-      build: {
-        outDir: 'embed-runtime/built/model-fork',
-        emptyOutDir: false,
-        target: 'es2020',
-        minify: false,
-        lib: {
-          entry: 'embed-runtime/src/model/viewer.ts',
-          formats: ['iife'],
-          name: 'mfwModelViewer',
-          fileName: () => 'viewer.js',
-        },
-        rollupOptions: {
-          external: (id: string) => forkGlobal(id) !== null,
-          output: { globals: (id: string) => forkGlobal(id) ?? id },
         },
       },
     };

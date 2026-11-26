@@ -4,11 +4,12 @@
 //! The scaffold writes a caption-overlay-shaped draft (its files are the
 //! documented sample, embedded): `runtime.json`, a classic `index.html`
 //! that loads the built `bridge.js`, `samples/` for the required role,
-//! and `LICENSE`. `--from model@1` starts from the built-in model viewer
-//! instead: the viewer as a readable classic `viewer.js` over a vendored
-//! three.js, so the draft passes the scan untouched. Validation
-//! runs the package check and the static scan over a folder. Neither
-//! approves anything: approval stays a user action in the app.
+//! and `LICENSE`. `--extends <builtin>` writes a draft layered on a
+//! built-in instead ([`crate::runtimes::layer`]): only its `runtime.json`
+//! and `LICENSE`, so every part, sample and field is the built-in's until
+//! the author replaces one, and it validates untouched. Validation runs the
+//! package check and the static scan over a folder. Neither approves
+//! anything: approval stays a user action in the app.
 
 use crate::Core;
 use crate::runtimes::{self, RuntimeManifest};
@@ -17,8 +18,6 @@ use std::path::{Path, PathBuf};
 
 /// The user library of runtime drafts, under the app-data dir.
 pub const LIBRARY_DIR: &str = "maleficium-runtimes";
-/// The only `--from` source: the built-in model viewer.
-pub const MODEL_REF: &str = "model@1";
 /// New drafts start at major 1.
 const DRAFT_VERSION: &str = "1.0.0";
 
@@ -32,18 +31,6 @@ const DRAFT_LICENSE: &str =
     include_str!("../../../embed-runtime/samples/caption-overlay@1/LICENSE");
 const BRIDGE_JS: &[u8] = include_bytes!("../../../embed-runtime/built/bridge/bridge.js");
 
-// The fork (`npm run build:runtimes` writes model-fork/; fresh.test.ts
-// keeps it current).
-const FORK_ENTRY: &[u8] = include_bytes!("../../../embed-runtime/src/model/fork.html");
-const FORK_VIEWER: &[u8] = include_bytes!("../../../embed-runtime/built/model-fork/viewer.js");
-const FORK_THREE: &[u8] =
-    include_bytes!("../../../embed-runtime/built/model-fork/vendor/three/three.js");
-const FORK_THREE_LICENSE: &[u8] =
-    include_bytes!("../../../embed-runtime/built/model-fork/vendor/three/LICENSE");
-/// Where the vendored three.js version comes from: the app's own pin.
-const PACKAGE_JSON: &str = include_str!("../../../package.json");
-const MODEL_SAMPLE: &[u8] = include_bytes!("../../../embed-runtime/src/model/fork-sample.glb");
-
 /// The user library dir: every draft sits at `<it>/<name>@1/`.
 pub fn library_dir() -> PathBuf {
     crate::data_base_dir().join(LIBRARY_DIR)
@@ -55,25 +42,26 @@ pub struct Draft {
     pub files: BTreeMap<String, Vec<u8>>,
 }
 
-/// The draft's files for `name`, from the documented sample or from the
-/// built-in model viewer. Only the name (and the title) is parameterized.
-pub fn draft_files(name: &str, from: Option<&str>) -> Result<Draft, String> {
+/// The draft's files for `name`, from the documented sample or layered on
+/// the built-in `extends` names. Only the name (and the title) is
+/// parameterized.
+pub fn draft_files(name: &str, extends: Option<&str>) -> Result<Draft, String> {
     if !runtimes::valid_name(name) {
         return Err(format!(
             "`{name}` is not a runtime name: a lowercase letter, 1 to 39 letters, digits or dashes, not a built-in"
         ));
     }
-    match from {
-        None => Ok(Draft {
-            reference: format!("{name}@1"),
-            files: plain_files(name)?,
-        }),
-        Some(MODEL_REF) => Ok(Draft {
-            reference: format!("{name}@1"),
-            files: model_files(name),
-        }),
-        Some(f) => Err(format!("unknown --from `{f}` (only {MODEL_REF})")),
-    }
+    let reference = format!("{name}@1");
+    let files = match extends {
+        None => plain_files(name)?,
+        Some(base) => {
+            let files = extending_files(name, base)?;
+            // An unknown or unextendable base is refused here, not at validate.
+            runtimes::layered(&reference, &files)?;
+            files
+        }
+    };
+    Ok(Draft { reference, files })
 }
 
 fn manifest_text(name: &str) -> Result<String, String> {
@@ -110,73 +98,32 @@ fn plain_files(name: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
     ]))
 }
 
-/// A model manifest for a `model@1` fork: the glb role and WebGL on. The
-/// viewer's camera, size and background stay sidecar-level knobs the fork
-/// author declares once they rename them: the package reserves those keys.
-fn model_manifest(name: &str) -> Vec<u8> {
+/// A draft extending the built-in `base`: its own identity and `extends`,
+/// and its licence. Everything else is the built-in's, by inheritance.
+fn extending_files(name: &str, base: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let v = serde_json::json!({
-        "contract": 1,
+        "contract": runtimes::COMPOSABLE_CONTRACT,
         "name": name,
         "version": DRAFT_VERSION,
         "title": name,
-        "description": "A viewer for glb models, forked from the built-in model runtime.",
+        "description": format!("{base}, with the parts the author replaces."),
         "authors": ["Author"],
         "license": "MIT-0",
-        "sources": {
-            "model": {
-                "primary": true,
-                "required": true,
-                "extensions": ["glb"],
-                "description": "The model to show."
-            }
-        },
-        "capabilities": {"webgl": true, "wasm": false},
-        "vendored": [{
-            "name": "three",
-            "version": three_version(),
-            "license": "MIT",
-            "source": "https://github.com/mrdoob/three.js",
-            "files": ["vendor/three/three.js"],
-            "licenseFile": "vendor/three/LICENSE"
-        }]
+        "extends": base,
     });
-    let mut text = serde_json::to_string_pretty(&v).expect("a literal manifest serializes");
+    let mut text =
+        serde_json::to_string_pretty(&v).map_err(|e| format!("the draft manifest broke: {e}"))?;
     text.push('\n');
-    text.into_bytes()
-}
-
-/// The three.js version the app pins (`"three": "X.Y.Z"` in package.json).
-fn three_version() -> String {
-    let v: serde_json::Value = serde_json::from_str(PACKAGE_JSON).expect("package.json parses");
-    v["devDependencies"]["three"]
-        .as_str()
-        .expect("package.json pins three")
-        .to_string()
-}
-
-/// The `model@1` fork: the viewer as a classic script the author edits in
-/// place, three.js vendored with its licence, a glb sample for the
-/// required role.
-fn model_files(name: &str) -> BTreeMap<String, Vec<u8>> {
-    BTreeMap::from([
-        ("runtime.json".to_string(), model_manifest(name)),
-        ("index.html".to_string(), FORK_ENTRY.to_vec()),
-        ("bridge.js".to_string(), BRIDGE_JS.to_vec()),
-        ("viewer.js".to_string(), FORK_VIEWER.to_vec()),
-        ("vendor/three/three.js".to_string(), FORK_THREE.to_vec()),
-        (
-            "vendor/three/LICENSE".to_string(),
-            FORK_THREE_LICENSE.to_vec(),
-        ),
-        ("samples/mesh.glb".to_string(), MODEL_SAMPLE.to_vec()),
+    Ok(BTreeMap::from([
+        ("runtime.json".to_string(), text.into_bytes()),
         ("LICENSE".to_string(), DRAFT_LICENSE.as_bytes().to_vec()),
-    ])
+    ]))
 }
 
 /// Write the draft for `name` into `base/<name>@1/`, refused when that
 /// folder exists and is not empty. Returns the draft dir.
-pub fn scaffold_into(base: &Path, name: &str, from: Option<&str>) -> Result<PathBuf, String> {
-    let draft = draft_files(name, from)?;
+pub fn scaffold_into(base: &Path, name: &str, extends: Option<&str>) -> Result<PathBuf, String> {
+    let draft = draft_files(name, extends)?;
     let dest = base.join(&draft.reference);
     if dest.exists() {
         let empty = dest.is_dir()
@@ -203,8 +150,8 @@ pub fn scaffold_into(base: &Path, name: &str, from: Option<&str>) -> Result<Path
 }
 
 /// Write the draft for `name` into the user library. See [`scaffold_into`].
-pub fn scaffold(name: &str, from: Option<&str>) -> Result<PathBuf, String> {
-    scaffold_into(&library_dir(), name, from)
+pub fn scaffold(name: &str, extends: Option<&str>) -> Result<PathBuf, String> {
+    scaffold_into(&library_dir(), name, extends)
 }
 
 /// A package judged on its files: the manifest when the package check
@@ -634,13 +581,13 @@ mod tests {
         ] {
             assert!(scaffold_into(&base, bad, None).is_err(), "{bad}");
         }
-        for bad in ["nope@0", "chart@1"] {
+        for bad in ["nope@0", "table@1"] {
             assert!(
                 scaffold_into(&base, "fine-name", Some(bad)).is_err(),
                 "{bad}"
             );
         }
-        assert!(scaffold_into(&base, "fine-name", Some(MODEL_REF)).is_ok());
+        assert!(scaffold_into(&base, "fine-name", Some("model@1")).is_ok());
     }
 
     #[test]
@@ -652,36 +599,42 @@ mod tests {
     }
 
     #[test]
-    fn a_model_fork_is_a_readable_viewer_over_vendored_three_and_validates() {
+    fn a_draft_extending_model_inherits_its_viewer_and_validates_untouched() {
         let base = scratch("author-model");
-        let dir = scaffold_into(&base, "spin-view", Some(MODEL_REF)).unwrap();
+        let dir = scaffold_into(&base, "spin-view", Some("model@1")).unwrap();
         let files = read_package(&dir).unwrap();
-        for rel in [
-            "runtime.json",
-            "index.html",
-            "bridge.js",
-            "viewer.js",
-            "vendor/three/three.js",
-            "vendor/three/LICENSE",
-            "samples/mesh.glb",
-            "LICENSE",
-        ] {
-            assert!(files.contains_key(rel), "{rel}");
-        }
-        let entry = files["index.html"].clone();
-        assert!(entry.starts_with(b"<!doctype html>"));
-        let viewer = String::from_utf8(files["viewer.js"].clone()).unwrap();
-        assert!(viewer.contains("mfwBridge") && viewer.contains("THREE"));
-        // Untouched, the fork is approvable: no scan errors.
+        assert_eq!(
+            files.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["LICENSE", "runtime.json"],
+            "only its identity and licence: the rest is model@1's"
+        );
+        // Untouched, the draft is approvable: it checks and scans clean as
+        // the layered result.
         let v = validate_dir("spin-view@1", &dir).unwrap();
         assert!(v.valid(), "{:?}", v);
-        let text = String::from_utf8(files["runtime.json"].clone()).unwrap();
-        let m = runtimes::parse_manifest("spin-view@1", &text).unwrap();
-        assert_eq!(m.name, "spin-view");
+        let m = v.manifest.unwrap();
+        assert_eq!(
+            (m.name.as_str(), m.extends.as_deref()),
+            ("spin-view", Some("model@1"))
+        );
         assert!(m.capabilities.webgl);
-        assert_eq!(m.vendored[0].version, three_version());
         assert!(m.primary_role() == "model" && m.sources["model"].required);
-        runtimes::check_package("spin-view@1", &files).unwrap();
+        assert_eq!(m.kit.unwrap().modules, ["scene3d"]);
+        let layered = runtimes::layered("spin-view@1", &files).unwrap().unwrap();
+        let model = crate::builtins::by_ref("model@1").unwrap();
+        for p in ["index.html", "viewer.js", "samples/model.glb"] {
+            assert_eq!(layered[p], model.files[p], "{p} is model@1's");
+        }
+        // A base that cannot be extended, or is no built-in, is refused at
+        // the scaffold, with nothing written.
+        for (from, why) in [
+            ("table@1", "table@1 cannot be a base"),
+            ("nope@1", "`nope@1` is not a built-in runtime"),
+        ] {
+            let e = scaffold_into(&base, "other-view", Some(from)).unwrap_err();
+            assert!(e.contains(why), "{from}: {e}");
+            assert!(!base.join("other-view@1").exists());
+        }
     }
 
     #[test]
@@ -707,7 +660,7 @@ mod tests {
         let dir = scratch("install-project");
         let root = dunce::canonicalize(&dir).unwrap();
         crate::grant_root(cx, "inst", &root.to_string_lossy()).unwrap();
-        scaffold_into(&library, "spin-view", Some(MODEL_REF)).unwrap();
+        scaffold_into(&library, "spin-view", Some("model@1")).unwrap();
 
         let first = install_from(cx, "inst", &library, "spin-view@1", false).unwrap();
         assert_eq!(first.outcome, InstallOutcome::Installed);
@@ -724,9 +677,11 @@ mod tests {
         let again = install_from(cx, "inst", &library, "spin-view@1", false).unwrap();
         assert_eq!(again.outcome, InstallOutcome::Unchanged);
 
-        // The author edits the draft: a different copy is in the project.
+        // The author replaces model@1's viewer: a different copy is in the
+        // project.
         let viewer = library.join("spin-view@1/viewer.js");
-        let mut text = std::fs::read_to_string(&viewer).unwrap();
+        let model = crate::builtins::by_ref("model@1").unwrap();
+        let mut text = String::from_utf8(model.files["viewer.js"].clone()).unwrap();
         text.push_str("\n// edited\n");
         std::fs::write(&viewer, &text).unwrap();
         let refused = install_from(cx, "inst", &library, "spin-view@1", false).unwrap_err();

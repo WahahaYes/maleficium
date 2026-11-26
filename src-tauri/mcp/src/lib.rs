@@ -675,7 +675,7 @@ impl<'de> Deserialize<'de> for RuntimeReadAction {
 
 /// Unknown fields are refused: a runtime read names an action and the draft
 /// or package it needs, nothing that could approve, install or allow.
-/// `scaffold` takes a name and an optional `--from`, never a session root:
+/// `scaffold` takes a name and an optional `extends`, never a session root:
 /// drafts are global. `validate` takes the package ref, and with it the
 /// project's installed copy, without it the library's.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -685,9 +685,10 @@ struct RuntimeReadParams {
     /// Required iff action is scaffold: the new draft's name (`<name>` of
     /// `<name>@1`).
     name: Option<String>,
-    /// Iff action is scaffold: fork a built-in: only `model@1` (its viewer
-    /// as an editable `viewer.js` over vendored three.js).
-    from: Option<String>,
+    /// Iff action is scaffold: a built-in to layer the draft on (`chart@1`,
+    /// `model@1`, `plotly@1`): the draft inherits all of it and replaces
+    /// the files it adds.
+    extends: Option<String>,
     /// Required iff action is validate: the package ref (`<name>@<major>`).
     reference: Option<String>,
     /// Iff action is validate: with it, the project's installed copy;
@@ -1006,7 +1007,7 @@ fn action_notes(cluster: &str, action: &str) -> Option<(&'static str, serde_json
             json!({"root_id": "agent", "action": "check", "main_rel": "main.tex", "widget": "fig-demo"}),
         ),
         ("runtime_read", "scaffold") => (
-            "scaffold needs `name` (the draft's name); `from` is optional, only model@1: it writes only to the user library, never to a project.",
+            "scaffold needs `name` (the draft's name); `extends` (a built-in: chart@1, model@1 or plotly@1) is optional: it writes only to the user library, never to a project.",
             json!({"action": "scaffold", "name": "orbit-view"}),
         ),
         ("runtime_read", "validate") => (
@@ -1163,7 +1164,7 @@ fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Value>, String)
         "runtime_read" => (
             vec![
                 "The non-destructive half of runtime authoring: drafts live in the library, reviewed in the app before anything installs.",
-                "scaffold takes only name and from (no session root); validate takes reference, with root_id for a project's installed copy.",
+                "scaffold takes only name and extends (no session root); validate takes reference, with root_id for a project's installed copy.",
                 "Validate before install (runtime_install copies only a draft that validates, and installing never approves: ask the user to allow it in View > Widgets).",
             ],
             vec![json!({"action": "validate", "reference": "orbit-view@1"})],
@@ -2241,7 +2242,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch or forks the built-in model viewer; `validate` checks a package's manifest, entry, vendored files and static scan, in the library or in a project's installed copy. Nothing here approves or installs: the user reviews and allows the draft in the app (View > Widgets), and only a draft that validates installs.",
+        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch or extends a built-in; `validate` checks a package's manifest, entry, vendored files and static scan, in the library or in a project's installed copy. Nothing here approves or installs: the user reviews and allows the draft in the app (View > Widgets), and only a draft that validates installs.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -2261,14 +2262,14 @@ impl Maleficium {
                 ] {
                     if set {
                         return Err(format!(
-                            "scaffold takes only `name` and `from`; remove `{name}` (use action `validate` to check a package)"
+                            "scaffold takes only `name` and `extends`; remove `{name}` (use action `validate` to check a package)"
                         ));
                     }
                 }
                 let name = p.name.as_deref().ok_or_else(|| {
                     "scaffold requires `name`: the new draft's name".to_string()
                 })?;
-                let dir = core::runtime_author::scaffold(name, p.from.as_deref())?;
+                let dir = core::runtime_author::scaffold(name, p.extends.as_deref())?;
                 let reference = dir
                     .file_name()
                     .map(|f| f.to_string_lossy().to_string())
@@ -2281,7 +2282,7 @@ impl Maleficium {
             RuntimeReadAction::Validate => {
                 for (name, set) in [
                     ("name", p.name.is_some()),
-                    ("from", p.from.is_some()),
+                    ("extends", p.extends.is_some()),
                 ] {
                     if set {
                         return Err(format!(
@@ -3807,7 +3808,7 @@ mod tests {
             .map(String::as_str)
             .collect();
         props.sort();
-        assert_eq!(props, ["action", "from", "name", "reference", "root_id"]);
+        assert_eq!(props, ["action", "extends", "name", "reference", "root_id"]);
         assert_eq!(schema["additionalProperties"], false);
 
         let t = tools
@@ -3832,7 +3833,7 @@ mod tests {
 
         assert!(
             serde_json::from_value::<RuntimeReadParams>(
-                serde_json::json!({"action": "scaffold", "name": "orbit-view", "from": "model@1"})
+                serde_json::json!({"action": "scaffold", "name": "orbit-view", "extends": "model@1"})
             )
             .is_ok()
         );
@@ -3896,7 +3897,7 @@ mod tests {
             .runtime_read(Parameters(RuntimeReadParams {
                 action: RuntimeReadAction::Scaffold,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: None,
             }))
@@ -3907,7 +3908,7 @@ mod tests {
             .runtime_read(Parameters(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: Some("orbit-view".into()),
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: None,
             }))
@@ -4835,7 +4836,7 @@ mod tests {
         let scaffold = |name: Option<&str>| RuntimeReadParams {
             action: RuntimeReadAction::Scaffold,
             name: name.map(Into::into),
-            from: None,
+            extends: None,
             reference: None,
             root_id: None,
         };
@@ -4844,7 +4845,7 @@ mod tests {
             read(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: Some("nope".into()),
             })
@@ -4854,7 +4855,7 @@ mod tests {
             read(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("nope@1".into()),
                 root_id: None,
             })

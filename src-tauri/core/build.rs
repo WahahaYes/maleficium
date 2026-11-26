@@ -116,6 +116,23 @@ fn embed_templates() {
 /// each `embed-runtime/src/<name>/runtime.json` and its committed package in
 /// `embed-runtime/built/<name>/` (`index.html` and its parts), by path. A
 /// folder is the whole registration.
+/// Every file under `dir`, as its `/`-separated path below it and its path.
+fn package_files(dir: &Path, prefix: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .flatten()
+    {
+        let rel = format!("{prefix}{}", e.file_name().to_string_lossy());
+        if e.path().is_dir() {
+            out.extend(package_files(&e.path(), &format!("{rel}/")));
+        } else {
+            out.push((rel, e.path()));
+        }
+    }
+    out
+}
+
 fn embed_builtins() {
     let root =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../embed-runtime");
@@ -153,12 +170,7 @@ fn embed_builtins() {
             "{} missing: run npm run build:runtimes",
             host.display()
         );
-        let mut files: Vec<_> = std::fs::read_dir(&package)
-            .unwrap_or_else(|e| panic!("{}: {e}", package.display()))
-            .flatten()
-            .filter(|e| e.path().is_file())
-            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
-            .collect();
+        let mut files = package_files(&package, "");
         files.sort();
         let mut list = String::new();
         for (rel, f) in &files {
