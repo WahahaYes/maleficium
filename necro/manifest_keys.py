@@ -5,9 +5,8 @@ Prints one `path:1` hit per unknown top-level key in every runtime.json
 under embed-runtime/. Canonical enforcement is ManifestFile's
 deny_unknown_fields (src-tauri/core/src/runtimes.rs); the legal field list
 is docs/RUNTIMES.md. `poster` is legal on built-ins (embed-runtime/src/)
-only, which use contract 2; `kit` and `params` on contract 3 manifests
-(COMPOSABLE_CONTRACT). `extends` is contract 3 too, but this build refuses
-it (manifest-runtime-reserved-names).
+only, which use contract 2; `kit`, `params` and `extends` on contract 3
+manifests (COMPOSABLE_CONTRACT).
 """
 
 import json
