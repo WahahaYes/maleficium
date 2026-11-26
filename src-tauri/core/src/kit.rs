@@ -125,6 +125,27 @@ impl KitSet {
     }
 }
 
+/// `doc` with one inline classic script per module ahead of its first
+/// script, so the widget's own scripts find `mkit.<name>`: the splice the
+/// reader makes at mount (`embed-runtime/reader/reader.js` `splice`), for a
+/// document the app runs itself (a poster).
+pub fn splice(doc: &str, modules: &[&KitModule]) -> String {
+    let tags: String = modules
+        .iter()
+        .map(|m| format!("<script>{}</script>", m.source))
+        .collect();
+    let lower = doc.to_ascii_lowercase();
+    let at = lower.match_indices("<script").find_map(|(i, _)| {
+        lower[i + "<script".len()..]
+            .starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
+            .then_some(i)
+    });
+    match at {
+        Some(i) => format!("{}{tags}{}", &doc[..i], &doc[i..]),
+        None => format!("{doc}{tags}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +188,30 @@ mod tests {
             (vec!["axes", "scales", "axes"], vec!["scales", "axes"]),
         ] {
             assert_eq!(names(&s, &listed).unwrap(), want, "{listed:?}");
+        }
+    }
+
+    #[test]
+    fn a_splice_puts_the_modules_in_order_ahead_of_the_first_script() {
+        let s = set(&[("axes", &["scales"]), ("scales", &[])]);
+        let listed = ["axes".to_string()];
+        let m = s.resolve(&listed).unwrap();
+        let tags = "<script>this.mkit.scales={};</script><script>this.mkit.axes={};</script>";
+        for (doc, want) in [
+            (
+                "<p>x</p><SCRIPT>own()</SCRIPT>".to_string(),
+                format!("<p>x</p>{tags}<SCRIPT>own()</SCRIPT>"),
+            ),
+            (
+                "<scripts-note></scripts-note><script type=x>a</script>".to_string(),
+                format!("<scripts-note></scripts-note>{tags}<script type=x>a</script>"),
+            ),
+            (
+                "<p>no script</p>".to_string(),
+                format!("<p>no script</p>{tags}"),
+            ),
+        ] {
+            assert_eq!(splice(&doc, &m), want, "{doc}");
         }
     }
 

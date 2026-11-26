@@ -349,6 +349,10 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
     let host = host_document(runtime)
         .ok_or_else(|| format!("widget {id}: no {runtime} runtime in this build"))?;
     let document = fold::with_policy(host, &fold::widget_policy(None));
+    let document = match crate::builtins::by_ref(runtime) {
+        Some(b) => with_kit(&document, &b.manifest).map_err(|e| format!("widget {id}: {e}"))?,
+        None => document,
+    };
 
     let mut sources = Vec::new();
     let mut meta = Map::new();
@@ -413,6 +417,18 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
 }
 
 /// The widget's box in CSS pixels.
+/// `doc` with the kit modules runtime `m` lists spliced in, as the reader
+/// splices them at mount.
+fn with_kit(doc: &str, m: &crate::runtimes::RuntimeManifest) -> Result<String, String> {
+    match &m.kit {
+        Some(k) => Ok(crate::kit::splice(
+            doc,
+            &crate::kit::KitSet::embedded().resolve(&k.modules)?,
+        )),
+        None => Ok(doc.to_string()),
+    }
+}
+
 fn rect_css(w: &Widget) -> (f64, f64) {
     (
         (w.rect.x1 - w.rect.x0) * CSS_PER_PT,
@@ -610,9 +626,11 @@ fn custom_job(
             )
             .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
             let rect_css = rect_css(w);
+            let document = with_kit(&folded.html, manifest)
+                .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
             Ok(Prepared::Job(PosterJob {
                 widget_id: id.clone(),
-                document: folded.html,
+                document,
                 init: init(
                     w,
                     &reference,
