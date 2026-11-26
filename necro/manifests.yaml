@@ -7,10 +7,11 @@ rules:
     fix: Remove the unknown key. Keep prose in README.md, not in the manifest.
 
   manifest-runtime-reserved-names:
-    command: "necro grep '\"(kit|params|extends)\"\\s*:' -- '**/runtime.json'"
-    message: Reserved runtime.json key from a later contract
-    why: kit, params and extends are reserved for the composable-widgets contract. They are refused at src-tauri/core/src/runtimes.rs:589-591, documented at docs/RUNTIMES.md:37 and tested at src-tauri/core/src/runtimes/tests.rs:371-379.
-    fix: Drop the key until that contract lands.
+    command: "necro grep '\"extends\"\\s*:' -- '**/runtime.json'"
+    files: '(^|/)runtime\.json$'
+    message: runtime.json key this build cannot run yet
+    why: extends is contract 3, which this build checks but refuses to install (UNDELIVERED in src-tauri/core/src/runtimes.rs, docs/RUNTIMES.md "contract 3"); kit and params are delivered.
+    fix: Drop extends until it lands, and copy the built-in's files into the package instead.
 
   manifest-widget-origin-rules:
     command: 'necro grep "http://|\*|localhost|127\.|''self''|https?://[^\"]*/" -- ''**/widget.json'''
