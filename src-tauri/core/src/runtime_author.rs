@@ -241,6 +241,20 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
             warnings: Vec::new(),
         };
     }
+    // A package extending a built-in is checked as the layered result.
+    let layered = match runtimes::layered(reference, files) {
+        Ok(l) => l,
+        Err(e) => {
+            return Validation {
+                reference: reference.to_string(),
+                path,
+                manifest: None,
+                errors: vec![e],
+                warnings: Vec::new(),
+            };
+        }
+    };
+    let files = layered.as_ref().unwrap_or(files);
     match runtimes::check_package(reference, files) {
         Ok(m) => {
             let vendored: BTreeSet<String> = m.vendored_files();

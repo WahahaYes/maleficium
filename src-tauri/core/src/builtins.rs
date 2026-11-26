@@ -12,6 +12,8 @@ pub struct Builtin {
     /// `<name>@<major>`, as a widget names it.
     pub reference: &'static str,
     pub manifest: RuntimeManifest,
+    /// Its `runtime.json` as written: what a runtime extending it layers on.
+    pub manifest_text: &'static str,
     /// The package, by path: what a runtime extending it starts from.
     pub files: BTreeMap<String, Vec<u8>>,
     /// The package folded into one document, with no policy yet.
@@ -50,6 +52,7 @@ pub fn all() -> &'static [Builtin] {
                     reference,
                     manifest: runtimes::parse_builtin(reference, manifest)
                         .unwrap_or_else(|e| panic!("{e}")),
+                    manifest_text: manifest,
                     files,
                     host,
                 }

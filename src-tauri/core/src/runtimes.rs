@@ -8,7 +8,9 @@
 //! once and hands its files to [`check_package`], and the exporter binds
 //! each widget with [`bind`] against the manifest of that same snapshot.
 
+pub mod layer;
 pub mod scan;
+pub use layer::layered;
 
 use crate::widgets::{Widget, WidgetSource};
 
@@ -42,9 +44,6 @@ pub const KIT_MODULES: &[&str] = &[
     "controls", "scales", "axes", "legend", "tooltip", "layout", "chart", "table", "scene3d",
     "plotly",
 ];
-/// Contract 3 fields a package may declare but this build cannot run yet;
-/// each entry goes when its delivery lands.
-const UNDELIVERED: [&str; 1] = ["extends"];
 /// Name prefixes the package keeps for itself.
 pub const RESERVED_PREFIXES: [&str; 2] = ["m-", "maleficium"];
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
@@ -446,12 +445,14 @@ struct ManifestFile {
     extends: Option<String>,
 }
 
-/// Who wrote a manifest: a project's package (contract 1) or this build
-/// (a built-in, contract 2).
+/// Who wrote a manifest: a project's package (contract 1), this build (a
+/// built-in, contract 2), or a package layered on a built-in ([`layered`]),
+/// whose inherited fields keep the built-in's meaning.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Package,
     Builtin,
+    Layered,
 }
 
 impl RuntimeManifest {
@@ -640,7 +641,15 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
 /// (`<name>@<major>`, its folder name). Every message is prefixed
 /// `runtime <ref>: `.
 pub fn parse_manifest(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
-    parse_inner(reference, text, Origin::Package).map_err(|e| format!("runtime {reference}: {e}"))
+    let layered = serde_json::from_str::<Value>(text)
+        .ok()
+        .is_some_and(|v| v.get("extends").is_some());
+    let origin = if layered {
+        Origin::Layered
+    } else {
+        Origin::Package
+    };
+    parse_inner(reference, text, origin).map_err(|e| format!("runtime {reference}: {e}"))
 }
 
 /// Parse and check a built-in's embedded `runtime.json` (contract 2): its
@@ -655,7 +664,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         return Err(format!("{MANIFEST} is larger than 64 KiB"));
     }
     let split = match origin {
-        Origin::Package => split_ref(reference),
+        Origin::Package | Origin::Layered => split_ref(reference),
         Origin::Builtin => split_any_ref(reference).filter(|(n, _)| name_re().is_match(n)),
     };
     let (folder_name, major) =
@@ -663,7 +672,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     let raw: Value =
         serde_json::from_str(text).map_err(|e| format!("{MANIFEST} is not valid JSON: {e}"))?;
     let base = match origin {
-        Origin::Package => CONTRACT,
+        Origin::Package | Origin::Layered => CONTRACT,
         Origin::Builtin => BUILTIN_CONTRACT,
     };
     if let Some(c) = raw.get("contract")
@@ -817,6 +826,11 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             return Err(format!(
                 "vendored {n}: source is longer than 2048 characters"
             ));
+        }
+        // A layered package's inherited libraries list no files (its own
+        // list theirs: [`layered`] checks).
+        if origin == Origin::Layered && v.files.is_empty() && v.license_file.is_empty() {
+            continue;
         }
         if origin == Origin::Builtin {
             if !v.files.is_empty() || !v.license_file.is_empty() {
@@ -1006,22 +1020,16 @@ pub fn check_package(
     let text = std::str::from_utf8(bytes)
         .map_err(|e| fail(format!("{MANIFEST} is not valid JSON: {e}")))?;
     let m = parse_manifest(reference, text)?;
-    let declared = [
-        ("params", !m.params.is_empty()),
-        ("extends", m.extends.is_some()),
-    ];
-    if let Some((k, _)) = declared
-        .iter()
-        .find(|(k, on)| *on && UNDELIVERED.contains(k))
-    {
-        return Err(fail(format!(
-            "`{k}` is contract {COMPOSABLE_CONTRACT}, which this build checks but cannot run yet"
-        )));
-    }
     if !files.contains_key(crate::bundle::fold::ENTRY) {
         return Err(fail(format!("{} is missing", crate::bundle::fold::ENTRY)));
     }
-    for v in &m.vendored {
+    // A built-in's libraries, which a layered package inherits, list no
+    // files: its build bundles them.
+    for v in m
+        .vendored
+        .iter()
+        .filter(|v| !v.files.is_empty() || !v.license_file.is_empty())
+    {
         for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
             if !files.contains_key(p) {
                 return Err(fail(format!("vendored {}: {p} is missing", v.name)));

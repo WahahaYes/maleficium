@@ -777,23 +777,137 @@ fn every_composable_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_cannot_run_extends_yet_but_runs_params() {
+fn a_package_runs_contract_3_params() {
     let v = with(
         with(good(), &["contract"], json!(3)),
         &["params"],
         json!({"k": {"type": "boolean", "default": true}}),
     );
     check_package("heat@1", &package(&v)).unwrap();
-    let v = with(
-        with(good(), &["contract"], json!(3)),
-        &["extends"],
-        json!("chart@1"),
-    );
-    parse(&v).unwrap();
-    let e = check_package("heat@1", &package(&v)).unwrap_err();
+}
+
+/// A package extending chart@1: its identity, `extends`, and the fields in
+/// `more`; files `tooltip.js` (replacing chart@1's), `extra.js` (added),
+/// its licence and a sample spec.
+fn extender(more: Value) -> BTreeMap<String, Vec<u8>> {
+    let mut m = json!({
+        "contract": 3, "name": "tip", "version": "1.0.0", "title": "Tip",
+        "description": "chart@1 with its own tooltip.", "authors": ["A"],
+        "license": "MIT-0", "extends": "chart@1",
+    });
+    for (k, v) in more.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    [
+        ("runtime.json", m.to_string()),
+        (
+            "tooltip.js",
+            "globalThis.chartTooltip={handler(){},hide(){}};".to_string(),
+        ),
+        ("extra.js", "var extra=1;".to_string()),
+        ("LICENSE", "MIT-0 licence text".to_string()),
+        ("samples/spec.vl.json", "{}".to_string()),
+    ]
+    .into_iter()
+    .map(|(p, s)| (p.to_string(), s.into_bytes()))
+    .collect()
+}
+
+#[test]
+fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_named() {
+    let base = crate::builtins::by_ref("chart@1").unwrap();
+    let own = extender(json!({}));
+    let files = layered("tip@1", &own).unwrap().unwrap();
+    // The built-in's files, its own on top: one replaced, one added.
+    for p in base.files.keys().filter(|p| p.as_str() != "tooltip.js") {
+        assert_eq!(files[p], base.files[p], "{p} is the built-in's");
+    }
+    assert_eq!(files["tooltip.js"], own["tooltip.js"]);
+    assert_eq!(files["extra.js"], own["extra.js"]);
+    // The built-in's manifest under its own identity: contract 2's fields
+    // inherited with their meaning, and it checks as a package.
+    let m = check_package("tip@1", &files).unwrap();
     assert_eq!(
-        e,
-        "runtime heat@1: `extends` is contract 3, which this build checks but cannot run yet"
+        (m.name.as_str(), m.extends.as_deref()),
+        ("tip", Some("chart@1"))
+    );
+    assert_eq!(m.sources, base.manifest.sources, "spec, and data repeated");
+    assert_eq!(m.options, base.manifest.options, "scale, with its format");
+    assert_eq!(
+        (m.poster, m.kit.clone()),
+        (base.manifest.poster, base.manifest.kit.clone())
+    );
+    assert_eq!(m.vendored, base.manifest.vendored);
+    assert!(layered("heat@1", &package(&good())).unwrap().is_none());
+
+    // A field it gives replaces the built-in's whole; vendored adds.
+    let tiny = json!([{"name": "tiny", "version": "1.0.0", "license": "ISC",
+        "source": "https://example.org/tiny", "files": ["vendor/tiny/tiny.js"],
+        "licenseFile": "vendor/tiny/LICENSE"}]);
+    let opts = json!({"type": "object", "additionalProperties": false,
+        "properties": {"bars": {"type": "integer", "default": 3}}});
+    let mut own = extender(json!({"options": opts, "vendored": tiny}));
+    own.insert("vendor/tiny/tiny.js".into(), b"var t=1;".to_vec());
+    own.insert("vendor/tiny/LICENSE".into(), b"ISC licence text".to_vec());
+    let files = layered("tip@1", &own).unwrap().unwrap();
+    let m = check_package("tip@1", &files).unwrap();
+    let keys: Vec<_> = m
+        .options
+        .as_ref()
+        .unwrap()
+        .properties
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(keys, ["bars"]);
+    assert_eq!(m.vendored.len(), base.manifest.vendored.len() + 1);
+
+    // What cannot be layered says why.
+    let refused = |more: Value| layered("tip@1", &extender(more)).unwrap_err();
+    for (more, why) in [
+        (
+            json!({"extends": "table@1"}),
+            "table@1 cannot be a base: its PDF-only option `pdfrows`",
+        ),
+        (
+            json!({"extends": "video@1"}),
+            "video@1 cannot be a base: its remote role `video`",
+        ),
+        (
+            json!({"extends": "nope@1"}),
+            "extends: `nope@1` is not a built-in runtime",
+        ),
+        (
+            json!({"poster": "crop"}),
+            "poster needs contract 2, which only built-ins use; inherit it from chart@1",
+        ),
+        (
+            json!({"sources": {"spec": {"primary": true, "required": true, "repeat": true, "extensions": ["json"]}}}),
+            "sources.spec.repeat needs contract 2",
+        ),
+        (
+            json!({"options": {"type": "object", "properties": {"scale": {"type": "number", "format": "scale"}}}}),
+            "options.scale.format needs contract 2",
+        ),
+        (
+            json!({"vendored": [{"name": "tiny", "version": "1", "license": "ISC", "source": "x"}]}),
+            "vendored tiny: a library the package adds lists its files and licenseFile",
+        ),
+    ] {
+        let e = refused(more);
+        assert!(
+            e.starts_with("runtime tip@1: ") && e.contains(why),
+            "{why}: {e}"
+        );
+    }
+    let mut no_licence = extender(json!({}));
+    let mut m: Value = serde_json::from_slice(&no_licence["runtime.json"]).unwrap();
+    m.as_object_mut().unwrap().remove("license");
+    no_licence.insert("runtime.json".into(), m.to_string().into_bytes());
+    let e = layered("tip@1", &no_licence).unwrap_err();
+    assert!(
+        e.contains("`license` is missing: a runtime extending chart@1 gives its own"),
+        "{e}"
     );
 }
 
