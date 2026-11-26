@@ -440,6 +440,17 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
+    // What the export would refuse about who owns a document param.
+    if let Some((id, why)) = crate::param_owners::check_compiled(cx, root_id, main_rel) {
+        let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
+        diagnostics.push(ms::Diagnostic {
+            path: Some(main.clone()),
+            line: widget_line(&tex, &id),
+            message: why,
+            severity: ms::Severity::Error,
+            external: false,
+        });
+    }
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
     Ok(Diagnostics {
@@ -451,6 +462,20 @@ pub fn diagnostics(
         missing: missing_of(last),
         compiled: true,
     })
+}
+
+/// The 1-based line of the main file that gives widget `id` its `id=`, or
+/// 0 when another file does.
+fn widget_line(tex: &str, id: &str) -> u32 {
+    let key = format!("id={id}");
+    tex.lines()
+        .position(|l| {
+            l.match_indices(&key).any(|(at, _)| {
+                !l[at + key.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
+            })
+        })
+        .and_then(|n| u32::try_from(n + 1).ok())
+        .unwrap_or(0)
 }
 
 /// The warnings only TeX's transcript carries (undefined references and
