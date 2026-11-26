@@ -4,10 +4,56 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Model</title>
-    <style>[hidden]{display:none!important}html,body{background:var(--m-figure-bg);color:var(--m-figure-ink);font:var(--m-size-small,13px) / var(--m-leading,1.4) var(--m-font-body,system-ui, sans-serif);margin:0}#view{aspect-ratio:4/3;width:100%;max-height:480px;position:relative;overflow:hidden}canvas{touch-action:none;cursor:grab;width:100%;height:100%;display:block}canvas:focus-visible{outline:2px solid var(--m-figure-accent);outline-offset:-2px}.msg{padding:var(--m-space-3,12px);text-align:center;color:color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg));pointer-events:none;justify-content:center;align-items:center;display:flex;position:absolute;top:0;bottom:0;left:0;right:0}</style>
-    
+    <style>
+      /* an element's own display must never beat the hidden attribute */
+      [hidden] {
+        display: none !important;
+      }
+      /* The host owns the width, the content the height: nothing here
+        sizes from the frame's height (the frame follows the document). */
+      html,
+      body {
+        margin: 0;
+        background: var(--m-figure-bg);
+        color: var(--m-figure-ink);
+        font: var(--m-size-small, 13px) / var(--m-leading, 1.4)
+          var(--m-font-body, system-ui, sans-serif);
+      }
+      /* The stage keeps the model's size= aspect (4:3 without), at most
+        480 px tall so the page can always be scrolled past it on touch. */
+      #view {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        max-height: 480px;
+        overflow: hidden;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:focus-visible {
+        outline: 2px solid var(--m-figure-accent);
+        outline-offset: -2px;
+      }
+      .msg {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--m-space-3, 12px);
+        text-align: center;
+        color: color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg));
+        pointer-events: none;
+      }
+    </style>
   </head>
   <body>
     <div id="view"><div class="msg" id="msg">Loading…</div></div>
-  <script>(function(e){var t=[1,2],n=e=>typeof e==`object`&&!!e&&!Array.isArray(e),r=String.raw`-?(?:\d{1,4}(?:\.\d{1,4})?|\.\d{1,4})`,i=String.raw`(?:0|${r}(?:px|rem|em|ch|pt|vw|vh|%))`,a=String.raw`(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})(?:%|deg)?`,o=String.raw`(?:#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|(?:rgb|rgba|hsl|hsla)\(${a}(?:(?:, ?| | ?/ ?)${a}){2,3}\))`,s=String.raw`(?:"[A-Za-z0-9][A-Za-z0-9 -]{0,39}"|[A-Za-z][A-Za-z0-9-]{0,39})`,c=new RegExp([`^${o}$`,`^${s}(?:, ${s}){0,7}$`,`^${i}$`,`^min\\(${i}, ?${i}\\)$`,String.raw`^(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})$`,`^(?:${i} ){2,4}${o}$`,`^none$`].join(`|`)),l=128,u=200;function d(e){return e.length>0&&e.length<=u&&c.test(e)}function f(e){let t={};if(!n(e))return t;for(let[n,r]of Object.entries(e)){if(Object.keys(t).length>=l)break;/^--m-[a-z0-9-]{1,40}$/.test(n)&&typeof r==`string`&&d(r)&&(t[n]=r)}return t}function p(e){return!n(e)||e.mode!==`light`&&e.mode!==`dark`?null:{mode:e.mode,tokens:f(e.tokens)}}var m=[`string`,`number`,`integer`,`boolean`],h=/^[a-z][a-z0-9]{0,23}$/;function g(e){return typeof e==`boolean`?!0:typeof e==`number`?Number.isFinite(e):typeof e==`string`&&e.length<=200}function _(e){let t={};if(!n(e))return t;for(let[r,i]of Object.entries(e)){if(!h.test(r)||!n(i)||!g(i.value)||typeof i.type!=`string`||!m.includes(i.type))continue;let e=e=>typeof e==`number`&&Number.isFinite(e)?e:void 0,a={value:i.value,writable:i.writable===!0,type:i.type},[o,s,c]=[e(i.minimum),e(i.maximum),e(i.step)];o!==void 0&&(a.minimum=o),s!==void 0&&(a.maximum=s),c!==void 0&&(a.step=c),Array.isArray(i.enum)&&i.enum.every(e=>typeof e==`string`)&&(a.enum=i.enum),t[r]=a}return t}function v(e){if(!n(e)||e.type!==`init`||e.protocol!==1&&e.protocol!==2)return null;let t=p(e.theme);if(!t||!n(e.sources))return null;let r={};for(let[t,i]of Object.entries(e.sources)){if(!n(i)||!(i.bytes instanceof ArrayBuffer))return null;r[t]={name:typeof i.name==`string`?i.name:t,mime:typeof i.mime==`string`?i.mime:``,sha256:typeof i.sha256==`string`?i.sha256:``,bytes:i.bytes}}return{protocol:e.protocol,widgetId:typeof e.widgetId==`string`?e.widgetId:``,runtime:typeof e.runtime==`string`?e.runtime:``,alt:typeof e.alt==`string`?e.alt:``,options:n(e.options)?e.options:{},sources:r,theme:t,params:e.protocol===2?_(e.params):{}}}function y(e){let t=document.documentElement;for(let[n,r]of Object.entries(e.tokens))t.style.setProperty(n,r);t.dataset.mode=e.mode,t.style.colorScheme=e.mode}function b(e){window.parent.postMessage({mfw:1,...e},`*`)}function x(e,t){b({type:`status`,state:e,...t?{message:t.slice(0,200)}:{}})}function S(e){window.addEventListener(`message`,t=>{if(t.source!==window.parent)return;let r=t.data;if(n(r)&&r.mfw===1)try{if(r.type===`init`){let t=v(r);t?e.onInit(t):x(`error`,`the host sent a malformed init message`)}else if(r.type===`theme`){let t=p(r);t&&e.onTheme(t)}else if(r.type===`param`&&typeof r.name==`string`&&g(r.value))e.onParam?.(r.name,r.value);else if(r.type===`snapshot-request`&&typeof r.requestId==`string`){let t=e.onSnapshot();t&&t.length<8388608&&b({type:`snapshot`,requestId:r.requestId,png:t})}}catch(e){x(`error`,e instanceof Error?e.message:`the widget failed`)}}),b({type:`ready`,protocols:[...t]})}var{Box3:C,Color:w,DirectionalLight:T,HemisphereLight:E,Matrix4:D,PerspectiveCamera:O,Scene:k,Sphere:A,Vector3:j,WebGLRenderer:M}=e.THREE,N=40,P=document.getElementById(`view`),F=document.getElementById(`msg`),I=null,L=null,R=null,z={camera:null,size:null,background:null},B=new k,V=new O(N,1,.1,1e3);V.add(new T(16777215,2.2)),B.add(V,new E(16777215,9079445,1.6));function H(e){F.hidden=!1,F.textContent=e,x(`error`,e)}function U(){return z.background??getComputedStyle(document.body).backgroundColor}function W(){I?.render(B,V)}function G(){if(!I)return;let e=Math.max(P.clientWidth,1),t=Math.max(P.clientHeight,1);I.setSize(e,t,!1),V.aspect=e/t,V.updateProjectionMatrix(),W()}function K(){if(I)return I;let t=new M({antialias:!0,alpha:!0});t.setPixelRatio(Math.min(window.devicePixelRatio||1,2)),t.setClearColor(0,0),t.domElement.tabIndex=0,P.prepend(t.domElement);let n=new e.OrbitControls(V,t.domElement);return n.enableDamping=!1,n.listenToKeyEvents(t.domElement),n.addEventListener(`change`,W),I=t,L=n,t}function q(e){e.traverse(e=>{let t=e;t.geometry?.dispose();for(let e of[].concat(t.material??[]))e.dispose()})}function J(t,n){new D().fromArray(t).decompose(V.position,V.quaternion,new j);let r=new j(0,0,-1).applyQuaternion(V.quaternion),i=n.center.clone().sub(V.position),a=(0,e.clip)(i.length(),n.radius);V.near=a.near,V.far=a.far,V.updateProjectionMatrix();let o=i.dot(r);L.target.copy(V.position).addScaledVector(r,o>1e-6?o:Math.max(i.length(),1)),L.update()}function Y(t){let n=new C().setFromObject(t).getBoundingSphere(new A);if(z.camera)return J(z.camera,n);let r=n.center,i=(0,e.frame)(n.radius,N,V.aspect);V.near=i.near,V.far=i.far,V.position.copy(r).add(new j(.6,.45,1).normalize().multiplyScalar(i.distance)),V.updateProjectionMatrix(),L.target.copy(r),L.update()}function X(t){return new Promise((n,r)=>{let i=globalThis,a=i.createImageBitmap;i.createImageBitmap=void 0;try{new e.GLTFLoader().parse(t,``,e=>n(e.scene),e=>r(e instanceof Error?e:Error(`the model could not be parsed`)))}catch(e){r(e instanceof Error?e:Error(`the model could not be parsed`))}finally{i.createImageBitmap=a}})}async function Z(t){z={camera:(0,e.parseCamera)(t.options.camera),size:(0,e.parseSize)(t.options.size),background:(0,e.parseBackground)(t.options.background)},z.camera&&V.up.fromArray(z.camera,4).normalize(),z.background&&(document.body.style.background=z.background),z.size&&(P.style.aspectRatio=`${z.size.width} / ${z.size.height}`),y(t.theme),P.setAttribute(`role`,`img`),P.setAttribute(`aria-label`,t.alt),x(`loading`);try{let n=t.sources.model;if(!n)return H(`the model widget has no "model" source`);let r=(0,e.checkGlb)(n.bytes);if(r)return H(r);let i=await X(n.bytes),a=K();R&&(B.remove(R),q(R)),R=i,B.add(R),a.domElement.setAttribute(`aria-label`,t.alt),G(),Y(R),W(),F.hidden=!0,x(`loaded`)}catch(e){H(e instanceof Error?e.message:`the model failed to load`)}}function Q(){if(!I||!R)return null;let e=I,t=e.getPixelRatio();z.size&&(e.setPixelRatio(1),e.setSize(z.size.width,z.size.height,!1),V.aspect=z.size.width/z.size.height,V.updateProjectionMatrix()),W();let n=e.domElement,r=document.createElement(`canvas`);r.width=n.width,r.height=n.height;let i=r.getContext(`2d`);if(i){let e=U();e!==`transparent`&&(i.fillStyle=new w(e).getStyle(),i.fillRect(0,0,r.width,r.height)),i.drawImage(n,0,0)}return z.size&&(e.setPixelRatio(t),G()),i?r.toDataURL(`image/png`):null}S({onInit:e=>void Z(e),onTheme:e=>{y(e)},onSnapshot:Q}),window.addEventListener(`resize`,G),new ResizeObserver(G).observe(P)})(mkit.scene3d);</script></body>
+    <script src="./viewer.js"></script>
+  </body>
 </html>

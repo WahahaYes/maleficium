@@ -1135,7 +1135,7 @@ fn plan_runtime(
     }
     let (doc, digest) = match (builtin, custom) {
         (Some(b), _) => (
-            fold::widget_document(b.host, &fold::widget_policy(None)),
+            fold::widget_document(&b.host, &fold::widget_policy(None)),
             sha_of(b.host.as_bytes()),
         ),
         (None, Some(v)) => (

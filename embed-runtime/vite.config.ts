@@ -1,7 +1,8 @@
-// Builds one built-in widget runtime into a self-contained index.html under
-// embed-runtime/built/<name>/, the generated runtime host a bundle's
-// widgets/<id>/index.html is made from. Offline by construction: everything is
-// inlined from node_modules, nothing is fetched. The output is committed;
+// Builds one built-in widget runtime into a package under
+// embed-runtime/built/<name>/: its index.html and one readable classic script
+// per part (buildRuntimePackage), which the app embeds and folds like any
+// package, and a runtime may extend. Offline by construction: everything is
+// bundled from node_modules or comes from the kit, nothing is fetched. The output is committed;
 // rerun `npm run build:runtimes` after editing one (embed-runtime/src/
 // fresh.test.ts fails on a stale build).
 import { defineConfig } from 'vite';
@@ -16,30 +17,6 @@ import type { Plugin } from 'vite';
 export const RUNTIMES = readdirSync('embed-runtime/src')
   .filter((d) => existsSync(`embed-runtime/src/${d}/runtime.json`))
   .sort();
-
-/** Runtimes shipped as one classic script: no module graph, nothing that needs CORS. */
-const CLASSIC = ['model', 'video', 'chart', 'table', 'plotly'];
-
-/** Turns the inlined module script into a classic one at the end of the body (it needs the DOM parsed). */
-function classicScript(): Plugin {
-  return {
-    name: 'classic-script',
-    enforce: 'post',
-    generateBundle: {
-      order: 'post',
-      handler(_o, bundle) {
-        for (const f of Object.values(bundle)) {
-          if (f.type !== 'asset' || !f.fileName.endsWith('.html')) continue;
-          const html = String(f.source);
-          const m = /<script type="module" crossorigin>([\s\S]*?)<\/script>/.exec(html);
-          if (!m) throw new Error(`${f.fileName}: no inlined module script to make classic`);
-          const rest = html.slice(0, m.index) + html.slice(m.index + m[0].length);
-          f.source = rest.replace('</body>', () => `<script>${m[1]}</script></body>`);
-        }
-      },
-    },
-  };
-}
 
 /** What a fork's viewer reads from the page's other scripts: three.js
  *  and its addons from `THREE`, the bridge from `mfwBridge`. */
@@ -174,6 +151,72 @@ function runtimeKit(runtime: string): Plugin {
   };
 }
 
+/** The parts of a built-in: each `<script type="module" src="./<part>.ts">`
+ *  in its source index.html, in order. */
+const PART = /<script type="module" src="\.\/([a-z][a-z0-9-]*)\.ts"><\/script>/g;
+
+/** A built-in as a package: its index.html with each part built to a
+ *  readable classic script `<part>.js` (kit imports stay `mkit.<name>`, and
+ *  must be listed in its runtime.json) and the tag pointed at it. Parts run
+ *  in order and share only globals, so a runtime extending the built-in can
+ *  replace one by path. */
+export async function buildRuntimePackage(runtime: string): Promise<Map<string, string>> {
+  const dir = `embed-runtime/src/${runtime}`;
+  const source = readFileSync(`${dir}/index.html`, 'utf8');
+  const parts = [...source.matchAll(PART)].map((m) => m[1]);
+  if (!parts.length) throw new Error(`${runtime}: index.html loads no ./<part>.ts script`);
+  const out = new Map<string, string>();
+  for (const part of parts) {
+    const result = await build({
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [runtimeKit(runtime)],
+      // Some vendored code (plotly.js) names Node's `global`.
+      define: { global: 'globalThis' },
+      build: {
+        write: false,
+        target: 'es2020',
+        minify: false,
+        lib: { entry: resolve(dir, `${part}.ts`), formats: ['iife'], name: 'mfwPart' },
+        rollupOptions: {
+          external: (id: string) => id.startsWith(KIT_EXTERNAL),
+          output: {
+            globals: (id: string) =>
+              id.startsWith(KIT_EXTERNAL) ? `mkit.${id.slice(KIT_EXTERNAL.length)}` : id,
+          },
+        },
+      },
+    });
+    const outputs = (Array.isArray(result) ? result : [result as { output: unknown[] }]).flatMap(
+      (r) => (r as { output: { type: string; code?: string }[] }).output,
+    );
+    const chunk = outputs.find((o) => o.type === 'chunk');
+    if (!chunk?.code) throw new Error(`${runtime}: part ${part} built no script`);
+    out.set(`${part}.js`, chunk.code);
+  }
+  out.set(
+    'index.html',
+    source.replace(PART, (_m, part: string) => `<script src="./${part}.js"></script>`),
+  );
+  return out;
+}
+
+/** Emits [`buildRuntimePackage`]'s files as the build's own output. */
+function runtimePackage(runtime: string): Plugin {
+  const entry = '\0runtime-entry';
+  return {
+    name: 'runtime-package',
+    resolveId: (id) => (id === 'runtime-entry' ? entry : null),
+    load: (id) => (id === entry ? 'export {}' : null),
+    async generateBundle(_o, bundle) {
+      for (const key of Object.keys(bundle)) delete bundle[key];
+      for (const [fileName, source] of await buildRuntimePackage(runtime)) {
+        this.emitFile({ type: 'asset', fileName, source });
+      }
+    },
+  };
+}
+
 /** Emits [`buildKitModules`]' files as the build's own output. */
 function kitBuild(): Plugin {
   const entry = '\0kit-entry';
@@ -267,7 +310,7 @@ export default defineConfig(({ mode }) => {
         target: 'es2020',
         minify: false,
         lib: {
-          entry: 'embed-runtime/src/model/main.ts',
+          entry: 'embed-runtime/src/model/viewer.ts',
           formats: ['iife'],
           name: 'mfwModelViewer',
           fileName: () => 'viewer.js',
@@ -279,38 +322,28 @@ export default defineConfig(({ mode }) => {
       },
     };
   }
+  if (RUNTIMES.includes(process.env.RUNTIME ?? mode)) {
+    const runtime = process.env.RUNTIME ?? mode;
+    return {
+      plugins: [runtimePackage(runtime)],
+      build: {
+        outDir: `embed-runtime/built/${runtime}`,
+        emptyOutDir: true,
+        target: 'es2020',
+        rollupOptions: { input: 'runtime-entry' },
+      },
+    };
+  }
   // liveeq has no runtime.json: the reader mounts it for mode=widget
-  // equations, and no author places it as a widget.
-  const runtime =
-    process.env.RUNTIME ?? (RUNTIMES.includes(mode) || mode === 'liveeq' ? mode : 'table');
+  // equations, and no author places it as a widget. It stays one file.
   return {
-    root: `embed-runtime/src/${runtime}`,
-    plugins: [
-      ...(CLASSIC.includes(runtime) ? [runtimeKit(runtime)] : []),
-      viteSingleFile(),
-      ...(CLASSIC.includes(runtime) ? [classicScript()] : []),
-    ],
-    // Some vendored code (plotly.js) names Node's `global`.
-    define: { global: 'globalThis' },
+    root: 'embed-runtime/src/liveeq',
+    plugins: [viteSingleFile()],
     build: {
-      outDir: `../../built/${runtime}`,
+      outDir: '../../built/liveeq',
       emptyOutDir: true,
       target: 'es2020',
-      // vega and three.js are large; they ship inline in the one file by design.
-      chunkSizeWarningLimit: 4000,
-      rollupOptions: {
-        input: `embed-runtime/src/${runtime}/index.html`,
-        ...(CLASSIC.includes(runtime)
-          ? {
-              external: (id: string) => id.startsWith(KIT_EXTERNAL),
-              output: {
-                format: 'iife' as const,
-                globals: (id: string) =>
-                  id.startsWith(KIT_EXTERNAL) ? `mkit.${id.slice(KIT_EXTERNAL.length)}` : id,
-              },
-            }
-          : {}),
-      },
+      rollupOptions: { input: 'embed-runtime/src/liveeq/index.html' },
     },
   };
 });

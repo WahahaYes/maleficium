@@ -112,9 +112,10 @@ fn embed_templates() {
     std::fs::write(out, src).expect("templates table written");
 }
 
-/// Embeds every built-in runtime as `EMBEDDED: &[(ref, runtime.json, host)]`:
-/// each `embed-runtime/src/<name>/runtime.json` and its committed build in
-/// `embed-runtime/built/<name>/index.html`. A folder is the whole registration.
+/// Embeds every built-in runtime as `EMBEDDED: &[(ref, runtime.json, files)]`:
+/// each `embed-runtime/src/<name>/runtime.json` and its committed package in
+/// `embed-runtime/built/<name>/` (`index.html` and its parts), by path. A
+/// folder is the whole registration.
 fn embed_builtins() {
     let root =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../embed-runtime");
@@ -127,12 +128,13 @@ fn embed_builtins() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .collect();
     names.sort();
-    let mut src = String::from("const EMBEDDED: &[(&str, &str, &str)] = &[\n");
+    let mut src = String::from("const EMBEDDED: &[(&str, &str, PackageFiles)] = &[\n");
     for name in names {
         let manifest = src_dir.join(&name).join("runtime.json");
-        let host = root.join("built").join(&name).join("index.html");
+        let package = root.join("built").join(&name);
+        let host = package.join("index.html");
         println!("cargo:rerun-if-changed={}", manifest.display());
-        println!("cargo:rerun-if-changed={}", host.display());
+        println!("cargo:rerun-if-changed={}", package.display());
         let text = std::fs::read_to_string(&manifest).expect("runtime.json readable");
         let m: serde_json::Value =
             serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", manifest.display()));
@@ -151,14 +153,26 @@ fn embed_builtins() {
             "{} missing: run npm run build:runtimes",
             host.display()
         );
-        writeln!(
-            src,
-            "    ({:?}, include_str!({:?}), include_str!({:?})),",
+        let mut files: Vec<_> = std::fs::read_dir(&package)
+            .unwrap_or_else(|e| panic!("{}: {e}", package.display()))
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
+            .collect();
+        files.sort();
+        let mut list = String::new();
+        for (rel, f) in &files {
+            println!("cargo:rerun-if-changed={}", f.display());
+            list.push_str(&format!(
+                "        ({rel:?}, include_bytes!({:?})),\n",
+                f.display().to_string()
+            ));
+        }
+        src.push_str(&format!(
+            "    ({:?}, include_str!({:?}), &[\n{list}    ]),\n",
             format!("{name}@{major}"),
             manifest.display().to_string(),
-            host.display().to_string()
-        )
-        .unwrap();
+        ));
     }
     src.push_str("];\n");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");

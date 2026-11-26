@@ -4,10 +4,56 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chart</title>
-    <style>[hidden]{display:none!important}html,body{background:var(--m-figure-bg);color:var(--m-figure-ink);font:var(--m-size-small,13px) / var(--m-leading,1.4) var(--m-font-body,system-ui, sans-serif);margin:0}#chart{width:100%}.vega-bindings{gap:var(--m-space-1,4px) var(--m-space-3,12px);padding:var(--m-space-2,8px);flex-wrap:wrap;display:flex}.vega-bindings:empty{display:none}.vega-bind{align-items:center;gap:var(--m-space-2,8px);min-height:44px;display:flex}.vega-bind input[type=range]{min-width:8rem}.vega-bind input{accent-color:var(--m-figure-accent)}.msg{padding:var(--m-space-3,12px);color:color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg))}</style>
-    
+    <style>
+      /* an element's own display must never beat the hidden attribute */
+      [hidden] {
+        display: none !important;
+      }
+      /* The host owns the width, the content the height: nothing here
+        sizes from the frame's height (the frame follows the document). */
+      html,
+      body {
+        margin: 0;
+        background: var(--m-figure-bg);
+        color: var(--m-figure-ink);
+        font: var(--m-size-small, 13px) / var(--m-leading, 1.4)
+          var(--m-font-body, system-ui, sans-serif);
+      }
+      #chart {
+        width: 100%;
+      }
+      /* Vega's bound inputs flow under the plot, wrapping, each a full
+        touch target. */
+      .vega-bindings {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--m-space-1, 4px) var(--m-space-3, 12px);
+        padding: var(--m-space-2, 8px);
+      }
+      .vega-bindings:empty {
+        display: none;
+      }
+      .vega-bind {
+        display: flex;
+        align-items: center;
+        gap: var(--m-space-2, 8px);
+        min-height: 44px;
+      }
+      .vega-bind input[type='range'] {
+        min-width: 8rem;
+      }
+      .vega-bind input {
+        accent-color: var(--m-figure-accent);
+      }
+      .msg {
+        padding: var(--m-space-3, 12px);
+        color: color-mix(in srgb, var(--m-figure-ink) 72%, var(--m-figure-bg));
+      }
+    </style>
   </head>
   <body>
     <div id="chart" role="img"><div class="msg">Loading…</div></div>
-  <script>(function(e,t){var n=[1,2],r=e=>typeof e==`object`&&!!e&&!Array.isArray(e),i=String.raw`-?(?:\d{1,4}(?:\.\d{1,4})?|\.\d{1,4})`,a=String.raw`(?:0|${i}(?:px|rem|em|ch|pt|vw|vh|%))`,o=String.raw`(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})(?:%|deg)?`,s=String.raw`(?:#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})|(?:rgb|rgba|hsl|hsla)\(${o}(?:(?:, ?| | ?/ ?)${o}){2,3}\))`,c=String.raw`(?:"[A-Za-z0-9][A-Za-z0-9 -]{0,39}"|[A-Za-z][A-Za-z0-9-]{0,39})`,l=new RegExp([`^${s}$`,`^${c}(?:, ${c}){0,7}$`,`^${a}$`,`^min\\(${a}, ?${a}\\)$`,String.raw`^(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})$`,`^(?:${a} ){2,4}${s}$`,`^none$`].join(`|`)),u=128,d=200;function f(e){return e.length>0&&e.length<=d&&l.test(e)}function p(e){let t={};if(!r(e))return t;for(let[n,r]of Object.entries(e)){if(Object.keys(t).length>=u)break;/^--m-[a-z0-9-]{1,40}$/.test(n)&&typeof r==`string`&&f(r)&&(t[n]=r)}return t}function m(e){return!r(e)||e.mode!==`light`&&e.mode!==`dark`?null:{mode:e.mode,tokens:p(e.tokens)}}var h=[`string`,`number`,`integer`,`boolean`],g=/^[a-z][a-z0-9]{0,23}$/;function _(e){return typeof e==`boolean`?!0:typeof e==`number`?Number.isFinite(e):typeof e==`string`&&e.length<=200}function v(e){let t={};if(!r(e))return t;for(let[n,i]of Object.entries(e)){if(!g.test(n)||!r(i)||!_(i.value)||typeof i.type!=`string`||!h.includes(i.type))continue;let e=e=>typeof e==`number`&&Number.isFinite(e)?e:void 0,a={value:i.value,writable:i.writable===!0,type:i.type},[o,s,c]=[e(i.minimum),e(i.maximum),e(i.step)];o!==void 0&&(a.minimum=o),s!==void 0&&(a.maximum=s),c!==void 0&&(a.step=c),Array.isArray(i.enum)&&i.enum.every(e=>typeof e==`string`)&&(a.enum=i.enum),t[n]=a}return t}function y(e){if(!r(e)||e.type!==`init`||e.protocol!==1&&e.protocol!==2)return null;let t=m(e.theme);if(!t||!r(e.sources))return null;let n={};for(let[t,i]of Object.entries(e.sources)){if(!r(i)||!(i.bytes instanceof ArrayBuffer))return null;n[t]={name:typeof i.name==`string`?i.name:t,mime:typeof i.mime==`string`?i.mime:``,sha256:typeof i.sha256==`string`?i.sha256:``,bytes:i.bytes}}return{protocol:e.protocol,widgetId:typeof e.widgetId==`string`?e.widgetId:``,runtime:typeof e.runtime==`string`?e.runtime:``,alt:typeof e.alt==`string`?e.alt:``,options:r(e.options)?e.options:{},sources:n,theme:t,params:e.protocol===2?v(e.params):{}}}function b(e){let t=document.documentElement;for(let[n,r]of Object.entries(e.tokens))t.style.setProperty(n,r);t.dataset.mode=e.mode,t.style.colorScheme=e.mode}function x(e){window.parent.postMessage({mfw:1,...e},`*`)}function S(e,t){x({type:`status`,state:e,...t?{message:t.slice(0,200)}:{}})}function C(e){window.addEventListener(`message`,t=>{if(t.source!==window.parent)return;let n=t.data;if(r(n)&&n.mfw===1)try{if(n.type===`init`){let t=y(n);t?e.onInit(t):S(`error`,`the host sent a malformed init message`)}else if(n.type===`theme`){let t=m(n);t&&e.onTheme(t)}else if(n.type===`param`&&typeof n.name==`string`&&_(n.value))e.onParam?.(n.name,n.value);else if(n.type===`snapshot-request`&&typeof n.requestId==`string`){let t=e.onSnapshot();t&&t.length<8388608&&x({type:`snapshot`,requestId:n.requestId,png:t})}}catch(e){S(`error`,e instanceof Error?e.message:`the widget failed`)}}),x({type:`ready`,protocols:[...n]})}var w=document.getElementById(`chart`),T=(0,t.tooltip)(document.body);T.el.id=`tip`,w.addEventListener(`mouseleave`,T.hide);function E(t,n,r,i){if(!n)return T.hide();T.show((0,e.tooltipContent)(i),n.clientX,n.clientY)}var D=null,O=null,k=null,A=1,j={},M=new Set,N=0,P=0,F=160;function I(e){w.textContent=``;let t=document.createElement(`div`);t.className=`msg`,t.textContent=e,w.append(t),S(`error`,e)}async function L(){if(!D||!O)return!1;T.hide(),k?.finalize(),w.textContent=``;let t=w.clientWidth;P=t;let n={width:t,height:Math.max(F,Math.round(t/N))};k=(0,e.createView)((0,e.compileSpec)(D,O.tokens,n),`svg`),k.tooltip(E),k.initialize(w);for(let[e,t]of Object.entries(j))R(k,e,t);return await k.runAsync(),!0}function R(e,t,n){try{e.signal(t,n)}catch{if(M.has(t))return;M.add(t),console.warn(`chart: the spec has no param \`${t}\` to bind`)}}async function z(e,t){j[e]=t,k&&(R(k,e,t),await k.runAsync(),await U())}async function B(t){let n=document.documentElement;N||(N=n.clientWidth/Math.max(n.clientHeight,1)||4/3),O=t.theme,A=(0,e.parseScale)(t.options.scale);for(let[e,n]of Object.entries(t.params))j[e]=n.value;b(O),w.setAttribute(`aria-label`,t.alt),S(`loading`);try{let n=t.sources.spec;if(!n)return I(`the chart has no "spec" source`);D=(0,e.resolveData)((0,e.parseSpec)(n),t.sources),await L(),await U(),S(`loaded`)}catch(e){I(e instanceof Error?e.message:`the chart failed to render`)}}function V(){return H}var H=null;async function U(){k&&(H=await k.toImageURL(`png`,A))}C({onInit:e=>void B(e),onTheme:e=>{O=e,T.hide(),b(e),L().then(U)},onSnapshot:V,onParam:(e,t)=>void z(e,t)});var W=0;window.addEventListener(`resize`,()=>{D&&w.clientWidth!==P&&(window.clearTimeout(W),W=window.setTimeout(()=>void L().then(U),100))})})(mkit.chart,mkit.tooltip);</script></body>
+    <script src="./tooltip.js"></script>
+    <script src="./main.js"></script>
+  </body>
 </html>

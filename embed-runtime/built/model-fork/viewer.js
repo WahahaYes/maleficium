@@ -101,7 +101,7 @@
 			far: d + r * 2
 		};
 	}
-	// embed-runtime/src/model/main.ts
+	// embed-runtime/src/model/viewer.ts
 	var { Box3, Color, DirectionalLight, HemisphereLight, Matrix4, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer: Renderer } = three;
 	var FOV = 40;
 	var host = document.getElementById("view");

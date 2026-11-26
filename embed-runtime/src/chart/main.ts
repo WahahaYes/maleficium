@@ -1,30 +1,22 @@
-// The chart runtime (`chart@1`), a shell over the kit: renders the widget's
-// Vega-Lite spec, with the data files it names, from bytes delivered in
-// `init`, through m-kit chart (Vega rides there). Option: `scale`, the
-// snapshot's pixels per CSS pixel. Marks hover an m-kit tooltip. Each
-// document param the widget binds (protocol 2) sets the spec's param, a Vega
-// signal, of its local name.
+// The chart runtime's chart part (`chart@1`, main.js in its package), a
+// shell over the kit: renders the widget's Vega-Lite spec, with the data
+// files it names, from bytes delivered in `init`, through m-kit chart (Vega
+// rides there). Option: `scale`, the snapshot's pixels per CSS pixel. Marks
+// hover the tooltip part (./tooltip.ts). Each document param the widget binds
+// (protocol 2) sets the spec's param, a Vega signal, of its local name.
 import { applyTheme, startBridge, status, type Init, type ParamValue, type Theme } from '../bridge';
-import {
-  compileSpec,
-  createView,
-  parseScale,
-  parseSpec,
-  resolveData,
-  tooltipContent,
-} from '../kit/chart';
-import { tooltip } from '../kit/tooltip';
+import { compileSpec, createView, parseScale, parseSpec, resolveData } from '../kit/chart';
 import type { View } from 'vega';
 
 const host = document.getElementById('chart') as HTMLElement;
-const tip = tooltip(document.body);
-tip.el.id = 'tip';
+/** The tooltip part (./tooltip.ts, tooltip.js in the package), which runs first. */
+interface ChartTooltip {
+  handler(h: unknown, event: MouseEvent, item: unknown, value: unknown): void;
+  hide(): void;
+}
+const tip = (globalThis as unknown as { chartTooltip: ChartTooltip }).chartTooltip;
 host.addEventListener('mouseleave', tip.hide);
 
-function onTip(_h: unknown, event: MouseEvent, _item: unknown, value: unknown): void {
-  if (!event) return tip.hide();
-  tip.show(tooltipContent(value), event.clientX, event.clientY);
-}
 let spec: Record<string, unknown> | null = null;
 let theme: Theme | null = null;
 let view: View | null = null;
@@ -57,7 +49,7 @@ async function draw(): Promise<boolean> {
   drawnWidth = width;
   const size = { width, height: Math.max(MIN_PLOT, Math.round(width / aspect)) };
   view = createView(compileSpec(spec, theme.tokens, size), 'svg');
-  view.tooltip(onTip);
+  view.tooltip(tip.handler);
   view.initialize(host);
   for (const [name, value] of Object.entries(bound)) setSignal(view, name, value);
   await view.runAsync();
