@@ -85,3 +85,41 @@ The plate and flow containers, plot margins, and a width observer.
 mkit.layout.plate();
 mkit.layout.onWidth(host, (w) => draw(w, mkit.layout.heightFor(w)));
 ```
+
+## chart
+
+Needs `tooltip`. Vega and Vega-Lite for a widget: it carries both libraries (about 800 KB, stored once per bundle however many widgets list it). Never evals and never fetches. `chart@1` is a shell over it.
+
+- `resolveData(spec, sources)`: the spec with each `data.url` naming a source file replaced by that file's rows (CSV, TSV or JSON).
+- `compileSpec(spec, tokens, size?)`: a Vega spec from Vega-Lite (or Vega), themed from the `--m-*` tokens, at `{width, height}`.
+- `createView(vegaSpec, renderer?)`: a Vega `View` (`'svg'`, `'canvas'` or `'none'`), with the expression interpreter and no loader.
+- `parseSpec(source)`, `parseScale(v)`, `csvRows(text)`, `themeConfig(tokens)`.
+- `tooltipContent(value)`: what a Vega tooltip value shows, for `mkit.tooltip`.
+
+```ts
+const view = mkit.chart.createView(
+  mkit.chart.compileSpec(spec, theme.tokens, { width, height }),
+  'svg',
+);
+const tip = mkit.tooltip.tooltip();
+view.tooltip((_h, e, _i, v) => tip.show(mkit.chart.tooltipContent(v), e.clientX, e.clientY));
+view.initialize(host);
+await view.runAsync();
+```
+
+## table
+
+A typed table from CSV: build, sort, filter and format, with no DOM. `table@1` is a shell over it.
+
+- `buildTable(csv): Table`: columns with their inferred kinds, and typed cells; `findColumn(columns, name)`.
+- `resolveOptions(raw)`: `table@1`'s options checked, as `{sort, filter, columns, format, maxRows}` or an error.
+- `visibleColumns(table, names)`, `formatsByColumn(table, format)`, `formatCell(cell, format)`.
+- `compileFilter(text, columns)`, `visibleRows(table, {sort, filter}): number[]`: the row indices shown, in order (a stable sort, empty cells last).
+
+```ts
+const t = mkit.table.buildTable(csv);
+const rows = mkit.table.visibleRows(t, {
+  sort: { column: 'score', descending: true },
+  filter: 'ours',
+});
+```
