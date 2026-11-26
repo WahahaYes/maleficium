@@ -2947,6 +2947,65 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     );
 }
 
+/// fig-chart runs the chart-tip sample: chart@1 with its tooltip replaced.
+const TIP_LINE: &str = "widget|fig-chart|custom|chart-tip@1|||house|figures/chart.png|primary=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
+
+#[test]
+fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
+    let p = project("extends-chart", &REAL_SIDECAR.replace(CHART_LINE, TIP_LINE));
+    copy_sample("chart-tip@1", &p.root.join("runtimes/chart-tip@1"));
+    converts_to(
+        &p,
+        Ok(clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")),
+        &[],
+    );
+    let base = crate::test_scratch::dir("bundle-extends-chart-appdata");
+    let _ = std::fs::remove_dir_all(&base);
+    allow_runtime(&base, &p, "chart-tip@1", &["fig-chart"]);
+    let kit = crate::kit::KitSet::embedded();
+    let chart = crate::builtins::by_ref("chart@1").unwrap();
+    let part = |f: &str| String::from_utf8(chart.files[f].clone()).unwrap();
+    let own = std::fs::read_to_string(p.root.join("runtimes/chart-tip@1/tooltip.js")).unwrap();
+    let (d, r) = export_with_kit(&p, &base, kit, "x.html", BundleProfile::SingleFile, false);
+    assert!(
+        runtime_warnings(&r).is_empty(),
+        "{:?}",
+        runtime_warnings(&r)
+    );
+    let html = std::fs::read_to_string(&d).unwrap();
+    let m = island_json(&html, "mfw-manifest");
+    validate_manifest(&m).unwrap();
+    let e = &m["runtimes"]["chart-tip@1"];
+    assert_eq!(
+        (e["builtin"].clone(), e["license"].clone()),
+        (json!(false), json!("MIT-0"))
+    );
+    // chart@1's modules, and its parts but the one replaced.
+    assert_eq!(
+        widget_json(&m, "fig-chart")["kit"],
+        json!(["tooltip", "chart"])
+    );
+    let doc = island_json(&html, "mfw-widgets")["fig-chart"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(doc.contains(own.trim()), "its own tooltip part");
+    assert!(doc.contains(part("main.js").trim()), "chart@1's chart part");
+    assert!(
+        !doc.contains(part("tooltip.js").trim()),
+        "not chart@1's tooltip part"
+    );
+    assert!(
+        doc.find("Point: ").unwrap() < doc.find(part("main.js").trim()).unwrap(),
+        "the tooltip part runs first"
+    );
+
+    // The reader cells (e2e/reader-run.mjs) hover the same bundle.
+    if let Some(to) = std::env::var_os("MALEFICIUM_EXTENDS_PROOF") {
+        std::fs::copy(&d, PathBuf::from(to)).unwrap();
+    }
+}
+
 /// Writes the single-file proof bundle (one approved custom runtime live,
 ///
 /// one poster-only fallback) to `MALEFICIUM_RUNTIME_PROOF` when set, for the

@@ -48,6 +48,7 @@ const kitRealSingle = arg('--kit-real-single');
 const kitRealFolder = arg('--kit-real-folder');
 const paramsSingle = arg('--params-single');
 const paramsFolder = arg('--params-folder');
+const extendsProof = arg('--extends-proof');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -184,6 +185,52 @@ const atLoad = (page) =>
   );
 
 // What a loaded reader looks like, read from its live DOM.
+// A chart widget's hover tooltip (`#tip`): whether the page has one, whether
+// hovering its marks shows it, and its text. Single-file nests the widget
+// document inside a per-widget wrapper frame, so it scans every frame rather
+// than the figure's own iframe.
+async function chartTip(page) {
+  let found = false;
+  let shown = false;
+  let text = '';
+  for (const fr of page.frames()) {
+    let has = false;
+    try {
+      has = (await fr.locator('#tip').count()) > 0;
+    } catch {
+      continue;
+    }
+    if (!has) continue;
+    found = true;
+    // The chart renders SVG marks (createView(..., 'svg')); Vega only
+    // tooltips over actual marks, so sweep a grid across the svg rather
+    // than hovering its possibly-empty centre.
+    try {
+      const svg = fr.locator('#chart svg');
+      const bb = await svg.boundingBox();
+      if (bb) {
+        for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
+          for (const fy of [0.25, 0.4, 0.55, 0.7]) {
+            await svg.hover({
+              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
+              timeout: 5000,
+            });
+            await page.waitForTimeout(250);
+            text = (await fr.locator('#tip').textContent()) ?? '';
+            shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
+            if (shown) break;
+          }
+          if (shown) break;
+        }
+      }
+    } catch {
+      /* detached mid-hover; shown stays false with the evidence below */
+    }
+    break;
+  }
+  return { found, shown, text };
+}
+
 const inspect = (page) =>
   page.evaluate(() => {
     const figs = [...document.querySelectorAll('figure[data-widget]')];
@@ -362,47 +409,8 @@ async function reader(label, url, expectCsp, requests = null) {
   );
   // Chart hover tooltip: only pages with a chart widget have one to hover
   // (the embed variant has none, so absence there is a skip, not a pass).
-  // Single-file nests the widget document inside a per-widget wrapper
-  // frame, so scan every frame rather than the figure's own iframe.
   {
-    let found = false;
-    let shown = false;
-    let text = '';
-    for (const fr of page.frames()) {
-      let has = false;
-      try {
-        has = (await fr.locator('#tip').count()) > 0;
-      } catch {
-        continue;
-      }
-      if (!has) continue;
-      found = true;
-      // The chart renders SVG marks (createView(..., 'svg')); Vega only
-      // tooltips over actual marks, so sweep a grid across the svg rather
-      // than hovering its possibly-empty centre.
-      try {
-        const svg = fr.locator('#chart svg');
-        const bb = await svg.boundingBox();
-        if (bb) {
-          for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
-            for (const fy of [0.25, 0.4, 0.55, 0.7]) {
-              await svg.hover({
-                position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
-                timeout: 5000,
-              });
-              await page.waitForTimeout(250);
-              text = (await fr.locator('#tip').textContent()) ?? '';
-              shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
-              if (shown) break;
-            }
-            if (shown) break;
-          }
-        }
-      } catch {
-        /* detached mid-hover; shown stays false with the evidence below */
-      }
-      break;
-    }
+    const { found, shown, text } = await chartTip(page);
     check(
       `${label}: chart hover shows its tooltip`,
       found && shown,
@@ -854,6 +862,42 @@ if (paramsSingle && paramsFolder) {
     await ctx.close();
     site.server.close();
   }
+}
+
+// ---- extends: chart@1 with its tooltip replaced ----
+// --extends-proof is a single-file bundle (bundle/tests.rs writes it with
+// MALEFICIUM_EXTENDS_PROOF set) whose chart runs chart-tip@1: chart@1's
+// files and manifest with its own tooltip.js on top. The chart draws as
+// chart@1 does, and hovering a mark shows the extender's tooltip.
+if (extendsProof) {
+  const site = await host(join(extendsProof, '..'), extendsProof);
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (e.blockedURI.endsWith('/favicon.ico')) return;
+      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  const page = await ctx.newPage();
+  await page.goto(`${site.origin}/`);
+  await scrollThrough(page);
+  const settled = await until(async () => {
+    const s = await inspect(page);
+    const i = s.order.indexOf('fig-chart');
+    return i >= 0 && s.frames[i].live ? s : null;
+  });
+  check('extends: the chart extending chart@1 reaches live', !!settled);
+  const { found, shown, text } = await chartTip(page);
+  check(
+    "extends: hovering a mark shows the extender's tooltip, not chart@1's",
+    found && shown && text.startsWith('Point: '),
+    JSON.stringify(text.slice(0, 120)),
+  );
+  const csp = await page.evaluate(() => window.__csp);
+  check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
+  await ctx.close();
+  site.server.close();
 }
 
 // ---- custom runtimes, red: a scan-failed runtime is poster-only ----
