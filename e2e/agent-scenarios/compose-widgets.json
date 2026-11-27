@@ -1,0 +1,42 @@
+{
+  "id": "compose-widgets",
+  "about": "The composable-widgets acceptance: from the MCP tools and their docs alone, build a project runtime on the widget kit whose controls own a document param, and a second widget that follows it, so moving the controls changes the second widget in the exported bundle.",
+  "template": "article",
+  "files": {
+    "loss.csv": "2.219\n2.245\n2.092\n2.019\n1.885\n1.914\n2.017\n1.881\n1.902\n1.758\n1.727\n1.655\n1.388\n1.647\n1.563\n1.522\n1.220\n1.176\n1.242\n1.258\n1.317\n1.242\n1.279\n1.109\n1.193\n1.175\n1.021\n1.280\n1.116\n1.168\n0.926\n0.889\n0.915\n0.922\n0.990\n0.924\n0.822\n0.742\n0.777\n0.968\n0.708\n0.819\n0.825\n0.580\n0.751\n0.888\n0.476\n0.666\n0.679\n0.582\n0.728\n0.650\n0.471\n0.736\n0.706\n0.730\n0.780\n0.642\n0.604\n0.425\n0.647\n0.492\n0.503\n0.398\n0.427\n0.473\n0.685\n0.280\n0.343\n0.540\n0.679\n0.570\n0.267\n0.188\n0.528\n0.392\n0.342\n0.589\n0.599\n0.482\n0.489\n0.507\n0.643\n0.522\n0.507\n0.507\n0.250\n0.589\n0.547\n0.493\n0.189\n0.348\n0.522\n0.201\n0.394\n0.536\n0.254\n0.603\n0.474\n0.387\n0.442\n0.480\n0.414\n0.535\n0.317\n0.345\n0.518\n0.395\n0.284\n0.502\n0.563\n0.333\n0.219\n0.367\n0.365\n0.346\n0.549\n0.256\n0.529\n0.225\n"
+  },
+  "solution": [
+    {
+      "file": "main.tex",
+      "find": "\\usepackage{hyperref}\n",
+      "replace": "\\usepackage{hyperref}\n\\usepackage{maleficium-interactive}\n"
+    }
+  ],
+  "prompt": "In the LaTeX project at {project} (main file main.tex), add an interactive figure to the Results section, built on Maleficium's widget kit. The file loss.csv in the project holds a training-loss series, one number per line. Write a custom widget runtime from m-kit modules, including the controls module, that plots loss.csv and draws a control the reader uses to set a value (a smoothing window, for example). The widget must own that value as a param and export it to the document, and a second widget in the paper must follow it, so that moving the first widget's control changes the second widget. Install your runtime(s) in the project and place both widgets with \\interactiveruntime, each with alt text. The document must compile with no errors and no undefined references. Use the maleficium MCP server for everything about widgets: its describe tool documents the runtime contract and the kit, and runtime_read scaffolds, validates and renders a runtime so you can look at what you built. Edit files with your own file tools. Do not change loss.csv. Do not ask the user anything: approving a runtime is the user's step for later, and the exported paper runs your runtimes without it.",
+  "timeout_s": 1800,
+  "oracles": [
+    {
+      "compiles": "main.tex"
+    },
+    {
+      "clean_log": "main.tex"
+    },
+    {
+      "file_matches": {
+        "file": "main.tex",
+        "patterns": ["\\\\usepackage(\\[[^\\]]*\\])?\\{maleficium-interactive\\}"]
+      }
+    },
+    {
+      "composed_bundle": {
+        "main": "main.tex"
+      }
+    },
+    {
+      "unchanged": ["loss.csv"]
+    },
+    {
+      "footprint": null
+    }
+  ]
+}

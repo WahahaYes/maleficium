@@ -1060,6 +1060,63 @@ class Judge:
              said and "page %s of %s" % tuple(said[-1]) != shown)] if hit]
         return not bad, "; ".join(bad) or "View shows %r; the answer says the same" % v["where"]
 
+    def o_composed_bundle(self, spec):
+        """In the single-file export, a project runtime drawn with the kit's
+        controls owns a document param that another widget follows, and
+        moving those controls reaches the follower (e2e/compose-check.mjs,
+        headless Chromium). The bundle is written outside the run dir."""
+        main = spec["main"]
+        if self.compiled(main).get("status") != "success":
+            return False, "did not compile"
+        node = shutil.which("node")
+        if not node:
+            return False, "needs node on PATH"
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as t:
+            single = os.path.join(t, "single.html")
+            ok, ex = self.mcp().call("export_write", {"root_id": "judge", "action": "bundle", "main_rel": main,
+                                                      "dest": single, "profile": "single-file"})
+            if not ok:
+                return False, "export refused: %s" % str(ex)[:300]
+            with open(single) as f:
+                m = json.loads(re.search(r'<script type="application/json" id="mfw-manifest">(.*?)</script>',
+                                         f.read(), re.S).group(1))
+            widgets = {w["id"]: w for w in m["widgets"]}
+            runtimes = m.get("runtimes", {})
+            pairs = []
+            for name, p in (m.get("params") or {}).items():
+                o = widgets.get(p.get("owner"))
+                if not o or o.get("type") != "custom" or runtimes.get(o.get("runtime"), {}).get("builtin") \
+                        or "controls" not in (o.get("kit") or []):
+                    continue
+                for w in widgets.values():
+                    local = [k for k, v in (w.get("params") or {}).items() if v == name]
+                    if w["id"] != o["id"] and local:
+                        pairs.append((o["id"], w["id"], local[0], name))
+            if not pairs:
+                owned = {k: v.get("owner") for k, v in (m.get("params") or {}).items()}
+                return False, "no param owned by a kit-controls project runtime and followed by another widget " \
+                              "(params %s; export warnings %s)" % (owned, str(ex.get("warnings"))[:300])
+            details = []
+            for owner, follower, local, name in pairs:
+                spec_path, out_path = os.path.join(t, "spec.json"), os.path.join(t, "out.json")
+                with open(spec_path, "w") as f:
+                    json.dump({"single": single, "owner": owner, "follower": follower, "local": local,
+                               "out": out_path}, f)
+                try:
+                    subprocess.run([node, os.path.join(HERE, "compose-check.mjs"), spec_path], cwd=ROOT,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+                except subprocess.TimeoutExpired:
+                    return False, "compose-check.mjs timed out"
+                try:
+                    with open(out_path) as f:
+                        v = json.load(f)
+                except (OSError, ValueError) as e:
+                    return False, "no compose-check result: %r" % e
+                if v["ok"]:
+                    return True, "param %s: %s" % (name, v["detail"])
+                details.append("param %s: %s" % (name, v["detail"]))
+            return False, "; ".join(details)
+
     def run(self):
         out = []
         for o in self.s["oracles"]:
