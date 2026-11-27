@@ -843,13 +843,38 @@ struct DescribeOut {
     /// How calls thread state: the tokens, confirms and batches to keep.
     token_flow: String,
     /// The reference a cluster's work needs beyond its calls: for
-    /// runtime_read, the kit's module API (docs/KIT.md).
+    /// runtime_read, the runtime contract and the kit's module API
+    /// (docs/RUNTIMES.md, docs/KIT.md); for widget, the paper side
+    /// (docs/INTERACTIVE-PAPERS.md).
     #[serde(skip_serializing_if = "Option::is_none")]
     docs: Option<String>,
 }
 
-/// The kit's module API, as authors read it.
+/// The runtime contract, the kit's module API and the paper side, as
+/// authors read them.
+const RUNTIMES_DOCS: &str = include_str!("../../../docs/RUNTIMES.md");
 const KIT_DOCS: &str = include_str!("../../../docs/KIT.md");
+const PAPERS_DOCS: &str = include_str!("../../../docs/INTERACTIVE-PAPERS.md");
+
+/// A cluster's reference documents and the hint that says what they hold.
+fn cluster_docs(cluster: &str) -> Option<(String, String)> {
+    match cluster {
+        "runtime_read" => Some((
+            format!(
+                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, layout, tokens, scan rules, extends) then KIT.md (the kit modules {}@{}: {}). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
+                core::runtimes::KIT_NAME,
+                core::runtimes::KIT_MAJOR,
+                core::runtimes::KIT_MODULES.join(", ")
+            ),
+            format!("{RUNTIMES_DOCS}\n---\n\n{KIT_DOCS}"),
+        )),
+        "widget" => Some((
+            "docs carries INTERACTIVE-PAPERS.md: the widget macros, document params and bind=, posters, approval and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
+            PAPERS_DOCS.to_string(),
+        )),
+        _ => None,
+    }
+}
 
 /// The valid actions of every grouped tool, in wire spelling. `describe`
 /// validates its `action` against this list; the per-action tests pin each
@@ -2643,14 +2668,9 @@ impl Maleficium {
                     examples.insert(0, example);
                 }
             }
-            let docs = (p.cluster == "runtime_read").then(|| {
-                hints.push(format!(
-                    "Kit modules ({}@{}): {}; docs carries their API.",
-                    core::runtimes::KIT_NAME,
-                    core::runtimes::KIT_MAJOR,
-                    core::runtimes::KIT_MODULES.join(", ")
-                ));
-                KIT_DOCS.to_string()
+            let docs = cluster_docs(&p.cluster).map(|(hint, docs)| {
+                hints.push(hint);
+                docs
             });
             Ok(Json(DescribeOut {
                 docs,
@@ -5781,8 +5801,9 @@ mod tests {
     /// descriptions: one cluster's schema, hints, examples and token-flow,
     /// narrowed to one action when asked. Unknown clusters and actions name
     /// the valid list with a did-you-mean hint; single-purpose tools take
-    /// no action. Every registered tool resolves, and every grouped action
-    /// has a calling-rules note.
+    /// no action. Every registered tool resolves, every grouped action has a
+    /// calling-rules note, and widget authoring's reference documents ride
+    /// on runtime_read and widget.
     #[test]
     fn describe_reports_every_cluster_and_action() {
         let tools = Maleficium::tool_router().list_all();
@@ -5830,6 +5851,26 @@ mod tests {
             assert!(out.input_schema.is_object(), "{}", tool.name);
             assert!(!out.token_flow.is_empty(), "{}", tool.name);
         }
+        // Widget authoring reads its whole reference over MCP: runtime_read
+        // carries the runtime contract and the kit, widget the paper side,
+        // each pointing at the other; other clusters carry none.
+        let rt = describe("runtime_read", None).unwrap().0;
+        let docs = rt.docs.expect("runtime_read docs");
+        assert!(docs.starts_with("# Custom widget runtimes"));
+        for part in [
+            "### Document params (protocol 2)",
+            "## Extending a built-in",
+            "# m-kit modules",
+        ] {
+            assert!(docs.contains(part), "runtime_read docs lack {part}");
+        }
+        assert!(rt.hints.iter().any(|h| h.contains("describe widget")));
+        let w = describe("widget", None).unwrap().0;
+        let docs = w.docs.expect("widget docs");
+        assert!(docs.starts_with("# Interactive papers"));
+        assert!(docs.contains("## Document params"));
+        assert!(w.hints.iter().any(|h| h.contains("describe runtime_read")));
+        assert!(describe("paper", None).unwrap().0.docs.is_none());
         // Every grouped action validates and carries its calling rules.
         let mut noted = 0;
         for tool in &tools {
