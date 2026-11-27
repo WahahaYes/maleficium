@@ -270,13 +270,24 @@ def seed_home(warm, home):
 # ---- one agent run ---------------------------------------------------------------
 
 
-def sandbox(run_dir, project, argv, extra_rw=()):
+def sandbox(run_dir, project, argv, extra_rw=(), extra_ro=()):
     """bwrap argv: the whole host read-only except run_dir (rw) and any
     extra_rw paths the runner's own client needs for its state. The claude
     runner needs none (its whole HOME is inside run_dir); opencode needs its
-    real state dirs bound in (see run_agent_opencode)."""
+    real state dirs bound in (see run_agent_opencode). The real HOME and
+    /var/tmp are hidden (the agent must not read the source tree, the user's
+    runtimes or earlier runs; the engine cache is copied into run_dir)
+    but for extra_ro, such as the server binary. The X display stays
+    reachable when DISPLAY is set, for the poster renderer."""
     cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-           "--bind", run_dir, run_dir]
+           "--tmpfs", "/var/tmp", "--tmpfs", os.path.expanduser("~")]
+    for path in extra_ro:
+        cmd += ["--ro-bind", path, path]
+    if os.environ.get("DISPLAY"):
+        for path in ("/tmp/.X11-unix", os.environ.get("XAUTHORITY")):
+            if path and os.path.exists(path):
+                cmd += ["--ro-bind", path, path]
+    cmd += ["--bind", run_dir, run_dir]
     for path in extra_rw:
         os.makedirs(path, exist_ok=True)
         cmd += ["--bind", path, path]
@@ -304,7 +315,8 @@ def run_agent_opencode(scenario, server, model, run_dir, warm):
     extra_rw = [os.path.join(h, d) for d in (".local/share/opencode", ".cache/opencode", ".local/state/opencode")]
     with open(os.path.join(run_dir, "events.jsonl"), "w") as out, \
             open(os.path.join(run_dir, "opencode.log"), "w") as log:
-        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw), stdout=out, stderr=log,
+        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw, extra_ro=[server.cmd[0]]),
+                             stdout=out, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             code = p.wait(timeout=scenario.get("timeout_s", 600))
@@ -374,7 +386,7 @@ def run_agent_claude(scenario, server, model, run_dir, warm, tool_names, max_tur
             "--allowedTools"] + allowed + ["--model", model, prompt]
     events_path = os.path.join(run_dir, "events.jsonl")
     t0 = time.time()
-    p = subprocess.Popen(sandbox(run_dir, project, argv), stdout=subprocess.PIPE,
+    p = subprocess.Popen(sandbox(run_dir, project, argv, extra_ro=[server.cmd[0], claude_bin]), stdout=subprocess.PIPE,
                          stderr=open(os.path.join(run_dir, "claude.stderr.log"), "w"),
                          stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True, env=env)
 
