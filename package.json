@@ -76,7 +76,7 @@
     "typescript-eslint": "^8.70.0",
     "vega": "^6.4.0",
     "vega-interpreter": "^2.3.2",
-    "vega-lite": "^6.4.3",
+    "vega-lite": "^6.5.0",
     "vite": "^8.3.8",
     "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.0"
