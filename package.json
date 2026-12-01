@@ -52,7 +52,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "temml": "0.13.5"
+    "temml": "0.14.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
