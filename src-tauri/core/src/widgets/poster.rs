@@ -34,7 +34,7 @@
 
 use super::{Widget, WidgetSource, WidgetType, params, read};
 use crate::Core;
-use crate::bundle::{fold, role_keys, runtime_options, sha_of};
+use crate::bundle::{fold, runtime_options, sha_of};
 use crate::runtimes::{OptionFormat, PosterStrategy};
 use crate::theme::{Mode, Theme};
 use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
@@ -263,23 +263,28 @@ fn clamp_side(v: f64) -> u32 {
 }
 
 /// One source read: its role key, the widget's record of it, its bytes.
-type SourceRead<'w> = (String, &'w WidgetSource, Vec<u8>);
+type SourceRead = (String, WidgetSource, Vec<u8>);
 
-/// A widget's sources under their role keys, read from inside the project
-/// (paths are relative to the main file's folder).
-fn read_sources<'w>(
+/// A built-in widget's sources bound as the export binds them, under their
+/// role keys, read from inside the project (paths are relative to the main
+/// file's folder).
+fn read_sources(
     cx: &Core,
     root_id: &str,
     main_rel: &str,
-    w: &'w Widget,
-) -> Result<Vec<SourceRead<'w>>, String> {
+    w: &Widget,
+) -> Result<Vec<SourceRead>, String> {
     let id = &w.id;
+    let b = w
+        .kind
+        .builtin()
+        .ok_or_else(|| format!("widget {id}: only a built-in's sources are read here"))?;
     let main_dir = Path::new(main_rel)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let mut out = Vec::new();
-    for (key, s) in role_keys(w)? {
+    for (key, s) in crate::runtimes::bind(w, &b.manifest)?.sources {
         let path = crate::fs::resolve_in(cx, root_id, &main_dir.join(&s.path).to_string_lossy())
             .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
         let bytes = std::fs::read(&path)

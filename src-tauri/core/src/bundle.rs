@@ -29,7 +29,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Widget, WidgetRect, WidgetSource, WidgetType};
+use crate::widgets::{Widget, WidgetRect, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -489,6 +489,89 @@ fn graphics_paths(tex: &str) -> Vec<String> {
     out
 }
 
+/// A project file named relative to the main file's folder: resolved
+/// inside the root (symlinks that escape are refused) and a regular file.
+/// Returns it and its root-relative path.
+fn local_file(
+    cx: &Core,
+    root_id: &str,
+    root: &Path,
+    main_dir_rel: &Path,
+    widget: &str,
+    rel: &str,
+) -> Result<(PathBuf, String), String> {
+    let joined = main_dir_rel.join(rel);
+    let canon = crate::fs::resolve_in(cx, root_id, &joined.to_string_lossy())
+        .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
+    if !canon.is_file() {
+        return Err(format!("widget {widget}: {rel} is not a file"));
+    }
+    let source = canon
+        .strip_prefix(root)
+        .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok((canon, source))
+}
+
+/// What the export would refuse about runtime widget `w` of `main_rel`'s
+/// last compile, in the export's own words: its record bound to its runtime
+/// (a built-in, or a custom one the project installs and that parses; a
+/// missing or invalid one exports as its poster, so it binds nothing here),
+/// and every bound file a regular file inside the project, within its
+/// role's cap for a custom runtime. Html widgets and widgets without a
+/// runtime pass.
+pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Result<(), String> {
+    let Some(r) = w.runtime.as_deref() else {
+        return Ok(());
+    };
+    let (m, custom) = match w.kind {
+        WidgetType::Html => return Ok(()),
+        WidgetType::Custom => match crate::widget_approval::snapshot_runtime(cx, root_id, r)
+            .ok()
+            .and_then(|s| s.manifest)
+        {
+            Some(m) => (m, true),
+            None => return Ok(()),
+        },
+        _ => match w.kind.builtin() {
+            Some(b) => (b.manifest.clone(), false),
+            None => return Ok(()),
+        },
+    };
+    let bound = crate::runtimes::bind(w, &m)?;
+    let root = crate::fs::session_root(cx, root_id)?;
+    let main_dir_rel = Path::new(main_rel).parent().unwrap_or(Path::new(""));
+    for (key, s) in &bound.sources {
+        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, &s.path)?;
+        if custom {
+            let bytes = std::fs::metadata(&canon)
+                .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
+                .len();
+            crate::runtimes::check_size(w, &m, key, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`check_widget`] over every widget of `main_rel`'s last compile: each
+/// refusal with its widget's id, in document order. Nothing when the
+/// document has not compiled or its widget list fails (that failure is
+/// reported where the list is read).
+pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, String)> {
+    let Ok(list) = crate::widgets::widgets(cx, root_id, main_rel) else {
+        return Vec::new();
+    };
+    list.widgets
+        .iter()
+        .filter_map(|w| {
+            check_widget(cx, root_id, main_rel, w)
+                .err()
+                .map(|e| (w.id.clone(), e))
+        })
+        .collect()
+}
+
 // ---- the planner --------------------------------------------------------
 
 struct Plan<'a> {
@@ -704,21 +787,15 @@ impl Plan<'_> {
             .push(id.to_string());
     }
 
-    /// A project file named relative to the main file's folder: resolved
-    /// inside the root (symlinks that escape are refused) and a regular file.
     fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, String), String> {
-        let joined = self.main_dir_rel.join(rel);
-        let canon = crate::fs::resolve_in(self.cx, self.root_id, &joined.to_string_lossy())
-            .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
-        if !canon.is_file() {
-            return Err(format!("widget {widget}: {rel} is not a file"));
-        }
-        let source = canon
-            .strip_prefix(&self.root)
-            .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
-            .to_string_lossy()
-            .replace('\\', "/");
-        Ok((canon, source))
+        local_file(
+            self.cx,
+            self.root_id,
+            &self.root,
+            &self.main_dir_rel,
+            widget,
+            rel,
+        )
     }
 
     fn mode_for(&self, inline_opt: bool) -> Mode {
@@ -896,35 +973,6 @@ fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result
             .map_err(|e| format!("cannot encode the table crop: {e}"))
     }))
     .map_err(|_| format!("the renderer failed on page {page}"))?
-}
-
-/// A widget's local sources keyed by role; a repeated role gets `-2`,
-/// `-3`, ... in document order.
-pub(crate) fn role_keys(w: &Widget) -> Result<Vec<(String, &WidgetSource)>, String> {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut out = Vec::new();
-    for s in &w.sources {
-        if s.role.is_empty()
-            || !s
-                .role
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        {
-            return Err(format!(
-                "widget {}: source role `{}` is not a plain word",
-                w.id, s.role
-            ));
-        }
-        let n = seen.entry(&s.role).or_insert(0);
-        *n += 1;
-        let key = if *n == 1 {
-            s.role.clone()
-        } else {
-            format!("{}-{}", s.role, n)
-        };
-        out.push((key, s));
-    }
-    Ok(out)
 }
 
 /// The options a runtime receives: everything but the export-only keys,

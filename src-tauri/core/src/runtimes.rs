@@ -1115,23 +1115,32 @@ pub fn bind_options(
 }
 
 /// Check `w`'s sidecar record against the manifest of the runtime it names.
-/// A custom widget's recorded `primary` becomes the primary role and every
-/// other role is named; a built-in's macro names every role itself. Every
-/// role must be declared, given once unless it repeats, with an accepted
-/// extension; every required role must be given (a remote one may be given
-/// as `remote=` instead); every option must be declared and convert to its
-/// type. Messages are prefixed `widget <id>: `.
+/// A custom widget's recorded `primary` (the macro's main argument) becomes
+/// the primary role and every other role is named; a built-in's macro names
+/// every role itself, its main argument first. Every role must be declared,
+/// given once unless it repeats, with an accepted extension; the main
+/// argument's file given again under the primary role is the same source,
+/// not a second one. Every required role must be given (a remote one may be
+/// given as `remote=` instead); every option must be declared and convert
+/// to its type.
+/// Messages are prefixed `widget <id>: `.
 pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
     let id = &w.id;
     let r = w.runtime.as_deref().unwrap_or("");
     let fail = |e: String| format!("widget {id}: {e}");
     let builtin = w.kind.builtin().is_some();
+    let main_role = m.primary_role();
+    let main = if builtin {
+        w.sources.iter().position(|s| s.role == main_role)
+    } else {
+        w.sources.iter().position(|s| s.role == PRIMARY)
+    };
     let mut sources: Vec<(String, WidgetSource)> = Vec::new();
     let mut given: BTreeMap<String, u32> = BTreeMap::new();
-    for s in &w.sources {
+    for (i, s) in w.sources.iter().enumerate() {
         let primary = !builtin && s.role == PRIMARY;
         let role = if primary {
-            m.primary_role().to_string()
+            main_role.to_string()
         } else {
             s.role.clone()
         };
@@ -1142,10 +1151,25 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         else {
             return Err(fail(format!("runtime {r} has no source role `{role}`")));
         };
+        if spec.primary && Some(i) != main {
+            match main.map(|j| &w.sources[j]) {
+                Some(first) if first.path == s.path => continue,
+                Some(_) => {
+                    return Err(fail(format!(
+                        "source role `{role}` is given twice: the main argument fills it, so leave it out of sources="
+                    )));
+                }
+                None => {
+                    return Err(fail(format!(
+                        "source role `{role}` is the main argument: write {{{}}} as the main argument, not in sources=",
+                        s.path
+                    )));
+                }
+            }
+        }
         let n = given.entry(role.clone()).or_insert(0);
         *n += 1;
-        let twice = (!builtin && !primary && spec.primary) || (*n > 1 && !spec.repeat);
-        if twice {
+        if *n > 1 && !spec.repeat {
             return Err(fail(format!("source role `{role}` is given twice")));
         }
         let ext = extension(&s.path).unwrap_or_default();
@@ -1179,7 +1203,12 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             .any(|o| o.key == "remote" && !o.value.is_empty());
     for (role, spec) in m.sources.iter().filter(|(_, s)| s.required) {
         if !given.contains_key(role) && !(remote && spec.remote) {
-            return Err(fail(format!("runtime {r} requires source {role}")));
+            let how = match (spec.primary, spec.remote) {
+                (true, false) => ": give its file as the main argument",
+                (true, true) => ": give its file as the main argument, or remote= with sha256=",
+                _ => "",
+            };
+            return Err(fail(format!("runtime {r} requires source {role}{how}")));
         }
     }
     let options = bind_options(r, m, builtin, &w.options).map_err(fail)?;

@@ -2337,7 +2337,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each html widget and runtime so you can ask the user about all of them at once; `check` reports whether one widget may run. Read-only: only the user approves, in the app's View > Widgets.",
+        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each html widget and runtime so you can ask the user about all of them at once; `check` reports whether one widget may run: first what the export would refuse about its sources and options, then the approval of its html folder or custom runtime. Read-only: only the user approves, in the app's View > Widgets.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -2395,22 +2395,49 @@ impl Maleficium {
                     .iter()
                     .find(|w| w.id == widget)
                     .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
-                let target =
-                    core::widget_approval::WidgetTarget::of(&p.main_rel, w)?.ok_or_else(|| {
-                        format!("widget {widget} runs a first-party runtime: it needs no approval")
-                    })?;
-                let checked =
-                    core::widget_approval::check_widget_approval(&self.cx, &p.root_id, &target)?;
+                // What the export would refuse comes first, in its words.
+                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, w)?;
+                let status = match (w.kind, &w.runtime) {
+                    (core::widgets::WidgetType::Custom, Some(r)) => {
+                        let users: Vec<String> = list
+                            .widgets
+                            .iter()
+                            .filter(|u| u.runtime.as_ref() == Some(r))
+                            .map(|u| u.id.clone())
+                            .collect();
+                        let checked = core::widget_approval::check_runtime(
+                            &self.cx,
+                            &p.root_id,
+                            r,
+                            &users,
+                        )?;
+                        checked.status.ok_or_else(|| {
+                            checked.snapshot.invalid.clone().unwrap_or_default()
+                        })?
+                    }
+                    _ => {
+                        let target = core::widget_approval::WidgetTarget::of(&p.main_rel, w)?
+                            .ok_or_else(|| {
+                                format!(
+                                    "widget {widget} runs a first-party runtime: it needs no approval"
+                                )
+                            })?;
+                        core::widget_approval::check_widget_approval(
+                            &self.cx,
+                            &p.root_id,
+                            &target,
+                        )?
+                        .status
+                    }
+                };
                 if let Some(e) = core::widget_approval::digest_changed_event(
                     &p.root_id,
-                    &checked.status,
+                    &status,
                     maleficium_events::Actor::Agent,
                 ) {
                     let _ = core::eventlog::append(std::slice::from_ref(&e));
                 }
-                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
-                    status: checked.status,
-                }))))
+                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut { status }))))
             }
         })
     }

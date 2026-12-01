@@ -1209,9 +1209,18 @@ fn bind_maps_the_primary_role_and_checks_every_source() {
         ]),
         "widget fig-h: source role `labels` is given twice"
     );
+    // The main argument fills the primary role: the same file again under
+    // that role is that source, another file is a second one.
+    let same = bind(&widget(&[("primary", "g.csv"), ("data", "g.csv")], &[]), &m).unwrap();
+    assert_eq!(same.sources.len(), 1);
+    assert_eq!(same.sources[0].0, "data");
     assert_eq!(
         e(&[("primary", "g.csv"), ("data", "h.csv")]),
-        "widget fig-h: source role `data` is given twice"
+        "widget fig-h: source role `data` is given twice: the main argument fills it, so leave it out of sources="
+    );
+    assert_eq!(
+        e(&[("data", "h.csv")]),
+        "widget fig-h: source role `data` is the main argument: write {h.csv} as the main argument, not in sources="
     );
     assert_eq!(
         e(&[("primary", "g.json")]),
@@ -1223,7 +1232,7 @@ fn bind_maps_the_primary_role_and_checks_every_source() {
     );
     assert_eq!(
         e(&[("labels", "a.txt")]),
-        "widget fig-h: runtime heat@1 requires source data"
+        "widget fig-h: runtime heat@1 requires source data: give its file as the main argument"
     );
     // Sizes are checked once the exporter has hashed the file.
     let w = widget(&[("primary", "g.csv")], &[]);
@@ -1419,15 +1428,17 @@ fn a_builtin_refuses_what_its_runtime_json_does_not_declare() {
     );
     assert_eq!(
         e("model", &[("model", "a.glb"), ("model", "b.glb")], &[]),
-        "widget fig-h: source role `model` is given twice"
+        "widget fig-h: source role `model` is given twice: the main argument fills it, so leave it out of sources="
     );
+    let same = bind_builtin("model", &[("model", "a.glb"), ("model", "a.glb")], &[]).unwrap();
+    assert_eq!(same.sources.len(), 1);
     assert_eq!(
         e("model", &[("primary", "a.glb")], &[]),
         "widget fig-h: runtime model@1 has no source role `primary`"
     );
     assert_eq!(
         e("chart", &[("data", "a.csv")], &[]),
-        "widget fig-h: runtime chart@1 requires source spec"
+        "widget fig-h: runtime chart@1 requires source spec: give its file as the main argument"
     );
     assert_eq!(
         e(
@@ -1447,7 +1458,7 @@ fn a_builtin_refuses_what_its_runtime_json_does_not_declare() {
     assert!(b.sources.is_empty());
     assert_eq!(
         e("video", &[], &[]),
-        "widget fig-h: runtime video@1 requires source video"
+        "widget fig-h: runtime video@1 requires source video: give its file as the main argument, or remote= with sha256="
     );
 }
 

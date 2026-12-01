@@ -2167,6 +2167,8 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
             "widget fig-chart: option scheme=hot is not one of seq, div"
         );
         assert!(!PathBuf::from(&d).exists());
+        // The compile's diagnostics and widget check say the same first.
+        assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     }
     let c = custom_project(
         "rt-bind-ext",
@@ -2181,6 +2183,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         ),
         "{e}"
     );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     // A source over its role's cap refuses the live export.
     let c = custom_project("rt-bind-size", HEAT_LINE);
     let m = c.rt().join("runtime.json");
@@ -2200,6 +2203,52 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
             GRID.len()
         )
     );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
+}
+
+/// What the compile's diagnostics and widget check report for `c`.
+fn said(c: &Custom) -> Vec<(String, String)> {
+    check_compiled(&c.p.cx, &c.p.id, "main.tex")
+}
+
+#[test]
+fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early() {
+    // The main argument's file again under the primary role: one source.
+    let c = custom_project(
+        "rt-dup-same",
+        &HEAT_LINE.replace(
+            "primary=data/grid.csv",
+            "primary=data/grid.csv,data=data/grid.csv",
+        ),
+    );
+    assert!(said(&c).is_empty(), "{:?}", said(&c));
+    c.allow();
+    let d = dest(&c.p, "paper");
+    c.export(&d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    let sources = widget_json(&m, "fig-chart")["sources"].as_object().unwrap();
+    assert_eq!(sources.keys().collect::<Vec<_>>(), ["data"]);
+    // Another file under that role: the compile says what the export
+    // refuses, in the same words, approved or not.
+    let c = custom_project(
+        "rt-dup-other",
+        &HEAT_LINE.replace(
+            "primary=data/grid.csv",
+            "primary=data/grid.csv,data=data/other.csv",
+        ),
+    );
+    std::fs::write(c.p.root.join("data/other.csv"), GRID).unwrap();
+    let e = c
+        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
+        .unwrap_err();
+    assert_eq!(
+        e,
+        "widget fig-chart: source role `data` is given twice: the main argument fills it, so leave it out of sources="
+    );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
+    // A runtime that is not installed exports as its poster: nothing to say.
+    std::fs::remove_dir_all(c.rt()).unwrap();
+    assert!(said(&c).is_empty());
 }
 
 #[test]

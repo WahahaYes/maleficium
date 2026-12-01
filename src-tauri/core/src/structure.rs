@@ -440,16 +440,21 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
-    // What the export would refuse about who owns a document param.
-    if let Some((id, why)) = crate::param_owners::check_compiled(cx, root_id, main_rel) {
+    // What the export would refuse about a widget's sources and options,
+    // and about who owns a document param.
+    let refusals: Vec<(String, String)> = crate::bundle::check_compiled(cx, root_id, main_rel)
+        .into_iter()
+        .chain(crate::param_owners::check_compiled(cx, root_id, main_rel))
+        .collect();
+    if !refusals.is_empty() {
         let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
-        diagnostics.push(ms::Diagnostic {
+        diagnostics.extend(refusals.into_iter().map(|(id, why)| ms::Diagnostic {
             path: Some(main.clone()),
             line: widget_line(&tex, &id),
             message: why,
             severity: ms::Severity::Error,
             external: false,
-        });
+        }));
     }
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
