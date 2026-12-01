@@ -304,7 +304,7 @@ fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
 }
 
 fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
-    crate::widgets::widgets(cx, &p.root_id, &p.main_rel)
+    crate::widgets::listed(cx, &p.root_id, &p.main_rel)
 }
 
 /// Read-only: approving, revoking and the auto-approval switch are not

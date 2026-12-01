@@ -923,6 +923,40 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, S
     read(cx, root_id, main_rel).map(|(list, _)| list)
 }
 
+/// [`widgets`] as a reader sees them: a custom widget's primary source is
+/// named by the role its installed runtime declares (with what it extends),
+/// not the sidecar's `primary`. A runtime that is missing or does not
+/// parse keeps `primary`.
+pub fn listed(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, String> {
+    let mut list = widgets(cx, root_id, main_rel)?;
+    let mut roles: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for w in list
+        .widgets
+        .iter_mut()
+        .filter(|w| w.kind == WidgetType::Custom)
+    {
+        let Some(r) = w.runtime.as_deref() else {
+            continue;
+        };
+        let role = roles.entry(r.to_string()).or_insert_with(|| {
+            crate::widget_approval::snapshot_runtime(cx, root_id, r)
+                .ok()
+                .and_then(|s| s.manifest)
+                .map(|m| m.primary_role().to_string())
+        });
+        if let Some(role) = role {
+            for s in w
+                .sources
+                .iter_mut()
+                .filter(|s| s.role == crate::runtimes::PRIMARY)
+            {
+                s.role.clone_from(role);
+            }
+        }
+    }
+    Ok(list)
+}
+
 /// [`widgets`] and the theme of the same compile, from one read of the
 /// sidecar: its theme record, or [`Theme::house`](crate::theme::Theme::house)
 /// when the compile recorded none (the document does not use the package),

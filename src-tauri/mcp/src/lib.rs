@@ -2306,7 +2306,7 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let r = core::widgets::widgets(&self.cx, &p.root_id, &p.main_rel);
+                let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
                 let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
                     &p.main_rel,
                     &r,

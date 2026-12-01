@@ -226,13 +226,13 @@ check("the styled chart carries poster, width and plate",
       wby["fig-chart-styled"].get("poster") == "figures/chart-poster.png"
       and wby["fig-chart-styled"].get("plate") == "#FFF4E0"
       and "width" in opt("fig-chart-styled"), str(wby["fig-chart-styled"]))
-check("the custom runtime binds its greeting",
-      wby["fig-wave"]["sources"] == [{"role": "primary", "path": "words/greeting.txt"}]
+check("the custom runtime binds its greeting, under the role its runtime declares",
+      wby["fig-wave"]["sources"] == [{"role": "greeting", "path": "words/greeting.txt"}]
       and wby["fig-wave"].get("plate") == "#1A1233"
       and "width" in opt("fig-wave"), str(wby["fig-wave"]))
-check("the composed widgets bind their data and spec",
-      wby["fig-smooth"]["sources"] == [{"role": "primary", "path": "data/loss.csv"}]
-      and wby["fig-kernel"]["sources"] == [{"role": "primary", "path": "charts/kernel.vl.json"}],
+check("the composed widgets bind their data and spec, under their declared roles (spec from the extended chart@1)",
+      wby["fig-smooth"]["sources"] == [{"role": "data", "path": "data/loss.csv"}]
+      and wby["fig-kernel"]["sources"] == [{"role": "spec", "path": "charts/kernel.vl.json"}],
       str([wby[i]["sources"] for i in ("fig-smooth", "fig-kernel")]))
 check("the bridge widget takes the author's poster and no origins",
       wby["fig-bridge"].get("poster") == "figures/bridge-poster.png"
