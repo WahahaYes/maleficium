@@ -514,13 +514,53 @@ fn local_file(
     Ok((canon, source))
 }
 
+/// Why a built-in's `remote=` url cannot be exported: it must be https.
+fn remote_url_refusal(widget: &str, role: &str, url: &str) -> Option<String> {
+    (!url.starts_with("https://") || url.len() < 9)
+        .then(|| format!("widget {widget}: remote asset {role} must be an https url, not `{url}`"))
+}
+
+/// Why a declared `sha256=` does not hold for the local copy of `role`.
+fn sha_refusal(widget: &str, role: &str, declared: &str, sha: &str) -> Option<String> {
+    (!declared.eq_ignore_ascii_case(sha)).then(|| {
+        format!(
+            "widget {widget}: sha256 {declared} does not match the {role} file (computed {sha})"
+        )
+    })
+}
+
+/// [`hash_file`]'s sha256, kept per file while its size and modification
+/// time stay the same, so diagnostics do not hash a large video each time.
+fn cached_sha(path: &Path) -> Result<String, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Seen = HashMap<PathBuf, (u64, Option<std::time::SystemTime>, String)>;
+    static CACHE: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let stamp = (meta.len(), meta.modified().ok());
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((len, at, sha)) = cache.lock().ok().and_then(|c| c.get(path).cloned())
+        && (len, at) == stamp
+        && at.is_some()
+    {
+        return Ok(sha);
+    }
+    let (sha, _) = hash_file(path)?;
+    if let Ok(mut c) = cache.lock() {
+        c.insert(path.to_path_buf(), (stamp.0, stamp.1, sha.clone()));
+    }
+    Ok(sha)
+}
+
 /// What the export would refuse about runtime widget `w` of `main_rel`'s
 /// last compile, in the export's own words: its record bound to its runtime
 /// (a built-in, or a custom one the project installs and that parses; a
 /// missing or invalid one exports as its poster, so it binds nothing here),
-/// and every bound file a regular file inside the project, within its
-/// role's cap for a custom runtime. Html widgets and widgets without a
-/// runtime pass.
+/// every bound file a regular file inside the project, within its role's
+/// cap for a custom runtime, and a built-in's `remote=` an https url whose
+/// declared `sha256=` its local copy matches. Html widgets and widgets
+/// without a runtime pass.
 pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Result<(), String> {
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
@@ -542,6 +582,18 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
     let main_dir_rel = Path::new(main_rel).parent().unwrap_or(Path::new(""));
+    let remote = option(w, "remote").filter(|u| !custom && !u.is_empty());
+    let remote_role = m
+        .sources
+        .iter()
+        .find(|(_, s)| s.remote)
+        .map(|(role, _)| role.as_str());
+    if let (Some(url), Some(role)) = (remote, remote_role)
+        && let Some(why) = remote_url_refusal(&w.id, role, url)
+    {
+        return Err(why);
+    }
+    let declared = option(w, "sha256").filter(|s| !s.is_empty());
     for (key, s) in &bound.sources {
         let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, &s.path)?;
         if custom {
@@ -549,6 +601,12 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
                 .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
                 .len();
             crate::runtimes::check_size(w, &m, key, bytes)?;
+        }
+        if let (Some(_), Some(role), Some(d)) = (remote, remote_role, declared)
+            && role == s.role
+            && let Some(why) = sha_refusal(&w.id, role, d, &cached_sha(&canon)?)
+        {
+            return Err(why);
         }
     }
     Ok(())
@@ -868,10 +926,8 @@ impl Plan<'_> {
         local: Option<&str>,
         declared_sha: Option<&str>,
     ) -> Result<(), String> {
-        if !url.starts_with("https://") || url.len() < 9 {
-            return Err(format!(
-                "widget {widget}: remote asset {role} must be an https url, not `{url}`"
-            ));
+        if let Some(why) = remote_url_refusal(widget, role, url) {
+            return Err(why);
         }
         let ext = safe_ext(url.split(['?', '#']).next().unwrap_or(url));
         let (sha, bytes, source) = match local {
@@ -895,12 +951,8 @@ impl Plan<'_> {
                 (sha_of(&data), data.len() as u64, None)
             }
         };
-        if let Some(d) = declared_sha
-            && !d.eq_ignore_ascii_case(&sha)
-        {
-            return Err(format!(
-                "widget {widget}: sha256 {d} does not match the {role} file (computed {sha})"
-            ));
+        if let Some(why) = declared_sha.and_then(|d| sha_refusal(widget, role, d, &sha)) {
+            return Err(why);
         }
         let a = Asset {
             mode: Mode::Remote,

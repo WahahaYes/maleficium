@@ -663,16 +663,34 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let p = project("remote-wrong", &wrong);
     let e = export(&p, &dest(&p, "w"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("does not match"), "{e}");
+    // The compile's diagnostics and widget check say the same first, and
+    // again from the hash they keep while the file is unchanged.
+    for _ in 0..2 {
+        assert_eq!(
+            check_compiled(&p.cx, &p.id, "main.tex"),
+            [("fig-clip".to_string(), e.clone())]
+        );
+    }
+    let right = REAL_SIDECAR.replace(
+        "remote=,sha256=|",
+        &format!(
+            "remote=https://media.example.org/clip.mp4,sha256={}|",
+            sha_of(&std::fs::read(p.root.join("media/clip.mp4")).unwrap())
+        ),
+    );
+    let p = project("remote-right", &right);
+    assert!(check_compiled(&p.cx, &p.id, "main.tex").is_empty());
     // http is never accepted.
     let http = REAL_SIDECAR.replace(
         "remote=,sha256=|",
         "remote=http://media.example.org/clip.mp4,sha256=|",
     );
     let p = project("remote-http", &http);
-    assert!(
-        export(&p, &dest(&p, "h"), BundleProfile::Folder)
-            .unwrap_err()
-            .contains("https")
+    let e = export(&p, &dest(&p, "h"), BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("https"), "{e}");
+    assert_eq!(
+        check_compiled(&p.cx, &p.id, "main.tex"),
+        [("fig-clip".to_string(), e)]
     );
     // Only a runtime with a remote role takes one.
     let table = REAL_SIDECAR.replace("pdfrows=2|", "pdfrows=2,remote=https://example.org/r.csv|");
