@@ -73,6 +73,7 @@
 - **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** The shortcuts the Selection menu shows for Expand Selection and Shrink Selection did nothing of the kind: in the editor they ran CodeMirror's syntax selection instead.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
 - **Posters and renders say what a headless host needs.** On Linux with no display, `runtime_read` `render` and compile-time posters say they need a desktop session (or `xvfb-run`), that validate, install and live export still work, and to ask the user to render or approve the runtime instead. A render that times out names the bridge step it waited for.
+- **Screen readers announce plain submenu entries as menu items.** Entries such as File > Open Recent and Export Paper Bundle were announced as radio buttons; only entries with a checked state are now, and top-level toggles are announced as checkboxes.
 
 ### For contributors
 
