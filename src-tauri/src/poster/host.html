@@ -59,8 +59,10 @@
         if (!d || typeof d !== 'object' || d.mfw !== 1) return;
         if (d.type === 'ready' && !initSent) {
           initSent = true;
+          post('stage', 'ready');
           init().catch((err) => finish('fail', 'the host could not send init: ' + err));
         } else if (d.type === 'status' && d.state === 'loaded' && !asking) {
+          post('stage', 'loaded');
           ask();
         } else if (d.type === 'status' && d.state === 'error') {
           finish('fail', 'the runtime failed: ' + String(d.message || 'no message').slice(0, 200));

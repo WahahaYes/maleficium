@@ -305,6 +305,8 @@ hang, took = render("hang", "hang.png", timeout_ms=3000)
 check("a hanging runtime is stopped at its time limit",
       not hang["ok"] and "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10,
       str((hang, round(took, 2))))
+check("...and the error says it sent ready but never a status",
+      "sent `ready` and got `init`, but never sent `status`" in hang.get("error", ""), str(hang)[:300])
 check("a hanging runtime writes no poster", not os.path.exists(os.path.join(OUT, "hang.png")))
 end, left = time.time() + 5, None
 while time.time() < end:
@@ -488,8 +490,9 @@ check("the project is untouched, explicit posters included",
 # runtime_read render: an agent's look at a draft, with no paper. A kit draft
 # renders on its own sample in both colour sets (two different PNGs, the
 # image riding as content); a draft extending chart@1 renders the built-in's
-# sample with the kit spliced; a library copy of series@1 renders. A draft
-# that fails the scan, or an option the manifest lacks, is refused before
+# sample with the kit spliced; a library copy of series@1 renders; a draft
+# that never answers snapshot-request times out saying so. A draft that
+# fails the scan, or an option the manifest lacks, is refused before
 # any renderer starts.
 import base64, shutil
 mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders")
@@ -528,6 +531,19 @@ check("render: a library copy of series@1 (kit controls, a param) renders",
       si is not None and si[2] is not None and si[2] > 0.005, str((si and si[:3], ser.get("error"))))
 bad = draw({"reference": "kit-view@1", "options": json.dumps({"colour": "red"})})
 check("render: an option the manifest lacks is refused", not bad["ok"] and "no option `colour`" in bad["error"], str(bad)[:300])
+s = call("runtime_read", {"action": "scaffold", "name": "mute-view"})
+if s["ok"]:
+    open(os.path.join(LIB, "mute-view@1", "index.html"), "w").write(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>\n"
+        "addEventListener('message', function (e) {\n"
+        "  if (e.source === parent && e.data && e.data.type === 'init')\n"
+        "    parent.postMessage({ mfw: 1, type: 'status', state: 'loaded' }, '*');\n"
+        "});\n"
+        "parent.postMessage({ mfw: 1, type: 'ready' }, '*');\n"
+        "</script></body></html>\n")
+mute = draw({"reference": "mute-view@1"}) if s["ok"] else s
+check("render: a draft that never answers snapshot-request says so",
+      not mute["ok"] and "never answered `snapshot-request`" in mute.get("error", ""), str(mute)[:400])
 entry = os.path.join(LIB, "kit-view@1", "index.html")
 open(entry, "a").write("<script>fetch('https://example.com/x');</script>\n")
 t0 = time.time()

@@ -36,6 +36,33 @@ struct Slot {
     job: Arc<PosterJob>,
     host: String,
     done: Sender<Result<String, String>>,
+    /// How far the bridge got, as the host page reports it.
+    stage: Stage,
+}
+
+/// The last bridge step the host page saw from the runtime.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    Opened,
+    Ready,
+    Loaded,
+}
+
+/// The error for a render that ran out of time, naming what the renderer
+/// was still waiting for.
+fn timeout_text(widget: &str, ms: u128, stage: Stage) -> String {
+    let waited = match stage {
+        Stage::Opened => "the runtime never sent `ready`",
+        Stage::Ready => {
+            "the runtime sent `ready` and got `init`, but never sent `status` with state `loaded` or `error`"
+        }
+        Stage::Loaded => {
+            "the runtime reported `status` `loaded`, but never answered `snapshot-request` with a `snapshot` message carrying a PNG data URL in `png`"
+        }
+    };
+    format!(
+        "widget {widget}: no poster within {ms} ms: {waited} (docs/RUNTIMES.md, Bridge messages); its renderer was killed"
+    )
 }
 
 /// Live renders by window label.
@@ -70,8 +97,8 @@ pub fn protocol<R: Runtime>(
 ) {
     let label = ctx.webview_label().to_string();
     let renders = ctx.app_handle().state::<Renders>();
-    let slots = renders.0.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(slot) = slots.get(&label) else {
+    let mut slots = renders.0.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = slots.get_mut(&label) else {
         return responder.respond(reply(404, "text/plain", b"no such render".to_vec()));
     };
     let path = req.uri().path();
@@ -90,6 +117,14 @@ pub fn protocol<R: Runtime>(
                 Some(s) => reply(200, "application/octet-stream", s.bytes.clone()),
                 None => reply(404, "text/plain", Vec::new()),
             }
+        }
+        (true, "/stage") => {
+            match req.body().as_slice() {
+                b"ready" => slot.stage = Stage::Ready,
+                b"loaded" => slot.stage = Stage::Loaded,
+                _ => {}
+            }
+            reply(204, "text/plain", Vec::new())
         }
         (true, "/done" | "/fail") if req.body().len() <= MAX_BODY => {
             let text = String::from_utf8_lossy(req.body()).into_owned();
@@ -161,6 +196,7 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
             job,
             host,
             done: tx,
+            stage: Stage::Opened,
         },
     );
     // The window opens blank; speculative loading goes off before the host
@@ -185,14 +221,15 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
                 software_video(&win);
             }
             let r = match win.navigate(host_url()) {
-                Err(e) => Err(format!(
-                    "widget {widget}: cannot load the poster host: {e}"
-                )),
+                Err(e) => Err(format!("widget {widget}: cannot load the poster host: {e}")),
                 Ok(()) => rx.recv_timeout(timeout).unwrap_or_else(|_| {
-                    Err(format!(
-                        "widget {widget}: the runtime gave no poster within {} ms; its renderer was killed",
-                        timeout.as_millis()
-                    ))
+                    let stage = renders
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&label)
+                        .map_or(Stage::Opened, |s| s.stage);
+                    Err(timeout_text(&widget, timeout.as_millis(), stage))
                 }),
             };
             kill(&win);
@@ -205,4 +242,20 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
         .unwrap_or_else(|e| e.into_inner())
         .remove(&label);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stage, timeout_text};
+
+    #[test]
+    fn a_timeout_names_the_bridge_step_it_waited_for() {
+        let at = |stage| timeout_text("fig", 20000, stage);
+        assert!(at(Stage::Opened).contains("never sent `ready`"));
+        assert!(at(Stage::Ready).contains("never sent `status`"));
+        let loaded = at(Stage::Loaded);
+        assert!(loaded.contains("never answered `snapshot-request`"));
+        assert!(loaded.starts_with("widget fig: no poster within 20000 ms"));
+        assert!(loaded.contains("Bridge messages"));
+    }
 }
