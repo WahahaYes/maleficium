@@ -989,7 +989,7 @@ class Judge:
         if self.compiled(spec["main"]).get("status") != "success":
             return False, "did not compile"
         mine = self.replay(self.mcp(), self.agent_snippet())
-        want = self.replay(self.mcp(), {"main_rel": spec["main"], "label": spec["label"]})
+        want = self.replay(self.mcp(), {"action": "snippet", "main_rel": spec["main"], "label": spec["label"]})
         if mine.get("isError") or want.get("isError"):
             return False, "snippet refused: %s" % (mine if mine.get("isError") else want)["content"]
         a, b = mine["structuredContent"], want["structuredContent"]
@@ -1259,7 +1259,7 @@ def self_test_runtime_authoring(server):
                 check("draft-validates", ok and valid["valid"] and not valid["errors"]
                       and not valid["warnings"], valid if ok else valid)
             with tempfile.TemporaryDirectory(dir="/var/tmp") as p:
-                shutil.copytree(os.path.join(ROOT, "docs", "runtimes", "samples", "bad-cdn@1"),
+                shutil.copytree(os.path.join(ROOT, "embed-runtime", "samples", "bad-cdn@1"),
                                 os.path.join(p, "runtimes", "bad-cdn@1"))
                 ok, _ = mcp.call("session", {"root_id": "rt", "action": "grant", "root": p})
                 check("grant", ok)
@@ -1311,7 +1311,7 @@ def self_test_runtime_authoring(server):
                     check("install-replaces-on-request",
                           ok and swapped["outcome"] == "replaced" and not swapped["approved"], swapped)
             with tempfile.TemporaryDirectory(dir="/var/tmp") as q:
-                shutil.copytree(os.path.join(ROOT, "docs", "runtimes", "samples", "bad-cdn@1"),
+                shutil.copytree(os.path.join(ROOT, "embed-runtime", "samples", "bad-cdn@1"),
                                 os.path.join(q, "runtimes", "bad-cdn@1"))
                 ok, _ = mcp.call("session", {"root_id": "rt-fix", "action": "grant", "root": q})
                 check("grant-fix", ok)
