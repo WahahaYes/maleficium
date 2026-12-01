@@ -2376,6 +2376,7 @@ fn export_inner(
             .iter()
             .map(|w| match plan.live.get(&w.id) {
                 Some(m) => (w, Runs::Live(m)),
+                None if w.kind == WidgetType::Html => (w, Runs::Html),
                 None => (w, Runs::Poster),
             })
             .collect();
@@ -2391,6 +2392,10 @@ fn export_inner(
         match owners.binds.get(&d.id) {
             Some(b) => j.insert("params".into(), Value::Object(b.clone())),
             None => j.remove("params"),
+        };
+        match owners.selection_binds.get(&d.id) {
+            Some(b) => j.insert("selections".into(), Value::Object(b.clone())),
+            None => j.remove("selections"),
         };
     }
     let single = profile == BundleProfile::SingleFile;
@@ -2511,6 +2516,12 @@ fn export_inner(
         "widgets".into(),
         Value::Array(planned.iter().map(|p| p.json.clone()).collect()),
     );
+    if !owners.selections.is_empty() {
+        manifest.insert(
+            "selections".into(),
+            Value::Object(owners.selections.clone()),
+        );
+    }
     if !owners.params.is_empty() {
         manifest.insert("params".into(), Value::Object(owners.params.clone()));
     }
