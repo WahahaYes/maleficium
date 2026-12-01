@@ -259,6 +259,54 @@ fn missing_ref_green() {
 }
 
 #[test]
+fn missing_ref_ignores_script_and_style_bodies() {
+    let html = entry(
+        "<script>\nvar data = [];\nvar src = x;\nel.href = 'gone.png';\n</script>\
+         <style>a[data=x] { color: red; }</style>",
+    );
+    let r = scan(&files(&[("index.html", &html)]), &none(), false);
+    assert!(r.errors.is_empty(), "{:?}", rules(&r.errors));
+}
+
+#[test]
+fn missing_ref_still_sees_markup_after_a_script() {
+    let html = entry("<script>\nvar data = [];\n</script>\n<img src=\"gone.png\">");
+    let r = scan(&files(&[("index.html", &html)]), &none(), false);
+    assert_eq!(rules(&r.errors), ["missing-ref"]);
+    assert_eq!(r.errors[0].line, 4);
+}
+
+#[test]
+fn url_load_exempts_xml_namespaces() {
+    let js = "var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');\n\
+              use.setAttributeNS(\"http://www.w3.org/1999/xlink\", 'href', '#a');\n\
+              var p = document.createElementNS('http://www.w3.org/1999/xhtml', 'p');";
+    let r = scan(
+        &files(&[
+            ("index.html", &entry(&format!("<script>{js}</script>"))),
+            ("app.js", js),
+        ]),
+        &none(),
+        false,
+    );
+    assert!(r.errors.is_empty(), "{:?}", rules(&r.errors));
+}
+
+#[test]
+fn url_load_still_flags_other_w3_urls() {
+    let r = scan(
+        &files(&[(
+            "app.js",
+            "var ns = 'http://www.w3.org/2000/svg';\nvar u = 'http://www.w3.org/2000/svg/x.js';",
+        )]),
+        &none(),
+        false,
+    );
+    assert_eq!(rules(&r.errors), ["url-load"]);
+    assert_eq!(r.errors[0].line, 2);
+}
+
+#[test]
 fn wasm_red_without_the_declaration() {
     // The WebAssembly identifier, in a script file and inline.
     for body in [

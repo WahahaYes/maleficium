@@ -112,7 +112,7 @@ Errors make the package invalid: it exports as its poster and cannot be approved
 
 Warnings let export proceed and are shown at approval: remote URLs inside vendored files, inlined files nothing references, `window.__` globals, and a package over the size budget.
 
-Vendored files are checked only for remote URLs. Metadata is not scanned. The checks are regexes over `.html`, `.css` and `.js`, inline blocks included, so a match inside a comment is flagged and a split string slips through.
+Vendored files are checked only for remote URLs. Metadata is not scanned. The checks are regexes over `.html`, `.css` and `.js`, inline blocks included, so a match inside a comment is flagged and a split string slips through. In HTML, the attribute checks (`src`, `href`, `srcset`, `poster`, `data`, `action`) read only the markup: inline `<script>` and `<style>` bodies get the JS and CSS checks instead, so `var src = x;` is not a file reference. XML namespace names (`http://www.w3.org/2000/svg`, `/1999/xlink`, `/1999/xhtml`, `/XML/1998/namespace`, `/2000/xmlns/`, `/1998/Math/MathML`) are exempt from the remote-load check, since `createElementNS` loads nothing.
 
 ## Worked example: caption-overlay@1
 
