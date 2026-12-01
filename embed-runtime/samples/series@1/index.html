@@ -41,7 +41,10 @@
       // mkit.controls slider. `at` is this runtime's param: private unless
       // the document binds it. Bound and owned (writable), moving the slider
       // sets it for the document; bound and not owned, the cursor follows
-      // the document and the slider is disabled.
+      // the document and the slider is disabled. Its selection `span`, when
+      // the document binds it, is an mkit.controls brush across the series:
+      // dragging sets it for every widget that binds it, and a range another
+      // widget sets is drawn on the brush.
       (function () {
         'use strict';
         var canvas = document.getElementById('view');
@@ -51,7 +54,15 @@
         var at = 0;
         var shared = false;
         var cursor = null;
+        var span = null;
         var seenInit = false;
+        var PAD = 16;
+        function xScale() {
+          return mkit.scales.linear({
+            domain: [0, Math.max(1, series.length - 1)],
+            range: [PAD, canvas.width - PAD],
+          });
+        }
 
         function post(msg) {
           msg.mfw = 1;
@@ -72,11 +83,8 @@
           }
           var lo = Math.min.apply(null, series);
           var hi = Math.max.apply(null, series);
-          var pad = 16;
-          var x = mkit.scales.linear({
-            domain: [0, Math.max(1, series.length - 1)],
-            range: [pad, canvas.width - pad],
-          });
+          var pad = PAD;
+          var x = xScale();
           var y = mkit.scales.linear({
             domain: [lo, hi === lo ? lo + 1 : hi],
             range: [canvas.height - pad, pad],
@@ -158,6 +166,20 @@
           });
           cursor.el.querySelector('input').disabled = !writable;
           document.getElementById('controls').appendChild(cursor.el);
+          var picked = d.protocol === 2 && d.selections && d.selections.span;
+          if (picked && picked.kind === 'interval') {
+            span = mkit.controls.brush({
+              target: canvas,
+              scale: xScale(),
+              width: canvas.width,
+              label: 'Brush points',
+              onBrush: function (r) {
+                document.documentElement.dataset.span = r ? r.join(' ') : '';
+                post({ type: 'select', name: 'span', value: r });
+              },
+            });
+            span.set(picked.value);
+          }
           note.hidden = true;
           draw();
           post({ type: 'status', state: 'loaded' });
@@ -180,6 +202,15 @@
               cursor.set(at);
             }
             draw();
+          } else if (d.type === 'selection' && d.name === 'span' && span) {
+            var v = d.value;
+            var ok =
+              v === null ||
+              (Array.isArray(v) && v.length === 2 && isFinite(v[0]) && isFinite(v[1]));
+            if (ok) {
+              span.set(v);
+              document.documentElement.dataset.span = v ? v.join(' ') : '';
+            }
           } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
             if (!seenInit) {
               return;
