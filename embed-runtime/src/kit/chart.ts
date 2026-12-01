@@ -210,3 +210,33 @@ export function tooltipContent(value: unknown): TipContent | null {
   }
   return contentOf({ title: plain(value) });
 }
+
+/**
+ * A Vega-Lite selection param's value as a document selection of `kind`:
+ * a point selection on one field gives its keys, an interval on one
+ * encoding its `[low, high]`, an empty one null. Undefined when the value
+ * has another shape (several fields, or values that are not keys or numbers).
+ */
+export function selectionOf(
+  kind: 'keys' | 'interval',
+  value: unknown,
+): (string | number)[] | [number, number] | null | undefined {
+  if (!isObject(value)) return value === null || value === undefined ? null : undefined;
+  const fields = Object.keys(value).filter((k) => k !== 'vlPoint');
+  if (fields.length === 0) return null;
+  if (fields.length !== 1) return undefined;
+  const got = value[fields[0]];
+  if (!Array.isArray(got)) return undefined;
+  const key = (x: unknown) => (x instanceof Date ? x.getTime() : x);
+  const vals = got.map(key);
+  if (kind === 'interval') {
+    if (vals.length !== 2 || !vals.every((x) => typeof x === 'number' && Number.isFinite(x)))
+      return undefined;
+    const [a, b] = vals as number[];
+    return a <= b ? [a, b] : [b, a];
+  }
+  const ok = (x: unknown) =>
+    (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.length <= 200);
+  if (vals.length > 1000 || !vals.every(ok)) return undefined;
+  return vals as (string | number)[];
+}

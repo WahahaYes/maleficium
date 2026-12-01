@@ -9,11 +9,11 @@
     "deps": [
       "tooltip"
     ],
-    "bytes": 783369
+    "bytes": 800304
   },
   "controls": {
     "deps": [],
-    "bytes": 4841
+    "bytes": 7211
   },
   "layout": {
     "deps": [],
