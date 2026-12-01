@@ -132,6 +132,7 @@ EXPECT = {  # id: (type, runtime, label)
     "fig-cutoff": ("chart", "chart@1", "fig:cutoff"),
     "fig-smooth": ("custom", "smooth@1", "fig:smooth"),
     "fig-kernel": ("custom", "chart-kernel@1", "fig:kernel"),
+    "fig-lag": ("custom", "lag-readout@1", "fig:lag"),
 }
 check("sidecar lists every widget", {w[1] for w in rows} == set(EXPECT), str([w[1] for w in rows]))
 leqs = [l.split("|")[1] for l in lines if l.startswith("liveeq|")]
@@ -141,7 +142,8 @@ check("sidecar records the document param, its bind and the equations using it",
       docs == ["docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80", "docref|eq-margin|cutoff",
                "docref|eq-gap|cutoff", "bind|fig-cutoff|cutoff|cutoff",
                "docparam|window|5|1|25|1|0|5", "docref|eq-lag|window",
-               "bind|fig-smooth|window|window", "bind|fig-kernel|window|window"], str(docs))
+               "bind|fig-smooth|window|window", "bind|fig-kernel|window|window",
+               "bind|fig-lag|window|window"], str(docs))
 by_id = {w[1]: w for w in rows}
 # A built-in with no package hook is recorded custom and listed as itself.
 src = os.path.join(os.environ["DEVROOT"], "embed-runtime/src")
@@ -234,6 +236,11 @@ check("the composed widgets bind their data and spec, under their declared roles
       wby["fig-smooth"]["sources"] == [{"role": "data", "path": "data/loss.csv"}]
       and wby["fig-kernel"]["sources"] == [{"role": "spec", "path": "charts/kernel.vl.json"}],
       str([wby[i]["sources"] for i in ("fig-smooth", "fig-kernel")]))
+check("a runtime with no sources takes an empty main argument and records none",
+      by_id["fig-lag"][8] == "" and wby["fig-lag"]["sources"] == [], str((by_id["fig-lag"], wby["fig-lag"])))
+d = call("paper", {"action": "diagnostics", "root_id": "pg", "main_rel": "main.tex"})
+check("diagnostics report nothing the export would refuse",
+      d["ok"] and not [x for x in d.get("diagnostics", []) if x.get("severity") == "error"], str(d)[:400])
 check("the bridge widget takes the author's poster and no origins",
       wby["fig-bridge"].get("poster") == "figures/bridge-poster.png"
       and "csp" not in wby["fig-bridge"], str(wby["fig-bridge"]))

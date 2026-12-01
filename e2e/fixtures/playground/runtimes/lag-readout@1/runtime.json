@@ -1,0 +1,13 @@
+{
+  "contract": 3,
+  "name": "lag-readout",
+  "version": "1.0.0",
+  "title": "Moving-average lag",
+  "description": "Shows how many steps a trailing moving average lags behind its series, for a window it follows as a param. It reads no file.",
+  "authors": ["Maleficium contributors"],
+  "license": "MIT-0",
+  "sources": {},
+  "capabilities": { "webgl": false },
+  "vendored": [],
+  "kit": { "version": "m-kit@1", "modules": ["layout"] }
+}

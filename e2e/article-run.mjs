@@ -420,7 +420,8 @@ async function ready(page, id) {
 // over by smooth@1, a project runtime drawn with kit modules: its kit slider
 // is the only control, and moving it moves the text, a live equation and
 // chart-kernel@1 (chart@1 extended with its own tooltip part), which follows
-// the param: the lags inside the window in the accent colour.
+// the param: the lags inside the window in the accent colour, and
+// lag-readout@1, a runtime with no sources that shows the lag it implies.
 const windowOf = (page) =>
   page.evaluate(() => {
     const m = document.querySelector('math.m-liveeq-eq-lag');
@@ -445,6 +446,7 @@ const windowOf = (page) =>
   const { ctx, page } = await open();
   check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
   check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
+  check('the runtime with no sources reaches ready', (await ready(page, 'fig-lag')) === 'ready');
   const smooth = page
     .frameLocator('figure[data-widget="fig-smooth"] iframe')
     .frameLocator('iframe');
@@ -481,6 +483,12 @@ const windowOf = (page) =>
   check(
     'the kit runtime redraws at the new window',
     (await smooth.locator('html').getAttribute('data-window')) === '9',
+  );
+  const lag = page.frameLocator('figure[data-widget="fig-lag"] iframe').frameLocator('iframe');
+  check(
+    'the runtime with no sources follows the kit slider',
+    (await lag.locator('html').getAttribute('data-window')) === '9' &&
+      ((await lag.locator('#readout').textContent()) ?? '').includes('4.0 steps'),
   );
   await kernel.locator('.mark-rect path').first().hover();
   let tip = '';
