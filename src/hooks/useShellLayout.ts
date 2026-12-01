@@ -4,11 +4,10 @@ import { presetOf } from '../lib/commands';
 
 export interface PaneLayout {
   editorRatio: number;
-  previewRatio: number;
   logHeight: number;
 }
 
-const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, previewRatio: 0.4, logHeight: 160 };
+const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, logHeight: 160 };
 const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
 
 export function parseLayout(raw: string | null | undefined): PaneLayout {
@@ -17,7 +16,6 @@ export function parseLayout(raw: string | null | undefined): PaneLayout {
     const j = JSON.parse(raw) as Partial<PaneLayout>;
     return {
       editorRatio: typeof j.editorRatio === 'number' ? clampRatio(j.editorRatio) : 0.6,
-      previewRatio: typeof j.previewRatio === 'number' ? clampRatio(j.previewRatio) : 0.4,
       logHeight: typeof j.logHeight === 'number' ? Math.max(80, Math.min(600, j.logHeight)) : 160,
     };
   } catch {
@@ -58,29 +56,18 @@ export function useShellLayout() {
   const toggleOutline = useCallback(() => setOutlineVisible((v) => !v), []);
   const collapsePreview = useCallback(() => setPreviewCollapsed(true), []);
 
-  const setEditorRatio = useCallback(
-    (r: number) => setLayout((l) => ({ ...l, editorRatio: r, previewRatio: 1 - r })),
-    [],
-  );
-  const setPreviewRatio = useCallback(
-    (r: number) => setLayout((l) => ({ ...l, previewRatio: r, editorRatio: 1 - r })),
-    [],
-  );
   const setLogHeight = useCallback((h: number) => setLayout((l) => ({ ...l, logHeight: h })), []);
   const dragSplitter = useCallback(
     (dx: number) =>
-      setLayout((l) => {
-        const r = clampRatio(l.editorRatio + dx / (window.innerWidth || 1000));
-        return { ...l, editorRatio: r, previewRatio: 1 - r };
-      }),
+      setLayout((l) => ({
+        ...l,
+        editorRatio: clampRatio(l.editorRatio + dx / (window.innerWidth || 1000)),
+      })),
     [],
   );
   const nudgeSplitter = useCallback(
     (dir: number) =>
-      setLayout((l) => {
-        const r = clampRatio(l.editorRatio + dir * 0.05);
-        return { ...l, editorRatio: r, previewRatio: 1 - r };
-      }),
+      setLayout((l) => ({ ...l, editorRatio: clampRatio(l.editorRatio + dir * 0.05) })),
     [],
   );
 
@@ -104,8 +91,6 @@ export function useShellLayout() {
     toggleLog,
     toggleOutline,
     collapsePreview,
-    setEditorRatio,
-    setPreviewRatio,
     setLogHeight,
     dragSplitter,
     nudgeSplitter,
