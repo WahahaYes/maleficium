@@ -491,8 +491,8 @@ check("the project is untouched, explicit posters included",
 # renders on its own sample in both colour sets (two different PNGs, the
 # image riding as content); a draft extending chart@1 renders the built-in's
 # sample with the kit spliced; a library copy of series@1 renders; a draft
-# that never answers snapshot-request times out saying so. A draft that
-# fails the scan, or an option the manifest lacks, is refused before
+# that never answers snapshot-request times out saying so; with no display
+# it says it needs a desktop session. A draft that fails the scan, or an option the manifest lacks, is refused before
 # any renderer starts.
 import base64, shutil
 mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders")
@@ -551,6 +551,16 @@ bad = draw({"reference": "kit-view@1"})
 check("render: a draft that fails validation is refused, fast",
       not bad["ok"] and "does not validate" in bad["error"] and time.time() - t0 < 3, str((bad, round(time.time() - t0, 2)))[:300])
 mcp.p.kill()
+# With no display the render says what it needs and what to do instead.
+HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+def no_display_text(text):
+    return all(p in text for p in ("needs a desktop session", "xvfb-run", "validate still checks the runtime",
+                                    "exports live", "ask the user to render or approve it"))
+mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders-headless", env=HEADLESS)
+nod = draw({"reference": "series@1"})
+check("render: with no display it says it needs a desktop session and what to do instead",
+      not nod["ok"] and no_display_text(nod["error"]), str(nod)[:500])
+mcp.p.kill()
 
 # --- the two-pass compile ------------------------------------------------------
 # The sidecar renders missing auto-posters through the app binary beside it;
@@ -594,6 +604,17 @@ text = open(tex).read().replace(
     "\\interactiveruntime[runtime=table@1",
     "\\interactiveruntime[runtime=video@1, height=2cm, id=vid-auto, at=3.35, alt={An auto-poster}]{media/frames.mp4}\n\n\\interactiveruntime[runtime=table@1", 1)
 open(tex, "w").write(text)
+shown = mcp
+mcp = McpClient([os.environ["MCP_BIN"]], "posters-compile-headless", env=HEADLESS)
+check("grant project root, no display", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
+rec = compile_lines()
+lines = rec.get("lines") or []
+check("compile: with no display a missing poster gets the same desktop-session text",
+      rec.get("status") == "success"
+      and any(l.startswith("poster vid-auto: ") and no_display_text(l) for l in lines),
+      str([l for l in lines if "vid-auto" in l])[:500])
+mcp.p.kill()
+mcp = shown
 rec = compile_lines()
 lines = rec.get("lines") or []
 check("compile: an at= video with no poster= is rendered",

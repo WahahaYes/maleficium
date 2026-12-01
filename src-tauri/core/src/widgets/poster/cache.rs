@@ -1087,6 +1087,10 @@ impl ProcessRenderer {
     }
 }
 
+/// What a render on a host with no display says, on every path that hits
+/// the gate: what it needs, what still works, and what to do instead.
+pub const NO_DISPLAY: &str = "the poster renderer needs a desktop session: this host has no DISPLAY or WAYLAND_DISPLAY (on Linux the renderer is a WebKitGTK window; a virtual display works too, e.g. run the app or server under xvfb-run). Nothing else depends on it: validate still checks the runtime, and the widget still exports live, with a placeholder where its poster would be. Instead: validate the package, install it, and ask the user to render or approve it in the app (View > Widgets)";
+
 /// Whether a window can open here. Linux needs a display server; the
 /// renderer would fail at startup without one.
 fn display_available() -> bool {
@@ -1120,7 +1124,7 @@ impl PosterRenderer for ProcessRenderer {
             return Vec::new();
         }
         if !display_available() {
-            return all(String::from("no display for the poster renderer"));
+            return all(String::from(NO_DISPLAY));
         }
         let root = match crate::fs::session_root(cx, &reqs[0].root_id) {
             Ok(r) => r,
@@ -1138,7 +1142,7 @@ impl ProcessRenderer {
         req: &super::RuntimeRenderRequest,
     ) -> Result<super::PosterRendered, String> {
         if !display_available() {
-            return Err(String::from("no display for the poster renderer"));
+            return Err(String::from(NO_DISPLAY));
         }
         let line = serde_json::to_string(req).map_err(|e| e.to_string())?;
         let budget = req.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS) + PROCESS_SLACK_MS;
