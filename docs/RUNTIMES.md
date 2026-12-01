@@ -1,6 +1,6 @@
 # Custom widget runtimes
 
-A custom runtime is a small self-contained page that draws one interactive widget inside an exported paper bundle. The author writes `\interactiveruntime[runtime=stl-viewer@1, ...]{models/part.stl}`. The PDF shows the widget's poster; the web bundle mounts the runtime live next to it.
+A custom runtime is a small self-contained page that draws one interactive widget inside an exported paper bundle. The author writes `\interactiveruntime[runtime=stl-viewer@1, ...]{models/part.stl}`: the main argument is the file for the runtime's primary role, and `sources={<role>=<file>, ...}` names files for its other roles. A runtime with no sources takes an empty main argument, `{}`. The PDF shows the widget's poster; the web bundle mounts the runtime live next to it.
 
 Working samples live in `embed-runtime/samples/`. Read them alongside this guide.
 
@@ -29,12 +29,12 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `contract`: `1`, or `3` for the composable fields below.
 - `name`: matches the folder before `@`. `version`: `MAJOR.MINOR.PATCH`, with the major matching the folder.
 - `title`, `description`, `authors`, `license` (from the allowlist).
-- `sources`: the roles the widget binds files to. Each role is `{required, extensions, primary?, maxBytes?, description?}`. Exactly one role is `primary: true`, and it must be required.
+- `sources`: the roles the widget binds files to. Each role is `{required, extensions, primary?, maxBytes?, description?}`. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. Under contract 3, `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
 - `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
 - `capabilities`: `{webgl, wasm?}`. `wasm` defaults to false; see [WebAssembly](#webassembly).
 - `vendored`: each third-party library's name, version, allowlist licence, `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
 
-Contract 3 adds three fields:
+Contract 3 adds three fields, and lets `sources` be empty:
 
 - `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
 - `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
@@ -71,6 +71,16 @@ When `<local>` is one of the runtime's own `params`, the same key exports it ins
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
 
 The reference implementation is `embed-runtime/src/bridge.ts`. Authors cannot import it; the scaffold copies its built form, `bridge.js`, into every draft.
+
+## A runtime with no sources
+
+A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}` under contract 3 and needs no `samples/`. Its widget takes an empty main argument and its `init` carries no sources:
+
+```latex
+\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}
+```
+
+A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from a plain scaffold, set `"contract": 3` and `"sources": {}`, delete `samples/`, and draw from `init`'s `params` instead of its sources.
 
 ## Layout: width from the host, height from your content
 
@@ -120,9 +130,10 @@ Vendored files are checked only for remote URLs. Metadata is not scanned. The ch
 
 ```latex
 \interactiveruntime[runtime=caption-overlay@1, poster=figures/photo.png,
-  alt={Harbour at dusk}, id=fig-harbour,
-  sources={image=img/harbour.svg}, caption={Harbour at dusk}]{img/harbour.svg}
+  alt={Harbour at dusk}, id=fig-harbour, caption={Harbour at dusk}]{img/harbour.svg}
 ```
+
+The main argument fills the primary role, `image`, so `sources=` does not name it again.
 
 `bad-cdn@1` beside it is the negative example: one CDN `<script src>`, which fails the scan with `url-load`.
 
