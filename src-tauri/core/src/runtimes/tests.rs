@@ -263,7 +263,7 @@ fn every_manifest_rule_has_its_message() {
         ),
         (
             with(good(), &["sources"], json!({})),
-            "sources: a runtime takes 1 to 8 roles",
+            "sources: a runtime with no sources needs contract 3",
         ),
         (
             with(
@@ -514,7 +514,7 @@ fn every_manifest_rule_has_its_message() {
             json!({"required": false, "extensions": ["a"]}),
         );
     }
-    assert!(err(many).contains("sources: a runtime takes 1 to 8 roles"));
+    assert!(err(many).contains("sources: a runtime takes at most 8 roles"));
 
     // Vendored entries.
     let vend = |field: &str, x: Value| {
@@ -659,6 +659,37 @@ fn contract_3_adds_kit_params_and_extends() {
     // Contract 3 with none of them is contract 1's manifest.
     let bare = parse(&with(good(), &["contract"], json!(3))).unwrap();
     assert_eq!(bare, parse(&good()).unwrap());
+}
+
+#[test]
+fn a_contract_3_runtime_may_take_no_sources() {
+    let v = with(
+        with(good(), &["contract"], json!(3)),
+        &["sources"],
+        json!({}),
+    );
+    let m = parse(&v).unwrap();
+    assert!(m.sources.is_empty());
+    assert_eq!(m.primary_role(), "");
+    // A sourceless package needs no samples.
+    let files = BTreeMap::from([
+        ("runtime.json".to_string(), v.to_string().into_bytes()),
+        ("index.html".to_string(), b"<p>x</p>".to_vec()),
+        ("vendor/tiny/tiny.js".to_string(), b"x".to_vec()),
+        ("vendor/tiny/LICENSE".to_string(), b"x".to_vec()),
+    ]);
+    assert!(check_package("heat@1", &files).is_ok());
+    // Its widget gives no main argument; one that does is told to leave it
+    // empty, and a sources= entry names no role.
+    assert!(bind(&widget(&[], &[]), &m).is_ok());
+    assert_eq!(
+        bind(&widget(&[("primary", "g.csv")], &[]), &m).unwrap_err(),
+        "widget fig-h: runtime heat@1 takes no sources, so `g.csv` has no role: leave the main argument empty, {}"
+    );
+    assert_eq!(
+        bind(&widget(&[("data", "g.csv")], &[]), &m).unwrap_err(),
+        "widget fig-h: runtime heat@1 has no source role `data`"
+    );
 }
 
 #[test]

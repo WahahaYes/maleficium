@@ -46,6 +46,8 @@
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=stl-viewer@1,  % no poster=: the runtime proposes one
 %     alt={...}]{models/part.stl}
+%   \interactiveruntime[runtime=lag-readout@1,  % a runtime with no sources
+%     alt={...}, bind={window=window}]{}
 %
 % Sidecar line (pipe-separated, one per widget):
 %   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
@@ -54,7 +56,8 @@
 % as the type and its own source roles. A custom runtime's widget has type
 % custom, runtime <name>@<major> and its
 % main argument under the reserved role primary (the runtime names the role
-% when the exporter binds it; this package needs no runtime installed).
+% when the exporter binds it; this package needs no runtime installed). An
+% empty main argument, {}, records no primary: a runtime with no sources.
 % Recorded values never contain |, # or braces; dimensions ride as pt.
 %
 % Theme lines (written at the end of the document, see "theme" below):
@@ -368,6 +371,9 @@
 % Append ,<key>=<value> (macros \mfw@rt@k and \mfw@rt@v, kept verbatim) to #1.
 \cs_new_protected:Npn \mfw@rt@add #1
   { \tl_put_right:Nx #1 { , \exp_not:V \mfw@rt@k = \exp_not:V \mfw@rt@v } }
+% Drop the leading comma \mfw@rt@add leaves on a list that started empty.
+\cs_new_protected:Npn \mfw@rt@nolead #1
+  { \regex_replace_once:nnN { \A , } { } #1 }
 % Run \mfw@rt@... item handler #1 on every entry of the comma list in macro #2
 % (spaces round an entry are trimmed, empty entries skipped).
 \cs_new_protected:Npn \mfw@rt@map #1 #2
@@ -1841,17 +1847,24 @@
   {\csname mfw@kind@\mfw@rt@n\endcsname[#1]{#2}}%
   {\mfw@rt@custom{#2}}%
 }
+% An empty main argument is a runtime that takes no sources.
 \newcommand{\mfw@rt@custom}[1]{%
   \def\mfw@type{custom}%
   \mfw@rt@checkref
   \mfw@needalt
   \mfw@rt@needposter
-  \mfw@needfile{#1}%
-  \def\mfw@rt@v{#1}\mfw@rt@checkcomma{primary}%
+  \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
+  \ifx\mfw@rt@v\empty
+    \def\mfw@srcs{}%
+  \else
+    \mfw@needfile{#1}%
+    \mfw@rt@checkcomma{primary}%
+    \def\mfw@srcs{primary=#1}%
+  \fi
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig
-  \def\mfw@srcs{primary=#1}%
   \mfw@rt@map\mfw@rt@source\mfw@rt@sources
+  \mfw@rt@nolead\mfw@srcs
   \def\mfw@opts{\mfw@dims@opt}%
   \mfw@rt@map\mfw@rt@option\XKV@rm
   \mfw@posterbox{\mfw@runtime}{\mfw@srcs}{\mfw@opts}%

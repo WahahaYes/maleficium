@@ -456,7 +456,8 @@ enum Origin {
 }
 
 impl RuntimeManifest {
-    /// The role the macro's mandatory argument fills.
+    /// The role the macro's mandatory argument fills: empty for a runtime
+    /// that takes no sources.
     pub fn primary_role(&self) -> &str {
         self.sources
             .iter()
@@ -725,8 +726,14 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             license_list()
         ));
     }
-    if f.sources.is_empty() || f.sources.len() > MAX_ROLES {
-        return Err("sources: a runtime takes 1 to 8 roles".to_string());
+    if f.sources.len() > MAX_ROLES {
+        return Err("sources: a runtime takes at most 8 roles".to_string());
+    }
+    // A runtime that only follows params may take no sources (contract 3).
+    if f.sources.is_empty() && f.contract != COMPOSABLE_CONTRACT {
+        return Err(format!(
+            "sources: a runtime with no sources needs contract {COMPOSABLE_CONTRACT}"
+        ));
     }
     for (r, s) in &f.sources {
         if !valid_role(r) {
@@ -757,23 +764,19 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         .filter(|(_, s)| s.primary)
         .map(|(k, _)| k)
         .collect();
-    if primaries.len() != 1 {
+    if !f.sources.is_empty() && primaries.len() != 1 {
         return Err(format!(
             "sources: exactly one role must be primary, found {}",
             primaries.len()
         ));
     }
-    if !f.sources[primaries[0]].required {
-        return Err(format!(
-            "sources: the primary role {} must be required",
-            primaries[0]
-        ));
-    }
-    if f.sources[primaries[0]].repeat {
-        return Err(format!(
-            "sources: the primary role {} cannot repeat",
-            primaries[0]
-        ));
+    if let Some(p) = primaries.first() {
+        if !f.sources[*p].required {
+            return Err(format!("sources: the primary role {p} must be required"));
+        }
+        if f.sources[*p].repeat {
+            return Err(format!("sources: the primary role {p} cannot repeat"));
+        }
     }
     if let Some(o) = &f.options {
         if o.kind != "object" {
@@ -1121,8 +1124,8 @@ pub fn bind_options(
 /// given once unless it repeats, with an accepted extension; the main
 /// argument's file given again under the primary role is the same source,
 /// not a second one. Every required role must be given (a remote one may be
-/// given as `remote=` instead); every option must be declared and convert
-/// to its type.
+/// given as `remote=` instead); a runtime with no sources takes no main
+/// argument; every option must be declared and convert to its type.
 /// Messages are prefixed `widget <id>: `.
 pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
     let id = &w.id;
@@ -1139,6 +1142,12 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
     let mut given: BTreeMap<String, u32> = BTreeMap::new();
     for (i, s) in w.sources.iter().enumerate() {
         let primary = !builtin && s.role == PRIMARY;
+        if primary && m.sources.is_empty() {
+            return Err(fail(format!(
+                "runtime {r} takes no sources, so `{}` has no role: leave the main argument empty, {{}}",
+                s.path
+            )));
+        }
         let role = if primary {
             main_role.to_string()
         } else {

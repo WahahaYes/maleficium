@@ -318,8 +318,9 @@ fn pairs(field: &str, what: &str, id: &str) -> Result<Vec<(String, String)>, Str
 }
 
 /// A custom widget's record checked without its runtime (the widget list
-/// never reads `runtime.json`): a valid runtime ref, exactly one `primary`
-/// source, plain distinct roles and plain option keys. Its poster is
+/// never reads `runtime.json`): a valid runtime ref, at most one `primary`
+/// source (none for an empty main argument), plain roles and plain option
+/// keys. Its poster is
 /// optional: an approved runtime may propose one, else the pdf shows the
 /// mapped auto-poster or a placeholder.
 fn check_custom(r: &Record) -> Result<(), String> {
@@ -342,10 +343,9 @@ fn check_custom(r: &Record) -> Result<(), String> {
             return fail(format!("source role `{}` is not a plain word", s.role));
         }
     }
-    match primaries {
-        0 => return fail("a custom widget records no primary source".to_string()),
-        1 => {}
-        _ => return fail("source role `primary` is given twice".to_string()),
+    // None when the main argument is empty: a runtime with no sources.
+    if primaries > 1 {
+        return fail("source role `primary` is given twice".to_string());
     }
     if let Some(o) = r
         .options
