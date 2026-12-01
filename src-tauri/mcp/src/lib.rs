@@ -856,17 +856,65 @@ const RUNTIMES_DOCS: &str = include_str!("../../../docs/RUNTIMES.md");
 const KIT_DOCS: &str = include_str!("../../../docs/KIT.md");
 const PAPERS_DOCS: &str = include_str!("../../../docs/INTERACTIVE-PAPERS.md");
 
+/// The worked examples RUNTIMES.md names, as `(package path, source)`:
+/// series@1 (a param drawn with kit controls) and chart-tip@1 (extends).
+const WORKED_EXAMPLES: &[(&str, &str)] = &[
+    (
+        "series@1/runtime.json",
+        include_str!("../../../embed-runtime/samples/series@1/runtime.json"),
+    ),
+    (
+        "series@1/index.html",
+        include_str!("../../../embed-runtime/samples/series@1/index.html"),
+    ),
+    (
+        "series@1/samples/data.csv",
+        include_str!("../../../embed-runtime/samples/series@1/samples/data.csv"),
+    ),
+    (
+        "chart-tip@1/runtime.json",
+        include_str!("../../../embed-runtime/samples/chart-tip@1/runtime.json"),
+    ),
+    (
+        "chart-tip@1/tooltip.js",
+        include_str!("../../../embed-runtime/samples/chart-tip@1/tooltip.js"),
+    ),
+];
+
+/// The worked examples as a markdown appendix, one fenced block per file.
+fn worked_examples() -> String {
+    let mut out = String::from(
+        "# Worked examples\n\nThe sources of the samples RUNTIMES.md names (embed-runtime/samples/), to start from. Their LICENSE files are MIT-0.\n",
+    );
+    for (path, text) in WORKED_EXAMPLES {
+        let lang = match path.rsplit('.').next() {
+            Some("json") => "json",
+            Some("html") => "html",
+            Some("js") => "js",
+            _ => "",
+        };
+        out.push_str(&format!(
+            "\n## {path}\n\n```{lang}\n{}\n```\n",
+            text.trim_end()
+        ));
+    }
+    out
+}
+
 /// A cluster's reference documents and the hint that says what they hold.
 fn cluster_docs(cluster: &str) -> Option<(String, String)> {
     match cluster {
         "runtime_read" => Some((
             format!(
-                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, layout, tokens, scan rules, extends) then KIT.md (the kit modules {}@{}: {}). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
+                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, layout, tokens, scan rules, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
                 core::runtimes::KIT_NAME,
                 core::runtimes::KIT_MAJOR,
                 core::runtimes::KIT_MODULES.join(", ")
             ),
-            format!("{RUNTIMES_DOCS}\n---\n\n{KIT_DOCS}"),
+            format!(
+                "{RUNTIMES_DOCS}\n---\n\n{KIT_DOCS}\n---\n\n{}",
+                worked_examples()
+            ),
         )),
         "widget" => Some((
             "docs carries INTERACTIVE-PAPERS.md: the widget macros, document params and bind=, posters, approval and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
@@ -5861,6 +5909,9 @@ mod tests {
             "### Document params (protocol 2)",
             "## Extending a built-in",
             "# m-kit modules",
+            "# Worked examples",
+            "## series@1/index.html",
+            "## chart-tip@1/tooltip.js",
         ] {
             assert!(docs.contains(part), "runtime_read docs lack {part}");
         }
