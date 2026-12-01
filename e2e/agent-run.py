@@ -80,6 +80,13 @@ class Server:
             # the sandbox has no FUSE; release builds ignore the dev bundle URL
             self.env = {"APPIMAGE_EXTRACT_AND_RUN": "1"}
 
+    def ro_paths(self):
+        """What the sandbox must show of the server: its binary, plus the
+        engine sidecar and resources the bundler installs beside it."""
+        here = os.path.dirname(self.cmd[0])
+        return [self.cmd[0]] + [p for p in (os.path.join(here, "maleficium-engine"), os.path.join(here, "resources"))
+                                if os.path.exists(p)]
+
     def environ(self, home):
         env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
         env.update(self.env, HOME=home)
@@ -315,7 +322,7 @@ def run_agent_opencode(scenario, server, model, run_dir, warm):
     extra_rw = [os.path.join(h, d) for d in (".local/share/opencode", ".cache/opencode", ".local/state/opencode")]
     with open(os.path.join(run_dir, "events.jsonl"), "w") as out, \
             open(os.path.join(run_dir, "opencode.log"), "w") as log:
-        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw, extra_ro=[server.cmd[0]]),
+        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw, extra_ro=server.ro_paths()),
                              stdout=out, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
@@ -386,7 +393,7 @@ def run_agent_claude(scenario, server, model, run_dir, warm, tool_names, max_tur
             "--allowedTools"] + allowed + ["--model", model, prompt]
     events_path = os.path.join(run_dir, "events.jsonl")
     t0 = time.time()
-    p = subprocess.Popen(sandbox(run_dir, project, argv, extra_ro=[server.cmd[0], claude_bin]), stdout=subprocess.PIPE,
+    p = subprocess.Popen(sandbox(run_dir, project, argv, extra_ro=server.ro_paths() + [claude_bin]), stdout=subprocess.PIPE,
                          stderr=open(os.path.join(run_dir, "claude.stderr.log"), "w"),
                          stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True, env=env)
 
