@@ -34,13 +34,14 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `capabilities`: `{webgl, wasm?}`. `wasm` defaults to false; see [WebAssembly](#webassembly).
 - `vendored`: each third-party library's name, version, allowlist licence, `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
 
-Contract 3 adds three fields, and lets `sources` be empty:
+Contract 3 adds four fields, and lets `sources` be empty:
 
 - `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
 - `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
+- `selections`: up to 8 selections the widget reads and sets, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. It does nothing unless the author binds it (see "Document selections").
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
 
-The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit` and `params`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`) and `video@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
+The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit`, `params` and `selections`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`) and `video@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
 
 ## Bridge messages
 
@@ -48,10 +49,11 @@ The only channel between the widget and its host is `postMessage`. Every message
 
 Host to runtime:
 
-- `init {protocol, widgetId, runtime, alt, options, sources, theme, params?}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is the highest one both sides speak (see `ready`); `params` comes with protocol 2.
+- `init {protocol, widgetId, runtime, alt, options, sources, theme, params?, selections?}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is the highest one both sides speak (see `ready`); `params` and `selections` come with protocol 2.
 - `theme {mode, tokens}` when the colour mode changes.
 - `snapshot-request {requestId}`. Never sent before `init`.
 - Protocol 2: `param {name, value}` when a document param this widget binds changes. Never sent before `init`, and never to the widget whose change it was.
+- Protocol 2: `selection {name, value}` when another widget sets a document selection this widget binds. Never sent before `init`, and never to the widget that set it.
 
 Runtime to host:
 
@@ -59,6 +61,7 @@ Runtime to host:
 - `status {state: loading|loaded|error, message?}`, message at most 200 characters.
 - `snapshot {requestId, png}`, a PNG data URL under 8 MiB.
 - Protocol 2: `param-set {name, value}` sets a document param the widget owns.
+- Protocol 2: `select {name, value}` sets a document selection the widget binds; `null` clears it.
 
 ### Document params (protocol 2)
 
@@ -67,6 +70,14 @@ A document param has one owner: the paper, or one widget. The bundle manifest's 
 A paper's own params are declared in its TeX ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md), "Document params"): numbers, owned by `paper`, so no widget may write them. The author binds one to a widget with `bind={<local>=<name>}`, and the runtime decides what its local name means.
 
 When `<local>` is one of the runtime's own `params`, the same key exports it instead: the widget owns document param `<name>`, with the type, rules and default its `runtime.json` gives, and its `init` marks it `writable`. Any other widget may follow it with `bind={<local>=<name>}` under a local name that is not one of its own params. A widget may also take over a param the paper declares, so the text and live equations show it: its runtime's param must be a number or integer whose range holds the paper's, the paper's default, range and decimals apply, and the text may not place a `\paramcontrol` for it. The exporter settles owners once every runtime is read, and refuses the export with the widgets named when two widgets export one name, a takeover does not fit, or a bind names a param nobody owns. The compile's diagnostics run the same check over the runtimes the project installs, so the editor shows it first. A widget left to its poster exports nothing: its followers keep their defaults, and the export warns. `embed-runtime/samples/series@1` is the worked example: its cursor `at` drawn with kit controls, set with `param-set` when exported.
+
+### Document selections (protocol 2)
+
+A selection is what a reader picked in one widget, for the others to show: the points they clicked (`keys`) or the range they brushed (`interval`). The author shares one with the same key as a param, `bind={<local>=<name>}`, where `<local>` is one of the runtime's `selections`. Every widget that binds `<name>` this way shares it, and none owns it: any of them may set it with `select`, and the reader relays the value to every other binder under its own local name. A widget that starts later gets the current value in its `init`, as `{kind, value}` under each local name; nothing is selected at first (`null`).
+
+A `keys` value is an array of up to 1000 strings (each at most 200 characters) or finite numbers; an `interval` value is `[low, high]`, two finite numbers with `low <= high`; `null` clears either. A `select` for a name the widget does not bind, or a value not of the selection's kind, is dropped, and the reader logs a warning. What a key means is up to the widgets: give the data the widgets share one key field, and let each runtime map it to its own rows or marks. A selection has no form in the PDF, which prints every widget's poster unselected.
+
+The exporter settles selections with the params, and refuses the export with the widgets named when two widgets declare one selection name of different kinds, a name is both a param and a selection, or a widget binds a selection under a local name its runtime does not declare as one. The compile's diagnostics say the same first. `series@1` declares the interval `span`, drawn with the kit's `controls.brush`; `chart@1` declares `select` (keys) and `brush` (an interval) and maps them to the spec's own params of those names ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md), "Linked selections").
 
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
 
