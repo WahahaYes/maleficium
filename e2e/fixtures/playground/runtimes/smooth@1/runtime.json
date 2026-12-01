@@ -26,5 +26,11 @@
       "step": 1,
       "description": "How many points the moving average spans, ending at each point."
     }
+  },
+  "selections": {
+    "steps": {
+      "kind": "interval",
+      "description": "The steps the reader brushes across the curve, shared when the document binds it."
+    }
   }
 }

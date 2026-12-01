@@ -1,0 +1,27 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Gradient norm by training step, the steps brushed on the loss curve in colour",
+  "params": [{ "name": "brush", "value": null }],
+  "data": { "url": "gradnorm.csv" },
+  "mark": "bar",
+  "encoding": {
+    "x": {
+      "field": "step",
+      "type": "quantitative",
+      "title": "step",
+      "scale": { "domain": [0, 119] }
+    },
+    "y": { "field": "norm", "type": "quantitative", "title": "gradient norm" },
+    "color": {
+      "condition": {
+        "test": "brush && datum.step >= brush[0] && datum.step <= brush[1]",
+        "value": "#2A78D6"
+      },
+      "value": "#B8B4BF"
+    },
+    "tooltip": [
+      { "field": "step", "type": "quantitative" },
+      { "field": "norm", "type": "quantitative", "format": ".3f" }
+    ]
+  }
+}

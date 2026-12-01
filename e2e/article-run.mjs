@@ -508,6 +508,56 @@ const windowOf = (page) =>
   await ctx.close();
 }
 
+// ---- linked selections: a brush on the loss curve lights the gradient bars ----
+// fig-smooth (smooth@1) and fig-steps (chart@1) bind the selection `steps`.
+// Dragging across the curve colours the bars of the brushed steps; a click
+// on the curve clears them.
+{
+  const { ctx, page } = await open('', { viewport: { width: 1000, height: 1100 } });
+  check('the brushed curve reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
+  check('the linked chart reaches ready', (await ready(page, 'fig-steps')) === 'ready');
+  const smooth = page
+    .frameLocator('figure[data-widget="fig-smooth"] iframe')
+    .frameLocator('iframe');
+  const steps = page.frameLocator('figure[data-widget="fig-steps"] iframe').frameLocator('iframe');
+  check('nothing is brushed at first', (await accentBars(steps)) === 0);
+  await page.evaluate(() =>
+    document.querySelector('figure[data-widget="fig-smooth"]').scrollIntoView({ block: 'start' }),
+  );
+  await sleep(300);
+  const box = await smooth.locator('.mkit-brush').boundingBox();
+  const y = box.y + box.height / 2;
+  // From about step 60 to step 80 of 120, inside the plot.
+  await page.mouse.move(box.x + box.width * 0.55, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.62, y, { steps: 4 });
+  await page.mouse.move(box.x + box.width * 0.7, y, { steps: 4 });
+  await page.mouse.up();
+  let lit = 0;
+  for (let i = 0; i < 50 && lit === 0; i++) {
+    await sleep(100);
+    lit = await accentBars(steps);
+  }
+  check('brushing the curve colours the bars of those steps', lit > 5 && lit < 40, String(lit));
+  check(
+    'the curve reports the brushed steps',
+    / Steps \d+ to \d+ average /.test((await smooth.locator('#readout').textContent()) ?? ''),
+  );
+  const again = await smooth.locator('.mkit-brush').boundingBox();
+  await page.mouse.click(again.x + again.width * 0.1, again.y + again.height / 2);
+  let left = lit;
+  for (let i = 0; i < 50 && left !== 0; i++) {
+    await sleep(100);
+    left = await accentBars(steps);
+  }
+  check('a click on the curve clears the bars', left === 0, String(left));
+  check(
+    'no csp violations with linked selections',
+    (await page.evaluate(() => window.__csp)).length === 0,
+  );
+  await ctx.close();
+}
+
 await browser.close();
 console.log(
   failed

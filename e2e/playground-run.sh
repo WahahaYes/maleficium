@@ -133,6 +133,7 @@ EXPECT = {  # id: (type, runtime, label)
     "fig-smooth": ("custom", "smooth@1", "fig:smooth"),
     "fig-kernel": ("custom", "chart-kernel@1", "fig:kernel"),
     "fig-lag": ("custom", "lag-readout@1", "fig:lag"),
+    "fig-steps": ("chart", "chart@1", "fig:steps"),
 }
 check("sidecar lists every widget", {w[1] for w in rows} == set(EXPECT), str([w[1] for w in rows]))
 leqs = [l.split("|")[1] for l in lines if l.startswith("liveeq|")]
@@ -142,8 +143,9 @@ check("sidecar records the document param, its bind and the equations using it",
       docs == ["docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80", "docref|eq-margin|cutoff",
                "docref|eq-gap|cutoff", "bind|fig-cutoff|cutoff|cutoff",
                "docparam|window|5|1|25|1|0|5", "docref|eq-lag|window",
-               "bind|fig-smooth|window|window", "bind|fig-kernel|window|window",
-               "bind|fig-lag|window|window"], str(docs))
+               "bind|fig-smooth|window|window", "bind|fig-smooth|steps|steps",
+               "bind|fig-kernel|window|window", "bind|fig-lag|window|window",
+               "bind|fig-steps|brush|steps"], str(docs))
 by_id = {w[1]: w for w in rows}
 # A built-in with no package hook is recorded custom and listed as itself.
 src = os.path.join(os.environ["DEVROOT"], "embed-runtime/src")
