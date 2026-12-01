@@ -95,8 +95,10 @@ export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   const mod = e.ctrlKey || e.metaKey;
   const t = e.target as HTMLElement | null;
   const inEditor = !!t?.closest?.('.cm-editor');
-  // Expand and shrink take Shift+Alt with an arrow, and no Ctrl.
-  if (e.shiftKey && e.altKey && !mod && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+  // Expand and shrink take Shift+Alt with an arrow and no Ctrl, in the editor
+  // only: elsewhere the keys stay with the focused field.
+  const arrow = e.key === 'ArrowRight' || e.key === 'ArrowLeft';
+  if (inEditor && e.shiftKey && e.altKey && !mod && arrow) {
     return e.key === 'ArrowRight' ? 'selection.expand' : 'selection.shrink';
   }
   if (!mod || e.altKey) return null;
