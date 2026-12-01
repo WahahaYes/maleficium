@@ -241,6 +241,12 @@ describe('command registry', () => {
     expect(KEYMAP.some((k) => k.keys === 'Ctrl+H')).toBe(true);
     const ev = { ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, key: 'h' };
     expect(menuChordId(ev as unknown as KeyboardEvent)).toBe('history.show');
+    // Shift+Alt with an arrow steps the selection; with Ctrl it is no chord.
+    const step = { ctrlKey: false, metaKey: false, shiftKey: true, altKey: true };
+    const chord = (o: object) => menuChordId(o as unknown as KeyboardEvent);
+    expect(chord({ ...step, key: 'ArrowRight' })).toBe('selection.expand');
+    expect(chord({ ...step, key: 'ArrowLeft' })).toBe('selection.shrink');
+    expect(chord({ ...step, ctrlKey: true, key: 'ArrowRight' })).toBeNull();
   });
   it('recent projects submenu lists recents, disabled when empty', () => {
     const all = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
