@@ -39,41 +39,32 @@ import { emit } from '../lib/events';
 
 type PreviewTab = 'pdf' | 'article';
 
-export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
-  /** True while a compile runs (article reload stays off). */
-  compiling?: boolean;
-  articleSrc: string | null;
-  articleLoading: boolean;
-  articleError: string | null;
+export interface ArticlePaneProps {
+  src: string | null;
+  loading: boolean;
+  error: string | null;
   /** False with no compiled output to read. */
-  canLoadArticle: boolean;
-  onLoadArticle: () => void;
+  canLoad: boolean;
+  onLoad: () => void;
   /** The caret section's anchor, scrolled to inside the article frame. */
-  articleAnchor: string | null;
+  anchor: string | null;
   /** Fires when the caret section is posted into the article frame. */
-  onArticleSync: (anchorId: string) => void;
+  onSync: (anchorId: string) => void;
   /** Fires when the bytes' Approve button asks for a widget. */
-  onApproveArticle: (widgetId: string) => void;
+  onApproveRequest: (widgetId: string) => void;
   /** Pending-approval sentence naming the held items, or null when none. */
   approvalText: string | null;
   /** Opens View > Widgets to review the held items. */
   onReviewApprovals: () => void;
 }
 
-export default function PreviewPane({
-  compiling = false,
-  articleSrc,
-  articleLoading,
-  articleError,
-  canLoadArticle,
-  onLoadArticle,
-  articleAnchor,
-  onArticleSync,
-  onApproveArticle,
-  approvalText,
-  onReviewApprovals,
-  ...pdf
-}: PreviewPaneProps) {
+export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
+  /** True while a compile runs (article reload stays off). */
+  compiling?: boolean;
+  article: ArticlePaneProps;
+}
+
+export default function PreviewPane({ compiling = false, article, ...pdf }: PreviewPaneProps) {
   const [tab, setTab] = useState<PreviewTab>('pdf');
   const [articleZoom, setArticleZoom] = useState(100);
   const [articleMode, setArticleMode] = useState<ArticleMode>(loadArticleMode);
@@ -84,13 +75,13 @@ export default function PreviewPane({
     // First visit loads the article; later visits keep what is shown.
     if (
       next === 'article' &&
-      canLoadArticle &&
+      article.canLoad &&
       !compiling &&
-      !articleSrc &&
-      !articleLoading &&
-      !articleError
+      !article.src &&
+      !article.loading &&
+      !article.error
     ) {
-      onLoadArticle();
+      article.onLoad();
     }
   };
 
@@ -126,8 +117,8 @@ export default function PreviewPane({
               aria-label="Reload article"
               title={compiling ? 'Unavailable while compiling' : 'Reload article'}
               startIcon={<RefreshIcon fontSize="small" />}
-              onClick={onLoadArticle}
-              disabled={compiling || articleLoading || !canLoadArticle}
+              onClick={article.onLoad}
+              disabled={compiling || article.loading || !article.canLoad}
             >
               Reload
             </Button>
@@ -187,18 +178,18 @@ export default function PreviewPane({
         />
       ) : (
         <ArticleView
-          src={articleSrc}
-          loading={articleLoading}
-          error={articleError}
-          canLoad={canLoadArticle}
+          src={article.src}
+          loading={article.loading}
+          error={article.error}
+          canLoad={article.canLoad}
           compiling={compiling}
           zoomPercent={articleZoom}
-          onLoad={onLoadArticle}
-          anchorId={articleAnchor}
-          onSync={onArticleSync}
-          onApproveRequest={onApproveArticle}
-          approvalText={approvalText}
-          onReviewApprovals={onReviewApprovals}
+          onLoad={article.onLoad}
+          anchorId={article.anchor}
+          onSync={article.onSync}
+          onApproveRequest={article.onApproveRequest}
+          approvalText={article.approvalText}
+          onReviewApprovals={article.onReviewApprovals}
           mode={resolveArticleMode(articleMode, appDark)}
         />
       )}
