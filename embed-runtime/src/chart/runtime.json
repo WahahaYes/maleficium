@@ -43,7 +43,7 @@
     },
     {
       "name": "vega-lite",
-      "version": "6.4.3",
+      "version": "6.5.0",
       "license": "BSD-3-Clause",
       "source": "https://www.npmjs.com/package/vega-lite"
     },
