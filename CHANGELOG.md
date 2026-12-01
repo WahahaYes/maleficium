@@ -65,6 +65,13 @@
 - **Bundles record their source.** The manifest's `source.digest` covers the project's source files and the export's profile and main file, so a site that keeps an old export can tell whether it still matches its source.
 - **Anchors a host can rely on.** A bundle keeps one `<title>`, one plain `<main>` and its policy first in `<head>`, in every future format, so a site can add its own head tags and links to exports it keeps for years. See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **Drop the version-of-record line.** `\maleficiumreaderpdfnote{off}` removes "paper.pdf is the version of record." from the exported page. The PDF still ships.
+- **A runtime may take no sources.** A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}` (contract 3) and needs no samples. Its widget takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}`. See [A runtime with no sources](docs/RUNTIMES.md#a-runtime-with-no-sources).
+- **The main argument is the primary source.** Naming the runtime's primary role in `sources=` with the main argument's file again is now the same source, where the export used to refuse it. Another file there is still an error, and the compile's diagnostics and `widget` `check` now report it in the export's words, as they do everything the export would refuse about a widget's sources and options: an undeclared role or option, a wrong extension, a missing primary file, a file outside the project or over its role's size cap. `widget` `check` on a custom widget reports its runtime's approval.
+
+### Fixes
+
+- **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
+- **Posters and renders say what a headless host needs.** On Linux with no display, `runtime_read` `render` and compile-time posters say they need a desktop session (or `xvfb-run`), that validate, install and live export still work, and to ask the user to render or approve the runtime instead. A render that times out names the bridge step it waited for.
 
 ### For contributors
 
