@@ -39,7 +39,7 @@ The CLI never sees the real `~/.claude`. Each run gets an empty scratch `HOME` a
 - `--strict-mcp-config` with a config naming only `maleficium`, so no other MCP server, including managed ones, is reachable.
 - `--allowedTools`: the server's tools, read from its `tools/list`, plus the file tools. Anything else is denied, not prompted.
 - `--tools`: trims the advertised built-in tools, which otherwise dominate prompt cost.
-- `bwrap`: the host is read-only except the run dir.
+- `bwrap`: the host is read-only except the run dir; `$HOME`, `/var/tmp` and the host's TeX engines and trees are hidden, so the agent compiles only through the server. `--self-test` checks both.
 
 A failure caused by a confusing tool description or error message is a finding about the MCP server, not the model.
 

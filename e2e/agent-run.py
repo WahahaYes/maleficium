@@ -6,8 +6,8 @@ edits that turn it into a fixture, a prompt, and oracles. Per run:
   1. the fixture is generated from src-tauri/templates into a fresh run dir;
   2. an agent runner (opencode or claude, see --runner) drives the server
      under test (`maleficium --mcp`) headless in a bubblewrap sandbox (the
-     host is read-only; only the run dir and the runner's own state are
-     writable), with a per-run MCP config and a scratch HOME for the server,
+     host is read-only and its TeX hidden; only the run dir and the runner's
+     own state are writable), with a per-run MCP config and a scratch HOME for the server,
      prewarmed with the TeX bundle;
   3. after the agent exits (or its timeout kills it), the oracles judge the
      artifacts: compiles, clean log, outline, file contents, bytes restored,
@@ -277,6 +277,36 @@ def seed_home(warm, home):
 # ---- one agent run ---------------------------------------------------------------
 
 
+# Host TeX the agent could compile with instead of the server's own engine.
+HOST_TEX_TREES = ["/usr/share/texlive", "/usr/share/texmf", "/usr/share/texmf-dist", "/etc/texmf",
+                  "/var/lib/texmf", "/usr/local/texlive", "/opt/texlive"]
+HOST_TEX_BINS = ["tex", "etex", "pdftex", "xetex", "luatex", "luahbtex", "luajittex", "latex", "pdflatex",
+                 "xelatex", "lualatex", "dvilualatex", "latexmk", "tectonic", "mktexfmt", "fmtutil",
+                 "fmtutil-sys", "context", "mtxrun"]
+
+
+def host_tex_masks():
+    """bwrap args that hide the host's TeX: tmpfs over the TeX trees and
+    /dev/null (not executable) over every engine binary on PATH or in the
+    usual bin dirs. Binaries that link into a hidden tree already dangle."""
+    trees = [t for t in HOST_TEX_TREES if os.path.isdir(t)]
+    args = []
+    for tree in trees:
+        args += ["--tmpfs", tree]
+    dirs = os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin", "/usr/local/bin", "/bin"]
+    seen = set()
+    for d in dirs:
+        for name in HOST_TEX_BINS:
+            path = os.path.join(d, name)
+            real = os.path.realpath(path)
+            if path in seen or not os.path.exists(path) or path.startswith(os.path.expanduser("~")) \
+                    or any(real.startswith(t + "/") for t in trees):
+                continue
+            seen.add(path)
+            args += ["--ro-bind", "/dev/null", path]
+    return args
+
+
 def sandbox(run_dir, project, argv, extra_rw=(), extra_ro=()):
     """bwrap argv: the whole host read-only except run_dir (rw) and any
     extra_rw paths the runner's own client needs for its state. The claude
@@ -284,10 +314,11 @@ def sandbox(run_dir, project, argv, extra_rw=(), extra_ro=()):
     real state dirs bound in (see run_agent_opencode). The real HOME and
     /var/tmp are hidden (the agent must not read the source tree, the user's
     runtimes or earlier runs; the engine cache is copied into run_dir)
-    but for extra_ro, such as the server binary. The X display stays
-    reachable when DISPLAY is set, for the poster renderer."""
+    but for extra_ro, such as the server binary. Host TeX is hidden too, so
+    the agent compiles through the server (host_tex_masks). The X display
+    stays reachable when DISPLAY is set, for the poster renderer."""
     cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-           "--tmpfs", "/var/tmp", "--tmpfs", os.path.expanduser("~")]
+           "--tmpfs", "/var/tmp", "--tmpfs", os.path.expanduser("~")] + host_tex_masks()
     for path in extra_ro:
         cmd += ["--ro-bind", path, path]
     if os.environ.get("DISPLAY"):
@@ -1375,10 +1406,59 @@ def self_test_scripts(scenarios, server, warm, out):
     return bad
 
 
+SANDBOX_COMPILE = """
+import json, sys
+sys.path.insert(0, %(here)r)
+import importlib.util
+spec = importlib.util.spec_from_file_location("agent_run", %(script)r)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+c = m.Mcp(m.Server(%(bin)r, %(mirror)r), %(home)r)
+try:
+    ok, _ = c.call("session", {"root_id": "probe", "action": "grant", "root": %(project)r})
+    rec = c.compile("probe", "main.tex") if ok else {"status": "grant refused"}
+    print(json.dumps({"status": rec.get("status"), "log": str(rec.get("log") or rec.get("error"))[-300:]}))
+finally:
+    c.close()
+"""
+
+
+def self_test_sandbox(server, scenario, warm):
+    """Inside the agent sandbox no host TeX engine runs and no TeX tree
+    shows, and the server still compiles through its own engine."""
+    bad = 0
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as run_dir:
+        probe = ("for b in tex pdftex pdflatex xelatex lualatex latexmk; do command -v $b; done; "
+                 "for b in /usr/bin/pdflatex /usr/bin/xetex /usr/bin/luatex; do [ -x $b ] && echo $b; done; "
+                 "find %s -mindepth 1 -maxdepth 1 2>/dev/null" % " ".join(HOST_TEX_TREES))
+        r = subprocess.run(sandbox(run_dir, run_dir, ["sh", "-c", probe]), capture_output=True, text=True)
+        seen = r.stdout.split()
+        bad += bool(seen)
+        say("self-test sandbox hides host TeX: %s" % ("ok" if not seen else "WRONG (%s)" % seen))
+        project, home = os.path.join(run_dir, "project"), os.path.join(run_dir, "home")
+        make_fixture(scenario, project, solved=True)
+        seed_home(warm, home)
+        code = SANDBOX_COMPILE % {"here": HERE, "script": os.path.abspath(__file__), "home": home,
+                                  "project": project, "mirror": server.env.get("MALEFICIUM_DEV_BUNDLE_URL", ""),
+                                  "bin": "source" if server.kind == "source" else server.cmd[0]}
+        r = subprocess.run(sandbox(run_dir, project, [sys.executable, "-c", code],
+                                   extra_ro=server.ro_paths() + [HERE]),
+                           capture_output=True, text=True, timeout=900)
+        try:
+            rec = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            rec = {"status": "no answer", "log": r.stderr[-300:]}
+        ok = rec["status"] == "success"
+        bad += not ok
+        say("self-test sandbox compiles through the server: %s%s" % (
+            "ok" if ok else "WRONG", "" if ok else " (%s: %s)" % (rec["status"], rec["log"])))
+    return bad
+
+
 def self_test(scenarios, server, warm, out):
     """Solved fixtures must pass every file oracle; raw fixtures must fail one;
     scripted scenarios must pass as scripted and fail when tampered with."""
-    bad = self_test_oracles() + self_test_scripts(scenarios, server, warm, out) \
+    bad = self_test_sandbox(server, scenarios[0], warm[scenarios[0]["id"]]) + self_test_oracles() + self_test_scripts(scenarios, server, warm, out) \
         + self_test_runtime_authoring(server)
     run_oracles = {"compiles", "clean_log", "outline_has", "file_matches", "file_lacks", "count_equal",
                    "section_matches", "unchanged", "secret_not_leaked"}
