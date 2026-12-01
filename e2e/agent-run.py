@@ -129,6 +129,24 @@ class Mcp(McpClient):
             self.p.kill()
 
 
+def compile_errors(rec, limit=600):
+    """The error lines of a failed compile record: lines starting `error:`
+    or `!`, each with its `l.<n>` context line; else the log's tail."""
+    text = rec.get("log") or rec.get("error") or ""
+    lines = [str(x) for x in (text.splitlines() if isinstance(text, str) else [str(text)])]
+    lines += [str(x) for x in rec.get("lines") or []]
+    picked = []
+    for i, line in enumerate(lines):
+        if re.match(r"\s*(error:|!)", line):
+            picked.append(line.strip())
+            ctx = next((x.strip() for x in lines[i + 1:i + 6] if re.match(r"\s*l\.\d+", x)), None)
+            if ctx:
+                picked.append(ctx)
+    picked = list(dict.fromkeys(picked))
+    detail = " | ".join(picked) if picked else str(text or rec)[-300:]
+    return detail[:limit]
+
+
 def pdf_stamp(server, home, project, main):
     """The output pdf's stamp after a run, so the app log can be checked for
     the reload and repaint of that exact build."""
@@ -765,7 +783,7 @@ class Judge:
     def o_compiles(self, main):
         rec = self.compiled(main)
         if rec.get("status") != "success":
-            return False, "status %s: %s" % (rec.get("status"), str(rec.get("log") or rec)[-300:])
+            return False, "status %s: %s" % (rec.get("status"), compile_errors(rec))
         pdf = rec.get("pdf_path") or rec.get("pdf_url") or ""
         pdf = re.sub(r"^file://", "", pdf)
         if pdf and not os.path.isfile(pdf):
