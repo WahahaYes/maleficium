@@ -59,7 +59,7 @@ fn live_maths(html: &str) -> Vec<MathSpan> {
 }
 
 /// The article text of a shown value: a math minus for the sign.
-fn text(shown: &str) -> String {
+pub(crate) fn text(shown: &str) -> String {
     match shown.strip_prefix('-') {
         Some(rest) => format!("\u{2212}{rest}"),
         None => shown.to_string(),

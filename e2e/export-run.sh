@@ -511,6 +511,30 @@ MALEFICIUM_RUNTIME_PROOF_BAD="$BAD_PROOF" cargo test -q --manifest-path "$DEVROO
   || fail "cannot regenerate the bad-cdn proof bundle"
 [ -s "$BAD_PROOF" ] || fail "bad-cdn proof bundle missing after the test: $BAD_PROOF"
 
+# Kit delivery over a proof pair (bundle/tests.rs writes the single-file and
+# folder exports of one paper with MALEFICIUM_KIT_PROOF set): two custom
+# widgets listing kit modules, which the reader splices in at mount, over
+# synthetic modules and again over the kit this build embeds.
+KIT_PROOF="$SCRATCH/out/kit-proof"
+MALEFICIUM_KIT_PROOF="$KIT_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib kit_modules_are_stored_once \
+  || fail "cannot regenerate the kit proof bundles"
+[ -s "$KIT_PROOF/kit-single.html" ] && [ -s "$KIT_PROOF/kit-folder/index.html" ] || fail "kit proof bundles missing after the test"
+[ -s "$KIT_PROOF/kit-real-single.html" ] && [ -s "$KIT_PROOF/kit-real-folder/index.html" ] || fail "real-kit proof bundles missing after the test"
+
+# Widget-owned params over a proof pair (MALEFICIUM_PARAMS_PROOF): series@1
+# exports its cursor as a document param and a chart follows it.
+PARAMS_PROOF="$SCRATCH/out/params-proof"
+MALEFICIUM_PARAMS_PROOF="$PARAMS_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib a_widget_exports_its_param \
+  || fail "cannot regenerate the params proof bundles"
+[ -s "$PARAMS_PROOF/params-single.html" ] && [ -s "$PARAMS_PROOF/params-folder/index.html" ] || fail "params proof bundles missing after the test"
+
+# extends over a proof bundle (MALEFICIUM_EXTENDS_PROOF): chart-tip@1 is
+# chart@1 with its tooltip part replaced.
+EXTENDS_PROOF="$SCRATCH/out/extends-proof.html"
+MALEFICIUM_EXTENDS_PROOF="$EXTENDS_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib a_runtime_extending_chart \
+  || fail "cannot regenerate the extends proof bundle"
+[ -s "$EXTENDS_PROOF" ] || fail "extends proof bundle missing after the test"
+
 # The reader page, in each headless browser, over the bundles just
 # exported, then the declared-origin cells over the two-widget variant.
 for browser in chromium firefox webkit; do
@@ -519,7 +543,11 @@ for browser in chromium firefox webkit; do
     --embed-single "$SCRATCH/out/embed-single.html" --embed-folder "$SCRATCH/out/embed-folder" \
     --embed-ports "$(cat "$SCRATCH/embed/ports")" \
     --cert "$SCRATCH/embed/cert.pem" --key "$SCRATCH/embed/key.pem" \
-    --custom-proof "$PROOF" --custom-proof-bad "$BAD_PROOF" || fail "reader run failed in $browser"
+    --custom-proof "$PROOF" --custom-proof-bad "$BAD_PROOF" \
+    --kit-single "$KIT_PROOF/kit-single.html" --kit-folder "$KIT_PROOF/kit-folder" \
+    --kit-real-single "$KIT_PROOF/kit-real-single.html" --kit-real-folder "$KIT_PROOF/kit-real-folder" \
+    --params-single "$PARAMS_PROOF/params-single.html" --params-folder "$PARAMS_PROOF/params-folder" \
+    --extends-proof "$EXTENDS_PROOF" || fail "reader run failed in $browser"
 done
 
 # Contract 2 WASM cells: wasm-sum@1 declaring and live, heatmap@1 as the

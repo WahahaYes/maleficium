@@ -46,6 +46,8 @@
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=stl-viewer@1,  % no poster=: the runtime proposes one
 %     alt={...}]{models/part.stl}
+%   \interactiveruntime[runtime=lag-readout@1,  % a runtime with no sources
+%     alt={...}, bind={window=window}]{}
 %
 % Sidecar line (pipe-separated, one per widget):
 %   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
@@ -54,7 +56,8 @@
 % as the type and its own source roles. A custom runtime's widget has type
 % custom, runtime <name>@<major> and its
 % main argument under the reserved role primary (the runtime names the role
-% when the exporter binds it; this package needs no runtime installed).
+% when the exporter binds it; this package needs no runtime installed). An
+% empty main argument, {}, records no primary: a runtime with no sources.
 % Recorded values never contain |, # or braces; dimensions ride as pt.
 %
 % Theme lines (written at the end of the document, see "theme" below):
@@ -177,6 +180,11 @@
 \define@key{mfwrt}{id}{\def\mfw@id{#1}}
 \define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
 \define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
+% bind={<local>=<name>,...}: document params the widget follows ("document
+% params" below). The built-in kinds read the mfw family, so it is there too;
+% \interactive refuses it.
+\define@key{mfwrt}{bind}{\def\mfw@rt@binds{#1}}
+\define@key{mfw}{bind}{\def\mfw@rt@binds{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
@@ -184,6 +192,7 @@
   \def\mfw@p@camera{}\def\mfw@p@size{}\def\mfw@p@background{}\def\mfw@p@scale{}%
   \def\mfw@p@at{}%
   \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
+  \def\mfw@rt@binds{}%
 }
 % The text alternative is required: it becomes the HTML img alt.
 \newcommand{\mfw@needalt}{%
@@ -338,7 +347,7 @@
   { \mfw_match:Nn #1 { \A[a-z][a-z0-9]{0,23}\Z } }
 \cs_new_protected:Npn \mfw@rt@isreservedkey #1
   { \mfw_match:Nn #1
-    { \A(?:runtime|poster|height|width|id|alt|sources|primary|inline|plate)\Z } }
+    { \A(?:runtime|poster|height|width|id|alt|sources|primary|inline|plate|bind)\Z } }
 % A role is a plain word and never the reserved primary.
 \cs_new_protected:Npn \mfw@rt@isrole #1
   {
@@ -362,6 +371,9 @@
 % Append ,<key>=<value> (macros \mfw@rt@k and \mfw@rt@v, kept verbatim) to #1.
 \cs_new_protected:Npn \mfw@rt@add #1
   { \tl_put_right:Nx #1 { , \exp_not:V \mfw@rt@k = \exp_not:V \mfw@rt@v } }
+% Drop the leading comma \mfw@rt@add leaves on a list that started empty.
+\cs_new_protected:Npn \mfw@rt@nolead #1
+  { \regex_replace_once:nnN { \A , } { } #1 }
 % Run \mfw@rt@... item handler #1 on every entry of the comma list in macro #2
 % (spaces round an entry are trimmed, empty entries skipped).
 \cs_new_protected:Npn \mfw@rt@map #1 #2
@@ -577,11 +589,22 @@
 \bool_new:N \l_mfw_leq_undef_bool
 \bool_new:N \l_mfw_leq_room_bool
 \bool_new:N \l_mfw_leq_grows_bool
-% Each param's fields, keyed by its name.
+% Each param's fields, keyed by its name: an equation's (scope leq) and the
+% document's (scope doc). An equation that uses a document param copies its
+% fields in and lists its name in \g_mfw_leq_docrefs_seq.
 \clist_map_inline:nn { default, min, max, step, places, shown }
-  { \prop_new:c { g_mfw_leq_#1_prop } }
+  {
+    \prop_new:c { g_mfw_leq_#1_prop }
+    \prop_new:c { g_mfw_doc_#1_prop }
+  }
+\seq_new:N \g_mfw_doc_params_seq
+\seq_new:N \g_mfw_leq_docrefs_seq
+\tl_new:N \l_mfw_scope_tl
+\tl_new:N \l_mfw_scope_where_tl
 \cs_new:Npn \mfw_leq_field:nn #1 #2 { \prop_item:cn { g_mfw_leq_#2_prop } {#1} }
 \cs_generate_variant:Nn \mfw_leq_field:nn { V }
+\cs_new:Npn \mfw_doc_field:nn #1 #2 { \prop_item:cn { g_mfw_doc_#2_prop } {#1} }
+\cs_generate_variant:Nn \mfw_doc_field:nn { V }
 \keys_define:nn { mfw/liveequation } {
   id .tl_set:N = \l_mfw_leq_id_tl,
   alt .tl_set:N = \l_mfw_leq_alt_tl,
@@ -619,6 +642,7 @@
     { \mfw_leq_error:n { character~`|'~is~not~allowed~in~alt } }
   % Pass 1: collect the params and the label.
   \seq_gclear:N \g_mfw_leq_params_seq
+  \seq_gclear:N \g_mfw_leq_docrefs_seq
   \clist_map_inline:nn { default, min, max, step, places, shown }
     { \prop_gclear:c { g_mfw_leq_##1_prop } }
   \tl_gclear:N \g_mfw_leq_label_tl
@@ -632,8 +656,9 @@
     {
       \mfw_leq_error:n
         {
-          liveequation~\l_mfw_leq_id_tl \space declares~no~param:~give~one~as~
-          \token_to_str:N \maleficiumparam {name}{default}[min,max,step]
+          liveequation~\l_mfw_leq_id_tl \space declares~or~uses~no~param:~give~one~as~
+          \token_to_str:N \maleficiumparam {name}{default}[min,max,step],~or~use~a~
+          document~param~as~\token_to_str:N \maleficiumparam {name}
         }
     }
   \tl_clear:N \l_mfw_leq_defaults_tl
@@ -651,38 +676,97 @@
 
 % \maleficiumparam{name} then, only when a brace group follows at once, the
 % default and the optional range.
+% Inside a liveequation it is the equation's param, or a document param the
+% equation uses; outside one it is a document param, in text.
 \NewDocumentCommand \maleficiumparam { m } {
-  \bool_if:NF \l_mfw_leq_in_bool
-    { \mfw_leq_error:n { \token_to_str:N \maleficiumparam \space is~only~allowed~inside~liveequation } }
   \str_set:Nx \l_mfw_leq_name_str { \tl_trim_spaces:n {#1} }
-  \peek_catcode:NTF \c_group_begin_token { \mfw_leq_param_declared:wn } { \mfw_leq_param:nn { } { } }
+  \bool_if:NTF \l_mfw_leq_in_bool
+    {
+      \peek_catcode:NTF \c_group_begin_token
+        { \mfw_leq_param_declared:wn } { \mfw_leq_param:nn { } { } }
+    }
+    {
+      \peek_catcode:NTF \c_group_begin_token
+        { \mfw_doc_param_declared:wn } { \mfw_doc_param:nn { } { } }
+    }
 }
 \NewDocumentCommand \mfw_leq_param_declared:wn { m o } { \mfw_leq_param:nn { {#1} } { {#2} } }
+\NewDocumentCommand \mfw_doc_param_declared:wn { m o } { \mfw_doc_param:nn { {#1} } { {#2} } }
 % #1 empty or {default}, #2 empty or {range} (that range -NoValue- when not given).
 \cs_new_protected:Npn \mfw_leq_param:nn #1 #2 {
   \bool_if:NTF \l_mfw_leq_scan_bool
-    { \tl_if_empty:nF {#1} { \mfw_leq_declare:nn #1 #2 } }
+    {
+      \tl_if_empty:nTF {#1}
+        { \mfw_leq_use_doc: }
+        {
+          \tl_set:Nn \l_mfw_scope_tl { leq }
+          \tl_set:Nn \l_mfw_scope_where_tl { this~equation }
+          \prop_if_in:cVT { g_mfw_doc_default_prop } \l_mfw_leq_name_str
+            {
+              \mfw_leq_error:n
+                {
+                  param~`\l_mfw_leq_name_str'~is~a~document~param:~write~
+                  \token_to_str:N \maleficiumparam {\l_mfw_leq_name_str}~to~use~it~here
+                }
+            }
+          \mfw_leq_declare:nn #1 #2
+        }
+    }
     {
       \prop_if_in:cVTF { g_mfw_leq_shown_prop } \l_mfw_leq_name_str
         { \mfw_leq_typeset:x { \mfw_leq_field:Vn \l_mfw_leq_name_str { shown } } }
         {
           \mfw_leq_error:n
             {
-              param~`\l_mfw_leq_name_str'~has~no~default~in~this~equation:~give~it~once~as~
+              param~`\l_mfw_leq_name_str'~has~no~default~in~this~equation~and~is~not~a~
+              document~param:~give~it~once~as~
               \token_to_str:N \maleficiumparam {\l_mfw_leq_name_str}{default}[min,max,step]
             }
         }
     }
 }
-% Declare param \l_mfw_leq_name_str with default #1 and range #2 (or -NoValue-).
+% While scanning an equation: \l_mfw_leq_name_str written without a default
+% names a document param when the equation declares none of that name; copy
+% its fields in, once.
+\cs_new_protected:Npn \mfw_leq_use_doc: {
+  \prop_if_in:cVF { g_mfw_leq_default_prop } \l_mfw_leq_name_str
+    {
+      \prop_if_in:cVT { g_mfw_doc_default_prop } \l_mfw_leq_name_str
+        {
+          \seq_gput_right:NV \g_mfw_leq_params_seq \l_mfw_leq_name_str
+          \seq_gput_right:NV \g_mfw_leq_docrefs_seq \l_mfw_leq_name_str
+          \clist_map_inline:nn { default, min, max, step, places, shown }
+            {
+              \prop_gput:cVx { g_mfw_leq_##1_prop } \l_mfw_leq_name_str
+                { \mfw_doc_field:Vn \l_mfw_leq_name_str {##1} }
+            }
+        }
+    }
+}
+% Declare param \l_mfw_leq_name_str in scope \l_mfw_scope_tl (leq or doc)
+% with default #1 and range #2 (or -NoValue-).
 \cs_new_protected:Npn \mfw_leq_declare:nn #1 #2 {
   \regex_match:nVF { \A[A-Za-z][A-Za-z0-9]*\Z } \l_mfw_leq_name_str
     { \mfw_leq_error:n { param~name~`\l_mfw_leq_name_str'~is~not~letters,~then~letters~or~digits } }
   \exp_args:Nxx \str_if_in:nnT { , \clist_use:Nn \c_mfw_leq_fns_clist { , } , pi , }
     { , \l_mfw_leq_name_str , }
     { \mfw_leq_error:n { param~name~`\l_mfw_leq_name_str'~is~a~function~or~pi } }
-  \prop_if_in:cVT { g_mfw_leq_default_prop } \l_mfw_leq_name_str
-    { \mfw_leq_error:n { param~`\l_mfw_leq_name_str'~is~declared~twice~in~this~equation } }
+  \str_if_eq:VnT \l_mfw_scope_tl { doc }
+    {
+      \regex_match:nVF { \A[a-z][a-z0-9]{0,23}\Z } \l_mfw_leq_name_str
+        {
+          \mfw_leq_error:n
+            {
+              document~param~name~`\l_mfw_leq_name_str'~is~not~a~lowercase~letter~then~
+              up~to~23~lowercase~letters~or~digits
+            }
+        }
+    }
+  \prop_if_in:cVT { g_mfw_ \l_mfw_scope_tl _default_prop } \l_mfw_leq_name_str
+    {
+      \mfw_leq_error:n
+        { param~`\l_mfw_leq_name_str'~is~declared~twice~in~\l_mfw_scope_where_tl }
+    }
   \IfNoValueTF {#2}
     { \mfw_leq_error:n { param~`\l_mfw_leq_name_str'~needs~its~range:~[min,max,step] } }
     {
@@ -719,14 +803,16 @@
       \mfw_leq_places:nN {#4} \l_tmpb_int
       \int_set:Nn \l_mfw_leq_places_int { \int_max:nn { \l_tmpa_int } { \l_tmpb_int } }
       \mfw_leq_eval:nnn {#1} { } { \int_use:N \l_mfw_leq_places_int }
-      \seq_gput_right:NV \g_mfw_leq_params_seq \l_mfw_leq_name_str
-      \prop_gput:cVx { g_mfw_leq_default_prop } \l_mfw_leq_name_str {#1}
-      \prop_gput:cVx { g_mfw_leq_min_prop } \l_mfw_leq_name_str {#2}
-      \prop_gput:cVx { g_mfw_leq_max_prop } \l_mfw_leq_name_str {#3}
-      \prop_gput:cVx { g_mfw_leq_step_prop } \l_mfw_leq_name_str {#4}
-      \prop_gput:cVx { g_mfw_leq_places_prop } \l_mfw_leq_name_str
+      \seq_gput_right:cV { g_mfw_ \l_mfw_scope_tl _params_seq } \l_mfw_leq_name_str
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _default_prop } \l_mfw_leq_name_str {#1}
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _min_prop } \l_mfw_leq_name_str {#2}
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _max_prop } \l_mfw_leq_name_str {#3}
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _step_prop } \l_mfw_leq_name_str {#4}
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _places_prop } \l_mfw_leq_name_str
         { \int_use:N \l_mfw_leq_places_int }
-      \prop_gput:cVx { g_mfw_leq_shown_prop } \l_mfw_leq_name_str { \l_mfw_leq_out_tl }
+      \prop_gput:cVx { g_mfw_ \l_mfw_scope_tl _shown_prop } \l_mfw_leq_name_str
+        { \l_mfw_leq_out_tl }
+      \str_if_eq:VnT \l_mfw_scope_tl { doc } { \mfw_doc_record: }
     }
     {
       \mfw_leq_error:n
@@ -809,18 +895,142 @@
     }
   \seq_map_inline:Nn \g_mfw_leq_params_seq
     {
-      \iow_now:Nx \mfw@sidecar
+      \seq_if_in:NnTF \g_mfw_leq_docrefs_seq {##1}
+        { \iow_now:Nx \mfw@sidecar { docref | \l_mfw_leq_id_tl | ##1 } }
         {
-          param | \l_mfw_leq_id_tl | ##1
-          | \mfw_leq_field:nn {##1} { default } | \mfw_leq_field:nn {##1} { min }
-          | \mfw_leq_field:nn {##1} { max } | \mfw_leq_field:nn {##1} { step }
-          | \mfw_leq_field:nn {##1} { places } | \mfw_leq_field:nn {##1} { shown }
+          \iow_now:Nx \mfw@sidecar
+            {
+              param | \l_mfw_leq_id_tl | ##1
+              | \mfw_leq_field:nn {##1} { default } | \mfw_leq_field:nn {##1} { min }
+              | \mfw_leq_field:nn {##1} { max } | \mfw_leq_field:nn {##1} { step }
+              | \mfw_leq_field:nn {##1} { places } | \mfw_leq_field:nn {##1} { shown }
+            }
         }
     }
   \seq_map_inline:Nn \g_mfw_leq_results_seq { \mfw_leq_record_result:nnnn ##1 }
 }
 \cs_new_protected:Npn \mfw_leq_record_result:nnnn #1 #2 #3 #4
   { \iow_now:Nx \mfw@sidecar { result | \l_mfw_leq_id_tl | #1 | #2 | #3 | #4 } }
+
+% -- document params ------------------------------------------------------------
+%   \maleficiumparam{<name>}{<default>}[<min>,<max>,<step>]
+%                     outside a liveequation: declare a document param and
+%                     typeset its default, in text
+%   \maleficiumparam{<name>}   typeset it again; inside a liveequation, the
+%                     equation uses it as one of its params
+%   \paramcontrol{<name>}      where the article places its control; the PDF
+%                     typesets the default
+%   \interactiveruntime[bind={<local>=<name>, ...}]
+%                     the widget follows the param under its own local name,
+%                     or exports its runtime's param <local> as <name>
+% A document param is declared before any use, and its name is a lowercase
+% letter then up to 23 lowercase letters or digits. Its numbers follow the
+% equation rules above. Sidecar lines (docparam when declared, bind after
+% its widget's line; an equation records a document param it uses as docref):
+%   docparam|<name>|<default>|<min>|<max>|<step>|<places>|<shown>
+%   paramcontrol|<name>               (each \paramcontrol, after its docparam)
+%   bind|<widget id>|<local>|<name>
+%   docref|<equation id>|<name>
+\cs_new_protected:Npn \mfw_doc_param:nn #1 #2 {
+  \mode_if_math:T
+    {
+      \mfw_leq_error:n
+        {
+          \token_to_str:N \maleficiumparam \space outside~a~liveequation~is~for~text:~
+          use~it~outside~math,~or~inside~a~liveequation
+        }
+    }
+  \tl_if_empty:nTF {#1}
+    {
+      \mfw_doc_if_declared:VTF \l_mfw_leq_name_str
+        { \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } } }
+        { }
+    }
+    {
+      \tl_set:Nn \l_mfw_scope_tl { doc }
+      \tl_set:Nn \l_mfw_scope_where_tl { this~document }
+      \mfw_leq_declare:nn #1 #2
+      \prop_if_in:cVT { g_mfw_doc_shown_prop } \l_mfw_leq_name_str
+        { \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } } }
+    }
+}
+% Whether document param #1 is declared; when not, an error says how.
+\prg_new_protected_conditional:Npnn \mfw_doc_if_declared:n #1 { TF } {
+  \prop_if_in:cnTF { g_mfw_doc_default_prop } {#1}
+    { \prg_return_true: }
+    {
+      \mfw_leq_error:n
+        {
+          document~param~`#1'~is~not~declared~yet:~declare~it~first~as~
+          \token_to_str:N \maleficiumparam {#1}{default}[min,max,step]
+        }
+      \prg_return_false:
+    }
+}
+\prg_generate_conditional_variant:Nnn \mfw_doc_if_declared:n { V } { TF }
+\cs_new_protected:Npn \mfw_doc_record: {
+  \mfw@open@sidecar
+  \iow_now:Nx \mfw@sidecar
+    {
+      docparam | \l_mfw_leq_name_str
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { default }
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { min }
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { max }
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { step }
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { places }
+      | \mfw_doc_field:Vn \l_mfw_leq_name_str { shown }
+    }
+}
+% A value in text: a math minus for the sign.
+\cs_new_protected:Npn \mfw_doc_typeset:n #1 {
+  \tl_if_head_eq_charcode:nNTF {#1} - { \ensuremath{-} \tl_tail:n {#1} } {#1}
+}
+\cs_generate_variant:Nn \mfw_doc_typeset:n { x }
+\NewDocumentCommand \paramcontrol { m } {
+  \bool_if:NT \l_mfw_leq_in_bool
+    {
+      \mfw_leq_error:n
+        { \token_to_str:N \paramcontrol \space goes~outside~a~liveequation }
+    }
+  \str_set:Nx \l_mfw_leq_name_str { \tl_trim_spaces:n {#1} }
+  \mfw_doc_if_declared:VTF \l_mfw_leq_name_str
+    {
+      \mfw@open@sidecar
+      \iow_now:Nx \mfw@sidecar { paramcontrol | \l_mfw_leq_name_str }
+      \mfw_doc_typeset:x { \mfw_doc_field:Vn \l_mfw_leq_name_str { shown } }
+    }
+    { }
+}
+% One bind= entry of widget \mfw@s@id: local=name, local an option-shaped
+% key, name a document param name. The paper may not have declared it: a
+% widget may export one of its runtime's params under it, or follow another
+% widget's export, which only the exporter can tell (it reads runtime.json).
+\cs_new_protected:Npn \mfw@rt@bind #1 {
+  \mfw@rt@kv {#1}
+  \bool_lazy_and:nnTF { \legacy_if_p:n { mfw@rt@eq } } { ! \tl_if_empty_p:N \mfw@rt@v }
+    {
+      \mfw@rt@iskey \mfw@rt@k
+      \legacy_if:nF { mfw@ok }
+        {
+          \mfw_leq_error:n
+            {
+              bind=~local~name~`\mfw@rt@k'~must~be~a~lowercase~letter~then~up~to~23~
+              letters~or~digits
+            }
+        }
+      \str_set:Nx \l_tmpa_str { \mfw@rt@v }
+      \regex_match:nVTF { \A[a-z][a-z0-9]{0,23}\Z } \l_tmpa_str
+        { \iow_now:Nx \mfw@sidecar { bind | \mfw@s@id | \mfw@rt@k | \l_tmpa_str } }
+        {
+          \mfw_leq_error:n
+            {
+              bind=~name~`\l_tmpa_str'~must~be~a~lowercase~letter~then~up~to~23~
+              letters~or~digits
+            }
+        }
+    }
+    { \mfw_leq_error:n { bind=~entry~`#1'~must~be~local=name } }
+}
 
 % Result #1 (places #2, static text #3, formula #4) over each param's range.
 \cs_new_protected:Npn \mfw_leq_sweep_result:nnnn #1 #2 #3 #4 {
@@ -1025,6 +1235,9 @@
   % The line the widget sits in: the reader gives the author's width= as
   % this fraction of its column.
   \immediate\write\mfw@sidecar{line|\mfw@s@id|\the\linewidth}%
+  \ifx\mfw@rt@binds\empty\else
+    \mfw@rt@map\mfw@rt@bind\mfw@rt@binds
+  \fi
   % In a float whose \label has not come yet: wait for it.
   \ifmfw@infloat\ifx\mfw@floatlabel\empty
     \xdef\mfw@pending{\mfw@pending,\mfw@s@id}%
@@ -1470,6 +1683,12 @@
 
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\setkeys{mfw}{#1}%
+  \ifx\mfw@rt@binds\empty\else
+    \PackageError{maleficium-interactive}%
+      {bind= is for \string\interactiveruntime, not \string\interactive}%
+      {Remove bind=.}%
+    \def\mfw@rt@binds{}%
+  \fi
   \mfw@needalt%
   \def\mfw@type{html}%
   \mfw@params{framedomains,resourcedomains}{html}%
@@ -1628,17 +1847,24 @@
   {\csname mfw@kind@\mfw@rt@n\endcsname[#1]{#2}}%
   {\mfw@rt@custom{#2}}%
 }
+% An empty main argument is a runtime that takes no sources.
 \newcommand{\mfw@rt@custom}[1]{%
   \def\mfw@type{custom}%
   \mfw@rt@checkref
   \mfw@needalt
   \mfw@rt@needposter
-  \mfw@needfile{#1}%
-  \def\mfw@rt@v{#1}\mfw@rt@checkcomma{primary}%
+  \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
+  \ifx\mfw@rt@v\empty
+    \def\mfw@srcs{}%
+  \else
+    \mfw@needfile{#1}%
+    \mfw@rt@checkcomma{primary}%
+    \def\mfw@srcs{primary=#1}%
+  \fi
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig
-  \def\mfw@srcs{primary=#1}%
   \mfw@rt@map\mfw@rt@source\mfw@rt@sources
+  \mfw@rt@nolead\mfw@srcs
   \def\mfw@opts{\mfw@dims@opt}%
   \mfw@rt@map\mfw@rt@option\XKV@rm
   \mfw@posterbox{\mfw@runtime}{\mfw@srcs}{\mfw@opts}%

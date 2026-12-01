@@ -324,6 +324,190 @@ const liveOf = (page) =>
   await ctx.close();
 }
 
+// ---- document params ----
+// The playground's `cutoff` (default 0.80, owned by the paper): with scripts
+// off its text, its control's place and the equation using it show the
+// PDF's value. With scripts on its control moves the text, an inline
+// equation, a widget-mode equation and the bound chart (bars at or above
+// the cutoff in the accent colour) together.
+const docOf = (page) =>
+  page.evaluate(() => {
+    const m = document.querySelector('math.m-liveeq-eq-margin');
+    return {
+      texts: [...document.querySelectorAll('.m-docparam-cutoff')].map((t) => t.textContent),
+      control: document.querySelector('.m-paramcontrol-cutoff')?.textContent ?? null,
+      inputs: document.querySelectorAll('.m-paramcontrol-cutoff input').length,
+      eq: m?.querySelector('.m-param-cutoff')?.textContent ?? null,
+      margin: m?.querySelector('.m-result-1')?.textContent ?? null,
+    };
+  });
+const ACCENT = '#2a78d6';
+const accentBars = (frame) =>
+  frame
+    .locator('.mark-rect path')
+    .evaluateAll(
+      (ps, c) => ps.filter((p) => (p.getAttribute('fill') || '').toLowerCase() === c).length,
+      ACCENT,
+    );
+async function ready(page, id) {
+  const fig = page.locator(`figure[data-widget="${id}"]`);
+  await fig.scrollIntoViewIfNeeded();
+  let state = null;
+  for (let i = 0; i < 100 && state !== 'ready'; i++) {
+    await sleep(100);
+    state = await fig.getAttribute('data-state');
+  }
+  return state;
+}
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const d = await docOf(page);
+  check(
+    "scripts off: a document param shows the PDF's value everywhere",
+    d.texts.length === 2 &&
+      d.texts.every((t) => t === '0.80') &&
+      d.control === '0.80' &&
+      d.inputs === 0 &&
+      d.eq === '0.80' &&
+      d.margin === '0.09',
+    JSON.stringify(d),
+  );
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open();
+  let d = await docOf(page);
+  check(
+    'its control becomes a slider and a number box, at the default',
+    d.inputs === 2 && d.texts.every((t) => t === '0.80') && d.margin === '0.09',
+    JSON.stringify(d),
+  );
+  check('the chart bound to it reaches ready', (await ready(page, 'fig-cutoff')) === 'ready');
+  const chart = page.frameLocator('figure[data-widget="fig-cutoff"] iframe').frameLocator('iframe');
+  const before = await accentBars(chart);
+  check('the bound chart starts at the default cutoff', before === 3, String(before));
+  check('the widget-mode equation reaches ready', (await ready(page, 'eq-gap')) === 'ready');
+  const gap = page.frameLocator('figure[data-widget="eq-gap"] iframe').frameLocator('iframe');
+  check(
+    'a widget-mode equation draws no control for a document param',
+    (await gap.locator('input[aria-label="cutoff"]').count()) === 0 &&
+      (await gap.locator('input[aria-label="g"]').count()) === 1,
+  );
+  await page.locator('.m-paramcontrol-cutoff input[type=range]').fill('0.85');
+  d = await docOf(page);
+  check(
+    'moving the control moves its text and the inline equation',
+    d.texts.every((t) => t === '0.85') && d.eq === '0.85' && d.margin === '0.04',
+    JSON.stringify(d),
+  );
+  let after = before;
+  for (let i = 0; i < 50 && after === before; i++) {
+    await sleep(100);
+    after = await accentBars(chart);
+  }
+  check('the bound chart follows the cutoff', after === 2, String(after));
+  const gapText = await gap.locator('.m-result-1').textContent();
+  check('the widget-mode equation follows the cutoff', gapText === '0.14', String(gapText));
+  check(
+    'no csp violations with document params',
+    (await page.evaluate(() => window.__csp)).length === 0,
+  );
+  await ctx.close();
+}
+
+// ---- composed widgets ----
+// The playground's `window` (default 5) is declared by the paper and taken
+// over by smooth@1, a project runtime drawn with kit modules: its kit slider
+// is the only control, and moving it moves the text, a live equation and
+// chart-kernel@1 (chart@1 extended with its own tooltip part), which follows
+// the param: the lags inside the window in the accent colour, and
+// lag-readout@1, a runtime with no sources that shows the lag it implies.
+const windowOf = (page) =>
+  page.evaluate(() => {
+    const m = document.querySelector('math.m-liveeq-eq-lag');
+    return {
+      texts: [...document.querySelectorAll('.m-docparam-window')].map((t) => t.textContent),
+      controls: document.querySelectorAll('.m-paramcontrol-window').length,
+      eq: m?.querySelector('.m-param-window')?.textContent ?? null,
+      lag: m?.querySelector('.m-result-1')?.textContent ?? null,
+    };
+  });
+{
+  const { ctx, page } = await open('', { javaScriptEnabled: false });
+  const d = await windowOf(page);
+  check(
+    "scripts off: a param a widget takes over shows the PDF's value",
+    d.texts.length === 1 && d.texts[0] === '5' && d.eq === '5' && d.lag === '2.0',
+    JSON.stringify(d),
+  );
+  await ctx.close();
+}
+{
+  const { ctx, page } = await open();
+  check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
+  check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
+  check('the runtime with no sources reaches ready', (await ready(page, 'fig-lag')) === 'ready');
+  const smooth = page
+    .frameLocator('figure[data-widget="fig-smooth"] iframe')
+    .frameLocator('iframe');
+  const kernel = page
+    .frameLocator('figure[data-widget="fig-kernel"] iframe')
+    .frameLocator('iframe');
+  const slider = smooth.locator('.mkit-control input[type=range]');
+  let d = await windowOf(page);
+  check(
+    "the widget's kit slider is the param's only control, at the paper's default",
+    d.controls === 0 &&
+      (await slider.count()) === 1 &&
+      (await slider.isEnabled()) &&
+      (await slider.inputValue()) === '5' &&
+      d.texts[0] === '5' &&
+      d.lag === '2.0',
+    JSON.stringify(d),
+  );
+  const before = await accentBars(kernel);
+  check('the extended chart starts at the default window', before === 5, String(before));
+  await slider.fill('9');
+  let after = before;
+  for (let i = 0; i < 50 && after === before; i++) {
+    await sleep(100);
+    after = await accentBars(kernel);
+  }
+  check('the extended chart follows the kit slider', after === 9, String(after));
+  d = await windowOf(page);
+  check(
+    'the kit slider moves the text and the live equation',
+    d.texts[0] === '9' && d.eq === '9' && d.lag === '4.0',
+    JSON.stringify(d),
+  );
+  check(
+    'the kit runtime redraws at the new window',
+    (await smooth.locator('html').getAttribute('data-window')) === '9',
+  );
+  const lag = page.frameLocator('figure[data-widget="fig-lag"] iframe').frameLocator('iframe');
+  check(
+    'the runtime with no sources follows the kit slider',
+    (await lag.locator('html').getAttribute('data-window')) === '9' &&
+      ((await lag.locator('#readout').textContent()) ?? '').includes('4.0 steps'),
+  );
+  await kernel.locator('.mark-rect path').first().hover();
+  let tip = '';
+  for (let i = 0; i < 20 && !tip.startsWith('Kernel'); i++) {
+    await sleep(100);
+    tip = (await kernel.locator('#tip').textContent()) ?? '';
+  }
+  check(
+    "hovering a bar shows the extension's tooltip, not chart@1's",
+    tip.startsWith('Kernel at lag 0') && tip.includes('0.111'),
+    JSON.stringify(tip.slice(0, 120)),
+  );
+  check(
+    'no csp violations with composed widgets',
+    (await page.evaluate(() => window.__csp)).length === 0,
+  );
+  await ctx.close();
+}
+
 await browser.close();
 console.log(
   failed

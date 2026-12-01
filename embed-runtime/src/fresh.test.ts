@@ -1,15 +1,45 @@
 // The runtimes ship from committed builds. This fails when a runtime's source
 // changed without `npm run build:runtimes`.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { build } from 'vite';
 import { describe, expect, it } from 'vitest';
-import { RUNTIMES } from '../vite.config';
+import { RUNTIMES, buildKitModules, buildRuntimePackage } from '../vite.config';
 
 type Output = { output: { fileName: string; source?: string; code?: string }[] };
 
+/** Every file under `dir`, by `/`-separated path below it. */
+function filesUnder(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? filesUnder(join(dir, e.name), `${prefix}${e.name}/`) : [`${prefix}${e.name}`],
+  );
+}
+
 describe('committed widget runtimes', () => {
-  // liveeq has no runtime.json (the reader mounts it), but ships the same way.
-  it.each([...RUNTIMES, 'liveeq'])(
+  // A built-in is a package: every committed file, and no other, is a fresh
+  // build's (index.html, its parts, its samples).
+  it.each(RUNTIMES)(
+    'the %s package matches a fresh build of its source',
+    async (name) => {
+      const fresh = await buildRuntimePackage(name);
+      const dir = `embed-runtime/built/${name}`;
+      expect(filesUnder(dir).sort(), 'run npm run build:runtimes').toEqual(
+        [...fresh.keys()].sort(),
+      );
+      for (const [file, bytes] of fresh) {
+        expect(
+          readFileSync(join(dir, file)).equals(Buffer.from(bytes)),
+          `${name}/${file}: run npm run build:runtimes and commit the result`,
+        ).toBe(true);
+      }
+    },
+    60_000,
+  );
+
+  // liveeq has no runtime.json (the reader mounts it): it ships as one file.
+  it.each(['liveeq'])(
     '%s/index.html matches a fresh build of its source',
     async (name) => {
       const out = (await build({
@@ -52,11 +82,6 @@ describe('committed widget runtimes', () => {
   // Committed outputs that are not widget runtimes, each against a fresh
   // build of its mode.
   it.each([
-    // The `model@1` fork the scaffold writes: vendored three.js with its
-    // licence, and the viewer as a classic script over it.
-    ['fork-three', 'three.js', 'model-fork/vendor/three/three.js'],
-    ['fork-three', 'LICENSE', 'model-fork/vendor/three/LICENSE'],
-    ['fork-viewer', 'viewer.js', 'model-fork/viewer.js'],
     // The formula interpreter the reader inlines for live equations.
     ['expr', 'expr.js', 'expr/expr.js'],
   ])(
@@ -79,4 +104,65 @@ describe('committed widget runtimes', () => {
     },
     60_000,
   );
+
+  // The kit modules widgets get spliced in: every file of the committed
+  // kit build is a fresh build of embed-runtime/src/kit, and nothing else
+  // sits there.
+  it('kit: built/kit matches a fresh build of src/kit', async () => {
+    const fresh = await buildKitModules('embed-runtime/src/kit');
+    const committed = readdirSync('embed-runtime/built/kit').sort();
+    expect(committed, 'run npm run build:kit and commit the result').toEqual(
+      [...fresh.keys()].sort(),
+    );
+    for (const [file, source] of fresh) {
+      expect(
+        readFileSync(`embed-runtime/built/kit/${file}`, 'utf8') === source,
+        `${file}: run npm run build:kit and commit the result`,
+      ).toBe(true);
+    }
+  }, 60_000);
+
+  // Kit modules as classic scripts: each assigns `globalThis.mkit.<name>`,
+  // an import of a sibling module reads `mkit.<dep>`, and modules.json
+  // records each one's deps and bytes. Sources here are synthetic.
+  it('kit: a module is a classic script over its siblings, listed in modules.json', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kit-'));
+    mkdirSync(join(dir, 'axes'));
+    writeFileSync(join(dir, 'scales.ts'), 'export const scale = (x: number) => x * 2;');
+    writeFileSync(
+      join(dir, 'axes', 'index.ts'),
+      "import { tick } from './ticks';\nimport { scale } from '../scales';\nexport const axis = (x: number) => tick(scale(x));",
+    );
+    writeFileSync(
+      join(dir, 'axes', 'ticks.ts'),
+      'export const tick = (x: number) => Math.round(x);',
+    );
+    writeFileSync(
+      join(dir, 'legend.ts'),
+      "import { axis } from './axes';\nimport { scale } from './scales';\nexport const legend = () => axis(scale(1));",
+    );
+    writeFileSync(join(dir, 'legend.test.ts'), 'throw new Error("tests are not modules");');
+    const built = await buildKitModules(dir);
+    expect([...built.keys()].sort()).toEqual(['axes.js', 'legend.js', 'modules.json', 'scales.js']);
+    const index = JSON.parse(built.get('modules.json')!) as Record<
+      string,
+      { deps: string[]; bytes: number }
+    >;
+    expect(Object.keys(index)).toEqual(['axes', 'legend', 'scales']);
+    expect(index.scales.deps).toEqual([]);
+    expect(index.axes.deps).toEqual(['scales']);
+    expect(index.legend.deps).toEqual(['axes', 'scales']);
+    for (const [name, { bytes }] of Object.entries(index)) {
+      expect(bytes).toBe(Buffer.byteLength(built.get(`${name}.js`)!));
+    }
+    // Run in dependency order as classic scripts of one realm, as the
+    // reader splices them.
+    const realm = createContext({});
+    for (const name of ['scales', 'axes', 'legend']) {
+      runInContext(built.get(`${name}.js`)!, realm);
+    }
+    expect(runInContext('mkit.legend.legend()', realm)).toBe(4);
+    expect(built.get('axes.js')).not.toContain('./ticks');
+    expect(built.get('axes.js')).not.toContain('../scales');
+  }, 60_000);
 });

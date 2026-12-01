@@ -7,7 +7,8 @@
 #                     (posed 3d models, looping and remote clips, an optioned
 #                     table, vega charts from one spec and two data files, a
 #                     styled chart with its own poster, two plotly figures,
-#                     three html widgets and a custom wave runtime, restyled by
+#                     three html widgets, a custom wave runtime, and widgets
+#                     composed from the kit and a built-in, restyled by
 #                     reader.css; media provenance in its NOTICE). It holds a copy
 #                     of maleficium-interactive.sty, as a project made from a
 #                     template does. The first compile

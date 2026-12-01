@@ -13,5 +13,5 @@ runtimes/wave@1/ adapts the author's own waving-robot page from the website
 (website-dev's hello-world post: the built widgets/wave/index.html, copied,
 with the bridge and theme tokens added; the website copy is unchanged).
 
-Everything else (main.tex, refs.bib, reader.css, tools/,
-runtimes/wave@1/) is under the project licence.
+Everything else (main.tex, refs.bib, reader.css, tools/, runtimes/) is
+under the project licence.

@@ -19,7 +19,9 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 | `plotly@1`       | a Plotly figure saved as JSON, with hover     |
 | `<name>@<major>` | a custom runtime ([RUNTIMES.md](RUNTIMES.md)) |
 
-Each needs `alt=` text. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A chart's data files are sources: `sources={data=data/a.csv, data=data/b.csv}`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
+The main argument (`{file}`) is the runtime's primary file: the model, the chart's spec, the table's CSV. `sources={<role>=<file>, ...}` gives files for the runtime's other roles, such as a chart's data files: `sources={data=data/a.csv, data=data/b.csv}`. The main argument already fills the primary role, so `sources=` does not name it: the same file there again is the same source, and another file is an error, which the compile's diagnostics and the widget check report as the export does. A runtime that declares no sources, such as one that only follows a param, takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}` ([RUNTIMES.md](RUNTIMES.md#a-runtime-with-no-sources)).
+
+Each needs `alt=` text. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
@@ -37,6 +39,28 @@ A `liveequation` is a display equation whose numbers a reader can change:
 `\maleficiumparam{k}{0.5}[0,2,0.05]` declares `k` with its default, minimum, maximum and step, and typesets the default; `\maleficiumparam{k}` typesets it again. `\liveresult[digits=1]{...}` typesets a formula's value with that many decimals (2 when not given). The PDF shows the values at the defaults. The exported paper puts a slider and a number box for each param under the equation and recomputes the results as they move. `liveequation*` is unnumbered. With `mode=widget` the equation runs in a frame of its own on the figure plate instead of in the text. The playground paper shows both.
 
 Formulas are arithmetic that TeX also evaluates, so the PDF needs nothing beyond the package: numbers, the equation's params, `pi`, `+ - * / ^`, comparisons, `&& || !`, `? :` and `abs exp ln sqrt sin cos tan asin acos atan floor ceil trunc sign round min max`. Write `*` between factors (`2*k`, not `2k`). A formula the language refuses, or a default outside its range, fails the compile. The compile warns when a result is undefined somewhere in a param's range (`ln(x)` at `x = 0`) or needs more room there than its static value; raise `digits=` or narrow the range.
+
+## Document params
+
+A document param is a number the whole paper shares: its text, its live equations and its widgets follow it.
+
+```latex
+The cutoff is \maleficiumparam{threshold}{0.5}[0,1,0.05].
+Move it: \paramcontrol{threshold}.
+
+\begin{liveequation}[id=eq-share]
+  s = \liveresult{1 - threshold} \quad\text{at}\quad \maleficiumparam{threshold}
+\end{liveequation}
+
+\interactiveruntime[runtime=chart@1, alt={Scores above the cutoff},
+  bind={cutoff=threshold}]{charts/scores.vl.json}
+```
+
+- **Declare it** outside any equation, before its first use, with `\maleficiumparam{name}{default}[min,max,step]` (the same numbers as an equation's param). Its name is a lowercase letter then up to 23 lowercase letters or digits. The declaration typesets the default in the text, and `\maleficiumparam{name}` typesets it again. The PDF shows the default everywhere.
+- **Place its control** with `\paramcontrol{name}`: the exported paper puts a slider and a number box there, and the PDF prints the default. A param without a control still shows its value in the text, and bound widgets still follow it.
+- **In a live equation**, `\maleficiumparam{name}` with no default uses the document param. The equation has no control of its own for it and recomputes when the param moves.
+- **In a widget**, `bind={<local>=<name>, ...}` gives the widget the param under its own local name, read-only. `chart@1` sets the spec's param of that name (a Vega-Lite `params` entry, or a Vega signal), so a condition like `datum.score > cutoff` follows the paper. A custom runtime receives bound params over bridge protocol 2 ([RUNTIMES.md](RUNTIMES.md)).
+- **From a widget**, when `<local>` is one of the runtime's own params, `bind={<local>=<name>}` exports it as document param `<name>`, owned by that widget: its control drives every widget that binds `<name>`. Only widgets may bind a name the paper does not declare. To show a widget's value in the text or a live equation, declare it with `\maleficiumparam` and bind the widget to it: the widget takes it over, the PDF prints the declared default, and the article's text follows the widget. Such a param has no `\paramcontrol`, since the widget draws the control. Mistakes (two owners, a bind nobody owns, a takeover whose range the runtime does not allow) show in the compile's diagnostics and refuse the export.
 
 ## Posters
 

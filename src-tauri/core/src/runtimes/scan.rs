@@ -94,10 +94,22 @@ fn finding(rule: &'static str, file: &str, line: u32, message: String, hint: &st
     }
 }
 
+/// XML namespace names, which `createElementNS` and `setAttributeNS`
+/// take as identifiers and never load.
+const NAMESPACE_URIS: &[&str] = &[
+    "http://www.w3.org/2000/svg",
+    "http://www.w3.org/1999/xlink",
+    "http://www.w3.org/1999/xhtml",
+    "http://www.w3.org/XML/1998/namespace",
+    "http://www.w3.org/2000/xmlns/",
+    "http://www.w3.org/1998/Math/MathML",
+];
+
 /// One remote URL load: an error in first-party code, a `vendored-url`
-/// warning in vendored code. Gap: only quoted strings are seen, so
-/// template literals and split (`"https:" + "//..."`) strings are missed;
-/// quoted prose that merely mentions a URL is flagged.
+/// warning in vendored code. XML namespace names are exempt. Gap: only
+/// quoted strings are seen, so template literals and split
+/// (`"https:" + "//..."`) strings are missed; quoted prose that merely
+/// mentions a URL is flagged.
 fn check_js_string_urls(text: &str, base_line: u32, out: &mut Vec<(u32, String)>) {
     static CELL: OnceLock<regex::Regex> = OnceLock::new();
     let pattern = re(
@@ -106,6 +118,9 @@ fn check_js_string_urls(text: &str, base_line: u32, out: &mut Vec<(u32, String)>
     );
     for m in pattern.captures_iter(text) {
         let url = m.get(1).map(|g| g.as_str()).unwrap_or("");
+        if NAMESPACE_URIS.contains(&url.trim()) {
+            continue;
+        }
         let line = base_line + line_of(text, m.get(0).map(|g| g.start()).unwrap_or(0)) - 1;
         out.push((line, url.to_string()));
     }
@@ -255,6 +270,24 @@ fn style_blocks(text: &str) -> Vec<(String, usize)> {
             )
         })
         .collect()
+}
+
+/// The markup of an HTML text: inline `<script>` and `<style>` bodies
+/// blanked to spaces, newlines kept, so offsets and line numbers still
+/// match the original. Those bodies have their own scans.
+fn markup_only(text: &str) -> String {
+    let mut out = text.to_string();
+    let scripts = script_blocks(text)
+        .into_iter()
+        .map(|(_, body, start)| (body, start));
+    for (body, start) in scripts.chain(style_blocks(text)) {
+        let blank: String = body
+            .bytes()
+            .map(|b| if b == b'\n' { '\n' } else { ' ' })
+            .collect();
+        out.replace_range(start..start + body.len(), &blank);
+    }
+    out
 }
 
 fn has_src_attr(attrs: &str) -> bool {
@@ -515,7 +548,8 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, vendored: &BTreeSet<String>, wasm
 
         match ext.as_str() {
             "html" | "htm" => {
-                for (line, value, is_url) in scan_html_attrs(&text) {
+                let markup = markup_only(&text);
+                for (line, value, is_url) in scan_html_attrs(&markup) {
                     if is_url {
                         urls.push((line, value));
                     } else {
@@ -533,11 +567,11 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, vendored: &BTreeSet<String>, wasm
                     }
                 }
                 if !is_vendored {
-                    for m in meta_refresh.find_iter(&text) {
+                    for m in meta_refresh.find_iter(&markup) {
                         errors.push(finding(
                             "meta-refresh",
                             path,
-                            line_of(&text, m.start()),
+                            line_of(&markup, m.start()),
                             "uses <meta http-equiv=\"refresh\">; the sandbox page never reloads"
                                 .to_string(),
                             "remove the tag",

@@ -1,3 +1,69 @@
+// Document params (bridge protocol 2), shared by every part of the page:
+// the widget frames, the inline live equations, and the values and controls
+// a paper places in its text. The manifest declares each param once
+// (`params`: its type, rules, default and one owner, `paper` or a widget
+// id). The store holds every value; `set` takes a change only from the
+// owner and within the rules, and tells every listener with its source.
+var mfwParams = (function () {
+  'use strict';
+  var manifest = {};
+  try {
+    var el = document.getElementById('mfw-manifest');
+    manifest = el ? JSON.parse(el.textContent) || {} : {};
+  } catch (_) {
+    manifest = {};
+  }
+  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
+  var params = {},
+    listeners = [];
+  function valueOk(spec, v) {
+    if (spec.type === 'boolean') return typeof v === 'boolean';
+    if (spec.type === 'string') {
+      if (typeof v !== 'string' || v.length > (spec.maxLength || 200)) return false;
+      return !Array.isArray(spec.enum) || spec.enum.indexOf(v) >= 0;
+    }
+    if (typeof v !== 'number' || !isFinite(v)) return false;
+    if (spec.type === 'integer' && Math.floor(v) !== v) return false;
+    if (spec.type !== 'number' && spec.type !== 'integer') return false;
+    if (typeof spec.minimum === 'number' && v < spec.minimum) return false;
+    return !(typeof spec.maximum === 'number' && v > spec.maximum);
+  }
+  Object.keys(declared).forEach(function (n) {
+    var spec = declared[n];
+    if (spec && typeof spec === 'object' && valueOk(spec, spec.default)) {
+      params[n] = { spec: spec, value: spec.default };
+    }
+  });
+  return {
+    /** The param's rules, or undefined when the page has no such param. */
+    spec: function (name) {
+      return params[name] && params[name].spec;
+    },
+    /** The param's current value. */
+    get: function (name) {
+      return params[name] && params[name].value;
+    },
+    /** Sets the value for `source` (`paper` or a widget id): null when it
+     *  took, else why not. Listeners hear `(name, value, source)`. */
+    set: function (name, value, source) {
+      var p = params[name];
+      if (!p) return 'no such param';
+      if (p.spec.owner !== source) return 'it belongs to ' + p.spec.owner;
+      if (!valueOk(p.spec, value)) return 'the value breaks its rules';
+      if (p.value === value) return null;
+      p.value = value;
+      listeners.forEach(function (f) {
+        f(name, value, source);
+      });
+      return null;
+    },
+    /** Calls `f(name, value, source)` after every change. */
+    listen: function (f) {
+      listeners.push(f);
+    },
+  };
+})();
+
 (function () {
   'use strict';
   var FOLDER = __FOLDER__;
@@ -28,6 +94,9 @@
   // The single-file widget documents are read on the first mount, not at
   // load: a page whose widgets stay off screen never parses them.
   var docs = null;
+  // The kit modules a bundle stores once (a single file's island), read at
+  // the first mount of a widget that runs some.
+  var kitSources = null;
   var blobs = island('mfw-assets');
   // The paper's theme record, the one the page's CSS was written from:
   // every widget gets the same values the chrome is styled with.
@@ -74,6 +143,53 @@
     if (w && typeof w.id === 'string') widgets[w.id] = w;
   });
   var frames = [];
+  // Each widget binds params under its own local names (`widget.params`:
+  // local name to the document's). The reader relays every change (from
+  // the owner, through mfwParams) to every other widget that binds the
+  // param; a write from anyone else, or a value outside the param's rules,
+  // is dropped and logged. A widget mounted later gets the current value in
+  // its init.
+  function bindsOf(w) {
+    return w && w.params && typeof w.params === 'object' ? w.params : {};
+  }
+  // What a protocol 2 init carries: each bound param under its local name.
+  function paramsFor(w) {
+    var b = bindsOf(w),
+      out = {};
+    Object.keys(b).forEach(function (local) {
+      var s = mfwParams.spec(b[local]);
+      if (!s) return;
+      var e = { value: mfwParams.get(b[local]), writable: s.owner === w.id, type: s.type };
+      ['minimum', 'maximum', 'step', 'enum'].forEach(function (k) {
+        if (s[k] !== undefined) e[k] = s[k];
+      });
+      out[local] = e;
+    });
+    return out;
+  }
+  function refuse(w, local, why) {
+    console.warn('maleficium: widget ' + w.id + ' cannot set param ' + local + ': ' + why);
+  }
+  // A widget's own write, under its local name.
+  function setParam(rec, local, value) {
+    var w = widgets[rec.id],
+      name = bindsOf(w)[local];
+    if (typeof local !== 'string' || !name || !mfwParams.spec(name))
+      return refuse(w, String(local), 'it binds no such param');
+    var why = mfwParams.set(name, value, w.id);
+    if (why) refuse(w, local, why);
+  }
+  // A change from anyone: every other initialised protocol 2 frame that
+  // binds the param hears it under its own local name.
+  mfwParams.listen(function (name, value, source) {
+    frames.forEach(function (f) {
+      if (f.id === source || f.protocol !== 2 || !f.inited) return;
+      var b = bindsOf(widgets[f.id]);
+      Object.keys(b).forEach(function (l) {
+        if (b[l] === name) f.win.postMessage({ mfw: 1, type: 'param', name: l, value: value }, '*');
+      });
+    });
+  });
   // A widget that fails gives its place back to the poster: the frame is
   // hidden again and the caption says so. A figure goes live only when its
   // widget reports painted (`status loaded`): until then the poster covers
@@ -126,17 +242,20 @@
           {
             mfw: 1,
             type: 'init',
-            protocol: 1,
+            protocol: rec.protocol,
             widgetId: w.id,
             runtime: w.runtime || '',
             alt: w.alt || '',
             options: w.options || {},
             theme: theme(rec.id),
             sources: sources,
+            params: rec.protocol === 2 ? paramsFor(w) : undefined,
           },
           '*',
           bufs,
         );
+        // Its init holds every value up to now; later changes are relayed.
+        rec.inited = true;
         // An html widget that also speaks the bridge went live when its
         // frame loaded: it stays live, never back to loading.
         if (!rec.fig.classList.contains('live')) rec.fig.setAttribute('data-state', 'loading');
@@ -152,6 +271,9 @@
       if (frames[i].win !== e.source) continue;
       if (d.type === 'ready' && !frames[i].started) {
         frames[i].started = true;
+        // The highest protocol both sides speak: a runtime that lists none
+        // is protocol 1, and never hears a param message.
+        frames[i].protocol = Array.isArray(d.protocols) && d.protocols.indexOf(2) >= 0 ? 2 : 1;
         try {
           init(frames[i]);
         } catch (_) {
@@ -167,6 +289,8 @@
         fig.setAttribute('data-state', 'ready');
       } else if (d.type === 'status' && d.state === 'error') fail(frames[i].fig);
       else if (d.type === 'size') size(frames[i], d.height);
+      else if (d.type === 'param-set' && frames[i].protocol === 2)
+        setParam(frames[i], d.name, d.value);
       return;
     }
   });
@@ -335,13 +459,69 @@
   }
   // The document a widget's frame gets: the folded document of a
   // single-file bundle (null when it carries none), or the folder's own
-  // file. Read only here, at mount, so work done per widget when it is
-  // shown (splicing shared modules into its document) has one place to go.
+  // file. Read only here, at mount.
   function documentOf(w) {
     if (FOLDER) return w.entry;
     if (docs === null) docs = island('mfw-widgets');
     var key = w.type === 'liveeq' ? w.runtime : w.id;
     return typeof docs[key] === 'string' ? docs[key] : null;
+  }
+  // The kit modules a widget runs, in the order they are spliced in
+  // (dependencies first); html widgets and liveeq have none.
+  function kitOf(w) {
+    return Array.isArray(w.kit) ? w.kit : [];
+  }
+  // `doc` with one inline classic script per module source ahead of its
+  // first script, so the widget's own scripts find `mkit.<name>`.
+  function splice(doc, scripts) {
+    var tags = scripts
+      .map(function (src) {
+        return '<script>' + src + '<\/script>';
+      })
+      .join('');
+    var at = doc.search(/<script[\s>]/i);
+    return at < 0 ? doc + tags : doc.slice(0, at) + tags + doc.slice(at);
+  }
+  function text(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(url + ': ' + r.status);
+      return r.text();
+    });
+  }
+  // The document with the widget's kit modules in it, to `done`; `missing`
+  // when the bundle lacks one. A single file reads them from its island, a
+  // folder fetches its own files, as it does an asset.
+  function withKit(w, names, done, missing) {
+    var record = (manifest.kit || {}).modules || {};
+    if (!FOLDER) {
+      if (kitSources === null) kitSources = island('mfw-kit');
+      var doc = documentOf(w);
+      var scripts = names.map(function (n) {
+        return kitSources[n];
+      });
+      var whole = scripts.every(function (s) {
+        return typeof s === 'string';
+      });
+      if (doc === null || !whole) missing();
+      else done(splice(doc, scripts));
+      return;
+    }
+    var urls = [w.entry].concat(
+      names.map(function (n) {
+        return (record[n] || {}).path;
+      }),
+    );
+    if (
+      urls.some(function (u) {
+        return typeof u !== 'string';
+      })
+    ) {
+      missing();
+      return;
+    }
+    Promise.all(urls.map(text)).then(function (parts) {
+      done(splice(parts[0], parts.slice(1)));
+    }, missing);
   }
   // A live equation with mode=widget runs as the liveeq@1 widget, which the
   // bundle ships once (a folder's equations/index.html, or the widget island
@@ -373,6 +553,11 @@
       entry: 'equations/index.html',
       options: { equation: eq, mathml: math.outerHTML },
       sources: {},
+      // The document params it uses, each under its own name.
+      params: (eq.params || []).reduce(function (b, p) {
+        if (p.document) b[p.name] = p.name;
+        return b;
+      }, {}),
     };
   });
   // Widgets mount lazily: each figure shows its poster until it comes near
@@ -439,7 +624,29 @@
   });
   flush();
   function mount(fig, w) {
-    var doc = documentOf(w);
+    var names = kitOf(w);
+    if (names.length === 0) {
+      mountFrame(fig, w, documentOf(w), false);
+      return;
+    }
+    withKit(
+      w,
+      names,
+      function (doc) {
+        try {
+          mountFrame(fig, w, doc, true);
+        } catch (_) {
+          fail(fig);
+        }
+      },
+      function () {
+        posterOnly(fig, w);
+      },
+    );
+  }
+  // Mounts the frame. A folder widget without the kit is its own file; every
+  // other document is the frame's own text.
+  function mountFrame(fig, w, doc, spliced) {
     if (doc === null) {
       posterOnly(fig, w);
       return;
@@ -461,7 +668,7 @@
         applySize(rec);
       });
     }
-    if (FOLDER) f.src = doc;
+    if (FOLDER && !spliced) f.src = doc;
     else f.srcdoc = wrap(w, doc);
   }
 })();
@@ -889,11 +1096,14 @@
 })();
 
 // Live equations (manifest.equations) with mode=inline: under each one, a slider and a
-// number box per param and a reset. Moving one rewrites the param's tokens
+// number box per param of its own and a reset. Moving one rewrites the param's tokens
 // and recomputes every result in the equation's MathML in place, with the
 // formula interpreter the page carries as mfwExpr (embed-runtime/src/
-// expr.ts: data, never eval). The article holds the PDF's values, so with
-// scripts off it reads as the PDF does.
+// expr.ts: data, never eval). A document param the equation uses has no
+// control there: the equation follows mfwParams. Each document param the
+// paper owns also shows its value where the text names it, and a slider
+// and number box where the text places its control. The article holds the
+// PDF's values, so with scripts off it reads as the PDF does.
 (function () {
   'use strict';
   var expr = window.mfwExpr;
@@ -905,7 +1115,7 @@
     manifest = {};
   }
   var eqs = Array.isArray(manifest.equations) ? manifest.equations : [];
-  if (!expr || !eqs.length) return;
+  if (!expr) return;
   function shown(v, places) {
     var s = expr.format(v, places);
     return s === null ? '?' : s.replace(/^-/, '−');
@@ -918,13 +1128,17 @@
     var names = eq.params.map(function (p) {
       return p.name;
     });
+    var own = eq.params.filter(function (p) {
+      return !p.document;
+    });
     var results = (eq.results || []).map(function (r) {
       var p = expr.parse(String(r.formula), names);
       return { n: r.n, places: r.places, expr: p.ok ? p.expr : null };
     });
     var values = {};
     eq.params.forEach(function (p) {
-      values[p.name] = p.default;
+      var v = p.document ? mfwParams.get(p.name) : undefined;
+      values[p.name] = typeof v === 'number' ? v : p.default;
     });
     var controls = document.createElement('div');
     controls.className = 'm-liveeq-controls';
@@ -943,6 +1157,7 @@
         Array.prototype.forEach.call(math.querySelectorAll('.m-param-' + p.name), function (t) {
           t.textContent = text;
         });
+        if (!inputs[p.name]) return;
         inputs[p.name].range.value = String(values[p.name]);
         inputs[p.name].number.value = String(values[p.name]);
       });
@@ -957,7 +1172,7 @@
       });
       if (announce) live.textContent = said.join(', ');
     }
-    eq.params.forEach(function (p) {
+    own.forEach(function (p) {
       var row = document.createElement('label');
       row.className = 'm-liveeq-param';
       var name = document.createElement('span');
@@ -991,20 +1206,89 @@
       row.appendChild(number);
       controls.appendChild(row);
     });
-    var reset = document.createElement('button');
-    reset.type = 'button';
-    reset.className = 'm-liveeq-reset';
-    reset.textContent = 'Reset';
-    reset.addEventListener('click', function () {
-      eq.params.forEach(function (p) {
-        values[p.name] = p.default;
+    if (own.length) {
+      var reset = document.createElement('button');
+      reset.type = 'button';
+      reset.className = 'm-liveeq-reset';
+      reset.textContent = 'Reset';
+      reset.addEventListener('click', function () {
+        own.forEach(function (p) {
+          values[p.name] = p.default;
+        });
+        update(true);
       });
-      update(true);
-    });
-    controls.appendChild(reset);
+      controls.appendChild(reset);
+    }
+    // An equation with no param of its own gets no controls, only the
+    // region that announces its results.
     controls.appendChild(live);
     var host = math.closest('table.ltx_equation') || math;
-    host.parentNode.insertBefore(controls, host.nextSibling);
+    host.parentNode.insertBefore(own.length ? controls : live, host.nextSibling);
+    mfwParams.listen(function (name, value) {
+      if (
+        !eq.params.some(function (p) {
+          return p.document && p.name === name;
+        })
+      )
+        return;
+      values[name] = value;
+      update(true);
+    });
     update(false);
+  });
+
+  var declared = manifest.params && typeof manifest.params === 'object' ? manifest.params : {};
+  Object.keys(declared).forEach(function (name) {
+    var spec = mfwParams.spec(name);
+    if (!spec || (spec.type !== 'number' && spec.type !== 'integer')) return;
+    var places = typeof spec.places === 'number' ? spec.places : 0;
+    var texts = document.querySelectorAll('.m-docparam-' + name);
+    var inputs = [];
+    // A param a widget took over shows in the text; only the widget sets it
+    // (the exporter refuses a \paramcontrol on it).
+    Array.prototype.forEach.call(
+      spec.owner === 'paper' ? document.querySelectorAll('.m-paramcontrol-' + name) : [],
+      function (h) {
+        var range = document.createElement('input');
+        range.type = 'range';
+        range.className = 'm-paramcontrol-range';
+        var number = document.createElement('input');
+        number.type = 'number';
+        number.className = 'm-paramcontrol-number';
+        [range, number].forEach(function (i) {
+          i.min = String(spec.minimum);
+          i.max = String(spec.maximum);
+          i.step = String(spec.step);
+        });
+        range.setAttribute('aria-label', name);
+        number.setAttribute('aria-label', name + ' value');
+        range.addEventListener('input', function () {
+          mfwParams.set(name, Number(range.value), 'paper');
+        });
+        number.addEventListener('change', function () {
+          var v = Number(number.value);
+          if (number.value !== '' && isFinite(v))
+            mfwParams.set(name, Math.min(spec.maximum, Math.max(spec.minimum, v)), 'paper');
+          show(mfwParams.get(name));
+        });
+        h.textContent = '';
+        h.appendChild(range);
+        h.appendChild(number);
+        inputs.push(range, number);
+      },
+    );
+    function show(v) {
+      var text = shown(v, places);
+      Array.prototype.forEach.call(texts, function (t) {
+        t.textContent = text;
+      });
+      inputs.forEach(function (i) {
+        i.value = String(v);
+      });
+    }
+    mfwParams.listen(function (n, v) {
+      if (n === name) show(v);
+    });
+    show(mfwParams.get(name));
   });
 })();

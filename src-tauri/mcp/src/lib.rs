@@ -657,6 +657,7 @@ impl schemars::JsonSchema for WidgetOut {
 enum RuntimeReadAction {
     Scaffold,
     Validate,
+    Render,
 }
 
 impl<'de> Deserialize<'de> for RuntimeReadAction {
@@ -665,9 +666,10 @@ impl<'de> Deserialize<'de> for RuntimeReadAction {
         match s.as_str() {
             "scaffold" => Ok(Self::Scaffold),
             "validate" => Ok(Self::Validate),
+            "render" => Ok(Self::Render),
             other => Err(serde::de::Error::custom(unknown_action(
                 other,
-                &["scaffold", "validate"],
+                &["scaffold", "validate", "render"],
             ))),
         }
     }
@@ -675,9 +677,10 @@ impl<'de> Deserialize<'de> for RuntimeReadAction {
 
 /// Unknown fields are refused: a runtime read names an action and the draft
 /// or package it needs, nothing that could approve, install or allow.
-/// `scaffold` takes a name and an optional `--from`, never a session root:
-/// drafts are global. `validate` takes the package ref, and with it the
-/// project's installed copy, without it the library's.
+/// `scaffold` takes a name and an optional `extends` or `kit`, never a
+/// session root: drafts are global. `validate` and `render` take the
+/// package ref, and with it the project's installed copy, without it the
+/// library's; `render` adds the options, size and colour set to draw with.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RuntimeReadParams {
@@ -685,23 +688,37 @@ struct RuntimeReadParams {
     /// Required iff action is scaffold: the new draft's name (`<name>` of
     /// `<name>@1`).
     name: Option<String>,
-    /// Iff action is scaffold: fork a built-in: only `model@1` (its viewer
-    /// as an editable `viewer.js` over vendored three.js).
-    from: Option<String>,
-    /// Required iff action is validate: the package ref (`<name>@<major>`).
+    /// Iff action is scaffold: a built-in to layer the draft on (`chart@1`,
+    /// `model@1`, `plotly@1`): the draft inherits all of it and replaces
+    /// the files it adds.
+    extends: Option<String>,
+    /// Iff action is scaffold, without extends: m-kit modules to pin,
+    /// comma-separated (`scales,axes,controls`).
+    kit: Option<String>,
+    /// Required iff action is validate or render: the package ref
+    /// (`<name>@<major>`).
     reference: Option<String>,
-    /// Iff action is validate: with it, the project's installed copy;
-    /// without it, the user library's.
+    /// Iff action is validate or render: with it, the project's installed
+    /// copy; without it, the user library's.
     root_id: Option<String>,
+    /// Iff action is render: option values as a JSON object
+    /// (`{"caption":"Orbit"}`), bound as the paper binds them.
+    options: Option<String>,
+    /// Iff action is render: the frame, `WxH` CSS pixels (default 640x400).
+    size: Option<String>,
+    /// Iff action is render: draw in the dark colour set.
+    dark: Option<bool>,
 }
 
 /// The `runtime_read` result for one action, verbatim: `scaffold` the new
-/// draft's reference and path, `validate` the package's errors and warnings.
+/// draft's reference and path, `validate` the package's errors and
+/// warnings, `render` the written PNG (also returned as an image).
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 enum RuntimeReadOut {
     Scaffolded(RuntimeScaffoldOut),
     Validated(RuntimeValidateOut),
+    Rendered(RuntimeRenderOut),
 }
 
 // An untagged union has no object schema of its own; name the object shape
@@ -713,7 +730,7 @@ impl schemars::JsonSchema for RuntimeReadOut {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "object",
-            "description": "Per-action result, verbatim: `scaffold` returns the draft's reference and path, `validate` returns its errors and warnings.",
+            "description": "Per-action result, verbatim: `scaffold` returns the draft's reference and path, `validate` returns its errors and warnings, `render` the PNG's path and size (the image itself rides as content).",
         })
     }
 }
@@ -723,6 +740,16 @@ struct RuntimeScaffoldOut {
     reference: String,
     /// Absolute path of the draft folder in the user library.
     path: String,
+}
+
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+struct RuntimeRenderOut {
+    reference: String,
+    /// Absolute path of the PNG, in the app's scratch folder.
+    path: String,
+    width: u32,
+    height: u32,
+    dark: bool,
 }
 
 // Flatten keeps the wire shape (`status` at top level) as an object schema.
@@ -815,6 +842,86 @@ struct DescribeOut {
     examples: Vec<serde_json::Value>,
     /// How calls thread state: the tokens, confirms and batches to keep.
     token_flow: String,
+    /// The reference a cluster's work needs beyond its calls: for
+    /// runtime_read, the runtime contract and the kit's module API
+    /// (docs/RUNTIMES.md, docs/KIT.md); for widget, the paper side
+    /// (docs/INTERACTIVE-PAPERS.md).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    docs: Option<String>,
+}
+
+/// The runtime contract, the kit's module API and the paper side, as
+/// authors read them.
+const RUNTIMES_DOCS: &str = include_str!("../../../docs/RUNTIMES.md");
+const KIT_DOCS: &str = include_str!("../../../docs/KIT.md");
+const PAPERS_DOCS: &str = include_str!("../../../docs/INTERACTIVE-PAPERS.md");
+
+/// The worked examples RUNTIMES.md names, as `(package path, source)`:
+/// series@1 (a param drawn with kit controls) and chart-tip@1 (extends).
+const WORKED_EXAMPLES: &[(&str, &str)] = &[
+    (
+        "series@1/runtime.json",
+        include_str!("../../../embed-runtime/samples/series@1/runtime.json"),
+    ),
+    (
+        "series@1/index.html",
+        include_str!("../../../embed-runtime/samples/series@1/index.html"),
+    ),
+    (
+        "series@1/samples/data.csv",
+        include_str!("../../../embed-runtime/samples/series@1/samples/data.csv"),
+    ),
+    (
+        "chart-tip@1/runtime.json",
+        include_str!("../../../embed-runtime/samples/chart-tip@1/runtime.json"),
+    ),
+    (
+        "chart-tip@1/tooltip.js",
+        include_str!("../../../embed-runtime/samples/chart-tip@1/tooltip.js"),
+    ),
+];
+
+/// The worked examples as a markdown appendix, one fenced block per file.
+fn worked_examples() -> String {
+    let mut out = String::from(
+        "# Worked examples\n\nThe sources of the samples RUNTIMES.md names (embed-runtime/samples/), to start from. Their LICENSE files are MIT-0.\n",
+    );
+    for (path, text) in WORKED_EXAMPLES {
+        let lang = match path.rsplit('.').next() {
+            Some("json") => "json",
+            Some("html") => "html",
+            Some("js") => "js",
+            _ => "",
+        };
+        out.push_str(&format!(
+            "\n## {path}\n\n```{lang}\n{}\n```\n",
+            text.trim_end()
+        ));
+    }
+    out
+}
+
+/// A cluster's reference documents and the hint that says what they hold.
+fn cluster_docs(cluster: &str) -> Option<(String, String)> {
+    match cluster {
+        "runtime_read" => Some((
+            format!(
+                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, layout, tokens, scan rules, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
+                core::runtimes::KIT_NAME,
+                core::runtimes::KIT_MAJOR,
+                core::runtimes::KIT_MODULES.join(", ")
+            ),
+            format!(
+                "{RUNTIMES_DOCS}\n---\n\n{KIT_DOCS}\n---\n\n{}",
+                worked_examples()
+            ),
+        )),
+        "widget" => Some((
+            "docs carries INTERACTIVE-PAPERS.md: the widget macros, document params and bind=, posters, approval and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
+            PAPERS_DOCS.to_string(),
+        )),
+        _ => None,
+    }
 }
 
 /// The valid actions of every grouped tool, in wire spelling. `describe`
@@ -842,7 +949,7 @@ fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> {
         "export_read" => Some(&["stamp", "status", "cancel"]),
         "export_write" => Some(&["pdf", "zip", "bundle", "preview", "open"]),
         "widget" => Some(&["list", "status", "check"]),
-        "runtime_read" => Some(&["scaffold", "validate"]),
+        "runtime_read" => Some(&["scaffold", "validate", "render"]),
         "paper" => Some(&[
             "start",
             "poll",
@@ -1006,12 +1113,16 @@ fn action_notes(cluster: &str, action: &str) -> Option<(&'static str, serde_json
             json!({"root_id": "agent", "action": "check", "main_rel": "main.tex", "widget": "fig-demo"}),
         ),
         ("runtime_read", "scaffold") => (
-            "scaffold needs `name` (the draft's name); `from` is optional, only model@1: it writes only to the user library, never to a project.",
-            json!({"action": "scaffold", "name": "orbit-view"}),
+            "scaffold needs `name` (the draft's name); either `extends` (a built-in: chart@1, model@1 or plotly@1) or `kit` (m-kit modules, comma-separated) is optional: it writes only to the user library, never to a project.",
+            json!({"action": "scaffold", "name": "orbit-view", "kit": "scales,axes,controls"}),
         ),
         ("runtime_read", "validate") => (
             "validate needs `reference` (the package ref); with `root_id` the project's installed copy, without it the user library's. Read-only: it never approves or installs.",
             json!({"action": "validate", "reference": "orbit-view@1"}),
+        ),
+        ("runtime_read", "render") => (
+            "render needs `reference`; `root_id`, `options` (a JSON object string), `size` (WxH) and `dark` are optional. It draws the package's own samples/ headless, unapproved and offline, and returns the PNG as an image: look, edit the draft, render again. A draft that does not validate does not render.",
+            json!({"action": "render", "reference": "orbit-view@1", "options": "{\"caption\":\"Orbit\"}", "size": "480x320"}),
         ),
         ("paper", "start") => (
             "start needs `root_id`; `main_rel` is optional (without it the job compiles the same main file the app would). Returns the job id; poll it.",
@@ -1163,11 +1274,12 @@ fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Value>, String)
         "runtime_read" => (
             vec![
                 "The non-destructive half of runtime authoring: drafts live in the library, reviewed in the app before anything installs.",
-                "scaffold takes only name and from (no session root); validate takes reference, with root_id for a project's installed copy.",
+                "scaffold takes only name and extends or kit (no session root); validate and render take reference, with root_id for a project's installed copy.",
+                "The loop: scaffold, edit the draft's files, validate, render to see it, repeat. render draws the samples/ files, so put data worth seeing there.",
                 "Validate before install (runtime_install copies only a draft that validates, and installing never approves: ask the user to allow it in View > Widgets).",
             ],
             vec![json!({"action": "validate", "reference": "orbit-view@1"})],
-            "scaffold returns reference and library path; validate by reference, or by reference with root_id for the installed copy. install stays a separate trust-gated tool.".to_string(),
+            "scaffold returns reference and library path; validate and render by reference, or by reference with root_id for the installed copy. Each render overwrites its PNG. install stays a separate trust-gated tool.".to_string(),
         ),
         "paper" => (
             vec![
@@ -1741,6 +1853,69 @@ impl Maleficium {
         r
     }
 
+    /// A render action's request: the package folder (the library draft,
+    /// or the project's installed copy with `root_id`), its options, and a
+    /// PNG path in the app's scratch folder that each render of this
+    /// reference and colour set overwrites.
+    fn runtime_render_request(
+        &self,
+        p: &RuntimeReadParams,
+        reference: &str,
+    ) -> Result<core::widgets::poster::RuntimeRenderRequest, String> {
+        if !core::runtimes::valid_ref(reference) {
+            return Err(format!(
+                "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
+            ));
+        }
+        let package = match &p.root_id {
+            Some(root_id) => {
+                let dir = core::session_root(&self.cx, root_id)?
+                    .join(core::runtimes::RUNTIMES_DIR)
+                    .join(reference);
+                if !dir.is_dir() {
+                    return Err(core::widget_approval::not_installed(reference));
+                }
+                dir
+            }
+            None => {
+                let dir = core::runtime_author::library_dir().join(reference);
+                if !dir.is_dir() {
+                    return Err(format!(
+                        "runtime {reference}: not in the library (scaffold it first)"
+                    ));
+                }
+                dir
+            }
+        };
+        let options = match p.options.as_deref() {
+            None => serde_json::Map::new(),
+            Some(text) => serde_json::from_str(text).map_err(|e| {
+                format!(
+                    "options is a JSON object of option values, e.g. {{\"caption\":\"Orbit\"}}: {e}"
+                )
+            })?,
+        };
+        let (width, height) = match p.size.as_deref() {
+            Some(s) => core::widgets::params::size(s)?,
+            None => core::widgets::poster::RENDER_DEFAULT_SIZE,
+        };
+        let dark = p.dark.unwrap_or(false);
+        let dir = core::data_base_dir().join("runtime-renders");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let set = if dark { "dark" } else { "light" };
+        Ok(core::widgets::poster::RuntimeRenderRequest {
+            reference: reference.to_string(),
+            package: path_string(package),
+            options,
+            width,
+            height,
+            dark,
+            out_path: path_string(dir.join(format!("{reference}-{set}.png"))),
+            timeout_ms: None,
+        })
+    }
+
     async fn tool_async<T>(
         &self,
         name: &str,
@@ -2162,7 +2337,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each html widget and runtime so you can ask the user about all of them at once; `check` reports whether one widget may run. Read-only: only the user approves, in the app's View > Widgets.",
+        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each html widget and runtime so you can ask the user about all of them at once; `check` reports whether one widget may run: first what the export would refuse about its sources and options, then the approval of its html folder or custom runtime. Read-only: only the user approves, in the app's View > Widgets.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -2179,7 +2354,7 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let r = core::widgets::widgets(&self.cx, &p.root_id, &p.main_rel);
+                let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
                 let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
                     &p.main_rel,
                     &r,
@@ -2220,28 +2395,56 @@ impl Maleficium {
                     .iter()
                     .find(|w| w.id == widget)
                     .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
-                let target =
-                    core::widget_approval::WidgetTarget::of(&p.main_rel, w)?.ok_or_else(|| {
-                        format!("widget {widget} runs a first-party runtime: it needs no approval")
-                    })?;
-                let checked =
-                    core::widget_approval::check_widget_approval(&self.cx, &p.root_id, &target)?;
+                // What the export would refuse comes first, in its words.
+                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, w)?;
+                let status = match (w.kind, &w.runtime) {
+                    (core::widgets::WidgetType::Custom, Some(r)) => {
+                        let users: Vec<String> = list
+                            .widgets
+                            .iter()
+                            .filter(|u| u.runtime.as_ref() == Some(r))
+                            .map(|u| u.id.clone())
+                            .collect();
+                        let checked = core::widget_approval::check_runtime(
+                            &self.cx,
+                            &p.root_id,
+                            r,
+                            &users,
+                        )?;
+                        checked.status.ok_or_else(|| {
+                            checked.snapshot.invalid.clone().unwrap_or_default()
+                        })?
+                    }
+                    _ => {
+                        let target = core::widget_approval::WidgetTarget::of(&p.main_rel, w)?
+                            .ok_or_else(|| {
+                                format!(
+                                    "widget {widget} runs a first-party runtime: it needs no approval"
+                                )
+                            })?;
+                        core::widget_approval::check_widget_approval(
+                            &self.cx,
+                            &p.root_id,
+                            &target,
+                        )?
+                        .status
+                    }
+                };
                 if let Some(e) = core::widget_approval::digest_changed_event(
                     &p.root_id,
-                    &checked.status,
+                    &status,
                     maleficium_events::Actor::Agent,
                 ) {
                     let _ = core::eventlog::append(std::slice::from_ref(&e));
                 }
-                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
-                    status: checked.status,
-                }))))
+                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut { status }))))
             }
         })
     }
 
     #[tool(
-        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch or forks the built-in model viewer; `validate` checks a package's manifest, entry, vendored files and static scan, in the library or in a project's installed copy. Nothing here approves or installs: the user reviews and allows the draft in the app (View > Widgets), and only a draft that validates installs.",
+        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch (optionally on kit modules) or extends a built-in; `validate` checks a package's manifest, entry, vendored files and static scan; `render` draws it on its own samples to a PNG you can see, headless and offline, in the library or a project's installed copy. Nothing here approves or installs: the user reviews and allows the draft in the app (View > Widgets), and only a draft that validates installs or renders.",
+        output_schema = rmcp::handler::server::common::schema_for_output::<RuntimeReadOut>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -2252,63 +2455,129 @@ impl Maleficium {
     fn runtime_read(
         &self,
         Parameters(p): Parameters<RuntimeReadParams>,
-    ) -> Result<Json<RuntimeReadOut>, String> {
-        self.tool("runtime_read", || match p.action {
-            RuntimeReadAction::Scaffold => {
-                for (name, set) in [
-                    ("reference", p.reference.is_some()),
-                    ("root_id", p.root_id.is_some()),
-                ] {
-                    if set {
-                        return Err(format!(
-                            "scaffold takes only `name` and `from`; remove `{name}` (use action `validate` to check a package)"
-                        ));
+    ) -> Result<rmcp::model::CallToolResult, String> {
+        self.tool("runtime_read", || {
+            let structured = |out: RuntimeReadOut| {
+                serde_json::to_value(&out)
+                    .map(rmcp::model::CallToolResult::structured)
+                    .map_err(|e| e.to_string())
+            };
+            let render_only = [
+                ("options", p.options.is_some()),
+                ("size", p.size.is_some()),
+                ("dark", p.dark.is_some()),
+            ];
+            match p.action {
+                RuntimeReadAction::Scaffold => {
+                    for (name, set) in [
+                        ("reference", p.reference.is_some()),
+                        ("root_id", p.root_id.is_some()),
+                    ]
+                    .into_iter()
+                    .chain(render_only)
+                    {
+                        if set {
+                            return Err(format!(
+                                "scaffold takes only `name` with `extends` or `kit`; remove `{name}` (use action `validate` or `render` to check a package)"
+                            ));
+                        }
                     }
+                    let name = p.name.as_deref().ok_or_else(|| {
+                        "scaffold requires `name`: the new draft's name".to_string()
+                    })?;
+                    let kit: Vec<String> = p
+                        .kit
+                        .as_deref()
+                        .unwrap_or("")
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|m| !m.is_empty())
+                        .map(String::from)
+                        .collect();
+                    let dir = core::runtime_author::scaffold(name, p.extends.as_deref(), &kit)?;
+                    let reference = dir
+                        .file_name()
+                        .map(|f| f.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    structured(RuntimeReadOut::Scaffolded(RuntimeScaffoldOut {
+                        reference,
+                        path: path_string(dir),
+                    }))
                 }
-                let name = p.name.as_deref().ok_or_else(|| {
-                    "scaffold requires `name`: the new draft's name".to_string()
-                })?;
-                let dir = core::runtime_author::scaffold(name, p.from.as_deref())?;
-                let reference = dir
-                    .file_name()
-                    .map(|f| f.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                Ok(Json(RuntimeReadOut::Scaffolded(RuntimeScaffoldOut {
-                    reference,
-                    path: path_string(dir),
-                })))
-            }
-            RuntimeReadAction::Validate => {
-                for (name, set) in [
-                    ("name", p.name.is_some()),
-                    ("from", p.from.is_some()),
-                ] {
-                    if set {
-                        return Err(format!(
-                            "validate takes only `reference` and `root_id`; remove `{name}` (use action `scaffold` to start a draft)"
-                        ));
+                RuntimeReadAction::Validate => {
+                    for (name, set) in [
+                        ("name", p.name.is_some()),
+                        ("extends", p.extends.is_some()),
+                        ("kit", p.kit.is_some()),
+                    ]
+                    .into_iter()
+                    .chain(render_only)
+                    {
+                        if set {
+                            return Err(format!(
+                                "validate takes only `reference` and `root_id`; remove `{name}` (use action `scaffold` to start a draft, `render` to draw one)"
+                            ));
+                        }
                     }
+                    let reference = p.reference.as_deref().ok_or_else(|| {
+                        "validate requires `reference`: the package ref".to_string()
+                    })?;
+                    let v = match &p.root_id {
+                        Some(root_id) => {
+                            core::runtime_author::validate_project(&self.cx, root_id, reference)?
+                        }
+                        None => core::runtime_author::validate_library(reference)?,
+                    };
+                    let valid = v.valid();
+                    structured(RuntimeReadOut::Validated(RuntimeValidateOut {
+                        reference: v.reference,
+                        path: v.path,
+                        valid,
+                        errors: v.errors,
+                        warnings: v.warnings,
+                        manifest: v
+                            .manifest
+                            .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
+                    }))
                 }
-                let reference = p.reference.as_deref().ok_or_else(|| {
-                    "validate requires `reference`: the package ref".to_string()
-                })?;
-                let v = match &p.root_id {
-                    Some(root_id) => {
-                        core::runtime_author::validate_project(&self.cx, root_id, reference)?
+                RuntimeReadAction::Render => {
+                    use base64::Engine as _;
+                    for (name, set) in [
+                        ("name", p.name.is_some()),
+                        ("extends", p.extends.is_some()),
+                        ("kit", p.kit.is_some()),
+                    ] {
+                        if set {
+                            return Err(format!(
+                                "render takes `reference` with `root_id`, `options`, `size` and `dark`; remove `{name}` (use action `scaffold` to start a draft)"
+                            ));
+                        }
                     }
-                    None => core::runtime_author::validate_library(reference)?,
-                };
-                let valid = v.valid();
-                Ok(Json(RuntimeReadOut::Validated(RuntimeValidateOut {
-                    reference: v.reference,
-                    path: v.path,
-                    valid,
-                    errors: v.errors,
-                    warnings: v.warnings,
-                    manifest: v
-                        .manifest
-                        .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
-                })))
+                    let reference = p.reference.as_deref().ok_or_else(|| {
+                        "render requires `reference`: the package ref".to_string()
+                    })?;
+                    let req = self.runtime_render_request(&p, reference)?;
+                    // Refused here when it would refuse there: no renderer
+                    // starts for a draft that does not validate or bind.
+                    core::widgets::poster::prepare_runtime(&req)?;
+                    let renderer = core::widgets::poster::cache::ProcessRenderer::find()
+                        .ok_or("no Maleficium app beside this server to render with")?;
+                    let r = renderer.render_runtime(&req)?;
+                    let png = std::fs::read(&r.path)
+                        .map_err(|e| format!("cannot read the render back: {e}"))?;
+                    let mut result = structured(RuntimeReadOut::Rendered(RuntimeRenderOut {
+                        reference: reference.to_string(),
+                        path: r.path,
+                        width: r.width,
+                        height: r.height,
+                        dark: req.dark,
+                    }))?;
+                    let data = base64::engine::general_purpose::STANDARD.encode(png);
+                    result
+                        .content
+                        .insert(0, rmcp::model::ContentBlock::image(data, "image/png"));
+                    Ok(result)
+                }
             }
         })
     }
@@ -2474,7 +2743,12 @@ impl Maleficium {
                     examples.insert(0, example);
                 }
             }
+            let docs = cluster_docs(&p.cluster).map(|(hint, docs)| {
+                hints.push(hint);
+                docs
+            });
             Ok(Json(DescribeOut {
+                docs,
                 cluster: p.cluster,
                 action: p.action,
                 description: t.description.as_deref().unwrap_or("").to_string(),
@@ -3807,7 +4081,20 @@ mod tests {
             .map(String::as_str)
             .collect();
         props.sort();
-        assert_eq!(props, ["action", "from", "name", "reference", "root_id"]);
+        assert_eq!(
+            props,
+            [
+                "action",
+                "dark",
+                "extends",
+                "kit",
+                "name",
+                "options",
+                "reference",
+                "root_id",
+                "size"
+            ]
+        );
         assert_eq!(schema["additionalProperties"], false);
 
         let t = tools
@@ -3832,7 +4119,7 @@ mod tests {
 
         assert!(
             serde_json::from_value::<RuntimeReadParams>(
-                serde_json::json!({"action": "scaffold", "name": "orbit-view", "from": "model@1"})
+                serde_json::json!({"action": "scaffold", "name": "orbit-view", "extends": "model@1"})
             )
             .is_ok()
         );
@@ -3896,23 +4183,51 @@ mod tests {
             .runtime_read(Parameters(RuntimeReadParams {
                 action: RuntimeReadAction::Scaffold,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: None,
+                kit: None,
+                options: None,
+                size: None,
+                dark: None,
             }))
-            .err()
-            .expect("scaffold rejects a reference");
+            .expect_err("scaffold rejects a reference");
         assert!(err.contains("scaffold takes only"), "{err}");
         let err = m
             .runtime_read(Parameters(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: Some("orbit-view".into()),
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: None,
+                kit: None,
+                options: None,
+                size: None,
+                dark: None,
             }))
-            .err()
-            .expect("validate rejects a name");
+            .expect_err("validate rejects a name");
+        assert!(err.contains("validate takes only"), "{err}");
+
+        // render reads a package and draws it; it scaffolds nothing, and
+        // scaffold and validate take none of its drawing fields.
+        let call = |v: serde_json::Value| {
+            m.runtime_read(Parameters(serde_json::from_value(v).unwrap()))
+                .expect_err("refused")
+        };
+        let err =
+            call(serde_json::json!({"action": "render", "reference": "orbit-view@1", "name": "x"}));
+        assert!(err.contains("render takes"), "{err}");
+        let err = call(serde_json::json!({"action": "render"}));
+        assert!(err.contains("render requires `reference`"), "{err}");
+        let err =
+            call(serde_json::json!({"action": "render", "reference": "nope@1", "root_id": "nope"}));
+        assert!(!err.is_empty());
+        let err =
+            call(serde_json::json!({"action": "scaffold", "name": "orbit-view", "size": "10x10"}));
+        assert!(err.contains("scaffold takes only"), "{err}");
+        let err = call(
+            serde_json::json!({"action": "validate", "reference": "orbit-view@1", "dark": true}),
+        );
         assert!(err.contains("validate takes only"), "{err}");
     }
 
@@ -4835,18 +5150,26 @@ mod tests {
         let scaffold = |name: Option<&str>| RuntimeReadParams {
             action: RuntimeReadAction::Scaffold,
             name: name.map(Into::into),
-            from: None,
+            extends: None,
             reference: None,
             root_id: None,
+            kit: None,
+            options: None,
+            size: None,
+            dark: None,
         };
         assert!(read(scaffold(Some("Model"))).is_err());
         assert!(
             read(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("orbit-view@1".into()),
                 root_id: Some("nope".into()),
+                kit: None,
+                options: None,
+                size: None,
+                dark: None,
             })
             .is_err()
         );
@@ -4854,9 +5177,13 @@ mod tests {
             read(RuntimeReadParams {
                 action: RuntimeReadAction::Validate,
                 name: None,
-                from: None,
+                extends: None,
                 reference: Some("nope@1".into()),
                 root_id: None,
+                kit: None,
+                options: None,
+                size: None,
+                dark: None,
             })
             .is_err()
         );
@@ -5549,8 +5876,9 @@ mod tests {
     /// descriptions: one cluster's schema, hints, examples and token-flow,
     /// narrowed to one action when asked. Unknown clusters and actions name
     /// the valid list with a did-you-mean hint; single-purpose tools take
-    /// no action. Every registered tool resolves, and every grouped action
-    /// has a calling-rules note.
+    /// no action. Every registered tool resolves, every grouped action has a
+    /// calling-rules note, and widget authoring's reference documents ride
+    /// on runtime_read and widget.
     #[test]
     fn describe_reports_every_cluster_and_action() {
         let tools = Maleficium::tool_router().list_all();
@@ -5598,6 +5926,29 @@ mod tests {
             assert!(out.input_schema.is_object(), "{}", tool.name);
             assert!(!out.token_flow.is_empty(), "{}", tool.name);
         }
+        // Widget authoring reads its whole reference over MCP: runtime_read
+        // carries the runtime contract and the kit, widget the paper side,
+        // each pointing at the other; other clusters carry none.
+        let rt = describe("runtime_read", None).unwrap().0;
+        let docs = rt.docs.expect("runtime_read docs");
+        assert!(docs.starts_with("# Custom widget runtimes"));
+        for part in [
+            "### Document params (protocol 2)",
+            "## Extending a built-in",
+            "# m-kit modules",
+            "# Worked examples",
+            "## series@1/index.html",
+            "## chart-tip@1/tooltip.js",
+        ] {
+            assert!(docs.contains(part), "runtime_read docs lack {part}");
+        }
+        assert!(rt.hints.iter().any(|h| h.contains("describe widget")));
+        let w = describe("widget", None).unwrap().0;
+        let docs = w.docs.expect("widget docs");
+        assert!(docs.starts_with("# Interactive papers"));
+        assert!(docs.contains("## Document params"));
+        assert!(w.hints.iter().any(|h| h.contains("describe runtime_read")));
+        assert!(describe("paper", None).unwrap().0.docs.is_none());
         // Every grouped action validates and carries its calling rules.
         let mut noted = 0;
         for tool in &tools {

@@ -29,7 +29,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Widget, WidgetRect, WidgetSource, WidgetType};
+use crate::widgets::{Widget, WidgetRect, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -71,6 +71,8 @@ pub struct BundleOptions<'a> {
     pub approved_fetch: &'a [String],
     /// Who fetches an approved url.
     pub fetcher: Option<&'a dyn Fetcher>,
+    /// The kit modules a runtime may list; this build's own when absent.
+    pub kit: Option<&'a crate::kit::KitSet>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -106,8 +108,8 @@ pub enum BundleWarningKind {
     /// The author's reader stylesheet was refused (a remote or escaping
     /// url(), @import, or script); the page keeps the theme alone.
     ReaderStyle,
-    /// The article's live equations and the sidecar disagree; their results
-    /// show `?` and stay static.
+    /// The article's live equations or document params and the sidecar
+    /// disagree; those values show `?` or stay as converted, and static.
     LiveEquation,
 }
 
@@ -487,6 +489,89 @@ fn graphics_paths(tex: &str) -> Vec<String> {
     out
 }
 
+/// A project file named relative to the main file's folder: resolved
+/// inside the root (symlinks that escape are refused) and a regular file.
+/// Returns it and its root-relative path.
+fn local_file(
+    cx: &Core,
+    root_id: &str,
+    root: &Path,
+    main_dir_rel: &Path,
+    widget: &str,
+    rel: &str,
+) -> Result<(PathBuf, String), String> {
+    let joined = main_dir_rel.join(rel);
+    let canon = crate::fs::resolve_in(cx, root_id, &joined.to_string_lossy())
+        .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
+    if !canon.is_file() {
+        return Err(format!("widget {widget}: {rel} is not a file"));
+    }
+    let source = canon
+        .strip_prefix(root)
+        .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok((canon, source))
+}
+
+/// What the export would refuse about runtime widget `w` of `main_rel`'s
+/// last compile, in the export's own words: its record bound to its runtime
+/// (a built-in, or a custom one the project installs and that parses; a
+/// missing or invalid one exports as its poster, so it binds nothing here),
+/// and every bound file a regular file inside the project, within its
+/// role's cap for a custom runtime. Html widgets and widgets without a
+/// runtime pass.
+pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Result<(), String> {
+    let Some(r) = w.runtime.as_deref() else {
+        return Ok(());
+    };
+    let (m, custom) = match w.kind {
+        WidgetType::Html => return Ok(()),
+        WidgetType::Custom => match crate::widget_approval::snapshot_runtime(cx, root_id, r)
+            .ok()
+            .and_then(|s| s.manifest)
+        {
+            Some(m) => (m, true),
+            None => return Ok(()),
+        },
+        _ => match w.kind.builtin() {
+            Some(b) => (b.manifest.clone(), false),
+            None => return Ok(()),
+        },
+    };
+    let bound = crate::runtimes::bind(w, &m)?;
+    let root = crate::fs::session_root(cx, root_id)?;
+    let main_dir_rel = Path::new(main_rel).parent().unwrap_or(Path::new(""));
+    for (key, s) in &bound.sources {
+        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, &s.path)?;
+        if custom {
+            let bytes = std::fs::metadata(&canon)
+                .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
+                .len();
+            crate::runtimes::check_size(w, &m, key, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`check_widget`] over every widget of `main_rel`'s last compile: each
+/// refusal with its widget's id, in document order. Nothing when the
+/// document has not compiled or its widget list fails (that failure is
+/// reported where the list is read).
+pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, String)> {
+    let Ok(list) = crate::widgets::widgets(cx, root_id, main_rel) else {
+        return Vec::new();
+    };
+    list.widgets
+        .iter()
+        .filter_map(|w| {
+            check_widget(cx, root_id, main_rel, w)
+                .err()
+                .map(|e| (w.id.clone(), e))
+        })
+        .collect()
+}
+
 // ---- the planner --------------------------------------------------------
 
 struct Plan<'a> {
@@ -512,6 +597,14 @@ struct Plan<'a> {
     /// Custom widgets that fall back to their posters, by runtime: why, and
     /// which widgets.
     fallbacks: BTreeMap<String, (Fallback, Vec<String>)>,
+    /// The kit a widget's runtime may list.
+    kit: &'a crate::kit::KitSet,
+    /// The kit modules a live widget runs, spliced in at mount: each is
+    /// stored once, whatever the number of widgets listing it.
+    kit_used: BTreeSet<String>,
+    /// Each live runtime widget's manifest, by widget id: who owns each
+    /// document param is settled from them once every widget is planned.
+    live: BTreeMap<String, crate::runtimes::RuntimeManifest>,
     /// Whether a live custom widget declares `capabilities.wasm`: a
     /// single-file bundle srcdocs its widgets, so the reader page inherits
     /// down and must carry the token too (its own frame-src union's
@@ -603,9 +696,9 @@ struct ValidRuntime {
     verdict: Option<Fallback>,
 }
 
-/// A custom widget's folded document and bound options, both absent when
-/// it falls back to its poster.
-type CustomPlan = (Option<String>, Option<Map<String, Value>>);
+/// A runtime widget's folded document, bound options and kit modules, the
+/// first two absent when it falls back to its poster.
+type CustomPlan = (Option<String>, Option<Map<String, Value>>, Vec<String>);
 
 impl Plan<'_> {
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
@@ -639,6 +732,11 @@ impl Plan<'_> {
                 }
                 Some(manifest) => {
                     use crate::widget_approval::WidgetApprovalStatus as S;
+                    if let Err(why) = self.kit_of(&manifest) {
+                        let used = std::rc::Rc::new(RuntimeUse::Unusable(Fallback::Invalid(why)));
+                        self.runtimes.insert(r.to_string(), used.clone());
+                        return Ok(used);
+                    }
                     let verdict = match (self.gate, status) {
                         (Gate::Preview, _) => None,
                         (_, Some(S::Approved(_))) => None,
@@ -667,6 +765,19 @@ impl Plan<'_> {
         Ok(used)
     }
 
+    /// The kit modules a runtime's widgets get, in splice order, as names.
+    fn kit_of(&self, m: &crate::runtimes::RuntimeManifest) -> Result<Vec<String>, String> {
+        let Some(kit) = &m.kit else {
+            return Ok(Vec::new());
+        };
+        Ok(self
+            .kit
+            .resolve(&kit.modules)?
+            .iter()
+            .map(|m| m.name.clone())
+            .collect())
+    }
+
     fn fall_back(&mut self, r: &str, id: &str, why: Fallback) {
         self.notes.insert(id.to_string(), why.note(r));
         self.fallbacks
@@ -676,21 +787,15 @@ impl Plan<'_> {
             .push(id.to_string());
     }
 
-    /// A project file named relative to the main file's folder: resolved
-    /// inside the root (symlinks that escape are refused) and a regular file.
     fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, String), String> {
-        let joined = self.main_dir_rel.join(rel);
-        let canon = crate::fs::resolve_in(self.cx, self.root_id, &joined.to_string_lossy())
-            .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
-        if !canon.is_file() {
-            return Err(format!("widget {widget}: {rel} is not a file"));
-        }
-        let source = canon
-            .strip_prefix(&self.root)
-            .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
-            .to_string_lossy()
-            .replace('\\', "/");
-        Ok((canon, source))
+        local_file(
+            self.cx,
+            self.root_id,
+            &self.root,
+            &self.main_dir_rel,
+            widget,
+            rel,
+        )
     }
 
     fn mode_for(&self, inline_opt: bool) -> Mode {
@@ -870,35 +975,6 @@ fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result
     .map_err(|_| format!("the renderer failed on page {page}"))?
 }
 
-/// A widget's local sources keyed by role; a repeated role gets `-2`,
-/// `-3`, ... in document order.
-pub(crate) fn role_keys(w: &Widget) -> Result<Vec<(String, &WidgetSource)>, String> {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut out = Vec::new();
-    for s in &w.sources {
-        if s.role.is_empty()
-            || !s
-                .role
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        {
-            return Err(format!(
-                "widget {}: source role `{}` is not a plain word",
-                w.id, s.role
-            ));
-        }
-        let n = seen.entry(&s.role).or_insert(0);
-        *n += 1;
-        let key = if *n == 1 {
-            s.role.clone()
-        } else {
-            format!("{}-{}", s.role, n)
-        };
-        out.push((key, s));
-    }
-    Ok(out)
-}
-
 /// The options a runtime receives: everything but the export-only keys,
 /// digits as numbers.
 pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
@@ -1052,15 +1128,18 @@ fn plan_runtime(
         (None, Some(RuntimeUse::Valid(v))) => (&v.manifest, Some(&**v)),
         (None, Some(RuntimeUse::Unusable(why))) => {
             p.fall_back(&r, &id, why.clone());
-            return Ok((None, None));
+            return Ok((None, None, Vec::new()));
         }
         (None, None) => unreachable!("a custom runtime is always read"),
     };
     let bound = crate::runtimes::bind(w, m)?;
     if let Some(why) = custom.and_then(|v| v.verdict.as_ref()) {
         p.fall_back(&r, &id, why.clone());
-        return Ok((None, None));
+        return Ok((None, None, Vec::new()));
     }
+    p.live.insert(id.clone(), m.clone());
+    let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
+    p.kit_used.extend(kit.iter().cloned());
     // A live declaring widget runs srcdoc'd under the single-file reader
     // page: the page's own policy must carry the token, or the inherited
     // one blocks the compile. Folder widgets are documents of their own.
@@ -1104,7 +1183,7 @@ fn plan_runtime(
     }
     let (doc, digest) = match (builtin, custom) {
         (Some(b), _) => (
-            fold::widget_document(b.host, &fold::widget_policy(None)),
+            fold::widget_document(&b.host, &fold::widget_policy(None)),
             sha_of(b.host.as_bytes()),
         ),
         (None, Some(v)) => (
@@ -1127,7 +1206,7 @@ fn plan_runtime(
             })).collect::<Vec<_>>(),
         }),
     );
-    Ok((Some(doc), Some(bound.options)))
+    Ok((Some(doc), Some(bound.options), kit))
 }
 
 /// A built-in whose poster is its typeset area: `poster=` is ignored, as
@@ -1212,6 +1291,7 @@ fn plan_widget(
     let mut csp: Option<crate::widgets::WidgetCsp> = None;
     // A live runtime widget's bound options.
     let mut bound_options: Option<Map<String, Value>> = None;
+    let mut widget_kit: Vec<String> = Vec::new();
 
     let doc: Option<String> = if w.kind == WidgetType::Html {
         let target = crate::widget_approval::WidgetTarget::of(p.main_rel, w)?
@@ -1262,8 +1342,9 @@ fn plan_widget(
             Some(folded.html)
         }
     } else {
-        let (doc, options) = plan_runtime(p, w, &mut sources, inline_opt)?;
+        let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
         bound_options = options;
+        widget_kit = kit;
         doc
     };
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
@@ -1280,6 +1361,9 @@ fn plan_widget(
     }
     if let Some(e) = entry {
         j.insert("entry".into(), e.into());
+    }
+    if !widget_kit.is_empty() {
+        j.insert("kit".into(), json!(widget_kit));
     }
     j.insert("page".into(), w.page.into());
     j.insert(
@@ -1330,6 +1414,11 @@ fn plan_widget(
 }
 
 // ---- the theme ------------------------------------------------------------
+
+/// Where a folder bundle keeps kit module `name`.
+fn kit_path(name: &str) -> String {
+    format!("kit/{name}.js")
+}
 
 fn theme_json(id: &str) -> String {
     let v = json!({
@@ -1434,6 +1523,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err(format!("widget {id} has an entry in a single-file bundle"));
         }
     }
+    validate_kit(m, &widgets, profile)?;
     // Runtimes: every live runtime widget's runtime is listed and every
     // listed runtime is run by a live widget; a listed runtime's name and
     // major match its ref; a built-in is flagged, known to this build and
@@ -1505,6 +1595,67 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
         return Err("a folder or hosted bundle keeps its pdf at paper.pdf".to_string());
+    }
+    Ok(())
+}
+
+/// The kit record: every module a widget lists is stored, every stored
+/// module is listed by a widget, a widget's list runs each module after the
+/// modules it reads, and a folder bundle names where each module sits.
+fn validate_kit(m: &Value, widgets: &[Value], profile: &str) -> Result<(), String> {
+    let modules = m["kit"]["modules"].as_object().cloned().unwrap_or_default();
+    if m.get("kit").is_some()
+        && m["kit"]["version"]
+            != format!(
+                "{}@{}",
+                crate::runtimes::KIT_NAME,
+                crate::runtimes::KIT_MAJOR
+            )
+    {
+        return Err("the kit is not a version this build reads".to_string());
+    }
+    let mut used = BTreeSet::new();
+    for w in widgets {
+        let id = w["id"].as_str().unwrap_or("");
+        let Some(list) = w.get("kit").and_then(Value::as_array) else {
+            continue;
+        };
+        if w["type"] == "html" || w.get("fallback").is_some() {
+            return Err(format!("widget {id} runs no runtime but lists kit modules"));
+        }
+        let mut seen = BTreeSet::new();
+        for n in list.iter().map(|n| n.as_str().unwrap_or("")) {
+            let Some(e) = modules.get(n) else {
+                return Err(format!(
+                    "widget {id} lists kit module `{n}`, which the manifest does not store"
+                ));
+            };
+            for d in e["deps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !seen.contains(d) {
+                    return Err(format!(
+                        "widget {id} runs kit module `{n}` before `{d}`, which it reads"
+                    ));
+                }
+            }
+            seen.insert(n);
+            used.insert(n.to_string());
+        }
+    }
+    for (n, e) in &modules {
+        if !used.contains(n) {
+            return Err(format!("kit module `{n}` is stored but no widget runs it"));
+        }
+        let has_path = e.get("path").is_some();
+        if has_path == (profile == "single-file") || (has_path && e["path"] != kit_path(n)) {
+            return Err(format!(
+                "kit module `{n}` has the wrong place for a {profile} bundle"
+            ));
+        }
     }
     Ok(())
 }
@@ -1771,6 +1922,10 @@ fn article_warnings(
             Issue::Equations(why) => BundleWarning {
                 kind: BundleWarningKind::LiveEquation,
                 message: format!("the live equations could not be filled in ({why}); their results show ?"),
+            },
+            Issue::Params(why) => BundleWarning {
+                kind: BundleWarningKind::LiveEquation,
+                message: format!("the document params could not be filled in ({why})"),
             },
             Issue::Figure(w) => BundleWarning {
                 kind: BundleWarningKind::Figure,
@@ -2145,6 +2300,9 @@ fn export_inner(
         users: BTreeMap::new(),
         runtimes: BTreeMap::new(),
         runtime_entries: Map::new(),
+        kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
+        kit_used: BTreeSet::new(),
+        live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
         wasm_live: false,
         notes: BTreeMap::new(),
@@ -2198,12 +2356,42 @@ fn export_inner(
         .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
     let meta = paper_meta(&tex, &stem, &mut plan.warnings);
 
+    let sidecar = std::fs::read_to_string(o.outdir.join(format!("{stem}.mfw"))).ok();
     let mut planned = Vec::new();
     for w in &list.widgets {
         planned.push(plan_widget(&mut plan, w, &pdf, pages)?);
     }
     for (r, (why, ids)) in std::mem::take(&mut plan.fallbacks) {
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
+    }
+    let (equations, doc_params) = sidecar
+        .as_deref()
+        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
+        .map(|s| (s.equations, s.params))
+        .unwrap_or_default();
+    let owners = {
+        use crate::param_owners::Runs;
+        let runs: Vec<_> = list
+            .widgets
+            .iter()
+            .map(|w| match plan.live.get(&w.id) {
+                Some(m) => (w, Runs::Live(m)),
+                None => (w, Runs::Poster),
+            })
+            .collect();
+        crate::param_owners::settle(&runs, &doc_params)?
+    };
+    for why in &owners.warnings {
+        plan.warn(BundleWarningKind::Runtime, why.clone());
+    }
+    for d in planned.iter_mut() {
+        let Some(j) = d.json.as_object_mut() else {
+            continue;
+        };
+        match owners.binds.get(&d.id) {
+            Some(b) => j.insert("params".into(), Value::Object(b.clone())),
+            None => j.remove("params"),
+        };
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -2230,7 +2418,6 @@ fn export_inner(
         plan.warn(BundleWarningKind::Conversion, w.clone());
     }
     let converted = flag_scan.html;
-    let sidecar = std::fs::read_to_string(o.outdir.join(format!("{stem}.mfw"))).ok();
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -2324,11 +2511,9 @@ fn export_inner(
         "widgets".into(),
         Value::Array(planned.iter().map(|p| p.json.clone()).collect()),
     );
-    let equations = sidecar
-        .as_deref()
-        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| s.equations)
-        .unwrap_or_default();
+    if !owners.params.is_empty() {
+        manifest.insert("params".into(), Value::Object(owners.params.clone()));
+    }
     if !equations.is_empty() {
         manifest.insert(
             "equations".into(),
@@ -2342,6 +2527,33 @@ fn export_inner(
         manifest.insert(
             "runtimes".into(),
             Value::Object(std::mem::take(&mut plan.runtime_entries)),
+        );
+    }
+    // The kit modules the widgets run, each stored once: its script's hash
+    // and size, what it reads from the others, and (folder) where it sits.
+    let kit = plan.kit;
+    let kit_files: Vec<&crate::kit::KitModule> =
+        plan.kit_used.iter().filter_map(|n| kit.get(n)).collect();
+    if !kit_files.is_empty() {
+        let modules: Map<String, Value> = kit_files
+            .iter()
+            .map(|m| {
+                let mut e = Map::new();
+                e.insert("sha256".into(), sha_of(m.source.as_bytes()).into());
+                e.insert("bytes".into(), m.source.len().into());
+                e.insert("deps".into(), json!(m.deps));
+                if !single {
+                    e.insert("path".into(), kit_path(&m.name).into());
+                }
+                (m.name.clone(), Value::Object(e))
+            })
+            .collect();
+        manifest.insert(
+            "kit".into(),
+            json!({
+                "version": format!("{}@{}", crate::runtimes::KIT_NAME, crate::runtimes::KIT_MAJOR),
+                "modules": modules,
+            }),
         );
     }
     manifest.insert(
@@ -2402,9 +2614,19 @@ fn export_inner(
             if let Some(doc) = &liveeq_doc {
                 widgets.insert(reader::LIVEEQ_REF.into(), doc.clone().into());
             }
+            let kit_island = if kit_files.is_empty() {
+                String::new()
+            } else {
+                let sources: Map<String, Value> = kit_files
+                    .iter()
+                    .map(|m| (m.name.clone(), m.source.clone().into()))
+                    .collect();
+                island("mfw-kit", &Value::Object(sources))
+            };
             let islands = [
                 island("mfw-manifest", &manifest),
                 island("mfw-widgets", &Value::Object(widgets)),
+                kit_island,
                 island("mfw-assets", &Value::Object(assets)),
             ]
             .concat();
@@ -2421,8 +2643,9 @@ fn export_inner(
                 theme: &theme,
                 theme_css: &theme_css,
                 author_css: &author_css,
-                equations: !equations.is_empty(),
+                expr: !equations.is_empty() || !doc_params.is_empty(),
                 plates: &plates,
+                kit: !kit_files.is_empty(),
             });
             std::fs::write(&stage, html.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
@@ -2456,6 +2679,9 @@ fn export_inner(
             }
             if let Some(doc) = &liveeq_doc {
                 put(&stage, reader::LIVEEQ_ENTRY, doc.as_bytes(), &mut total)?;
+            }
+            for m in &kit_files {
+                put(&stage, &kit_path(&m.name), m.source.as_bytes(), &mut total)?;
             }
             let mut inline = Map::new();
             let mut stored = BTreeSet::new();
@@ -2514,8 +2740,9 @@ fn export_inner(
                 theme: &theme,
                 theme_css: &theme_css,
                 author_css: &author_css,
-                equations: !equations.is_empty(),
+                expr: !equations.is_empty() || !doc_params.is_empty(),
                 plates: &plates,
+                kit: !kit_files.is_empty(),
             });
             put(&stage, "index.html", html.as_bytes(), &mut total)?;
         }

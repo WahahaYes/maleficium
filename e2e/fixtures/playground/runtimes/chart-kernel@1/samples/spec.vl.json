@@ -1,0 +1,25 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "The trailing moving average's weights by lag, for a window the paper shares",
+  "params": [{ "name": "window", "value": 5 }],
+  "data": { "sequence": { "start": 0, "stop": 25, "as": "lag" } },
+  "transform": [{ "calculate": "datum.lag < window ? 1 / window : 0", "as": "weight" }],
+  "mark": "bar",
+  "encoding": {
+    "x": { "field": "lag", "type": "ordinal", "title": "lag (steps back)" },
+    "y": {
+      "field": "weight",
+      "type": "quantitative",
+      "scale": { "type": "sqrt", "domain": [0, 1] },
+      "title": "weight"
+    },
+    "color": {
+      "condition": { "test": "datum.lag < window", "value": "#2A78D6" },
+      "value": "#B8B4BF"
+    },
+    "tooltip": [
+      { "field": "lag", "type": "ordinal" },
+      { "field": "weight", "type": "quantitative", "format": ".3f" }
+    ]
+  }
+}

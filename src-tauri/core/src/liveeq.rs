@@ -42,6 +42,8 @@ pub struct Equation {
 /// One param: its numbers as the author wrote them, parsed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
+    /// A document param (`docparam`), or one an equation uses (`docref`).
+    pub document: bool,
     pub name: String,
     pub default: f64,
     pub min: f64,
@@ -51,6 +53,8 @@ pub struct Param {
     pub places: u32,
     /// The default as the PDF shows it.
     pub shown: String,
+    /// A document param the text places a `\paramcontrol` for.
+    pub control: bool,
 }
 
 /// One `\liveresult`, numbered from 1 in its equation.
@@ -86,10 +90,14 @@ impl Equation {
             self.params
                 .iter()
                 .map(|p| {
-                    serde_json::json!({
+                    let mut j = serde_json::json!({
                         "name": p.name, "default": p.default, "min": p.min, "max": p.max,
                         "step": p.step, "places": p.places,
-                    })
+                    });
+                    if p.document {
+                        j["document"] = true.into();
+                    }
+                    j
                 })
                 .collect(),
         );
@@ -107,14 +115,70 @@ impl Equation {
 /// Most decimals a param or result may show.
 pub const MAX_PLACES: u32 = 99;
 
-/// Whether a sidecar record kind is a live equation's.
-pub(crate) fn is_record(kind: &str) -> bool {
-    matches!(kind, "liveeq" | "param" | "result")
+impl Param {
+    /// The bundle manifest's `params` entry for a document param (schema
+    /// `$defs/param`), owned by the paper.
+    pub fn to_document_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "number", "default": self.default, "owner": "paper",
+            "minimum": self.min, "maximum": self.max, "step": self.step, "places": self.places,
+        })
+    }
 }
 
-/// Adds sidecar line `n` (a `liveeq`, `param` or `result` record) to `out`.
-/// Params and results follow their equation's line.
-pub(crate) fn add_record(out: &mut Vec<Equation>, n: usize, line: &str) -> Result<(), String> {
+/// A document param name: a lowercase letter then up to 23 lowercase
+/// letters or digits (schema `params` property names).
+pub fn valid_document_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    (1..=24).contains(&b.len())
+        && b[0].is_ascii_lowercase()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
+/// Whether a sidecar record kind is a live equation's or a document
+/// param's.
+pub(crate) fn is_record(kind: &str) -> bool {
+    matches!(
+        kind,
+        "liveeq" | "param" | "result" | "docparam" | "docref" | "paramcontrol"
+    )
+}
+
+/// `name|default|min|max|step|places|shown` parsed and checked.
+fn parse_param(f: &[&str], document: bool) -> Result<Param, String> {
+    let name = f[0];
+    let num = |s: &str, what: &str| {
+        plain_decimal(s).ok_or_else(|| format!("param {name}: {what} `{s}` is not a plain decimal"))
+    };
+    let p = Param {
+        document,
+        name: name.to_string(),
+        default: num(f[1], "default")?,
+        min: num(f[2], "min")?,
+        max: num(f[3], "max")?,
+        step: num(f[4], "step")?,
+        places: places(f[5])?,
+        shown: shown(f[6])?,
+        control: false,
+    };
+    if !(p.min < p.max && p.step > 0.0 && p.min <= p.default && p.default <= p.max) {
+        return Err(format!(
+            "param {name}: needs min < max, step > 0 and the default in [min, max]"
+        ));
+    }
+    Ok(p)
+}
+
+/// Adds sidecar line `n` (a `liveeq`, `param`, `result`, `docparam` or
+/// `docref` record) to `out` or `docs`. Params, uses and results follow their
+/// equation's line; a document param is declared before any use.
+pub(crate) fn add_record(
+    out: &mut Vec<Equation>,
+    docs: &mut Vec<Param>,
+    n: usize,
+    line: &str,
+) -> Result<(), String> {
     let at = |e: String| format!("widget sidecar line {n}: {e}");
     let kind = line.split('|').next().unwrap_or("");
     match kind {
@@ -172,25 +236,63 @@ pub(crate) fn add_record(out: &mut Vec<Equation>, n: usize, line: &str) -> Resul
             if eq.params.iter().any(|p| p.name == name) {
                 return Err(at(format!("equation {}: param `{name}` twice", eq.id)));
             }
-            let num = |s: &str, what: &str| {
-                plain_decimal(s)
-                    .ok_or_else(|| at(format!("param {name}: {what} `{s}` is not a plain decimal")))
-            };
-            let p = Param {
-                name: name.to_string(),
-                default: num(f[3], "default")?,
-                min: num(f[4], "min")?,
-                max: num(f[5], "max")?,
-                step: num(f[6], "step")?,
-                places: places(f[7]).map_err(at)?,
-                shown: shown(f[8]).map_err(at)?,
-            };
-            if !(p.min < p.max && p.step > 0.0 && p.min <= p.default && p.default <= p.max) {
+            let p = parse_param(&f[2..], false).map_err(at)?;
+            eq.params.push(p);
+            Ok(())
+        }
+        "docparam" => {
+            let f: Vec<&str> = line.split('|').collect();
+            if f.len() != 8 {
                 return Err(at(format!(
-                    "param {name}: needs min < max, step > 0 and the default in [min, max]"
+                    "{} fields in a docparam record, expected 8",
+                    f.len()
                 )));
             }
-            eq.params.push(p);
+            let name = f[1];
+            if !valid_document_name(name) {
+                return Err(at(format!("invalid document param name `{name}`")));
+            }
+            if docs.iter().any(|p| p.name == name) {
+                return Err(at(format!("document param `{name}` twice")));
+            }
+            docs.push(parse_param(&f[1..], true).map_err(at)?);
+            Ok(())
+        }
+        "paramcontrol" => {
+            // `paramcontrol|<name>`: the text places a control for a
+            // declared document param.
+            let f: Vec<&str> = line.split('|').collect();
+            if f.len() != 2 {
+                return Err(at(format!(
+                    "{} fields in a paramcontrol record, expected 2",
+                    f.len()
+                )));
+            }
+            let p = docs
+                .iter_mut()
+                .find(|p| p.name == f[1])
+                .ok_or_else(|| at(format!("a control for no document param `{}`", f[1])))?;
+            p.control = true;
+            Ok(())
+        }
+        "docref" => {
+            let f: Vec<&str> = line.split('|').collect();
+            if f.len() != 3 {
+                return Err(at(format!(
+                    "{} fields in a docref record, expected 3",
+                    f.len()
+                )));
+            }
+            let eq = last(out, f[1]).map_err(at)?;
+            let name = f[2];
+            let doc = docs
+                .iter()
+                .find(|p| p.name == name)
+                .ok_or_else(|| at(format!("equation {}: no document param `{name}`", eq.id)))?;
+            if eq.params.iter().any(|p| p.name == name) {
+                return Err(at(format!("equation {}: param `{name}` twice", eq.id)));
+            }
+            eq.params.push(doc.clone());
             Ok(())
         }
         "result" => {

@@ -304,7 +304,7 @@ fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
 }
 
 fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
-    crate::widgets::widgets(cx, &p.root_id, &p.main_rel)
+    crate::widgets::listed(cx, &p.root_id, &p.main_rel)
 }
 
 /// Read-only: approving, revoking and the auto-approval switch are not
@@ -562,6 +562,7 @@ pub fn typescript() -> String {
         crate::widgets::WidgetRect::decl(&cfg),
         crate::widgets::WidgetSource::decl(&cfg),
         crate::widgets::WidgetOption::decl(&cfg),
+        crate::widgets::WidgetBind::decl(&cfg),
         crate::widgets::WidgetCsp::decl(&cfg),
         crate::widgets::Widget::decl(&cfg),
         WidgetList::decl(&cfg),

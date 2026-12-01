@@ -370,6 +370,14 @@ pub const ENTRY: &str = "index.html";
 /// reads nothing else, so the document holds exactly the bytes that were
 /// hashed.
 pub fn fold_bundle(files: &BTreeMap<String, Vec<u8>>, policy: &str) -> Result<Folded, String> {
+    let mut folded = inline_bundle(files)?;
+    folded.html = widget_document(&folded.html, policy);
+    Ok(folded)
+}
+
+/// [`fold_bundle`] without the policy and size reporter: the bundle's files
+/// inlined into its entry page, as a built-in's host document is made.
+pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String> {
     let html = files
         .get(ENTRY)
         .ok_or_else(|| format!("the bundle has no {ENTRY}"))?;
@@ -476,7 +484,7 @@ pub fn fold_bundle(files: &BTreeMap<String, Vec<u8>>, policy: &str) -> Result<Fo
         .collect();
 
     Ok(Folded {
-        html: widget_document(&html, policy),
+        html,
         unfolded,
         external: f.external.into_iter().collect(),
         notes: f.notes,

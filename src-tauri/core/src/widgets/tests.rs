@@ -886,10 +886,6 @@ fn a_bad_custom_record_fails_the_list_with_its_message() {
             "runtime `stl-viewer@0` is not",
         ),
         (
-            CUSTOM_LINE.replace("primary=models/mesh.glb,", ""),
-            "widget fig-part: a custom widget records no primary source",
-        ),
-        (
             CUSTOM_LINE.replace("texture=", "primary="),
             "widget fig-part: source role `primary` is given twice",
         ),
@@ -924,6 +920,15 @@ fn a_built_in_without_a_hook_is_that_built_in_with_its_primary_role() {
     // the runtime's to allow (bind checks them).
     let twice = CUSTOM_LINE.replace("labels=", "texture=");
     assert!(custom(&twice).is_ok());
+    // An empty main argument records no primary: a runtime with no sources
+    // (bind checks that the runtime takes none).
+    let none = custom(&CUSTOM_LINE.replace("primary=models/mesh.glb,", "")).unwrap();
+    assert!(
+        none.records[0]
+            .sources
+            .iter()
+            .all(|s| s.role != crate::runtimes::PRIMARY)
+    );
 }
 
 #[test]

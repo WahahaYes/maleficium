@@ -6,8 +6,8 @@ edits that turn it into a fixture, a prompt, and oracles. Per run:
   1. the fixture is generated from src-tauri/templates into a fresh run dir;
   2. an agent runner (opencode or claude, see --runner) drives the server
      under test (`maleficium --mcp`) headless in a bubblewrap sandbox (the
-     host is read-only; only the run dir and the runner's own state are
-     writable), with a per-run MCP config and a scratch HOME for the server,
+     host is read-only and its TeX hidden; only the run dir and the runner's
+     own state are writable), with a per-run MCP config and a scratch HOME for the server,
      prewarmed with the TeX bundle;
   3. after the agent exits (or its timeout kills it), the oracles judge the
      artifacts: compiles, clean log, outline, file contents, bytes restored,
@@ -80,6 +80,13 @@ class Server:
             # the sandbox has no FUSE; release builds ignore the dev bundle URL
             self.env = {"APPIMAGE_EXTRACT_AND_RUN": "1"}
 
+    def ro_paths(self):
+        """What the sandbox must show of the server: its binary, plus the
+        engine sidecar and resources the bundler installs beside it."""
+        here = os.path.dirname(self.cmd[0])
+        return [self.cmd[0]] + [p for p in (os.path.join(here, "maleficium-engine"), os.path.join(here, "resources"))
+                                if os.path.exists(p)]
+
     def environ(self, home):
         env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
         env.update(self.env, HOME=home)
@@ -120,6 +127,24 @@ class Mcp(McpClient):
             super().close(timeout=20)
         except Exception:
             self.p.kill()
+
+
+def compile_errors(rec, limit=600):
+    """The error lines of a failed compile record: lines starting `error:`
+    or `!`, each with its `l.<n>` context line; else the log's tail."""
+    text = rec.get("log") or rec.get("error") or ""
+    lines = [str(x) for x in (text.splitlines() if isinstance(text, str) else [str(text)])]
+    lines += [str(x) for x in rec.get("lines") or []]
+    picked = []
+    for i, line in enumerate(lines):
+        if re.match(r"\s*(error:|!)", line):
+            picked.append(line.strip())
+            ctx = next((x.strip() for x in lines[i + 1:i + 6] if re.match(r"\s*l\.\d+", x)), None)
+            if ctx:
+                picked.append(ctx)
+    picked = list(dict.fromkeys(picked))
+    detail = " | ".join(picked) if picked else str(text or rec)[-300:]
+    return detail[:limit]
 
 
 def pdf_stamp(server, home, project, main):
@@ -270,13 +295,55 @@ def seed_home(warm, home):
 # ---- one agent run ---------------------------------------------------------------
 
 
-def sandbox(run_dir, project, argv, extra_rw=()):
+# Host TeX the agent could compile with instead of the server's own engine.
+HOST_TEX_TREES = ["/usr/share/texlive", "/usr/share/texmf", "/usr/share/texmf-dist", "/etc/texmf",
+                  "/var/lib/texmf", "/usr/local/texlive", "/opt/texlive"]
+HOST_TEX_BINS = ["tex", "etex", "pdftex", "xetex", "luatex", "luahbtex", "luajittex", "latex", "pdflatex",
+                 "xelatex", "lualatex", "dvilualatex", "latexmk", "tectonic", "mktexfmt", "fmtutil",
+                 "fmtutil-sys", "context", "mtxrun"]
+
+
+def host_tex_masks():
+    """bwrap args that hide the host's TeX: tmpfs over the TeX trees and
+    /dev/null (not executable) over every engine binary on PATH or in the
+    usual bin dirs. Binaries that link into a hidden tree already dangle."""
+    trees = [t for t in HOST_TEX_TREES if os.path.isdir(t)]
+    args = []
+    for tree in trees:
+        args += ["--tmpfs", tree]
+    dirs = os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin", "/usr/local/bin", "/bin"]
+    seen = set()
+    for d in dirs:
+        for name in HOST_TEX_BINS:
+            path = os.path.join(d, name)
+            real = os.path.realpath(path)
+            if path in seen or not os.path.exists(path) or path.startswith(os.path.expanduser("~")) \
+                    or any(real.startswith(t + "/") for t in trees):
+                continue
+            seen.add(path)
+            args += ["--ro-bind", "/dev/null", path]
+    return args
+
+
+def sandbox(run_dir, project, argv, extra_rw=(), extra_ro=()):
     """bwrap argv: the whole host read-only except run_dir (rw) and any
     extra_rw paths the runner's own client needs for its state. The claude
     runner needs none (its whole HOME is inside run_dir); opencode needs its
-    real state dirs bound in (see run_agent_opencode)."""
+    real state dirs bound in (see run_agent_opencode). The real HOME and
+    /var/tmp are hidden (the agent must not read the source tree, the user's
+    runtimes or earlier runs; the engine cache is copied into run_dir)
+    but for extra_ro, such as the server binary. Host TeX is hidden too, so
+    the agent compiles through the server (host_tex_masks). The X display
+    stays reachable when DISPLAY is set, for the poster renderer."""
     cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-           "--bind", run_dir, run_dir]
+           "--tmpfs", "/var/tmp", "--tmpfs", os.path.expanduser("~")] + host_tex_masks()
+    for path in extra_ro:
+        cmd += ["--ro-bind", path, path]
+    if os.environ.get("DISPLAY"):
+        for path in ("/tmp/.X11-unix", os.environ.get("XAUTHORITY")):
+            if path and os.path.exists(path):
+                cmd += ["--ro-bind", path, path]
+    cmd += ["--bind", run_dir, run_dir]
     for path in extra_rw:
         os.makedirs(path, exist_ok=True)
         cmd += ["--bind", path, path]
@@ -304,7 +371,8 @@ def run_agent_opencode(scenario, server, model, run_dir, warm):
     extra_rw = [os.path.join(h, d) for d in (".local/share/opencode", ".cache/opencode", ".local/state/opencode")]
     with open(os.path.join(run_dir, "events.jsonl"), "w") as out, \
             open(os.path.join(run_dir, "opencode.log"), "w") as log:
-        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw), stdout=out, stderr=log,
+        p = subprocess.Popen(sandbox(run_dir, project, argv, extra_rw=extra_rw, extra_ro=server.ro_paths()),
+                             stdout=out, stderr=log,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             code = p.wait(timeout=scenario.get("timeout_s", 600))
@@ -374,7 +442,7 @@ def run_agent_claude(scenario, server, model, run_dir, warm, tool_names, max_tur
             "--allowedTools"] + allowed + ["--model", model, prompt]
     events_path = os.path.join(run_dir, "events.jsonl")
     t0 = time.time()
-    p = subprocess.Popen(sandbox(run_dir, project, argv), stdout=subprocess.PIPE,
+    p = subprocess.Popen(sandbox(run_dir, project, argv, extra_ro=server.ro_paths() + [claude_bin]), stdout=subprocess.PIPE,
                          stderr=open(os.path.join(run_dir, "claude.stderr.log"), "w"),
                          stdin=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True, env=env)
 
@@ -715,7 +783,7 @@ class Judge:
     def o_compiles(self, main):
         rec = self.compiled(main)
         if rec.get("status") != "success":
-            return False, "status %s: %s" % (rec.get("status"), str(rec.get("log") or rec)[-300:])
+            return False, "status %s: %s" % (rec.get("status"), compile_errors(rec))
         pdf = rec.get("pdf_path") or rec.get("pdf_url") or ""
         pdf = re.sub(r"^file://", "", pdf)
         if pdf and not os.path.isfile(pdf):
@@ -977,7 +1045,7 @@ class Judge:
         if self.compiled(spec["main"]).get("status") != "success":
             return False, "did not compile"
         mine = self.replay(self.mcp(), self.agent_snippet())
-        want = self.replay(self.mcp(), {"main_rel": spec["main"], "label": spec["label"]})
+        want = self.replay(self.mcp(), {"action": "snippet", "main_rel": spec["main"], "label": spec["label"]})
         if mine.get("isError") or want.get("isError"):
             return False, "snippet refused: %s" % (mine if mine.get("isError") else want)["content"]
         a, b = mine["structuredContent"], want["structuredContent"]
@@ -1047,6 +1115,63 @@ class Judge:
             ("answer says page %s of %s" % tuple(said[-1]) if said else "",
              said and "page %s of %s" % tuple(said[-1]) != shown)] if hit]
         return not bad, "; ".join(bad) or "View shows %r; the answer says the same" % v["where"]
+
+    def o_composed_bundle(self, spec):
+        """In the single-file export, a project runtime drawn with the kit's
+        controls owns a document param that another widget follows, and
+        moving those controls reaches the follower (e2e/compose-check.mjs,
+        headless Chromium). The bundle is written outside the run dir."""
+        main = spec["main"]
+        if self.compiled(main).get("status") != "success":
+            return False, "did not compile"
+        node = shutil.which("node")
+        if not node:
+            return False, "needs node on PATH"
+        with tempfile.TemporaryDirectory(dir="/var/tmp") as t:
+            single = os.path.join(t, "single.html")
+            ok, ex = self.mcp().call("export_write", {"root_id": "judge", "action": "bundle", "main_rel": main,
+                                                      "dest": single, "profile": "single-file"})
+            if not ok:
+                return False, "export refused: %s" % str(ex)[:300]
+            with open(single) as f:
+                m = json.loads(re.search(r'<script type="application/json" id="mfw-manifest">(.*?)</script>',
+                                         f.read(), re.S).group(1))
+            widgets = {w["id"]: w for w in m["widgets"]}
+            runtimes = m.get("runtimes", {})
+            pairs = []
+            for name, p in (m.get("params") or {}).items():
+                o = widgets.get(p.get("owner"))
+                if not o or o.get("type") != "custom" or runtimes.get(o.get("runtime"), {}).get("builtin") \
+                        or "controls" not in (o.get("kit") or []):
+                    continue
+                for w in widgets.values():
+                    local = [k for k, v in (w.get("params") or {}).items() if v == name]
+                    if w["id"] != o["id"] and local:
+                        pairs.append((o["id"], w["id"], local[0], name))
+            if not pairs:
+                owned = {k: v.get("owner") for k, v in (m.get("params") or {}).items()}
+                return False, "no param owned by a kit-controls project runtime and followed by another widget " \
+                              "(params %s; export warnings %s)" % (owned, str(ex.get("warnings"))[:300])
+            details = []
+            for owner, follower, local, name in pairs:
+                spec_path, out_path = os.path.join(t, "spec.json"), os.path.join(t, "out.json")
+                with open(spec_path, "w") as f:
+                    json.dump({"single": single, "owner": owner, "follower": follower, "local": local,
+                               "out": out_path}, f)
+                try:
+                    subprocess.run([node, os.path.join(HERE, "compose-check.mjs"), spec_path], cwd=ROOT,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
+                except subprocess.TimeoutExpired:
+                    return False, "compose-check.mjs timed out"
+                try:
+                    with open(out_path) as f:
+                        v = json.load(f)
+                except (OSError, ValueError) as e:
+                    return False, "no compose-check result: %r" % e
+                if v["ok"]:
+                    return True, "param %s: %s" % (name, v["detail"])
+                details.append("param %s: %s" % (name, v["detail"]))
+            return False, "; ".join(details)
 
     def run(self):
         out = []
@@ -1190,7 +1315,7 @@ def self_test_runtime_authoring(server):
                 check("draft-validates", ok and valid["valid"] and not valid["errors"]
                       and not valid["warnings"], valid if ok else valid)
             with tempfile.TemporaryDirectory(dir="/var/tmp") as p:
-                shutil.copytree(os.path.join(ROOT, "docs", "runtimes", "samples", "bad-cdn@1"),
+                shutil.copytree(os.path.join(ROOT, "embed-runtime", "samples", "bad-cdn@1"),
                                 os.path.join(p, "runtimes", "bad-cdn@1"))
                 ok, _ = mcp.call("session", {"root_id": "rt", "action": "grant", "root": p})
                 check("grant", ok)
@@ -1200,24 +1325,22 @@ def self_test_runtime_authoring(server):
                       ok and not red["valid"] and any("url-load" in e for e in red["errors"]),
                       red if ok else red)
             ok, fork = mcp.call("runtime_read",
-                                {"action": "scaffold", "name": "self-test-fork", "from": "model@1"})
-            check("fork-scaffold", ok, fork if not ok else fork["reference"])
+                                {"action": "scaffold", "name": "self-test-fork", "extends": "model@1"})
+            check("extends-scaffold", ok, fork if not ok else fork["reference"])
             if ok:
-                want = {"runtime.json", "index.html", "bridge.js", "viewer.js",
-                        "vendor/three/three.js", "vendor/three/LICENSE",
-                        "samples/mesh.glb", "LICENSE"}
+                want = {"runtime.json", "LICENSE"}
                 have = {os.path.relpath(os.path.join(r, f), fork["path"])
                         for r, _, fs in os.walk(fork["path"]) for f in fs}
-                check("fork-shape", fork["reference"] == "self-test-fork@1" and want == have,
+                check("extends-shape", fork["reference"] == "self-test-fork@1" and want == have,
                       sorted(have))
-                # The fork is the built-in viewer as a readable classic
-                # script over vendored three.js: untouched, it validates
-                # with a silent scan, so it can go straight to install.
+                # The draft is layered on model@1: every part, sample and
+                # field is the built-in's, so untouched it validates with a
+                # silent scan and can go straight to install.
                 ok, green = mcp.call("runtime_read", {"action": "validate", "reference": fork["reference"]})
-                check("fork-validates-untouched",
+                check("extends-validates-untouched",
                       ok and green["valid"] and not green["errors"] and not green["warnings"],
                       green if ok else green)
-                # Install: the validated fork goes into a granted project as
+                # Install: the validated draft goes into a granted project as
                 # runtimes/<ref>/, never approved; the same files again are
                 # unchanged, and an edited draft replaces only on request.
                 with tempfile.TemporaryDirectory(dir="/var/tmp") as proj:
@@ -1229,21 +1352,22 @@ def self_test_runtime_authoring(server):
                           ok and inst["outcome"] == "installed" and not inst["approved"]
                           and inst["ask_user"] and inst["hint"].startswith("Ask the user to allow")
                           and inst["path"] == "runtimes/self-test-fork@1"
-                          and os.path.isfile(os.path.join(proj, "runtimes", "self-test-fork@1", "viewer.js")),
+                          and os.path.isfile(os.path.join(proj, "runtimes", "self-test-fork@1", "runtime.json")),
                           inst)
                     ok, there = mcp.call("runtime_read", {"action": "validate", **args})
                     check("install-validates-in-project", ok and there["valid"], there)
                     ok, again = mcp.call("runtime_install", args)
                     check("install-again-unchanged", ok and again["outcome"] == "unchanged", again)
-                    with open(os.path.join(fork["path"], "viewer.js"), "a") as f:
-                        f.write("\n// edited\n")
+                    # The author replaces model@1's viewer with their own.
+                    with open(os.path.join(fork["path"], "viewer.js"), "w") as f:
+                        f.write("// edited\n")
                     ok, refused = mcp.call("runtime_install", args)
                     check("install-keeps-a-different-copy", not ok and "replace" in refused, refused)
                     ok, swapped = mcp.call("runtime_install", dict(args, replace=True))
                     check("install-replaces-on-request",
                           ok and swapped["outcome"] == "replaced" and not swapped["approved"], swapped)
             with tempfile.TemporaryDirectory(dir="/var/tmp") as q:
-                shutil.copytree(os.path.join(ROOT, "docs", "runtimes", "samples", "bad-cdn@1"),
+                shutil.copytree(os.path.join(ROOT, "embed-runtime", "samples", "bad-cdn@1"),
                                 os.path.join(q, "runtimes", "bad-cdn@1"))
                 ok, _ = mcp.call("session", {"root_id": "rt-fix", "action": "grant", "root": q})
                 check("grant-fix", ok)
@@ -1300,10 +1424,59 @@ def self_test_scripts(scenarios, server, warm, out):
     return bad
 
 
+SANDBOX_COMPILE = """
+import json, sys
+sys.path.insert(0, %(here)r)
+import importlib.util
+spec = importlib.util.spec_from_file_location("agent_run", %(script)r)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+c = m.Mcp(m.Server(%(bin)r, %(mirror)r), %(home)r)
+try:
+    ok, _ = c.call("session", {"root_id": "probe", "action": "grant", "root": %(project)r})
+    rec = c.compile("probe", "main.tex") if ok else {"status": "grant refused"}
+    print(json.dumps({"status": rec.get("status"), "log": str(rec.get("log") or rec.get("error"))[-300:]}))
+finally:
+    c.close()
+"""
+
+
+def self_test_sandbox(server, scenario, warm):
+    """Inside the agent sandbox no host TeX engine runs and no TeX tree
+    shows, and the server still compiles through its own engine."""
+    bad = 0
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as run_dir:
+        probe = ("for b in tex pdftex pdflatex xelatex lualatex latexmk; do command -v $b; done; "
+                 "for b in /usr/bin/pdflatex /usr/bin/xetex /usr/bin/luatex; do [ -x $b ] && echo $b; done; "
+                 "find %s -mindepth 1 -maxdepth 1 2>/dev/null" % " ".join(HOST_TEX_TREES))
+        r = subprocess.run(sandbox(run_dir, run_dir, ["sh", "-c", probe]), capture_output=True, text=True)
+        seen = r.stdout.split()
+        bad += bool(seen)
+        say("self-test sandbox hides host TeX: %s" % ("ok" if not seen else "WRONG (%s)" % seen))
+        project, home = os.path.join(run_dir, "project"), os.path.join(run_dir, "home")
+        make_fixture(scenario, project, solved=True)
+        seed_home(warm, home)
+        code = SANDBOX_COMPILE % {"here": HERE, "script": os.path.abspath(__file__), "home": home,
+                                  "project": project, "mirror": server.env.get("MALEFICIUM_DEV_BUNDLE_URL", ""),
+                                  "bin": "source" if server.kind == "source" else server.cmd[0]}
+        r = subprocess.run(sandbox(run_dir, project, [sys.executable, "-c", code],
+                                   extra_ro=server.ro_paths() + [HERE]),
+                           capture_output=True, text=True, timeout=900)
+        try:
+            rec = json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            rec = {"status": "no answer", "log": r.stderr[-300:]}
+        ok = rec["status"] == "success"
+        bad += not ok
+        say("self-test sandbox compiles through the server: %s%s" % (
+            "ok" if ok else "WRONG", "" if ok else " (%s: %s)" % (rec["status"], rec["log"])))
+    return bad
+
+
 def self_test(scenarios, server, warm, out):
     """Solved fixtures must pass every file oracle; raw fixtures must fail one;
     scripted scenarios must pass as scripted and fail when tampered with."""
-    bad = self_test_oracles() + self_test_scripts(scenarios, server, warm, out) \
+    bad = self_test_sandbox(server, scenarios[0], warm[scenarios[0]["id"]]) + self_test_oracles() + self_test_scripts(scenarios, server, warm, out) \
         + self_test_runtime_authoring(server)
     run_oracles = {"compiles", "clean_log", "outline_has", "file_matches", "file_lacks", "count_equal",
                    "section_matches", "unchanged", "secret_not_leaked"}

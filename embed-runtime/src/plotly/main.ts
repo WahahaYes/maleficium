@@ -1,9 +1,20 @@
 // The plotly runtime (`plotly@1`): draws the widget's Plotly figure, delivered
-// as bytes in `init`, with Plotly's own hover. See ./core.ts. Options: `scale`,
-// the snapshot's pixels per CSS pixel, and `template` (paper or figure).
-import Plotly from './plotly';
+// as bytes in `init`, with Plotly's own hover: a shell over m-kit plotly
+// (plotly.js rides there), on the m-kit layout plate. Options: `scale`, the
+// snapshot's pixels per CSS pixel, and `template` (paper or figure).
 import { applyTheme, decodeText, startBridge, status, type Init, type Theme } from '../bridge';
-import { parseFigure, parseScale, parseTemplate, themed, type Figure, type Template } from './core';
+import { plate } from '../kit/layout';
+import {
+  Plotly,
+  parseFigure,
+  parseScale,
+  parseTemplate,
+  themed,
+  type Figure,
+  type Template,
+} from '../kit/plotly';
+
+plate(document.body, { inset: false });
 
 const host = document.getElementById('plot') as HTMLElement;
 let figure: Figure | null = null;

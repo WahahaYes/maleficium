@@ -66,9 +66,14 @@ pub(super) struct Reader<'a> {
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
-    /// Whether the manifest lists live equations: the page then carries the
-    /// formula interpreter.
-    pub equations: bool,
+    /// Whether the page carries the formula interpreter: the manifest lists
+    /// live equations or document params (it formats their values as the
+    /// PDF does).
+    pub expr: bool,
+    /// Whether a live widget gets kit modules: the reader then mounts it
+    /// from a document it has spliced them into (`srcdoc`), in a folder
+    /// too.
+    pub kit: bool,
 }
 
 /// The reader page's policy. A single-file widget is a `srcdoc` document,
@@ -83,26 +88,34 @@ pub(super) struct Reader<'a> {
 /// wrapper document whose `frame-src` names only that widget's, so a widget
 /// cannot navigate its own frame to another widget's origin. A folder
 /// widget is a document of its own and does not inherit, so the
-/// folder reader stays `frame-src 'self'` with no token.
-pub(super) fn policy(folder: bool, frames: &[String], wasm: bool) -> String {
-    if folder {
+/// folder reader stays `frame-src 'self'` with no token, unless a widget
+/// gets kit modules: the reader then srcdocs it like a single file, and the
+/// folder reader's policy carries what such a widget inherits (media and
+/// the token). Its frame origins stay `'self'`: only a runtime widget gets
+/// the kit, and a runtime declares none.
+pub(super) fn policy(folder: bool, frames: &[String], wasm: bool, kit: bool) -> String {
+    if folder && !kit {
         return fold::FOLDER_READER_POLICY.to_string();
     }
-    let mut policy = fold::SINGLE_FILE_READER_POLICY.to_string();
+    let mut policy = if folder {
+        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+    } else {
+        fold::SINGLE_FILE_READER_POLICY.to_string()
+    };
     if wasm {
         policy = policy.replace(
-            "script-src 'unsafe-inline'",
-            "script-src 'unsafe-inline' 'wasm-unsafe-eval'",
+            "'unsafe-inline'; style-src",
+            "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
         );
     }
-    if frames.is_empty() {
+    if frames.is_empty() || folder {
         return policy;
     }
     format!("{}; frame-src {}", policy, frames.join(" "))
 }
 
 pub(super) fn render(r: &Reader) -> String {
-    let policy = policy(r.folder, r.frames, r.wasm);
+    let policy = policy(r.folder, r.frames, r.wasm, r.kit);
     let href = match r.pdf {
         Some(b) if !r.folder => format!(
             "data:application/pdf;base64,{}",
@@ -153,7 +166,7 @@ pub(super) fn render(r: &Reader) -> String {
     }
     page.push_str(&super::island("mfw-theme", &theme));
     let js = JS.replace("__FOLDER__", if r.folder { "true" } else { "false" });
-    if r.equations {
+    if r.expr {
         page.push_str(&format!("<script>{EXPR}</script>"));
     }
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
@@ -185,8 +198,9 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css: "",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
+            kit: false,
         })
     }
 
@@ -205,8 +219,9 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css: "",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
+            kit: false,
         })
     }
 
@@ -227,8 +242,9 @@ mod tests {
             theme: &theme,
             theme_css: &theme_css,
             author_css: ".m-reader .ltx_title_document{border-bottom:2px solid red}",
-            equations: false,
+            expr: false,
             plates: &serde_json::Map::new(),
+            kit: false,
         });
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
@@ -376,29 +392,38 @@ mod tests {
             "https://a.org".to_string(),
             "https://b.org:8443".to_string(),
         ];
-        assert_eq!(policy(false, &[], false), fold::SINGLE_FILE_READER_POLICY);
-        let p = policy(false, &frames, false);
+        assert_eq!(
+            policy(false, &[], false, false),
+            fold::SINGLE_FILE_READER_POLICY
+        );
+        let p = policy(false, &frames, false, false);
         assert!(p.starts_with(fold::SINGLE_FILE_READER_POLICY));
         assert!(p.ends_with("; frame-src https://a.org https://b.org:8443"));
         assert_eq!(p.matches("frame-src").count(), 1);
         // A folder widget is its own document: the reader adds nothing.
-        assert_eq!(policy(true, &frames, false), fold::FOLDER_READER_POLICY);
-        assert_eq!(policy(true, &frames, true), fold::FOLDER_READER_POLICY);
+        assert_eq!(
+            policy(true, &frames, false, false),
+            fold::FOLDER_READER_POLICY
+        );
+        assert_eq!(
+            policy(true, &frames, true, false),
+            fold::FOLDER_READER_POLICY
+        );
     }
 
     #[test]
     fn the_single_file_reader_carries_the_token_only_for_a_live_wasm_widget() {
         // No declaring widget: the profile policy, byte for byte.
-        assert!(!policy(false, &[], false).contains("wasm-unsafe-eval"));
+        assert!(!policy(false, &[], false, false).contains("wasm-unsafe-eval"));
         assert!(!fold::policy_of(&page_wasm(false, false)).contains("wasm-unsafe-eval"));
         // A live declaring widget: script-src widens, nothing else moves.
-        let p = policy(false, &[], true);
+        let p = policy(false, &[], true, false);
         assert!(
             p.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
             "{p}"
         );
         assert_eq!(p.matches("wasm-unsafe-eval").count(), 1);
-        assert!(p.starts_with(&policy(false, &[], false).replace(
+        assert!(p.starts_with(&policy(false, &[], false, false).replace(
             "script-src 'unsafe-inline';",
             "script-src 'unsafe-inline' 'wasm-unsafe-eval';"
         )));
@@ -406,7 +431,7 @@ mod tests {
         assert_eq!(fold::policy_of(&h).matches("wasm-unsafe-eval").count(), 1);
         // The token and the frame-src union compose.
         let frames = ["https://a.org".to_string()];
-        let q = policy(false, &frames, true);
+        let q = policy(false, &frames, true, false);
         assert!(
             q.contains("'wasm-unsafe-eval'") && q.ends_with("; frame-src https://a.org"),
             "{q}"

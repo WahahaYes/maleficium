@@ -1,5 +1,5 @@
 {
-  "contract": 2,
+  "contract": 3,
   "name": "plotly",
   "version": "1.0.0",
   "title": "Plotly figure",
@@ -33,6 +33,7 @@
     }
   },
   "capabilities": { "webgl": false },
+  "kit": { "version": "m-kit@1", "modules": ["plotly", "layout"] },
   "vendored": [
     {
       "name": "plotly.js",

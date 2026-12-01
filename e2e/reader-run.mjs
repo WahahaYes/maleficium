@@ -42,6 +42,13 @@ const arg = (name) => {
 const singleFile = arg('--single');
 const customProof = arg('--custom-proof');
 const customProofBad = arg('--custom-proof-bad');
+const kitSingle = arg('--kit-single');
+const kitFolder = arg('--kit-folder');
+const kitRealSingle = arg('--kit-real-single');
+const kitRealFolder = arg('--kit-real-folder');
+const paramsSingle = arg('--params-single');
+const paramsFolder = arg('--params-folder');
+const extendsProof = arg('--extends-proof');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -178,6 +185,52 @@ const atLoad = (page) =>
   );
 
 // What a loaded reader looks like, read from its live DOM.
+// A chart widget's hover tooltip (`#tip`): whether the page has one, whether
+// hovering its marks shows it, and its text. Single-file nests the widget
+// document inside a per-widget wrapper frame, so it scans every frame rather
+// than the figure's own iframe.
+async function chartTip(page) {
+  let found = false;
+  let shown = false;
+  let text = '';
+  for (const fr of page.frames()) {
+    let has = false;
+    try {
+      has = (await fr.locator('#tip').count()) > 0;
+    } catch {
+      continue;
+    }
+    if (!has) continue;
+    found = true;
+    // The chart renders SVG marks (createView(..., 'svg')); Vega only
+    // tooltips over actual marks, so sweep a grid across the svg rather
+    // than hovering its possibly-empty centre.
+    try {
+      const svg = fr.locator('#chart svg');
+      const bb = await svg.boundingBox();
+      if (bb) {
+        for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
+          for (const fy of [0.25, 0.4, 0.55, 0.7]) {
+            await svg.hover({
+              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
+              timeout: 5000,
+            });
+            await page.waitForTimeout(250);
+            text = (await fr.locator('#tip').textContent()) ?? '';
+            shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
+            if (shown) break;
+          }
+          if (shown) break;
+        }
+      }
+    } catch {
+      /* detached mid-hover; shown stays false with the evidence below */
+    }
+    break;
+  }
+  return { found, shown, text };
+}
+
 const inspect = (page) =>
   page.evaluate(() => {
     const figs = [...document.querySelectorAll('figure[data-widget]')];
@@ -356,47 +409,8 @@ async function reader(label, url, expectCsp, requests = null) {
   );
   // Chart hover tooltip: only pages with a chart widget have one to hover
   // (the embed variant has none, so absence there is a skip, not a pass).
-  // Single-file nests the widget document inside a per-widget wrapper
-  // frame, so scan every frame rather than the figure's own iframe.
   {
-    let found = false;
-    let shown = false;
-    let text = '';
-    for (const fr of page.frames()) {
-      let has = false;
-      try {
-        has = (await fr.locator('#tip').count()) > 0;
-      } catch {
-        continue;
-      }
-      if (!has) continue;
-      found = true;
-      // The chart renders SVG marks (createView(..., 'svg')); Vega only
-      // tooltips over actual marks, so sweep a grid across the svg rather
-      // than hovering its possibly-empty centre.
-      try {
-        const svg = fr.locator('#chart svg');
-        const bb = await svg.boundingBox();
-        if (bb) {
-          for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
-            for (const fy of [0.25, 0.4, 0.55, 0.7]) {
-              await svg.hover({
-                position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
-                timeout: 5000,
-              });
-              await page.waitForTimeout(250);
-              text = (await fr.locator('#tip').textContent()) ?? '';
-              shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
-              if (shown) break;
-            }
-            if (shown) break;
-          }
-        }
-      } catch {
-        /* detached mid-hover; shown stays false with the evidence below */
-      }
-      break;
-    }
+    const { found, shown, text } = await chartTip(page);
     check(
       `${label}: chart hover shows its tooltip`,
       found && shown,
@@ -454,7 +468,12 @@ async function reader(label, url, expectCsp, requests = null) {
 const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
 const SINGLE_CSP = constant('SINGLE_FILE_READER_POLICY');
-const FOLDER_CSP = constant('FOLDER_READER_POLICY');
+// The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
+// widgets as srcdoc, so its reader policy carries their media.
+const FOLDER_CSP = constant('FOLDER_READER_POLICY').replace(
+  'font-src',
+  'media-src data: blob:; font-src',
+);
 
 // ---- the three loads ----
 const sH = await reader('single-file over http', `${single.origin}/`, SINGLE_CSP);
@@ -482,7 +501,7 @@ check(
 check(
   'folder over http: only bundle files were requested',
   folder.requests.every(
-    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures)\//.test(p),
+    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures|kit)\//.test(p),
   ),
   folder.requests.join(','),
 );
@@ -591,6 +610,294 @@ if (customProof) {
     JSON.stringify([c?.csp?.slice(0, 60), await page.evaluate(() => window.__csp)]),
   );
   await ctx.close();
+}
+
+// ---- kit delivery: modules spliced into each widget at mount ----
+// --kit-single and --kit-folder point at the same paper exported both ways
+// (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
+// widgets whose runtimes list kit modules (controls and axes; axes and
+// tooltip), where axes reads scales, and the built-ins on theirs (table@1
+// on table, model@1 on scene3d, video@1 on layout). The bundle stores each module once;
+// at mount the reader splices each widget's modules, dependencies first,
+// as inline classic scripts ahead of the widget's own, in the folder too
+// (which then mounts from a fetched document), with no CSP violation.
+// --kit-real-single and --kit-real-folder are that paper over the kit this
+// build embeds: the stored bytes are embed-runtime/built/kit's, once each,
+// and axes draws ticks through the scales spliced before it.
+const kitExpected = {
+  'fig-chart': ['controls', 'scales', 'axes'],
+  'fig-demo': ['scales', 'axes', 'tooltip'],
+  'tab-results': ['table'],
+  'fig-mesh': ['scene3d'],
+  'fig-clip': ['layout'],
+};
+// The built-ins: a synthetic module cannot run them, so there they only splice.
+const kitBuiltins = ['tab-results', 'fig-mesh', 'fig-clip'];
+const kitModules = ['axes', 'controls', 'layout', 'scales', 'scene3d', 'table', 'tooltip'];
+const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
+const kitProofs = [];
+if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
+if (kitRealSingle && kitRealFolder)
+  kitProofs.push(['kit real', kitRealSingle, kitRealFolder, true]);
+for (const [proof, single, folder, real] of kitProofs) {
+  if (real) {
+    const html = readFileSync(single, 'utf8');
+    const island = JSON.parse(
+      /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
+    );
+    const once = kitModules.map((n) => {
+      const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
+      const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
+      return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
+    });
+    check(
+      `${proof}: the single file holds each built module once`,
+      Object.keys(island).sort().join() === kitModules.join() &&
+        once.every(([, same, count]) => same && count === 1),
+      JSON.stringify(once),
+    );
+    check(
+      `${proof}: the folder stores each built module as its own file`,
+      once.every(([, , , same]) => same),
+      JSON.stringify(once),
+    );
+  }
+  for (const [label, root, file] of [
+    ['single-file', join(single, '..'), single],
+    ['folder', folder, join(folder, 'index.html')],
+  ]) {
+    const kit = await host(root, file);
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${kit.origin}/`);
+    await scrollThrough(page);
+    const settled = await until(async () => {
+      const s = await inspect(page);
+      const live = Object.keys(kitExpected).filter((id) => real || !kitBuiltins.includes(id));
+      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
+      return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
+    });
+    check(
+      `${proof} ${label}: every kit widget reaches live`,
+      !!settled,
+      JSON.stringify(settled?.frames),
+    );
+    // The widget's own document is the innermost frame: it holds its modules.
+    const spliced = [];
+    for (const f of page.frames()) {
+      const got = await f
+        .evaluate(() => {
+          if (typeof mkit === 'undefined') return null;
+          let ticks = null;
+          if (mkit.axes?.axisTicks && mkit.scales?.linear) {
+            try {
+              const scale = mkit.scales.linear({ domain: [0, 10], range: [0, 100] });
+              ticks = mkit.axes.axisTicks(scale, 3).map((t) => t.text);
+            } catch (e) {
+              ticks = String(e);
+            }
+          }
+          return {
+            mkit: Object.keys(mkit),
+            seen: Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
+            exports: Object.fromEntries(
+              Object.entries(mkit).map(([k, v]) => [k, Object.keys(v).length]),
+            ),
+            ticks,
+            scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
+          };
+        })
+        .catch(() => null);
+      if (got) spliced.push(got);
+    }
+    const names = spliced.map((g) => g.mkit.join(',')).sort();
+    check(
+      `${proof} ${label}: each widget runs its modules in dependency order`,
+      JSON.stringify(names) ===
+        JSON.stringify(
+          Object.values(kitExpected)
+            .map((m) => m.join(','))
+            .sort(),
+        ),
+      JSON.stringify(names),
+    );
+    if (real) {
+      check(
+        `${proof} ${label}: every spliced module exports its api`,
+        spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
+        JSON.stringify(spliced.map((g) => g.exports)),
+      );
+      check(
+        `${proof} ${label}: axes draws ticks through the spliced scales`,
+        spliced.every(
+          (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
+        ),
+        JSON.stringify(spliced.map((g) => g.ticks)),
+      );
+    } else {
+      check(
+        `${proof} ${label}: a module finds its dependencies already spliced`,
+        spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
+        JSON.stringify(spliced.map((g) => g.seen)),
+      );
+    }
+    check(
+      `${proof} ${label}: the modules come before the widget's own scripts`,
+      spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
+      JSON.stringify(spliced.map((g) => g.scripts)),
+    );
+    const csp = await page.evaluate(() => window.__csp);
+    check(`${proof} ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    if (label === 'folder') {
+      const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
+      check(
+        `${proof} folder: only the modules the widgets list are fetched`,
+        [...new Set(kitRequests)].sort().join() === kitModules.map((n) => `/kit/${n}.js`).join(),
+        kitRequests.join(','),
+      );
+    }
+    await ctx.close();
+    kit.server.close();
+  }
+}
+
+// ---- widget-owned params: one widget's slider drives another ----
+// --params-single and --params-folder are one paper exported both ways
+// (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set): fig-demo
+// runs series@1 and takes over the paper's `cursor` (default 2, shown in
+// the text) with its own param `at`; fig-chart, a chart@1 whose spec draws
+// a rule at its `at`, follows it. Moving the series slider moves the
+// chart's rule and the text; the chart's own frame cannot set the param.
+if (paramsSingle && paramsFolder) {
+  for (const [label, root, file] of [
+    ['single-file', join(paramsSingle, '..'), paramsSingle],
+    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
+  ]) {
+    const site = await host(root, file);
+    const ctx = await browser.newContext();
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${site.origin}/`);
+    await scrollThrough(page);
+    const settled = await until(async () => {
+      const s = await inspect(page);
+      const mine = s.order
+        .map((id, i) => [id, s.frames[i]])
+        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
+      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
+    });
+    check(`params ${label}: the series and the chart reach live`, !!settled);
+    const frameOf = async (probe) => {
+      for (const f of page.frames()) {
+        if (await f.evaluate(probe).catch(() => false)) return f;
+      }
+      return null;
+    };
+    const series = await frameOf(() => document.documentElement.dataset.at !== undefined);
+    const chart = await frameOf(() => !!document.querySelector('.mark-rule.role-mark line'));
+    check(`params ${label}: both widget frames found`, !!series && !!chart);
+    if (series && chart) {
+      const rule = () =>
+        chart.evaluate(() => {
+          const l = document.querySelector('.mark-rule.role-mark line');
+          const g = l?.closest('g[transform]');
+          return `${l?.getAttribute('transform') ?? ''}|${g?.getAttribute('transform') ?? ''}|${l?.getAttribute('x1') ?? ''}`;
+        });
+      const at0 = await series.evaluate(() => document.documentElement.dataset.at);
+      const disabled = await series.evaluate(
+        () => document.querySelector('input[type=range]').disabled,
+      );
+      const text = () =>
+        page.evaluate(() => document.querySelector('.m-docparam-cursor')?.textContent);
+      const text0 = await text();
+      check(
+        `params ${label}: the owner and the text start at the paper's default`,
+        at0 === '2' && !disabled && text0 === '2',
+        `${at0} ${disabled} ${text0}`,
+      );
+      const before = await rule();
+      await series.evaluate(() => {
+        const input = document.querySelector('input[type=range]');
+        input.value = '3';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const after = await until(async () => {
+        const r = await rule();
+        return r !== before ? r : null;
+      });
+      const text1 = await until(async () => ((await text()) === '3' ? '3' : null));
+      check(
+        `params ${label}: the text follows the series slider`,
+        text1 === '3',
+        String(await text()),
+      );
+      check(
+        `params ${label}: moving the series slider moves the chart's rule`,
+        !!after,
+        `${before} -> ${after}`,
+      );
+      // A follower cannot write: the reader drops a param-set from the chart.
+      await chart.evaluate(() =>
+        parent.postMessage({ mfw: 1, type: 'param-set', name: 'at', value: 1 }, '*'),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const at1 = await series.evaluate(() => document.documentElement.dataset.at);
+      check(`params ${label}: the follower cannot set the param`, at1 === '3', String(at1));
+    }
+    const csp = await page.evaluate(() => window.__csp);
+    check(`params ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    await ctx.close();
+    site.server.close();
+  }
+}
+
+// ---- extends: chart@1 with its tooltip replaced ----
+// --extends-proof is a single-file bundle (bundle/tests.rs writes it with
+// MALEFICIUM_EXTENDS_PROOF set) whose chart runs chart-tip@1: chart@1's
+// files and manifest with its own tooltip.js on top. The chart draws as
+// chart@1 does, and hovering a mark shows the extender's tooltip.
+if (extendsProof) {
+  const site = await host(join(extendsProof, '..'), extendsProof);
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (e.blockedURI.endsWith('/favicon.ico')) return;
+      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+    });
+  });
+  const page = await ctx.newPage();
+  await page.goto(`${site.origin}/`);
+  await scrollThrough(page);
+  const settled = await until(async () => {
+    const s = await inspect(page);
+    const i = s.order.indexOf('fig-chart');
+    return i >= 0 && s.frames[i].live ? s : null;
+  });
+  check('extends: the chart extending chart@1 reaches live', !!settled);
+  const { found, shown, text } = await chartTip(page);
+  check(
+    "extends: hovering a mark shows the extender's tooltip, not chart@1's",
+    found && shown && text.startsWith('Point: '),
+    JSON.stringify(text.slice(0, 120)),
+  );
+  const csp = await page.evaluate(() => window.__csp);
+  check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
+  await ctx.close();
+  site.server.close();
 }
 
 // ---- custom runtimes, red: a scan-failed runtime is poster-only ----

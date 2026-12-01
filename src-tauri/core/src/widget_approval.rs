@@ -1267,6 +1267,17 @@ pub fn snapshot_runtime(
     if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total, RUNTIME_FOLDER) {
         return Ok(invalid(dir, e));
     }
+    // A package extending a built-in runs, is scanned, folded and approved
+    // as the layered result.
+    let files = match crate::runtimes::layered(reference, &files) {
+        Ok(Some(l)) => l,
+        Ok(None) => files,
+        Err(e) => {
+            let mut s = invalid(dir, String::new());
+            s.invalid = Some(e);
+            return Ok(s);
+        }
+    };
     let digest = digest(&files, &WidgetCsp::default());
     let (manifest, mut invalid_msg, mut warnings) =
         match crate::runtimes::check_package(reference, &files) {

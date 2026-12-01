@@ -31,8 +31,10 @@ Figures~\ref{fig:model} and~\ref{fig:model-pose} and the clips play in
 Figures~\ref{fig:video} and~\ref{fig:video-remote}; Table~\ref{tab:results}
 reads a CSV, Figures~\ref{fig:chart}--\ref{fig:chart-styled} draw charts,
 Figures~\ref{fig:plotly-tradeoff} and~\ref{fig:plotly-latency} draw Plotly
-figures, and Figures~\ref{fig:html}--\ref{fig:wave} embed HTML pages and a
-custom runtime. Plain figures, subfigures, math and theorems follow.
+figures, Figures~\ref{fig:html}--\ref{fig:wave} embed HTML pages and a
+custom runtime, and Figures~\ref{fig:smooth} and~\ref{fig:kernel} compose
+runtimes from the widget kit and a built-in. Plain figures, subfigures, math
+and theorems follow.
 
 \section{Widgets}\label{sec:widgets}
 
@@ -332,6 +334,69 @@ figure plate, instead of in the article's text:
   \qquad x = \maleficiumparam{x}
 \end{liveequation*}
 
+\subsection{Document params}
+A document param is a number the whole paper shares. The accuracy cutoff is
+\maleficiumparam{cutoff}{0.80}[0.70,0.90,0.01]; move it here:
+\paramcontrol{cutoff}. The text shows it again (\maleficiumparam{cutoff}),
+Equation~\eqref{eq:margin} and the equation below it follow it, and
+Figure~\ref{fig:cutoff} colours the methods at or above it.
+\begin{liveequation}[id=eq-margin,
+    alt={How far the best method clears the accuracy cutoff}]
+  0.89 - \maleficiumparam{cutoff} = \liveresult{0.89 - cutoff}
+  \label{eq:margin}
+\end{liveequation}
+\begin{liveequation*}[id=eq-gap, mode=widget,
+    alt={How far the cutoff sits above the baseline, scaled by a live factor g}]
+  \maleficiumparam{g}{1}[0.5,2,0.5] \cdot (\maleficiumparam{cutoff} - 0.71)
+    = \liveresult{g*(cutoff - 0.71)}
+\end{liveequation*}
+\begin{figure}[ht]
+\centering
+\caption{Accuracy by method, the bars at or above the cutoff in colour.}
+\label{fig:cutoff}
+\interactiveruntime[runtime=chart@1, height=5cm, id=fig-cutoff, bind={cutoff=cutoff},
+  alt={Bar chart of accuracy by method, methods at or above the cutoff coloured}]{charts/cutoff.vl.json}
+\end{figure}
+
+\subsection{Composed widgets}
+A project runtime can build on the widget kit and on the built-ins. The
+loss curve in Figure~\ref{fig:smooth} is drawn by a runtime of the paper's
+own from kit scales, axis ticks, layout and a kit slider. It averages the
+last \maleficiumparam{window}{5}[1,25,1] points at each step. The paper
+declares the window, and the widget takes it over, so its slider moves this
+text, the equation below and the chart in Figure~\ref{fig:kernel}.
+A trailing average of $w$ points lags the series by
+\begin{liveequation}[id=eq-lag,
+    alt={How many steps a trailing moving average lags behind its series}]
+  \frac{\maleficiumparam{window} - 1}{2} = \liveresult[digits=1]{(window - 1)/2}\ \text{steps}
+  \label{eq:lag}
+\end{liveequation}
+Figure~\ref{fig:kernel} extends the built-in chart runtime: the chart is
+the built-in's, and the tooltip naming each lag is the project's own.
+Figure~\ref{fig:lag} reads no file at all: its runtime declares no sources,
+so its main argument is empty, and it draws only the window it follows.
+\begin{figure}[ht]
+\centering
+\caption{A noisy loss curve and its moving average, drawn with the widget kit.}
+\label{fig:smooth}
+\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth, bind={window=window},
+  alt={Line chart of a noisy loss curve and its moving average over a window the reader sets}]{data/loss.csv}
+\end{figure}
+\begin{figure}[ht]
+\centering
+\caption{The moving average's weight at each lag, following the window.}
+\label{fig:kernel}
+\interactiveruntime[runtime=chart-kernel@1, height=4cm, id=fig-kernel, bind={window=window},
+  alt={Bar chart of the moving average's weights by lag, the lags inside the window coloured}]{charts/kernel.vl.json}
+\end{figure}
+\begin{figure}[ht]
+\centering
+\caption{How far the moving average lags its series, following the window.}
+\label{fig:lag}
+\interactiveruntime[runtime=lag-readout@1, height=2cm, id=fig-lag, bind={window=window},
+  alt={A track marking how many steps the moving average lags behind its series for the current window}]{}
+\end{figure}
+
 \section{What each widget does}\label{sec:guide}
 \begin{description}
 \item[Model] \verb|runtime=model@1| loads a glTF model (\texttt{.glb}) for orbiting
@@ -375,6 +440,18 @@ figure plate, instead of in the article's text:
   (Equation~\eqref{eq:binary-entropy}). A widget may also sit in the text
   outside any float, at the author's width, with no number; the live equation
   runs there by default and in a frame of its own with \verb|mode=widget|.
+\item[Document param] \verb|\maleficiumparam{name}{default}[min,max,step]|
+  outside any equation, \verb|\paramcontrol{name}| for its control, and
+  \verb|bind={local=name}| on a widget: the PDF typesets the default, the HTML
+  paper moves the text, the equations and the bound chart together
+  (Figure~\ref{fig:cutoff}).
+\item[Composed widgets] A runtime lists kit modules in its
+  \texttt{runtime.json} and draws with them; one that owns a param exports it
+  with \verb|bind={local=name}|, taking over the paper's param of that name,
+  and other widgets follow it with the same key (Figure~\ref{fig:smooth}). A
+  runtime that \texttt{extends} a built-in replaces only the parts it names
+  (Figure~\ref{fig:kernel}). A runtime that only follows params declares no
+  sources and takes an empty main argument, \verb|{}| (Figure~\ref{fig:lag}).
 \item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
   reader in light and dark mode alike; its tokens reach every widget and the
   posters Maleficium renders (the bridge widget's accent chip shows them).

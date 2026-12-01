@@ -125,11 +125,32 @@
       "description": "live equations in document order; omitted when none",
       "items": { "$ref": "#/$defs/equation" }
     },
+    "params": {
+      "type": "object",
+      "description": "document params by name (bridge protocol 2): each one's rules, default and one owner; omitted when none",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+      "additionalProperties": { "$ref": "#/$defs/param" }
+    },
     "runtimes": {
       "type": "object",
       "description": "every runtime a live widget runs, by ref, built-in or custom; omitted when none",
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}$" },
       "additionalProperties": { "$ref": "#/$defs/runtime" }
+    },
+    "kit": {
+      "type": "object",
+      "description": "the kit modules the widgets run, stored once each; omitted when no widget runs one",
+      "additionalProperties": false,
+      "required": ["version", "modules"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^m-kit@[1-9][0-9]{0,3}$" },
+        "modules": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]*$" },
+          "additionalProperties": { "$ref": "#/$defs/kitModule" }
+        }
+      }
     },
     "assets": {
       "type": "object",
@@ -139,6 +160,53 @@
   },
   "$defs": {
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "kitName": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "kitModule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "bytes", "deps"],
+      "properties": {
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "deps": {
+          "type": "array",
+          "description": "the kit modules this one reads, spliced before it",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/kitName" }
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^kit/[a-z][a-z0-9-]*\\.js$",
+          "description": "kit/<name>.js in a folder or hosted bundle; absent in single-file, where the script sits in the page"
+        }
+      }
+    },
+    "param": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "default", "owner"],
+      "properties": {
+        "type": { "enum": ["string", "number", "integer", "boolean"] },
+        "default": { "type": ["string", "number", "boolean"] },
+        "owner": {
+          "type": "string",
+          "description": "`paper`, or the id of the widget that owns it",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "description": { "type": "string" },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "step": { "type": "number", "exclusiveMinimum": 0 },
+        "enum": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "maxLength": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "places": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99,
+          "description": "decimals the article shows, for a paper-owned number"
+        }
+      }
+    },
     "license": {
       "enum": [
         "MIT",
@@ -279,7 +347,11 @@
               "min": { "type": "number" },
               "max": { "type": "number" },
               "step": { "type": "number", "exclusiveMinimum": 0 },
-              "places": { "type": "integer", "minimum": 0, "maximum": 99 }
+              "places": { "type": "integer", "minimum": 0, "maximum": 99 },
+              "document": {
+                "const": true,
+                "description": "the document param of this name: the equation follows it and draws no control for it"
+              }
             }
           }
         },
@@ -341,6 +413,19 @@
           "type": "object",
           "description": "runtime inputs by role, e.g. {\"model\": \"mesh\"}; values are asset refs",
           "additionalProperties": { "$ref": "#/$defs/assetRef" }
+        },
+        "kit": {
+          "type": "array",
+          "description": "the kit modules spliced into this widget's document at mount, dependencies first; absent when it runs none",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/kitName" }
+        },
+        "params": {
+          "type": "object",
+          "description": "the document params this widget binds: its local name to the document's; omitted when none",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+          "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$" }
         },
         "options": {
           "type": "object",

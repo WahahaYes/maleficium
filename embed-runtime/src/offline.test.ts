@@ -1,6 +1,7 @@
-// Offline pins: the runtimes ship as single files with every library inlined,
-// so nothing may reference the network, and every vendored library must carry
-// a permissive license (RULES section 5, recorded in NOTICE).
+// Offline pins: a built-in ships as a package (index.html and its classic
+// parts) over kit modules that carry every library, all folded into the
+// widget's document, so nothing may reference the network, and every vendored
+// library must carry a permissive license (RULES section 5, recorded in NOTICE).
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -54,12 +55,23 @@ function loads(html: string): string[] {
   return found;
 }
 const built = (name: string) => readFileSync(`embed-runtime/built/${name}/index.html`, 'utf8');
+/** A built package's files by path: index.html, its parts and its samples. */
+const packageFiles = (name: string) =>
+  sourceFiles(`embed-runtime/built/${name}`, /./).map(
+    (p) => [p.slice(`embed-runtime/built/${name}/`.length), readFileSync(p, 'utf8')] as const,
+  );
+/** The built kit modules: each a classic script carrying its libraries. */
+const KIT = readdirSync('embed-runtime/built/kit').filter((f) => f.endsWith('.js'));
+const kitModule = (f: string) => readFileSync(`embed-runtime/built/kit/${f}`, 'utf8');
+/** What a classic script may not hold: a module graph. */
+const MODULE = /\bimport\s*\(|\bimport\.meta|^\s*import\s|^\s*export\s/m;
 
-function sourceFiles(dir: string): string[] {
+/** The files under `dir` whose names match `keep` (default: first-party source). */
+function sourceFiles(dir: string, keep = /\.(ts|html|css)$/): string[] {
   return readdirSync(dir).flatMap((f) => {
     const p = join(dir, f);
-    if (statSync(p).isDirectory()) return sourceFiles(p);
-    return /\.(ts|html|css)$/.test(f) && !f.endsWith('.test.ts') ? [p] : [];
+    if (statSync(p).isDirectory()) return sourceFiles(p, keep);
+    return keep.test(f) && !f.endsWith('.test.ts') ? [p] : [];
   });
 }
 
@@ -70,21 +82,47 @@ describe('no external URLs', () => {
     }
   });
 
-  it.each(RUNTIMES)('the built %s runtime has no URL beyond the inert allowlist', (name) => {
-    expect(externalUrls(built(name)), `unexpected URL in ${name}`).toEqual([]);
+  it.each(RUNTIMES)('the built %s package has no URL beyond the inert allowlist', (name) => {
+    for (const [f, text] of packageFiles(name)) {
+      expect(externalUrls(text), `unexpected URL in ${name}/${f}`).toEqual([]);
+    }
+  });
+
+  it.each(KIT)('the kit module %s has no URL beyond the inert allowlist', (f) => {
+    expect(externalUrls(kitModule(f)), `unexpected URL in kit/${f}`).toEqual([]);
   });
 
   it.each(RUNTIMES)(
-    'the built %s runtime loads nothing: no src, href, import or worker',
+    'the built %s package loads only its own parts: no other src, href, import or worker',
     (name) => {
-      expect(loads(built(name)), name).toEqual([]);
+      const files = packageFiles(name);
+      const html = built(name);
+      const parts = [...html.matchAll(/<script src="\.\/([a-z][a-z0-9-]*\.js)"><\/script>/g)];
+      expect(parts.length, name).toBeGreaterThan(0);
+      for (const [, part] of parts) {
+        expect(
+          files.map(([f]) => f),
+          name,
+        ).toContain(part);
+      }
+      const rest = parts.reduce((h, [tag]) => h.replace(tag, ''), html);
+      expect(loads(rest), name).toEqual([]);
+      for (const [f, text] of files.filter(([f]) => f.endsWith('.js'))) {
+        expect(loads(text), `${name}/${f}`).toEqual([]);
+      }
     },
   );
 
-  it.each(['model', 'video'])('the built %s runtime is one classic script', (name) => {
-    const html = built(name);
-    expect(html.match(/<script\b[^>]*>/g)).toEqual(['<script>']);
-    expect(html).not.toMatch(/type=["']module["']|\bimport\s*\(|\bimport\.meta/);
+  it.each(RUNTIMES)('the built %s package is classic scripts only', (name) => {
+    expect(built(name)).not.toMatch(/type=["']module["']/);
+    for (const [f, text] of packageFiles(name).filter(([f]) => f.endsWith('.js'))) {
+      expect(text, `${name}/${f}`).not.toMatch(MODULE);
+    }
+  });
+
+  it.each(KIT)('the kit module %s loads nothing and is a classic script', (f) => {
+    expect(loads(kitModule(f)), f).toEqual([]);
+    expect(kitModule(f), f).not.toMatch(MODULE);
   });
 
   // Red control: the same checks must fail a runtime that pulls a library from a CDN.

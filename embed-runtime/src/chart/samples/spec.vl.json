@@ -1,0 +1,14 @@
+{
+  "data": {
+    "values": [
+      { "method": "baseline", "accuracy": 0.71 },
+      { "method": "ours", "accuracy": 0.84 }
+    ]
+  },
+  "mark": "bar",
+  "encoding": {
+    "x": { "field": "method", "type": "nominal" },
+    "y": { "field": "accuracy", "type": "quantitative" },
+    "tooltip": [{ "field": "method" }, { "field": "accuracy" }]
+  }
+}

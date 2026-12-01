@@ -405,8 +405,9 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     // never close its island.
     assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
     assert!(!fold::policy_of(&html).contains("frame-src"));
-    // Islands: manifest, widgets, assets, theme; then the script.
-    assert_eq!(html.matches("</script>").count(), 5);
+    // Islands: manifest, widgets, assets, theme, the kit modules (table@1
+    // and chart@1 run on them); then the script.
+    assert_eq!(html.matches("</script>").count(), 6);
 }
 
 #[test]
@@ -566,6 +567,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
             size_cap_bytes: None,
             approved_fetch: approved,
             fetcher: Some(&fetcher),
+            ..BundleOptions::default()
         };
         let e = export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o)
             .unwrap_err();
@@ -579,6 +581,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
         size_cap_bytes: None,
         approved_fetch: &yes,
         fetcher: Some(&fetcher),
+        ..BundleOptions::default()
     };
     export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o).unwrap();
     assert_eq!(calls.get(), 1);
@@ -601,6 +604,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
         size_cap_bytes: None,
         approved_fetch: &yes,
         fetcher: None,
+        ..BundleOptions::default()
     };
     let e = export_bundle_with(
         &p.cx,
@@ -1134,7 +1138,12 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
     );
     assert!(w("fig-mesh").get("csp").is_none());
     let folder_reader = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
-    assert_eq!(doc_policy(&folder_reader), fold::FOLDER_READER_POLICY);
+    // Its kit widgets (chart@1, table@1) mount as srcdoc, so the reader's
+    // policy carries their media.
+    assert_eq!(
+        doc_policy(&folder_reader),
+        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+    );
 
     // Single-file: widgets are srcdoc documents under the reader's policy,
     // whose frame-src is exactly the union.
@@ -2158,6 +2167,8 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
             "widget fig-chart: option scheme=hot is not one of seq, div"
         );
         assert!(!PathBuf::from(&d).exists());
+        // The compile's diagnostics and widget check say the same first.
+        assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     }
     let c = custom_project(
         "rt-bind-ext",
@@ -2172,6 +2183,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         ),
         "{e}"
     );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     // A source over its role's cap refuses the live export.
     let c = custom_project("rt-bind-size", HEAT_LINE);
     let m = c.rt().join("runtime.json");
@@ -2191,6 +2203,52 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
             GRID.len()
         )
     );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
+}
+
+/// What the compile's diagnostics and widget check report for `c`.
+fn said(c: &Custom) -> Vec<(String, String)> {
+    check_compiled(&c.p.cx, &c.p.id, "main.tex")
+}
+
+#[test]
+fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early() {
+    // The main argument's file again under the primary role: one source.
+    let c = custom_project(
+        "rt-dup-same",
+        &HEAT_LINE.replace(
+            "primary=data/grid.csv",
+            "primary=data/grid.csv,data=data/grid.csv",
+        ),
+    );
+    assert!(said(&c).is_empty(), "{:?}", said(&c));
+    c.allow();
+    let d = dest(&c.p, "paper");
+    c.export(&d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    let sources = widget_json(&m, "fig-chart")["sources"].as_object().unwrap();
+    assert_eq!(sources.keys().collect::<Vec<_>>(), ["data"]);
+    // Another file under that role: the compile says what the export
+    // refuses, in the same words, approved or not.
+    let c = custom_project(
+        "rt-dup-other",
+        &HEAT_LINE.replace(
+            "primary=data/grid.csv",
+            "primary=data/grid.csv,data=data/other.csv",
+        ),
+    );
+    std::fs::write(c.p.root.join("data/other.csv"), GRID).unwrap();
+    let e = c
+        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
+        .unwrap_err();
+    assert_eq!(
+        e,
+        "widget fig-chart: source role `data` is given twice: the main argument fills it, so leave it out of sources="
+    );
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
+    // A runtime that is not installed exports as its poster: nothing to say.
+    std::fs::remove_dir_all(c.rt()).unwrap();
+    assert!(said(&c).is_empty());
 }
 
 #[test]
@@ -2339,6 +2397,66 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
         })
         .contains("runs runtime model@1, which the manifest does not list")
     );
+    // The kit record: modules stored once, listed by a widget in dependency
+    // order, placed by profile (this manifest is a folder's).
+    let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
+    let kit = |m: &mut Value| {
+        m["kit"]["modules"]["scales"] = module(&[], "scales");
+        m["kit"]["modules"]["axes"] = module(&["scales"], "axes");
+        m["widgets"][i]["kit"] = json!(["scales", "axes"]);
+    };
+    for (f, msg) in [
+        (
+            &(|m: &mut Value| m["widgets"][i]["kit"] = json!(["axes", "scales"]))
+                as &dyn Fn(&mut Value),
+            "runs kit module `axes` before `scales`",
+        ),
+        (
+            &|m| m["widgets"][i]["kit"] = json!(["scales", "legend"]),
+            "does not store",
+        ),
+        (
+            &|m| m["widgets"][i]["kit"] = json!(["scales"]),
+            "stored but no widget runs it",
+        ),
+        (&|m| m["widgets"][i]["kit"] = json!([]), "schema"),
+        (
+            &|m| m["widgets"][j]["kit"] = json!(["scales"]),
+            "runs no runtime but lists kit",
+        ),
+        (
+            &|m| m["kit"]["version"] = "m-kit@2".into(),
+            "not a version this build reads",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["path"] = "kit/other.js".into(),
+            "wrong place",
+        ),
+        (
+            &|m| {
+                m["kit"]["modules"]["axes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("path");
+            },
+            "wrong place",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["extra"] = 1.into(),
+            "schema",
+        ),
+        (
+            &|m| m["kit"]["modules"]["axes"]["sha256"] = "x".into(),
+            "schema",
+        ),
+    ] {
+        let mut m = good.clone();
+        kit(&mut m);
+        validate_manifest(&m).unwrap();
+        f(&mut m);
+        let e = validate_manifest(&m).unwrap_err();
+        assert!(e.contains(msg), "{msg}: {e}");
+    }
 }
 
 /// Writes the single-file WASM proof bundle (the WASM-declaring runtime
@@ -2395,6 +2513,545 @@ fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
     assert!(!plain.contains("wasm-unsafe-eval"), "no token leaked");
     if let Some(to) = std::env::var_os("MALEFICIUM_WASM_PROOF") {
         std::fs::copy(&d, to).unwrap();
+    }
+}
+
+// ---- kit delivery -----------------------------------------------------------
+
+/// Synthetic kit modules named `names` (their scripts and the build's
+/// `modules.json`): `axes` reads `scales`.
+fn synthetic_kit_of(names: &[&str]) -> crate::kit::KitSet {
+    let sources: Vec<(&str, String)> = names
+        .iter()
+        .map(|n| {
+            (
+                *n,
+                // What the module finds already spliced when it runs.
+                format!(
+                    "this.mkit=this.mkit||{{}};this.mkit.{n}={{seen:Object.keys(this.mkit).join()}};"
+                ),
+            )
+        })
+        .collect();
+    let sources: Vec<(&str, &str)> = sources.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let index: Map<String, Value> = names
+        .iter()
+        .map(|n| {
+            let deps = if *n == "axes" {
+                json!(["scales"])
+            } else {
+                json!([])
+            };
+            (n.to_string(), json!({"deps": deps, "bytes": 1}))
+        })
+        .collect();
+    crate::kit::KitSet::from_parts(&sources, &Value::Object(index).to_string()).unwrap()
+}
+
+/// The kit modules the proof paper's built-ins run (table@1, model@1 and
+/// video@1).
+const BUILTIN_KIT: [&str; 3] = ["table", "scene3d", "layout"];
+
+/// The kit modules the proof paper's widgets run: its custom runtimes' and
+/// its built-ins'.
+fn synthetic_kit() -> crate::kit::KitSet {
+    let mut names = vec!["controls", "scales", "axes", "tooltip"];
+    names.extend(BUILTIN_KIT);
+    synthetic_kit_of(&names)
+}
+
+/// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip: three
+/// kit declarations of the four stored modules, `axes` shared.
+fn kit_project(name: &str) -> (Project, PathBuf) {
+    let sidecar = REAL_SIDECAR
+        .replace(CHART_LINE, HEAT_LINE)
+        .replace(DEMO_LINE, WASM_LINE);
+    let p = project(name, &sidecar);
+    std::fs::write(p.root.join("data/grid.csv"), GRID).unwrap();
+    for (r, modules) in [
+        ("heatmap@1", json!(["controls", "axes"])),
+        ("wasm-sum@1", json!(["axes", "tooltip"])),
+    ] {
+        let dir = p.root.join("runtimes").join(r);
+        copy_sample(r, &dir);
+        let path = dir.join("runtime.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["contract"] = 3.into();
+        m["kit"] = json!({"version": "m-kit@1", "modules": modules});
+        std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+    }
+    converts_to(
+        &p,
+        Ok(clean_conversion()
+            .replace("m-widget m-widget-chart", "m-widget m-widget-custom")
+            .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
+        &[],
+    );
+    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&base);
+    allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
+    allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
+    (p, base)
+}
+
+fn export_with_kit(
+    p: &Project,
+    base: &Path,
+    kit: &crate::kit::KitSet,
+    name: &str,
+    profile: BundleProfile,
+    article: bool,
+) -> (String, BundleExported) {
+    let d = dest(p, name);
+    let opts = BundleOptions {
+        kit: Some(kit),
+        ..BundleOptions::default()
+    };
+    let gate = if article {
+        Gate::Article(base)
+    } else {
+        Gate::Approvals(base)
+    };
+    let r = export_inner(&p.cx, &p.id, "main.tex", &d, profile, &opts, gate).unwrap();
+    (d, r)
+}
+
+#[test]
+fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
+    let (p, base) = kit_project("kit-delivery");
+    let kit = synthetic_kit();
+    let source = |n: &str| kit.get(n).unwrap().source.clone();
+    let chart = json!(["controls", "scales", "axes"]);
+    let demo = json!(["scales", "axes", "tooltip"]);
+    let sha = |n: &str| sha_of(source(n).as_bytes());
+    let check = |m: &Value, folder: bool| {
+        validate_manifest(m).unwrap();
+        assert_eq!(widget_json(m, "fig-chart")["kit"], chart);
+        assert_eq!(widget_json(m, "fig-demo")["kit"], demo);
+        assert_eq!(m["kit"]["version"], "m-kit@1");
+        let modules = m["kit"]["modules"].as_object().unwrap();
+        assert_eq!(
+            modules.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "axes", "controls", "layout", "scales", "scene3d", "table", "tooltip"
+            ],
+            "each module once, whichever widgets list it"
+        );
+        for (n, e) in modules {
+            assert_eq!(e["sha256"], sha(n), "{n}");
+            assert_eq!(e["bytes"], source(n).len(), "{n}");
+            assert_eq!(e.get("path").is_some(), folder, "{n}");
+        }
+        assert_eq!(modules["axes"]["deps"], json!(["scales"]));
+    };
+
+    // Single file: the modules sit once in one island, never in a widget's
+    // own document.
+    let (d, _) = export_with_kit(&p, &base, &kit, "k.html", BundleProfile::SingleFile, false);
+    let html = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&html, "mfw-manifest"), false);
+    let island = island_json(&html, "mfw-kit");
+    assert_eq!(island.as_object().unwrap().len(), 7);
+    for n in [
+        "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+    ] {
+        assert_eq!(island[n], source(n).as_str(), "{n}");
+        assert_eq!(
+            html.matches(&source(n)).count(),
+            1,
+            "{n} appears once in the page"
+        );
+    }
+    let docs = island_json(&html, "mfw-widgets");
+    for id in ["fig-chart", "fig-demo"] {
+        assert!(!docs[id].as_str().unwrap().contains("this.mkit"), "{id}");
+    }
+    // The in-app article is the same single file.
+    let (a, _) = export_with_kit(&p, &base, &kit, "a.html", BundleProfile::SingleFile, true);
+    assert_eq!(
+        island_json(&std::fs::read_to_string(&a).unwrap(), "mfw-kit"),
+        island
+    );
+
+    // The reader cells (e2e/reader-run.mjs) load the same two bundles.
+    if let Some(to) = std::env::var_os("MALEFICIUM_KIT_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&d, to.join("kit-single.html")).unwrap();
+        let (f, _) = export_with_kit(&p, &base, &kit, "kp", BundleProfile::Folder, false);
+        copy_dir(Path::new(&f), &to.join("kit-folder"));
+        // The same paper over the kit this build embeds, the real modules.
+        let real = crate::kit::KitSet::embedded();
+        let (s, _) = export_with_kit(&p, &base, real, "kr.html", BundleProfile::SingleFile, false);
+        std::fs::copy(&s, to.join("kit-real-single.html")).unwrap();
+        let (f, _) = export_with_kit(&p, &base, real, "krp", BundleProfile::Folder, false);
+        copy_dir(Path::new(&f), &to.join("kit-real-folder"));
+    }
+
+    // Folder and hosted: one file per module, fetched by path; the reader
+    // srcdocs a kit widget, so its policy carries media and the token.
+    for (name, profile) in [("kf", BundleProfile::Folder), ("kh", BundleProfile::Hosted)] {
+        let (d, _) = export_with_kit(&p, &base, &kit, name, profile, false);
+        let root = Path::new(&d);
+        let m = manifest_of(root);
+        check(&m, true);
+        let files = files_under(root);
+        let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+        assert_eq!(
+            stored,
+            [
+                "kit/axes.js",
+                "kit/controls.js",
+                "kit/layout.js",
+                "kit/scales.js",
+                "kit/scene3d.js",
+                "kit/table.js",
+                "kit/tooltip.js"
+            ],
+            "{name}"
+        );
+        for n in [
+            "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
+                source(n)
+            );
+            assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
+        }
+        for id in ["fig-chart", "fig-demo"] {
+            let doc =
+                std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
+            assert!(!doc.contains("this.mkit"), "{id}");
+        }
+        let index = std::fs::read_to_string(root.join("index.html")).unwrap();
+        let policy = fold::policy_of(&index);
+        assert!(policy.contains("media-src data: blob:;"), "{policy}");
+        assert!(
+            policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
+            "{policy}"
+        );
+        assert!(policy.contains("frame-src 'self';"), "{policy}");
+        assert!(!index.contains("id=\"mfw-kit\""));
+    }
+
+    // A module the kit lacks leaves its widget a poster, with the reason.
+    // (The built-ins keep theirs: a built-in never falls back to its poster.)
+    let empty = synthetic_kit_of(&BUILTIN_KIT);
+    let (d, r) = export_with_kit(
+        &p,
+        &base,
+        &empty,
+        "empty.html",
+        BundleProfile::SingleFile,
+        false,
+    );
+    let why: Vec<_> = runtime_warnings(&r).into_iter().collect();
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(
+        why[0].contains("kit module `controls` is not in this build"),
+        "{why:?}"
+    );
+    let html = std::fs::read_to_string(&d).unwrap();
+    let m = island_json(&html, "mfw-manifest");
+    let stored: Vec<_> = m["kit"]["modules"].as_object().unwrap().keys().collect();
+    assert_eq!(
+        stored,
+        ["layout", "scene3d", "table"],
+        "only what a live widget runs"
+    );
+    assert!(widget_json(&m, "fig-chart").get("kit").is_none());
+}
+
+/// fig-demo runs the series sample, whose own param `at` the document may
+/// export; fig-chart a Vega-Lite chart with a rule at its own `at`.
+const SERIES_LINE: &str = "widget|fig-demo|custom|series@1|||house|figures/demo.png|primary=data/series.csv|height=227.62204pt|A series with a cursor";
+const CURSOR_CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/cursor.vl.json|height=142.26378pt|The cursor on a chart";
+const CURSOR_SPEC: &str = r##"{"$schema":"https://vega.github.io/schema/vega-lite/v5.json",
+  "params":[{"name":"at","value":0}],
+  "data":{"values":[{"i":0,"v":3},{"i":1,"v":5},{"i":2,"v":4},{"i":3,"v":8},{"i":4,"v":6}]},
+  "layer":[{"mark":"line","encoding":{"x":{"field":"i","type":"quantitative"},"y":{"field":"v","type":"quantitative"}}},
+    {"mark":{"type":"rule","color":"#2A78D6"},"encoding":{"x":{"datum":{"expr":"at"},"type":"quantitative"}}}]}"##;
+
+/// The series widget and `chart` (a sidecar widget line in fig-chart's
+/// place) with `before` ahead of them and `binds` after (sidecar lines),
+/// series@1 installed and approved. When `before` declares the paper param
+/// `cursor`, the article's text shows it.
+fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> (Project, PathBuf) {
+    let sidecar = REAL_SIDECAR
+        .replacen("mfw 1\n", &format!("mfw 1\n{before}"), 1)
+        .replace(CHART_LINE, chart)
+        .replace(DEMO_LINE, SERIES_LINE)
+        + binds;
+    let p = project(name, &sidecar);
+    std::fs::write(p.root.join("data/series.csv"), "3\n5\n4\n8\n6\n").unwrap();
+    std::fs::write(p.root.join("charts/cursor.vl.json"), CURSOR_SPEC).unwrap();
+    copy_sample("series@1", &p.root.join("runtimes/series@1"));
+    let mut html = clean_conversion().replace("m-widget m-widget-html", "m-widget m-widget-custom");
+    if before.contains("docparam|cursor|") {
+        // The text shows the paper's `cursor`, as the converter writes it.
+        html = html.replace(
+            "Five widgets and two plain figures.</p>",
+            "Five widgets and two plain figures. The cursor sits at \
+             <span class=\"ltx_text m-docparam m-docparam-cursor\">0</span>.</p>",
+        );
+    }
+    converts_to(&p, Ok(html), &[]);
+    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&base);
+    let users: &[&str] = if chart.contains("series@1") {
+        &["fig-chart", "fig-demo"]
+    } else {
+        &["fig-demo"]
+    };
+    allow_runtime(&base, &p, "series@1", users);
+    (p, base)
+}
+
+#[test]
+fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
+    const BOTH: &str = "bind|fig-demo|at|cursor\nbind|fig-chart|at|cursor\n";
+    let real = crate::kit::KitSet::embedded();
+    let (p, base) = params_project("params-export", "", CURSOR_CHART_LINE, BOTH);
+    let check = |m: &Value| {
+        validate_manifest(m).unwrap();
+        assert_eq!(
+            m["params"],
+            json!({"cursor": {
+                "type": "integer", "default": 0, "minimum": 0.0, "maximum": 999.0, "step": 1.0,
+                "description": "The cursor: the index of the point it marks.",
+                "owner": "fig-demo",
+            }}),
+            "series@1's `at`, owned by the widget that exports it"
+        );
+        assert_eq!(
+            widget_json(m, "fig-demo")["params"],
+            json!({"at": "cursor"})
+        );
+        assert_eq!(
+            widget_json(m, "fig-chart")["params"],
+            json!({"at": "cursor"})
+        );
+    };
+    let (d, _) = export_with_kit(&p, &base, real, "p.html", BundleProfile::SingleFile, false);
+    let single = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&single, "mfw-manifest"));
+    let (f, _) = export_with_kit(&p, &base, real, "pf", BundleProfile::Folder, false);
+    check(&manifest_of(Path::new(&f)));
+
+    // A widget may take over a param the paper declares, so the text shows
+    // it too: the paper's default, range and places, the widget's type and
+    // ownership.
+    const TAKE: &str = "docparam|cursor|2|0|4|1|0|2\n";
+    let (p, base) = params_project("params-take", TAKE, CURSOR_CHART_LINE, BOTH);
+    let check = |m: &Value| {
+        validate_manifest(m).unwrap();
+        assert_eq!(
+            m["params"],
+            json!({"cursor": {
+                "type": "integer", "default": 2.0, "minimum": 0.0, "maximum": 4.0, "step": 1.0,
+                "places": 0, "owner": "fig-demo",
+            }})
+        );
+        assert_eq!(
+            widget_json(m, "fig-chart")["params"],
+            json!({"at": "cursor"})
+        );
+    };
+    let (d, _) = export_with_kit(&p, &base, real, "t.html", BundleProfile::SingleFile, false);
+    let single = std::fs::read_to_string(&d).unwrap();
+    check(&island_json(&single, "mfw-manifest"));
+    assert!(
+        single.contains("<span class=\"ltx_text m-docparam m-docparam-cursor\">2</span>"),
+        "the text shows the paper's default"
+    );
+    let (f, _) = export_with_kit(&p, &base, real, "tf", BundleProfile::Folder, false);
+    check(&manifest_of(Path::new(&f)));
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+
+    // The reader cells (e2e/reader-run.mjs) drive the takeover pair: the
+    // series slider moves the chart and the text.
+    if let Some(to) = std::env::var_os("MALEFICIUM_PARAMS_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&d, to.join("params-single.html")).unwrap();
+        copy_dir(Path::new(&f), &to.join("params-folder"));
+    }
+
+    // An unbound runtime param stays the widget's own.
+    let (p, base) = params_project("params-private", "", CURSOR_CHART_LINE, "");
+    let (d, _) = export_with_kit(&p, &base, real, "q.html", BundleProfile::SingleFile, false);
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    assert!(m.get("params").is_none(), "{}", m["params"]);
+    assert!(widget_json(&m, "fig-demo").get("params").is_none());
+
+    // One owner per name, a takeover the paper's numbers fit with no
+    // control of its own, no unowned bind: each refuses the export, naming
+    // the widgets.
+    let two = "widget|fig-chart|custom|series@1|||house|figures/chart.png|primary=data/series.csv|height=142.26378pt|A second series";
+    for (name, before, binds, why) in [
+        (
+            "params-control",
+            "docparam|cursor|2|0|4|1|0|2\nparamcontrol|cursor\n",
+            BOTH,
+            "widget fig-demo cannot take over document param `cursor` with its `at`: the text places a \\paramcontrol",
+        ),
+        (
+            "params-fraction",
+            "docparam|cursor|0.5|0|4|0.5|1|0.5\n",
+            BOTH,
+            "it takes whole numbers",
+        ),
+        (
+            "params-range",
+            "docparam|cursor|2|0|2000|1|0|2\n",
+            BOTH,
+            "the paper's range [0, 2000] goes outside its own [0, 999]",
+        ),
+        (
+            "params-nobody",
+            "",
+            "bind|fig-chart|at|nobody\n",
+            "widget fig-chart: binds `nobody`, which neither the paper declares nor a widget exports",
+        ),
+    ] {
+        let (p, base) = params_project(name, before, CURSOR_CHART_LINE, binds);
+        let d = dest(&p, "x.html");
+        let e = export_inner(
+            &p.cx,
+            &p.id,
+            "main.tex",
+            &d,
+            BundleProfile::SingleFile,
+            &BundleOptions {
+                kit: Some(real),
+                ..BundleOptions::default()
+            },
+            Gate::Approvals(&base),
+        )
+        .unwrap_err();
+        assert!(e.contains(why), "{name}: {e}");
+        // The compile's diagnostics say the same, before any export.
+        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex").unwrap();
+        assert_eq!(
+            (said, id.as_str()),
+            (
+                e.clone(),
+                if name == "params-nobody" {
+                    "fig-chart"
+                } else {
+                    "fig-demo"
+                }
+            )
+        );
+    }
+    let (p, base) = params_project("params-twice", "", two, BOTH);
+    let d = dest(&p, "x.html");
+    let e = export_inner(
+        &p.cx,
+        &p.id,
+        "main.tex",
+        &d,
+        BundleProfile::SingleFile,
+        &BundleOptions {
+            kit: Some(real),
+            ..BundleOptions::default()
+        },
+        Gate::Approvals(&base),
+    )
+    .unwrap_err();
+    assert!(
+        e.contains(
+            "document param `cursor` is exported by both widget fig-chart and widget fig-demo"
+        ),
+        "{e}"
+    );
+    let said = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex");
+    assert_eq!(said, Some(("fig-chart".to_string(), e)));
+
+    // An owner left to its poster (here its runtime is not installed)
+    // exports nothing: its follower keeps its default, with a warning, and
+    // binds nothing.
+    let (p, base) = params_project("params-poster", "", CURSOR_CHART_LINE, BOTH);
+    std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
+    // Compiling, a runtime not installed may own what it binds: no error.
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+    let (d, r) = export_with_kit(&p, &base, real, "r.html", BundleProfile::SingleFile, false);
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    assert!(m.get("params").is_none(), "{}", m["params"]);
+    assert!(widget_json(&m, "fig-chart").get("params").is_none());
+    assert!(widget_json(&m, "fig-demo").get("params").is_none());
+    assert!(
+        runtime_warnings(&r).iter().any(|w| w.contains(
+            "widget fig-chart: follows `cursor`, which no live widget exports (widget fig-demo exports as a poster)"
+        )),
+        "{:?}",
+        runtime_warnings(&r)
+    );
+}
+
+/// fig-chart runs the chart-tip sample: chart@1 with its tooltip replaced.
+const TIP_LINE: &str = "widget|fig-chart|custom|chart-tip@1|||house|figures/chart.png|primary=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
+
+#[test]
+fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
+    let p = project("extends-chart", &REAL_SIDECAR.replace(CHART_LINE, TIP_LINE));
+    copy_sample("chart-tip@1", &p.root.join("runtimes/chart-tip@1"));
+    converts_to(
+        &p,
+        Ok(clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")),
+        &[],
+    );
+    let base = crate::test_scratch::dir("bundle-extends-chart-appdata");
+    let _ = std::fs::remove_dir_all(&base);
+    allow_runtime(&base, &p, "chart-tip@1", &["fig-chart"]);
+    let kit = crate::kit::KitSet::embedded();
+    let chart = crate::builtins::by_ref("chart@1").unwrap();
+    let part = |f: &str| String::from_utf8(chart.files[f].clone()).unwrap();
+    let own = std::fs::read_to_string(p.root.join("runtimes/chart-tip@1/tooltip.js")).unwrap();
+    let (d, r) = export_with_kit(&p, &base, kit, "x.html", BundleProfile::SingleFile, false);
+    assert!(
+        runtime_warnings(&r).is_empty(),
+        "{:?}",
+        runtime_warnings(&r)
+    );
+    let html = std::fs::read_to_string(&d).unwrap();
+    let m = island_json(&html, "mfw-manifest");
+    validate_manifest(&m).unwrap();
+    let e = &m["runtimes"]["chart-tip@1"];
+    assert_eq!(
+        (e["builtin"].clone(), e["license"].clone()),
+        (json!(false), json!("MIT-0"))
+    );
+    // chart@1's modules, and its parts but the one replaced.
+    assert_eq!(
+        widget_json(&m, "fig-chart")["kit"],
+        json!(["tooltip", "chart"])
+    );
+    let doc = island_json(&html, "mfw-widgets")["fig-chart"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(doc.contains(own.trim()), "its own tooltip part");
+    assert!(doc.contains(part("main.js").trim()), "chart@1's chart part");
+    assert!(
+        !doc.contains(part("tooltip.js").trim()),
+        "not chart@1's tooltip part"
+    );
+    assert!(
+        doc.find("Point: ").unwrap() < doc.find(part("main.js").trim()).unwrap(),
+        "the tooltip part runs first"
+    );
+
+    // The reader cells (e2e/reader-run.mjs) hover the same bundle.
+    if let Some(to) = std::env::var_os("MALEFICIUM_EXTENDS_PROOF") {
+        std::fs::copy(&d, PathBuf::from(to)).unwrap();
     }
 }
 

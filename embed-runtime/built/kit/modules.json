@@ -1,0 +1,48 @@
+{
+  "axes": {
+    "deps": [
+      "scales"
+    ],
+    "bytes": 2543
+  },
+  "chart": {
+    "deps": [
+      "tooltip"
+    ],
+    "bytes": 783369
+  },
+  "controls": {
+    "deps": [],
+    "bytes": 4841
+  },
+  "layout": {
+    "deps": [],
+    "bytes": 3069
+  },
+  "legend": {
+    "deps": [
+      "scales"
+    ],
+    "bytes": 3406
+  },
+  "plotly": {
+    "deps": [],
+    "bytes": 1709002
+  },
+  "scales": {
+    "deps": [],
+    "bytes": 2549
+  },
+  "scene3d": {
+    "deps": [],
+    "bytes": 811234
+  },
+  "table": {
+    "deps": [],
+    "bytes": 4646
+  },
+  "tooltip": {
+    "deps": [],
+    "bytes": 3068
+  }
+}

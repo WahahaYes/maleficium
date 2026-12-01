@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Moving-average lag</title>
+    <style>
+      canvas {
+        width: 100%;
+        display: block;
+      }
+      #readout {
+        margin: var(--m-space-2, 8px) 0 0;
+        font-size: var(--m-size-small, 13px);
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view" role="img" aria-label="How far a moving average lags its series"></canvas>
+    <p id="readout"></p>
+    <script>
+      // A runtime with no sources: everything it shows comes from the
+      // `window` it binds. A trailing average over `window` points sits
+      // (window - 1) / 2 steps behind its series; the track marks that lag
+      // between 0 and the largest the param allows. Unbound, it shows the
+      // default window of 5.
+      (function () {
+        'use strict';
+        var canvas = document.getElementById('view');
+        var readout = document.getElementById('readout');
+        var ctx = canvas.getContext('2d');
+        var win = 5;
+        var most = 25;
+        var seenInit = false;
+        var width = 0;
+
+        function post(msg) {
+          msg.mfw = 1;
+          window.parent.postMessage(msg, '*');
+        }
+        function token(name, fallback) {
+          var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+          return v || fallback;
+        }
+        function draw() {
+          var lag = (win - 1) / 2;
+          readout.textContent =
+            'A window of ' +
+            win +
+            (win === 1 ? ' point' : ' points') +
+            ' lags its series by ' +
+            lag.toFixed(1) +
+            ' steps.';
+          document.documentElement.dataset.window = String(win);
+          if (!width) {
+            return;
+          }
+          var height = 56;
+          var dpr = window.devicePixelRatio || 1;
+          canvas.width = Math.round(width * dpr);
+          canvas.height = Math.round(height * dpr);
+          canvas.style.height = height + 'px';
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = token('--m-figure-bg', '#FFFFFF');
+          ctx.fillRect(0, 0, width, height);
+          var left = 16;
+          var right = width - 16;
+          var mid = 24;
+          var top = (most - 1) / 2;
+          var at = left + ((right - left) * lag) / (top || 1);
+          ctx.strokeStyle = token('--m-figure-ink', '#1B1A1F');
+          ctx.globalAlpha = 0.35;
+          ctx.lineWidth = 6;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(left, mid);
+          ctx.lineTo(right, mid);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = token('--m-figure-accent', '#2A78D6');
+          ctx.beginPath();
+          ctx.moveTo(left, mid);
+          ctx.lineTo(at, mid);
+          ctx.stroke();
+          ctx.fillStyle = token('--m-figure-accent', '#2A78D6');
+          ctx.beginPath();
+          ctx.arc(at, mid, 9, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.fillStyle = token('--m-figure-ink', '#1B1A1F');
+          ctx.font =
+            getComputedStyle(readout).fontSize + ' ' + token('--m-font-body', 'sans-serif');
+          ctx.textBaseline = 'top';
+          ctx.textAlign = 'left';
+          ctx.fillText('0', left, mid + 14);
+          ctx.textAlign = 'right';
+          ctx.fillText(top.toFixed(0) + ' steps', right, mid + 14);
+        }
+        function applyTheme(t) {
+          var root = document.documentElement;
+          var tokens = (t && t.tokens) || {};
+          for (var k in tokens) {
+            if (Object.prototype.hasOwnProperty.call(tokens, k)) {
+              root.style.setProperty(k, tokens[k]);
+            }
+          }
+          draw();
+        }
+        function onInit(d) {
+          seenInit = true;
+          mkit.layout.plate();
+          applyTheme(d.theme);
+          canvas.setAttribute('aria-label', d.alt || 'How far a moving average lags its series');
+          var bound = d.protocol === 2 && d.params && d.params.window;
+          if (bound && typeof bound.maximum === 'number') {
+            most = bound.maximum;
+          }
+          if (bound && typeof bound.value === 'number') {
+            win = bound.value;
+          }
+          mkit.layout.onWidth(document.body, function (w) {
+            width = canvas.clientWidth || w;
+            draw();
+          });
+          draw();
+          post({ type: 'status', state: 'loaded' });
+        }
+        window.addEventListener('message', function (e) {
+          if (e.source !== window.parent) {
+            return;
+          }
+          var d = e.data;
+          if (!d || d.mfw !== 1) {
+            return;
+          }
+          if (d.type === 'init') {
+            onInit(d);
+          } else if (d.type === 'theme') {
+            applyTheme(d.theme);
+          } else if (d.type === 'param' && d.name === 'window' && typeof d.value === 'number') {
+            win = d.value;
+            draw();
+          } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
+            if (!seenInit) {
+              return;
+            }
+            var png = canvas.toDataURL('image/png');
+            if (png.length < 8 * 1024 * 1024) {
+              post({ type: 'snapshot', requestId: d.requestId, png: png });
+            }
+          }
+        });
+        post({ type: 'ready', protocols: [1, 2] });
+      })();
+    </script>
+  </body>
+</html>

@@ -2,10 +2,11 @@
 // run in a frame by the reader, which mounts it from the manifest's
 // `equations` (it is not a widget kind an author places). `init` carries the
 // equation's manifest record and its MathML as options; the widget shows the
-// MathML on its plate with a slider, a number box and a reset per equation,
-// and recomputes the results with the formula interpreter (../expr.ts) the
-// inline host uses.
-import { applyTheme, startBridge, status, type Init } from '../bridge';
+// MathML on its plate with a slider and a number box per param of its own
+// and a reset, and recomputes the results with the formula interpreter
+// (../expr.ts) the inline host uses. A document param the equation uses has
+// no control here: the reader binds it, and the widget follows its value.
+import { applyTheme, startBridge, status, type Init, type ParamValue } from '../bridge';
 import { evaluate, format, parse, type Expr } from '../expr';
 
 interface Param {
@@ -15,6 +16,7 @@ interface Param {
   max: number;
   step: number;
   places: number;
+  document: boolean;
 }
 
 interface Result {
@@ -36,7 +38,15 @@ function params(v: unknown): Param[] | null {
     const [d, lo, hi, step, places] = [p.default, p.min, p.max, p.step, p.places].map(num);
     if (typeof p.name !== 'string' || d === null || lo === null || hi === null) return null;
     if (step === null || step <= 0 || places === null) return null;
-    out.push({ name: p.name, default: d, min: lo, max: hi, step, places });
+    out.push({
+      name: p.name,
+      default: d,
+      min: lo,
+      max: hi,
+      step,
+      places,
+      document: p.document === true,
+    });
   }
   return out;
 }
@@ -63,6 +73,9 @@ function mathOf(markup: string): Element | null {
 
 const shown = (v: number, places: number): string => (format(v, places) ?? '?').replace(/^-/, '−');
 
+/** A bound document param changed: set once the equation is up. */
+let follow: (name: string, value: ParamValue) => void = () => {};
+
 function start(m: Init): void {
   const eq = m.options.equation as Record<string, unknown> | undefined;
   const found = params(eq?.params);
@@ -80,7 +93,13 @@ function start(m: Init): void {
     const parsed = parse(r.formula, names);
     return { ...r, expr: parsed.ok ? parsed.expr : (null as Expr | null) };
   });
-  const values: Record<string, number> = Object.fromEntries(ps.map((p) => [p.name, p.default]));
+  const values: Record<string, number> = Object.fromEntries(
+    ps.map((p) => {
+      const v = p.document ? m.params?.[p.name]?.value : undefined;
+      return [p.name, typeof v === 'number' ? v : p.default];
+    }),
+  );
+  const own = ps.filter((p) => !p.document);
   const inputs = new Map<string, HTMLInputElement[]>();
 
   function update(announce: boolean): void {
@@ -100,7 +119,7 @@ function start(m: Init): void {
     if (announce) live.textContent = said.join(', ');
   }
 
-  for (const p of ps) {
+  for (const p of own) {
     const row = document.createElement('label');
     const name = document.createElement('span');
     name.className = 'name';
@@ -130,14 +149,21 @@ function start(m: Init): void {
     row.append(name, range, box);
     controls.append(row);
   }
-  const reset = document.createElement('button');
-  reset.type = 'button';
-  reset.textContent = 'Reset';
-  reset.addEventListener('click', () => {
-    for (const p of ps) values[p.name] = p.default;
+  if (own.length) {
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.textContent = 'Reset';
+    reset.addEventListener('click', () => {
+      for (const p of own) values[p.name] = p.default;
+      update(true);
+    });
+    controls.append(reset);
+  }
+  follow = (name, value) => {
+    if (typeof value !== 'number' || !ps.some((p) => p.document && p.name === name)) return;
+    values[name] = value;
     update(true);
-  });
-  controls.append(reset);
+  };
   update(false);
   applyTheme(m.theme);
   status('loaded');
@@ -147,4 +173,5 @@ startBridge({
   onInit: start,
   onTheme: applyTheme,
   onSnapshot: () => null,
+  onParam: (name, value) => follow(name, value),
 });

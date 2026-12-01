@@ -1,5 +1,5 @@
 {
-  "contract": 2,
+  "contract": 3,
   "name": "chart",
   "version": "1.0.0",
   "title": "Chart",
@@ -33,6 +33,7 @@
     }
   },
   "capabilities": { "webgl": false },
+  "kit": { "version": "m-kit@1", "modules": ["chart", "tooltip"] },
   "vendored": [
     {
       "name": "vega",

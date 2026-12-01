@@ -73,13 +73,14 @@ pub fn run() {
 /// `maleficium --render-posters <project root>`: renders posters with no
 /// editor window. Reads one JSON request per stdin line (`mainRel`,
 /// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
-/// given root), writes one JSON result per stdout line (`{"ok":true,
+/// given root; or a runtime render naming its `package` folder, which the
+/// root is then), writes one JSON result per stdout line (`{"ok":true,
 /// "result":...}` with the outcome: `status` `rendered` and the written
 /// poster, or `approval_required` for an html widget the user has not
 /// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
 /// at end of input: 0 when every request rendered, 1 otherwise.
 pub fn render_posters(root: &str) -> anyhow::Result<i32> {
-    use maleficium_core::widgets::poster::PosterRequest;
+    use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest, RuntimeRenderRequest};
     use std::io::{BufRead, Write};
     const ROOT_ID: &str = "project";
     let cx = maleficium_core::Core::default();
@@ -105,15 +106,22 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
                     let res = serde_json::from_str::<serde_json::Value>(&line)
                         .map_err(|e| format!("bad request line: {e}"))
                         .and_then(|mut v| {
+                            // A runtime render names its package; a poster, its widget.
+                            if v.get("package").is_some() {
+                                let req = serde_json::from_value::<RuntimeRenderRequest>(v)
+                                    .map_err(|e| format!("bad request: {e}"))?;
+                                return maleficium_core::widgets::poster::run_runtime(
+                                    &req,
+                                    |job| poster::render(&handle, job),
+                                )
+                                .map(PosterOutcome::Rendered);
+                            }
                             v["rootId"] = ROOT_ID.into();
-                            serde_json::from_value::<PosterRequest>(v)
-                                .map_err(|e| format!("bad request: {e}"))
-                        })
-                        .and_then(|req| commands::poster::run_here(&handle, &cx, &req));
-                    if !matches!(
-                        res,
-                        Ok(maleficium_core::widgets::poster::PosterOutcome::Rendered(_))
-                    ) {
+                            let req = serde_json::from_value::<PosterRequest>(v)
+                                .map_err(|e| format!("bad request: {e}"))?;
+                            commands::poster::run_here(&handle, &cx, &req)
+                        });
+                    if !matches!(res, Ok(PosterOutcome::Rendered(_))) {
                         failed.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                     let out = match res {

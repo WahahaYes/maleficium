@@ -33,7 +33,7 @@
       },
       {
         "about": "no snippet call",
-        "skip": ["snippet"],
+        "skip": ["sync_view"],
         "fails": ["called", "view_resource", "snippet_parity", "view_shows"]
       }
     ]

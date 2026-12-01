@@ -8,7 +8,9 @@
 //! once and hands its files to [`check_package`], and the exporter binds
 //! each widget with [`bind`] against the manifest of that same snapshot.
 
+pub mod layer;
 pub mod scan;
+pub use layer::layered;
 
 use crate::widgets::{Widget, WidgetSource};
 
@@ -25,21 +27,31 @@ pub const MANIFEST: &str = "runtime.json";
 /// The sidecar role the macro's mandatory argument is recorded under; bind
 /// maps it to the runtime's primary role.
 pub const PRIMARY: &str = "primary";
-/// The only `runtime.json` contract this build reads from a package.
+/// The base contract of a package, and the one a scaffold writes.
 pub const CONTRACT: u64 = 1;
 /// The contract of the built-in runtimes this build embeds
 /// ([`crate::builtins`]): contract 1 plus repeatable and remote roles,
 /// option formats, PDF-only options and a poster strategy.
 pub const BUILTIN_CONTRACT: u64 = 2;
-/// Top-level keys kept for the composable-widgets contract, refused until then.
-const RESERVED_KEYS: [&str; 3] = ["kit", "params", "extends"];
+/// The composable contract: its owner's contract plus `kit`, `params` and,
+/// for a package, `extends`. Contract 2's additions stay built-in only.
+pub const COMPOSABLE_CONTRACT: u64 = 3;
+/// The kit a manifest may pin: `m-kit@<major>`, this major only.
+pub const KIT_NAME: &str = "m-kit";
+pub const KIT_MAJOR: u32 = 1;
+/// The modules of the kit: one file each under `embed-runtime/src/kit/`.
+pub const KIT_MODULES: &[&str] = &[
+    "controls", "scales", "axes", "legend", "tooltip", "layout", "chart", "table", "scene3d",
+    "plotly",
+];
 /// Name prefixes the package keeps for itself.
 pub const RESERVED_PREFIXES: [&str; 2] = ["m-", "maleficium"];
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
 /// arguments and the sidecar's `sources` and `primary`. Every other key
 /// belongs to the runtime that declares it.
-pub const MACRO_KEYS: [&str; 10] = [
+pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
+    "bind",
 ];
 /// Licences a runtime and every library it vendors may carry.
 pub const LICENSES: [&str; 10] = [
@@ -67,6 +79,7 @@ const MAX_STRING: usize = 200;
 const MAX_AUTHORS: usize = 16;
 const MAX_VENDORED: usize = 64;
 const MAX_VENDORED_FILES: usize = 256;
+const MAX_PARAMS: usize = 16;
 const VENDOR_DIR: &str = "vendor/";
 const SAMPLES_DIR: &str = "samples/";
 
@@ -328,6 +341,56 @@ pub struct Vendored {
     pub license_file: String,
 }
 
+/// Contract 3: the kit a runtime runs on, one pin for every module it lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Kit {
+    /// `m-kit@<major>`.
+    pub version: String,
+    /// The modules spliced into the widget, each once.
+    pub modules: Vec<String>,
+}
+
+/// Contract 3: a value the widget owns and draws its own control for,
+/// private unless the document exports it under a document name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParamSpec {
+    #[serde(rename = "type")]
+    pub kind: OptionType,
+    pub default: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    /// A number or integer param's control step, above 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<usize>,
+}
+
+impl ParamSpec {
+    /// The same value rules as an option with these fields.
+    fn as_option(&self) -> OptionSpec {
+        OptionSpec {
+            kind: self.kind,
+            default: Some(self.default.clone()),
+            description: self.description.clone(),
+            choices: self.choices.clone(),
+            minimum: self.minimum,
+            maximum: self.maximum,
+            max_length: self.max_length,
+            format: None,
+            pdf: false,
+        }
+    }
+}
+
 /// A checked `runtime.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -344,6 +407,13 @@ pub struct RuntimeManifest {
     pub vendored: Vec<Vendored>,
     #[serde(skip_serializing_if = "is_default_poster")]
     pub poster: PosterStrategy,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kit: Option<Kit>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamSpec>,
+    /// The built-in this package layers on (`chart@1`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
 }
 
 fn is_default_poster(p: &PosterStrategy) -> bool {
@@ -353,7 +423,6 @@ fn is_default_poster(p: &PosterStrategy) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManifestFile {
-    #[allow(dead_code)]
     contract: u64,
     name: String,
     version: String,
@@ -368,18 +437,27 @@ struct ManifestFile {
     vendored: Vec<Vendored>,
     #[serde(default)]
     poster: Option<PosterStrategy>,
+    #[serde(default)]
+    kit: Option<Kit>,
+    #[serde(default)]
+    params: BTreeMap<String, ParamSpec>,
+    #[serde(default)]
+    extends: Option<String>,
 }
 
-/// Who wrote a manifest: a project's package (contract 1) or this build
-/// (a built-in, contract 2).
+/// Who wrote a manifest: a project's package (contract 1), this build (a
+/// built-in, contract 2), or a package layered on a built-in ([`layered`]),
+/// whose inherited fields keep the built-in's meaning.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Package,
     Builtin,
+    Layered,
 }
 
 impl RuntimeManifest {
-    /// The role the macro's mandatory argument fills.
+    /// The role the macro's mandatory argument fills: empty for a runtime
+    /// that takes no sources.
     pub fn primary_role(&self) -> &str {
         self.sources
             .iter()
@@ -564,7 +642,15 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
 /// (`<name>@<major>`, its folder name). Every message is prefixed
 /// `runtime <ref>: `.
 pub fn parse_manifest(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
-    parse_inner(reference, text, Origin::Package).map_err(|e| format!("runtime {reference}: {e}"))
+    let layered = serde_json::from_str::<Value>(text)
+        .ok()
+        .is_some_and(|v| v.get("extends").is_some());
+    let origin = if layered {
+        Origin::Layered
+    } else {
+        Origin::Package
+    };
+    parse_inner(reference, text, origin).map_err(|e| format!("runtime {reference}: {e}"))
 }
 
 /// Parse and check a built-in's embedded `runtime.json` (contract 2): its
@@ -579,26 +665,27 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         return Err(format!("{MANIFEST} is larger than 64 KiB"));
     }
     let split = match origin {
-        Origin::Package => split_ref(reference),
+        Origin::Package | Origin::Layered => split_ref(reference),
         Origin::Builtin => split_any_ref(reference).filter(|(n, _)| name_re().is_match(n)),
     };
     let (folder_name, major) =
         split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
     let raw: Value =
         serde_json::from_str(text).map_err(|e| format!("{MANIFEST} is not valid JSON: {e}"))?;
-    if let Some(k) = RESERVED_KEYS.iter().find(|k| raw.get(**k).is_some()) {
-        return Err(format!("`{k}` is reserved for a later contract"));
-    }
-    let contract = match origin {
-        Origin::Package => CONTRACT,
+    let base = match origin {
+        Origin::Package | Origin::Layered => CONTRACT,
         Origin::Builtin => BUILTIN_CONTRACT,
     };
     if let Some(c) = raw.get("contract")
-        && c.as_u64() != Some(contract)
+        && c.as_u64() != Some(base)
+        && c.as_u64() != Some(COMPOSABLE_CONTRACT)
     {
-        return Err(format!("contract must be {contract}, found {c}"));
+        return Err(format!(
+            "contract must be {base} or {COMPOSABLE_CONTRACT}, found {c}"
+        ));
     }
     let f: ManifestFile = serde_json::from_value(raw).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    check_composable(&f, origin)?;
     if origin == Origin::Package {
         check_contract_1(&f)?;
     }
@@ -639,8 +726,14 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             license_list()
         ));
     }
-    if f.sources.is_empty() || f.sources.len() > MAX_ROLES {
-        return Err("sources: a runtime takes 1 to 8 roles".to_string());
+    if f.sources.len() > MAX_ROLES {
+        return Err("sources: a runtime takes at most 8 roles".to_string());
+    }
+    // A runtime that only follows params may take no sources (contract 3).
+    if f.sources.is_empty() && f.contract != COMPOSABLE_CONTRACT {
+        return Err(format!(
+            "sources: a runtime with no sources needs contract {COMPOSABLE_CONTRACT}"
+        ));
     }
     for (r, s) in &f.sources {
         if !valid_role(r) {
@@ -671,23 +764,19 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         .filter(|(_, s)| s.primary)
         .map(|(k, _)| k)
         .collect();
-    if primaries.len() != 1 {
+    if !f.sources.is_empty() && primaries.len() != 1 {
         return Err(format!(
             "sources: exactly one role must be primary, found {}",
             primaries.len()
         ));
     }
-    if !f.sources[primaries[0]].required {
-        return Err(format!(
-            "sources: the primary role {} must be required",
-            primaries[0]
-        ));
-    }
-    if f.sources[primaries[0]].repeat {
-        return Err(format!(
-            "sources: the primary role {} cannot repeat",
-            primaries[0]
-        ));
+    if let Some(p) = primaries.first() {
+        if !f.sources[*p].required {
+            return Err(format!("sources: the primary role {p} must be required"));
+        }
+        if f.sources[*p].repeat {
+            return Err(format!("sources: the primary role {p} cannot repeat"));
+        }
     }
     if let Some(o) = &f.options {
         if o.kind != "object" {
@@ -741,6 +830,11 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
                 "vendored {n}: source is longer than 2048 characters"
             ));
         }
+        // A layered package's inherited libraries list no files (its own
+        // list theirs: [`layered`] checks).
+        if origin == Origin::Layered && v.files.is_empty() && v.license_file.is_empty() {
+            continue;
+        }
         if origin == Origin::Builtin {
             if !v.files.is_empty() || !v.license_file.is_empty() {
                 return Err(format!(
@@ -776,7 +870,104 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         capabilities: f.capabilities,
         vendored: f.vendored,
         poster: f.poster.unwrap_or_default(),
+        kit: f.kit,
+        params: f.params,
+        extends: f.extends,
     })
+}
+
+/// Contract 3's fields: only under contract 3, and each well formed. A
+/// param's name is an option key no option of this runtime uses.
+fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
+    let used = [
+        ("kit", f.kit.is_some()),
+        ("params", !f.params.is_empty()),
+        ("extends", f.extends.is_some()),
+    ];
+    if f.contract != COMPOSABLE_CONTRACT {
+        if let Some((k, _)) = used.iter().find(|(_, on)| *on) {
+            return Err(format!("`{k}` needs contract {COMPOSABLE_CONTRACT}"));
+        }
+        return Ok(());
+    }
+    if let Some(kit) = &f.kit {
+        let major = split_any_ref(&kit.version)
+            .filter(|(n, _)| *n == KIT_NAME)
+            .map(|(_, m)| m);
+        match major {
+            None => {
+                return Err(format!(
+                    "kit.version `{}` is not {KIT_NAME}@<major>",
+                    kit.version
+                ));
+            }
+            Some(m) if m != KIT_MAJOR => {
+                return Err(format!(
+                    "kit.version {KIT_NAME}@{m} is not one this build has ({KIT_NAME}@{KIT_MAJOR})"
+                ));
+            }
+            Some(_) => {}
+        }
+        if kit.modules.is_empty() || kit.modules.len() > KIT_MODULES.len() {
+            return Err(format!(
+                "kit.modules must list 1 to {} modules",
+                KIT_MODULES.len()
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for m in &kit.modules {
+            if !KIT_MODULES.contains(&m.as_str()) {
+                return Err(format!(
+                    "kit.modules: `{m}` is not a kit module ({})",
+                    KIT_MODULES.join(", ")
+                ));
+            }
+            if !seen.insert(m) {
+                return Err(format!("kit.modules lists `{m}` twice"));
+            }
+        }
+    }
+    if f.params.len() > MAX_PARAMS {
+        return Err(format!("params: at most {MAX_PARAMS} params"));
+    }
+    let options = f.options.as_ref().map(|o| &o.properties);
+    for (k, p) in &f.params {
+        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+            return Err(format!("params: `{k}` is not an allowed param name"));
+        }
+        if options.is_some_and(|o| o.contains_key(k)) {
+            return Err(format!("params: `{k}` is also an option"));
+        }
+        if crate::widgets::params::vocabulary_format(k).is_some() {
+            return Err(format!("params: `{k}` is the package's {k} option"));
+        }
+        check_option(k, &p.as_option())
+            .map_err(|e| e.replacen(&format!("options.{k}"), &format!("params.{k}"), 1))?;
+        if let Some(step) = p.step {
+            if !matches!(p.kind, OptionType::Number | OptionType::Integer) {
+                return Err(format!(
+                    "params.{k}: step applies to number and integer params only"
+                ));
+            }
+            if !step.is_finite()
+                || step <= 0.0
+                || (p.kind == OptionType::Integer && step.fract() != 0.0)
+            {
+                return Err(format!(
+                    "params.{k}: step must be above 0, and whole for an integer"
+                ));
+            }
+        }
+    }
+    if let Some(e) = &f.extends {
+        if origin == Origin::Builtin {
+            return Err("extends: a built-in extends nothing".to_string());
+        }
+        if crate::builtins::by_ref(e).is_none() {
+            return Err(format!("extends: `{e}` is not a built-in runtime"));
+        }
+    }
+    Ok(())
 }
 
 /// A package's manifest uses none of contract 2's additions.
@@ -835,7 +1026,13 @@ pub fn check_package(
     if !files.contains_key(crate::bundle::fold::ENTRY) {
         return Err(fail(format!("{} is missing", crate::bundle::fold::ENTRY)));
     }
-    for v in &m.vendored {
+    // A built-in's libraries, which a layered package inherits, list no
+    // files: its build bundles them.
+    for v in m
+        .vendored
+        .iter()
+        .filter(|v| !v.files.is_empty() || !v.license_file.is_empty())
+    {
         for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
             if !files.contains_key(p) {
                 return Err(fail(format!("vendored {}: {p} is missing", v.name)));
@@ -921,23 +1118,38 @@ pub fn bind_options(
 }
 
 /// Check `w`'s sidecar record against the manifest of the runtime it names.
-/// A custom widget's recorded `primary` becomes the primary role and every
-/// other role is named; a built-in's macro names every role itself. Every
-/// role must be declared, given once unless it repeats, with an accepted
-/// extension; every required role must be given (a remote one may be given
-/// as `remote=` instead); every option must be declared and convert to its
-/// type. Messages are prefixed `widget <id>: `.
+/// A custom widget's recorded `primary` (the macro's main argument) becomes
+/// the primary role and every other role is named; a built-in's macro names
+/// every role itself, its main argument first. Every role must be declared,
+/// given once unless it repeats, with an accepted extension; the main
+/// argument's file given again under the primary role is the same source,
+/// not a second one. Every required role must be given (a remote one may be
+/// given as `remote=` instead); a runtime with no sources takes no main
+/// argument; every option must be declared and convert to its type.
+/// Messages are prefixed `widget <id>: `.
 pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
     let id = &w.id;
     let r = w.runtime.as_deref().unwrap_or("");
     let fail = |e: String| format!("widget {id}: {e}");
     let builtin = w.kind.builtin().is_some();
+    let main_role = m.primary_role();
+    let main = if builtin {
+        w.sources.iter().position(|s| s.role == main_role)
+    } else {
+        w.sources.iter().position(|s| s.role == PRIMARY)
+    };
     let mut sources: Vec<(String, WidgetSource)> = Vec::new();
     let mut given: BTreeMap<String, u32> = BTreeMap::new();
-    for s in &w.sources {
+    for (i, s) in w.sources.iter().enumerate() {
         let primary = !builtin && s.role == PRIMARY;
+        if primary && m.sources.is_empty() {
+            return Err(fail(format!(
+                "runtime {r} takes no sources, so `{}` has no role: leave the main argument empty, {{}}",
+                s.path
+            )));
+        }
         let role = if primary {
-            m.primary_role().to_string()
+            main_role.to_string()
         } else {
             s.role.clone()
         };
@@ -948,10 +1160,25 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         else {
             return Err(fail(format!("runtime {r} has no source role `{role}`")));
         };
+        if spec.primary && Some(i) != main {
+            match main.map(|j| &w.sources[j]) {
+                Some(first) if first.path == s.path => continue,
+                Some(_) => {
+                    return Err(fail(format!(
+                        "source role `{role}` is given twice: the main argument fills it, so leave it out of sources="
+                    )));
+                }
+                None => {
+                    return Err(fail(format!(
+                        "source role `{role}` is the main argument: write {{{}}} as the main argument, not in sources=",
+                        s.path
+                    )));
+                }
+            }
+        }
         let n = given.entry(role.clone()).or_insert(0);
         *n += 1;
-        let twice = (!builtin && !primary && spec.primary) || (*n > 1 && !spec.repeat);
-        if twice {
+        if *n > 1 && !spec.repeat {
             return Err(fail(format!("source role `{role}` is given twice")));
         }
         let ext = extension(&s.path).unwrap_or_default();
@@ -985,7 +1212,12 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             .any(|o| o.key == "remote" && !o.value.is_empty());
     for (role, spec) in m.sources.iter().filter(|(_, s)| s.required) {
         if !given.contains_key(role) && !(remote && spec.remote) {
-            return Err(fail(format!("runtime {r} requires source {role}")));
+            let how = match (spec.primary, spec.remote) {
+                (true, false) => ": give its file as the main argument",
+                (true, true) => ": give its file as the main argument, or remote= with sha256=",
+                _ => "",
+            };
+            return Err(fail(format!("runtime {r} requires source {role}{how}")));
         }
     }
     let options = bind_options(r, m, builtin, &w.options).map_err(fail)?;
