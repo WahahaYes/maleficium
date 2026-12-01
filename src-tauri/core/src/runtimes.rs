@@ -33,8 +33,8 @@ pub const CONTRACT: u64 = 1;
 /// ([`crate::builtins`]): contract 1 plus repeatable and remote roles,
 /// option formats, PDF-only options and a poster strategy.
 pub const BUILTIN_CONTRACT: u64 = 2;
-/// The composable contract: its owner's contract plus `kit`, `params` and,
-/// for a package, `extends`. Contract 2's additions stay built-in only.
+/// The composable contract: its owner's contract plus `kit`, `params`,
+/// `selections` and, for a package, `extends`. Contract 2's additions stay built-in only.
 pub const COMPOSABLE_CONTRACT: u64 = 3;
 /// The kit a manifest may pin: `m-kit@<major>`, this major only.
 pub const KIT_NAME: &str = "m-kit";
@@ -80,6 +80,7 @@ const MAX_AUTHORS: usize = 16;
 const MAX_VENDORED: usize = 64;
 const MAX_VENDORED_FILES: usize = 256;
 const MAX_PARAMS: usize = 16;
+const MAX_SELECTIONS: usize = 8;
 const VENDOR_DIR: &str = "vendor/";
 const SAMPLES_DIR: &str = "samples/";
 
@@ -391,6 +392,35 @@ impl ParamSpec {
     }
 }
 
+/// Contract 3: what a selection holds. `keys` is a set of data keys
+/// (strings or numbers), `interval` one numeric range `[low, high]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectionKind {
+    Keys,
+    Interval,
+}
+
+impl SelectionKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            SelectionKind::Keys => "keys",
+            SelectionKind::Interval => "interval",
+        }
+    }
+}
+
+/// Contract 3: a selection the widget reads and sets (a brush, a picked
+/// set of points), shared under a document name with every widget that
+/// binds the same name. Any of them may set it; none owns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SelectionSpec {
+    pub kind: SelectionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// A checked `runtime.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -411,6 +441,8 @@ pub struct RuntimeManifest {
     pub kit: Option<Kit>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, ParamSpec>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub selections: BTreeMap<String, SelectionSpec>,
     /// The built-in this package layers on (`chart@1`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extends: Option<String>,
@@ -441,6 +473,8 @@ struct ManifestFile {
     kit: Option<Kit>,
     #[serde(default)]
     params: BTreeMap<String, ParamSpec>,
+    #[serde(default)]
+    selections: BTreeMap<String, SelectionSpec>,
     #[serde(default)]
     extends: Option<String>,
 }
@@ -872,6 +906,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         poster: f.poster.unwrap_or_default(),
         kit: f.kit,
         params: f.params,
+        selections: f.selections,
         extends: f.extends,
     })
 }
@@ -882,6 +917,7 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
     let used = [
         ("kit", f.kit.is_some()),
         ("params", !f.params.is_empty()),
+        ("selections", !f.selections.is_empty()),
         ("extends", f.extends.is_some()),
     ];
     if f.contract != COMPOSABLE_CONTRACT {
@@ -957,6 +993,32 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
                     "params.{k}: step must be above 0, and whole for an integer"
                 ));
             }
+        }
+    }
+    if f.selections.len() > MAX_SELECTIONS {
+        return Err(format!("selections: at most {MAX_SELECTIONS} selections"));
+    }
+    for (k, sel) in &f.selections {
+        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+            return Err(format!(
+                "selections: `{k}` is not an allowed selection name"
+            ));
+        }
+        if options.is_some_and(|o| o.contains_key(k)) {
+            return Err(format!("selections: `{k}` is also an option"));
+        }
+        if f.params.contains_key(k) {
+            return Err(format!("selections: `{k}` is also a param"));
+        }
+        if crate::widgets::params::vocabulary_format(k).is_some() {
+            return Err(format!("selections: `{k}` is the package's {k} option"));
+        }
+        if let Some(d) = &sel.description
+            && !plain_text(d, 0, MAX_STRING)
+        {
+            return Err(format!(
+                "selections.{k}: description must be at most 200 characters, no control characters"
+            ));
         }
     }
     if let Some(e) = &f.extends {
