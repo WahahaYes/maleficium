@@ -147,6 +147,18 @@ describe('events bus', () => {
     ).toBe(true);
   });
 
+  it("captions a compile divider with the target's file name and the time", () => {
+    const at = 1_700_000_000_000;
+    const time = new Date(at).toLocaleTimeString();
+    expect(events.compileDividerCaption('/home/me/paper/main.tex', at)).toBe(
+      `Compile main.tex · ${time}`,
+    );
+    expect(events.compileDividerCaption('C:\\Users\\me\\paper\\main.tex', at)).toBe(
+      `Compile main.tex · ${time}`,
+    );
+    expect(events.compileDividerCaption('main.tex', at)).toBe(`Compile main.tex · ${time}`);
+  });
+
   describe('emitFailure', () => {
     it('appends the cut error to the message and fills the event error field', () => {
       const long = 'x'.repeat(300);

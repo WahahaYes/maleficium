@@ -70,3 +70,9 @@ export const STREAM_CAP = 100;
 export function tailEvents(evts: BusEvent[]): BusEvent[] {
   return visibleEvents(evts).slice(-STREAM_CAP);
 }
+
+/** The caption of a compile's divider row in the Log panel: `Compile <file name> · <time>`. */
+export function compileDividerCaption(target: string, at: number): string {
+  const name = target.split(/[/\\]/).pop() ?? target;
+  return `Compile ${name} · ${new Date(at).toLocaleTimeString()}`;
+}
