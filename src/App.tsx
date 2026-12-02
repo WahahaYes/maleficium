@@ -120,15 +120,7 @@ export default function App({
   const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
   // Revision history: app-local, keyed by the backend-minted project id.
-  const history = useRevisionHistory({
-    root,
-    projectId,
-    relInProject,
-    fileName,
-    setBuffers,
-    setTex,
-    setLog,
-  });
+  const history = useRevisionHistory();
 
   useIndexOverlays(projectId, buffers, relInProject);
 

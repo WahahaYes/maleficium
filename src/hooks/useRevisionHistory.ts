@@ -17,20 +17,16 @@ import {
   type HistoryAvailability,
   type RevisionRow,
 } from '../lib/history.view';
-import { markSaved, updateBuffer, type BufferState } from '../lib/buffers';
+import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
-export interface UseRevisionHistoryDeps {
-  root: string | null;
-  projectId: string | null;
-  relInProject: (abs: string) => string | null;
-  fileName: string;
-  setBuffers: React.Dispatch<React.SetStateAction<Map<string, BufferState>>>;
-  setTex: (v: string) => void;
-  setLog: (v: string) => void;
-}
+/** Project-relative path of a file inside the open project, else null. */
+const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 
-export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
-  const { root, projectId, relInProject, fileName, setBuffers, setTex, setLog } = deps;
+export function useRevisionHistory() {
+  const root = useWorkspace((s) => s.project?.root ?? null);
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
+  const fileName = useWorkspace((s) => s.active.path);
 
   const [revisionCount, setRevisionCount] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -51,7 +47,7 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
       setRevisionCount(n);
       return n;
     },
-    [history, projectId, relInProject],
+    [history, projectId],
   );
   /** Note a core-recorded save: refresh the count and log the revision event. */
   const noteSavedRevision = useCallback(
@@ -69,7 +65,7 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
         event: revisionRecordData(rel, outcome, revisions),
       });
     },
-    [relInProject, refreshRevisionCount],
+    [refreshRevisionCount],
   );
   // The counter follows the active file; a file outside the project reads 0.
   useEffect(() => {
@@ -100,7 +96,7 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
     setHistorySummary(retentionSummary(info));
     setHistoryNotice(truncationNotice(rows.length, info));
     setRevisionCount(revs.length);
-  }, [fileName, history, projectId, relInProject, root]);
+  }, [fileName, history, projectId, root]);
 
   // Restore writes the revision back to disk; the store keeps the replaced
   // state as a revision of its own, so the list is the way back.
@@ -112,7 +108,7 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
       try {
         const bytes = await history.restoreRevision(projectId, rel, rev);
         if (!bytes) {
-          setLog('restore unavailable');
+          workspace.setStatus('restore unavailable');
           emit({
             scope: 'fs',
             kind: 'warn',
@@ -123,9 +119,8 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
           return;
         }
         const text = new TextDecoder().decode(bytes);
-        setBuffers((b) => markSaved(updateBuffer(b, fileName, text), fileName));
-        setTex(text);
-        setLog('restored ' + rel);
+        workspace.reload(fileName, text);
+        workspace.setStatus('restored ' + rel);
         emit({
           scope: 'fs',
           kind: 'success',
@@ -138,7 +133,7 @@ export function useRevisionHistory(deps: UseRevisionHistoryDeps) {
       }
       await openHistory();
     },
-    [fileName, setBuffers, setLog, setTex, history, openHistory, projectId, relInProject],
+    [fileName, history, openHistory, projectId],
   );
 
   return {
