@@ -13,9 +13,9 @@
 # needs the network (about 11 MB of bundle files, a couple of minutes).
 # Then a smoke test: compile a two-page document and query it both ways
 # (view -> Page:, edit -> Input:/Line:) through the built engine.
-# Idempotent: the cargo build is incremental, and skipped when the installed
-# binary is stamped with the current scripts/engine-key.sh (CI restores it from
-# a cache keyed on that).
+# Idempotent: the cargo build is incremental, and skipped, with the static
+# libraries below, when the installed binary is stamped with the current
+# scripts/engine-key.sh (CI restores it from a cache keyed on that).
 # Needs network, cargo (via rustup), a C and C++ compiler, and libclang headers.
 # CI_ENGINE_LOGS=<dir> keeps each noisy build step's output as <step>.log
 # (default: a temp dir, removed on exit); it still streams to the console
@@ -79,88 +79,85 @@ fetch_source() {
     tar -xf "$3/src.tar" -C "$3" || die "cannot unpack $1"
     rm -f "$3/src.tar"
 }
-if [ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ]; then
-    export TECTONIC_PKGCONFIG_FORCE_SEMI_STATIC=1 PKG_CONFIG_ALL_STATIC=1
-    static_prefix="${CARGO_TARGET_DIR:-$ROOT/src-tauri/engine/target}/static-libs"
-    if [ ! -f "$static_prefix/lib/libgraphite2.a" ]; then
-        need cmake
-        say "building a static graphite2 1.3.14"
-        g2=$(mktemp -d "${TMPDIR:-/tmp}/graphite2-XXXXXX")
-        fetch_source https://github.com/silnrsi/graphite/releases/download/1.3.14/graphite2-1.3.14.tgz \
-            f99d1c13aa5fa296898a181dff9b82fb25f6cc0933dbaa7a475d8109bd54209d "$g2"
-        # Its test targets assume a shared library; the static build needs only src.
-        sed -i.bak -e '/nolib_test/d' "$g2/graphite2-1.3.14/src/CMakeLists.txt"
-        sed -i.bak -E -e '/add_subdirectory\((tests|doc|gr2fonttest)\)/d' "$g2/graphite2-1.3.14/CMakeLists.txt"
-        cmake -S "$g2/graphite2-1.3.14" -B "$g2/build" -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DCMAKE_INSTALL_PREFIX="$static_prefix" || die "graphite2 configure failed"
-        # The build and install logs stream through tee; the status is captured
-        # past the tee so die still fires on failure.
-        {
-            st=0
-            (cmake --build "$g2/build" && cmake --install "$g2/build") 2>&1 || st=$?
-            echo "$st" >"$ELOGS/graphite2.status"
-        } | tee "$ELOGS/graphite2.log"
-        st=$(cat "$ELOGS/graphite2.status")
-        [ "$st" -eq 0 ] || die "graphite2 build failed (log $ELOGS/graphite2.log)"
-        rm -rf "$g2"
-    fi
-    # Linux: libxml2 and libxslt. pkg-config will not link a library statically from a
-    # system path (/usr/lib), so libxml2 comes from here too (the libxml crate opts in
-    # with LIBXML2_STATIC), and Debian and Ubuntu ship no static libxslt at all (its .pc
-    # asks for libgcrypt). Built without the optional codecs, so they link nothing extra.
-    if [ "$(uname -s)" = Linux ]; then
-        export LIBXML2_STATIC=1
-        if [ ! -f "$static_prefix/lib/libxslt.a" ] || [ ! -f "$static_prefix/lib/libxml2.a" ]; then
-            say "building a static libxml2 2.12.10 and libxslt 1.1.42"
-            xs=$(mktemp -d "${TMPDIR:-/tmp}/libxml-XXXXXX")
-            fetch_source https://download.gnome.org/sources/libxml2/2.12/libxml2-2.12.10.tar.xz \
-                c3d8c0c34aa39098f66576fe51969db12a5100b956233dc56506f7a8679be995 "$xs"
-            fetch_source https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.tar.xz \
-                85ca62cac0d41fc77d3f6033da9df6fd73d20ea2fc18b0a3609ffb4110e1baeb "$xs"
-            {
-                st=0
-                (cd "$xs/libxml2-2.12.10" && ./configure --prefix="$static_prefix" --disable-shared --enable-static --with-pic \
-                    --without-python --without-icu --without-lzma --without-zlib \
-                    && make -j"${CARGO_BUILD_JOBS:-2}" && make install) 2>&1 || st=$?
-                echo "$st" >"$ELOGS/libxml2.status"
-            } | tee "$ELOGS/libxml2.log"
-            st=$(cat "$ELOGS/libxml2.status")
-            [ "$st" -eq 0 ] || die "libxml2 build failed (log $ELOGS/libxml2.log)"
-            {
-                st=0
-                (cd "$xs/libxslt-1.1.42" && PKG_CONFIG_PATH="$static_prefix/lib/pkgconfig" ./configure --prefix="$static_prefix" \
-                    --disable-shared --enable-static --with-pic --with-libxml-prefix="$static_prefix" \
-                    --without-crypto --without-python --without-plugins --without-debugger \
-                    && make -j"${CARGO_BUILD_JOBS:-2}" && make install) 2>&1 || st=$?
-                echo "$st" >"$ELOGS/libxslt.status"
-            } | tee "$ELOGS/libxslt.log"
-            st=$(cat "$ELOGS/libxslt.status")
-            [ "$st" -eq 0 ] || die "libxslt build failed (log $ELOGS/libxslt.log)"
-            rm -rf "$xs"
-        fi
-    fi
-    PKG_CONFIG_PATH="$static_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-    export PKG_CONFIG_PATH
-fi
-# On Linux bindgen needs the C compiler's headers; point it at them when
-# libclang does not find stddef.h on its own. Not elsewhere: on Windows a
-# MinGW gcc on PATH would feed bindgen headers that clash with MSVC's.
-if [ "$(uname -s)" = Linux ] && [ -z "${BINDGEN_EXTRA_CLANG_ARGS:-}" ] && command -v gcc >/dev/null 2>&1; then
-    gcc_inc=$(dirname "$(gcc -print-file-name=include/stddef.h)")
-    [ -f "$gcc_inc/stddef.h" ] && export BINDGEN_EXTRA_CLANG_ARGS="-I$gcc_inc"
-fi
-# latexml's kpathsea crate wants libkpathsea or a kpsewhich on PATH at build
-# time. The product ships no TeX distribution, so build without either; the
-# package resolution it would give is a separate decision.
-export KPATHSEA_SKIP_TOOLCHAIN_CHECK=1
-
-engine="$BIN/maleficium-engine-$TRIPLE$EXE"
-engine_key=$(sh "$ROOT/scripts/engine-key.sh") || die "cannot read the engine key"
-if [ -x "$engine" ] && [ "$(cat "$BIN/.engine-stamp" 2>/dev/null)" = "$engine_key" ]; then
-    say "$TRIPLE: engine up to date ($engine_key)"
-else
+# build_engine: build the C libraries the system ships no usable static archive
+# of, then the engine, and install it stamped with its key.
+build_engine() {
     say "$TRIPLE: building src-tauri/engine ($engine_key)"
+    if [ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ]; then
+        export TECTONIC_PKGCONFIG_FORCE_SEMI_STATIC=1 PKG_CONFIG_ALL_STATIC=1
+        static_prefix="${CARGO_TARGET_DIR:-$ROOT/src-tauri/engine/target}/static-libs"
+        if [ ! -f "$static_prefix/lib/libgraphite2.a" ]; then
+            need cmake
+            say "building a static graphite2 1.3.14"
+            g2=$(mktemp -d "${TMPDIR:-/tmp}/graphite2-XXXXXX")
+            fetch_source https://github.com/silnrsi/graphite/releases/download/1.3.14/graphite2-1.3.14.tgz \
+                f99d1c13aa5fa296898a181dff9b82fb25f6cc0933dbaa7a475d8109bd54209d "$g2"
+            # Its test targets assume a shared library; the static build needs only src.
+            sed -i.bak -e '/nolib_test/d' "$g2/graphite2-1.3.14/src/CMakeLists.txt"
+            sed -i.bak -E -e '/add_subdirectory\((tests|doc|gr2fonttest)\)/d' "$g2/graphite2-1.3.14/CMakeLists.txt"
+            cmake -S "$g2/graphite2-1.3.14" -B "$g2/build" -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+                -DCMAKE_INSTALL_PREFIX="$static_prefix" || die "graphite2 configure failed"
+            # The build and install logs stream through tee; the status is captured
+            # past the tee so die still fires on failure.
+            {
+                st=0
+                (cmake --build "$g2/build" && cmake --install "$g2/build") 2>&1 || st=$?
+                echo "$st" >"$ELOGS/graphite2.status"
+            } | tee "$ELOGS/graphite2.log"
+            st=$(cat "$ELOGS/graphite2.status")
+            [ "$st" -eq 0 ] || die "graphite2 build failed (log $ELOGS/graphite2.log)"
+            rm -rf "$g2"
+        fi
+        # Linux: libxml2 and libxslt. pkg-config will not link a library statically from a
+        # system path (/usr/lib), so libxml2 comes from here too (the libxml crate opts in
+        # with LIBXML2_STATIC), and Debian and Ubuntu ship no static libxslt at all (its .pc
+        # asks for libgcrypt). Built without the optional codecs, so they link nothing extra.
+        if [ "$(uname -s)" = Linux ]; then
+            export LIBXML2_STATIC=1
+            if [ ! -f "$static_prefix/lib/libxslt.a" ] || [ ! -f "$static_prefix/lib/libxml2.a" ]; then
+                say "building a static libxml2 2.12.10 and libxslt 1.1.42"
+                xs=$(mktemp -d "${TMPDIR:-/tmp}/libxml-XXXXXX")
+                fetch_source https://download.gnome.org/sources/libxml2/2.12/libxml2-2.12.10.tar.xz \
+                    c3d8c0c34aa39098f66576fe51969db12a5100b956233dc56506f7a8679be995 "$xs"
+                fetch_source https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.42.tar.xz \
+                    85ca62cac0d41fc77d3f6033da9df6fd73d20ea2fc18b0a3609ffb4110e1baeb "$xs"
+                {
+                    st=0
+                    (cd "$xs/libxml2-2.12.10" && ./configure --prefix="$static_prefix" --disable-shared --enable-static --with-pic \
+                        --without-python --without-icu --without-lzma --without-zlib \
+                        && make -j"${CARGO_BUILD_JOBS:-2}" && make install) 2>&1 || st=$?
+                    echo "$st" >"$ELOGS/libxml2.status"
+                } | tee "$ELOGS/libxml2.log"
+                st=$(cat "$ELOGS/libxml2.status")
+                [ "$st" -eq 0 ] || die "libxml2 build failed (log $ELOGS/libxml2.log)"
+                {
+                    st=0
+                    (cd "$xs/libxslt-1.1.42" && PKG_CONFIG_PATH="$static_prefix/lib/pkgconfig" ./configure --prefix="$static_prefix" \
+                        --disable-shared --enable-static --with-pic --with-libxml-prefix="$static_prefix" \
+                        --without-crypto --without-python --without-plugins --without-debugger \
+                        && make -j"${CARGO_BUILD_JOBS:-2}" && make install) 2>&1 || st=$?
+                    echo "$st" >"$ELOGS/libxslt.status"
+                } | tee "$ELOGS/libxslt.log"
+                st=$(cat "$ELOGS/libxslt.status")
+                [ "$st" -eq 0 ] || die "libxslt build failed (log $ELOGS/libxslt.log)"
+                rm -rf "$xs"
+            fi
+        fi
+        PKG_CONFIG_PATH="$static_prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+        export PKG_CONFIG_PATH
+    fi
+    # On Linux bindgen needs the C compiler's headers; point it at them when
+    # libclang does not find stddef.h on its own. Not elsewhere: on Windows a
+    # MinGW gcc on PATH would feed bindgen headers that clash with MSVC's.
+    if [ "$(uname -s)" = Linux ] && [ -z "${BINDGEN_EXTRA_CLANG_ARGS:-}" ] && command -v gcc >/dev/null 2>&1; then
+        gcc_inc=$(dirname "$(gcc -print-file-name=include/stddef.h)")
+        [ -f "$gcc_inc/stddef.h" ] && export BINDGEN_EXTRA_CLANG_ARGS="-I$gcc_inc"
+    fi
+    # latexml's kpathsea crate wants libkpathsea or a kpsewhich on PATH at build
+    # time. The product ships no TeX distribution, so build without either; the
+    # package resolution it would give is a separate decision.
+    export KPATHSEA_SKIP_TOOLCHAIN_CHECK=1
     # The engine is its own workspace with its own toolchain pin, so build it
     # from its directory.
     rm -f "$BIN/.engine-stamp"
@@ -169,6 +166,14 @@ else
     install -m 755 "${CARGO_TARGET_DIR:-$ROOT/src-tauri/engine/target}/release/maleficium-engine$EXE" "$engine"
     printf '%s\n' "$engine_key" >"$BIN/.engine-stamp"
     say "$TRIPLE: installed"
+}
+
+engine="$BIN/maleficium-engine-$TRIPLE$EXE"
+engine_key=$(sh "$ROOT/scripts/engine-key.sh") || die "cannot read the engine key"
+if [ -x "$engine" ] && [ "$(cat "$BIN/.engine-stamp" 2>/dev/null)" = "$engine_key" ]; then
+    say "$TRIPLE: engine up to date ($engine_key)"
+else
+    build_engine
 fi
 
 DUMPS="$ROOT/src-tauri/resources/dumps"
