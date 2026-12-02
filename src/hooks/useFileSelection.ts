@@ -1,71 +1,53 @@
-import {
-  useCallback,
-  useRef,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, useRef } from 'react';
 import { emit, errorText } from '../lib/events';
 import { fs } from '../lib/fs-provider';
-import { getOrCreateBuffer, enforceBufferCap, markSaved, type BufferState } from '../lib/buffers';
 import { hasDir } from '../lib/paths';
 import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveTex } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';
+import { workspace } from '../lib/workspace';
 
 // Switching the open file: persist the one being left, then show a preview,
-// a kept buffer, a large-file placeholder, or the file read from disk.
+// a kept buffer, a large-file placeholder, or the file read from disk. The
+// workspace is read after every await, never held across one.
 export function useFileSelection({
-  fileName,
-  fileNameRef,
-  buffers,
-  setBuffers,
-  setTex,
-  setFileName,
-  setPreviewFile,
-  setLargeFile,
-  setLog,
   noteSavedRevision,
   resolveMain,
-  rootRef,
-  projectIdRef,
 }: {
-  fileName: string;
-  fileNameRef: MutableRefObject<string>;
-  buffers: Map<string, BufferState>;
-  setBuffers: Dispatch<SetStateAction<Map<string, BufferState>>>;
-  setTex: (text: string) => void;
-  setFileName: (path: string) => void;
-  setPreviewFile: (path: string | null) => void;
-  setLargeFile: (path: string | null) => void;
-  setLog: (line: string) => void;
   noteSavedRevision: (path: string, outcome: RecordOutcome) => Promise<void>;
   resolveMain: (root: string, rootId: string, opened: string | null) => Promise<string | null>;
-  rootRef: MutableRefObject<string | null>;
-  projectIdRef: MutableRefObject<string | null>;
 }) {
   // Latest tree selection wins: rapid clicks resolve out of order otherwise.
   const selectTokenRef = useRef(0);
 
+  const resolveMainFor = useCallback(
+    (path: string) => {
+      const { project } = workspace.get();
+      if (project && path.endsWith('.tex')) void resolveMain(project.root, project.rootId, path);
+    },
+    [resolveMain],
+  );
+
   const handleSelect = useCallback(
     async (path: string) => {
       // Persist current buffer before switching (dirty survives switch via map).
-      if (hasDir(fileName) && path !== fileName) {
-        const cur = buffers.get(fileName);
+      const leaving = workspace.get().active.path;
+      if (hasDir(leaving) && path !== leaving) {
+        const cur = workspace.get().buffers.get(leaving);
         if (cur?.dirty) {
           try {
-            const outcome = await saveTex(fileName, cur.value, cur.disk);
-            setBuffers((b) => markSaved(b, fileName));
-            await noteSavedRevision(fileName, outcome);
+            const outcome = await saveTex(leaving, cur.value, cur.disk);
+            workspace.markSaved(leaving);
+            await noteSavedRevision(leaving, outcome);
           } catch (e) {
             // The buffer stays dirty; say the save did not happen.
             emit({
               scope: 'fs',
               kind: 'error',
               actor: 'user',
-              message: `save failed: ${fileName} (${errorText(e, 120)})`,
+              message: `save failed: ${leaving} (${errorText(e, 120)})`,
               event: {
                 action: 'file.save-failed',
-                path: fileName,
+                path: leaving,
                 trigger: 'switch',
                 error: errorText(e),
               },
@@ -77,10 +59,8 @@ export function useFileSelection({
       // Non-text files never enter the editor: rich preview surface instead.
       if (isPreviewable(path)) {
         if (selectToken !== selectTokenRef.current) return; // stale click lost the race
-        setPreviewFile(path);
-        setFileName(path);
-        setLargeFile(null);
-        setLog('previewing ' + path);
+        workspace.activate(path, 'preview');
+        workspace.setStatus('previewing ' + path);
         emit({
           scope: 'fs',
           kind: 'info',
@@ -91,14 +71,11 @@ export function useFileSelection({
         return;
       }
       // Reuse preserved buffer without re-reading.
-      const kept = buffers.get(path);
+      const kept = workspace.get().buffers.get(path);
       if (kept) {
         if (selectToken !== selectTokenRef.current) return; // stale click lost the race
-        setTex(kept.value);
-        setFileName(path);
-        setPreviewFile(null);
-        setLargeFile(null);
-        setLog('switched ' + path + (kept.dirty ? ' (unsaved changes)' : ''));
+        workspace.activate(path, 'text');
+        workspace.setStatus('switched ' + path + (kept.dirty ? ' (unsaved changes)' : ''));
         emit({
           scope: 'fs',
           kind: 'info',
@@ -106,8 +83,7 @@ export function useFileSelection({
           message: 'switched ' + path,
           event: { action: 'file.switch', path, dirty: kept.dirty },
         });
-        if (rootRef.current && projectIdRef.current && path.endsWith('.tex'))
-          void resolveMain(rootRef.current, projectIdRef.current, path);
+        resolveMainFor(path);
         return;
       }
       emit({
@@ -117,15 +93,14 @@ export function useFileSelection({
         message: 'loading ' + path,
         event: { action: 'file.load', path },
       });
-      setLog('loading ' + path);
+      workspace.setStatus('loading ' + path);
       try {
         const info = await fs().stat(path);
         const size = info?.size ?? 0;
         if (size > LARGE_FILE_BYTES) {
           if (selectToken !== selectTokenRef.current) return; // stale click lost the race
-          setLargeFile(path);
-          setFileName(path);
-          setLog(`large file (${Math.round(size / 1024)}KB) — preview only`);
+          workspace.activate(path, 'large');
+          workspace.setStatus(`large file (${Math.round(size / 1024)}KB) — preview only`);
           emit({
             scope: 'fs',
             kind: 'warn',
@@ -135,18 +110,10 @@ export function useFileSelection({
           });
           return;
         }
-        setLargeFile(null);
-        setPreviewFile(null);
         const content = await loadTex(path);
         if (selectToken !== selectTokenRef.current) return; // stale load: drop, keep newest
-        setBuffers((b) => {
-          const n = new Map(b);
-          getOrCreateBuffer(n, path, content);
-          return enforceBufferCap(n, fileNameRef.current);
-        });
-        setTex(content);
-        setFileName(path);
-        setLog('loaded ' + path);
+        workspace.openBuffer(path, content);
+        workspace.setStatus('loaded ' + path);
         emit({
           scope: 'fs',
           kind: 'success',
@@ -154,10 +121,9 @@ export function useFileSelection({
           message: 'loaded ' + path,
           event: { action: 'file.open', path, chars: content.length },
         });
-        if (rootRef.current && projectIdRef.current && path.endsWith('.tex'))
-          void resolveMain(rootRef.current, projectIdRef.current, path);
+        resolveMainFor(path);
       } catch (e) {
-        setLog('load failed: ' + errorText(e, 120));
+        workspace.setStatus('load failed: ' + errorText(e, 120));
         emit({
           scope: 'fs',
           kind: 'error',
@@ -167,21 +133,7 @@ export function useFileSelection({
         });
       }
     },
-    [
-      buffers,
-      setBuffers,
-      fileName,
-      noteSavedRevision,
-      resolveMain,
-      setTex,
-      setFileName,
-      setPreviewFile,
-      setLargeFile,
-      setLog,
-      fileNameRef,
-      rootRef,
-      projectIdRef,
-    ],
+    [noteSavedRevision, resolveMainFor],
   );
   return handleSelect;
 }

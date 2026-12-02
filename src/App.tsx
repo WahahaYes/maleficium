@@ -17,7 +17,26 @@ import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { listDir1Level, loadTex, TreeEntry } from './lib/files';
-import { getOrCreateBuffer, updateBuffer, enforceBufferCap } from './lib/buffers';
+import {
+  activeText,
+  relInProject as relInWorkspace,
+  workspace,
+  type WorkspaceState,
+} from './lib/workspace';
+import {
+  buffersRef,
+  fileNameRef,
+  rootRef,
+  setBuffers,
+  setFileName,
+  setLargeFile,
+  setLog,
+  setPreviewFile,
+  setProjectId,
+  setRoot,
+  setTex,
+} from './lib/workspaceLegacy';
+import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { onPdf, type PreviewDoc } from './lib/preview-bus';
 import { emit, errorText } from './lib/events';
@@ -43,14 +62,16 @@ import { useArticleSync } from './hooks/useArticleSync';
 import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
-import { useProjectRoot } from './hooks/useProjectRoot';
 import { useProjectTree } from './hooks/useProjectTree';
 import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useIndexOverlays } from './hooks/useIndexOverlays';
 import { useSynctex } from './hooks/useSynctex';
 
-const HELLO = '\\documentclass{article}\n\\begin{document}\nHello Maleficium\n\\end{document}\n';
+const wholeWorkspace = (s: WorkspaceState) => s;
+
+/** Project-relative path of a file inside the open project, else null. */
+const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 
 export default function App({
   themeMode = 'dark',
@@ -68,22 +89,22 @@ export default function App({
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
-  const [tex, setTex] = useState(HELLO);
-  const { root, projectId, rootRef, projectIdRef, setRootNow, setProjectIdNow, relInProject } =
-    useProjectRoot();
+  // What is open lives in the workspace store. The values below are read from
+  // it; hooks that still take setters and refs get the shims over it.
+  const ws = useWorkspace(wholeWorkspace);
+  const { buffers, status: log } = ws;
+  const fileName = ws.active.path;
+  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
+  const previewFile = ws.active.kind === 'preview' ? fileName : null;
+  const largeFile = ws.active.kind === 'large' ? fileName : null;
+  const tex = activeText(ws);
+  const root = ws.project?.root ?? null;
+  const projectId = ws.project?.rootId ?? null;
   const [tree, setTree] = useState<TreeEntry[]>([]);
-  const [fileName, setFileName] = useState('hello.tex');
   const [trash] = useState(() => new FileHistory());
 
-  const [log, setLog] = useState('ready');
-  const [largeFile, setLargeFile] = useState<string | null>(null);
-  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
-  const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
   const pdfUrl = previewDoc?.url ?? null;
-  // Ref mirror for the watcher closure (the effect is root-scoped).
-  const fileNameRef = useRef(fileName);
-  fileNameRef.current = fileName;
   // Latest closures for the subscribe-once global keymap listener. The
   // listener never closes over render state: assign every render and call
   // only `*.current()`. Untitled typing updates `tex` alone, so a dep-driven
@@ -95,16 +116,7 @@ export default function App({
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
-  const { buffers, setBuffers, buffersRef, handleCloseBuffer, handleCloseOthers, handleCloseAll } =
-    useBufferManager({
-      fileName,
-      setFileName,
-      previewFile,
-      setPreviewFile,
-      setTex,
-      emptyTex: HELLO,
-      setLargeFile,
-    });
+  const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
   const { conflicts, checkExternal, resolveExternal } = useExternalChanges({
     buffers,
     setBuffers,
@@ -151,21 +163,10 @@ export default function App({
       mainFile ? relInProject(mainFile) : null,
       projectId ? relInProject(fileName) : null,
     );
-  }, [projectId, root, mainFile, fileName, relInProject]);
+  }, [projectId, root, mainFile, fileName]);
   const handleSelect = useFileSelection({
-    fileName,
-    fileNameRef,
-    buffers,
-    setBuffers,
-    setTex,
-    setFileName,
-    setPreviewFile,
-    setLargeFile,
-    setLog,
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
-    rootRef,
-    projectIdRef,
   });
   // Callers defined before handleSelect (tab cycling, go to definition,
   // search hits) switch files through this ref.
@@ -236,15 +237,7 @@ export default function App({
 
   function handleJump(absPath: string, line: number) {
     loadTex(absPath).then((content) => {
-      setBuffers((b) => {
-        const n = new Map(b);
-        getOrCreateBuffer(n, absPath, content);
-        return enforceBufferCap(n, fileNameRef.current);
-      });
-      setTex(content);
-      setFileName(absPath);
-      setPreviewFile(null);
-      setLargeFile(null);
+      workspace.openBuffer(absPath, content);
       setCurrentLine(line);
     });
   }
@@ -289,8 +282,8 @@ export default function App({
     useProjectTree({
       root,
       projectId,
-      setRoot: setRootNow,
-      setProjectId: setProjectIdNow,
+      setRoot,
+      setProjectId,
       setTree,
       fileNameRef,
       checkExternal,
@@ -309,7 +302,7 @@ export default function App({
       if (rootRef.current !== project) await openRoot(project);
       if (file) await handleSelectRef.current(joinPath(project, file));
     },
-    [openRoot, rootRef],
+    [openRoot],
   );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
     root,
@@ -374,29 +367,23 @@ export default function App({
   });
   const outline = useOutline(tex, fileName);
 
-  const handleTexChange = useCallback(
-    (v: string) => {
-      const t0 = performance.now();
-      setTex(v);
-      if (hasDir(fileName)) {
-        setBuffers((b) => updateBuffer(b, fileName, v));
+  const handleTexChange = useCallback((v: string) => {
+    const t0 = performance.now();
+    workspace.edit(v);
+    // Keystroke-to-paint probe emission.
+    requestAnimationFrame(() => {
+      const dt = Math.round(performance.now() - t0);
+      if (v.length > 1_000_000) {
+        emit({
+          scope: 'app',
+          kind: 'info',
+          actor: 'system',
+          message: `editor render ${(v.length / 1_048_576).toFixed(1)}MB file in ${dt}ms`,
+          event: { action: 'editor.render', bytes: v.length, ms: dt },
+        });
       }
-      // Keystroke-to-paint probe emission.
-      requestAnimationFrame(() => {
-        const dt = Math.round(performance.now() - t0);
-        if (v.length > 1_000_000) {
-          emit({
-            scope: 'app',
-            kind: 'info',
-            actor: 'system',
-            message: `editor render ${(v.length / 1_048_576).toFixed(1)}MB file in ${dt}ms`,
-            event: { action: 'editor.render', bytes: v.length, ms: dt },
-          });
-        }
-      });
-    },
-    [fileName, setBuffers],
-  );
+    });
+  }, []);
 
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions. Rename uses the

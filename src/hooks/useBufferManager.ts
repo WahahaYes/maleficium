@@ -1,60 +1,40 @@
 // useBufferManager.ts — open text buffers and their close lifecycle.
 //
 // Persist-then-evict: closing a dirty buffer writes it first, and a file that
-// fails to persist stays open and aborts a batch close. Buffer contents are
-// App-wide state, so the map and its setter are returned rather than hidden.
+// fails to persist stays open and aborts a batch close. The buffers live in
+// the workspace store; closing one is its `drop`.
 
-import { useState } from 'react';
-import { useLatest } from './useLatest';
 import type { BufferState } from '../lib/buffers';
 import { emit, errorText } from '../lib/events';
 import { saveTex } from '../lib/files';
 import { hasDir } from '../lib/paths';
+import { workspace } from '../lib/workspace';
 
-export interface UseBufferManagerDeps {
-  fileName: string;
-  setFileName: (v: string) => void;
-  previewFile: string | null;
-  setPreviewFile: (v: string | null) => void;
-  setTex: (v: string) => void;
-  /** Boot document content: the editor falls back here when nothing is open. */
-  emptyTex: string;
-  setLargeFile: (v: string | null) => void;
+/** Save `path` when it is the showing file and has unsaved edits; false when the save failed. */
+async function persistActive(path: string): Promise<boolean> {
+  const { active, buffers } = workspace.get();
+  if (path !== active.path || !hasDir(path)) return true;
+  const cur: BufferState | undefined = buffers.get(path);
+  if (!cur?.dirty) return true;
+  try {
+    await saveTex(path, cur.value, cur.disk);
+    return true;
+  } catch (e) {
+    // Close never loses work: the file stays open and dirty.
+    emit({
+      scope: 'fs',
+      kind: 'error',
+      actor: 'user',
+      message: `save failed: ${path} (${errorText(e, 120)})`,
+      event: { action: 'file.save-failed', path, trigger: 'close', error: errorText(e) },
+    });
+    return false;
+  }
 }
 
-export function useBufferManager(deps: UseBufferManagerDeps) {
-  const { fileName, setFileName, previewFile, setPreviewFile, setTex, emptyTex, setLargeFile } =
-    deps;
-
-  const [buffers, setBuffers] = useState<Map<string, BufferState>>(new Map());
-  const buffersRef = useLatest(buffers);
-
+export function useBufferManager() {
   async function handleCloseBuffer(path: string) {
-    // Persist-then-evict: close never loses work silently.
-    if (path === fileName && hasDir(fileName)) {
-      const cur = buffers.get(fileName);
-      if (cur?.dirty) {
-        try {
-          await saveTex(fileName, cur.value, cur.disk);
-        } catch (e) {
-          // Close never loses work: the file stays open and dirty.
-          emit({
-            scope: 'fs',
-            kind: 'error',
-            actor: 'user',
-            message: `save failed: ${fileName} (${errorText(e, 120)})`,
-            event: {
-              action: 'file.save-failed',
-              path: fileName,
-              trigger: 'close',
-              error: errorText(e),
-            },
-          });
-          return;
-        }
-      }
-    }
-    await closeBufferQuiet(path);
+    if (!(await closeBufferQuiet(path))) return;
     emit({
       scope: 'fs',
       kind: 'info',
@@ -66,62 +46,15 @@ export function useBufferManager(deps: UseBufferManagerDeps) {
 
   // Close without emitting (batch callers emit once for the batch).
   async function closeBufferQuiet(path: string): Promise<boolean> {
-    if (path === fileName && hasDir(fileName)) {
-      const cur = buffers.get(fileName);
-      if (cur?.dirty) {
-        try {
-          await saveTex(fileName, cur.value, cur.disk);
-        } catch (e) {
-          // Close never loses work: the file stays open and dirty.
-          emit({
-            scope: 'fs',
-            kind: 'error',
-            actor: 'user',
-            message: `save failed: ${fileName} (${errorText(e, 120)})`,
-            event: {
-              action: 'file.save-failed',
-              path: fileName,
-              trigger: 'close',
-              error: errorText(e),
-            },
-          });
-          return false;
-        }
-      }
-    }
-    setBuffers((b) => {
-      const n = new Map(b);
-      n.delete(path);
-      return n;
-    });
-    if (path === fileName) {
-      // Fall through to nearest remaining buffer (keeps editor populated).
-      const rest = [...buffers.keys()].filter((k) => k !== path);
-      if (rest.length > 0) {
-        const next = buffers.get(rest[rest.length - 1]);
-        if (next) {
-          setTex(next.value);
-          setFileName(rest[rest.length - 1]);
-          setPreviewFile(null);
-          setLargeFile(null);
-        }
-      } else {
-        // Nothing left open: boot document, never the closed file's husk.
-        setTex(emptyTex);
-        setFileName('hello.tex');
-        setPreviewFile(null);
-        setLargeFile(null);
-      }
-    } else if (previewFile === path) {
-      setPreviewFile(null);
-    }
+    if (!(await persistActive(path))) return false;
+    workspace.drop(path);
     return true;
   }
 
   // Close-all / close-others (persist-then-evict per file; dirty-never-lost:
   // a file that fails to persist stays open and aborts the batch).
   async function handleCloseOthers(keep: string) {
-    const paths = [...buffers.keys()].filter((k) => k !== keep);
+    const paths = [...workspace.get().buffers.keys()].filter((k) => k !== keep);
     let n = 0;
     for (const p of paths) {
       if (await closeBufferQuiet(p)) n++;
@@ -132,13 +65,13 @@ export function useBufferManager(deps: UseBufferManagerDeps) {
       kind: 'info',
       actor: 'user',
       message: `closed ${n} other file${n === 1 ? '' : 's'}`,
-      event: { action: 'file.close-many', count: n, kept: fileName },
+      event: { action: 'file.close-many', count: n, kept: workspace.get().active.path },
     });
   }
 
   /** Close every open file; false when one could not be saved (it stays open). */
   async function handleCloseAll(): Promise<boolean> {
-    const paths = [...buffers.keys()];
+    const paths = [...workspace.get().buffers.keys()];
     let n = 0;
     for (const p of paths) {
       if (await closeBufferQuiet(p)) n++;
@@ -155,9 +88,6 @@ export function useBufferManager(deps: UseBufferManagerDeps) {
   }
 
   return {
-    buffers,
-    setBuffers,
-    buffersRef,
     handleCloseBuffer,
     handleCloseOthers,
     handleCloseAll,

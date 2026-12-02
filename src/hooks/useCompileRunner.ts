@@ -249,7 +249,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           // Persist ALL dirty buffers so \input parts compile from disk.
           const saved: string[] = [];
           for (const [p, buf] of buffers) {
-            if (buf.dirty) {
+            // The untitled document has no file of its own to save to.
+            if (buf.dirty && hasDir(p)) {
               try {
                 await saveTex(p, buf.value, buf.disk);
                 saved.push(p);
