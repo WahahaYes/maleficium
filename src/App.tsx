@@ -203,15 +203,7 @@ export default function App({
     return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
-  const save = useSaveFile({
-    fileName,
-    tex,
-    buffers,
-    setBuffers,
-    largeFile,
-    noteSavedRevision: history.noteSavedRevision,
-    setLog,
-  });
+  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision });
 
   /** One tree level on expand; an unreadable folder says so and lists empty. */
   async function expandDir(dir: string): Promise<TreeEntry[]> {
