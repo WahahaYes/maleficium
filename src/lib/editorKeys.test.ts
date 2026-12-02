@@ -15,7 +15,7 @@ describe('appOwnedEditorKeys', () => {
     for (const k of stock) expect(owned, k).toContain(k);
   });
 
-  it('routes find keys to the app bar and swallows Go to Line', () => {
+  it('routes find keys to the app bar and swallows Go to Line and the selection steps', () => {
     const openBar = vi.fn();
     const keys = new Map(appOwnedEditorKeys(openBar).map((b) => [b.key, b.run!]));
     expect(keys.get('F3')!(view)).toBe(true);
@@ -23,6 +23,8 @@ describe('appOwnedEditorKeys', () => {
     expect(openBar).toHaveBeenCalledTimes(2);
     expect(keys.get('Mod-g')!(view)).toBe(true);
     expect(keys.get('Shift-Mod-g')!(view)).toBe(true);
+    expect(keys.get('Shift-Alt-ArrowRight')!(view)).toBe(true);
+    expect(keys.get('Shift-Alt-ArrowLeft')!(view)).toBe(true);
     expect(openBar).toHaveBeenCalledTimes(2);
   });
 });
