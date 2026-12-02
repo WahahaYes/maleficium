@@ -48,8 +48,25 @@ export function eventOf<A extends AppEvent['action']>(
   return e.event.action === action ? (e.event as Extract<AppEvent, { action: A }>) : null;
 }
 
-// Rendered window over the retained events: newest 100, oldest first.
+/** Timing and housekeeping probes: emitted and logged to disk, left out of the Log panel. */
+export const DIAGNOSTIC_ACTIONS: ReadonlySet<AppEvent['action']> = new Set<AppEvent['action']>([
+  'preview.page-render',
+  'preview.pdf-load',
+  'compile.frame-probe',
+  'editor.render',
+  'outline.parse',
+  'tree.load',
+  'index.open',
+  'log.open',
+]);
+
+/** The events the Log panel can show: those whose action is not diagnostic, in order. */
+export function visibleEvents(evts: BusEvent[]): BusEvent[] {
+  return evts.filter((e) => !DIAGNOSTIC_ACTIONS.has(e.event.action));
+}
+
+// Rendered window over the visible events: newest 100, oldest first.
 export const STREAM_CAP = 100;
 export function tailEvents(evts: BusEvent[]): BusEvent[] {
-  return evts.slice(-STREAM_CAP);
+  return visibleEvents(evts).slice(-STREAM_CAP);
 }

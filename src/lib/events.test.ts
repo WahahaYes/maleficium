@@ -119,6 +119,34 @@ describe('events bus', () => {
     expect(short.map((e) => e.message)).toEqual(['m1', 'm2', 'm3']);
   });
 
+  it('skips diagnostic events, counting the cap over visible rows', () => {
+    transport().clear();
+    const emitAs = (message: string, event: BusEvent['event']) =>
+      events.emit({ scope: 'app', kind: 'info', actor: 'system', message, event });
+    emitAs('probe', { action: 'compile.frame-probe', maxFrameMs: 170 });
+    emitAs('ordinary', { action: 'file.load', path: 'p' });
+    emitAs('render', { action: 'preview.page-render', page: 3, ms: 40, width: 1, height: 1 });
+    const snap = transport().snapshot();
+    expect(events.visibleEvents(snap).map((e) => e.message)).toEqual(['ordinary']);
+    expect(events.tailEvents(snap).map((e) => e.message)).toEqual(['ordinary']);
+
+    transport().clear();
+    for (let i = 1; i <= 150; i++) {
+      emitAs(`m${i}`, { action: 'file.load', path: 'p' });
+      emitAs(`d${i}`, { action: 'tree.load', rows: 1, ms: 1, deep: false });
+    }
+    const tail = events.tailEvents(transport().snapshot());
+    expect(tail.length).toBe(100);
+    expect(tail.every((e) => e.event.action === 'file.load')).toBe(true);
+    expect(tail[0].message).toBe('m51');
+    expect(tail[tail.length - 1].message).toBe('m150');
+    expect(
+      transport()
+        .snapshot()
+        .some((e) => e.event.action === 'tree.load'),
+    ).toBe(true);
+  });
+
   describe('emitFailure', () => {
     it('appends the cut error to the message and fills the event error field', () => {
       const long = 'x'.repeat(300);

@@ -67,6 +67,7 @@
 - **Drop the version-of-record line.** `\maleficiumreaderpdfnote{off}` removes "paper.pdf is the version of record." from the exported page. The PDF still ships.
 - **A runtime may take no sources.** A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}` (contract 3) and needs no samples. Its widget takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}`. See [A runtime with no sources](docs/RUNTIMES.md#a-runtime-with-no-sources).
 - **The main argument is the primary source.** Naming the runtime's primary role in `sources=` with the main argument's file again is now the same source, where the export used to refuse it. Another file there is still an error, and the compile's diagnostics and `widget` `check` now report it in the export's words, as they do everything the export would refuse about a widget's sources and options: an undeclared role or option, a wrong extension, a missing primary file, a file outside the project or over its role's size cap. `widget` `check` on a custom widget reports its runtime's approval.
+- **The Log panel shows what you did and what TeX said.** Timing probes (page renders, PDF load, frame times, tree and index timings) stay in the event log file and out of the panel.
 
 ### Fixes
 
