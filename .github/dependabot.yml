@@ -1,3 +1,5 @@
+# No labels: build.yml runs on label events (for full-ci), so the two default
+# labels Dependabot adds to each PR started two extra builds of it.
 version: 2
 updates:
   - package-ecosystem: 'npm'
@@ -7,6 +9,7 @@ updates:
       day: 'monday'
       time: '08:00'
     open-pull-requests-limit: 5
+    labels: []
   - package-ecosystem: 'cargo'
     directory: '/src-tauri'
     schedule:
@@ -14,3 +17,4 @@ updates:
       day: 'monday'
       time: '08:00'
     open-pull-requests-limit: 5
+    labels: []
