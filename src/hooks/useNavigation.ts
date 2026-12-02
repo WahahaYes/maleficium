@@ -5,6 +5,8 @@ import { emit } from '../lib/events';
 import type { Hit } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type ProjectMacro } from '../lib/project-index';
+import { workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
 /** A range to select in the editor once `path` is the active file. */
 export interface EditorReveal {
@@ -20,31 +22,25 @@ export interface EditorReveal {
 // search hits, and pre-compile findings. Files switch through the
 // handleSelect ref, so this runs before the file-selection hook exists.
 export function useNavigation({
-  root,
-  projectId,
   mainRel,
-  fileNameRef,
   selectRef,
   viewportRef,
-  setLog,
 }: {
-  root: string | null;
-  projectId: string | null;
   /** The main file, project-relative (resolves \input chains for lookups). */
   mainRel: string | null;
-  fileNameRef: MutableRefObject<string>;
   selectRef: MutableRefObject<(path: string) => Promise<void>>;
   viewportRef: RefObject<EditorViewportHandle | null>;
-  setLog: (s: string) => void;
 }) {
+  const root = useWorkspace((s) => s.project?.root ?? null);
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
   /** Open `abs` (unless active) and select line:col+len there. */
   const revealAt = useCallback(
     async (abs: string, line: number, col = 0, len = 0) => {
-      if (abs !== fileNameRef.current) await selectRef.current(abs);
+      if (abs !== workspace.get().active.path) await selectRef.current(abs);
       setReveal({ path: abs, line, col, len, key: Date.now() });
     },
-    [fileNameRef, selectRef],
+    [selectRef],
   );
 
   const lookupAt = useCallback(
@@ -59,7 +55,7 @@ export function useNavigation({
       if (!root) return;
       const l = await lookupAt(line, col).catch(() => null);
       if (!l) {
-        setLog('nothing to go to here');
+        workspace.setStatus('nothing to go to here');
         return;
       }
       const found = l.definitions.length;
@@ -79,13 +75,14 @@ export function useNavigation({
       });
       const d = l.definitions[0];
       if (!d) {
-        setLog(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
+        workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
         return;
       }
       await revealAt(joinPath(root, d.rel), d.line);
-      if (found > 1) setLog(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
+      if (found > 1)
+        workspace.setStatus(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
     },
-    [root, lookupAt, revealAt, setLog],
+    [root, lookupAt, revealAt],
   );
   // The editor's definition bridge (hover, Ctrl+click, macro completion).
   const definitionRef = useRef<{

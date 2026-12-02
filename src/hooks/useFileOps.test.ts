@@ -63,7 +63,7 @@ const noDialog = { openDirectory: async () => null, saveFile: async () => null }
 
 /** An open project with main.tex showing, over the app workspace. */
 function harness(over: Partial<UseFileOpsDeps> = {}, project = true) {
-  workspace.mapBuffers(() => new Map());
+  for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
   workspace.setProject(project ? { root: '/p', rootId: 'p1' } : null);
   workspace.openBuffer('/p/main.tex', 'main');
   const state = { selected: [] as string[], reloads: 0 };

@@ -23,7 +23,6 @@ import {
   workspace,
   type WorkspaceState,
 } from './lib/workspace';
-import { buffersRef, fileNameRef, rootRef, setLog } from './lib/workspaceLegacy';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { onPdf, type PreviewDoc } from './lib/preview-bus';
@@ -130,7 +129,7 @@ export default function App({
     setMainToOpenFile,
     setMainToPath,
     pickMain,
-  } = useMainFile({ root, projectId, rootRef, setLog });
+  } = useMainFile();
   // What this window has open, for the MCP server's read view of the app.
   useEffect(() => {
     publishPresence(
@@ -154,14 +153,10 @@ export default function App({
 
   const menuActionRef = useRef<(id: string) => void>(() => {});
   const zoomActionRef = useRef<((a: ZoomAction) => void) | null>(null);
-  useGlobalKeymap(
-    {
-      menuAction: (id) => menuActionRef.current(id),
-      select: (path) => void handleSelectRef.current(path),
-    },
-    buffersRef,
-    fileNameRef,
-  );
+  useGlobalKeymap({
+    menuAction: (id) => menuActionRef.current(id),
+    select: (path) => void handleSelectRef.current(path),
+  });
 
   // Untitled documents resolve against the backend-owned scratch root.
   const [scratch, setScratch] = useState<{ rootId: string; path: string } | null>(null);
@@ -251,7 +246,7 @@ export default function App({
   // project already), then the named file.
   const openForAgent = useCallback(
     async (project: string, file: string | null) => {
-      if (rootRef.current !== project) await openRoot(project);
+      if (workspace.get().project?.root !== project) await openRoot(project);
       if (file) await handleSelectRef.current(joinPath(project, file));
     },
     [openRoot],
@@ -268,13 +263,9 @@ export default function App({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
-    root,
-    projectId,
     mainRel: mainFile ? relInProject(mainFile) : null,
-    fileNameRef,
     selectRef: handleSelectRef,
     viewportRef,
-    setLog,
   });
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
     mainFile,

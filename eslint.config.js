@@ -42,11 +42,6 @@ export default defineConfig([
               group: ['@tauri-apps/*'],
               message: 'Import the *.tauri.ts adapter instead; adapters own all Tauri calls.',
             },
-            {
-              group: ['**/workspaceLegacy'],
-              message:
-                'Read the workspace store (lib/workspace, hooks/useWorkspace); only App.tsx takes the setter shims.',
-            },
           ],
         },
       ],
@@ -74,22 +69,5 @@ export default defineConfig([
     // Adapters own the transport; tests mock it.
     files: ['**/*.tauri.{ts,tsx}', '**/*.test.{ts,tsx}'],
     rules: { 'no-restricted-imports': 'off' },
-  },
-  {
-    // App.tsx hands the workspace shims to the hooks that still take setters.
-    files: ['src/App.tsx'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['@tauri-apps/*'],
-              message: 'Import the *.tauri.ts adapter instead; adapters own all Tauri calls.',
-            },
-          ],
-        },
-      ],
-    },
   },
 ]);

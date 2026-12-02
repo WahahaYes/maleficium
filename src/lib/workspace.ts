@@ -145,12 +145,6 @@ export const transitions = {
 
   setStatus: (s: WorkspaceState, status: string): WorkspaceState =>
     s.status === status ? s : { ...s, status },
-
-  /** Apply a change to the document map as a whole: the setter shim's way in (workspaceLegacy.ts). */
-  mapBuffers: (
-    s: WorkspaceState,
-    f: (buffers: Map<string, BufferState>) => Map<string, BufferState>,
-  ): WorkspaceState => withBuffers(s, f(s.buffers)),
 } satisfies Record<string, (s: WorkspaceState, ...args: never[]) => WorkspaceState>;
 
 type Transitions = typeof transitions;
@@ -192,7 +186,6 @@ export function createWorkspace(initial: Partial<WorkspaceState> = {}): Workspac
     rename: (...a) => apply(transitions.rename(state, ...a)),
     drop: (...a) => apply(transitions.drop(state, ...a)),
     setStatus: (...a) => apply(transitions.setStatus(state, ...a)),
-    mapBuffers: (...a) => apply(transitions.mapBuffers(state, ...a)),
   };
 }
 
