@@ -7,7 +7,6 @@
 // drains.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
 import { emit, emitFailure, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { grantProjectAccess } from '../lib/projectAccess';
@@ -19,17 +18,13 @@ import type { FileHistory } from '../lib/file-history';
 import type { SessionRoot } from '../lib/preview-bus';
 import { welcomeProject } from '../lib/templates';
 import { setMainFile } from '../lib/mainFile.tauri';
+import { workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
-  root: string | null;
-  projectId: string | null;
-  setRoot: (v: string | null) => void;
-  setProjectId: (v: string | null) => void;
   setTree: (v: TreeEntry[]) => void;
-  fileNameRef: RefObject<string>;
   /** Re-check open buffers whose files changed on disk. */
   checkExternal: (paths: readonly string[]) => Promise<void>;
-  setLog: (v: string) => void;
   trash: FileHistory;
   resolveMain: (r: string, rootId: string, opened: string | null) => Promise<string | null>;
   clearMainFile: () => void;
@@ -41,14 +36,8 @@ export interface UseProjectTreeDeps {
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
   const {
-    root,
-    projectId,
-    setRoot,
-    setProjectId,
     setTree,
-    fileNameRef,
     checkExternal,
-    setLog,
     trash,
     resolveMain,
     clearMainFile,
@@ -56,6 +45,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     warmCompile,
     closeAll,
   } = deps;
+  const root = useWorkspace((s) => s.project?.root ?? null);
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const reloadTree = useCallback(
     async (r: string, deep = false) => {
@@ -101,8 +92,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       void checkExternal(batch.filter((ev) => ev.kind !== 'delete').map((ev) => ev.path));
       for (const ev of batch) {
         if (cancelled) return;
-        if (ev.path === fileNameRef.current && ev.kind === 'delete') {
-          setLog('deleted on disk: ' + ev.path);
+        if (ev.path === workspace.get().active.path && ev.kind === 'delete') {
+          workspace.setStatus('deleted on disk: ' + ev.path);
           emit({
             scope: 'fs',
             kind: 'warn',
@@ -164,7 +155,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
       const msg = 'open refused: ' + reason;
-      setLog(msg);
+      workspace.setStatus(msg);
       emit({
         scope: 'fs',
         kind: 'error',
@@ -178,7 +169,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // one that cannot be saved stays open and the switch is called off.
     if (!(await closeAll())) {
       const msg = 'open cancelled: an open file could not be saved';
-      setLog(msg);
+      workspace.setStatus(msg);
       emit({
         scope: 'fs',
         kind: 'warn',
@@ -189,8 +180,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       return;
     }
     const canon = grant.path;
-    setRoot(canon);
-    setProjectId(grant.rootId);
+    workspace.setProject({ root: canon, rootId: grant.rootId });
     // Drop the previous root's main file now: resolveMain below is async,
     // and a compile fired mid-switch must never see the old root's target.
     clearMainFile();
@@ -221,7 +211,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
           ),
       );
     await reloadTree(canon, false);
-    setLog('opened ' + canon);
+    workspace.setStatus('opened ' + canon);
     emit({
       scope: 'fs',
       kind: 'info',
@@ -231,7 +221,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     });
     trash.clear();
     const m = await resolveMain(canon, grant.rootId, null);
-    setLog(m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`);
+    workspace.setStatus(
+      m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
+    );
     emit({
       scope: 'fs',
       kind: m ? 'success' : 'warn',
@@ -255,7 +247,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     if (r) {
       await openRoot(r);
     } else {
-      setLog('open cancelled');
+      workspace.setStatus('open cancelled');
       emit({
         scope: 'fs',
         kind: 'warn',

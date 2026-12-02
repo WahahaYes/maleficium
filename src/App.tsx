@@ -23,15 +23,7 @@ import {
   workspace,
   type WorkspaceState,
 } from './lib/workspace';
-import {
-  buffersRef,
-  fileNameRef,
-  rootRef,
-  setBuffers,
-  setLog,
-  setProjectId,
-  setRoot,
-} from './lib/workspaceLegacy';
+import { buffersRef, fileNameRef, rootRef, setBuffers, setLog } from './lib/workspaceLegacy';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { onPdf, type PreviewDoc } from './lib/preview-bus';
@@ -255,14 +247,8 @@ export default function App({
   });
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
-      root,
-      projectId,
-      setRoot,
-      setProjectId,
       setTree,
-      fileNameRef,
       checkExternal,
-      setLog,
       trash,
       resolveMain,
       clearMainFile: clearMain,

@@ -14,25 +14,6 @@ export const setBuffers: Dispatch<SetStateAction<Buffers>> = (next) =>
 
 export const setLog = (line: string): void => workspace.setStatus(line);
 
-// The project arrives as two calls, root then id; it is set once the id is known.
-let pendingRoot: string | null = null;
-let pendingRootId: string | null = null;
-const setProject = () =>
-  workspace.setProject(
-    pendingRoot !== null && pendingRootId !== null
-      ? { root: pendingRoot, rootId: pendingRootId }
-      : null,
-  );
-export const setRoot = (root: string | null): void => {
-  pendingRoot = root;
-  pendingRootId = null;
-  setProject();
-};
-export const setProjectId = (rootId: string | null): void => {
-  pendingRootId = rootId;
-  setProject();
-};
-
 /** A ref whose `current` reads the store. */
 function liveRef<T>(read: () => T): MutableRefObject<T> {
   return {
