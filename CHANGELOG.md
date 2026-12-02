@@ -90,6 +90,7 @@
 - **A Makefile.** `make check` runs the pre-commit hooks on every file and then the full check gate; `make help` lists the targets.
 - **The engine is rebuilt when a library it links changes, not when CI's runner image does.** `scripts/engine-key.sh` now names the system libraries the engine links statically, by the package version that provides each (`--libs` prints the list), beside its sources. CI's engine cache used to be keyed on the runner image instead, so every image rollout rebuilt the engine on each OS, and a local `build-engine.sh` kept an engine built against a library that had since been updated. A current engine also skips the static library builds now.
 - **An Ubuntu mirror outage no longer fails CI.** The package smoke's clean Ubuntu containers fetched from `archive.ubuntu.com` and `security.ubuntu.com`, so an outage of those hosts on 2026-12-01 failed every build. They now use the runner's own mirror (`APT_MIRROR` in `e2e/package-smoke.py`), and apt retries failed downloads in the containers and on the runner.
+- **The AppImage packs with pinned tools.** Tauri fetched linuxdeploy's AppImage plugin from its moving `continuous` release, and a rebuild there on 2026-12-01 broke the AppImage repack overnight. `scripts/appimage-plugin.sh` now puts a pinned, checksum-verified release in Tauri's tool cache before `package.sh` builds, and `repack-appimage.sh` uses the same copy.
 
 ## 0.4.2 - 2026-10-25
 

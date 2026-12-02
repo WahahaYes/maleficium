@@ -54,6 +54,11 @@ rm -rf "$BUNDLE"
 # linuxdeploy and appimagetool are AppImages; hosts and containers without
 # FUSE (CI runners, Docker) must extract and run them instead of mounting.
 export APPIMAGE_EXTRACT_AND_RUN=1
+# The AppImage packs with a pinned linuxdeploy plugin, not the one Tauri would
+# fetch from a moving release (scripts/appimage-plugin.sh).
+if [ "$BUNDLES" = deb,appimage ]; then
+    sh "$ROOT/scripts/appimage-plugin.sh" >/dev/null
+fi
 # hdiutil create/detach race Spotlight ("Resource busy"); the create-dmg
 # Tauri embeds predates upstream's retries. CI-only: leave dev machines alone.
 if [ "$BUNDLES" = dmg ] && [ "${CI:-}" = true ]; then

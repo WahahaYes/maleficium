@@ -3,17 +3,16 @@
 # bundled copies clash with a newer host Mesa: WebKit aborts with
 # EGL_BAD_PARAMETER and the window stays blank (seen on Ubuntu 26.04 with an
 # AppImage built on 24.04). Every host that runs the app ships its own.
-# Reuses the appimagetool inside the linuxdeploy plugin Tauri already fetched
-# and the runtime of the original image, so nothing new is downloaded.
+# Uses the appimagetool inside the pinned linuxdeploy plugin the Tauri build
+# packed with (scripts/appimage-plugin.sh) and the runtime of the original image.
 # Usage: sh scripts/repack-appimage.sh <file.AppImage>
-# POSIX sh. Needs: the Tauri tool cache (TAURI_TOOLS, default ~/.cache/tauri).
+# POSIX sh.
 set -eu
 unset CDPATH
+ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 [ $# -eq 1 ] || { echo "usage: sh scripts/repack-appimage.sh <file.AppImage>" >&2; exit 2; }
 IMG=$(realpath "$1")
-TOOLS="${TAURI_TOOLS:-$HOME/.cache/tauri}"
-PLUGIN="$TOOLS/linuxdeploy-plugin-appimage.AppImage"
-[ -x "$PLUGIN" ] || { echo "repack-appimage: missing $PLUGIN (run a Tauri AppImage build first)" >&2; exit 1; }
+PLUGIN=$(sh "$ROOT/scripts/appimage-plugin.sh")
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/maleficium-repack-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
