@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
 - **Live equations.** A `liveequation` is an equation whose numbers a reader can change: the PDF shows the values at their defaults, and the exported paper adds controls that recompute them in the text or, with `mode=widget`, in a frame of its own. See [Live equations](docs/INTERACTIVE-PAPERS.md#live-equations).
 - **Document params.** `\maleficiumparam{name}{default}[min,max,step]` outside an equation declares a number the whole paper shares, `\paramcontrol{name}` places its slider, and `bind={local=name}` hands it to a widget. The PDF shows the default; in the exported paper the text, live equations and bound widgets follow the control. `chart@1` sets the spec's param of the bound name. See [Document params](docs/INTERACTIVE-PAPERS.md#document-params).
 - **Widgets share their own params.** A custom runtime may declare `params` in its `runtime.json` (contract 3) and draw their controls with the widget kit. `bind={local=name}` on a param the runtime owns exports it under a document name, so one widget's slider drives every widget bound to that name. Bound to a param the paper declares, the widget takes it over, and the text and live equations follow it.
@@ -72,7 +73,9 @@
 
 ### Fixes
 
+- **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
+- **Ctrl+A in a text field selects that field's text.** In the file filter, the search field and dialog fields it no longer selects the editor's document; outside any text field it still runs Select All.
 - **Posters and renders say what a headless host needs.** On Linux with no display, `runtime_read` `render` and compile-time posters say they need a desktop session (or `xvfb-run`), that validate, install and live export still work, and to ask the user to render or approve the runtime instead. A render that times out names the bridge step it waited for.
 
 ### For contributors

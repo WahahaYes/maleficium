@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
-import Typography from '@mui/material/Typography';
 import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
 import LogStream, { type ProblemRef } from './components/LogStream';
@@ -534,17 +533,12 @@ export default function App({
       <MenuBar
         sections={menuSections}
         status={
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Typography variant="caption" color="text.secondary">
-              {compilePhase === 'compiling' ? `compiling ${compileTimer}s` : compilePhase}
-            </Typography>
-            <CompileButton
-              targetLabel={workingLabel}
-              compiling={compilePhase === 'compiling'}
-              onCompile={() => menuActionRef.current('tools.compile')}
-              onCancel={() => menuActionRef.current('tools.cancel')}
-            />
-          </Box>
+          <CompileButton
+            targetLabel={workingLabel}
+            compiling={compilePhase === 'compiling'}
+            onCompile={() => menuActionRef.current('tools.compile')}
+            onCancel={() => menuActionRef.current('tools.cancel')}
+          />
         }
       />
       <WorkArea
@@ -632,8 +626,6 @@ export default function App({
               prefs,
               definitionRef: nav.definitionRef,
             }}
-            log={log}
-            logTitle={compileLogTitle(log, compiled)}
           />
         }
         preview={

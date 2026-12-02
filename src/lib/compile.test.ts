@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { describeFinding, describeMissing, offlineBadge } from './compile';
+import {
+  compileLogText,
+  describeFinding,
+  describeMissing,
+  failureLine,
+  offlineBadge,
+  type CompileResult,
+} from './compile';
 import type { MissingReason } from './generated/structure';
 
 const REASONS: MissingReason[] = [
@@ -96,5 +103,57 @@ describe('describeFinding', () => {
     expect(
       describeFinding({ kind: 'system-font', name: 'Nope', path: 'a.tex', line: 4 }),
     ).toContain('"Nope"');
+  });
+});
+
+describe('compileLogText and failureLine', () => {
+  const run = (over: Partial<CompileResult>): CompileResult => ({
+    ok: false,
+    pdfUrl: null,
+    log: '',
+    failure: 'engine-error',
+    missing: null,
+    approvals: [],
+    ...over,
+  });
+  const SENTENCE =
+    'maleficium-interactive.sty is not in the TeX bundle: add it to your project folder next to your main file.';
+
+  it('says a missing package once when the log already carries the sentence', () => {
+    const r = run({
+      log: SENTENCE,
+      missing: { file: 'maleficium-interactive.sty', reason: 'not-in-bundle' },
+    });
+    expect(compileLogText(r, 'main.tex')).toBe(SENTENCE);
+    expect(failureLine(r)).toBe('compile failed');
+  });
+
+  it('leads a failed log that lacks the sentence with it', () => {
+    const r = run({
+      log: 'bundled tectonic failed: no network',
+      missing: { file: 'booktabs.sty', reason: 'not-cached' },
+    });
+    expect(compileLogText(r, 'main.tex')).toBe(
+      `${describeMissing({ file: 'booktabs.sty', reason: 'not-cached' })}\nbundled tectonic failed: no network`,
+    );
+    expect(failureLine(r)).toBe('bundled tectonic failed: no network');
+  });
+
+  it('shows the log alone when nothing is missing', () => {
+    const r = run({ log: 'bundled tectonic failed: boom' });
+    expect(compileLogText(r, 'main.tex')).toBe('bundled tectonic failed: boom');
+    expect(failureLine(r)).toBe('bundled tectonic failed: boom');
+  });
+
+  it('keeps the sentence ahead of a successful compile', () => {
+    const r = run({
+      ok: true,
+      pdfUrl: '/tmp/main.pdf',
+      failure: null,
+      missing: { reason: 'bundle-changed' },
+    });
+    expect(compileLogText(r, 'main.tex')).toBe(
+      `${describeMissing({ reason: 'bundle-changed' })}\ncompiled main.tex`,
+    );
   });
 });
