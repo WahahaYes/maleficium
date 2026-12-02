@@ -1,38 +1,22 @@
-// commands.ts — every user-invokable action, registered once with a stable
-// namespaced id. Menus, buttons, chords, and tools invoke these entries;
-// no handler lives only inside a component.
+// commands.ts — the menus, built from the commands. Menus, buttons, chords,
+// and tools invoke these entries; no handler lives only inside a component.
 //
-// Ids are `domain.verb-noun`; labels are Title Case (`…` iff dialog); every
-// `accelerator` exists in the keymap; destructive commands confirm via
-// dialog; every visible row runs.
+// The File section's commands are rows of the command table
+// (commandTable.ts); the other sections are declared here. Ids are
+// `domain.verb-noun`; labels are Title Case (`…` iff dialog); destructive
+// commands confirm via dialog; every visible row runs.
 
 import type { ZoomAction } from './zoom';
+import { commandActions, type ActionGroups } from './commandActions';
+import { ROWS, type SectionId, type TableCommandId, type TableRow } from './commandTable';
+import { chordLabel } from './keymap';
 export type CommandId =
-  | 'file.open-project'
-  | 'file.new-file'
-  | 'file.close-file'
-  | 'file.save'
-  | 'file.set-main'
-  | 'file.new-from-template'
-  | 'file.save-as-template'
-  | 'file.import-template'
-  | 'file.export-pdf'
-  | 'file.export-zip'
-  | 'file.export-bundle'
-  | 'file.export-bundle-folder'
-  | 'file.export-bundle-single-file'
-  | 'file.preview-in-browser'
-  | 'file.reload'
-  | 'file.keep-mine'
-  | 'file.clean'
-  | 'file.recent'
-  | 'file.recent-clear'
+  | TableCommandId
   | 'edit.undo-delete'
   | 'edit.find'
   | 'search.find-in-project'
   | 'search.undo-replace'
   | 'history.show'
-  | 'file.quick-open'
   | 'view.command-palette'
   | 'edit.rename'
   | 'edit.delete'
@@ -86,7 +70,6 @@ export function presetOf(v: ViewState): ViewPreset {
 }
 
 import type { Density } from './theme';
-import { baseName } from './paths';
 import { WIDGETS_PANEL_TITLE } from './widgets.view';
 
 export interface MenuContext {
@@ -123,18 +106,9 @@ export interface MenuContext {
 }
 
 export interface CommandActions {
-  openProject: () => void;
-  newFile: () => void;
-  closeFile: () => void;
-  save: () => void;
-  setMainFile: () => void;
-  reloadFromDisk: () => void;
-  keepMine: () => void;
-  clean: () => void;
   undoDelete: () => void;
   findInFile: () => void;
   findInProject: () => void;
-  quickOpen: () => void;
   commandPalette: () => void;
   undoReplace: () => void;
   showHistory: () => void;
@@ -158,23 +132,13 @@ export interface CommandActions {
   setTheme: (m: 'dark' | 'light') => void;
   setDensity: (d: Density) => void;
   zoomPreview: (a: ZoomAction) => void;
-  openRecent: (root: string) => void;
-  clearRecents: () => void;
   compile: () => void;
   compileFile: () => void;
   makeOffline: () => void;
   showPrecheck: () => void;
   showWidgets: () => void;
   toggleAutoCompile: () => void;
-  exportPdf: () => void;
-  newFromTemplate: () => void;
-  saveAsTemplate: () => void;
-  importTemplate: () => void;
   showWelcome: () => void;
-  exportZip: () => void;
-  exportBundleFolder: () => void;
-  exportBundleSingleFile: () => void;
-  previewInBrowser: () => void;
   cancelCompile: () => void;
   forwardSync: () => void;
   showShortcuts: () => void;
@@ -184,6 +148,8 @@ export interface CommandActions {
 export interface MenuCommand {
   id: CommandId;
   label: string;
+  /** Rows of one group sit together; a divider separates groups. */
+  group?: string;
   accelerator?: string;
   checked?: boolean;
   enabled: boolean;
@@ -199,133 +165,57 @@ export interface MenuSection {
   commands: MenuCommand[];
 }
 
-export function buildMenus(ctx: MenuContext, a: CommandActions): MenuSection[] {
+const SECTION_TITLES: Record<SectionId, string> = { file: 'File' };
+
+function menuCommand(row: TableRow, ctx: MenuContext, g: ActionGroups): MenuCommand {
+  const run = row.run;
+  const children = [
+    ...(row.items?.(ctx) ?? []).map((item): MenuCommand => ({
+      id: row.id,
+      label: item.label,
+      checked: item.checked,
+      enabled: true,
+      run: () => void item.run(g),
+    })),
+    ...(row.children ?? [])
+      .filter((child) => child.visible?.(ctx) ?? true)
+      .map((child) => menuCommand(child, ctx, g)),
+  ];
+  return {
+    id: row.id,
+    group: row.group,
+    label: typeof row.label === 'string' ? row.label : row.label(ctx),
+    accelerator: row.chord && chordLabel(row.chord),
+    checked: row.checked?.(ctx),
+    enabled: row.enabled?.(ctx) ?? true,
+    visible: row.visible?.(ctx),
+    children: row.items || row.children ? children : undefined,
+    run: run && (() => void run(g)),
+  };
+}
+
+/** One menu section built from the table's rows for it. */
+function tableSection(id: SectionId, ctx: MenuContext, g: ActionGroups): MenuSection {
+  return {
+    id,
+    title: SECTION_TITLES[id],
+    commands: ROWS.filter((row) => row.section === id).map((row) => menuCommand(row, ctx, g)),
+  };
+}
+
+/**
+ * The menus. The File section comes from the command table; `a` binds the
+ * sections still built here and defaults to the app's own binding of `g`.
+ */
+export function buildMenus(
+  ctx: MenuContext,
+  g: ActionGroups,
+  a: CommandActions = commandActions(g),
+): MenuSection[] {
   // Outline submenus cap at 25 rows; the full outline lives in the tree column.
   const PICK_CAP = 25;
   return [
-    {
-      id: 'file',
-      title: 'File',
-      commands: [
-        {
-          id: 'file.open-project',
-          label: 'Open Project…',
-          accelerator: 'Ctrl+O',
-          enabled: true,
-          run: a.openProject,
-        },
-        {
-          id: 'file.recent',
-          label: 'Open Recent',
-          enabled: ctx.recentProjects.length > 0,
-          children: [
-            ...ctx.recentProjects.map((r) => ({
-              id: 'file.recent' as const,
-              label: baseName(r) || r,
-              enabled: true,
-              run: () => a.openRecent(r),
-            })),
-            ...(ctx.recentProjects.length > 0
-              ? [
-                  {
-                    id: 'file.recent-clear' as const,
-                    label: 'Clear Recents',
-                    enabled: true,
-                    run: a.clearRecents,
-                  },
-                ]
-              : []),
-          ],
-        },
-        {
-          id: 'file.quick-open',
-          label: 'Go to File…',
-          accelerator: 'Ctrl+P',
-          enabled: ctx.hasProject,
-          run: a.quickOpen,
-        },
-        { id: 'file.new-file', label: 'New File…', enabled: ctx.hasProject, run: a.newFile },
-        {
-          id: 'file.new-from-template',
-          label: 'New Project from Template…',
-          enabled: true,
-          run: a.newFromTemplate,
-        },
-        {
-          id: 'file.save-as-template',
-          label: 'Save Project as Template…',
-          enabled: ctx.hasProject,
-          run: a.saveAsTemplate,
-        },
-        {
-          id: 'file.import-template',
-          label: 'Import Folder as Template…',
-          enabled: true,
-          run: a.importTemplate,
-        },
-        {
-          id: 'file.close-file',
-          label: 'Close File',
-          accelerator: 'Ctrl+W',
-          enabled: ctx.dirty || ctx.hasProject,
-          run: a.closeFile,
-        },
-        { id: 'file.save', label: 'Save', accelerator: 'Ctrl+S', enabled: true, run: a.save },
-        { id: 'file.export-pdf', label: 'Export PDF…', enabled: ctx.pdfOpen, run: a.exportPdf },
-        {
-          id: 'file.export-zip',
-          label: 'Export Project as Zip…',
-          enabled: ctx.hasProject,
-          run: a.exportZip,
-        },
-        {
-          id: 'file.export-bundle',
-          label: 'Export Paper Bundle',
-          enabled: ctx.pdfOpen,
-          children: [
-            {
-              id: 'file.export-bundle-folder',
-              label: 'Folder for Web Hosting…',
-              enabled: ctx.pdfOpen,
-              run: a.exportBundleFolder,
-            },
-            {
-              id: 'file.export-bundle-single-file',
-              label: 'Single File for Email…',
-              enabled: ctx.pdfOpen,
-              run: a.exportBundleSingleFile,
-            },
-          ],
-        },
-        {
-          id: 'file.preview-in-browser',
-          label: 'Preview in Browser',
-          enabled: ctx.pdfOpen,
-          run: a.previewInBrowser,
-        },
-        {
-          id: 'file.set-main',
-          label: 'Set as Main File',
-          enabled: ctx.isProjectFile,
-          run: a.setMainFile,
-        },
-        {
-          id: 'file.reload',
-          label: 'Reload from Disk',
-          enabled: true,
-          visible: ctx.reloadPending,
-          run: a.reloadFromDisk,
-        },
-        {
-          id: 'file.keep-mine',
-          label: 'Keep Mine',
-          enabled: true,
-          visible: ctx.reloadPending,
-          run: a.keepMine,
-        },
-        { id: 'file.clean', label: 'Clean Build Output', enabled: ctx.hasProject, run: a.clean },
-      ],
-    },
+    tableSection('file', ctx, g),
     {
       id: 'edit',
       title: 'Edit',

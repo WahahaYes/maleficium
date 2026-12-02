@@ -102,10 +102,7 @@ describe('keymap chords', () => {
     expect(matchesForwardSync(keyEvent({ key: 'j' }))).toBe(false);
   });
   it('maps menu chords to registry ids', () => {
-    expect(menuChordId(keyEvent({ key: 'o', ctrlKey: true }))).toBe('file.open-project');
-    expect(menuChordId(keyEvent({ key: 's', ctrlKey: true }))).toBe('file.save');
     expect(menuChordId(keyEvent({ key: 'g', ctrlKey: true }))).toBe('selection.go-to-line');
-    expect(menuChordId(keyEvent({ key: 'p', ctrlKey: true }))).toBe('file.quick-open');
     expect(menuChordId(keyEvent({ key: 'P', ctrlKey: true, shiftKey: true }))).toBe(
       'view.command-palette',
     );

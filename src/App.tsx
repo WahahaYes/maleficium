@@ -27,7 +27,7 @@ import type { ZoomAction } from './lib/zoom';
 import { useExport } from './hooks/useExport';
 import { useWidgetApproval } from './hooks/useWidgetApproval';
 import { buildMenus, type MenuContext } from './lib/commands';
-import { commandActions } from './lib/commandActions';
+import type { ActionGroups } from './lib/commandActions';
 import { FileHistory } from './lib/file-history';
 import { grantUntitledAccess } from './lib/projectAccess';
 import { useProjectReplace } from './hooks/useProjectReplace';
@@ -452,7 +452,7 @@ export default function App({
     density,
     recentProjects,
   };
-  const menuActions = commandActions({
+  const actionGroups: ActionGroups = {
     active: { path: fileName, inProject: isProjectFile(fileName), root },
     shell,
     appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
@@ -497,8 +497,8 @@ export default function App({
     },
     exporter,
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
-  });
-  const menuSections = buildMenus(menuCtx, menuActions);
+  };
+  const menuSections = buildMenus(menuCtx, actionGroups);
   useDevCamera((m) => {
     if (m.op === 'open') {
       if (root) void handleSelectRef.current(joinPath(root, m.rel));

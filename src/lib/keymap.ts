@@ -1,7 +1,11 @@
-// keymap.ts — single source for keyboard chords.
+// keymap.ts — keyboard chords.
 //
-// Static table, no state. Chords here are app-level (window keydown) and
-// must not collide with editing keys.
+// A command's chord is data on its row in the command table; `chordCommand`
+// matches a key event against the rows and `chordLabel` spells a chord for
+// menus. Chords are app-level (window keydown) and must not collide with
+// editing keys. Commands not yet in the table keep their own matchers here.
+
+import { allRows, type Chord, type ChordScope, type TableCommandId } from './commandTable';
 
 export interface KeyChord {
   id: string;
@@ -36,6 +40,50 @@ export const KEYMAP: KeyChord[] = [
   { id: 'zoom-fit-width', label: 'Fit preview to width', keys: 'Ctrl+0' },
   { id: 'shortcuts', label: 'This shortcuts list (outside a text field)', keys: '?' },
 ];
+
+function inEditor(t: EventTarget | null): boolean {
+  const el = t as { closest?: (selector: string) => unknown } | null;
+  return !!el?.closest?.('.cm-editor');
+}
+
+function inScope(scope: ChordScope, t: EventTarget | null): boolean {
+  switch (scope) {
+    case 'global':
+      return true;
+    case 'editor':
+      return inEditor(t);
+    case 'outside-editor':
+      return !inEditor(t);
+    case 'outside-text':
+      return !inEditor(t) && !isTextTarget(t);
+    default: {
+      const _exhaustive: never = scope;
+      return _exhaustive;
+    }
+  }
+}
+
+function matchesChord(chord: Chord, e: KeyboardEvent): boolean {
+  const key = e.key.toLowerCase();
+  if (![chord.key, ...(chord.also ?? [])].some((k) => k.toLowerCase() === key)) return false;
+  if ((e.ctrlKey || e.metaKey) !== (chord.mod ?? false)) return false;
+  if (e.altKey !== (chord.alt ?? false)) return false;
+  if (chord.shift !== 'any' && e.shiftKey !== (chord.shift ?? false)) return false;
+  return inScope(chord.scope ?? 'global', e.target);
+}
+
+/** The command whose chord the key event is, or null. */
+export function chordCommand(e: KeyboardEvent): TableCommandId | null {
+  return allRows().find((row) => row.chord && matchesChord(row.chord, e))?.id ?? null;
+}
+
+/** A chord as menus show it: `Ctrl+Shift+P`. */
+export function chordLabel(chord: Chord): string {
+  const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key;
+  return [chord.mod && 'Ctrl', chord.shift === true && 'Shift', chord.alt && 'Alt', key]
+    .filter((part) => typeof part === 'string')
+    .join('+');
+}
 
 export function matchesCompile(e: KeyboardEvent): boolean {
   return (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'r';
@@ -73,11 +121,7 @@ export function zoomChord(e: KeyboardEvent): 'in' | 'out' | 'fit-width' | null {
 }
 
 export type MenuChordId =
-  | 'file.open-project'
-  | 'file.close-file'
-  | 'file.save'
   | 'history.show'
-  | 'file.quick-open'
   | 'view.command-palette'
   | 'selection.select-all'
   | 'selection.expand'
@@ -87,31 +131,29 @@ export type MenuChordId =
   | 'search.find-in-project';
 
 /**
- * Menu-owned chords: the registry id, or null. Inside the editor, Ctrl+A and
+ * Chords of the menu commands not yet in the command table: the registry
+ * id, or null. Inside the editor, Ctrl+A and
  * Ctrl+F stay with CodeMirror (same behavior as the menu command), so they
  * are claimed only when focus is outside it. Ctrl+A also stays with a text
  * field, where it selects that field's text.
  */
 export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   const mod = e.ctrlKey || e.metaKey;
-  const t = e.target as HTMLElement | null;
-  const inEditor = !!t?.closest?.('.cm-editor');
+  const t = e.target;
+  const editor = inEditor(t);
   // Expand and shrink take Shift+Alt with an arrow and no Ctrl, in the editor
   // only: elsewhere the keys stay with the focused field.
   const arrow = e.key === 'ArrowRight' || e.key === 'ArrowLeft';
-  if (inEditor && e.shiftKey && e.altKey && !mod && arrow) {
+  if (editor && e.shiftKey && e.altKey && !mod && arrow) {
     return e.key === 'ArrowRight' ? 'selection.expand' : 'selection.shrink';
   }
   if (!mod || e.altKey) return null;
   const k = e.key.toLowerCase();
-  if (k === 'o' && !e.shiftKey) return 'file.open-project';
-  if (k === 'w' && !e.shiftKey) return 'file.close-file';
-  if (k === 's' && !e.shiftKey) return 'file.save';
   if (k === 'g' && !e.shiftKey) return 'selection.go-to-line';
   if (k === 'h' && !e.shiftKey) return 'history.show';
-  if (k === 'p') return e.shiftKey ? 'view.command-palette' : 'file.quick-open';
-  if (k === 'a' && !e.shiftKey && !inEditor && !isTextTarget(t)) return 'selection.select-all';
-  if (k === 'f' && !e.shiftKey && !inEditor) return 'edit.find';
+  if (k === 'p' && e.shiftKey) return 'view.command-palette';
+  if (k === 'a' && !e.shiftKey && !editor && !isTextTarget(t)) return 'selection.select-all';
+  if (k === 'f' && !e.shiftKey && !editor) return 'edit.find';
   if (k === 'f' && e.shiftKey) return 'search.find-in-project';
   return null;
 }

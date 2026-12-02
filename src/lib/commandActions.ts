@@ -8,7 +8,6 @@ import type { ZoomAction } from './zoom';
 import { cancelCompile } from './compile';
 import { emit, emitFailure } from './events';
 import type { CommandBlockedReason } from './generated/events';
-import { pruneRecentProjects } from './recentProjects';
 
 /** Modal dialogs the menus open; one shows at a time. */
 export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'rename';
@@ -90,7 +89,7 @@ export interface ActionGroups {
   };
 }
 
-function blocked(command: string, message: string, reason: CommandBlockedReason) {
+export function blocked(command: string, message: string, reason: CommandBlockedReason) {
   emit({
     scope: 'fs',
     kind: 'warn',
@@ -101,32 +100,15 @@ function blocked(command: string, message: string, reason: CommandBlockedReason)
 }
 
 export function commandActions(g: ActionGroups): CommandActions {
-  const { active, shell, project, files, editor, compile, exporter, dialogs } = g;
+  const { active, shell, project, files, editor, compile, dialogs } = g;
   // Menus discard results; async handlers report their own failures.
   const fire = (f: Run) => () => void f();
   return {
-    openProject: fire(project.open),
-    openRecent: (r) => void project.openRoot(r),
-    clearRecents: () => {
-      pruneRecentProjects(() => false);
-      project.setRecentProjects([]);
-    },
     showWelcome: fire(project.openWelcome),
     findInProject: fire(project.findInProject),
     undoReplace: fire(project.undoReplace),
-    quickOpen: () => dialogs.palette(''),
     commandPalette: () => dialogs.palette('>'),
 
-    newFile: () => {
-      if (active.root) void files.handleCreate(active.root, 'untitled.tex');
-      else blocked('newFile', 'New File needs an open project', 'no-project');
-    },
-    closeFile: () => void files.closeBuffer(active.path),
-    save: fire(files.save),
-    setMainFile: () => void files.setMain(active.path),
-    reloadFromDisk: () => void files.resolveExternal('reload'),
-    keepMine: () => void files.resolveExternal('keep'),
-    clean: fire(files.handleClean),
     undoDelete: fire(files.handleUndo),
     showHistory: fire(files.openHistory),
     renameActive: () => {
@@ -171,15 +153,6 @@ export function commandActions(g: ActionGroups): CommandActions {
         emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
       );
     },
-
-    exportPdf: fire(exporter.exportPdfAs),
-    exportZip: fire(exporter.exportZipAs),
-    exportBundleFolder: () => void exporter.exportBundleAs('folder'),
-    exportBundleSingleFile: () => void exporter.exportBundleAs('single-file'),
-    previewInBrowser: fire(exporter.previewBundle),
-    newFromTemplate: () => dialogs.template('gallery'),
-    saveAsTemplate: () => dialogs.template('save'),
-    importTemplate: () => dialogs.template('import'),
 
     showShortcuts: () => dialogs.show('shortcuts'),
     showAbout: () => dialogs.show('about'),

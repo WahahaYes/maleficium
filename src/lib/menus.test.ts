@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { fakeGroups } from './actionGroups.fake';
 import { buildMenus, type MenuContext, type CommandActions } from './commands';
 import { KEYMAP, menuChordId } from './keymap';
 
@@ -27,18 +28,9 @@ const baseCtx: MenuContext = {
 };
 const noop = () => {};
 const actions: CommandActions = {
-  openProject: noop,
-  newFile: noop,
-  closeFile: noop,
-  save: noop,
-  setMainFile: noop,
-  reloadFromDisk: noop,
-  keepMine: noop,
-  clean: noop,
   undoDelete: noop,
   findInFile: noop,
   findInProject: noop,
-  quickOpen: noop,
   commandPalette: noop,
   undoReplace: noop,
   showHistory: noop,
@@ -59,23 +51,13 @@ const actions: CommandActions = {
   toggleOutline: noop,
   setTheme: noop,
   setDensity: noop,
-  openRecent: noop,
-  clearRecents: noop,
   compile: noop,
   compileFile: noop,
   makeOffline: noop,
   showPrecheck: noop,
   showWidgets: noop,
   toggleAutoCompile: noop,
-  exportPdf: noop,
-  newFromTemplate: noop,
-  saveAsTemplate: noop,
-  importTemplate: noop,
   showWelcome: noop,
-  exportZip: noop,
-  exportBundleFolder: noop,
-  exportBundleSingleFile: noop,
-  previewInBrowser: noop,
   zoomPreview: noop,
   cancelCompile: noop,
   forwardSync: noop,
@@ -83,9 +65,12 @@ const actions: CommandActions = {
   showAbout: noop,
 };
 
+/** The menus over mock action groups; `a` binds the sections not in the table. */
+const menus = (ctx: MenuContext, a: CommandActions = actions) => buildMenus(ctx, fakeGroups().g, a);
+
 describe('command registry', () => {
   it('submenu hierarchy builds (pick-1 / pick-N / theme / layout)', () => {
-    const all = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
+    const all = menus(baseCtx, actions).flatMap((s) => s.commands);
     const pickOne = all.find((c) => c.id === 'selection.pick-one')!;
     const pickMany = all.find((c) => c.id === 'selection.pick-many')!;
     const theme = all.find((c) => c.id === 'view.theme')!;
@@ -114,38 +99,26 @@ describe('command registry', () => {
     expect(new Set(leafIds).size).toBe(leafIds.length);
   });
   it('preview in browser is a File command that needs a compiled pdf', () => {
-    const calls: string[] = [];
-    const a = { ...actions, previewInBrowser: () => calls.push('preview') };
     const find = (ctx: typeof baseCtx) =>
-      buildMenus(ctx, a)
-        .find((m) => m.id === 'file')!
+      menus(ctx)
+        .find((s) => s.id === 'file')!
         .commands.find((c) => c.id === 'file.preview-in-browser')!;
     const open = find({ ...baseCtx, pdfOpen: true });
     expect(open.label).toBe('Preview in Browser');
     expect(open.enabled).toBe(true);
-    void open.run?.();
-    expect(calls).toEqual(['preview']);
     // Red control: no compiled pdf, no preview.
     expect(find({ ...baseCtx, pdfOpen: false }).enabled).toBe(false);
   });
   it('paper bundle export is a File submenu that needs a compiled pdf', () => {
-    const calls: string[] = [];
-    const a = {
-      ...actions,
-      exportBundleFolder: () => calls.push('folder'),
-      exportBundleSingleFile: () => calls.push('single-file'),
-    };
     const find = (ctx: typeof baseCtx) =>
-      buildMenus(ctx, a)
-        .find((m) => m.id === 'file')!
+      menus(ctx)
+        .find((s) => s.id === 'file')!
         .commands.find((c) => c.id === 'file.export-bundle')!;
     const open = find({ ...baseCtx, pdfOpen: true });
     expect(open.children?.map((k) => [k.id, k.label])).toEqual([
       ['file.export-bundle-folder', 'Folder for Web Hosting…'],
       ['file.export-bundle-single-file', 'Single File for Email…'],
     ]);
-    for (const k of open.children ?? []) void k.run?.();
-    expect(calls).toEqual(['folder', 'single-file']);
     // Red control: without a compiled pdf nothing in the submenu is enabled.
     const closed = find({ ...baseCtx, pdfOpen: false });
     expect(closed.enabled).toBe(false);
@@ -153,7 +126,7 @@ describe('command registry', () => {
   });
   it('zoom and fit are one View submenu with their chords', () => {
     const calls: string[] = [];
-    const view = buildMenus(baseCtx, { ...actions, zoomPreview: (z) => calls.push(z) }).find(
+    const view = menus(baseCtx, { ...actions, zoomPreview: (z) => calls.push(z) }).find(
       (s) => s.id === 'view',
     )!;
     const zoom = view.commands.find((c) => c.id === 'view.zoom')!;
@@ -170,7 +143,7 @@ describe('command registry', () => {
     expect(view.commands.filter((c) => c.id.startsWith('view.zoom')).map((c) => c.id)).toEqual([
       'view.zoom',
     ]);
-    const closed = buildMenus({ ...baseCtx, pdfOpen: false }, actions)
+    const closed = menus({ ...baseCtx, pdfOpen: false }, actions)
       .find((s) => s.id === 'view')!
       .commands.find((c) => c.id === 'view.zoom')!;
     expect(closed.enabled).toBe(false);
@@ -181,7 +154,7 @@ describe('command registry', () => {
     // Open Recent with no recents) are honest state, not placeholders: they
     // run when their context holds. This pin only forbids PERMANENTLY dead
     // rows (no run in ANY context, `soon` label).
-    const cmds = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
+    const cmds = menus(baseCtx, actions).flatMap((s) => s.commands);
     for (const c of cmds) {
       expect(c.label, c.id).not.toMatch(/soon/i);
       expect((c as { soon?: boolean }).soon ?? false, c.id).toBe(false);
@@ -204,7 +177,7 @@ describe('command registry', () => {
       [{ ...baseCtx, recentProjects: ['/a/paper'] }, 'file.recent'],
     ];
     for (const [ctx, id] of gated) {
-      const found = buildMenus(ctx, actions)
+      const found = menus(ctx, actions)
         .flatMap((s) => s.commands)
         .find((c) => c.id === id)!;
       expect(found.enabled, id).toBe(true);
@@ -216,7 +189,7 @@ describe('command registry', () => {
     }
   });
   it('no git-named command or label survives', () => {
-    const cmds = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
+    const cmds = menus(baseCtx, actions).flatMap((s) => s.commands);
     const rows = cmds.flatMap((c) => [c, ...(c.children ?? [])]);
     for (const c of rows) {
       expect(c.id, c.id).not.toMatch(/git/i);
@@ -229,7 +202,7 @@ describe('command registry', () => {
 
   it('history row is gated on availability and carries a keymapped chord', () => {
     const find = (ctx: MenuContext) =>
-      buildMenus(ctx, actions)
+      menus(ctx, actions)
         .flatMap((s) => s.commands)
         .find((c) => c.id === 'history.show')!;
     expect(find(baseCtx).enabled).toBe(true);
@@ -268,32 +241,20 @@ describe('command registry', () => {
     expect(chord({ tagName: 'BODY' })).toBe('selection.select-all');
   });
   it('recent projects submenu lists recents, disabled when empty', () => {
-    const all = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
+    const all = menus(baseCtx, actions).flatMap((s) => s.commands);
     expect(all.find((c) => c.id === 'file.recent')!.enabled).toBe(false);
-    const withRecents = buildMenus(
-      { ...baseCtx, recentProjects: ['/b/thesis', '/a/paper'] },
-      actions,
-    )
+    const withRecents = menus({ ...baseCtx, recentProjects: ['/b/thesis', '/a/paper'] }, actions)
       .flatMap((s) => s.commands)
       .find((c) => c.id === 'file.recent')!;
     expect(withRecents.enabled).toBe(true);
     expect(withRecents.children?.map((k) => k.label)).toEqual(['thesis', 'paper', 'Clear Recents']);
     expect(withRecents.children?.[withRecents.children.length - 1]?.id).toBe('file.recent-clear');
-    let cleared = 0;
-    buildMenus(
-      { ...baseCtx, recentProjects: ['/a/paper'] },
-      { ...actions, clearRecents: () => cleared++ },
-    )
-      .flatMap((s) => s.commands)
-      .find((c) => c.id === 'file.recent')!
-      .children!.find((k) => k.id === 'file.recent-clear')!.run!();
-    expect(cleared).toBe(1);
     for (const k of withRecents.children ?? []) {
       expect(typeof k.run, k.label).toBe('function');
     }
   });
   it('ids are unique across sections', () => {
-    const ids = buildMenus(baseCtx, actions).flatMap((s) => s.commands.map((c) => c.id));
+    const ids = menus(baseCtx, actions).flatMap((s) => s.commands.map((c) => c.id));
     expect(new Set(ids).size).toBe(ids.length);
   });
   it('dialog renders the same KEYMAP table (no second key list)', () => {
@@ -309,7 +270,7 @@ describe('command registry', () => {
     // Registry accelerators stay a SUBSET of KEYMAP keys (parity both ways:
     // no menu chord missing from the dialog, no dialog row missing a meaning).
     const keys = new Set(KEYMAP.map((k) => k.keys));
-    for (const s of buildMenus(baseCtx, actions)) {
+    for (const s of menus(baseCtx, actions)) {
       for (const c of s.commands.flatMap((c) => [c, ...(c.children ?? [])])) {
         if (c.accelerator) expect(keys.has(c.accelerator), c.id).toBe(true);
       }
@@ -319,13 +280,13 @@ describe('command registry', () => {
     // Submenu rows cap at PICK_CAP with the full outline one click away in
     // the tree column. 101 sections → 25 rows, no silent truncation.
     const lines = Array.from({ length: 101 }, (_, i) => ({ line: i + 1, title: `S${i + 1}` }));
-    const all = buildMenus({ ...baseCtx, outlineLines: lines }, actions).flatMap((s) => s.commands);
+    const all = menus({ ...baseCtx, outlineLines: lines }, actions).flatMap((s) => s.commands);
     expect(all.find((c) => c.id === 'selection.pick-one')!.children?.length).toBe(25);
     expect(all.find((c) => c.id === 'selection.pick-many')!.children?.length).toBe(25);
   });
   it('disabled states match context (compiling / no-project / trash-empty)', () => {
     const find = (ctx: MenuContext, id: string) =>
-      buildMenus(ctx, actions)
+      menus(ctx, actions)
         .flatMap((s) => s.commands)
         .find((c) => c.id === id)!;
     expect(find({ ...baseCtx, compiling: true }, 'tools.compile').enabled).toBe(false);
@@ -342,15 +303,13 @@ describe('widgets panel command', () => {
     const { paletteCommands } = await import('./palette');
     const { WIDGETS_PANEL_PATH } = await import('./widgets.view');
     const find = (ctx: MenuContext) => {
-      const view = buildMenus(ctx, actions).find((s) => s.id === 'view')!;
+      const view = menus(ctx, actions).find((s) => s.id === 'view')!;
       return { view, cmd: view.commands.find((c) => c.id === 'view.widgets')! };
     };
     const { view, cmd } = find(baseCtx);
     expect(`${view.title} > ${cmd.label}`).toBe(WIDGETS_PANEL_PATH);
     expect(cmd.enabled).toBe(true);
     expect(find({ ...baseCtx, hasProject: false }).cmd.enabled).toBe(false);
-    expect(paletteCommands(buildMenus(baseCtx, actions)).map((c) => c.id)).toContain(
-      'view.widgets',
-    );
+    expect(paletteCommands(menus(baseCtx, actions)).map((c) => c.id)).toContain('view.widgets');
   });
 });

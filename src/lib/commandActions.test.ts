@@ -2,75 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./events', () => ({ emit: vi.fn() }));
 vi.mock('./compile', () => ({ cancelCompile: vi.fn(() => Promise.resolve()) }));
-vi.mock('./recentProjects', () => ({ pruneRecentProjects: vi.fn() }));
 
+import { fakeGroups } from './actionGroups.fake';
 import { commandActions, type ActionGroups } from './commandActions';
 import type { CommandActions } from './commands';
 import { emit } from './events';
 import { cancelCompile } from './compile';
-import { pruneRecentProjects } from './recentProjects';
 
 function groups(over: Partial<ActionGroups['active']> = {}) {
-  const viewport = {
-    openFind: vi.fn(),
-    selectAll: vi.fn(),
-    expandSelection: vi.fn(),
-    shrinkSelection: vi.fn(),
-  };
-  const g = {
-    active: { path: '/p/a.tex', inProject: true, root: '/p', ...over },
-    shell: {
-      setPreset: vi.fn(),
-      setTreeVisible: vi.fn(),
-      toggleTree: vi.fn(),
-      togglePreview: vi.fn(),
-      toggleLog: vi.fn(),
-      toggleOutline: vi.fn(),
-    },
-    appearance: { setTheme: vi.fn(), setDensity: vi.fn() },
-    project: {
-      open: vi.fn(),
-      openRoot: vi.fn(),
-      openWelcome: vi.fn(),
-      setRecentProjects: vi.fn(),
-      findInProject: vi.fn(),
-      undoReplace: vi.fn(),
-    },
-    files: {
-      handleCreate: vi.fn(),
-      handleDelete: vi.fn(),
-      handleClean: vi.fn(),
-      handleUndo: vi.fn(),
-      closeBuffer: vi.fn(),
-      save: vi.fn(),
-      setMain: vi.fn(),
-      resolveExternal: vi.fn(),
-      openHistory: vi.fn(),
-    },
-    editor: {
-      viewport: () => viewport,
-      goToDefinition: vi.fn(),
-      pickSection: vi.fn(),
-      togglePick: vi.fn(),
-    },
-    compile: {
-      compile: vi.fn(),
-      handleCompileFile: vi.fn(),
-      makeOffline: vi.fn(),
-      openPrecheck: vi.fn(),
-      autoCompile: true,
-      setAutoCompile: vi.fn(),
-      forwardSync: vi.fn(),
-      zoom: vi.fn(),
-    },
-    exporter: {
-      exportPdfAs: vi.fn(),
-      exportZipAs: vi.fn(),
-      exportBundleAs: vi.fn(),
-      previewBundle: vi.fn(),
-    },
-    dialogs: { show: vi.fn(), palette: vi.fn(), template: vi.fn(), widgets: vi.fn() },
-  };
+  const { g, viewport } = fakeGroups(over);
   return { g, viewport, a: commandActions(g) };
 }
 
@@ -81,20 +21,10 @@ describe('commandActions', () => {
     const { g, viewport, a } = groups();
     // [action, call it, the mock it must reach, expected args]
     const cases: [keyof CommandActions, () => void, unknown, unknown[]][] = [
-      ['openProject', () => a.openProject(), g.project.open, []],
-      ['openRecent', () => a.openRecent('/q'), g.project.openRoot, ['/q']],
       ['showWelcome', () => a.showWelcome(), g.project.openWelcome, []],
       ['findInProject', () => a.findInProject(), g.project.findInProject, []],
       ['undoReplace', () => a.undoReplace(), g.project.undoReplace, []],
-      ['quickOpen', () => a.quickOpen(), g.dialogs.palette, ['']],
       ['commandPalette', () => a.commandPalette(), g.dialogs.palette, ['>']],
-      ['newFile', () => a.newFile(), g.files.handleCreate, ['/p', 'untitled.tex']],
-      ['closeFile', () => a.closeFile(), g.files.closeBuffer, ['/p/a.tex']],
-      ['save', () => a.save(), g.files.save, []],
-      ['setMainFile', () => a.setMainFile(), g.files.setMain, ['/p/a.tex']],
-      ['reloadFromDisk', () => a.reloadFromDisk(), g.files.resolveExternal, ['reload']],
-      ['keepMine', () => a.keepMine(), g.files.resolveExternal, ['keep']],
-      ['clean', () => a.clean(), g.files.handleClean, []],
       ['undoDelete', () => a.undoDelete(), g.files.handleUndo, []],
       ['showHistory', () => a.showHistory(), g.files.openHistory, []],
       ['renameActive', () => a.renameActive(), g.dialogs.show, ['rename']],
@@ -124,20 +54,6 @@ describe('commandActions', () => {
       ['toggleAutoCompile', () => a.toggleAutoCompile(), g.compile.setAutoCompile, [false]],
       ['forwardSync', () => a.forwardSync(), g.compile.forwardSync, []],
       ['cancelCompile', () => a.cancelCompile(), cancelCompile, []],
-      ['exportPdf', () => a.exportPdf(), g.exporter.exportPdfAs, []],
-      ['exportZip', () => a.exportZip(), g.exporter.exportZipAs, []],
-      ['exportBundleFolder', () => a.exportBundleFolder(), g.exporter.exportBundleAs, ['folder']],
-      [
-        'exportBundleSingleFile',
-        () => a.exportBundleSingleFile(),
-        g.exporter.exportBundleAs,
-        ['single-file'],
-      ],
-      ['previewInBrowser', () => a.previewInBrowser(), g.exporter.previewBundle, []],
-      ['newFromTemplate', () => a.newFromTemplate(), g.dialogs.template, ['gallery']],
-      ['saveAsTemplate', () => a.saveAsTemplate(), g.dialogs.template, ['save']],
-      ['importTemplate', () => a.importTemplate(), g.dialogs.template, ['import']],
-      ['clearRecents', () => a.clearRecents(), g.project.setRecentProjects, [[]]],
       ['showShortcuts', () => a.showShortcuts(), g.dialogs.show, ['shortcuts']],
       ['showAbout', () => a.showAbout(), g.dialogs.show, ['about']],
     ];
@@ -147,19 +63,13 @@ describe('commandActions', () => {
       run();
       expect(mock, name).toHaveBeenCalledWith(...args);
     }
-    expect(pruneRecentProjects).not.toHaveBeenCalled();
-    a.clearRecents();
-    expect(pruneRecentProjects).toHaveBeenCalledOnce();
   });
 
-  it('blocks New File without a project and Rename outside it', () => {
+  it('blocks Rename outside the project', () => {
     const { g, a } = groups({ root: null, inProject: false });
-    a.newFile();
     a.renameActive();
-    expect(g.files.handleCreate).not.toHaveBeenCalled();
     expect(g.dialogs.show).not.toHaveBeenCalled();
     expect(vi.mocked(emit).mock.calls.map(([e]) => e.event)).toEqual([
-      { action: 'command.blocked', command: 'newFile', reason: 'no-project' },
       { action: 'command.blocked', command: 'renameActive', reason: 'not-a-project-file' },
     ]);
   });

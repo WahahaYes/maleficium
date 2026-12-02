@@ -1,6 +1,7 @@
 import { useEffect, type MutableRefObject } from 'react';
 import type { BufferState } from '../lib/buffers';
 import {
+  chordCommand,
   matchesCompile,
   matchesForwardSync,
   matchesGoToDefinition,
@@ -37,7 +38,11 @@ export function useGlobalKeymap(
       const mod = e.ctrlKey || e.metaKey;
       const a = act.current;
       const zoom = zoomChord(e);
-      if (matchesCompile(e)) {
+      const command = chordCommand(e);
+      if (command) {
+        e.preventDefault();
+        a.menuAction(command);
+      } else if (matchesCompile(e)) {
         e.preventDefault();
         a.compile();
       } else if (matchesGoToDefinition(e)) {
