@@ -1,4 +1,5 @@
-// The preview column: PDF and Article tabs sharing one pane.
+// The preview column: PDF and Article tabs sharing one pane. The tab row ends
+// with the icon button that hides the column.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
 // compile's reader bundle in a sandboxed frame (no bridge inside). Sync is
@@ -13,12 +14,15 @@ import type { ComponentProps } from 'react';
 import { useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import ZoomInIcon from '@mui/icons-material/ZoomIn';
 import ZoomOutIcon from '@mui/icons-material/ZoomOut';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import Preview from './Preview';
 import ArticleView from './ArticleView';
 import {
@@ -62,9 +66,16 @@ export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, '
   /** True while a compile runs (article reload stays off). */
   compiling?: boolean;
   article: ArticlePaneProps;
+  /** Collapses the preview column. */
+  onHide: () => void;
 }
 
-export default function PreviewPane({ compiling = false, article, ...pdf }: PreviewPaneProps) {
+export default function PreviewPane({
+  compiling = false,
+  article,
+  onHide,
+  ...pdf
+}: PreviewPaneProps) {
   const [tab, setTab] = useState<PreviewTab>('pdf');
   const [articleZoom, setArticleZoom] = useState(100);
   const [articleMode, setArticleMode] = useState<ArticleMode>(loadArticleMode);
@@ -162,6 +173,16 @@ export default function PreviewPane({ compiling = false, article, ...pdf }: Prev
             </Button>
           </Box>
         ) : null}
+        <Tooltip title="Hide preview">
+          <IconButton
+            size="small"
+            aria-label="Hide preview"
+            onClick={onHide}
+            sx={{ ml: tab === 'article' ? 0 : 'auto' }}
+          >
+            <ChevronRightIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
       {tab === 'pdf' ? (
         <Preview

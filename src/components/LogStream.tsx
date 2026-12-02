@@ -8,12 +8,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
+import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep';
+import ExpandLessIcon from '@mui/icons-material/ExpandLess';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { tailEvents, visibleEvents, eventOf, compileDividerCaption } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import type { BusEvent } from '../lib/generated/events';
@@ -119,9 +123,11 @@ export default function LogStream({
       >
         <Typography variant="caption">Log ({visibleCount})</Typography>
         <Box sx={{ flex: 1 }} />
-        <Button size="small" aria-label="Expand log" onClick={onToggleCollapse}>
-          show
-        </Button>
+        <Tooltip title="Expand log">
+          <IconButton size="small" aria-label="Expand log" onClick={onToggleCollapse}>
+            <ExpandLessIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
     );
   }
@@ -168,18 +174,23 @@ export default function LogStream({
           Log ({tail.length}/{visibleCount}){visibleCount > tail.length ? ' (last 100)' : ''}
         </Typography>
         <Box sx={{ flex: 1 }} />
-        <Button
-          size="small"
-          onClick={() => {
-            transport().clear();
-            setEvts([]);
-          }}
-        >
-          Clear
-        </Button>
-        <Button size="small" aria-label="Collapse log" onClick={onToggleCollapse}>
-          hide
-        </Button>
+        <Tooltip title="Clear log">
+          <IconButton
+            size="small"
+            aria-label="Clear log"
+            onClick={() => {
+              transport().clear();
+              setEvts([]);
+            }}
+          >
+            <DeleteSweepIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Collapse log">
+          <IconButton size="small" aria-label="Collapse log" onClick={onToggleCollapse}>
+            <ExpandMoreIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
       <Box ref={scrollRef} sx={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
         <List dense>

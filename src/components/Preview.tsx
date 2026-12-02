@@ -281,7 +281,14 @@ export default function Preview({
   const allPages: number[] = [];
   for (let n = 1; n <= numPages; n++) allPages.push(n);
 
-  if (!pdfUrl) return <Typography variant="body1">No PDF yet</Typography>;
+  if (!pdfUrl)
+    return (
+      <Box sx={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <Typography variant="body1" color="text.secondary" align="center">
+          No PDF yet. Compile with Ctrl+R.
+        </Typography>
+      </Box>
+    );
 
   if (error)
     return (
