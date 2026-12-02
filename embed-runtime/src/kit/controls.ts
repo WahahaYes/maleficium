@@ -26,6 +26,11 @@ const CSS = `
 .mkit-toggle input:checked + .mkit-track { background: var(--m-figure-accent); border-color: var(--m-figure-accent); }
 .mkit-toggle input:checked + .mkit-track::after { transform: translateX(16px); background: var(--m-figure-bg); }
 .mkit-control :focus-visible, .mkit-button:focus-visible, .mkit-toggle input:focus-visible + .mkit-track { outline: 2px solid var(--m-figure-accent); outline-offset: 2px; }
+.mkit-brush { position: absolute; cursor: crosshair; touch-action: none; }
+.mkit-brush:focus-visible { outline: 2px solid var(--m-figure-accent); outline-offset: 2px; }
+.mkit-brush-band { position: absolute; top: 0; bottom: 0; pointer-events: none;
+  background: color-mix(in srgb, var(--m-figure-accent) 18%, transparent);
+  border-left: 1px solid var(--m-figure-accent); border-right: 1px solid var(--m-figure-accent); }
 @media (pointer: coarse) { .mkit-control input[type=range], .mkit-control select, .mkit-button { min-height: 44px; } .mkit-toggle { width: 48px; height: 28px; } }
 `;
 
@@ -159,4 +164,150 @@ export function button(o: ButtonOptions): HTMLButtonElement {
   );
   b.addEventListener('click', () => o.onClick?.());
   return b;
+}
+
+/** The part of a scale a brush needs: data to position and back. */
+export interface BrushScale {
+  (value: number): number;
+  invert(position: number): number;
+}
+
+export interface BrushOptions {
+  /** The element drawn on: a canvas, an SVG or any box. Its parent holds the brush. */
+  target: HTMLElement | SVGElement;
+  /**
+   * The x scale, from data values to the target's own coordinates, or a
+   * function returning the current one for a plot that rebuilds its scale
+   * as it resizes (call `set(value())` after redrawing).
+   */
+  scale: BrushScale | (() => BrushScale | null);
+  /** The target's width in the scale's coordinates (a canvas's `width`, an SVG's viewBox width); default its CSS width. */
+  width?: number;
+  /** Called as the brush is dragged with `[low, high]` in data values, and with null when it is cleared. */
+  onBrush?: (range: [number, number] | null) => void;
+  /** What the brush selects, for assistive technology (default `Brush`). */
+  label?: string;
+}
+
+/** A horizontal brush: `value()` is the range in data values, or null. */
+export type Brush = Control<[number, number] | null>;
+
+/**
+ * The data range between two pointer positions in CSS pixels across a
+ * target `cssWidth` wide whose scale works in `width` units, low first.
+ */
+export function brushRange(
+  a: number,
+  b: number,
+  cssWidth: number,
+  width: number,
+  scale: BrushScale,
+): [number, number] {
+  const k = cssWidth > 0 ? width / cssWidth : 1;
+  const u = scale.invert(a * k);
+  const v = scale.invert(b * k);
+  return u <= v ? [u, v] : [v, u];
+}
+
+/**
+ * A brush over `target`: drag across it to select a range of the x scale;
+ * a click without a drag, or Escape, clears it. The brush lies over the
+ * target (in its parent, made a positioning box if it is not one), so the
+ * target gets no pointer events while the brush is there. `set` draws a
+ * range another widget chose without calling the handler.
+ */
+export function brush(o: BrushOptions): Brush {
+  injectStyle('mkit-controls', CSS);
+  const parent = o.target.parentElement;
+  if (!parent) throw new Error('the brush target has no parent');
+  if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+  const band = h('div', { class: 'mkit-brush-band', hidden: true });
+  const el = h(
+    'div',
+    { class: 'mkit-brush', tabindex: 0, role: 'slider', 'aria-label': o.label ?? 'Brush' },
+    band,
+  );
+  parent.append(el);
+  let range: [number, number] | null = null;
+  // A getter may have no scale yet, before the plot first draws.
+  const sx = (): BrushScale | null =>
+    'invert' in o.scale ? o.scale : (o.scale as () => BrushScale | null)();
+  const box = () => {
+    const t = o.target.getBoundingClientRect();
+    const p = parent.getBoundingClientRect();
+    return {
+      left: t.left - p.left + parent.scrollLeft,
+      top: t.top - p.top + parent.scrollTop,
+      w: t.width,
+      h: t.height,
+    };
+  };
+  const units = (cssWidth: number) => o.width ?? cssWidth;
+  const draw = () => {
+    const b = box();
+    Object.assign(el.style, {
+      left: `${b.left}px`,
+      top: `${b.top}px`,
+      width: `${b.w}px`,
+      height: `${b.h}px`,
+    });
+    band.hidden = range === null;
+    if (!range || b.w <= 0) return;
+    const k = b.w / units(b.w);
+    const x = sx();
+    if (!x) return;
+    const x0 = x(range[0]) * k;
+    const x1 = x(range[1]) * k;
+    const lo = Math.max(0, Math.min(x0, x1));
+    const hi = Math.min(b.w, Math.max(x0, x1));
+    Object.assign(band.style, { left: `${lo}px`, width: `${Math.max(1, hi - lo)}px` });
+    el.setAttribute('aria-valuetext', `${range[0]} to ${range[1]}`);
+  };
+  const set = (r: [number, number] | null) => {
+    range = r ? [Math.min(r[0], r[1]), Math.max(r[0], r[1])] : null;
+    if (!range) el.removeAttribute('aria-valuetext');
+    draw();
+  };
+  let start: number | null = null;
+  let frame = 0;
+  const tell = () => {
+    frame = 0;
+    o.onBrush?.(range);
+  };
+  const local = (e: PointerEvent) => e.clientX - el.getBoundingClientRect().left;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    start = local(e);
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (start === null) return;
+    const x = local(e);
+    if (Math.abs(x - start) < 3) return;
+    const w = el.getBoundingClientRect().width;
+    const at = (v: number) => Math.min(w, Math.max(0, v));
+    const scale = sx();
+    if (!scale) return;
+    set(brushRange(at(start), at(x), w, units(w), scale));
+    if (!frame) frame = requestAnimationFrame(tell);
+  });
+  const end = (e: PointerEvent) => {
+    if (start === null) return;
+    const moved = Math.abs(local(e) - start) >= 3;
+    start = null;
+    if (!moved) set(null);
+    cancelAnimationFrame(frame);
+    tell();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || range === null) return;
+    set(null);
+    tell();
+  });
+  new ResizeObserver(draw).observe(o.target);
+  draw();
+  return { el, value: () => range, set };
 }

@@ -190,6 +190,79 @@ var mfwParams = (function () {
       });
     });
   });
+  // Document selections (`manifest.selections`: each one's kind) have no
+  // owner: every widget that binds one (`widget.selections`: local name to
+  // the document's) may set it with `select`, null clearing it, and every
+  // other initialised protocol 2 binder hears `selection` under its own
+  // local name. A name the widget does not bind, or a value not of the
+  // selection's kind, is dropped and logged. A widget mounted later gets
+  // the current value in its init.
+  var selDeclared =
+    manifest.selections && typeof manifest.selections === 'object' ? manifest.selections : {};
+  var selValues = {};
+  var MAX_KEYS = 1000;
+  function selKind(name) {
+    var d = Object.prototype.hasOwnProperty.call(selDeclared, name) ? selDeclared[name] : null;
+    return d && (d.kind === 'keys' || d.kind === 'interval') ? d.kind : null;
+  }
+  function selValueOk(kind, v) {
+    if (v === null) return true;
+    if (!Array.isArray(v)) return false;
+    var num = function (x) {
+      return typeof x === 'number' && isFinite(x);
+    };
+    if (kind === 'interval') return v.length === 2 && num(v[0]) && num(v[1]) && v[0] <= v[1];
+    return (
+      v.length <= MAX_KEYS &&
+      v.every(function (x) {
+        return num(x) || (typeof x === 'string' && x.length <= 200);
+      })
+    );
+  }
+  function selectionsOf(w) {
+    return w && w.selections && typeof w.selections === 'object' ? w.selections : {};
+  }
+  // What a protocol 2 init carries: each bound selection under its local name.
+  function selectionsFor(w) {
+    var b = selectionsOf(w),
+      out = {};
+    Object.keys(b).forEach(function (local) {
+      var kind = selKind(b[local]);
+      if (!kind) return;
+      var v = selValues[b[local]];
+      out[local] = { kind: kind, value: v === undefined ? null : v };
+    });
+    return out;
+  }
+  function select(rec, local, value) {
+    var w = widgets[rec.id],
+      name = typeof local === 'string' ? selectionsOf(w)[local] : undefined,
+      kind = name ? selKind(name) : null;
+    var why = !kind
+      ? 'it binds no such selection'
+      : !selValueOk(kind, value)
+        ? 'the value is not ' + (kind === 'keys' ? 'a list of keys' : 'a [low, high] range')
+        : null;
+    if (why) {
+      console.warn(
+        'maleficium: widget ' + w.id + ' cannot set selection ' + String(local) + ': ' + why,
+      );
+      return;
+    }
+    var v = value === null ? null : value.slice();
+    if (
+      JSON.stringify(selValues[name] === undefined ? null : selValues[name]) === JSON.stringify(v)
+    )
+      return;
+    selValues[name] = v;
+    frames.forEach(function (f) {
+      if (f.id === rec.id || f.protocol !== 2 || !f.inited) return;
+      var b = selectionsOf(widgets[f.id]);
+      Object.keys(b).forEach(function (l) {
+        if (b[l] === name) f.win.postMessage({ mfw: 1, type: 'selection', name: l, value: v }, '*');
+      });
+    });
+  }
   // A widget that fails gives its place back to the poster: the frame is
   // hidden again and the caption says so. A figure goes live only when its
   // widget reports painted (`status loaded`): until then the poster covers
@@ -250,6 +323,7 @@ var mfwParams = (function () {
             theme: theme(rec.id),
             sources: sources,
             params: rec.protocol === 2 ? paramsFor(w) : undefined,
+            selections: rec.protocol === 2 ? selectionsFor(w) : undefined,
           },
           '*',
           bufs,
@@ -291,6 +365,7 @@ var mfwParams = (function () {
       else if (d.type === 'size') size(frames[i], d.height);
       else if (d.type === 'param-set' && frames[i].protocol === 2)
         setParam(frames[i], d.name, d.value);
+      else if (d.type === 'select' && frames[i].protocol === 2) select(frames[i], d.name, d.value);
       return;
     }
   });

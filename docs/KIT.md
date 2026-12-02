@@ -40,10 +40,13 @@ Each control wraps a native element in a label. The first three return `Control<
 - `select({label, options, value?, onChange?}): Control<string>`; options are strings or `{value, label}`.
 - `button({label, onClick?, primary?}): HTMLButtonElement`
 - `snap(value, min, max, step?)`: clamps and snaps a value.
+- `brush({target, scale, width?, onBrush?, label?}): Control<[number, number] | null>`: drag across `target` (a canvas, an SVG or any box) to select a range of the x `scale` (or of the scale a function returns, for a plot that rebuilds it as it resizes; call `set(value())` after redrawing); a click or Escape clears it. `width` is the target's width in the scale's units (a canvas's `width`), when that is not its CSS width. `onBrush` gets `[low, high]` in data values, or null. The brush lies over the target, which then gets no pointer events. Pass the value to the bridge's `select` to share it as a document selection.
+- `brushRange(a, b, cssWidth, width, scale)`: the data range between two pointer positions.
 
 ```ts
 const f = mkit.controls.slider({ label: 'Gain', min: 0, max: 1, step: 0.1, onInput: draw });
 document.body.append(f.el);
+const b = mkit.controls.brush({ target: canvas, scale: x, width: canvas.width, onBrush: share });
 ```
 
 ## legend
@@ -152,3 +155,11 @@ plotly.js for a widget, with the traces it draws offline as SVG (`TRACES`: no We
 const fig = mkit.plotly.themed(mkit.plotly.parseFigure(text), theme.tokens, 'paper');
 await mkit.plotly.Plotly.newPlot(host, fig.data, fig.layout, { displaylogo: false });
 ```
+
+## Motion
+
+The kit has no animation module: a widget animates with what the browser gives it, since it loads no library from a CDN, and a vendored one must carry a licence from the allowlist (GSAP's does not). CSS transitions and `@keyframes`, SMIL `<animate>`, a stroke drawn on with `pathLength="1"` and `stroke-dashoffset`, CSS `offset-path`, and `element.animate()` all work in a widget.
+
+- Animate `transform` and `opacity`. Animating size, position, shadows or filters makes the browser lay out or repaint each frame, in every frame on the page.
+- Under `prefers-reduced-motion: reduce`, drop large movement and loops, and keep short fades and motion that carries meaning. A widget's frame sees the reader's setting.
+- Report `loaded` once the view has settled. A `render` poster and `runtime_read` `render` take their picture when `loaded` arrives, so a widget that animates in must finish first, or draw its final state at once when reduced motion is on.

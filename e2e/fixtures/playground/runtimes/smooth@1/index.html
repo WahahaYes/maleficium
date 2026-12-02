@@ -44,6 +44,8 @@
         var control = null;
         var seenInit = false;
         var width = 0;
+        var xNow = null;
+        var brush = null;
 
         function post(msg) {
           msg.mfw = 1;
@@ -90,6 +92,7 @@
             domain: [0, series.length - 1],
             range: [area.left, area.left + area.innerWidth],
           });
+          xNow = x;
           var y = mkit.scales.linear({
             domain: mkit.scales.niceDomain(lo, hi),
             range: [area.top + area.innerHeight, area.top],
@@ -142,6 +145,29 @@
             '; the final smoothed value is ' +
             mkit.scales.formatNumber(Number(last.toFixed(3))) +
             '.';
+          var span = brush && brush.value();
+          if (span) {
+            var lo = Math.max(0, Math.ceil(span[0]));
+            var hi = Math.min(series.length - 1, Math.floor(span[1]));
+            if (hi >= lo) {
+              var picked = series.slice(lo, hi + 1);
+              var mean =
+                picked.reduce(function (a, b) {
+                  return a + b;
+                }, 0) / picked.length;
+              readout.textContent +=
+                ' Steps ' +
+                lo +
+                ' to ' +
+                hi +
+                ' average ' +
+                mkit.scales.formatNumber(Number(mean.toFixed(3))) +
+                '.';
+            }
+          }
+          if (brush) {
+            brush.set(span);
+          }
           document.documentElement.dataset.window = String(win);
         }
         function applyTheme(t) {
@@ -206,6 +232,22 @@
           });
           control.el.querySelector('input').disabled = !writable;
           document.getElementById('controls').appendChild(control.el);
+          var steps = d.protocol === 2 && d.selections && d.selections.steps;
+          if (steps && steps.kind === 'interval') {
+            // Drag across the curve to brush steps; the document shares them.
+            brush = mkit.controls.brush({
+              target: canvas,
+              scale: function () {
+                return xNow;
+              },
+              label: 'Brush steps',
+              onBrush: function (r) {
+                draw();
+                post({ type: 'select', name: 'steps', value: r });
+              },
+            });
+            brush.set(steps.value);
+          }
           note.hidden = true;
           mkit.layout.onWidth(document.body, function (w) {
             width = canvas.clientWidth || w;
@@ -231,6 +273,15 @@
               control.set(win);
             }
             draw();
+          } else if (d.type === 'selection' && d.name === 'steps' && brush) {
+            var v = d.value;
+            if (
+              v === null ||
+              (Array.isArray(v) && v.length === 2 && isFinite(v[0]) && isFinite(v[1]))
+            ) {
+              brush.set(v);
+              draw();
+            }
           } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
             if (!seenInit) {
               return;
