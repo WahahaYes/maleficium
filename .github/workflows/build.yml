@@ -262,6 +262,9 @@ jobs:
       - name: Smoke the installed packages
         env:
           CI_SMOKE_LOGS: ${{ runner.temp }}/smoke-logs
+          # The clean Linux containers use the runner's own Ubuntu mirror, not
+          # the image's archive and security hosts (ignored elsewhere).
+          APT_MIRROR: http://azure.archive.ubuntu.com/ubuntu
         run: python e2e/package-smoke.py out
       # Lint, format, types and vitest run once, in precommit and fast_check;
       # here only what can differ by platform: path handling and the Rust crates.

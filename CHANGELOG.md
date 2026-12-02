@@ -89,6 +89,7 @@
 - **Rust 2024.** The crates use the 2024 edition and style, and `rust-toolchain.toml` pins Rust 1.100.0 everywhere: development, CI on every OS and Docker.
 - **A Makefile.** `make check` runs the pre-commit hooks on every file and then the full check gate; `make help` lists the targets.
 - **The engine is rebuilt when a library it links changes, not when CI's runner image does.** `scripts/engine-key.sh` now names the system libraries the engine links statically, by the package version that provides each (`--libs` prints the list), beside its sources. CI's engine cache used to be keyed on the runner image instead, so every image rollout rebuilt the engine on each OS, and a local `build-engine.sh` kept an engine built against a library that had since been updated. A current engine also skips the static library builds now.
+- **An Ubuntu mirror outage no longer fails CI.** The package smoke's clean Ubuntu containers fetched from `archive.ubuntu.com` and `security.ubuntu.com`, so an outage of those hosts on 2026-12-01 failed every build. They now use the runner's own mirror (`APT_MIRROR` in `e2e/package-smoke.py`), and apt retries failed downloads in the containers and on the runner.
 
 ## 0.4.2 - 2026-10-25
 

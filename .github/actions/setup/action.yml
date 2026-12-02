@@ -67,6 +67,12 @@ runs:
           pkgs=$(xargs < scripts/macos-brew.txt)
         fi
         echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
+    # Every apt download on the runner (this step, a job's own packages,
+    # Playwright's system libraries) retries before it fails the job.
+    - name: Apt retries
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
     - name: Linux system libraries
       if: inputs.with-system-deps == 'true' && runner.os == 'Linux'
       uses: gerlero/apt-install@c0fa73fe5c4a22deecf6d629565be92a15dd2026 # v1.3.12
