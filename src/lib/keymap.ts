@@ -52,8 +52,35 @@ export function chordCommand(e: KeyboardEvent): TableCommandId | null {
   return allRows().find((row) => row.chord && matchesChord(row.chord, e))?.id ?? null;
 }
 
-/** A chord as menus show it: `Ctrl+Shift+P`. */
-export function chordLabel(chord: Chord): string {
+/** The keyboard convention chord labels follow. */
+export type Platform = 'mac' | 'other';
+
+let platformMemo: Platform | undefined;
+
+/** The platform of this machine, read from `navigator.platform` once; `other` without a navigator. */
+export function currentPlatform(): Platform {
+  platformMemo ??=
+    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac') ? 'mac' : 'other';
+  return platformMemo;
+}
+
+const MAC_ARROWS: Readonly<Record<string, string>> = {
+  ArrowRight: '→',
+  ArrowLeft: '←',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+};
+
+/**
+ * A chord as menus show it: `Ctrl+Shift+P` on other platforms, `⇧⌘P` on a
+ * Mac (modifiers in Apple's order: Control, Option, Shift, Command).
+ */
+export function chordLabel(chord: Chord, platform: Platform = currentPlatform()): string {
+  if (platform === 'mac') {
+    const key =
+      MAC_ARROWS[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
+    return `${chord.alt ? '⌥' : ''}${chord.shift === true ? '⇧' : ''}${chord.mod ? '⌘' : ''}${key}`;
+  }
   const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key.replace(/^Arrow/, '');
   return [chord.mod && 'Ctrl', chord.shift === true && 'Shift', chord.alt && 'Alt', key]
     .filter((part) => typeof part === 'string')
@@ -66,14 +93,21 @@ export interface ShortcutRow {
   keys: string;
 }
 
-/** Gestures the shortcuts list shows that are not commands. */
-export const GESTURES: readonly ShortcutRow[] = [
-  { label: 'Next open file', keys: 'Ctrl+Tab' },
-  { label: 'Previous open file', keys: 'Ctrl+Shift+Tab' },
-  { label: 'Go to Definition', keys: 'Ctrl+click' },
-  { label: 'SyncTeX: PDF → editor', keys: 'Click the PDF' },
-  { label: 'Resize panes (splitter focused)', keys: '← / →' },
-];
+/**
+ * Gestures the shortcuts list shows that are not commands. Buffer cycling
+ * takes Ctrl on a Mac too, since Cmd+Tab is the system's app switcher; the
+ * definition click takes Cmd there.
+ */
+export function gestures(platform: Platform = currentPlatform()): ShortcutRow[] {
+  const mac = platform === 'mac';
+  return [
+    { label: 'Next open file', keys: mac ? '⌃Tab' : 'Ctrl+Tab' },
+    { label: 'Previous open file', keys: mac ? '⌃⇧Tab' : 'Ctrl+Shift+Tab' },
+    { label: 'Go to Definition', keys: mac ? '⌘click' : 'Ctrl+click' },
+    { label: 'SyncTeX: PDF → editor', keys: 'Click the PDF' },
+    { label: 'Resize panes (splitter focused)', keys: '← / →' },
+  ];
+}
 
 /** A row's label as text; only rows with a chord or a chorded child are asked. */
 function fixedLabel(row: TableRow): string {
@@ -85,7 +119,7 @@ function fixedLabel(row: TableRow): string {
  * Every command with a chord, in table order, named by its menu path
  * (`View › Zoom › Zoom In`), then the gestures.
  */
-export function shortcutRows(): ShortcutRow[] {
+export function shortcutRows(platform: Platform = currentPlatform()): ShortcutRow[] {
   const sectionTitle = new Map<string, string>(SECTIONS);
   const out: ShortcutRow[] = [];
   const walk = (rows: readonly TableRow[], parents: readonly TableRow[]) => {
@@ -95,13 +129,13 @@ export function shortcutRows(): ShortcutRow[] {
           sectionTitle.get(row.section) ?? row.section,
           ...[...parents, row].map(fixedLabel),
         ];
-        out.push({ label: path.join(' › '), keys: chordLabel(row.chord) });
+        out.push({ label: path.join(' › '), keys: chordLabel(row.chord, platform) });
       }
       if (row.children) walk(row.children, [...parents, row]);
     }
   };
   walk(ROWS, []);
-  return [...out, ...GESTURES];
+  return [...out, ...gestures(platform)];
 }
 
 export function isTextTarget(t: EventTarget | null): boolean {

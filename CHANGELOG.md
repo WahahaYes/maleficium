@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Shortcut labels follow the platform.** On macOS, menus, the command palette and the shortcuts list show `⌘`, `⇧` and `⌥` where they showed Ctrl, Shift and Alt.
 - **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
 - **Menus list their commands in groups.** A divider separates the groups in every menu: in File, opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours; in Tools, Cancel Compile sits with Compile; in View, Zoom sits before Theme.
 - **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.

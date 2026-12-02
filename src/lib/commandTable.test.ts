@@ -9,7 +9,7 @@ import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
 import { cancelCompile } from './compile';
 import { emit, emitFailure } from './events';
-import { GESTURES, chordCommand, chordLabel, shortcutRows } from './keymap';
+import { chordCommand, chordLabel, currentPlatform, gestures, shortcutRows } from './keymap';
 import { pruneRecentProjects } from './recentProjects';
 
 const ctx: MenuContext = {
@@ -369,6 +369,21 @@ describe('chords from the table', () => {
     expect(chordLabel({ key: 'ArrowRight', shift: true, alt: true })).toBe('Shift+Alt+Right');
     expect(chordLabel({ key: '=', mod: true })).toBe('Ctrl+=');
     expect(chordLabel({ key: '?', shift: 'any' })).toBe('?');
+  });
+
+  it('labels a chord with Apple symbols on a Mac', () => {
+    expect(chordLabel({ key: 'o', mod: true }, 'mac')).toBe('⌘O');
+    expect(chordLabel({ key: 'p', mod: true, shift: true }, 'mac')).toBe('⇧⌘P');
+    expect(chordLabel({ key: 'j', mod: true, alt: true }, 'mac')).toBe('⌥⌘J');
+    expect(chordLabel({ key: 'F12' }, 'mac')).toBe('F12');
+    expect(chordLabel({ key: 'ArrowRight', shift: true, alt: true }, 'mac')).toBe('⌥⇧→');
+    expect(chordLabel({ key: 'ArrowLeft', shift: true, alt: true }, 'mac')).toBe('⌥⇧←');
+    expect(chordLabel({ key: '=', mod: true }, 'mac')).toBe('⌘=');
+    expect(chordLabel({ key: '?', shift: 'any' }, 'mac')).toBe('?');
+  });
+
+  it('reads the platform as other without a navigator', () => {
+    expect(currentPlatform()).toBe('other');
     const accelerators = buildMenus(ctx, fakeGroups().g)
       .flatMap((s) => flat(s.commands))
       .filter((c) => c.accelerator)
@@ -406,7 +421,7 @@ describe('shortcut rows', () => {
     expect(rows.slice(0, chorded.length).map((r) => r.keys)).toEqual(
       chorded.map((r) => (r.chord ? chordLabel(r.chord) : '')),
     );
-    expect(rows.slice(chorded.length)).toEqual(GESTURES);
+    expect(rows.slice(chorded.length)).toEqual(gestures('other'));
     expect(rows.map((r) => r.label)).toEqual(
       expect.arrayContaining([
         'File › Open Project…',
@@ -421,6 +436,22 @@ describe('shortcut rows', () => {
     expect(rows.find((r) => r.label === 'Selection › Expand Selection')?.keys).toBe(
       'Shift+Alt+Right',
     );
+  });
+
+  it('spells the keys with Apple symbols on a Mac', () => {
+    const mac = shortcutRows('mac');
+    expect(mac.map((r) => r.label)).toEqual(rows.map((r) => r.label));
+    expect(mac.find((r) => r.label === 'View › Zoom › Zoom In')?.keys).toBe('⌘=');
+    expect(mac.find((r) => r.label === 'Selection › Expand Selection')?.keys).toBe('⌥⇧→');
+    expect(mac.find((r) => r.label === 'Tools › Compile')?.keys).toBe('⌘R');
+    expect(rows.find((r) => r.label === 'Tools › Compile')?.keys).toBe('Ctrl+R');
+    const keysOf = (rs: typeof rows, label: string) => rs.find((r) => r.label === label)?.keys;
+    expect(keysOf(mac, 'Next open file')).toBe('⌃Tab');
+    expect(keysOf(mac, 'Previous open file')).toBe('⌃⇧Tab');
+    expect(keysOf(mac, 'Go to Definition')).toBe('⌘click');
+    expect(keysOf(rows, 'Next open file')).toBe('Ctrl+Tab');
+    expect(keysOf(mac, 'SyncTeX: PDF → editor')).toBe('Click the PDF');
+    expect(keysOf(mac, 'Resize panes (splitter focused)')).toBe('← / →');
   });
 
   it('matches the menus: every accelerator is listed against its menu path', () => {
