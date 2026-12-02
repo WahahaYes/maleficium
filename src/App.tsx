@@ -583,6 +583,11 @@ export default function App({
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
             width={shell.layout.sideWidth}
+            onOpenProject={menuActions.openProject}
+            onNewFromTemplate={menuActions.newFromTemplate}
+            onWelcome={menuActions.showWelcome}
+            recents={recentProjects}
+            onOpenRecent={menuActions.openRecent}
           />
         }
         editor={

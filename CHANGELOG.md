@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **First launch says what to do next.** With no project open, the side column offers Open Project, New Project from Template and Open the Welcome Project, then your recent projects (hover for the full path), and the preview reads `No PDF yet. Compile with Ctrl+R.`
 - **Hide and show are icon buttons.** The preview's hide control sits at the right end of its PDF/Article tab row, and a collapsed preview leaves a narrow strip with a show button. The log's clear, collapse and expand buttons are icons with tooltips.
 - **The side column resizes.** Drag its right edge, or focus the edge and press the arrow keys, to set its width between 200 and 520 px; the width is remembered between launches. The outline's filter field fills its row and reads `Filter`.
 - **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
