@@ -12,9 +12,6 @@ type Buffers = Map<string, BufferState>;
 export const setBuffers: Dispatch<SetStateAction<Buffers>> = (next) =>
   workspace.mapBuffers(typeof next === 'function' ? next : () => next);
 
-/** The editor's text derives from the active buffer, so there is nothing to set. */
-export const setTex = (): void => {};
-
 /** Show `path`, keeping the kind of view. */
 export const setFileName = (path: string): void =>
   workspace.activate(path, workspace.get().active.kind);

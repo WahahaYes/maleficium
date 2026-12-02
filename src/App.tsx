@@ -33,7 +33,6 @@ import {
   setPreviewFile,
   setProjectId,
   setRoot,
-  setTex,
 } from './lib/workspaceLegacy';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
@@ -310,14 +309,7 @@ export default function App({
     setLog,
   });
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
-    projectId,
-    root,
     mainFile,
-    relInProject,
-    buffersRef,
-    setBuffers,
-    setTex,
-    fileNameRef,
   });
   const {
     currentLine,
