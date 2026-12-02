@@ -1,9 +1,10 @@
 // keymap.ts — keyboard chords.
 //
-// A command's chord is data on its row in the command table; `chordCommand`
-// matches a key event against the rows and `chordLabel` spells a chord for
-// menus. Chords are app-level (window keydown) and must not collide with
-// editing keys. Commands not yet in the table keep their own matchers here.
+// Every command's chord is data on its row in the command table;
+// `chordCommand` matches a key event against the rows and `chordLabel` spells
+// a chord for menus. Chords are app-level (window keydown) and must not
+// collide with editing keys. The matchers below `chordLabel` and `KEYMAP`
+// (the shortcuts dialog's list) are older paths for the same chords.
 
 import { allRows, type Chord, type ChordScope, type TableCommandId } from './commandTable';
 
@@ -79,7 +80,7 @@ export function chordCommand(e: KeyboardEvent): TableCommandId | null {
 
 /** A chord as menus show it: `Ctrl+Shift+P`. */
 export function chordLabel(chord: Chord): string {
-  const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key;
+  const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key.replace(/^Arrow/, '');
   return [chord.mod && 'Ctrl', chord.shift === true && 'Shift', chord.alt && 'Alt', key]
     .filter((part) => typeof part === 'string')
     .join('+');

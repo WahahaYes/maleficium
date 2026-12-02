@@ -1,12 +1,12 @@
-// commandActions.ts — binds the registry's CommandActions to the app. Each
-// group is a slice App already holds (mostly a hook's return value, passed
-// whole), so adding a command touches its group, not a flat deps list.
+// actionGroups.ts — what the command table's rows run against: the app's
+// actions in groups. Each group is a slice App already holds (mostly a hook's
+// return value, passed whole), so a command reaches its group, not a flat deps
+// list. Also the dialog names and the `blocked` event for refused commands.
 
-import type { CommandActions, ViewPreset } from './commands';
+import type { ViewPreset } from './commands';
 import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
-import { cancelCompile } from './compile';
-import { emit, emitFailure } from './events';
+import { emit } from './events';
 import type { CommandBlockedReason } from './generated/events';
 
 /** Modal dialogs the menus open; one shows at a time. */
@@ -28,7 +28,6 @@ export interface ActionGroups {
   /** useShellLayout. */
   shell: {
     setPreset: (p: Exclude<ViewPreset, 'custom'>) => void;
-    setTreeVisible: (v: boolean) => void;
     toggleTree: Run;
     togglePreview: Run;
     toggleLog: Run;
@@ -97,64 +96,4 @@ export function blocked(command: string, message: string, reason: CommandBlocked
     message,
     event: { action: 'command.blocked', command, reason },
   });
-}
-
-export function commandActions(g: ActionGroups): CommandActions {
-  const { active, shell, project, files, editor, compile, dialogs } = g;
-  // Menus discard results; async handlers report their own failures.
-  const fire = (f: Run) => () => void f();
-  return {
-    showWelcome: fire(project.openWelcome),
-    findInProject: fire(project.findInProject),
-    undoReplace: fire(project.undoReplace),
-    commandPalette: () => dialogs.palette('>'),
-
-    undoDelete: fire(files.handleUndo),
-    showHistory: fire(files.openHistory),
-    renameActive: () => {
-      if (active.inProject) dialogs.show('rename');
-      else
-        blocked(
-          'renameActive',
-          'Rename needs a project file (open one first)',
-          'not-a-project-file',
-        );
-    },
-    deleteActive: () => void files.handleDelete(active.path),
-
-    findInFile: () => editor.viewport()?.openFind(),
-    selectAll: () => editor.viewport()?.selectAll(),
-    expandSelection: () => editor.viewport()?.expandSelection(),
-    shrinkSelection: () => editor.viewport()?.shrinkSelection(),
-    goToDefinition: fire(editor.goToDefinition),
-    goToLine: () => dialogs.show('goToLine'),
-    pickOutlineSection: editor.pickSection,
-    toggleOutlinePick: editor.togglePick,
-
-    setPreset: shell.setPreset,
-    toggleTree: fire(shell.toggleTree),
-    togglePreview: fire(shell.togglePreview),
-    toggleLog: fire(shell.toggleLog),
-    toggleOutline: fire(shell.toggleOutline),
-    setTheme: g.appearance.setTheme,
-    setDensity: g.appearance.setDensity,
-    zoomPreview: compile.zoom,
-    showSettings: () => dialogs.show('settings'),
-    showWidgets: fire(dialogs.widgets),
-
-    compile: fire(compile.compile),
-    compileFile: () => void compile.handleCompileFile(active.path),
-    makeOffline: fire(compile.makeOffline),
-    showPrecheck: fire(compile.openPrecheck),
-    toggleAutoCompile: () => compile.setAutoCompile(!compile.autoCompile),
-    forwardSync: fire(compile.forwardSync),
-    cancelCompile: () => {
-      void cancelCompile().catch((e) =>
-        emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
-      );
-    },
-
-    showShortcuts: () => dialogs.show('shortcuts'),
-    showAbout: () => dialogs.show('about'),
-  };
 }

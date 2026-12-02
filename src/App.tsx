@@ -26,8 +26,8 @@ import { historyAvailability } from './lib/history.view';
 import type { ZoomAction } from './lib/zoom';
 import { useExport } from './hooks/useExport';
 import { useWidgetApproval } from './hooks/useWidgetApproval';
-import { buildMenus, type MenuContext } from './lib/commands';
-import type { ActionGroups } from './lib/commandActions';
+import { buildMenus, runCommand, type MenuContext } from './lib/commands';
+import type { ActionGroups } from './lib/actionGroups';
 import { FileHistory } from './lib/file-history';
 import { grantUntitledAccess } from './lib/projectAccess';
 import { useProjectReplace } from './hooks/useProjectReplace';
@@ -506,15 +506,7 @@ export default function App({
     else if (m.op === 'page') setPageNumber(m.page);
     else menuActionRef.current(m.id);
   });
-  menuActionRef.current = (id: string) => {
-    for (const sec of menuSections) {
-      const cmd = sec.commands.find((c) => c.id === id);
-      if (cmd && cmd.enabled && cmd.visible !== false) {
-        void cmd.run?.();
-        return;
-      }
-    }
-  };
+  menuActionRef.current = (id: string) => runCommand(id, menuCtx, actionGroups);
 
   const articleSync = useArticleSync({
     mainFile,

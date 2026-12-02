@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { AppDialog } from '../lib/commandActions';
+import type { AppDialog } from '../lib/actionGroups';
 import type { TemplateDialogMode } from '../components/TemplateDialogs';
 
 // What the menus open: one modal at a time, the file finder / command

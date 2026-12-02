@@ -4,7 +4,7 @@
 
 ### Changes
 
-- **The File menu lists its commands in groups.** Opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours.
+- **Menus list their commands in groups.** A divider separates the groups in every menu: in File, opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours; in Tools, Cancel Compile sits with Compile; in View, Zoom sits before Theme.
 - **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
 - **Live equations.** A `liveequation` is an equation whose numbers a reader can change: the PDF shows the values at their defaults, and the exported paper adds controls that recompute them in the text or, with `mode=widget`, in a frame of its own. See [Live equations](docs/INTERACTIVE-PAPERS.md#live-equations).
 - **Document params.** `\maleficiumparam{name}{default}[min,max,step]` outside an equation declares a number the whole paper shares, `\paramcontrol{name}` places its slider, and `bind={local=name}` hands it to a widget. The PDF shows the default; in the exported paper the text, live equations and bound widgets follow the control. `chart@1` sets the spec's param of the bound name. See [Document params](docs/INTERACTIVE-PAPERS.md#document-params).

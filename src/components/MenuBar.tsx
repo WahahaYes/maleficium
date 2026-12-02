@@ -2,11 +2,13 @@
 //
 // Renders section titles + open menu only; commands are data (no
 // per-command components). `checked` = radio/toggle state; `children` =
-// nested submenu (one level).
+// nested submenu (one level). A divider separates top-level rows of
+// different groups.
 
 import { useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import ListItemText from '@mui/material/ListItemText';
@@ -49,13 +51,23 @@ function itemRole(c: MenuCommand, inSubmenu: boolean) {
   return inSubmenu ? 'menuitemradio' : 'menuitemcheckbox';
 }
 
-function Row({ c, close }: { c: MenuCommand; close: () => void }) {
+function Row({
+  c,
+  close,
+  dividerBefore = false,
+}: {
+  c: MenuCommand;
+  close: () => void;
+  /** Draw a divider above the row (it starts a new group). */
+  dividerBefore?: boolean;
+}) {
   const [subAnchor, setSubAnchor] = useState<HTMLElement | null>(null);
   const subOpen = subAnchor != null;
 
   if (c.children && c.children.length > 0) {
     return (
       <>
+        {dividerBefore ? <Divider /> : null}
         <MenuItem
           role="menuitem"
           aria-haspopup="menu"
@@ -96,17 +108,20 @@ function Row({ c, close }: { c: MenuCommand; close: () => void }) {
   }
 
   return (
-    <MenuItem
-      role={itemRole(c, false)}
-      aria-checked={c.checked ?? undefined}
-      disabled={!c.enabled}
-      onClick={() => {
-        close();
-        void c.run?.();
-      }}
-    >
-      <RowContent c={c} />
-    </MenuItem>
+    <>
+      {dividerBefore ? <Divider /> : null}
+      <MenuItem
+        role={itemRole(c, false)}
+        aria-checked={c.checked ?? undefined}
+        disabled={!c.enabled}
+        onClick={() => {
+          close();
+          void c.run?.();
+        }}
+      >
+        <RowContent c={c} />
+      </MenuItem>
+    </>
   );
 }
 
@@ -167,8 +182,13 @@ export default function MenuBar({
           >
             {s.commands
               .filter((c) => c.visible !== false)
-              .map((c) => (
-                <Row key={c.id} c={c} close={close} />
+              .map((c, i, shown) => (
+                <Row
+                  key={c.id}
+                  c={c}
+                  close={close}
+                  dividerBefore={i > 0 && c.group !== shown[i - 1].group}
+                />
               ))}
           </Menu>
         </Box>

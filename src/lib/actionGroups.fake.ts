@@ -2,7 +2,7 @@
 // command table and of the bindings built from it.
 
 import { vi } from 'vitest';
-import type { ActionGroups } from './commandActions';
+import type { ActionGroups } from './actionGroups';
 
 export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
   const viewport = {
@@ -15,7 +15,6 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
     active: { path: '/p/a.tex', inProject: true, root: '/p', ...over },
     shell: {
       setPreset: vi.fn(),
-      setTreeVisible: vi.fn(),
       toggleTree: vi.fn(),
       togglePreview: vi.fn(),
       toggleLog: vi.fn(),
@@ -42,7 +41,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
       openHistory: vi.fn(),
     },
     editor: {
-      viewport: () => viewport,
+      viewport: (): typeof viewport | null => viewport,
       goToDefinition: vi.fn(),
       pickSection: vi.fn(),
       togglePick: vi.fn(),
