@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
+import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import Pane, { PaneSplitter } from './Pane';
 import type { useShellLayout } from '../hooks/useShellLayout';
 
 // The row under the menu bar: side column, its splitter, editor, splitter,
-// preview. A collapsed preview leaves a "show" stub.
+// preview. A collapsed preview leaves a stub holding a show-preview icon button.
 export default function WorkArea({
   shell,
   side,
@@ -43,7 +45,7 @@ export default function WorkArea({
       {!previewVisible ? (
         <Box
           sx={{
-            width: 48,
+            width: 36,
             flexShrink: 0,
             display: 'flex',
             alignItems: 'flex-start',
@@ -51,17 +53,14 @@ export default function WorkArea({
             pt: 1,
           }}
         >
-          <Button size="small" aria-label="Show preview" onClick={shell.showPreview}>
-            show
-          </Button>
+          <Tooltip title="Show preview">
+            <IconButton size="small" aria-label="Show preview" onClick={shell.showPreview}>
+              <ChevronLeftIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
         </Box>
       ) : (
         <Pane label="preview" ratio={editorVisible ? 1 - layout.editorRatio : 1}>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <Button size="small" aria-label="Hide preview" onClick={shell.collapsePreview}>
-              hide
-            </Button>
-          </Box>
           {preview}
         </Pane>
       )}

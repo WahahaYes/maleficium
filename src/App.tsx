@@ -643,6 +643,7 @@ export default function App({
             syncDisabled={compilePhase === 'compiling'}
             zoomActionRef={zoomActionRef}
             compiling={compilePhase === 'compiling'}
+            onHide={shell.collapsePreview}
             article={{
               src: article.src,
               loading: article.loading,
