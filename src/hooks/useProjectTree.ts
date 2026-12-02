@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { emit } from '../lib/events';
+import { emit, emitFailure } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { grantProjectAccess } from '../lib/projectAccess';
 import { getRecentProjects, pruneRecentProjects, touchRecentProject } from '../lib/recentProjects';
@@ -211,13 +211,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
             event: { action: 'index.open', files, ms: Math.round(performance.now() - t0) },
           }),
         (e: unknown) =>
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'system',
-            message: 'project index unavailable: ' + String(e).slice(0, 120),
-            event: { action: 'index.failed', root: canon, error: String(e).slice(0, 200) },
-          }),
+          emitFailure(
+            'fs',
+            'system',
+            'project index unavailable',
+            e,
+            { action: 'index.failed', root: canon },
+            'warn',
+          ),
       );
     await reloadTree(canon, false);
     setLog('opened ' + canon);

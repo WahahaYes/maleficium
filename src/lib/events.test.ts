@@ -118,4 +118,38 @@ describe('events bus', () => {
     const short = events.tailEvents(transport().snapshot().slice(0, 3));
     expect(short.map((e) => e.message)).toEqual(['m1', 'm2', 'm3']);
   });
+
+  describe('emitFailure', () => {
+    it('appends the cut error to the message and fills the event error field', () => {
+      const long = 'x'.repeat(300);
+      const e = events.emitFailure('fs', 'user', 'rename failed', long, {
+        action: 'file.rename-failed',
+        from: 'a.tex',
+      });
+      expect(e.message).toBe('rename failed: ' + 'x'.repeat(120));
+      expect(e.scope).toBe('fs');
+      expect(e.actor).toBe('user');
+      expect(e.kind).toBe('error');
+      expect(e.event).toEqual({
+        action: 'file.rename-failed',
+        from: 'a.tex',
+        error: 'x'.repeat(200),
+      });
+      expect(transport().snapshot()[transport().snapshot().length - 1]).toBe(e);
+    });
+
+    it('stringifies the thrown value and honours an overridden kind', () => {
+      const e = events.emitFailure(
+        'compile',
+        'system',
+        'cancel failed',
+        new Error('boom'),
+        { action: 'compile.cancel-failed' },
+        'warn',
+      );
+      expect(e.kind).toBe('warn');
+      expect(e.message).toBe('cancel failed: Error: boom');
+      expect(e.event).toEqual({ action: 'compile.cancel-failed', error: 'Error: boom' });
+    });
+  });
 });

@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { acknowledgeDisk, reloadBuffer, type BufferState } from '../lib/buffers';
-import { emit } from '../lib/events';
+import { emit, emitFailure } from '../lib/events';
 import { decideExternal, holdWrites } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
 
@@ -91,13 +91,7 @@ export function useExternalChanges(deps: UseExternalChangesDeps) {
       try {
         onDisk = await loadTex(path);
       } catch (e) {
-        emit({
-          scope: 'fs',
-          kind: 'error',
-          actor: 'user',
-          message: 'reload failed: ' + String(e).slice(0, 120),
-          event: { action: 'file.reload-failed', path, error: String(e).slice(0, 200) },
-        });
+        emitFailure('fs', 'user', 'reload failed', e, { action: 'file.reload-failed', path });
         return;
       }
       holdWrites(path, false);

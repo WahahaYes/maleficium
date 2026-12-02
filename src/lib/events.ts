@@ -5,7 +5,7 @@
 // nothing here declares an event shape of its own.
 
 import { transport } from './event-transport';
-import type { AppEvent, BusEvent } from './generated/events';
+import type { Actor, AppEvent, BusEvent, EventKind, EventScope } from './generated/events';
 
 /** An emit: `at` defaults to now. */
 type EmitInput = Omit<BusEvent, 'at'> & { at?: number };
@@ -14,6 +14,30 @@ export function emit(e: EmitInput): BusEvent {
   const full: BusEvent = { ...e, at: e.at ?? Date.now() };
   transport().publish(full);
   return full;
+}
+
+/** The actions whose payload reports a caught error in an `error` field. */
+export type FailureAction = Extract<AppEvent, { error: string }>['action'];
+
+/**
+ * Emit a caught error: the message is `message: <error>` cut to 120 characters
+ * of error, and the event's `error` field carries up to 200.
+ */
+export function emitFailure<A extends FailureAction>(
+  scope: EventScope,
+  actor: Actor,
+  message: string,
+  e: unknown,
+  event: Omit<Extract<AppEvent, { action: A }>, 'error'> & { action: A },
+  kind: Extract<EventKind, 'error' | 'warn'> = 'error',
+): BusEvent {
+  return emit({
+    scope,
+    kind,
+    actor,
+    message: message + ': ' + String(e).slice(0, 120),
+    event: { ...event, error: String(e).slice(0, 200) } as AppEvent,
+  });
 }
 
 /** The event's payload when it carries `action`, else null. */
