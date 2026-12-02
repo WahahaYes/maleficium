@@ -37,6 +37,13 @@ runs:
     - name: Engine
       shell: bash
       run: sh scripts/build-engine.sh
+    # The binary is installed in src-tauri/binaries, cached above. Its release
+    # build would otherwise ride in the job's rust cache (about 1 GiB, saved by
+    # whichever job missed the engine cache first) and is stale by the next
+    # engine rebuild, which a key change brings.
+    - name: Drop the engine's release build
+      shell: bash
+      run: rm -rf src-tauri/engine/target/release
     - name: Engine cache save
       if: github.ref == 'refs/heads/main' && steps.engine-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
