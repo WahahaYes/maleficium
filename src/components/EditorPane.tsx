@@ -9,7 +9,7 @@ import BufferTabs from './BufferTabs';
 import EditorViewport from './EditorViewport';
 
 // The editor column: file caption + main-file chip, buffer tabs, the editor
-// (or a placeholder for a large or binary file), and the compile log line.
+// (or a placeholder for a large or binary file).
 export default function EditorPane({
   fileLabel,
   dirty,
@@ -23,8 +23,6 @@ export default function EditorPane({
   largeFile,
   previewFile,
   viewport,
-  log,
-  logTitle,
   fileName,
 }: {
   fileName: string;
@@ -40,8 +38,6 @@ export default function EditorPane({
   largeFile: string | null;
   previewFile: string | null;
   viewport: ComponentProps<typeof EditorViewport>;
-  log: string;
-  logTitle?: string;
 }) {
   // Anchor for the main-file tie-break menu.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -112,9 +108,6 @@ export default function EditorPane({
           <EditorViewport {...viewport} />
         </Box>
       )}
-      <Typography variant="caption" title={logTitle} sx={{ display: 'block', mt: 1 }}>
-        {log}
-      </Typography>
     </Box>
   );
 }
