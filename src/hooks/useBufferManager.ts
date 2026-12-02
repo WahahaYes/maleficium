@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { useLatest } from './useLatest';
 import type { BufferState } from '../lib/buffers';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { saveTex } from '../lib/files';
 import { hasDir } from '../lib/paths';
 
@@ -42,12 +42,12 @@ export function useBufferManager(deps: UseBufferManagerDeps) {
             scope: 'fs',
             kind: 'error',
             actor: 'user',
-            message: `save failed: ${fileName} (${String(e).slice(0, 120)})`,
+            message: `save failed: ${fileName} (${errorText(e, 120)})`,
             event: {
               action: 'file.save-failed',
               path: fileName,
               trigger: 'close',
-              error: String(e).slice(0, 200),
+              error: errorText(e),
             },
           });
           return;
@@ -77,12 +77,12 @@ export function useBufferManager(deps: UseBufferManagerDeps) {
             scope: 'fs',
             kind: 'error',
             actor: 'user',
-            message: `save failed: ${fileName} (${String(e).slice(0, 120)})`,
+            message: `save failed: ${fileName} (${errorText(e, 120)})`,
             event: {
               action: 'file.save-failed',
               path: fileName,
               trigger: 'close',
-              error: String(e).slice(0, 200),
+              error: errorText(e),
             },
           });
           return false;

@@ -20,7 +20,7 @@ import { listDir1Level, loadTex, TreeEntry } from './lib/files';
 import { getOrCreateBuffer, updateBuffer, enforceBufferCap } from './lib/buffers';
 import { compileLogTitle } from './lib/compile';
 import { onPdf, type PreviewDoc } from './lib/preview-bus';
-import { emit } from './lib/events';
+import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
 import type { ZoomAction } from './lib/zoom';
@@ -229,7 +229,7 @@ export default function App({
         kind: 'error',
         actor: 'user',
         message: 'could not list ' + dir,
-        event: { action: 'tree.load-failed', dir, error: String(e).slice(0, 200) },
+        event: { action: 'tree.load-failed', dir, error: errorText(e) },
       });
       return [];
     }

@@ -8,7 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { emit, emitFailure } from '../lib/events';
+import { emit, emitFailure, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { grantProjectAccess } from '../lib/projectAccess';
 import { getRecentProjects, pruneRecentProjects, touchRecentProject } from '../lib/recentProjects';
@@ -70,7 +70,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
           kind: 'error',
           actor: 'system',
           message: 'could not list ' + r,
-          event: { action: 'tree.load-failed', dir: r, error: String(e).slice(0, 200) },
+          event: { action: 'tree.load-failed', dir: r, error: errorText(e) },
         });
         return;
       }
@@ -139,7 +139,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
             actor: 'system',
             message:
               'live file tracking unavailable: external changes need File > Reload from Disk',
-            event: { action: 'fs.watch-unavailable', root, error: String(e).slice(0, 200) },
+            event: { action: 'fs.watch-unavailable', root, error: errorText(e) },
           });
         },
       );
@@ -283,11 +283,11 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         scope: 'app',
         kind: 'error',
         actor: 'system',
-        message: 'welcome project unavailable: ' + String(e).slice(0, 200),
+        message: 'welcome project unavailable: ' + errorText(e),
         event: {
           action: 'template.create-failed',
           template: 'welcome',
-          error: String(e).slice(0, 200),
+          error: errorText(e),
         },
       });
     }

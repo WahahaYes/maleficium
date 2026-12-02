@@ -19,6 +19,11 @@ export function emit(e: EmitInput): BusEvent {
 /** The actions whose payload reports a caught error in an `error` field. */
 export type FailureAction = Extract<AppEvent, { error: string }>['action'];
 
+/** A caught value's text: `String(e)` cut to `max` characters. */
+export function errorText(e: unknown, max = 200): string {
+  return String(e).slice(0, max);
+}
+
 /**
  * Emit a caught error: the message is `message: <error>` cut to 120 characters
  * of error, and the event's `error` field carries up to 200.
@@ -35,8 +40,8 @@ export function emitFailure<A extends FailureAction>(
     scope,
     kind,
     actor,
-    message: message + ': ' + String(e).slice(0, 120),
-    event: { ...event, error: String(e).slice(0, 200) } as AppEvent,
+    message: message + ': ' + errorText(e, 120),
+    event: { ...event, error: errorText(e) } as AppEvent,
   });
 }
 

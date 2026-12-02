@@ -159,6 +159,15 @@ describe('events bus', () => {
     expect(events.compileDividerCaption('main.tex', at)).toBe(`Compile main.tex · ${time}`);
   });
 
+  describe('errorText', () => {
+    it('cuts at 200 by default, honours a length, and stringifies', () => {
+      expect(events.errorText('x'.repeat(300))).toBe('x'.repeat(200));
+      expect(events.errorText('x'.repeat(300), 120)).toBe('x'.repeat(120));
+      expect(events.errorText('short')).toBe('short');
+      expect(events.errorText(new Error('boom'))).toBe('Error: boom');
+    });
+  });
+
   describe('emitFailure', () => {
     it('appends the cut error to the message and fills the event error field', () => {
       const long = 'x'.repeat(300);
