@@ -5,71 +5,59 @@
 // user resolves (reload, or keep their edits). Writes to a conflicted path
 // are held until then.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { acknowledgeDisk, reloadBuffer, type BufferState } from '../lib/buffers';
+import { useCallback, useEffect, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
 import { decideExternal, holdWrites } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
+import { workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
-export interface UseExternalChangesDeps {
-  buffers: Map<string, BufferState>;
-  setBuffers: React.Dispatch<React.SetStateAction<Map<string, BufferState>>>;
-  fileName: string;
-  setTex: (v: string) => void;
-}
-
-export function useExternalChanges(deps: UseExternalChangesDeps) {
-  const { buffers, setBuffers, fileName, setTex } = deps;
+export function useExternalChanges() {
+  const buffers = useWorkspace((s) => s.buffers);
   const [conflicts, setConflicts] = useState<string[]>([]);
-  const live = useRef({ buffers, fileName });
-  live.current = { buffers, fileName };
 
-  const check = useCallback(
-    async (paths: readonly string[]) => {
-      for (const path of paths) {
-        const buf = live.current.buffers.get(path);
-        if (!buf) continue;
-        let onDisk: string;
-        try {
-          onDisk = await loadTex(path);
-        } catch {
-          continue; // gone or unreadable: the delete path reports it
-        }
-        const now = live.current.buffers.get(path);
-        if (!now) continue;
-        const action = decideExternal(now, onDisk);
-        if (action === 'none') continue;
-        if (action === 'sync') {
-          setBuffers((b) => acknowledgeDisk(b, path, onDisk));
-        } else if (action === 'reload') {
-          setBuffers((b) => reloadBuffer(b, path, onDisk));
-          if (path === live.current.fileName) setTex(onDisk);
-          emit({
-            scope: 'fs',
-            kind: 'info',
-            actor: 'system',
-            message: `reloaded ${path} (changed on disk, no unsaved edits)`,
-            event: { action: 'file.reload', path, chars: onDisk.length },
-          });
-        } else {
-          holdWrites(path, true);
-          setConflicts((c) => (c.includes(path) ? c : [...c, path]));
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'system',
-            message: `changed on disk with unsaved edits: ${path}`,
-            event: { action: 'file.external-conflict', path },
-          });
-        }
+  const check = useCallback(async (paths: readonly string[]) => {
+    for (const path of paths) {
+      const buf = workspace.get().buffers.get(path);
+      if (!buf) continue;
+      let onDisk: string;
+      try {
+        onDisk = await loadTex(path);
+      } catch {
+        continue; // gone or unreadable: the delete path reports it
       }
-    },
-    [setBuffers, setTex],
-  );
+      const now = workspace.get().buffers.get(path);
+      if (!now) continue;
+      const action = decideExternal(now, onDisk);
+      if (action === 'none') continue;
+      if (action === 'sync') {
+        workspace.acknowledgeDisk(path, onDisk);
+      } else if (action === 'reload') {
+        workspace.reload(path, onDisk);
+        emit({
+          scope: 'fs',
+          kind: 'info',
+          actor: 'system',
+          message: `reloaded ${path} (changed on disk, no unsaved edits)`,
+          event: { action: 'file.reload', path, chars: onDisk.length },
+        });
+      } else {
+        holdWrites(path, true);
+        setConflicts((c) => (c.includes(path) ? c : [...c, path]));
+        emit({
+          scope: 'fs',
+          kind: 'warn',
+          actor: 'system',
+          message: `changed on disk with unsaved edits: ${path}`,
+          event: { action: 'file.external-conflict', path },
+        });
+      }
+    }
+  }, []);
 
   // Missed or unavailable watch events: re-check everything open on focus.
   useEffect(() => {
-    const onFocus = () => void check([...live.current.buffers.keys()]);
+    const onFocus = () => void check([...workspace.get().buffers.keys()]);
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [check]);
@@ -97,8 +85,7 @@ export function useExternalChanges(deps: UseExternalChangesDeps) {
       holdWrites(path, false);
       setConflicts((c) => c.filter((p) => p !== path));
       if (choice === 'reload') {
-        setBuffers((b) => reloadBuffer(b, path, onDisk));
-        if (path === live.current.fileName) setTex(onDisk);
+        workspace.reload(path, onDisk);
         emit({
           scope: 'fs',
           kind: 'success',
@@ -107,7 +94,7 @@ export function useExternalChanges(deps: UseExternalChangesDeps) {
           event: { action: 'file.reload', path, chars: onDisk.length },
         });
       } else {
-        setBuffers((b) => acknowledgeDisk(b, path, onDisk));
+        workspace.acknowledgeDisk(path, onDisk);
         emit({
           scope: 'fs',
           kind: 'info',
@@ -117,7 +104,7 @@ export function useExternalChanges(deps: UseExternalChangesDeps) {
         });
       }
     },
-    [conflicts, setBuffers, setTex],
+    [conflicts],
   );
 
   return { conflicts, checkExternal: check, resolveExternal: resolve };

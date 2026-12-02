@@ -117,12 +117,7 @@ export default function App({
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
   const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
-  const { conflicts, checkExternal, resolveExternal } = useExternalChanges({
-    buffers,
-    setBuffers,
-    fileName,
-    setTex,
-  });
+  const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
   // Revision history: app-local, keyed by the backend-minted project id.
   const history = useRevisionHistory({
