@@ -6,7 +6,7 @@ import type { CommandActions, ViewPreset } from './commands';
 import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
 import { cancelCompile } from './compile';
-import { emit } from './events';
+import { emit, emitFailure } from './events';
 import type { CommandBlockedReason } from './generated/events';
 import { pruneRecentProjects } from './recentProjects';
 
@@ -168,13 +168,7 @@ export function commandActions(g: ActionGroups): CommandActions {
     forwardSync: fire(compile.forwardSync),
     cancelCompile: () => {
       void cancelCompile().catch((e) =>
-        emit({
-          scope: 'compile',
-          kind: 'error',
-          actor: 'user',
-          message: 'cancel failed: ' + String(e).slice(0, 120),
-          event: { action: 'compile.cancel-failed', error: String(e).slice(0, 200) },
-        }),
+        emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
       );
     },
 

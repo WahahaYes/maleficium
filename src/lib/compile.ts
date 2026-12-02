@@ -132,14 +132,30 @@ export function readinessLine(r: OfflineReadiness): { kind: EventKind; message: 
   };
 }
 
+/** Whether a failed compile's log already carries the sentence for its missing dependency. */
+function logNamesMissing(r: CompileResult): boolean {
+  return !r.ok && r.missing !== null && r.log.includes(describeMissing(r.missing));
+}
+
 /**
- * The compile status line: the main file a run compiled, or its failure. A
- * drift warning leads the line. The pdf path is app-internal, so it stays out
- * of the line (see `compileLogTitle`); the event log still records it.
+ * The compile status line: the main file a run compiled, or its failure. The
+ * sentence for a missing dependency (a drift warning included) leads the line,
+ * unless a failed run's log already says it. The pdf path is app-internal, so
+ * it stays out of the line (see `compileLogTitle`); the event log still
+ * records it.
  */
 export function compileLogText(r: CompileResult, mainRel?: string | null): string {
   const body = r.ok ? (mainRel ? 'compiled ' + mainRel : 'compiled') : r.log;
-  return r.missing ? `${describeMissing(r.missing)}\n${body}` : body;
+  if (!r.missing || logNamesMissing(r)) return body;
+  return `${describeMissing(r.missing)}\n${body}`;
+}
+
+/**
+ * The message of a failed compile's finish row: the log, or a short line when
+ * the log is the sentence the `compile.missing` row above it already shows.
+ */
+export function failureLine(r: CompileResult): string {
+  return logNamesMissing(r) ? 'compile failed' : r.log;
 }
 
 /** The latest successful run: its status line and the pdf it wrote. */

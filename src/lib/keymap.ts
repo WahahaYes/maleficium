@@ -89,7 +89,8 @@ export type MenuChordId =
 /**
  * Menu-owned chords: the registry id, or null. Inside the editor, Ctrl+A and
  * Ctrl+F stay with CodeMirror (same behavior as the menu command), so they
- * are claimed only when focus is outside it.
+ * are claimed only when focus is outside it. Ctrl+A also stays with a text
+ * field, where it selects that field's text.
  */
 export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   const mod = e.ctrlKey || e.metaKey;
@@ -109,7 +110,7 @@ export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   if (k === 'g' && !e.shiftKey) return 'selection.go-to-line';
   if (k === 'h' && !e.shiftKey) return 'history.show';
   if (k === 'p') return e.shiftKey ? 'view.command-palette' : 'file.quick-open';
-  if (k === 'a' && !e.shiftKey && !inEditor) return 'selection.select-all';
+  if (k === 'a' && !e.shiftKey && !inEditor && !isTextTarget(t)) return 'selection.select-all';
   if (k === 'f' && !e.shiftKey && !inEditor) return 'edit.find';
   if (k === 'f' && e.shiftKey) return 'search.find-in-project';
   return null;
