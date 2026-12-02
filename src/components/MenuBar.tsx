@@ -16,6 +16,39 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import type { MenuCommand, MenuSection } from '../lib/commands';
 import { typeScale } from '../lib/theme';
 
+/** A row's contents: check slot, label, then the chevron (submenu parent) or accelerator. */
+function RowContent({ c, submenu = false }: { c: MenuCommand; submenu?: boolean }) {
+  return (
+    <>
+      {c.checked != null ? (
+        c.checked ? (
+          <CheckIcon fontSize="small" />
+        ) : (
+          <Box sx={{ width: 20 }} />
+        )
+      ) : null}
+      <ListItemText>{c.label}</ListItemText>
+      {submenu ? (
+        <ChevronRightIcon fontSize="small" color="action" />
+      ) : c.accelerator ? (
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ ml: 3, fontFamily: typeScale.uiMonoFamily }}
+        >
+          {c.accelerator}
+        </Typography>
+      ) : null}
+    </>
+  );
+}
+
+/** Plain actions are menuitem; a boolean `checked` makes a radio in a submenu, a checkbox at top level. */
+function itemRole(c: MenuCommand, inSubmenu: boolean) {
+  if (c.checked === undefined) return 'menuitem';
+  return inSubmenu ? 'menuitemradio' : 'menuitemcheckbox';
+}
+
 function Row({ c, close }: { c: MenuCommand; close: () => void }) {
   const [subAnchor, setSubAnchor] = useState<HTMLElement | null>(null);
   const subOpen = subAnchor != null;
@@ -33,15 +66,7 @@ function Row({ c, close }: { c: MenuCommand; close: () => void }) {
             if (c.enabled) setSubAnchor(e.currentTarget);
           }}
         >
-          {c.checked != null ? (
-            c.checked ? (
-              <CheckIcon fontSize="small" />
-            ) : (
-              <Box sx={{ width: 20 }} />
-            )
-          ) : null}
-          <ListItemText>{c.label}</ListItemText>
-          <ChevronRightIcon fontSize="small" color="action" />
+          <RowContent c={c} submenu />
         </MenuItem>
         <Menu
           open={subOpen && c.enabled}
@@ -53,7 +78,7 @@ function Row({ c, close }: { c: MenuCommand; close: () => void }) {
           {c.children.map((k, i) => (
             <MenuItem
               key={`${k.id}-${i}`}
-              role="menuitemradio"
+              role={itemRole(k, true)}
               aria-checked={k.checked ?? undefined}
               disabled={!k.enabled}
               onClick={() => {
@@ -62,23 +87,7 @@ function Row({ c, close }: { c: MenuCommand; close: () => void }) {
                 void k.run?.();
               }}
             >
-              {k.checked != null ? (
-                k.checked ? (
-                  <CheckIcon fontSize="small" />
-                ) : (
-                  <Box sx={{ width: 20 }} />
-                )
-              ) : null}
-              <ListItemText>{k.label}</ListItemText>
-              {k.accelerator ? (
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ ml: 3, fontFamily: typeScale.uiMonoFamily }}
-                >
-                  {k.accelerator}
-                </Typography>
-              ) : null}
+              <RowContent c={k} />
             </MenuItem>
           ))}
         </Menu>
@@ -88,30 +97,15 @@ function Row({ c, close }: { c: MenuCommand; close: () => void }) {
 
   return (
     <MenuItem
-      role="menuitem"
+      role={itemRole(c, false)}
+      aria-checked={c.checked ?? undefined}
       disabled={!c.enabled}
       onClick={() => {
         close();
         void c.run?.();
       }}
     >
-      {c.checked != null ? (
-        c.checked ? (
-          <CheckIcon fontSize="small" />
-        ) : (
-          <Box sx={{ width: 20 }} />
-        )
-      ) : null}
-      <ListItemText>{c.label}</ListItemText>
-      {c.accelerator ? (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ ml: 3, fontFamily: typeScale.uiMonoFamily }}
-        >
-          {c.accelerator}
-        </Typography>
-      ) : null}
+      <RowContent c={c} />
     </MenuItem>
   );
 }

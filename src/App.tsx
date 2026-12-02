@@ -642,16 +642,18 @@ export default function App({
             syncDisabled={compilePhase === 'compiling'}
             zoomActionRef={zoomActionRef}
             compiling={compilePhase === 'compiling'}
-            articleSrc={article.src}
-            articleLoading={article.loading}
-            articleError={article.error}
-            canLoadArticle={mainDoc != null && pdfUrl != null}
-            onLoadArticle={articleSync.loadNow}
-            articleAnchor={articleSync.anchor}
-            onArticleSync={articleSync.onSync}
-            onApproveArticle={articleSync.onApproveRequest}
-            approvalText={articleSync.approvalText}
-            onReviewApprovals={widgetApproval.openPanel}
+            article={{
+              src: article.src,
+              loading: article.loading,
+              error: article.error,
+              canLoad: mainDoc != null && pdfUrl != null,
+              onLoad: articleSync.loadNow,
+              anchor: articleSync.anchor,
+              onSync: articleSync.onSync,
+              onApproveRequest: articleSync.onApproveRequest,
+              approvalText: articleSync.approvalText,
+              onReviewApprovals: widgetApproval.openPanel,
+            }}
           />
         }
       />

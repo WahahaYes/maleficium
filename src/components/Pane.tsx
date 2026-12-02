@@ -1,18 +1,14 @@
 // Pane.tsx — split wrapper (CSS split, no custom widget library).
 //
-// Ratios are scalars (editorRatio/previewRatio 0..1); resizing never
-// grows content layers.
+// The ratio is a scalar (0..1); resizing never grows content layers.
 
 import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
-import { type ReactNode, useCallback, useRef } from 'react';
+import { type ReactNode, useRef } from 'react';
 
 export interface PaneProps {
   children: ReactNode;
   ratio: number;
-  onRatio: (r: number) => void;
-  minRatio?: number;
-  maxRatio?: number;
   label: string;
 }
 
@@ -67,22 +63,7 @@ export function PaneSplitter({
   );
 }
 
-export default function Pane({
-  children,
-  ratio,
-  onRatio,
-  minRatio = 0.2,
-  maxRatio = 0.8,
-  label,
-}: PaneProps) {
-  const handleDrag = useCallback(
-    (dx: number) => {
-      const w = window.innerWidth || 1000;
-      onRatio(Math.min(maxRatio, Math.max(minRatio, ratio + dx / w)));
-    },
-    [ratio, onRatio, minRatio, maxRatio],
-  );
-
+export default function Pane({ children, ratio, label }: PaneProps) {
   return (
     <Box
       sx={{
@@ -97,10 +78,6 @@ export default function Pane({
       data-pane={label}
     >
       {children}
-      <Box sx={{ display: 'none' }} data-splitter={label}>
-        {/* splitter handle rendered by parent between panes */}
-        <PaneSplitter onDrag={handleDrag} />
-      </Box>
     </Box>
   );
 }

@@ -74,9 +74,11 @@
 ### Fixes
 
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
+- **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** In the editor, the shortcuts the Selection menu shows for Expand Selection and Shrink Selection ran CodeMirror's syntax selection instead of those commands.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
 - **Ctrl+A in a text field selects that field's text.** In the file filter, the search field and dialog fields it no longer selects the editor's document; outside any text field it still runs Select All.
 - **Posters and renders say what a headless host needs.** On Linux with no display, `runtime_read` `render` and compile-time posters say they need a desktop session (or `xvfb-run`), that validate, install and live export still work, and to ask the user to render or approve the runtime instead. A render that times out names the bridge step it waited for.
+- **Screen readers announce plain submenu entries as menu items.** Entries such as File > Open Recent and Export Paper Bundle were announced as radio buttons; only entries with a checked state are now, and top-level toggles are announced as checkboxes.
 
 ### For contributors
 

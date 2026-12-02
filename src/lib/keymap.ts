@@ -96,6 +96,12 @@ export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   const mod = e.ctrlKey || e.metaKey;
   const t = e.target as HTMLElement | null;
   const inEditor = !!t?.closest?.('.cm-editor');
+  // Expand and shrink take Shift+Alt with an arrow and no Ctrl, in the editor
+  // only: elsewhere the keys stay with the focused field.
+  const arrow = e.key === 'ArrowRight' || e.key === 'ArrowLeft';
+  if (inEditor && e.shiftKey && e.altKey && !mod && arrow) {
+    return e.key === 'ArrowRight' ? 'selection.expand' : 'selection.shrink';
+  }
   if (!mod || e.altKey) return null;
   const k = e.key.toLowerCase();
   if (k === 'o' && !e.shiftKey) return 'file.open-project';
@@ -107,9 +113,6 @@ export function menuChordId(e: KeyboardEvent): MenuChordId | null {
   if (k === 'a' && !e.shiftKey && !inEditor && !isTextTarget(t)) return 'selection.select-all';
   if (k === 'f' && !e.shiftKey && !inEditor) return 'edit.find';
   if (k === 'f' && e.shiftKey) return 'search.find-in-project';
-  if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.altKey) {
-    return e.key === 'ArrowRight' ? 'selection.expand' : 'selection.shrink';
-  }
   return null;
 }
 

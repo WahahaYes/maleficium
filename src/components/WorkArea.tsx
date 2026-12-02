@@ -22,11 +22,7 @@ export default function WorkArea({
     <Box sx={{ display: 'flex', flex: 1, minHeight: 0, overflowX: 'auto' }}>
       {shell.treeVisible && side}
       {editorVisible ? (
-        <Pane
-          label="editor"
-          ratio={previewVisible ? layout.editorRatio : 1}
-          onRatio={shell.setEditorRatio}
-        >
+        <Pane label="editor" ratio={previewVisible ? layout.editorRatio : 1}>
           {editor}
         </Pane>
       ) : null}
@@ -53,11 +49,7 @@ export default function WorkArea({
           </Button>
         </Box>
       ) : (
-        <Pane
-          label="preview"
-          ratio={editorVisible ? layout.previewRatio : 1}
-          onRatio={shell.setPreviewRatio}
-        >
+        <Pane label="preview" ratio={editorVisible ? 1 - layout.editorRatio : 1}>
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button size="small" aria-label="Hide preview" onClick={shell.collapsePreview}>
               hide

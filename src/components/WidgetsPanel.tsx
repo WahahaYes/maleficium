@@ -16,7 +16,9 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
+import { alpha, type Theme } from '@mui/material/styles';
 import type { WidgetReview } from '../lib/generated/api';
+import { typeScale } from '../lib/theme';
 import type { RuntimeModel, RuntimeState, WidgetsModel, WidgetsState } from '../lib/widgetApproval';
 import {
   AUTO_APPROVE_WARNING,
@@ -44,11 +46,11 @@ const CHIP_COLOR: Record<RowState, 'success' | 'warning' | 'default' | 'error'> 
   revoked: 'error',
 };
 
-const LINE_BG: Record<DiffLine['kind'], string> = {
-  same: 'transparent',
-  add: 'rgba(46,160,67,0.22)',
-  del: 'rgba(248,81,73,0.22)',
-  gap: 'transparent',
+const LINE_BG: Record<DiffLine['kind'], (t: Theme) => string> = {
+  same: () => 'transparent',
+  add: (t) => alpha(t.palette.success.main, 0.22),
+  del: (t) => alpha(t.palette.error.main, 0.22),
+  gap: () => 'transparent',
 };
 const LINE_MARK: Record<DiffLine['kind'], string> = { same: ' ', add: '+', del: '-', gap: '' };
 
@@ -78,8 +80,8 @@ function Diff({ testId, review }: { testId: string; review: WidgetReview | undef
               component="pre"
               sx={{
                 m: 0,
-                fontFamily: 'monospace',
-                fontSize: 12,
+                fontFamily: typeScale.uiMonoFamily,
+                fontSize: typeScale.dense,
                 overflowX: 'auto',
                 border: 1,
                 borderColor: 'divider',
