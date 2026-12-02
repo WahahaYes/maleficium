@@ -58,7 +58,9 @@ export function useSaveFile({
           },
         });
       } else {
-        await saveTexToDisk(fileName, tex);
+        // A cancelled dialog saved nothing: the text stays unsaved.
+        if (!(await saveTexToDisk(fileName, tex))) return;
+        setBuffers((b) => markSaved(b, fileName));
         setLog('saved ' + fileName);
         emit({
           scope: 'fs',

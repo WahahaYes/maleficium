@@ -192,13 +192,14 @@ export async function saveTex(
   });
 }
 
-export async function saveTexToDisk(name: string, content: string): Promise<void> {
+/** False when the user cancelled the dialog; a browser download counts as saved. */
+export async function saveTexToDisk(name: string, content: string): Promise<boolean> {
+  let path: string | null;
   try {
-    const path = await dialog().saveFile({
+    path = await dialog().saveFile({
       defaultPath: name,
       filters: [{ name: 'LaTeX', extensions: ['tex'] }],
     });
-    if (path) await fs().writeText(path, content);
   } catch {
     // No native save dialog (plain browser): hand the text over as a download.
     const blob = new Blob([content], { type: 'text/plain' });
@@ -208,5 +209,9 @@ export async function saveTexToDisk(name: string, content: string): Promise<void
     anchor.download = name;
     anchor.click();
     URL.revokeObjectURL(url);
+    return true;
   }
+  if (!path) return false;
+  await fs().writeText(path, content);
+  return true;
 }

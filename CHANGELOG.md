@@ -86,6 +86,7 @@
 
 ### Fixes
 
+- **Saving the untitled document tells the truth.** Cancelling its save dialog no longer reports "saved", a completed save clears its unsaved mark, and a write that fails says "save failed" instead of passing silently.
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
 - **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** In the editor, the shortcuts the Selection menu shows for Expand Selection and Shrink Selection ran CodeMirror's syntax selection instead of those commands.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
