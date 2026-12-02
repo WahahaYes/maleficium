@@ -4,6 +4,9 @@
 
 ### Changes
 
+- **Shortcut labels follow the platform.** On macOS, menus, the command palette and the shortcuts list show `⌘`, `⇧` and `⌥` where they showed Ctrl, Shift and Alt.
+- **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
+- **Menus list their commands in groups.** A divider separates the groups in every menu: in File, opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours; in Tools, Cancel Compile sits with Compile; in View, Zoom sits before Theme.
 - **First launch says what to do next.** With no project open, the side column offers Open Project, New Project from Template and Open the Welcome Project, then your recent projects (hover for the full path), and the preview reads `No PDF yet. Compile with Ctrl+R.`
 - **Hide and show are icon buttons.** The preview's hide control sits at the right end of its PDF/Article tab row, and a collapsed preview leaves a narrow strip with a show button. The log's clear, collapse and expand buttons are icons with tooltips.
 - **The side column resizes.** Drag its right edge, or focus the edge and press the arrow keys, to set its width between 200 and 520 px; the width is remembered between launches. The outline's filter field fills its row and reads `Filter`.

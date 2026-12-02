@@ -26,8 +26,8 @@ import { historyAvailability } from './lib/history.view';
 import type { ZoomAction } from './lib/zoom';
 import { useExport } from './hooks/useExport';
 import { useWidgetApproval } from './hooks/useWidgetApproval';
-import { buildMenus, type MenuContext } from './lib/commands';
-import { commandActions } from './lib/commandActions';
+import { buildMenus, runCommand, type MenuContext } from './lib/commands';
+import type { ActionGroups } from './lib/actionGroups';
 import { FileHistory } from './lib/file-history';
 import { grantUntitledAccess } from './lib/projectAccess';
 import { useProjectReplace } from './hooks/useProjectReplace';
@@ -68,7 +68,6 @@ export default function App({
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
-  const { toggleTree } = shell;
   const [tex, setTex] = useState(HELLO);
   const { root, projectId, rootRef, projectIdRef, setRootNow, setProjectIdNow, relInProject } =
     useProjectRoot();
@@ -181,13 +180,7 @@ export default function App({
   const zoomActionRef = useRef<((a: ZoomAction) => void) | null>(null);
   useGlobalKeymap(
     {
-      compile: () => void compileRef.current(),
-      goToDefinition: () => nav.goToDefinitionRef.current(),
-      forwardSync: () => void forwardSyncRef.current(),
-      zoom: (z) => zoomActionRef.current?.(z),
       menuAction: (id) => menuActionRef.current(id),
-      showShortcuts: () => dialogs.show('shortcuts'),
-      toggleTree,
       select: (path) => void handleSelectRef.current(path),
     },
     buffersRef,
@@ -452,7 +445,7 @@ export default function App({
     density,
     recentProjects,
   };
-  const menuActions = commandActions({
+  const actionGroups: ActionGroups = {
     active: { path: fileName, inProject: isProjectFile(fileName), root },
     shell,
     appearance: { setTheme: onThemeMode, setDensity: onDensityMode },
@@ -497,8 +490,8 @@ export default function App({
     },
     exporter,
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
-  });
-  const menuSections = buildMenus(menuCtx, menuActions);
+  };
+  const menuSections = buildMenus(menuCtx, actionGroups);
   useDevCamera((m) => {
     if (m.op === 'open') {
       if (root) void handleSelectRef.current(joinPath(root, m.rel));
@@ -506,15 +499,7 @@ export default function App({
     else if (m.op === 'page') setPageNumber(m.page);
     else menuActionRef.current(m.id);
   });
-  menuActionRef.current = (id: string) => {
-    for (const sec of menuSections) {
-      const cmd = sec.commands.find((c) => c.id === id);
-      if (cmd && cmd.enabled && cmd.visible !== false) {
-        void cmd.run?.();
-        return;
-      }
-    }
-  };
+  menuActionRef.current = (id: string) => runCommand(id, menuCtx, actionGroups);
 
   const articleSync = useArticleSync({
     mainFile,
@@ -583,11 +568,11 @@ export default function App({
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
             width={shell.layout.sideWidth}
-            onOpenProject={menuActions.openProject}
-            onNewFromTemplate={menuActions.newFromTemplate}
-            onWelcome={menuActions.showWelcome}
+            onOpenProject={() => menuActionRef.current('file.open-project')}
+            onNewFromTemplate={() => menuActionRef.current('file.new-from-template')}
+            onWelcome={() => menuActionRef.current('help.welcome')}
             recents={recentProjects}
-            onOpenRecent={menuActions.openRecent}
+            onOpenRecent={(r) => void openRoot(r)}
           />
         }
         editor={

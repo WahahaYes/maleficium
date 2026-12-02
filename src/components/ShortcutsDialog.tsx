@@ -1,6 +1,7 @@
 // ShortcutsDialog.tsx — discoverable keymap (`?` toolbar button).
 //
-// Static table; unmounted when closed.
+// Lists every command's chord by its menu path, then the fixed gestures;
+// unmounted when closed.
 
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -9,7 +10,7 @@ import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableRow from '@mui/material/TableRow';
-import { KEYMAP } from '../lib/keymap';
+import { shortcutRows } from '../lib/keymap';
 import { typeScale } from '../lib/theme';
 
 export default function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -19,8 +20,8 @@ export default function ShortcutsDialog({ open, onClose }: { open: boolean; onCl
       <DialogContent>
         <Table size="small">
           <TableBody>
-            {KEYMAP.map((k) => (
-              <TableRow key={k.id}>
+            {shortcutRows().map((k) => (
+              <TableRow key={k.label}>
                 <TableCell>{k.label}</TableCell>
                 <TableCell align="right" sx={{ fontFamily: typeScale.uiMonoFamily }}>
                   {k.keys}
