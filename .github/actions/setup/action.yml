@@ -111,6 +111,14 @@ runs:
           src-tauri/engine
         key: ${{ inputs.rust-key }}
         save-if: ${{ inputs.rust-save }}
+    - name: Probe restored rust caches (temporary)
+      shell: bash
+      run: |
+        for t in src-tauri/target src-tauri/engine/target; do
+          echo "== $t"; du -sh "$t" 2>/dev/null || echo absent
+          du -h --max-depth=2 "$t" 2>/dev/null | sort -h | tail -8
+          for p in "$t"/*/build "$t"/*/deps; do [ -d "$p" ] && { echo "-- largest in $p"; du -s "$p"/* 2>/dev/null | sort -n | tail -6 | awk '{printf "%6d MiB %s\n", $1/1024, $2}'; }; done
+        done
     - uses: ./.github/actions/npm
       if: inputs.with-npm == 'true'
     - uses: ./.github/actions/engine
