@@ -32,7 +32,7 @@ for f in squashfs-root/usr/lib/libwayland-*; do
     [ -e "$f" ] && { echo "repack-appimage: libwayland still bundled" >&2; exit 1; }
 done
 
-PATH="$WORK/tool/appimagetool-prefix/usr/bin:$PATH" ARCH=x86_64 "$TOOL" --no-appstream --runtime-file runtime squashfs-root repacked.AppImage >/dev/null 2>&1 \
+PATH="$WORK/tool/appimagetool-prefix/usr/bin:$PATH" ARCH=x86_64 "$TOOL" --no-appstream --runtime-file runtime squashfs-root repacked.AppImage \
     || { echo "repack-appimage: appimagetool failed" >&2; exit 1; }
 chmod 755 repacked.AppImage
 mv repacked.AppImage "$IMG"
