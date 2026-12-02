@@ -97,12 +97,15 @@ export default function OutlineView({
       <Box sx={{ display: 'flex', gap: 0.5, px: 1, pb: 0.5 }}>
         <TextField
           size="small"
-          fullWidth
-          placeholder="Filter symbols"
+          placeholder="Filter"
           aria-label="Filter symbols"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          sx={{ '& .MuiInputBase-input': { py: 0.5, fontSize: typeScale.dense } }}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            '& .MuiInputBase-input': { py: 0.5, fontSize: typeScale.dense },
+          }}
         />
         <ToggleButtonGroup
           size="small"
