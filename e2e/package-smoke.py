@@ -30,6 +30,9 @@ What it does NOT cover: how anything looks or behaves under input.
 Usage: python3 e2e/package-smoke.py <artifact-dir> [--image IMAGE | --in-container]
 Needs: python3 3.9+; Linux: docker. A first launch needs no recent
 projects, so macOS and Windows expect a fresh user (CI runners are).
+APT_MIRROR=<url> (an Ubuntu archive, e.g. http://azure.archive.ubuntu.com/ubuntu)
+points the Linux containers' apt there instead of the image's own hosts; CI
+sets it to the runner's mirror. Container apt retries a failed download.
 """
 import argparse, atexit, contextlib, glob, json, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, time
 
@@ -234,11 +237,34 @@ def probes_then_leaks(leaks, probes):
 # ---- per OS ----------------------------------------------------------------
 
 
+# Prepares apt in a clean container before its first update: retries, and
+# APT_MIRROR (passed through by docker -e) in place of the archive and
+# security hosts the image names.
+APT_PREP = (
+    "export DEBIAN_FRONTEND=noninteractive; "
+    "echo 'Acquire::Retries \"5\";' >/etc/apt/apt.conf.d/80-retries; "
+    'if [ -n "${APT_MIRROR:-}" ]; then '
+    "for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do "
+    '[ -f "$f" ] && sed -i -E "s#https?://(archive|security)\\.ubuntu\\.com/ubuntu/?#${APT_MIRROR%/}/#g" "$f"; '
+    "done; "
+    'echo "apt mirror: $APT_MIRROR"; '
+    "fi; "
+)
+
+
+def container(dir, image, *mounts):
+    """docker run argv for a clean `image` with the artifacts at /pkg and APT_MIRROR passed in."""
+    argv = ["docker", "run", "--rm", "-e", "APT_MIRROR", "-v", "%s:/pkg:ro" % os.path.abspath(dir)]
+    for m in mounts:
+        argv += ["-v", m]
+    return argv + [image]
+
+
 def linux_in_container(dir, image):
     """Re-run this script inside a clean `image` against the same artifacts."""
-    run(["docker", "run", "--rm", "-v", "%s:/pkg:ro" % os.path.abspath(dir), "-v", "%s:/e2e:ro" % HERE, image,
-         "bash", "-c", "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq python3 >/dev/null"
-         " && python3 /e2e/package-smoke.py /pkg --in-container"])
+    run(container(dir, image, "%s:/e2e:ro" % HERE) + [
+        "bash", "-c", APT_PREP + "apt-get update -qq && apt-get install -y -qq python3 >/dev/null"
+        " && python3 /e2e/package-smoke.py /pkg --in-container"])
 
 
 # Releases whose apt must be able to resolve the .deb's Depends (the main run installs it on --image).
@@ -247,8 +273,8 @@ LINUX_RESOLVE_ON = ["ubuntu:26.04"]
 
 def linux_resolves_on(dir, image):
     """Dry-run the .deb install on `image`: its Depends exist there, by name."""
-    run(["docker", "run", "--rm", "-v", "%s:/pkg:ro" % os.path.abspath(dir), image, "bash", "-c",
-         "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -s -y /pkg/Maleficium_*_amd64.deb >/dev/null"])
+    run(container(dir, image) + [
+        "bash", "-c", APT_PREP + "apt-get update -qq && apt-get install -s -y /pkg/Maleficium_*_amd64.deb >/dev/null"])
     say("deb resolves its Depends on %s" % image)
 
 
