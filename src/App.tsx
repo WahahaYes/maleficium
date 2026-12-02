@@ -568,11 +568,11 @@ export default function App({
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
             width={shell.layout.sideWidth}
-            onOpenProject={menuActions.openProject}
-            onNewFromTemplate={menuActions.newFromTemplate}
-            onWelcome={menuActions.showWelcome}
+            onOpenProject={() => menuActionRef.current('file.open-project')}
+            onNewFromTemplate={() => menuActionRef.current('file.new-from-template')}
+            onWelcome={() => menuActionRef.current('help.welcome')}
             recents={recentProjects}
-            onOpenRecent={menuActions.openRecent}
+            onOpenRecent={(r) => void openRoot(r)}
           />
         }
         editor={
