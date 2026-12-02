@@ -25,11 +25,10 @@ import {
 } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
-import { onPdf, type PreviewDoc } from './lib/preview-bus';
+import { onPdf, requestZoom, type PreviewDoc } from './lib/preview-bus';
 import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
-import type { ZoomAction } from './lib/zoom';
 import { useExport } from './hooks/useExport';
 import { useWidgetApproval } from './hooks/useWidgetApproval';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
@@ -76,8 +75,7 @@ export default function App({
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
-  // What is open lives in the workspace store. The values below are read from
-  // it; hooks that still take setters and refs get the shims over it.
+  // What is open lives in the workspace store; App reads it here for rendering.
   const ws = useWorkspace(wholeWorkspace);
   const { buffers, status: log } = ws;
   const fileName = ws.active.path;
@@ -92,14 +90,6 @@ export default function App({
 
   const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
   const pdfUrl = previewDoc?.url ?? null;
-  // Latest closures for the subscribe-once global keymap listener. The
-  // listener never closes over render state: assign every render and call
-  // only `*.current()`. Untitled typing updates `tex` alone, so a dep-driven
-  // listener would never resubscribe.
-  const compileRef = useRef<() => Promise<void>>(async () => {});
-  const forwardSyncRef = useRef<() => Promise<void>>(async () => {});
-  const forwardSyncLineRef = useRef<(file: string, line: number) => void>(() => {});
-  const handleSelectRef = useRef<(path: string) => Promise<void>>(async () => {});
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
@@ -142,21 +132,11 @@ export default function App({
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
   });
-  // Callers defined before handleSelect (tab cycling, go to definition,
-  // search hits) switch files through this ref.
-  handleSelectRef.current = handleSelect;
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: string) => {
     await handleSelect(path);
     await setMainToPath(path);
   };
-
-  const menuActionRef = useRef<(id: string) => void>(() => {});
-  const zoomActionRef = useRef<((a: ZoomAction) => void) | null>(null);
-  useGlobalKeymap({
-    menuAction: (id) => menuActionRef.current(id),
-    select: (path) => void handleSelectRef.current(path),
-  });
 
   // Untitled documents resolve against the backend-owned scratch root.
   const [scratch, setScratch] = useState<{ rootId: string; path: string } | null>(null);
@@ -206,6 +186,7 @@ export default function App({
 
   const { logCollapsed, setLogCollapsed, layout } = shell;
   const {
+    compile,
     compilePhase,
     compileTimer,
     offline,
@@ -229,7 +210,6 @@ export default function App({
     workdirHint,
     scratch,
     setLogCollapsed,
-    compileRef,
   });
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
@@ -247,9 +227,9 @@ export default function App({
   const openForAgent = useCallback(
     async (project: string, file: string | null) => {
       if (workspace.get().project?.root !== project) await openRoot(project);
-      if (file) await handleSelectRef.current(joinPath(project, file));
+      if (file) await handleSelect(joinPath(project, file));
     },
-    [openRoot],
+    [openRoot, handleSelect],
   );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
     scratch,
@@ -264,7 +244,7 @@ export default function App({
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
     mainRel: mainFile ? relInProject(mainFile) : null,
-    selectRef: handleSelectRef,
+    select: handleSelect,
     viewportRef,
   });
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
@@ -277,6 +257,7 @@ export default function App({
     pageNumber,
     setPageNumber,
     handleForwardSync,
+    forwardSyncLine,
     handleInverseSync,
   } = useSynctex({
     pdfUrl,
@@ -284,8 +265,6 @@ export default function App({
     compilePhase,
     workdirHint,
     viewportRef,
-    forwardSyncRef,
-    forwardSyncLineRef,
   });
   const outline = useOutline(tex, fileName);
 
@@ -388,27 +367,29 @@ export default function App({
       togglePick: outline.togglePick,
     },
     compile: {
-      compile: () => compileRef.current(),
+      compile,
       handleCompileFile,
       makeOffline,
       openPrecheck,
       autoCompile,
       setAutoCompile,
-      forwardSync: () => forwardSyncRef.current(),
-      zoom: (a) => zoomActionRef.current?.(a),
+      forwardSync: handleForwardSync,
+      zoom: requestZoom,
     },
     exporter,
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
   };
   const menuSections = buildMenus(menuCtx, actionGroups);
+  /** Run a command from the table against this render's state (menus, chords, buttons). */
+  const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
+  useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
   useDevCamera((m) => {
     if (m.op === 'open') {
-      if (root) void handleSelectRef.current(joinPath(root, m.rel));
+      if (root) void handleSelect(joinPath(root, m.rel));
     } else if (m.op === 'line') viewportRef.current?.goToLine(m.line);
     else if (m.op === 'page') setPageNumber(m.page);
-    else menuActionRef.current(m.id);
+    else runMenuCommand(m.id);
   });
-  menuActionRef.current = (id: string) => runCommand(id, menuCtx, actionGroups);
 
   const articleSync = useArticleSync({
     mainFile,
@@ -430,8 +411,8 @@ export default function App({
           <CompileButton
             targetLabel={workingLabel}
             compiling={compilePhase === 'compiling'}
-            onCompile={() => menuActionRef.current('tools.compile')}
-            onCancel={() => menuActionRef.current('tools.cancel')}
+            onCompile={() => runMenuCommand('tools.compile')}
+            onCancel={() => runMenuCommand('tools.cancel')}
           />
         }
       />
@@ -477,9 +458,9 @@ export default function App({
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
             width={shell.layout.sideWidth}
-            onOpenProject={() => menuActionRef.current('file.open-project')}
-            onNewFromTemplate={() => menuActionRef.current('file.new-from-template')}
-            onWelcome={() => menuActionRef.current('help.welcome')}
+            onOpenProject={() => runMenuCommand('file.open-project')}
+            onNewFromTemplate={() => runMenuCommand('file.new-from-template')}
+            onWelcome={() => runMenuCommand('help.welcome')}
             recents={recentProjects}
             onOpenRecent={(r) => void openRoot(r)}
           />
@@ -521,7 +502,7 @@ export default function App({
               flashKey: synctexFlash,
               select: nav.reveal && nav.reveal.path === fileName ? nav.reveal : undefined,
               viewportRef,
-              onDoubleClickRef: forwardSyncLineRef,
+              onDoubleClick: forwardSyncLine,
               filePath: fileName,
               prefs,
               definitionRef: nav.definitionRef,
@@ -540,7 +521,6 @@ export default function App({
               void handleInverseSync(page, x, y);
             }}
             syncDisabled={compilePhase === 'compiling'}
-            zoomActionRef={zoomActionRef}
             compiling={compilePhase === 'compiling'}
             onHide={shell.collapsePreview}
             article={{

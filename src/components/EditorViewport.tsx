@@ -3,7 +3,7 @@
 // Renders only the visible lines, so cost does not grow with document
 // length. Memoized: callers pass stable props (useCallback).
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useLatest } from '../hooks/useLatest';
 import Box from '@mui/material/Box';
 import Paper from '@mui/material/Paper';
@@ -55,7 +55,7 @@ function EditorViewport({
   flashKey,
   select,
   viewportRef,
-  onDoubleClickRef,
+  onDoubleClick,
   filePath,
   prefs,
   definitionRef,
@@ -63,7 +63,7 @@ function EditorViewport({
   /** Drives select-all/expand/shrink/goto on the live view. */
   viewportRef?: React.MutableRefObject<EditorViewportHandle | null>;
   /** Double-click file + line for forward SyncTeX. */
-  onDoubleClickRef?: React.MutableRefObject<((file: string, line: number) => void) | null>;
+  onDoubleClick?: (file: string, line: number) => void;
   /** Absolute path of the file in the viewport (captured at click time). */
   filePath?: string;
   /** Live appearance prefs driving editor font and size. */
@@ -79,7 +79,10 @@ function EditorViewport({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const prefsRef = useLatest(prefs ?? DEFAULT_PREFS);
-  const filePathRef = useLatest(filePath);
+  // The file and handler at click time, not when the view was built.
+  const onEditorDoubleClick = useEffectEvent((line: number) =>
+    onDoubleClick?.(filePath ?? '', line),
+  );
   // Last value sent downstream. Keystrokes update it synchronously in the
   // updateListener so an echo-back never triggers a full-doc replace.
   const lastSentRef = useRef(value);
@@ -181,10 +184,7 @@ function EditorViewport({
           dblclick: (_e, view) => {
             try {
               const head = view.state.selection.main.head;
-              onDoubleClickRef?.current?.(
-                filePathRef.current ?? '',
-                view.state.doc.lineAt(head).number,
-              );
+              onEditorDoubleClick(view.state.doc.lineAt(head).number);
             } catch {
               /* no selection — ignore */
             }
@@ -288,8 +288,7 @@ function EditorViewport({
     }
   }, [line, flashKey]);
 
-  // Viewport bridge drives the live view (no-ops unmounted); double-click
-  // is exposed via onDoubleClickRef.
+  // Viewport bridge drives the live view (no-ops unmounted).
   useEffect(() => {
     if (!viewportRef) return;
     const stepOut = (dir: 1 | -1) => {

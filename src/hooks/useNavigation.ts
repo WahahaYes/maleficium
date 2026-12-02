@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useRef, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
 import { emit } from '../lib/events';
@@ -19,16 +19,16 @@ export interface EditorReveal {
 
 // Taking the user to a place in the project: go to definition (F12 /
 // Ctrl+click) and its hover over the project index, the file finder,
-// search hits, and pre-compile findings. Files switch through the
-// handleSelect ref, so this runs before the file-selection hook exists.
+// search hits, and pre-compile findings. Files switch through `select`.
 export function useNavigation({
   mainRel,
-  selectRef,
+  select,
   viewportRef,
 }: {
   /** The main file, project-relative (resolves \input chains for lookups). */
   mainRel: string | null;
-  selectRef: MutableRefObject<(path: string) => Promise<void>>;
+  /** Switch the editor to a file. */
+  select: (path: string) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
 }) {
   const root = useWorkspace((s) => s.project?.root ?? null);
@@ -37,10 +37,10 @@ export function useNavigation({
   /** Open `abs` (unless active) and select line:col+len there. */
   const revealAt = useCallback(
     async (abs: string, line: number, col = 0, len = 0) => {
-      if (abs !== workspace.get().active.path) await selectRef.current(abs);
+      if (abs !== workspace.get().active.path) await select(abs);
       setReveal({ path: abs, line, col, len, key: Date.now() });
     },
-    [selectRef],
+    [select],
   );
 
   const lookupAt = useCallback(
@@ -118,9 +118,9 @@ export function useNavigation({
   );
   const openFileRel = useCallback(
     (rel: string) => {
-      if (root) void selectRef.current(joinPath(root, rel));
+      if (root) void select(joinPath(root, rel));
     },
-    [root, selectRef],
+    [root, select],
   );
   const openHit = useCallback(
     (rel: string, hit: Hit) => {

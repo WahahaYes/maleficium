@@ -13,9 +13,8 @@
 // that hook.
 
 import { Box, Typography, useTheme } from '@mui/material';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from '../hooks/useLatest';
-import type { RefObject } from 'react';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import {
   applyZoom,
@@ -33,7 +32,7 @@ import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
 import { useExternalRefresh } from '../hooks/useExternalRefresh';
-import type { PreviewSource } from '../lib/preview-bus';
+import { onZoomRequest, type PreviewSource } from '../lib/preview-bus';
 import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
@@ -45,8 +44,6 @@ export interface PreviewProps {
   /** Inverse SyncTeX: canvas click → editor line (disabled while compiling). */
   onInverse?: (page: number, x: number, y: number) => void;
   syncDisabled?: boolean;
-  /** Filled with the zoom dispatcher, for menu commands and chords. */
-  zoomActionRef?: RefObject<((a: ZoomAction) => void) | null>;
   /** The zoom changed: the mode and the percent a page now shows at. */
   onZoom?: (mode: ZoomMode, percent: number) => void;
   /** The open project's main file: watched for an outside compile while no pdf is shown. */
@@ -73,7 +70,6 @@ export default function Preview({
   onSync,
   onInverse,
   syncDisabled,
-  zoomActionRef,
   onZoom,
   mainSource = null,
 }: PreviewProps) {
@@ -154,7 +150,9 @@ export default function Preview({
     onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
   const zoomBy = (a: ZoomAction) => setZoomMode(applyZoom(a, shownPercent));
-  if (zoomActionRef) zoomActionRef.current = zoomBy;
+  // Menu commands and chords zoom the shown preview through the preview bus.
+  const onZoomRequested = useEffectEvent(zoomBy);
+  useEffect(() => onZoomRequest((a) => onZoomRequested(a)), []);
   useLayoutEffect(() => {
     const a = anchorRef.current;
     const scroll = scrollRef.current;

@@ -6,7 +6,6 @@
 // does not own its target aborts rather than clobbering another buffer.
 
 import { useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
 import {
   cancelCompile,
   compileLogText,
@@ -58,13 +57,10 @@ export interface UseCompileRunnerDeps {
   /** The untitled scratch root; null until its grant resolves. */
   scratch: SessionRoot | null;
   setLogCollapsed: (v: boolean) => void;
-  /** Latest-closure handle for the keymap listener and the menu dispatcher. */
-  compileRef: RefObject<() => Promise<void>>;
 }
 
 export function useCompileRunner(deps: UseCompileRunnerDeps) {
-  const { mainFile, setMainFileState, mainDir, workdirHint, scratch, setLogCollapsed, compileRef } =
-    deps;
+  const { mainFile, setMainFileState, mainDir, workdirHint, scratch, setLogCollapsed } = deps;
 
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
@@ -613,9 +609,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     return () => clearInterval(t);
   }, [compileStart]);
 
-  compileRef.current = compile;
-
   return {
+    compile,
     compilePhase,
     compileTimer,
     offline,

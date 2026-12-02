@@ -31,22 +31,10 @@ export interface UseSynctexDeps {
   compilePhase: CompilePhase;
   workdirHint: string;
   viewportRef: RefObject<EditorViewportHandle | null>;
-  /** Latest-closure handle for the keymap listener and the menu dispatcher. */
-  forwardSyncRef: RefObject<() => Promise<void>>;
-  /** Latest-closure handle for the editor's double-click bridge. */
-  forwardSyncLineRef: RefObject<(file: string, line: number) => void>;
 }
 
 export function useSynctex(deps: UseSynctexDeps) {
-  const {
-    pdfUrl,
-    source,
-    compilePhase,
-    workdirHint,
-    viewportRef,
-    forwardSyncRef,
-    forwardSyncLineRef,
-  } = deps;
+  const { pdfUrl, source, compilePhase, workdirHint, viewportRef } = deps;
 
   const [currentLine, setCurrentLine] = useState(1);
   const currentLineRef = useLatest(currentLine);
@@ -195,8 +183,8 @@ export function useSynctex(deps: UseSynctexDeps) {
     }
   }
 
-  forwardSyncRef.current = handleForwardSync;
-  forwardSyncLineRef.current = (file: string, line: number) => {
+  /** Forward SyncTeX from an editor double-click on `line` of `file`. */
+  const forwardSyncLine = (file: string, line: number) => {
     if (!pdfUrl || !syncAvailable(pdfUrl, compilePhase === 'compiling')) return;
     if (line !== currentLineRef.current) setCurrentLine(line);
     void forwardPage(file, line).then((target) => {
@@ -219,6 +207,7 @@ export function useSynctex(deps: UseSynctexDeps) {
     pageNumber,
     setPageNumber,
     handleForwardSync,
+    forwardSyncLine,
     handleInverseSync,
   };
 }
