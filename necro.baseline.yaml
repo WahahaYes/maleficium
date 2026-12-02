@@ -1049,23 +1049,23 @@ entries:
     fingerprint: 'let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));'
     line: 204
   - rule: 'rust/swallowed-error'
-    path: 'src-tauri/mcp/src/lib.rs'
+    path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(&changed);'
     line: 1852
   - rule: 'rust/swallowed-error'
-    path: 'src-tauri/mcp/src/lib.rs'
+    path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event('
     line: 1816
   - rule: 'rust/swallowed-error'
-    path: 'src-tauri/mcp/src/lib.rs'
+    path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&e));'
     line: 1891
   - rule: 'rust/swallowed-error'
-    path: 'src-tauri/mcp/src/lib.rs'
+    path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));'
     line: 1511
   - rule: 'rust/swallowed-error'
-    path: 'src-tauri/mcp/src/lib.rs'
+    path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));'
     line: 1521
   - rule: 'rust/swallowed-error'
