@@ -58,6 +58,7 @@ jobs:
               - 'scripts/**'
               - 'e2e/**/*.py'
               - '.github/workflows/**'
+              - '.github/actions/**'
             # What can differ by platform: the app and engine builds, packaging,
             # the install smoke, the toolchain pins, and the TS path layer.
             platform:
@@ -74,6 +75,7 @@ jobs:
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
+              - '.github/actions/**'
             fixtures:
               - 'e2e/fixtures/**'
               - 'examples/**'
@@ -90,6 +92,7 @@ jobs:
               - 'package.json'
               - 'package-lock.json'
               - '.github/workflows/**'
+              - '.github/actions/**'
 
       # Pull requests get the Linux package job always, and macOS and Windows
       # only when the PR touches a platform-sensitive path or carries the
