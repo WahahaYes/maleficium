@@ -11,6 +11,7 @@ import { markSaved, type BufferState } from '../lib/buffers';
 import {
   cancelCompile,
   compileLogText,
+  failureLine,
   type CompiledOutput,
   compileTex,
   describeFinding,
@@ -397,7 +398,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         scope: 'compile',
         kind: 'error',
         actor,
-        message: String(r.log).slice(0, 300),
+        message: failureLine(r).slice(0, 300),
         event: {
           action: 'compile.finish',
           ok: false,
