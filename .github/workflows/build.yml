@@ -198,6 +198,9 @@ jobs:
     # rebuild every dependency, so they cannot share a cache.
     env:
       MALEFICIUM_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin' }}
+      # No debug info in the platform checks' debug build, as in e2e: it is
+      # most of each package cache.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
       run:
         shell: bash
