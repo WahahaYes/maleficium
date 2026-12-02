@@ -80,3 +80,4 @@ for s in "$@"; do
     [ "$status" -eq 0 ] || die "$s failed"
 done
 say "all suites passed: $*"
+# cache probe (temporary)
