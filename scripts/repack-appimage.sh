@@ -31,8 +31,11 @@ rm -f squashfs-root/usr/lib/libwayland-*.so*
 for f in squashfs-root/usr/lib/libwayland-*; do
     [ -e "$f" ] && { echo "repack-appimage: libwayland still bundled" >&2; exit 1; }
 done
+# The extracted tree comes out owner-only (0700 directories); an AppImage is
+# run by users other than its packager, and appimagetool refuses such a tree.
+chmod -R a+rX squashfs-root
 
-PATH="$WORK/tool/appimagetool-prefix/usr/bin:$PATH" ARCH=x86_64 "$TOOL" --no-appstream --runtime-file runtime squashfs-root repacked.AppImage >/dev/null 2>&1 \
+PATH="$WORK/tool/appimagetool-prefix/usr/bin:$PATH" ARCH=x86_64 "$TOOL" --no-appstream --runtime-file runtime squashfs-root repacked.AppImage \
     || { echo "repack-appimage: appimagetool failed" >&2; exit 1; }
 chmod 755 repacked.AppImage
 mv repacked.AppImage "$IMG"
