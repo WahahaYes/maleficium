@@ -3,14 +3,8 @@
 // App.tsx imports this file (ESLint enforces it). A hook that reads the store
 // itself stops taking its shims, and a shim nothing takes is deleted.
 
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { BufferState } from './buffers';
+import type { MutableRefObject } from 'react';
 import { workspace } from './workspace';
-
-type Buffers = Map<string, BufferState>;
-
-export const setBuffers: Dispatch<SetStateAction<Buffers>> = (next) =>
-  workspace.mapBuffers(typeof next === 'function' ? next : () => next);
 
 export const setLog = (line: string): void => workspace.setStatus(line);
 

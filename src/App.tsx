@@ -23,7 +23,7 @@ import {
   workspace,
   type WorkspaceState,
 } from './lib/workspace';
-import { buffersRef, fileNameRef, rootRef, setBuffers, setLog } from './lib/workspaceLegacy';
+import { buffersRef, fileNameRef, rootRef, setLog } from './lib/workspaceLegacy';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { onPdf, type PreviewDoc } from './lib/preview-bus';
@@ -228,20 +228,11 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompileRunner({
-    tex,
-    fileName,
     mainFile,
     setMainFileState,
     mainDir,
     workdirHint,
-    root,
-    projectId,
     scratch,
-    buffers,
-    setBuffers,
-    largeFile,
-    previewFile,
-    setLog,
     setLogCollapsed,
     compileRef,
   });

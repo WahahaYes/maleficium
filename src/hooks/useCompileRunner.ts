@@ -7,7 +7,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { markSaved, type BufferState } from '../lib/buffers';
 import {
   cancelCompile,
   compileLogText,
@@ -38,6 +37,8 @@ import { saveTex } from '../lib/files';
 import { structure } from '../lib/structure';
 import { emitPdf, sourceFor, type SessionRoot } from '../lib/preview-bus';
 import { hasDir, joinPath, relUnder } from '../lib/paths';
+import { activeText, workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
 /** The compile lifecycle. `phaseRef` leads this state by a tick. */
 export type CompilePhase = 'idle' | 'compiling' | 'success' | 'failure';
@@ -50,45 +51,23 @@ export interface PrecheckFindings {
 }
 
 export interface UseCompileRunnerDeps {
-  tex: string;
-  fileName: string;
   mainFile: string | null;
   setMainFileState: (v: string | null) => void;
   mainDir: string;
   workdirHint: string;
-  root: string | null;
-  projectId: string | null;
   /** The untitled scratch root; null until its grant resolves. */
   scratch: SessionRoot | null;
-  buffers: Map<string, BufferState>;
-  setBuffers: React.Dispatch<React.SetStateAction<Map<string, BufferState>>>;
-  largeFile: string | null;
-  previewFile: string | null;
-  setLog: (v: string) => void;
   setLogCollapsed: (v: boolean) => void;
   /** Latest-closure handle for the keymap listener and the menu dispatcher. */
   compileRef: RefObject<() => Promise<void>>;
 }
 
 export function useCompileRunner(deps: UseCompileRunnerDeps) {
-  const {
-    tex,
-    fileName,
-    mainFile,
-    setMainFileState,
-    mainDir,
-    workdirHint,
-    root,
-    projectId,
-    scratch,
-    buffers,
-    setBuffers,
-    largeFile,
-    previewFile,
-    setLog,
-    setLogCollapsed,
-    compileRef,
-  } = deps;
+  const { mainFile, setMainFileState, mainDir, workdirHint, scratch, setLogCollapsed, compileRef } =
+    deps;
+
+  const root = useWorkspace((s) => s.project?.root ?? null);
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const [compilePhase, setCompilePhase] = useState<CompilePhase>('idle');
   const [compileTimer, setCompileTimer] = useState(0);
@@ -157,12 +136,17 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     base: string,
     src: { rootId: string; rootPath: string; mainRel: string } | null,
     actor: Actor,
+    projectRoot: string | null,
   ) => {
     try {
       const kept = src ? await compileDiagnostics(src.rootId, src.mainRel) : null;
       const entries =
         kept ??
-        (await structure().diagnostics(runLog, src?.rootPath ?? (root || workdirHint), base));
+        (await structure().diagnostics(
+          runLog,
+          src?.rootPath ?? (projectRoot || workdirHint),
+          base,
+        ));
       for (const d of entries.slice(0, 100)) {
         emit({
           scope: 'compile',
@@ -177,13 +161,13 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     }
   };
 
-  /** Granted roots a target may sit in: the project (or `project`) and scratch. */
-  function sessionRoots(project?: SessionRoot): SessionRoot[] {
-    const p = project ?? (root && projectId ? { rootId: projectId, path: root } : null);
-    return [...(p ? [p] : []), ...(scratch ? [scratch] : [])];
+  /** Granted roots a target may sit in: the run's project and scratch. */
+  function sessionRoots(project: SessionRoot | null): SessionRoot[] {
+    return [...(project ? [project] : []), ...(scratch ? [scratch] : [])];
   }
 
   async function compile(popup = true) {
+    const fileName = workspace.get().active.path;
     await runCompile(mainFile ?? (hasDir(fileName) ? fileName : null), { popup });
   }
 
@@ -204,7 +188,15 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       phaseRef.current = phase;
       setCompilePhase(phase);
     };
-    if (largeFile || previewFile) {
+    // The document this run compiles: fixed for the whole run, whatever is
+    // opened while the engine works.
+    const doc = workspace.get();
+    const project: SessionRoot | null =
+      opts?.root ?? (doc.project ? { rootId: doc.project.rootId, path: doc.project.root } : null);
+    const { buffers } = doc;
+    const fileName = doc.active.path;
+    const tex = activeText(doc);
+    if (doc.active.kind !== 'text') {
       emit({
         scope: 'compile',
         kind: 'error',
@@ -212,11 +204,11 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         message: 'compile blocked: open a .tex file first',
         event: {
           action: 'compile.blocked',
-          reason: largeFile ? 'large-placeholder' : 'non-text-selection',
+          reason: doc.active.kind === 'large' ? 'large-placeholder' : 'non-text-selection',
         },
       });
       finish('failure');
-      setLog('compile blocked: open a .tex file first');
+      workspace.setStatus('compile blocked: open a .tex file first');
       return false;
     }
     emitProgress({
@@ -229,7 +221,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     finish('compiling');
     setCompileStart(Date.now());
     setCompileTimer(0);
-    setLog('compiling...');
+    workspace.setStatus('compiling...');
     // Write-then-compile: the engine reads from disk, so persist first.
     let workdir: string;
     const unlisten = await forwardCompileLines(actor, emitProgress);
@@ -259,11 +251,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
               }
             }
           }
-          setBuffers((b) => {
-            let n = b;
-            for (const p of saved) n = markSaved(n, p);
-            return n;
-          });
+          for (const p of saved) workspace.markSaved(p);
           // A visible file with no buffer is the untitled flow: its text
           // lives nowhere else, so it goes to the target. Any other
           // visible file was persisted above to its own path.
@@ -296,7 +284,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     const activeTarget = target ?? (hasDir(fileName) ? fileName : joinPath(workdir!, fileName));
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
-    const src = sourceFor(activeTarget, sessionRoots(opts?.root));
+    const src = sourceFor(activeTarget, sessionRoots(project));
     // Pre-compile checks list every dependency problem at once; the compile
     // itself stops at the first. They inform, never block.
     if (src) {
@@ -342,7 +330,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           approvals: [],
         };
     const logText = compileLogText(r, src?.mainRel);
-    setLog(logText);
+    workspace.setStatus(logText);
     setCompiled(r.ok && r.pdfUrl ? { text: logText, pdfUrl: String(r.pdfUrl) } : null);
     if (r.missing) {
       const m = r.missing;
@@ -381,7 +369,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         },
       });
       emitPdf({ url: r.pdfUrl, source: src, revision: null });
-      await publishProblems(r.log, mainDir, src, actor);
+      await publishProblems(r.log, mainDir, src, actor, doc.project?.root ?? null);
       emit({
         scope: 'preview',
         kind: 'success',
@@ -394,7 +382,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       finish('failure');
       setCompileStart(null);
       setLogCollapsed(false);
-      if (spawnFailed) setLog(r.log + ' (engine sidecar failed to start)');
+      if (spawnFailed) workspace.setStatus(r.log + ' (engine sidecar failed to start)');
       emit({
         scope: 'compile',
         kind: 'error',
@@ -408,7 +396,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           ms: Date.now() - t0,
         },
       });
-      await publishProblems(r.log, mainDir, src, actor);
+      await publishProblems(r.log, mainDir, src, actor, doc.project?.root ?? null);
     }
     stopHeartbeat();
     detach(unlisten);
@@ -420,7 +408,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       message: `main-thread max frame ${maxGap}ms during compile`,
       event: { action: 'compile.frame-probe', maxFrameMs: maxGap },
     });
-    if (src && src.rootId === (opts?.root?.rootId ?? projectId)) {
+    if (src && src.rootId === project?.rootId) {
       await refreshReadiness({ rootId: src.rootId, path: src.rootPath });
     }
     return true;
@@ -459,10 +447,13 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
   autoFireRef.current = () => {
     // A main file from before a root switch must never auto-fire: the
     // backend would refuse it as outside the project.
-    if (mainFile && hasDir(mainFile) && root && relUnder(root, mainFile) === null) return;
+    const { project, buffers, active } = workspace.get();
+    if (mainFile && hasDir(mainFile) && project && relUnder(project.root, mainFile) === null) {
+      return;
+    }
     const saved = savePathRef.current;
     if (saved && !buffers.has(saved)) return;
-    const target = mainFile ?? fileName;
+    const target = mainFile ?? active.path;
     emit({
       scope: 'compile',
       kind: 'info',
@@ -561,6 +552,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
 
   /** One networked compile of the main file, proven offline right after. */
   async function makeOffline() {
+    const fileName = workspace.get().active.path;
     await runCompile(mainFile ?? (hasDir(fileName) ? fileName : null), { networked: true });
   }
 
