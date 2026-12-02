@@ -65,6 +65,7 @@ jobs:
               - 'scripts/package.sh'
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
+              - 'scripts/engine-env.sh'
               - 'scripts/vcpkg-ports.txt'
               - 'scripts/linux-deps.txt'
               - 'e2e/package-smoke.py'

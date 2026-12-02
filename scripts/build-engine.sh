@@ -15,7 +15,8 @@
 # (view -> Page:, edit -> Input:/Line:) through the built engine.
 # Idempotent: the cargo build is incremental, and skipped, with the static
 # libraries below, when the installed binary is stamped with the current
-# scripts/engine-key.sh (CI restores it from a cache keyed on that).
+# scripts/engine-key.sh, which names its sources and the system libraries it
+# links (CI restores it from a cache keyed on that).
 # Needs network, cargo (via rustup), a C and C++ compiler, and libclang headers.
 # CI_ENGINE_LOGS=<dir> keeps each noisy build step's output as <step>.log
 # (default: a temp dir, removed on exit); it still streams to the console
@@ -53,24 +54,8 @@ if ! command -v cargo >/dev/null 2>&1 && [ -n "${USERPROFILE:-}" ] && command -v
 fi
 need cargo
 
-# Homebrew's icu4c is keg-only, so pkg-config does not see it unless asked.
-# Set here, not in the CI workflow: a later setup step overwrites that env.
-if [ "$(uname -s)" = Darwin ] && command -v brew >/dev/null 2>&1; then
-    icu_pc="$(brew --prefix icu4c 2>/dev/null)/lib/pkgconfig"
-    if [ -d "$icu_pc" ]; then
-        PKG_CONFIG_PATH="$icu_pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-        export PKG_CONFIG_PATH
-    fi
-fi
-# macOS and Linux: link the engine's C libraries (ICU, freetype, graphite2, libpng,
-# libxslt, ...) statically, so a package needs nothing installed first and the .deb
-# names no versioned library package. tectonic_dep_support's semi-static mode links
-# every library whose lib<name>.a is on the pkg-config path statically and leaves the
-# system ones (libc, libstdc++, libz) dynamic; PKG_CONFIG_ALL_STATIC makes pkg-config
-# report the private dependencies too. Homebrew and the -dev packages ship .a files for
-# most of them; the few that do not (graphite2 everywhere, libxslt on Linux) are built
-# below from checksum-pinned releases into a prefix that comes first on the pkg-config
-# path. package-smoke.py fails if a shipped binary links a library outside the system's.
+# shellcheck source=scripts/engine-env.sh
+. "$ROOT/scripts/engine-env.sh"
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 # fetch_source URL SHA256 DIR: download, verify and unpack into DIR; prints the unpacked path.
 fetch_source() {
@@ -80,11 +65,10 @@ fetch_source() {
     rm -f "$3/src.tar"
 }
 # build_engine: build the C libraries the system ships no usable static archive
-# of, then the engine, and install it stamped with its key.
+# of (engine-env.sh), then the engine, and install it stamped with its key.
 build_engine() {
     say "$TRIPLE: building src-tauri/engine ($engine_key)"
     if [ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ]; then
-        export TECTONIC_PKGCONFIG_FORCE_SEMI_STATIC=1 PKG_CONFIG_ALL_STATIC=1
         static_prefix="${CARGO_TARGET_DIR:-$ROOT/src-tauri/engine/target}/static-libs"
         if [ ! -f "$static_prefix/lib/libgraphite2.a" ]; then
             need cmake

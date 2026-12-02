@@ -88,6 +88,7 @@
 - **Cleaning goes by tier.** `npm run clean` removes intermediates (`dist/`, `out/`, `coverage/`), `npm run clean-cache` also removes the caches (cargo incremental sessions, the harness target, harness worktrees), and `--all` removes the target dirs and `node_modules`. `--dry-run` shows what would go. It refuses to remove caches while a build or the app may be using them. `docs/BUILDING.md` lists each generated file's tier.
 - **Rust 2024.** The crates use the 2024 edition and style, and `rust-toolchain.toml` pins Rust 1.100.0 everywhere: development, CI on every OS and Docker.
 - **A Makefile.** `make check` runs the pre-commit hooks on every file and then the full check gate; `make help` lists the targets.
+- **The engine is rebuilt when a library it links changes, not when CI's runner image does.** `scripts/engine-key.sh` now names the system libraries the engine links statically, by the package version that provides each (`--libs` prints the list), beside its sources. CI's engine cache used to be keyed on the runner image instead, so every image rollout rebuilt the engine on each OS, and a local `build-engine.sh` kept an engine built against a library that had since been updated. A current engine also skips the static library builds now.
 
 ## 0.4.2 - 2026-10-25
 

@@ -2,9 +2,10 @@
 # behind two caches. Only main saves them; PR runs restore.
 #  - dumps: one latexml version and one bundle pin (scripts/dumps-key.sh); the
 #    dumps need the network (about two minutes) when missing.
-#  - engine: its sources and build script (scripts/engine-key.sh), the runner image
-#    and the vcpkg ports it links; build-engine.sh skips cargo when the restored
-#    binary is stamped with the current key.
+#  - engine: its sources and the system libraries it links, by package version
+#    (scripts/engine-key.sh), so a runner image that changes none of them still
+#    hits; build-engine.sh skips its build when the restored binary is stamped
+#    with the current key. The key step prints the library list it covers.
 # Run after the toolchains and the OS's engine libraries are set up.
 name: engine
 description: Build or restore the engine and format dumps
@@ -24,7 +25,9 @@ runs:
     - name: Engine key
       id: engine-key
       shell: bash
-      run: echo "key=$(sh scripts/engine-key.sh)-${ImageVersion:-none}-$(cksum <scripts/vcpkg-ports.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      run: |
+        sh scripts/engine-key.sh --libs
+        echo "key=$(sh scripts/engine-key.sh)" >> "$GITHUB_OUTPUT"
     - name: Engine cache
       id: engine-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
