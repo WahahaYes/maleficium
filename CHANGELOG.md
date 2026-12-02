@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
 - **Menus list their commands in groups.** A divider separates the groups in every menu: in File, opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours; in Tools, Cancel Compile sits with Compile; in View, Zoom sits before Theme.
 - **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
 - **Live equations.** A `liveequation` is an equation whose numbers a reader can change: the PDF shows the values at their defaults, and the exported paper adds controls that recompute them in the text or, with `mode=widget`, in a frame of its own. See [Live equations](docs/INTERACTIVE-PAPERS.md#live-equations).

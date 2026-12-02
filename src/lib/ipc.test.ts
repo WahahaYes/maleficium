@@ -3,18 +3,6 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 import { invoke } from '@tauri-apps/api/core';
 import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
 import { exportBundle, previewInBrowser } from './compile';
-import { matchesCompile, matchesForwardSync, menuChordId, zoomChord, KEYMAP } from './keymap';
-
-function keyEvent(init: Partial<KeyboardEvent> & { key: string }): KeyboardEvent {
-  return {
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    altKey: false,
-    target: null,
-    ...init,
-  } as KeyboardEvent;
-}
 
 describe('main-file adapter', () => {
   it('resolves through the core contract', async () => {
@@ -90,42 +78,5 @@ describe('preview in browser', () => {
     });
     vi.mocked(invoke).mockRejectedValueOnce('main.tex has no compiled pdf');
     await expect(previewInBrowser('1a2b3c4d', 'main.tex')).rejects.toMatch(/compiled pdf/);
-  });
-});
-
-describe('keymap chords', () => {
-  it('matches compile and forward-sync chords', () => {
-    expect(matchesCompile(keyEvent({ key: 'r', ctrlKey: true }))).toBe(true);
-    expect(matchesCompile(keyEvent({ key: 'r', ctrlKey: true, shiftKey: true }))).toBe(false);
-    expect(matchesForwardSync(keyEvent({ key: 'j', ctrlKey: true, altKey: true }))).toBe(true);
-    expect(matchesForwardSync(keyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))).toBe(false);
-    expect(matchesForwardSync(keyEvent({ key: 'j' }))).toBe(false);
-  });
-  it('maps menu chords to registry ids', () => {
-    expect(menuChordId(keyEvent({ key: 'g', ctrlKey: true }))).toBe('selection.go-to-line');
-    expect(menuChordId(keyEvent({ key: 'P', ctrlKey: true, shiftKey: true }))).toBe(
-      'view.command-palette',
-    );
-    expect(menuChordId(keyEvent({ key: 'F', ctrlKey: true, shiftKey: true }))).toBe(
-      'search.find-in-project',
-    );
-    expect(menuChordId(keyEvent({ key: 'f', ctrlKey: true }))).toBe('edit.find');
-    expect(menuChordId(keyEvent({ key: 'x', ctrlKey: true }))).toBeNull();
-  });
-  it('chord table stays unique and labeled', () => {
-    const ids = KEYMAP.map((k) => k.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const k of KEYMAP) expect(k.keys.length).toBeGreaterThan(0);
-  });
-});
-
-describe('zoom chords', () => {
-  it('maps Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 and ignores bare or Alt keys', () => {
-    expect(zoomChord(keyEvent({ key: '=', ctrlKey: true }))).toBe('in');
-    expect(zoomChord(keyEvent({ key: '+', ctrlKey: true, shiftKey: true }))).toBe('in');
-    expect(zoomChord(keyEvent({ key: '-', ctrlKey: true }))).toBe('out');
-    expect(zoomChord(keyEvent({ key: '0', ctrlKey: true }))).toBe('fit-width');
-    expect(zoomChord(keyEvent({ key: '=' }))).toBeNull();
-    expect(zoomChord(keyEvent({ key: '-', ctrlKey: true, altKey: true }))).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
 import { cancelCompile } from './compile';
 import { emit, emitFailure } from './events';
-import { chordCommand, chordLabel } from './keymap';
+import { GESTURES, chordCommand, chordLabel, shortcutRows } from './keymap';
 import { pruneRecentProjects } from './recentProjects';
 
 const ctx: MenuContext = {
@@ -73,6 +73,8 @@ describe('command table', () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const r of rows) {
       expect(r.run ?? r.children ?? r.items, r.id).toBeDefined();
+      // The shortcuts list names a chorded command by a fixed label.
+      if (r.chord) expect(typeof r.label, r.id).toBe('string');
     }
     // A group's rows are adjacent, so a divider between groups never splits one.
     const groups = ROWS.map((r) => `${r.section}/${r.group}`);
@@ -289,6 +291,20 @@ describe('chords from the table', () => {
     expect(chordCommand(key({ key: '0', ctrlKey: true, shiftKey: true }))).toBeNull();
   });
 
+  it('leaves bare and Alt-modified keys alone', () => {
+    expect(chordCommand(key({ key: '=' }))).toBeNull();
+    expect(chordCommand(key({ key: '-', ctrlKey: true, altKey: true }))).toBeNull();
+    expect(chordCommand(key({ key: 'j' }))).toBeNull();
+    expect(chordCommand(key({ key: 'F', ctrlKey: true, altKey: true }))).toBeNull();
+  });
+
+  it('keeps Ctrl+R to compile and Ctrl+Alt+J to forward sync', () => {
+    expect(chordCommand(key({ key: 'r', ctrlKey: true, shiftKey: true }))).toBeNull();
+    expect(chordCommand(key({ key: 'r', metaKey: true }))).toBe('tools.compile');
+    expect(chordCommand(key({ key: 'j', ctrlKey: true, altKey: true, shiftKey: true }))).toBeNull();
+    expect(chordCommand(key({ key: 'j', ctrlKey: true }))).toBeNull();
+  });
+
   it('claims Ctrl+A outside the editor and text fields only', () => {
     const select = (target: object | null) =>
       chordCommand(key({ key: 'a', ctrlKey: true, target: target as EventTarget | null }));
@@ -328,6 +344,8 @@ describe('chords from the table', () => {
     expect(q(null)).toBe('help.shortcuts');
     expect(q({ tagName: 'DIV', closest: () => null })).toBe('help.shortcuts');
     expect(q(inInput)).toBeNull();
+    expect(q({ tagName: 'TEXTAREA', closest: () => null })).toBeNull();
+    expect(q({ tagName: 'DIV', isContentEditable: true, closest: () => null })).toBeNull();
     expect(q(inEditor)).toBeNull();
     expect(chordCommand(key({ key: '?', ctrlKey: true, shiftKey: true }))).toBeNull();
   });
@@ -377,5 +395,46 @@ describe('chords from the table', () => {
       ['tools.forward-sync', 'Ctrl+Alt+J'],
       ['help.shortcuts', '?'],
     ]);
+  });
+});
+
+describe('shortcut rows', () => {
+  const rows = shortcutRows();
+
+  it('names each chorded command once by its menu path, then the gestures', () => {
+    const chorded = allRows().filter((r) => r.chord);
+    expect(rows.slice(0, chorded.length).map((r) => r.keys)).toEqual(
+      chorded.map((r) => (r.chord ? chordLabel(r.chord) : '')),
+    );
+    expect(rows.slice(chorded.length)).toEqual(GESTURES);
+    expect(rows.map((r) => r.label)).toEqual(
+      expect.arrayContaining([
+        'File › Open Project…',
+        'View › Zoom › Zoom In',
+        'Selection › Expand Selection',
+        'Tools › Compile',
+        'Help › Keyboard Shortcuts',
+      ]),
+    );
+    expect(new Set(rows.map((r) => r.label)).size).toBe(rows.length);
+    expect(rows.find((r) => r.label === 'View › Zoom › Zoom In')?.keys).toBe('Ctrl+=');
+    expect(rows.find((r) => r.label === 'Selection › Expand Selection')?.keys).toBe(
+      'Shift+Alt+Right',
+    );
+  });
+
+  it('matches the menus: every accelerator is listed against its menu path', () => {
+    const listed = new Map(rows.map((r) => [r.label, r.keys]));
+    const paths: [string, string][] = [];
+    const walk = (cmds: MenuCommand[], path: string) => {
+      for (const c of cmds) {
+        const label = `${path} › ${c.label}`;
+        if (c.accelerator) paths.push([label, c.accelerator]);
+        walk(c.children ?? [], label);
+      }
+    };
+    for (const s of buildMenus(ctx, fakeGroups().g)) walk(s.commands, s.title);
+    expect(paths.length).toBeGreaterThan(0);
+    for (const [label, keys] of paths) expect(listed.get(label), label).toBe(keys);
   });
 });

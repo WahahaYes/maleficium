@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { fakeGroups } from './actionGroups.fake';
 import { buildMenus, type MenuContext } from './commands';
-import { KEYMAP } from './keymap';
 
 const baseCtx: MenuContext = {
   hasProject: true,
@@ -186,25 +185,6 @@ describe('command registry', () => {
   it('ids are unique across sections', () => {
     const ids = menus(baseCtx).flatMap((s) => s.commands.map((c) => c.id));
     expect(new Set(ids).size).toBe(ids.length);
-  });
-  it('dialog renders the same KEYMAP table (no second key list)', () => {
-    // The dialog renders one row per KEYMAP entry, same ids, same labels —
-    // this pin fails if anyone introduces a parallel key list.
-    expect(KEYMAP.length).toBeGreaterThan(0);
-    const ids = KEYMAP.map((k) => k.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const k of KEYMAP) {
-      expect(k.label.length, k.id).toBeGreaterThan(0);
-      expect(k.keys.length, k.id).toBeGreaterThan(0);
-    }
-    // Registry accelerators stay a SUBSET of KEYMAP keys (parity both ways:
-    // no menu chord missing from the dialog, no dialog row missing a meaning).
-    const keys = new Set(KEYMAP.map((k) => k.keys));
-    for (const s of menus(baseCtx)) {
-      for (const c of s.commands.flatMap((c) => [c, ...(c.children ?? [])])) {
-        if (c.accelerator) expect(keys.has(c.accelerator), c.id).toBe(true);
-      }
-    }
   });
   it('outline submenu caps stay deliberate (25) and labeled honest', () => {
     // Submenu rows cap at PICK_CAP with the full outline one click away in

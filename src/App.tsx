@@ -68,7 +68,6 @@ export default function App({
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
-  const { toggleTree } = shell;
   const [tex, setTex] = useState(HELLO);
   const { root, projectId, rootRef, projectIdRef, setRootNow, setProjectIdNow, relInProject } =
     useProjectRoot();
@@ -181,13 +180,7 @@ export default function App({
   const zoomActionRef = useRef<((a: ZoomAction) => void) | null>(null);
   useGlobalKeymap(
     {
-      compile: () => void compileRef.current(),
-      goToDefinition: () => nav.goToDefinitionRef.current(),
-      forwardSync: () => void forwardSyncRef.current(),
-      zoom: (z) => zoomActionRef.current?.(z),
       menuAction: (id) => menuActionRef.current(id),
-      showShortcuts: () => dialogs.show('shortcuts'),
-      toggleTree,
       select: (path) => void handleSelectRef.current(path),
     },
     buffersRef,
