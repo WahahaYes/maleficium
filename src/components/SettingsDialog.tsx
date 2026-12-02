@@ -2,8 +2,8 @@
 // compile behavior.
 //
 // Every control writes through its callback; persistence lives with the caller. The
-// theme picker is a searchable dropdown grouped by family; sizes offer
-// named presets plus a slider override.
+// theme picker is a searchable dropdown grouped by family; each size is one
+// slider with S, M and L marks.
 
 import Autocomplete from '@mui/material/Autocomplete';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
@@ -50,40 +50,22 @@ function SizeRow({
   format: (v: number) => string;
   onPick: (v: number) => void;
 }) {
-  const matched = presets.find(([, v]) => v === value)?.[0] ?? null;
+  const marks = presets.map(([name, v]) => ({ value: v, label: name }));
   return (
     <Box sx={{ mt: 2 }}>
       <Typography variant="caption">
         {label} · {format(value)}
-        {matched ? '' : ' (custom)'}
       </Typography>
-      <ToggleButtonGroup
-        exclusive
-        fullWidth
-        size="small"
-        sx={{ '& .MuiToggleButton-root': { flex: 1 } }}
-        value={matched}
-        onChange={(_, v: string | null) => {
-          const hit = presets.find(([name]) => name === v);
-          if (hit) onPick(hit[1]);
-        }}
-        aria-label={label}
-      >
-        {presets.map(([name]) => (
-          <ToggleButton key={name} value={name}>
-            {name}
-          </ToggleButton>
-        ))}
-      </ToggleButtonGroup>
       <Slider
         size="small"
         value={value}
         min={min}
         max={max}
         step={step}
+        marks={marks}
         onChange={(_, v) => onPick(v as number)}
         aria-label={`${label} fine tune`}
-        sx={{ mt: 1 }}
+        sx={{ mt: 1, mb: 3 }}
       />
     </Box>
   );

@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Interface scale and editor size are one slider each.** The slider carries S, M and L marks at the sizes the buttons set, and the heading shows the live value.
 - **The status bar uses icons with tooltips.** The compile dot, pre-compile warnings, restorable deleted files and revision count are icons beside their counts; hovering one (or the compile message, which stays truncated) shows its full explanation.
 - **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
 - **Live equations.** A `liveequation` is an equation whose numbers a reader can change: the PDF shows the values at their defaults, and the exported paper adds controls that recompute them in the text or, with `mode=widget`, in a frame of its own. See [Live equations](docs/INTERACTIVE-PAPERS.md#live-equations).
