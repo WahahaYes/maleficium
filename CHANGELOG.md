@@ -86,6 +86,7 @@
 
 ### Fixes
 
+- **Deleting the open file shows another one.** The editor kept showing the deleted file's text under its old name; now the most recently opened remaining file shows, or a fresh untitled document. Renaming a previewed file keeps the preview on it.
 - **Saving the untitled document tells the truth.** Cancelling its save dialog no longer reports "saved", a completed save clears its unsaved mark, and a write that fails says "save failed" instead of passing silently.
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
 - **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** In the editor, the shortcuts the Selection menu shows for Expand Selection and Shrink Selection ran CodeMirror's syntax selection instead of those commands.
