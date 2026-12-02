@@ -14,7 +14,17 @@ import { baseName } from './paths';
 import { pruneRecentProjects } from './recentProjects';
 import { WIDGETS_PANEL_TITLE } from './widgets.view';
 
-export type SectionId = 'file' | 'edit' | 'selection' | 'view' | 'tools' | 'help';
+/** The menus, in menu-bar order: id and title. */
+export const SECTIONS = [
+  ['file', 'File'],
+  ['edit', 'Edit'],
+  ['selection', 'Selection'],
+  ['view', 'View'],
+  ['tools', 'Tools'],
+  ['help', 'Help'],
+] as const;
+
+export type SectionId = (typeof SECTIONS)[number][0];
 
 /** Where focus must be for a chord to count. */
 export type ChordScope = 'global' | 'outside-editor' | 'outside-text' | 'editor';

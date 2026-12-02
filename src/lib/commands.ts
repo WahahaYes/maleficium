@@ -5,7 +5,14 @@
 // commands confirm via dialog; every visible row runs.
 
 import type { ActionGroups } from './actionGroups';
-import { allRows, ROWS, type SectionId, type TableCommandId, type TableRow } from './commandTable';
+import {
+  allRows,
+  ROWS,
+  SECTIONS,
+  type SectionId,
+  type TableCommandId,
+  type TableRow,
+} from './commandTable';
 import { chordLabel } from './keymap';
 
 /** The id of every command, submenu rows included. */
@@ -77,15 +84,6 @@ export interface MenuSection {
 }
 
 /** The menu bar's sections, in order. */
-const SECTION_TITLES: readonly (readonly [SectionId, string])[] = [
-  ['file', 'File'],
-  ['edit', 'Edit'],
-  ['selection', 'Selection'],
-  ['view', 'View'],
-  ['tools', 'Tools'],
-  ['help', 'Help'],
-];
-
 function menuCommand(row: TableRow, ctx: MenuContext, g: ActionGroups): MenuCommand {
   const run = row.run;
   const children = [
@@ -129,7 +127,7 @@ function tableSection(
 
 /** The menus, every section built from the command table. */
 export function buildMenus(ctx: MenuContext, g: ActionGroups): MenuSection[] {
-  return SECTION_TITLES.map(([id, title]) => tableSection(id, title, ctx, g));
+  return SECTIONS.map(([id, title]) => tableSection(id, title, ctx, g));
 }
 
 /**
