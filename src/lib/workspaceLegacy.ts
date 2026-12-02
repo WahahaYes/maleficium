@@ -26,13 +26,6 @@ export const setPreviewFile = (path: string | null): void => {
   else if (active.kind === 'preview') workspace.activate(active.path, 'text');
 };
 
-/** Show `path` as a large-file placeholder; null returns one to a text view. */
-export const setLargeFile = (path: string | null): void => {
-  const { active } = workspace.get();
-  if (path !== null) workspace.activate(path, 'large');
-  else if (active.kind === 'large') workspace.activate(active.path, 'text');
-};
-
 export const setLog = (line: string): void => workspace.setStatus(line);
 
 // The project arrives as two calls, root then id; it is set once the id is known.

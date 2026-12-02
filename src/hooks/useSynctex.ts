@@ -9,7 +9,6 @@ import { useLatest } from './useLatest';
 import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import type { CompilePhase } from './useCompileRunner';
-import { enforceBufferCap, getOrCreateBuffer, type BufferState } from '../lib/buffers';
 import { emit } from '../lib/events';
 import { loadTex } from '../lib/files';
 import type { PreviewSource } from '../lib/preview-bus';
@@ -23,21 +22,15 @@ import {
   texPathFor,
 } from '../lib/synctex';
 import { joinPath } from '../lib/paths';
+import { workspace } from '../lib/workspace';
 
 export interface UseSynctexDeps {
   pdfUrl: string | null;
   /** The main file behind the shown pdf; null when it has no session root. */
   source: PreviewSource | null;
   compilePhase: CompilePhase;
-  fileName: string;
   workdirHint: string;
   viewportRef: RefObject<EditorViewportHandle | null>;
-  fileNameRef: RefObject<string>;
-  setBuffers: React.Dispatch<React.SetStateAction<Map<string, BufferState>>>;
-  setTex: (v: string) => void;
-  setFileName: (v: string) => void;
-  setPreviewFile: (v: string | null) => void;
-  setLargeFile: (v: string | null) => void;
   /** Latest-closure handle for the keymap listener and the menu dispatcher. */
   forwardSyncRef: RefObject<() => Promise<void>>;
   /** Latest-closure handle for the editor's double-click bridge. */
@@ -49,15 +42,8 @@ export function useSynctex(deps: UseSynctexDeps) {
     pdfUrl,
     source,
     compilePhase,
-    fileName,
     workdirHint,
     viewportRef,
-    fileNameRef,
-    setBuffers,
-    setTex,
-    setFileName,
-    setPreviewFile,
-    setLargeFile,
     forwardSyncRef,
     forwardSyncLineRef,
   } = deps;
@@ -124,7 +110,7 @@ export function useSynctex(deps: UseSynctexDeps) {
     // the viewport bridge (currentLine only tracks jumps, not caret moves).
     const liveLine = viewportRef.current?.caretLine() ?? currentLineRef.current;
     if (liveLine !== currentLineRef.current) setCurrentLine(liveLine);
-    const target = await forwardPage(fileName, liveLine);
+    const target = await forwardPage(workspace.get().active.path, liveLine);
     // Preamble/untagged lines resolve to a same-page rect with no movement:
     // arriving without moving is noise, not navigation — stay silent.
     if (!shouldTurnPage(target, pageNumberRef.current)) return;
@@ -176,6 +162,7 @@ export function useSynctex(deps: UseSynctexDeps) {
       return;
     }
     const { line } = result;
+    const fileName = workspace.get().active.path;
     const hitFile = result.relPath ? joinPath(source.rootPath, result.relPath) : null;
     if (line != null) {
       // Jump the owning file when SyncTeX names one (multi-file projects);
@@ -183,15 +170,7 @@ export function useSynctex(deps: UseSynctexDeps) {
       if (isCrossFileHit(hitFile, fileName)) {
         try {
           const content = await loadTex(hitFile);
-          setBuffers((b) => {
-            const n = new Map(b);
-            getOrCreateBuffer(n, hitFile, content);
-            return enforceBufferCap(n, fileNameRef.current);
-          });
-          setTex(content);
-          setFileName(hitFile);
-          setPreviewFile(null);
-          setLargeFile(null);
+          workspace.openBuffer(hitFile, content);
         } catch {
           /* unreadable hit file — still reveal the line number below */
         }
