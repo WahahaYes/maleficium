@@ -451,7 +451,9 @@ jobs:
 
   purge_caches:
     runs-on: ubuntu-24.04
-    needs: [package]
+    # After every job that restores or saves a cache, and only when they all
+    # passed: a job that failed early may not have touched the caches it uses.
+    needs: [precommit, package, fast_check, e2e, fixture_papers]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       actions: write
@@ -465,13 +467,21 @@ jobs:
           # (gh shells out to git; without -R the list comes back empty and
           # this job silently prunes zero entries).
           gh cache list -R "$GITHUB_REPOSITORY" --limit 100 || true
+          # Only main saves caches, so keep main's entries this build restored
+          # or saved and prune everything else: other refs' entries, and main's
+          # superseded keys. The run's creation time, not this attempt's, so a
+          # rerun of failed jobs keeps what the first attempt used.
+          # If the lookup fails, `since` is empty and no main entry is pruned.
+          since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
+          gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt --limit 100 \
+            --jq ".[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\") | \"\(.id) \(.key)\"" |
+            while read -r id key; do
+              echo "prune $key"
+              gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
+            done
           used=$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes 2>/dev/null || echo 0)
           echo "cache use: $((used / 1048576)) MiB of 10240 MiB"
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
-          # Keep main's seeded caches; prune everything else.
-          gh cache list -R "$GITHUB_REPOSITORY" --json id,ref --limit 100 --jq '.[] | select(.ref != "refs/heads/main") | .id' 2>/dev/null | while read -r id; do
-            [ -n "$id" ] && gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
-          done
 
   ci:
     runs-on: ubuntu-24.04
