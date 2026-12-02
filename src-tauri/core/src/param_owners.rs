@@ -1,8 +1,11 @@
-//! Who owns each document param, from the widgets' binds and runtimes.
+//! Who owns each document param, and who shares each selection, from the
+//! widgets' binds and runtimes.
 //!
 //! `bind={<local>=<name>}` exports a widget's own param when `local` is one
-//! of its runtime's `params`, and follows `name` otherwise; only the runtime
-//! tells which. [`settle`] decides it for the whole document, once: the
+//! of its runtime's `params`, joins selection `name` when `local` is one of
+//! its runtime's `selections`, and follows param `name` otherwise; only the
+//! runtime tells which. Author html has no runtime: every bind of its
+//! follows a param, read-only. [`settle`] decides it for the whole document, once: the
 //! exporter runs it over the runtimes it will run, and the compile's
 //! diagnostics over the runtimes installed, so a mistake shows in the editor
 //! before an export refuses it.
@@ -12,9 +15,12 @@
 //! paper's), which then has no `\paramcontrol`; every bind names a param
 //! someone owns. A widget whose runtime does not run (left to its poster, or
 //! not installed when compiling) may be the owner of anything it binds.
+//! A selection has no owner: every widget that binds it may set it, and
+//! they all declare it of one kind. A document name is a param or a
+//! selection, never both.
 
 use crate::liveeq::Param;
-use crate::runtimes::{OptionType, ParamSpec, RuntimeManifest};
+use crate::runtimes::{OptionType, ParamSpec, RuntimeManifest, SelectionKind};
 use crate::widgets::Widget;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -27,6 +33,8 @@ pub enum Runs<'a> {
     Poster,
     /// Its manifest cannot be read here (compiling, not installed).
     Unknown,
+    /// Author html: it runs, and follows the params it binds.
+    Html,
 }
 
 /// The settled params.
@@ -36,6 +44,11 @@ pub struct Owners {
     pub params: Map<String, Value>,
     /// Each live widget's binds that resolved (its `params`), by widget id.
     pub binds: BTreeMap<String, Map<String, Value>>,
+    /// The manifest's `selections`: each document selection's kind.
+    pub selections: Map<String, Value>,
+    /// Each live widget's selections (its `selections`: local name to the
+    /// document's), by widget id.
+    pub selection_binds: BTreeMap<String, Map<String, Value>>,
     /// Binds dropped because their owner may be a widget that does not run.
     pub warnings: Vec<String>,
 }
@@ -72,9 +85,49 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
             params.insert(b.param.clone(), entry);
         }
     }
+    let mut out = Owners::default();
+    let mut kinds: BTreeMap<&str, (SelectionKind, &str)> = BTreeMap::new();
+    for (w, runs) in widgets {
+        let Runs::Live(m) = runs else { continue };
+        let mut joined = Map::new();
+        for b in &w.binds {
+            let Some(sel) = m.selections.get(&b.local) else {
+                continue;
+            };
+            if params.contains_key(&b.param) {
+                return Err(format!(
+                    "widget {}: binds selection `{}`, which is also a document param; give the selection another name",
+                    w.id, b.param
+                ));
+            }
+            match kinds.get(b.param.as_str()) {
+                Some((k, other)) if *k != sel.kind => {
+                    return Err(format!(
+                        "selection `{}` holds {} for widget {other} and {} for widget {}; bind each kind under its own name",
+                        b.param,
+                        k.word(),
+                        sel.kind.word(),
+                        w.id
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    kinds.insert(&b.param, (sel.kind, &w.id));
+                }
+            }
+            joined.insert(b.local.clone(), b.param.clone().into());
+        }
+        if !joined.is_empty() {
+            out.selection_binds.insert(w.id.clone(), joined);
+        }
+    }
+    out.selections = kinds
+        .iter()
+        .map(|(n, (k, _))| (n.to_string(), serde_json::json!({ "kind": k.word() })))
+        .collect();
     let maybe_owner: BTreeMap<&str, (&str, bool)> = widgets
         .iter()
-        .filter(|(_, r)| !matches!(r, Runs::Live(_)))
+        .filter(|(_, r)| matches!(r, Runs::Poster | Runs::Unknown))
         .flat_map(|(w, r)| {
             let poster = matches!(r, Runs::Poster);
             w.binds
@@ -82,13 +135,29 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
                 .map(move |b| (b.param.as_str(), (w.id.as_str(), poster)))
         })
         .collect();
-    let mut out = Owners::default();
     for (w, runs) in widgets {
-        if !matches!(runs, Runs::Live(_)) || w.binds.is_empty() {
-            continue;
-        }
+        let live = match runs {
+            Runs::Live(m) => Some(*m),
+            Runs::Html => None,
+            Runs::Poster | Runs::Unknown => continue,
+        };
         let mut kept = Map::new();
         for b in &w.binds {
+            if live.is_some_and(|m| m.selections.contains_key(&b.local)) {
+                continue;
+            }
+            if kinds.contains_key(b.param.as_str()) {
+                return Err(match live {
+                    Some(_) => format!(
+                        "widget {}: binds selection `{}` under `{}`, which its runtime does not declare as a selection",
+                        w.id, b.param, b.local
+                    ),
+                    None => format!(
+                        "widget {}: binds selection `{}`, and author html reads params only",
+                        w.id, b.param
+                    ),
+                });
+            }
             if params.contains_key(&b.param) {
                 kept.insert(b.local.clone(), b.param.clone().into());
                 continue;
@@ -190,6 +259,7 @@ pub fn check_compiled(cx: &crate::Core, root_id: &str, main_rel: &str) -> Option
         .zip(&manifests)
         .map(|(w, m)| match m {
             Some(m) => (w, Runs::Live(m)),
+            None if w.kind == crate::widgets::WidgetType::Html => (w, Runs::Html),
             None => (w, Runs::Unknown),
         })
         .collect();

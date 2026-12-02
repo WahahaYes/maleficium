@@ -521,12 +521,15 @@ MALEFICIUM_KIT_PROOF="$KIT_PROOF" cargo test -q --manifest-path "$DEVROOT/src-ta
 [ -s "$KIT_PROOF/kit-single.html" ] && [ -s "$KIT_PROOF/kit-folder/index.html" ] || fail "kit proof bundles missing after the test"
 [ -s "$KIT_PROOF/kit-real-single.html" ] && [ -s "$KIT_PROOF/kit-real-folder/index.html" ] || fail "real-kit proof bundles missing after the test"
 
-# Widget-owned params over a proof pair (MALEFICIUM_PARAMS_PROOF): series@1
-# exports its cursor as a document param and a chart follows it.
+# Widget-owned params and shared selections over proof pairs
+# (MALEFICIUM_PARAMS_PROOF): series@1 exports its cursor as a document param
+# and a chart follows it; series@1's brush and the chart share a selection.
 PARAMS_PROOF="$SCRATCH/out/params-proof"
-MALEFICIUM_PARAMS_PROOF="$PARAMS_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib a_widget_exports_its_param \
+MALEFICIUM_PARAMS_PROOF="$PARAMS_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib \
+  -- a_widget_exports_its_param widgets_share_a_selection \
   || fail "cannot regenerate the params proof bundles"
 [ -s "$PARAMS_PROOF/params-single.html" ] && [ -s "$PARAMS_PROOF/params-folder/index.html" ] || fail "params proof bundles missing after the test"
+[ -s "$PARAMS_PROOF/selections-single.html" ] && [ -s "$PARAMS_PROOF/selections-folder/index.html" ] || fail "selections proof bundles missing after the test"
 
 # extends over a proof bundle (MALEFICIUM_EXTENDS_PROOF): chart-tip@1 is
 # chart@1 with its tooltip part replaced.
@@ -547,6 +550,7 @@ for browser in chromium firefox webkit; do
     --kit-single "$KIT_PROOF/kit-single.html" --kit-folder "$KIT_PROOF/kit-folder" \
     --kit-real-single "$KIT_PROOF/kit-real-single.html" --kit-real-folder "$KIT_PROOF/kit-real-folder" \
     --params-single "$PARAMS_PROOF/params-single.html" --params-folder "$PARAMS_PROOF/params-folder" \
+    --selections-single "$PARAMS_PROOF/selections-single.html" --selections-folder "$PARAMS_PROOF/selections-folder" \
     --extends-proof "$EXTENDS_PROOF" || fail "reader run failed in $browser"
 done
 

@@ -663,16 +663,34 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let p = project("remote-wrong", &wrong);
     let e = export(&p, &dest(&p, "w"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("does not match"), "{e}");
+    // The compile's diagnostics and widget check say the same first, and
+    // again from the hash they keep while the file is unchanged.
+    for _ in 0..2 {
+        assert_eq!(
+            check_compiled(&p.cx, &p.id, "main.tex"),
+            [("fig-clip".to_string(), e.clone())]
+        );
+    }
+    let right = REAL_SIDECAR.replace(
+        "remote=,sha256=|",
+        &format!(
+            "remote=https://media.example.org/clip.mp4,sha256={}|",
+            sha_of(&std::fs::read(p.root.join("media/clip.mp4")).unwrap())
+        ),
+    );
+    let p = project("remote-right", &right);
+    assert!(check_compiled(&p.cx, &p.id, "main.tex").is_empty());
     // http is never accepted.
     let http = REAL_SIDECAR.replace(
         "remote=,sha256=|",
         "remote=http://media.example.org/clip.mp4,sha256=|",
     );
     let p = project("remote-http", &http);
-    assert!(
-        export(&p, &dest(&p, "h"), BundleProfile::Folder)
-            .unwrap_err()
-            .contains("https")
+    let e = export(&p, &dest(&p, "h"), BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("https"), "{e}");
+    assert_eq!(
+        check_compiled(&p.cx, &p.id, "main.tex"),
+        [("fig-clip".to_string(), e)]
     );
     // Only a runtime with a remote role takes one.
     let table = REAL_SIDECAR.replace("pdfrows=2|", "pdfrows=2,remote=https://example.org/r.csv|");
@@ -2993,6 +3011,155 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         )),
         "{:?}",
         runtime_warnings(&r)
+    );
+}
+
+/// Exports `p` single-file with the embedded kit, or the refusal.
+fn export_refusal(p: &Project, base: &Path) -> String {
+    let d = dest(p, "x.html");
+    export_inner(
+        &p.cx,
+        &p.id,
+        "main.tex",
+        &d,
+        BundleProfile::SingleFile,
+        &BundleOptions {
+            kit: Some(crate::kit::KitSet::embedded()),
+            ..BundleOptions::default()
+        },
+        Gate::Approvals(base),
+    )
+    .unwrap_err()
+}
+
+/// The cursor chart's points, highlighted inside the range its plain param
+/// `brush` follows.
+const BRUSH_SPEC: &str = r##"{"$schema":"https://vega.github.io/schema/vega-lite/v5.json",
+  "params":[{"name":"brush","value":null}],
+  "data":{"values":[{"i":0,"v":3},{"i":1,"v":5},{"i":2,"v":4},{"i":3,"v":8},{"i":4,"v":6}]},
+  "mark":{"type":"point","filled":true,"size":120},
+  "encoding":{"x":{"field":"i","type":"quantitative"},"y":{"field":"v","type":"quantitative"},
+    "color":{"condition":{"test":"brush && datum.i >= brush[0] && datum.i <= brush[1]","value":"#D62A2A"},"value":"#888888"}}}"##;
+
+#[test]
+fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
+    const BOTH: &str = "bind|fig-demo|span|window\nbind|fig-chart|brush|window\n";
+    let real = crate::kit::KitSet::embedded();
+    let (p, base) = params_project("sel-export", "", CURSOR_CHART_LINE, BOTH);
+    std::fs::write(p.root.join("charts/cursor.vl.json"), BRUSH_SPEC).unwrap();
+    let check = |m: &Value| {
+        validate_manifest(m).unwrap();
+        assert_eq!(m["selections"], json!({"window": {"kind": "interval"}}));
+        assert!(m.get("params").is_none(), "a selection is not a param");
+        assert_eq!(
+            widget_json(m, "fig-demo")["selections"],
+            json!({"span": "window"})
+        );
+        assert_eq!(
+            widget_json(m, "fig-chart")["selections"],
+            json!({"brush": "window"})
+        );
+        assert!(widget_json(m, "fig-chart").get("params").is_none());
+    };
+    let (d, _) = export_with_kit(&p, &base, real, "s.html", BundleProfile::SingleFile, false);
+    check(&island_json(
+        &std::fs::read_to_string(&d).unwrap(),
+        "mfw-manifest",
+    ));
+    let (f, _) = export_with_kit(&p, &base, real, "sf", BundleProfile::Folder, false);
+    check(&manifest_of(Path::new(&f)));
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+
+    // The reader cells (e2e/reader-run.mjs) drive this pair: a brush on
+    // the series highlights the chart's points inside it.
+    if let Some(to) = std::env::var_os("MALEFICIUM_PARAMS_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&d, to.join("selections-single.html")).unwrap();
+        copy_dir(Path::new(&f), &to.join("selections-folder"));
+    }
+
+    // One kind per name, a name that is a param or a selection and not
+    // both, and a follower that declares the selection: each refuses the
+    // export, and the compile's diagnostics say the same first.
+    for (name, before, binds, why, id) in [
+        (
+            "sel-kinds",
+            "",
+            "bind|fig-demo|span|window\nbind|fig-chart|select|window\n",
+            "selection `window` holds keys for widget fig-chart and interval for widget fig-demo",
+            "fig-chart",
+        ),
+        (
+            "sel-param",
+            "docparam|window|2|0|4|1|0|2\n",
+            BOTH,
+            "widget fig-chart: binds selection `window`, which is also a document param",
+            "fig-chart",
+        ),
+        (
+            "sel-exported",
+            "",
+            "bind|fig-demo|span|window\nbind|fig-demo|at|cursor\nbind|fig-chart|brush|cursor\n",
+            "widget fig-chart: binds selection `cursor`, which is also a document param",
+            "fig-chart",
+        ),
+        (
+            "sel-undeclared",
+            "",
+            "bind|fig-demo|span|window\nbind|fig-chart|at|window\n",
+            "widget fig-chart: binds selection `window` under `at`, which its runtime does not declare as a selection",
+            "fig-chart",
+        ),
+    ] {
+        let (p, base) = params_project(name, before, CURSOR_CHART_LINE, binds);
+        let e = export_refusal(&p, &base);
+        assert!(e.contains(why), "{name}: {e}");
+        let (said_id, said) =
+            crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex").unwrap();
+        assert_eq!((said, said_id.as_str()), (e.clone(), id), "{name}");
+    }
+}
+
+#[test]
+fn author_html_reads_the_params_it_binds() {
+    // fig-demo is author html: it follows the paper's `gain` read-only,
+    // with no runtime to make it an owner.
+    let sidecar = REAL_SIDECAR.replacen("mfw 1\n", "mfw 1\ndocparam|gain|2|0|4|1|0|2\n", 1)
+        + "bind|fig-demo|level|gain\n";
+    let p = project("html-binds", &sidecar);
+    converts_to(&p, Ok(clean_conversion()), &[]);
+    let base = crate::test_scratch::dir("bundle-html-binds-appdata");
+    let _ = std::fs::remove_dir_all(&base);
+    let real = crate::kit::KitSet::embedded();
+    let (d, _) = export_with_kit(&p, &base, real, "h.html", BundleProfile::SingleFile, false);
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    validate_manifest(&m).unwrap();
+    assert_eq!(
+        widget_json(&m, "fig-demo")["params"],
+        json!({"level": "gain"})
+    );
+    assert_eq!(m["params"]["gain"]["owner"], "paper");
+    assert_eq!(
+        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        None
+    );
+
+    // A bind it cannot follow refuses, as for a runtime widget.
+    let p = project(
+        "html-binds-nobody",
+        &(REAL_SIDECAR.to_string() + "bind|fig-demo|level|nobody\n"),
+    );
+    converts_to(&p, Ok(clean_conversion()), &[]);
+    let e = export_refusal(&p, &base);
+    assert!(
+        e.contains(
+            "widget fig-demo: binds `nobody`, which neither the paper declares nor a widget exports"
+        ),
+        "{e}"
     );
 }
 

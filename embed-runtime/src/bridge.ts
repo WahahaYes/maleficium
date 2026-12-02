@@ -6,7 +6,9 @@
 // `ready` lists the protocols this side speaks; the host answers in the
 // highest both know. Protocol 2 adds document params: `init` carries the
 // params the widget binds, the host sends `param` when one changes, and the
-// widget sends `param-set` for one it owns.
+// widget sends `param-set` for one it owns. It adds document selections the
+// same way: `init` carries the selections the widget binds, the host sends
+// `selection` when another widget sets one, and the widget sends `select`.
 
 export interface SourceBytes {
   name: string;
@@ -34,6 +36,21 @@ export interface Param {
 
 export type ParamValue = string | number | boolean;
 
+/**
+ * A selection's value: a set of data keys (`keys`), one numeric range
+ * `[low, high]` (`interval`), or null when nothing is selected.
+ */
+export type SelectionValue = (string | number)[] | [number, number] | null;
+
+/** One document selection as a widget binds it, under its local name. */
+export interface Selection {
+  kind: 'keys' | 'interval';
+  value: SelectionValue;
+}
+
+/** The most keys one selection holds. */
+export const MAX_KEYS = 1000;
+
 /** The protocols this side speaks, announced in `ready`. */
 export const PROTOCOLS = [1, 2] as const;
 
@@ -47,6 +64,8 @@ export interface Init {
   theme: Theme;
   /** Protocol 2: the document params this widget binds; empty in protocol 1. */
   params: Record<string, Param>;
+  /** Protocol 2: the document selections this widget binds; empty in protocol 1. */
+  selections: Record<string, Selection>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -133,6 +152,39 @@ export function parseParams(v: unknown): Record<string, Param> {
   return out;
 }
 
+/** Whether `v` is a value a selection of `kind` may hold. */
+export function selectionValueOk(kind: Selection['kind'], v: unknown): v is SelectionValue {
+  if (v === null) return true;
+  if (!Array.isArray(v)) return false;
+  if (kind === 'interval') {
+    return (
+      v.length === 2 &&
+      v.every((x) => typeof x === 'number' && Number.isFinite(x)) &&
+      (v[0] as number) <= (v[1] as number)
+    );
+  }
+  return (
+    v.length <= MAX_KEYS &&
+    v.every(
+      (x) =>
+        (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.length <= 200),
+    )
+  );
+}
+
+/** Validates protocol 2's `selections` record; a malformed entry is dropped. */
+export function parseSelections(v: unknown): Record<string, Selection> {
+  const out: Record<string, Selection> = {};
+  if (!isObject(v)) return out;
+  for (const [k, s] of Object.entries(v)) {
+    if (!NAME.test(k) || !isObject(s)) continue;
+    if (s.kind !== 'keys' && s.kind !== 'interval') continue;
+    if (!selectionValueOk(s.kind, s.value)) continue;
+    out[k] = { kind: s.kind, value: s.value };
+  }
+  return out;
+}
+
 /** Validates an `init` message body; null when its shape is wrong. */
 export function parseInit(data: unknown): Init | null {
   if (!isObject(data) || data.type !== 'init') return null;
@@ -158,6 +210,7 @@ export function parseInit(data: unknown): Init | null {
     sources,
     theme,
     params: data.protocol === 2 ? parseParams(data.params) : {},
+    selections: data.protocol === 2 ? parseSelections(data.selections) : {},
   };
 }
 
@@ -188,6 +241,11 @@ export interface Handlers {
   onSnapshot(): string | null;
   /** Protocol 2: a bound param changed (another widget or the document set it). */
   onParam?(name: string, value: ParamValue): void;
+  /**
+   * Protocol 2: another widget set a bound selection. The value has the
+   * shape `init` gave the selection's kind; check it against your own data.
+   */
+  onSelection?(name: string, value: SelectionValue): void;
 }
 
 /**
@@ -197,6 +255,16 @@ export interface Handlers {
  */
 export function setParam(name: string, value: ParamValue): void {
   post({ type: 'param-set', name, value });
+}
+
+/**
+ * Protocol 2: sets a document selection this widget binds, for every other
+ * widget that binds it; null clears it. Any widget that binds a selection
+ * may set it. The host checks the value against the selection's kind and
+ * drops it otherwise; it does not echo the change back.
+ */
+export function select(name: string, value: SelectionValue): void {
+  post({ type: 'select', name, value });
 }
 
 /** Installs the one message listener and announces `ready`. */
@@ -215,6 +283,12 @@ export function startBridge(h: Handlers): void {
         if (theme) h.onTheme(theme);
       } else if (d.type === 'param' && typeof d.name === 'string' && paramValueOk(d.value)) {
         h.onParam?.(d.name, d.value);
+      } else if (
+        d.type === 'selection' &&
+        typeof d.name === 'string' &&
+        (selectionValueOk('keys', d.value) || selectionValueOk('interval', d.value))
+      ) {
+        h.onSelection?.(d.name, d.value as SelectionValue);
       } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
         const png = h.onSnapshot();
         if (png && png.length < 8 * 1024 * 1024) {

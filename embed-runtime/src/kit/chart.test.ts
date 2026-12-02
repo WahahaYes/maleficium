@@ -7,6 +7,7 @@ import {
   parseScale,
   parseSpec,
   resolveData,
+  selectionOf,
   themeConfig,
   tooltipContent,
 } from './chart';
@@ -224,5 +225,22 @@ describe('kit chart tooltip content', () => {
     walk((view.scenegraph() as unknown as { root: never }).root);
     expect(items).toContainEqual({ a: 'x', b: '2' });
     view.finalize();
+  });
+});
+
+describe('chart selections', () => {
+  it('reads a point selection as keys and an interval as a range', () => {
+    expect(selectionOf('keys', { id: ['b', 3], vlPoint: { or: [] } })).toEqual(['b', 3]);
+    expect(selectionOf('interval', { x: [2.5, 1.5] })).toEqual([1.5, 2.5]);
+    expect(selectionOf('interval', { t: [new Date(0), new Date(1000)] })).toEqual([0, 1000]);
+    expect(selectionOf('keys', {})).toBeNull();
+    expect(selectionOf('interval', null)).toBeNull();
+  });
+  it('refuses shapes a document selection cannot hold', () => {
+    expect(selectionOf('keys', { id: ['a'], g: ['b'] })).toBeUndefined();
+    expect(selectionOf('interval', { x: [1, 2], y: [3, 4] })).toBeUndefined();
+    expect(selectionOf('interval', { x: ['a', 'b'] })).toBeUndefined();
+    expect(selectionOf('keys', { id: [{ deep: 1 }] })).toBeUndefined();
+    expect(selectionOf('keys', 'a')).toBeUndefined();
   });
 });

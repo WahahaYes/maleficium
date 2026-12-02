@@ -379,7 +379,7 @@ so its main argument is empty, and it draws only the window it follows.
 \centering
 \caption{A noisy loss curve and its moving average, drawn with the widget kit.}
 \label{fig:smooth}
-\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth, bind={window=window},
+\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth, bind={window=window, steps=steps},
   alt={Line chart of a noisy loss curve and its moving average over a window the reader sets}]{data/loss.csv}
 \end{figure}
 \begin{figure}[ht]
@@ -395,6 +395,21 @@ so its main argument is empty, and it draws only the window it follows.
 \label{fig:lag}
 \interactiveruntime[runtime=lag-readout@1, height=2cm, id=fig-lag, bind={window=window},
   alt={A track marking how many steps the moving average lags behind its series for the current window}]{}
+\end{figure}
+
+\subsection{Linked selections}
+Drag across the loss curve in Figure~\ref{fig:smooth} to brush a span of
+steps: the bars for the same steps light up in Figure~\ref{fig:steps}, so
+the loss bump near step 70 lines up with its gradient spike. Both widgets
+bind the selection \texttt{steps}; a click on the curve clears it. The PDF
+shows both figures unselected.
+\begin{figure}[ht]
+\centering
+\caption{Gradient norm by step, the steps brushed on the loss curve in colour.}
+\label{fig:steps}
+\interactiveruntime[runtime=chart@1, height=4cm, id=fig-steps, bind={brush=steps},
+  sources={data=data/gradnorm.csv},
+  alt={Bar chart of gradient norm at each training step, the steps brushed on the loss curve coloured}]{charts/steps.vl.json}
 \end{figure}
 
 \section{What each widget does}\label{sec:guide}

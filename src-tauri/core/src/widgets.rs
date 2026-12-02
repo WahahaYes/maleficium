@@ -155,9 +155,10 @@ pub struct WidgetOption {
     pub value: String,
 }
 
-/// A document param the widget binds (`bind={<local>=<param>}`) under its
-/// own local name: it exports `local` as `param` when `local` is one of its
-/// runtime's params, and follows `param` otherwise.
+/// A document param or selection the widget binds (`bind={<local>=<param>}`)
+/// under its own local name: it exports `local` as `param` when `local` is
+/// one of its runtime's params, shares selection `param` when `local` is one
+/// of its runtime's selections, and follows param `param` otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct WidgetBind {
     pub local: String,
@@ -422,9 +423,10 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         if f[0] == "bind" {
             // `bind|<id>|<local>|<param>`: a document param the widget
-            // follows, or exports when `local` is one of its runtime's
-            // params, after its widget line. Who owns `param` is settled
-            // at export, where the runtimes are read.
+            // follows, exports when `local` is one of its runtime's params,
+            // or a selection it shares when `local` is one of its
+            // selections, after its widget line. Which, and who owns
+            // `param`, is settled at export, where the runtimes are read.
             if f.len() != 4 {
                 return Err(format!(
                     "widget sidecar line {n}: a bind record names a widget, a local name and a param"

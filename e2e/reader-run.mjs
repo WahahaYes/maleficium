@@ -48,6 +48,8 @@ const kitRealSingle = arg('--kit-real-single');
 const kitRealFolder = arg('--kit-real-folder');
 const paramsSingle = arg('--params-single');
 const paramsFolder = arg('--params-folder');
+const selectionsSingle = arg('--selections-single');
+const selectionsFolder = arg('--selections-folder');
 const extendsProof = arg('--extends-proof');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
@@ -859,6 +861,97 @@ if (paramsSingle && paramsFolder) {
     }
     const csp = await page.evaluate(() => window.__csp);
     check(`params ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    await ctx.close();
+    site.server.close();
+  }
+}
+
+// ---- shared selections: a brush in one widget highlights another ----
+// --selections-single and --selections-folder are one paper exported both
+// ways (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set):
+// fig-demo runs series@1, whose kit brush sets the interval selection
+// `window` (its local `span`); fig-chart, a chart@1 whose spec colours the
+// points inside its plain param `brush`, binds the same selection. Dragging
+// across the series highlights the chart's points inside the range; a
+// click clears it.
+if (selectionsSingle && selectionsFolder) {
+  const HOT = '#d62a2a';
+  for (const [label, root, file] of [
+    ['single-file', join(selectionsSingle, '..'), selectionsSingle],
+    ['folder', selectionsFolder, join(selectionsFolder, 'index.html')],
+  ]) {
+    const site = await host(root, file);
+    // Tall enough that the series is wholly on screen to drag across.
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 1200 } });
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${site.origin}/`);
+    await scrollThrough(page);
+    const settled = await until(async () => {
+      const s = await inspect(page);
+      const mine = s.order
+        .map((id, i) => [id, s.frames[i]])
+        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
+      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
+    });
+    check(`selections ${label}: the series and the chart reach live`, !!settled);
+    const frameOf = async (probe) => {
+      for (const f of page.frames()) {
+        if (await f.evaluate(probe).catch(() => false)) return f;
+      }
+      return null;
+    };
+    const series = await frameOf(() => !!document.querySelector('.mkit-brush'));
+    const chart = await frameOf(() => !!document.querySelector('.mark-symbol.role-mark path'));
+    check(`selections ${label}: the brush and the chart frames found`, !!series && !!chart);
+    if (series && chart) {
+      const hot = () =>
+        chart.evaluate(
+          (c) =>
+            [...document.querySelectorAll('.mark-symbol.role-mark path')].filter(
+              (p) => (p.getAttribute('fill') ?? '').toLowerCase() === c,
+            ).length,
+          HOT,
+        );
+      check(`selections ${label}: nothing is highlighted at first`, (await hot()) === 0);
+      await page.evaluate(() =>
+        document
+          .querySelector('figure[data-widget="fig-demo"]')
+          .scrollIntoView({ block: 'center' }),
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const box = await series.locator('.mkit-brush').boundingBox();
+      // From 45% of the way across to the right edge: points 2, 3 and 4.
+      const y = box.y + box.height / 2;
+      await page.mouse.move(box.x + box.width * 0.45, y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.7, y, { steps: 4 });
+      await page.mouse.move(box.x + box.width - 2, y, { steps: 4 });
+      await page.mouse.up();
+      const lit = await until(async () => ((await hot()) === 3 ? 3 : null));
+      check(
+        `selections ${label}: brushing the series highlights the chart's points inside it`,
+        lit === 3,
+        `${await hot()} highlighted; span ${await series.evaluate(() => document.documentElement.dataset.span)}`,
+      );
+      // The page may scroll while the frames resize: measure again.
+      const again = await series.locator('.mkit-brush').boundingBox();
+      await page.mouse.click(again.x + again.width * 0.2, again.y + again.height / 2);
+      const cleared = await until(async () => ((await hot()) === 0 ? true : null));
+      check(
+        `selections ${label}: a click clears it in both`,
+        cleared === true,
+        String(await hot()),
+      );
+    }
+    const csp = await page.evaluate(() => window.__csp);
+    check(`selections ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
     await ctx.close();
     site.server.close();
   }
