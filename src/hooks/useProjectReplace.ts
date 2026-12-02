@@ -1,44 +1,25 @@
-import {
-  useCallback,
-  useEffect,
-  useState,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
 import { historyStore } from '../lib/history';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type Query } from '../lib/project-index';
-import { updateBuffer, type BufferState } from '../lib/buffers';
+import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
+
+/** Project-relative path of a file inside the open project, else null. */
+const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 
 // Project-wide search and replace, plus the one-step undo of the last replace.
-export function useProjectReplace({
-  projectId,
-  root,
-  mainFile,
-  relInProject,
-  buffersRef,
-  setBuffers,
-  setTex,
-  fileNameRef,
-}: {
-  projectId: string | null;
-  root: string | null;
-  mainFile: string | null;
-  relInProject: (abs: string) => string | null;
-  buffersRef: MutableRefObject<Map<string, BufferState>>;
-  setBuffers: Dispatch<SetStateAction<Map<string, BufferState>>>;
-  setTex: (text: string) => void;
-  fileNameRef: MutableRefObject<string>;
-}) {
+export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
+  const root = useWorkspace((s) => s.project?.root ?? null);
   const runSearch = useCallback(
     (q: Query) => {
       if (!projectId) return Promise.reject(new Error('no project open'));
       const main = mainFile ? relInProject(mainFile) : null;
       return projectIndex().search(projectId, q, main);
     },
-    [projectId, mainFile, relInProject],
+    [projectId, mainFile],
   );
   // The last replace, undoable in one step while it stands.
   const [lastReplace, setLastReplace] = useState<{
@@ -52,23 +33,20 @@ export function useProjectReplace({
       const main = mainFile ? relInProject(mainFile) : null;
       return projectIndex().replacePreview(projectId, q, replacement, main);
     },
-    [projectId, mainFile, relInProject],
+    [projectId, mainFile],
   );
   // Open buffers take their new text in place (undoable in the editor too);
   // closed files are written by the core. One history batch covers both.
   const runApply = useCallback(
     async (token: string) => {
       if (!projectId || !root) throw new Error('no project open');
-      const keepOpen = [...buffersRef.current.keys()]
+      const keepOpen = [...workspace.get().buffers.keys()]
         .map((abs) => relInProject(abs))
         .filter((r): r is string => r != null);
       try {
         const res = await projectIndex().replaceApply(projectId, token, keepOpen);
-        for (const e of res.edits) {
-          const abs = joinPath(root, e.rel);
-          setBuffers((b) => updateBuffer(b, abs, e.text));
-          if (abs === fileNameRef.current) setTex(e.text);
-        }
+        // The edits are paths in the project the replace ran in.
+        for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
         const files = res.written.length + res.edits.length;
         setLastReplace({ batch: res.batch, replacements: res.replacements, files });
         emit({
@@ -89,7 +67,7 @@ export function useProjectReplace({
         throw e;
       }
     },
-    [projectId, root, buffersRef, relInProject, setBuffers, setTex, fileNameRef],
+    [projectId, root],
   );
   const undoReplace = useCallback(async () => {
     if (!projectId || !root || !lastReplace) return;
@@ -98,12 +76,11 @@ export function useProjectReplace({
     let restored = 0;
     for (const f of files) {
       const abs = joinPath(root, f.rel);
-      if (buffersRef.current.has(abs)) {
+      if (workspace.get().buffers.has(abs)) {
         const bytes = await historyStore().getRevision(projectId, f.rel, f.rev);
         if (!bytes) continue;
         const text = new TextDecoder().decode(bytes);
-        setBuffers((b) => updateBuffer(b, abs, text));
-        if (abs === fileNameRef.current) setTex(text);
+        workspace.setText(abs, text);
         restored += 1;
       } else if (await historyStore().restoreRevision(projectId, f.rel, f.rev)) {
         restored += 1;
@@ -130,8 +107,12 @@ export function useProjectReplace({
         },
       });
     }
-  }, [projectId, root, lastReplace, buffersRef, setBuffers, setTex, fileNameRef]);
+  }, [projectId, root, lastReplace]);
   // A replace belongs to the project it ran in.
-  useEffect(() => setLastReplace(null), [projectId]);
+  const [replaceProject, setReplaceProject] = useState(projectId);
+  if (projectId !== replaceProject) {
+    setReplaceProject(projectId);
+    setLastReplace(null);
+  }
   return { lastReplace, runSearch, runPreview, runApply, undoReplace };
 }

@@ -45,7 +45,7 @@ export interface PdfDocumentParams {
   pdfUrl: string | null;
   stamp: number;
   scrollRef: RefObject<HTMLDivElement | null>;
-  shellRefs: RefObject<Map<number, HTMLDivElement>>;
+  shellsRef: RefObject<Map<number, HTMLDivElement>>;
   docRef: RefObject<{ key: string; pdf: DocLike } | null>;
   textLayerRef: RefObject<TextLayerCtor | null>;
   dimsRef: RefObject<Map<number, { w: number; h: number }>>;
@@ -75,7 +75,7 @@ export function usePdfDocument({
   pdfUrl,
   stamp,
   scrollRef,
-  shellRefs,
+  shellsRef,
   docRef,
   textLayerRef,
   dimsRef,
@@ -110,7 +110,7 @@ export function usePdfDocument({
       const snapAnchor = () => {
         const box = scrollRef.current;
         const anchorPage = visibleRef.current;
-        const shell = shellRefs.current.get(anchorPage);
+        const shell = shellsRef.current.get(anchorPage);
         compRef.current =
           box && shell
             ? {
@@ -152,7 +152,7 @@ export function usePdfDocument({
         // Probe never blocks the preview; shells keep the default aspect.
       }
     },
-    [bumpDims, compRef, dimsRef, scrollRef, shellRefs, visibleRef],
+    [bumpDims, compRef, dimsRef, scrollRef, shellsRef, visibleRef],
   );
 
   // Document open (per pdfUrl+stamp) + canonical reset to the pager page.

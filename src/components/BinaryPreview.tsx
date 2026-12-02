@@ -20,8 +20,6 @@ export default function BinaryPreview({ path }: { path: string }) {
     if (kind === 'pdf') return;
     let live = true;
     let obj: string | null = null;
-    setUrl(null);
-    setError(null);
     void (async () => {
       try {
         const bytes = await loadPreviewBytes(path);

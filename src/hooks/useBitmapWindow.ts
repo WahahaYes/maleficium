@@ -46,7 +46,7 @@ export interface BitmapWindowParams {
   docRef: RefObject<{ key: string; pdf: DocLike } | null>;
   textLayerRef: RefObject<TextLayerCtor | null>;
   scrollRef: RefObject<HTMLDivElement | null>;
-  shellRefs: RefObject<Map<number, HTMLDivElement>>;
+  shellsRef: RefObject<Map<number, HTMLDivElement>>;
   canvasRefs: RefObject<Map<number, HTMLCanvasElement>>;
   renderedRef: RefObject<Set<string>>;
   renderedKeys: RefObject<Map<number, string>>;
@@ -97,7 +97,7 @@ export function useBitmapWindow({
   docRef,
   textLayerRef,
   scrollRef,
-  shellRefs,
+  shellsRef,
   canvasRefs,
   renderedRef,
   renderedKeys,
@@ -152,7 +152,7 @@ export function useBitmapWindow({
       if (renderedRef.current.has(key)) return null;
       const pg = await pdf.getPage(target);
       if (!alive()) return null;
-      const shell = shellRefs.current.get(target);
+      const shell = shellsRef.current.get(target);
       const cssWidth = shell ? shell.getBoundingClientRect().width : 820;
       // The backing matches the shell's laid-out width in device pixels; the
       // text layer gets its own CSS-px viewport (no DPR fold).
@@ -187,7 +187,7 @@ export function useBitmapWindow({
       });
       return { canvas: off, textContent, textViewport };
     },
-    [renderedRef, shellRefs],
+    [renderedRef, shellsRef],
   );
 
   // Commit a rendered page into its shell: canvas paint + text layer.
@@ -223,14 +223,14 @@ export function useBitmapWindow({
       renderedRef.current.add(key);
       renderedKeys.current.set(target, key);
       // Rendered for a width the shell has since left: render again.
-      const shell = shellRefs.current.get(target);
+      const shell = shellsRef.current.get(target);
       if (
         shell &&
         backingWidth(shell.getBoundingClientRect().width, window.devicePixelRatio) !== off.width
       )
         recheckRef.current?.();
     },
-    [canvasRefs, renderedKeys, renderedRef, shellRefs, textLayerRef],
+    [canvasRefs, renderedKeys, renderedRef, shellsRef, textLayerRef],
   );
 
   // rAF-throttled visible pick: largest observer ratio wins; a jump in flight
@@ -418,13 +418,13 @@ export function useBitmapWindow({
     // Shell refs populate during this commit's layout; the observer must see
     // them, so observe on the next frame (disconnect still cleans up).
     const raf = requestAnimationFrame(() => {
-      for (const [, el] of shellRefs.current) observer.observe(el);
+      for (const [, el] of shellsRef.current) observer.observe(el);
     });
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
     };
-  }, [docKey, numPages, schedulePick, ratiosRef, scrollRef, shellRefs]);
+  }, [docKey, numPages, schedulePick, ratiosRef, scrollRef, shellsRef]);
 
   // Re-render when a page's backing no longer matches its shell: a zoom or
   // pane resize changed the shell width, or the DPR changed. Stale pages leave
@@ -439,7 +439,7 @@ export function useBitmapWindow({
         timer = null;
         const painted: PaintedPage[] = [];
         for (const [n] of renderedKeys.current) {
-          const shell = shellRefs.current.get(n);
+          const shell = shellsRef.current.get(n);
           const canvas = canvasRefs.current.get(n);
           if (!shell || !canvas) continue;
           painted.push({
@@ -456,7 +456,7 @@ export function useBitmapWindow({
     recheckRef.current = recheck;
     const ro = new ResizeObserver(recheck);
     const raf = requestAnimationFrame(() => {
-      for (const [, el] of shellRefs.current) ro.observe(el);
+      for (const [, el] of shellsRef.current) ro.observe(el);
     });
     window.addEventListener('resize', recheck);
     return () => {
@@ -466,14 +466,14 @@ export function useBitmapWindow({
       if (timer) clearTimeout(timer);
       if (recheckRef.current === recheck) recheckRef.current = null;
     };
-  }, [docKey, numPages, canvasRefs, renderedKeys, renderedRef, shellRefs]);
+  }, [docKey, numPages, canvasRefs, renderedKeys, renderedRef, shellsRef]);
 
   const setShellRef = useCallback(
     (n: number) => (el: HTMLDivElement | null) => {
-      if (el) shellRefs.current.set(n, el);
-      else shellRefs.current.delete(n);
+      if (el) shellsRef.current.set(n, el);
+      else shellsRef.current.delete(n);
     },
-    [shellRefs],
+    [shellsRef],
   );
 
   const setCanvasRef = useCallback(

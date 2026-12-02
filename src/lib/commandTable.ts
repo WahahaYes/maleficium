@@ -274,7 +274,7 @@ export const COMMANDS = [
     label: 'Find…',
     chord: { key: 'f', mod: true, scope: 'outside-editor' },
     enabled: editorReady,
-    run: (g) => g.editor.viewport()?.openFind(),
+    run: (g) => g.editor.viewport.current?.openFind(),
   },
   {
     id: 'search.find-in-project',
@@ -333,7 +333,7 @@ export const COMMANDS = [
     label: 'Select All',
     chord: { key: 'a', mod: true, scope: 'outside-text' },
     enabled: editorReady,
-    run: (g) => g.editor.viewport()?.selectAll(),
+    run: (g) => g.editor.viewport.current?.selectAll(),
   },
   {
     id: 'selection.expand',
@@ -342,7 +342,7 @@ export const COMMANDS = [
     label: 'Expand Selection',
     chord: { key: 'ArrowRight', shift: true, alt: true, scope: 'editor' },
     enabled: editorReady,
-    run: (g) => g.editor.viewport()?.expandSelection(),
+    run: (g) => g.editor.viewport.current?.expandSelection(),
   },
   {
     id: 'selection.shrink',
@@ -351,7 +351,7 @@ export const COMMANDS = [
     label: 'Shrink Selection',
     chord: { key: 'ArrowLeft', shift: true, alt: true, scope: 'editor' },
     enabled: editorReady,
-    run: (g) => g.editor.viewport()?.shrinkSelection(),
+    run: (g) => g.editor.viewport.current?.shrinkSelection(),
   },
   {
     id: 'selection.go-to-line',

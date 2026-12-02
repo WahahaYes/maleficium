@@ -28,11 +28,6 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      'react-hooks/refs': 'off',
-      'react-hooks/immutability': 'off',
-      'react-hooks/purity': 'off',
-      'react-hooks/preserve-manual-memoization': 'off',
-      'react-hooks/set-state-in-effect': 'off',
       // Tauri calls live in *.tauri.ts adapters (and test mocks) only.
       'no-restricted-imports': [
         'error',

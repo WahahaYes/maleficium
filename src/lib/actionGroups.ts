@@ -56,7 +56,8 @@ export interface ActionGroups {
     openHistory: Run;
   };
   editor: {
-    viewport: () => Viewport | null;
+    /** The mounted editor's handle, read when a command runs. */
+    viewport: { readonly current: Viewport | null };
     goToDefinition: Run;
     pickSection: (line: number) => void;
     togglePick: (line: number) => void;

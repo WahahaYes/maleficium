@@ -1,10 +1,20 @@
-import { useCallback, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
 import { emit } from '../lib/events';
 import type { Hit } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type ProjectMacro } from '../lib/project-index';
+import { workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
+
+/** What the editor asks of the project index: hover text, Ctrl+click, macros. */
+export interface DefinitionBridge {
+  hover: (line: string, col: number) => Promise<string | null>;
+  go: (line: string, col: number) => void;
+  /** The project's macros, for the math preview. */
+  macros: () => Promise<ProjectMacro[]>;
+}
 
 /** A range to select in the editor once `path` is the active file. */
 export interface EditorReveal {
@@ -17,34 +27,28 @@ export interface EditorReveal {
 
 // Taking the user to a place in the project: go to definition (F12 /
 // Ctrl+click) and its hover over the project index, the file finder,
-// search hits, and pre-compile findings. Files switch through the
-// handleSelect ref, so this runs before the file-selection hook exists.
+// search hits, and pre-compile findings. Files switch through `select`.
 export function useNavigation({
-  root,
-  projectId,
   mainRel,
-  fileNameRef,
-  selectRef,
+  select,
   viewportRef,
-  setLog,
 }: {
-  root: string | null;
-  projectId: string | null;
   /** The main file, project-relative (resolves \input chains for lookups). */
   mainRel: string | null;
-  fileNameRef: MutableRefObject<string>;
-  selectRef: MutableRefObject<(path: string) => Promise<void>>;
+  /** Switch the editor to a file. */
+  select: (path: string) => Promise<void>;
   viewportRef: RefObject<EditorViewportHandle | null>;
-  setLog: (s: string) => void;
 }) {
+  const root = useWorkspace((s) => s.project?.root ?? null);
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
   /** Open `abs` (unless active) and select line:col+len there. */
   const revealAt = useCallback(
     async (abs: string, line: number, col = 0, len = 0) => {
-      if (abs !== fileNameRef.current) await selectRef.current(abs);
+      if (abs !== workspace.get().active.path) await select(abs);
       setReveal({ path: abs, line, col, len, key: Date.now() });
     },
-    [fileNameRef, selectRef],
+    [select],
   );
 
   const lookupAt = useCallback(
@@ -59,7 +63,7 @@ export function useNavigation({
       if (!root) return;
       const l = await lookupAt(line, col).catch(() => null);
       if (!l) {
-        setLog('nothing to go to here');
+        workspace.setStatus('nothing to go to here');
         return;
       }
       const found = l.definitions.length;
@@ -79,21 +83,17 @@ export function useNavigation({
       });
       const d = l.definitions[0];
       if (!d) {
-        setLog(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
+        workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);
         return;
       }
       await revealAt(joinPath(root, d.rel), d.line);
-      if (found > 1) setLog(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
+      if (found > 1)
+        workspace.setStatus(`${l.ref.key}: ${found} definitions (duplicate) — showing the first`);
     },
-    [root, lookupAt, revealAt, setLog],
+    [root, lookupAt, revealAt],
   );
   // The editor's definition bridge (hover, Ctrl+click, macro completion).
-  const definitionRef = useRef<{
-    hover: (line: string, col: number) => Promise<string | null>;
-    go: (line: string, col: number) => void;
-    macros: () => Promise<ProjectMacro[]>;
-  } | null>(null);
-  definitionRef.current = {
+  const definition: DefinitionBridge = {
     hover: (line, col) =>
       lookupAt(line, col).then(
         (l) => (l ? hoverText(l) : null),
@@ -107,8 +107,6 @@ export function useNavigation({
     const at = viewportRef.current?.caretAt();
     if (at) void goToDefinitionAt(at.text, at.col);
   };
-  const goToDefinitionRef = useRef(goToDefinition);
-  goToDefinitionRef.current = goToDefinition;
 
   const findFiles = useCallback(
     (query: string) =>
@@ -121,9 +119,9 @@ export function useNavigation({
   );
   const openFileRel = useCallback(
     (rel: string) => {
-      if (root) void selectRef.current(joinPath(root, rel));
+      if (root) void select(joinPath(root, rel));
     },
-    [root, selectRef],
+    [root, select],
   );
   const openHit = useCallback(
     (rel: string, hit: Hit) => {
@@ -138,8 +136,8 @@ export function useNavigation({
 
   return {
     reveal,
-    definitionRef,
-    goToDefinitionRef,
+    definition,
+    goToDefinition,
     findFiles,
     rankNames,
     openFileRel,

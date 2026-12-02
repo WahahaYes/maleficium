@@ -17,13 +17,18 @@ import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { listDir1Level, loadTex, TreeEntry } from './lib/files';
-import { getOrCreateBuffer, updateBuffer, enforceBufferCap } from './lib/buffers';
+import {
+  activeText,
+  relInProject as relInWorkspace,
+  workspace,
+  type WorkspaceState,
+} from './lib/workspace';
+import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
-import { onPdf, type PreviewDoc } from './lib/preview-bus';
+import { onPdf, requestZoom, type PreviewDoc } from './lib/preview-bus';
 import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
-import type { ZoomAction } from './lib/zoom';
 import { useExport } from './hooks/useExport';
 import { useWidgetApproval } from './hooks/useWidgetApproval';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
@@ -43,14 +48,16 @@ import { useArticleSync } from './hooks/useArticleSync';
 import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
-import { useProjectRoot } from './hooks/useProjectRoot';
 import { useProjectTree } from './hooks/useProjectTree';
 import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
 import { useIndexOverlays } from './hooks/useIndexOverlays';
 import { useSynctex } from './hooks/useSynctex';
 
-const HELLO = '\\documentclass{article}\n\\begin{document}\nHello Maleficium\n\\end{document}\n';
+const wholeWorkspace = (s: WorkspaceState) => s;
+
+/** Project-relative path of a file inside the open project, else null. */
+const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 
 export default function App({
   themeMode = 'dark',
@@ -68,60 +75,29 @@ export default function App({
   onPrefs?: (p: AppearancePrefs) => void;
 }) {
   const shell = useShellLayout();
-  const [tex, setTex] = useState(HELLO);
-  const { root, projectId, rootRef, projectIdRef, setRootNow, setProjectIdNow, relInProject } =
-    useProjectRoot();
+  // What is open lives in the workspace store; App reads it here for rendering.
+  const ws = useWorkspace(wholeWorkspace);
+  const { buffers, status: log } = ws;
+  const fileName = ws.active.path;
+  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
+  const previewFile = ws.active.kind === 'preview' ? fileName : null;
+  const largeFile = ws.active.kind === 'large' ? fileName : null;
+  const tex = activeText(ws);
+  const root = ws.project?.root ?? null;
+  const projectId = ws.project?.rootId ?? null;
   const [tree, setTree] = useState<TreeEntry[]>([]);
-  const [fileName, setFileName] = useState('hello.tex');
   const [trash] = useState(() => new FileHistory());
 
-  const [log, setLog] = useState('ready');
-  const [largeFile, setLargeFile] = useState<string | null>(null);
-  // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
-  const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
   const pdfUrl = previewDoc?.url ?? null;
-  // Ref mirror for the watcher closure (the effect is root-scoped).
-  const fileNameRef = useRef(fileName);
-  fileNameRef.current = fileName;
-  // Latest closures for the subscribe-once global keymap listener. The
-  // listener never closes over render state: assign every render and call
-  // only `*.current()`. Untitled typing updates `tex` alone, so a dep-driven
-  // listener would never resubscribe.
-  const compileRef = useRef<() => Promise<void>>(async () => {});
-  const forwardSyncRef = useRef<() => Promise<void>>(async () => {});
-  const forwardSyncLineRef = useRef<(file: string, line: number) => void>(() => {});
-  const handleSelectRef = useRef<(path: string) => Promise<void>>(async () => {});
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
-  const { buffers, setBuffers, buffersRef, handleCloseBuffer, handleCloseOthers, handleCloseAll } =
-    useBufferManager({
-      fileName,
-      setFileName,
-      previewFile,
-      setPreviewFile,
-      setTex,
-      emptyTex: HELLO,
-      setLargeFile,
-    });
-  const { conflicts, checkExternal, resolveExternal } = useExternalChanges({
-    buffers,
-    setBuffers,
-    fileName,
-    setTex,
-  });
+  const { handleCloseBuffer, handleCloseOthers, handleCloseAll } = useBufferManager();
+  const { conflicts, checkExternal, resolveExternal } = useExternalChanges();
 
   // Revision history: app-local, keyed by the backend-minted project id.
-  const history = useRevisionHistory({
-    root,
-    projectId,
-    relInProject,
-    fileName,
-    setBuffers,
-    setTex,
-    setLog,
-  });
+  const history = useRevisionHistory();
 
   useIndexOverlays(projectId, buffers, relInProject);
 
@@ -143,7 +119,7 @@ export default function App({
     setMainToOpenFile,
     setMainToPath,
     pickMain,
-  } = useMainFile({ root, projectId, rootRef, setLog });
+  } = useMainFile();
   // What this window has open, for the MCP server's read view of the app.
   useEffect(() => {
     publishPresence(
@@ -151,41 +127,16 @@ export default function App({
       mainFile ? relInProject(mainFile) : null,
       projectId ? relInProject(fileName) : null,
     );
-  }, [projectId, root, mainFile, fileName, relInProject]);
+  }, [projectId, root, mainFile, fileName]);
   const handleSelect = useFileSelection({
-    fileName,
-    fileNameRef,
-    buffers,
-    setBuffers,
-    setTex,
-    setFileName,
-    setPreviewFile,
-    setLargeFile,
-    setLog,
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
-    rootRef,
-    projectIdRef,
   });
-  // Callers defined before handleSelect (tab cycling, go to definition,
-  // search hits) switch files through this ref.
-  handleSelectRef.current = handleSelect;
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: string) => {
     await handleSelect(path);
     await setMainToPath(path);
   };
-
-  const menuActionRef = useRef<(id: string) => void>(() => {});
-  const zoomActionRef = useRef<((a: ZoomAction) => void) | null>(null);
-  useGlobalKeymap(
-    {
-      menuAction: (id) => menuActionRef.current(id),
-      select: (path) => void handleSelectRef.current(path),
-    },
-    buffersRef,
-    fileNameRef,
-  );
 
   // Untitled documents resolve against the backend-owned scratch root.
   const [scratch, setScratch] = useState<{ rootId: string; path: string } | null>(null);
@@ -202,15 +153,7 @@ export default function App({
     return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
-  const save = useSaveFile({
-    fileName,
-    tex,
-    buffers,
-    setBuffers,
-    largeFile,
-    noteSavedRevision: history.noteSavedRevision,
-    setLog,
-  });
+  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision });
 
   /** One tree level on expand; an unreadable folder says so and lists empty. */
   async function expandDir(dir: string): Promise<TreeEntry[]> {
@@ -236,21 +179,14 @@ export default function App({
 
   function handleJump(absPath: string, line: number) {
     loadTex(absPath).then((content) => {
-      setBuffers((b) => {
-        const n = new Map(b);
-        getOrCreateBuffer(n, absPath, content);
-        return enforceBufferCap(n, fileNameRef.current);
-      });
-      setTex(content);
-      setFileName(absPath);
-      setPreviewFile(null);
-      setLargeFile(null);
+      workspace.openBuffer(absPath, content);
       setCurrentLine(line);
     });
   }
 
   const { logCollapsed, setLogCollapsed, layout } = shell;
   const {
+    compile,
     compilePhase,
     compileTimer,
     offline,
@@ -268,33 +204,17 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompileRunner({
-    tex,
-    fileName,
     mainFile,
     setMainFileState,
     mainDir,
     workdirHint,
-    root,
-    projectId,
     scratch,
-    buffers,
-    setBuffers,
-    largeFile,
-    previewFile,
-    setLog,
     setLogCollapsed,
-    compileRef,
   });
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
-      root,
-      projectId,
-      setRoot: setRootNow,
-      setProjectId: setProjectIdNow,
       setTree,
-      fileNameRef,
       checkExternal,
-      setLog,
       trash,
       resolveMain,
       clearMainFile: clearMain,
@@ -306,21 +226,14 @@ export default function App({
   // project already), then the named file.
   const openForAgent = useCallback(
     async (project: string, file: string | null) => {
-      if (rootRef.current !== project) await openRoot(project);
-      if (file) await handleSelectRef.current(joinPath(project, file));
+      if (workspace.get().project?.root !== project) await openRoot(project);
+      if (file) await handleSelect(joinPath(project, file));
     },
-    [openRoot, rootRef],
+    [openRoot, handleSelect],
   );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    root,
-    projectId,
     scratch,
-    fileName,
-    previewFile,
-    setFileName,
     mainFile,
-    setPreviewFile,
-    setBuffers,
     trash,
     reloadTree,
     handleSelect,
@@ -330,23 +243,12 @@ export default function App({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const nav = useNavigation({
-    root,
-    projectId,
     mainRel: mainFile ? relInProject(mainFile) : null,
-    fileNameRef,
-    selectRef: handleSelectRef,
+    select: handleSelect,
     viewportRef,
-    setLog,
   });
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
-    projectId,
-    root,
     mainFile,
-    relInProject,
-    buffersRef,
-    setBuffers,
-    setTex,
-    fileNameRef,
   });
   const {
     currentLine,
@@ -355,48 +257,34 @@ export default function App({
     pageNumber,
     setPageNumber,
     handleForwardSync,
+    forwardSyncLine,
     handleInverseSync,
   } = useSynctex({
     pdfUrl,
     source: previewDoc?.source ?? null,
     compilePhase,
-    fileName,
     workdirHint,
     viewportRef,
-    fileNameRef,
-    setBuffers,
-    setTex,
-    setFileName,
-    setPreviewFile,
-    setLargeFile,
-    forwardSyncRef,
-    forwardSyncLineRef,
   });
   const outline = useOutline(tex, fileName);
 
-  const handleTexChange = useCallback(
-    (v: string) => {
-      const t0 = performance.now();
-      setTex(v);
-      if (hasDir(fileName)) {
-        setBuffers((b) => updateBuffer(b, fileName, v));
+  const handleTexChange = useCallback((v: string) => {
+    const t0 = performance.now();
+    workspace.edit(v);
+    // Keystroke-to-paint probe emission.
+    requestAnimationFrame(() => {
+      const dt = Math.round(performance.now() - t0);
+      if (v.length > 1_000_000) {
+        emit({
+          scope: 'app',
+          kind: 'info',
+          actor: 'system',
+          message: `editor render ${(v.length / 1_048_576).toFixed(1)}MB file in ${dt}ms`,
+          event: { action: 'editor.render', bytes: v.length, ms: dt },
+        });
       }
-      // Keystroke-to-paint probe emission.
-      requestAnimationFrame(() => {
-        const dt = Math.round(performance.now() - t0);
-        if (v.length > 1_000_000) {
-          emit({
-            scope: 'app',
-            kind: 'info',
-            actor: 'system',
-            message: `editor render ${(v.length / 1_048_576).toFixed(1)}MB file in ${dt}ms`,
-            event: { action: 'editor.render', bytes: v.length, ms: dt },
-          });
-        }
-      });
-    },
-    [fileName, setBuffers],
-  );
+    });
+  }, []);
 
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions. Rename uses the
@@ -424,7 +312,8 @@ export default function App({
     autoCompile,
     precheckCount: precheck?.findings.length ?? 0,
     pdfOpen: pdfUrl != null,
-    editorReady: viewportRef.current != null && largeFile == null,
+    // The editor is mounted exactly while a text document shows.
+    editorReady: ws.active.kind === 'text',
     view: shell.view,
     preset: shell.preset,
     logCollapsed,
@@ -473,33 +362,35 @@ export default function App({
       openHistory: history.openHistory,
     },
     editor: {
-      viewport: () => viewportRef.current,
-      goToDefinition: () => nav.goToDefinitionRef.current(),
+      viewport: viewportRef,
+      goToDefinition: nav.goToDefinition,
       pickSection: setCurrentLine,
       togglePick: outline.togglePick,
     },
     compile: {
-      compile: () => compileRef.current(),
+      compile,
       handleCompileFile,
       makeOffline,
       openPrecheck,
       autoCompile,
       setAutoCompile,
-      forwardSync: () => forwardSyncRef.current(),
-      zoom: (a) => zoomActionRef.current?.(a),
+      forwardSync: handleForwardSync,
+      zoom: requestZoom,
     },
     exporter,
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
   };
-  const menuSections = buildMenus(menuCtx, actionGroups);
+  const menuSections = buildMenus(menuCtx, () => actionGroups);
+  /** Run a command from the table against this render's state (menus, chords, buttons). */
+  const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
+  useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
   useDevCamera((m) => {
     if (m.op === 'open') {
-      if (root) void handleSelectRef.current(joinPath(root, m.rel));
+      if (root) void handleSelect(joinPath(root, m.rel));
     } else if (m.op === 'line') viewportRef.current?.goToLine(m.line);
     else if (m.op === 'page') setPageNumber(m.page);
-    else menuActionRef.current(m.id);
+    else runMenuCommand(m.id);
   });
-  menuActionRef.current = (id: string) => runCommand(id, menuCtx, actionGroups);
 
   const articleSync = useArticleSync({
     mainFile,
@@ -521,8 +412,8 @@ export default function App({
           <CompileButton
             targetLabel={workingLabel}
             compiling={compilePhase === 'compiling'}
-            onCompile={() => menuActionRef.current('tools.compile')}
-            onCancel={() => menuActionRef.current('tools.cancel')}
+            onCompile={() => runMenuCommand('tools.compile')}
+            onCancel={() => runMenuCommand('tools.cancel')}
           />
         }
       />
@@ -568,9 +459,9 @@ export default function App({
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
             width={shell.layout.sideWidth}
-            onOpenProject={() => menuActionRef.current('file.open-project')}
-            onNewFromTemplate={() => menuActionRef.current('file.new-from-template')}
-            onWelcome={() => menuActionRef.current('help.welcome')}
+            onOpenProject={() => runMenuCommand('file.open-project')}
+            onNewFromTemplate={() => runMenuCommand('file.new-from-template')}
+            onWelcome={() => runMenuCommand('help.welcome')}
             recents={recentProjects}
             onOpenRecent={(r) => void openRoot(r)}
           />
@@ -612,10 +503,10 @@ export default function App({
               flashKey: synctexFlash,
               select: nav.reveal && nav.reveal.path === fileName ? nav.reveal : undefined,
               viewportRef,
-              onDoubleClickRef: forwardSyncLineRef,
+              onDoubleClick: forwardSyncLine,
               filePath: fileName,
               prefs,
-              definitionRef: nav.definitionRef,
+              definition: nav.definition,
             }}
           />
         }
@@ -631,7 +522,6 @@ export default function App({
               void handleInverseSync(page, x, y);
             }}
             syncDisabled={compilePhase === 'compiling'}
-            zoomActionRef={zoomActionRef}
             compiling={compilePhase === 'compiling'}
             onHide={shell.collapsePreview}
             article={{

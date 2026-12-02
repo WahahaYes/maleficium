@@ -1,38 +1,35 @@
-import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect } from 'react';
 import { emit, errorText } from '../lib/events';
-import { changesDisk, markSaved, type BufferState } from '../lib/buffers';
+import { changesDisk } from '../lib/buffers';
 import { hasDir } from '../lib/paths';
 import { saveTex, saveTexToDisk } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';
+import { activeText, workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
 // Saving the open file: Ctrl+S, and the autosave that follows an edit.
 // Returns the manual save.
 export function useSaveFile({
-  fileName,
-  tex,
-  buffers,
-  setBuffers,
-  largeFile,
   noteSavedRevision,
-  setLog,
 }: {
-  fileName: string;
-  tex: string;
-  buffers: Map<string, BufferState>;
-  setBuffers: Dispatch<SetStateAction<Map<string, BufferState>>>;
-  largeFile: string | null;
   noteSavedRevision: (path: string, outcome: RecordOutcome) => Promise<void>;
-  setLog: (line: string) => void;
 }) {
+  const fileName = useWorkspace((s) => s.active.path);
+  const buffers = useWorkspace((s) => s.buffers);
+  const tex = useWorkspace(activeText);
+
   const save = useCallback(async () => {
-    if (largeFile) {
-      setLog('save blocked: large placeholder file is not loaded');
+    const { active, buffers } = workspace.get();
+    const fileName = active.path;
+    const tex = activeText(workspace.get());
+    if (active.kind === 'large') {
+      workspace.setStatus('save blocked: large placeholder file is not loaded');
       emit({
         scope: 'fs',
         kind: 'warn',
         actor: 'user',
-        message: 'save blocked for large placeholder ' + largeFile,
-        event: { action: 'file.save-blocked', path: largeFile, reason: 'large-placeholder' },
+        message: 'save blocked for large placeholder ' + fileName,
+        event: { action: 'file.save-blocked', path: fileName, reason: 'large-placeholder' },
       });
       return;
     }
@@ -41,9 +38,9 @@ export function useSaveFile({
         const cur = buffers.get(fileName);
         const text = cur?.value ?? tex;
         const outcome = await saveTex(fileName, text, cur?.disk);
-        setBuffers((b) => markSaved(b, fileName));
+        workspace.markSaved(fileName);
         await noteSavedRevision(fileName, outcome);
-        setLog('saved ' + fileName);
+        workspace.setStatus('saved ' + fileName);
         emit({
           scope: 'fs',
           kind: 'success',
@@ -58,8 +55,10 @@ export function useSaveFile({
           },
         });
       } else {
-        await saveTexToDisk(fileName, tex);
-        setLog('saved ' + fileName);
+        // A cancelled dialog saved nothing: the text stays unsaved.
+        if (!(await saveTexToDisk(fileName, tex))) return;
+        workspace.markSaved(fileName);
+        workspace.setStatus('saved ' + fileName);
         emit({
           scope: 'fs',
           kind: 'success',
@@ -77,7 +76,7 @@ export function useSaveFile({
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:
       // the buffer stays dirty, and the user is told instead of nothing happening.
-      setLog('save failed: ' + fileName);
+      workspace.setStatus('save failed: ' + fileName);
       emit({
         scope: 'fs',
         kind: 'error',
@@ -91,16 +90,16 @@ export function useSaveFile({
         },
       });
     }
-  }, [fileName, tex, buffers, setBuffers, largeFile, noteSavedRevision, setLog]);
+  }, [noteSavedRevision]);
 
   useEffect(() => {
     if (!hasDir(fileName)) return;
     const t = setTimeout(() => {
-      const cur = buffers.get(fileName);
+      const cur = workspace.get().buffers.get(fileName);
       if (cur?.dirty) {
         saveTex(fileName, cur.value, cur.disk)
           .then(async (outcome) => {
-            setBuffers((b) => markSaved(b, fileName));
+            workspace.markSaved(fileName);
             await noteSavedRevision(fileName, outcome);
             emit({
               scope: 'fs',
@@ -115,7 +114,7 @@ export function useSaveFile({
                 changed: changesDisk(cur, cur.value),
               },
             });
-            setLog('autosaved ' + new Date().toTimeString().slice(0, 8));
+            workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
           .catch((e) => {
             // The dirty flag stays, so the next edit retries.
@@ -135,7 +134,7 @@ export function useSaveFile({
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [tex, fileName, buffers, setBuffers, noteSavedRevision, setLog]);
+  }, [tex, fileName, buffers, noteSavedRevision]);
 
   return save;
 }

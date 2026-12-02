@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **The untitled document is a tab like any file.** It shows as `hello.tex` in the tab row from launch, carries the unsaved dot once you type in it, and Close File resets it. Opening a file or a project replaces it, and closing the last file brings back a fresh one.
 - **Shortcut labels follow the platform.** On macOS, menus, the command palette and the shortcuts list show `⌘`, `⇧` and `⌥` where they showed Ctrl, Shift and Alt.
 - **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
 - **Menus list their commands in groups.** A divider separates the groups in every menu: in File, opening, creating, the open file, exporting and build output each sit together, so Save, Close File and Set as Main File are neighbours; in Tools, Cancel Compile sits with Compile; in View, Zoom sits before Theme.
@@ -85,6 +86,8 @@
 
 ### Fixes
 
+- **Deleting the open file shows another one.** The editor kept showing the deleted file's text under its old name; now the most recently opened remaining file shows, or a fresh untitled document. Renaming a previewed file keeps the preview on it.
+- **Saving the untitled document tells the truth.** Cancelling its save dialog no longer reports "saved", a completed save clears its unsaved mark, and a write that fails says "save failed" instead of passing silently.
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
 - **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** In the editor, the shortcuts the Selection menu shows for Expand Selection and Shrink Selection ran CodeMirror's syntax selection instead of those commands.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.

@@ -44,28 +44,27 @@ export default function FindBar({ viewOf, seed, fontSizePx, onClose }: FindBarPr
   const [regex, setRegex] = useState(false);
   const [word, setWord] = useState(false);
   const [replaceOpen, setReplaceOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // An invalid regex flags inline (an empty query is not an error).
+  const error =
+    regex && query !== '' && !new SearchQuery({ search: query, regexp: true }).valid
+      ? 'invalid regex'
+      : null;
 
-  // Push the query into search state; an invalid regex flags inline.
+  // Push the query into search state.
   useEffect(() => {
     const view = viewOf();
     if (!view) return;
-    try {
-      view.dispatch({
-        effects: setSearchQuery.of(
-          new SearchQuery({
-            search: query,
-            caseSensitive: matchCase,
-            regexp: regex,
-            wholeWord: word,
-            replace,
-          }),
-        ),
-      });
-      setError(null);
-    } catch {
-      setError('invalid regex');
-    }
+    view.dispatch({
+      effects: setSearchQuery.of(
+        new SearchQuery({
+          search: query,
+          caseSensitive: matchCase,
+          regexp: regex,
+          wholeWord: word,
+          replace,
+        }),
+      ),
+    });
   }, [query, replace, matchCase, regex, word, viewOf]);
 
   const run = (fn: (view: EditorView) => boolean) => {

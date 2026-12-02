@@ -1,6 +1,6 @@
-import { useEffect, type MutableRefObject } from 'react';
-import type { BufferState } from '../lib/buffers';
+import { useEffect } from 'react';
 import { chordCommand } from '../lib/keymap';
+import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
 export interface KeymapActions {
@@ -12,11 +12,7 @@ export interface KeymapActions {
 // so a chord never runs against stale render state. A chord runs its command
 // through the command table, which declines while the command is disabled;
 // the key is never left to the webview.
-export function useGlobalKeymap(
-  actions: KeymapActions,
-  buffersRef: MutableRefObject<Map<string, BufferState>>,
-  fileNameRef: MutableRefObject<string>,
-) {
+export function useGlobalKeymap(actions: KeymapActions) {
   const act = useLatest(actions);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -29,10 +25,11 @@ export function useGlobalKeymap(
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Tab') {
         // Tab cycling when the tab strip is not focused; global fallback:
-        const keys = [...buffersRef.current.keys()];
+        const { buffers, active } = workspace.get();
+        const keys = [...buffers.keys()];
         if (keys.length > 1) {
           e.preventDefault();
-          const i = keys.indexOf(fileNameRef.current);
+          const i = keys.indexOf(active.path);
           const n = e.shiftKey ? (i - 1 + keys.length) % keys.length : (i + 1) % keys.length;
           a.select(keys[n]);
         }
@@ -40,5 +37,5 @@ export function useGlobalKeymap(
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [act, buffersRef, fileNameRef]);
+  }, [act]);
 }

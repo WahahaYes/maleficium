@@ -26,7 +26,7 @@ const baseCtx: MenuContext = {
   recentProjects: [],
 };
 /** The menus over mock action groups. */
-const menus = (ctx: MenuContext, g = fakeGroups().g) => buildMenus(ctx, g);
+const menus = (ctx: MenuContext, g = fakeGroups().g) => buildMenus(ctx, () => g);
 
 describe('command registry', () => {
   it('submenu hierarchy builds (pick-1 / pick-N / theme / layout)', () => {

@@ -13,9 +13,8 @@
 // that hook.
 
 import { Box, Typography, useTheme } from '@mui/material';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from '../hooks/useLatest';
-import type { RefObject } from 'react';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import {
   applyZoom,
@@ -33,7 +32,7 @@ import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
 import { useExternalRefresh } from '../hooks/useExternalRefresh';
-import type { PreviewSource } from '../lib/preview-bus';
+import { onZoomRequest, type PreviewSource } from '../lib/preview-bus';
 import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
@@ -45,8 +44,6 @@ export interface PreviewProps {
   /** Inverse SyncTeX: canvas click → editor line (disabled while compiling). */
   onInverse?: (page: number, x: number, y: number) => void;
   syncDisabled?: boolean;
-  /** Filled with the zoom dispatcher, for menu commands and chords. */
-  zoomActionRef?: RefObject<((a: ZoomAction) => void) | null>;
   /** The zoom changed: the mode and the percent a page now shows at. */
   onZoom?: (mode: ZoomMode, percent: number) => void;
   /** The open project's main file: watched for an outside compile while no pdf is shown. */
@@ -73,12 +70,11 @@ export default function Preview({
   onSync,
   onInverse,
   syncDisabled,
-  zoomActionRef,
   onZoom,
   mainSource = null,
 }: PreviewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const shellRefs = useRef(new Map<number, HTMLDivElement>());
+  const shellsRef = useRef(new Map<number, HTMLDivElement>());
   const canvasRefs = useRef(new Map<number, HTMLCanvasElement>());
   // Bitmap identity is per document revision AND page: cleared on every doc
   // change so entries can never accumulate across recompiles (bounded by the
@@ -94,7 +90,9 @@ export default function Preview({
   const [phase, setPhase] = useState('');
   const [docKey, setDocKey] = useState('');
   const [visible, setVisible] = useState(1);
-  const [dimsVersion, setDimsVersion] = useState(0);
+  // Page sizes as last probed, for layout. dimsRef is the probe's working
+  // copy, read back synchronously while it runs; bumpDims publishes it here.
+  const [dims, setDims] = useState<ReadonlyMap<number, { w: number; h: number }>>(() => new Map());
   const page = clampPage(pageNumber, numPages);
   // Open pdf.js document ONCE per pdfUrl+stamp: renders serve from the
   // cached handle instead of re-opening the whole document per page.
@@ -110,7 +108,7 @@ export default function Preview({
   // module state.
   const textLayerRef = useRef<TextLayerCtor | null>(null);
 
-  const bumpDims = useCallback(() => setDimsVersion((v) => v + 1), []);
+  const bumpDims = useCallback(() => setDims(new Map(dimsRef.current)), []);
   const pageFilterCss = useTheme().preview.pageFilter;
   useExternalRefresh(mainSource);
 
@@ -129,14 +127,14 @@ export default function Preview({
     return () => ro.disconnect();
   }, [pdfUrl]);
   const pageSize = (n: number): Size => {
-    const d = dimsRef.current.get(n);
+    const d = dims.get(n);
     return d ? { width: d.w, height: d.h } : UNPROBED;
   };
   const shownPercent = percentOf(pageWidth(zoom, pane, pageSize(visible)), pageSize(visible));
   const setZoomMode = (next: ZoomMode) => {
     // Keep the visible page, at the same fraction of its height, in place.
     const scroll = scrollRef.current;
-    const shell = shellRefs.current.get(visibleRef.current);
+    const shell = shellsRef.current.get(visibleRef.current);
     if (scroll && shell) {
       const top = shell.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
       anchorRef.current = {
@@ -154,11 +152,13 @@ export default function Preview({
     onZoom?.(next, percentOf(pageWidth(next, pane, size), size));
   };
   const zoomBy = (a: ZoomAction) => setZoomMode(applyZoom(a, shownPercent));
-  if (zoomActionRef) zoomActionRef.current = zoomBy;
+  // Menu commands and chords zoom the shown preview through the preview bus.
+  const onZoomRequested = useEffectEvent(zoomBy);
+  useEffect(() => onZoomRequest((a) => onZoomRequested(a)), []);
   useLayoutEffect(() => {
     const a = anchorRef.current;
     const scroll = scrollRef.current;
-    const shell = a ? shellRefs.current.get(a.page) : undefined;
+    const shell = a ? shellsRef.current.get(a.page) : undefined;
     anchorRef.current = null;
     if (!a || !scroll || !shell) return;
     const top = shell.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
@@ -168,9 +168,9 @@ export default function Preview({
   const { scrollToShell, armJumpTimeout, handleScroll } = useSyncLock({
     page,
     docKey,
-    dimsVersion,
+    dims,
     scrollRef,
-    shellRefs,
+    shellsRef,
     lockRef,
     pendingScrollRef,
     compRef,
@@ -182,7 +182,7 @@ export default function Preview({
     pdfUrl,
     stamp,
     scrollRef,
-    shellRefs,
+    shellsRef,
     docRef,
     textLayerRef,
     dimsRef,
@@ -210,7 +210,7 @@ export default function Preview({
     docRef,
     textLayerRef,
     scrollRef,
-    shellRefs,
+    shellsRef,
     canvasRefs,
     renderedRef,
     renderedKeys,

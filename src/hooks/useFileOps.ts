@@ -7,42 +7,22 @@
 import { emit, emitFailure } from '../lib/events';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
-import { dropBuffer, renameBuffer, type BufferState } from '../lib/buffers';
 import { cleanOutputs } from '../lib/compile';
 import { sourceFor, type SessionRoot } from '../lib/preview-bus';
 import type { FileHistory } from '../lib/file-history';
 import { hasDir } from '../lib/paths';
+import { workspace } from '../lib/workspace';
 
 export interface UseFileOpsDeps {
-  root: string | null;
-  projectId: string | null;
   scratch: SessionRoot | null;
-  fileName: string;
-  previewFile: string | null;
-  setFileName: (v: string) => void;
   mainFile: string | null;
-  setPreviewFile: (v: string | null) => void;
-  setBuffers: React.Dispatch<React.SetStateAction<Map<string, BufferState>>>;
   trash: FileHistory;
   reloadTree: (r: string, deep?: boolean) => Promise<void>;
   handleSelect: (path: string) => Promise<void>;
 }
 
 export function useFileOps(deps: UseFileOpsDeps) {
-  const {
-    root,
-    projectId,
-    scratch,
-    fileName,
-    previewFile,
-    setFileName,
-    mainFile,
-    setPreviewFile,
-    setBuffers,
-    trash,
-    reloadTree,
-    handleSelect,
-  } = deps;
+  const { scratch, mainFile, trash, reloadTree, handleSelect } = deps;
 
   async function handleCreate(dirPath: string, name: string) {
     try {
@@ -54,6 +34,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
         message: 'created ' + full,
         event: { action: 'file.create', path: full },
       });
+      const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
       await handleSelect(full);
     } catch (e) {
@@ -68,10 +49,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
   async function handleRename(oldPath: string, newName: string) {
     try {
       const full = await renamePath(oldPath, newName);
-      setBuffers((b) => renameBuffer(b, oldPath, full));
-      if (fileName === oldPath) {
-        setFileName(full);
-      }
+      workspace.rename(oldPath, full);
       emit({
         scope: 'fs',
         kind: 'success',
@@ -79,6 +57,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
         message: `renamed to ${full}`,
         event: { action: 'file.rename', from: oldPath, to: full },
       });
+      const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
     } catch (e) {
       emitFailure('fs', 'user', 'rename failed', e, {
@@ -89,7 +68,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
   }
 
   async function handleDelete(path: string) {
-    if (!root || !projectId) return;
+    const { project } = workspace.get();
+    if (!project) return;
+    const { root, rootId: projectId } = project;
     const r = await moveToTrash(trash, projectId, root, path);
     if (r.ok) {
       emit({
@@ -99,9 +80,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
         message: `deleted ${path} (Edit → Undo Delete restores it)`,
         event: { action: 'file.delete', path },
       });
-      setBuffers((b) => dropBuffer(b, path));
-      if (previewFile === path) setPreviewFile(null);
-      await reloadTree(root);
+      workspace.drop(path);
+      const current = workspace.get().project?.root;
+      if (current) await reloadTree(current);
     } else {
       emit({
         scope: 'fs',
@@ -114,8 +95,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
   }
 
   async function handleClean() {
-    const target = mainFile ?? (hasDir(fileName) ? fileName : null);
-    const project = root && projectId ? [{ rootId: projectId, path: root }] : [];
+    const { project: open, active } = workspace.get();
+    const target = mainFile ?? (hasDir(active.path) ? active.path : null);
+    const project = open ? [{ rootId: open.rootId, path: open.root }] : [];
     const src = target ? sourceFor(target, scratch ? [...project, scratch] : project) : null;
     if (!src) {
       emit({
@@ -138,6 +120,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
           r.removed > 0 ? `Cleaned ${src.mainRel} (${r.removed} files)` : 'Clean: already clean',
         event: { action: 'compile.clean', target: src.mainRel, removed: r.removed },
       });
+      const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
     } else {
       emit({
@@ -155,6 +138,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
   }
 
   async function handleUndo() {
+    const projectId = workspace.get().project?.rootId;
     if (!projectId) return;
     const list = trash.list();
     const entry = list[list.length - 1];
@@ -167,9 +151,8 @@ export function useFileOps(deps: UseFileOpsDeps) {
         message: 'restored ' + (entry?.originalPath ?? 'from trash'),
         event: { action: 'file.undo-delete', path: entry?.originalPath ?? null },
       });
-      if (root) {
-        await reloadTree(root);
-      }
+      const root = workspace.get().project?.root;
+      if (root) await reloadTree(root);
     } else {
       emit({
         scope: 'fs',
