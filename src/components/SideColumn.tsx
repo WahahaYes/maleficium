@@ -14,6 +14,7 @@ export default function SideColumn({
   tree,
   outlineVisible,
   outline,
+  width,
 }: {
   root: string | null;
   searchOpen: boolean;
@@ -21,15 +22,14 @@ export default function SideColumn({
   tree: ComponentProps<typeof FileTree>;
   outlineVisible: boolean;
   outline: ComponentProps<typeof OutlineView>;
+  width: number;
 }) {
   return (
     <Box
       sx={{
-        width: 260,
+        width,
         flexShrink: 0,
         overflow: 'auto',
-        borderRight: 1,
-        borderColor: 'divider',
         p: 1,
         display: 'flex',
         flexDirection: 'column',

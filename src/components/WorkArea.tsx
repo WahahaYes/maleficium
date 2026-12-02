@@ -4,8 +4,8 @@ import Button from '@mui/material/Button';
 import Pane, { PaneSplitter } from './Pane';
 import type { useShellLayout } from '../hooks/useShellLayout';
 
-// The row under the menu bar: side column, editor, splitter, preview. A
-// collapsed preview leaves a "show" stub.
+// The row under the menu bar: side column, its splitter, editor, splitter,
+// preview. A collapsed preview leaves a "show" stub.
 export default function WorkArea({
   shell,
   side,
@@ -21,6 +21,13 @@ export default function WorkArea({
   return (
     <Box sx={{ display: 'flex', flex: 1, minHeight: 0, overflowX: 'auto' }}>
       {shell.treeVisible && side}
+      {shell.treeVisible ? (
+        <PaneSplitter
+          label="Resize side column"
+          onDrag={shell.dragSide}
+          onKeyResize={shell.nudgeSide}
+        />
+      ) : null}
       {editorVisible ? (
         <Pane label="editor" ratio={previewVisible ? layout.editorRatio : 1}>
           {editor}

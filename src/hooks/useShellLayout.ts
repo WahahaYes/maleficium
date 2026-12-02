@@ -5,10 +5,15 @@ import { presetOf } from '../lib/commands';
 export interface PaneLayout {
   editorRatio: number;
   logHeight: number;
+  sideWidth: number;
 }
 
-const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, logHeight: 160 };
+const DEFAULT_LAYOUT: PaneLayout = { editorRatio: 0.6, logHeight: 160, sideWidth: 260 };
 const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
+export const clampSideWidth = (w: number) => Math.min(520, Math.max(200, w));
+const SIDE_NUDGE = 20;
+export const dragSideWidth = (w: number, dx: number) => clampSideWidth(w + dx);
+export const nudgeSideWidth = (w: number, dir: number) => clampSideWidth(w + dir * SIDE_NUDGE);
 
 export function parseLayout(raw: string | null | undefined): PaneLayout {
   if (!raw) return DEFAULT_LAYOUT;
@@ -17,6 +22,7 @@ export function parseLayout(raw: string | null | undefined): PaneLayout {
     return {
       editorRatio: typeof j.editorRatio === 'number' ? clampRatio(j.editorRatio) : 0.6,
       logHeight: typeof j.logHeight === 'number' ? Math.max(80, Math.min(600, j.logHeight)) : 160,
+      sideWidth: typeof j.sideWidth === 'number' ? clampSideWidth(j.sideWidth) : 260,
     };
   } catch {
     return DEFAULT_LAYOUT; // corrupted prefs: defaults win
@@ -70,6 +76,14 @@ export function useShellLayout() {
       setLayout((l) => ({ ...l, editorRatio: clampRatio(l.editorRatio + dir * 0.05) })),
     [],
   );
+  const dragSide = useCallback(
+    (dx: number) => setLayout((l) => ({ ...l, sideWidth: dragSideWidth(l.sideWidth, dx) })),
+    [],
+  );
+  const nudgeSide = useCallback(
+    (dir: number) => setLayout((l) => ({ ...l, sideWidth: nudgeSideWidth(l.sideWidth, dir) })),
+    [],
+  );
 
   return {
     treeVisible,
@@ -94,5 +108,7 @@ export function useShellLayout() {
     setLogHeight,
     dragSplitter,
     nudgeSplitter,
+    dragSide,
+    nudgeSide,
   };
 }

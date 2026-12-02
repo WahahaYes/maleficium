@@ -582,6 +582,7 @@ export default function App({
             }}
             outlineVisible={shell.outlineVisible}
             outline={{ entries: outline.entries, onJump: (line) => setCurrentLine(line) }}
+            width={shell.layout.sideWidth}
           />
         }
         editor={
