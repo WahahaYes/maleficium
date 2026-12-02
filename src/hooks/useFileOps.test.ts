@@ -12,7 +12,7 @@ import { useFileOps, type UseFileOpsDeps } from './useFileOps';
 import { setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
 import { FileHistory } from '../lib/file-history';
 import { transport } from '../lib/event-transport';
-import type { BufferState } from '../lib/buffers';
+import { workspace } from '../lib/workspace';
 
 /** Flat in-memory filesystem: path → text. Directories are implicit. */
 function memoryFs(files: Map<string, string>): FsProvider {
@@ -61,26 +61,16 @@ function memoryFs(files: Map<string, string>): FsProvider {
 
 const noDialog = { openDirectory: async () => null, saveFile: async () => null };
 
-/** Deps backed by plain variables so each handler's effects are observable. */
-function harness(over: Partial<UseFileOpsDeps> = {}) {
-  const state = {
-    fileName: '/p/main.tex',
-    previewFile: null as string | null,
-    buffers: new Map<string, BufferState>(),
-    selected: [] as string[],
-    reloads: 0,
-  };
+/** An open project with main.tex showing, over the app workspace. */
+function harness(over: Partial<UseFileOpsDeps> = {}, project = true) {
+  workspace.mapBuffers(() => new Map());
+  workspace.setProject(project ? { root: '/p', rootId: 'p1' } : null);
+  workspace.openBuffer('/p/main.tex', 'main');
+  const state = { selected: [] as string[], reloads: 0 };
   const trash = new FileHistory();
   const deps = (): UseFileOpsDeps => ({
-    root: '/p',
-    projectId: 'p1',
     scratch: null,
-    fileName: state.fileName,
-    previewFile: state.previewFile,
-    setFileName: (v) => (state.fileName = v),
     mainFile: '/p/main.tex',
-    setPreviewFile: (v) => (state.previewFile = v),
-    setBuffers: (u) => (state.buffers = typeof u === 'function' ? u(state.buffers) : u),
     trash,
     reloadTree: async () => {
       state.reloads++;
@@ -118,13 +108,8 @@ describe('useFileOps delete → undo', () => {
       .mockResolvedValueOnce({ op: 'fileTrash', result: '/data/trash/fig.tex__fig.tex__7' })
       .mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/p/fig.tex' });
     const { state, trash, ops } = harness();
-    state.buffers.set('/p/fig.tex', {
-      value: 'fig body',
-      dirty: false,
-      disk: 'fig body',
-      version: 1,
-    });
-    state.previewFile = '/p/fig.tex';
+    workspace.openBuffer('/p/fig.tex', 'fig body');
+    workspace.activate('/p/fig.tex', 'preview');
 
     await ops().handleDelete('/p/fig.tex');
 
@@ -139,8 +124,8 @@ describe('useFileOps delete → undo', () => {
       originalPath: '/p/fig.tex',
       trashPath: '/data/trash/fig.tex__fig.tex__7',
     });
-    expect(state.buffers.has('/p/fig.tex')).toBe(false);
-    expect(state.previewFile).toBeNull();
+    expect(workspace.get().buffers.has('/p/fig.tex')).toBe(false);
+    expect(workspace.get().active).toEqual({ path: '/p/main.tex', kind: 'text' });
 
     await ops().handleUndo();
 
@@ -158,13 +143,14 @@ describe('useFileOps delete → undo', () => {
 
   it('reports a failed delete and leaves the file and buffer alone', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (outside project): gone.tex');
-    const { state, trash, ops } = harness();
-    state.buffers.set('/p/gone.tex', { value: 'x', dirty: true, disk: '', version: 1 });
+    const { trash, ops } = harness();
+    workspace.openBuffer('/p/gone.tex', '');
+    workspace.edit('x');
 
     await ops().handleDelete('/p/gone.tex');
 
     expect(trash.size).toBe(0);
-    expect(state.buffers.has('/p/gone.tex')).toBe(true);
+    expect(workspace.get().buffers.has('/p/gone.tex')).toBe(true);
     expect(actions()).toEqual(['file.delete-failed']);
   });
 
@@ -187,17 +173,17 @@ describe('useFileOps create and rename', () => {
   });
 
   it('renames the open file: disk, buffer key and active file all follow', async () => {
-    const { state, ops } = harness();
-    const buf = { value: 'main edited', dirty: true, disk: 'main', version: 3 };
-    state.buffers.set('/p/main.tex', buf);
+    const { ops } = harness();
+    workspace.edit('main edited');
+    const buf = workspace.get().buffers.get('/p/main.tex');
 
     await ops().handleRename('/p/main.tex', 'paper.tex');
 
     expect(files.has('/p/main.tex')).toBe(false);
     expect(files.get('/p/paper.tex')).toBe('main');
-    expect(state.buffers.get('/p/paper.tex')).toBe(buf);
-    expect(state.buffers.has('/p/main.tex')).toBe(false);
-    expect(state.fileName).toBe('/p/paper.tex');
+    expect(workspace.get().buffers.get('/p/paper.tex')).toBe(buf);
+    expect(workspace.get().buffers.has('/p/main.tex')).toBe(false);
+    expect(workspace.get().active.path).toBe('/p/paper.tex');
     expect(actions()).toEqual(['file.rename']);
   });
 
@@ -225,12 +211,13 @@ describe('useFileOps clean', () => {
 
   it('cleans an untitled document through the scratch root', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'cleanOutputs', result: 0 });
-    const { ops } = harness({
-      root: null,
-      projectId: null,
-      mainFile: '/data/untitled/untitled.tex',
-      scratch: { rootId: 's1', path: '/data/untitled' },
-    });
+    const { ops } = harness(
+      {
+        mainFile: '/data/untitled/untitled.tex',
+        scratch: { rootId: 's1', path: '/data/untitled' },
+      },
+      false,
+    );
 
     await ops().handleClean();
 

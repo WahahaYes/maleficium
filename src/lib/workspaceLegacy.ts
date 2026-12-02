@@ -12,17 +12,6 @@ type Buffers = Map<string, BufferState>;
 export const setBuffers: Dispatch<SetStateAction<Buffers>> = (next) =>
   workspace.mapBuffers(typeof next === 'function' ? next : () => next);
 
-/** Show `path`, keeping the kind of view. */
-export const setFileName = (path: string): void =>
-  workspace.activate(path, workspace.get().active.kind);
-
-/** Show `path` as a preview; null returns a preview to a text view. */
-export const setPreviewFile = (path: string | null): void => {
-  const { active } = workspace.get();
-  if (path !== null) workspace.activate(path, 'preview');
-  else if (active.kind === 'preview') workspace.activate(active.path, 'text');
-};
-
 export const setLog = (line: string): void => workspace.setStatus(line);
 
 // The project arrives as two calls, root then id; it is set once the id is known.

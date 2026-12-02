@@ -28,9 +28,7 @@ import {
   fileNameRef,
   rootRef,
   setBuffers,
-  setFileName,
   setLog,
-  setPreviewFile,
   setProjectId,
   setRoot,
 } from './lib/workspaceLegacy';
@@ -282,15 +280,8 @@ export default function App({
     [openRoot],
   );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    root,
-    projectId,
     scratch,
-    fileName,
-    previewFile,
-    setFileName,
     mainFile,
-    setPreviewFile,
-    setBuffers,
     trash,
     reloadTree,
     handleSelect,
