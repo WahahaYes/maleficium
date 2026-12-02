@@ -110,6 +110,21 @@ runs:
       with:
         toolchain: ${{ steps.pins.outputs.engine-channel }}
         components: ${{ steps.pins.outputs.engine-components }}
+    # rust-cache keys on every installed toolchain, so the runner image's own
+    # stable Rust would change the key with each image rollout.
+    - name: Keep only the pinned toolchains
+      shell: bash
+      env:
+        CHANNEL: ${{ steps.pins.outputs.channel }}
+        ENGINE_CHANNEL: ${{ steps.pins.outputs.engine-channel }}
+      run: |
+        for t in $(rustup toolchain list | awk '{ print $1 }'); do
+          case "$t" in
+            "$CHANNEL"-* | "$ENGINE_CHANNEL"-*) ;;
+            *) rustup toolchain uninstall "$t" ;;
+          esac
+        done
+        rustup toolchain list
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         workspaces: |
