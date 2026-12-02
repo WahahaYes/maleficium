@@ -105,10 +105,18 @@ export default function SearchPanel({
     inputRef.current?.select();
   }, [focusKey]);
 
-  // A plan belongs to the exact query and replacement it was made from.
-  useEffect(() => {
+  // A plan belongs to the exact query and replacement it was made from, and
+  // an empty pattern shows neither results nor an error.
+  const inputs = JSON.stringify([pattern, regex, caseSensitive, wholeWord, replacement]);
+  const [seenInputs, setSeenInputs] = useState(inputs);
+  if (inputs !== seenInputs) {
+    setSeenInputs(inputs);
     setPlan(null);
-  }, [pattern, regex, caseSensitive, wholeWord, replacement]);
+    if (!pattern) {
+      setResult(null);
+      setError(null);
+    }
+  }
 
   const query = (): Query => ({ pattern, regex, caseSensitive, wholeWord });
   const preview = () => {
@@ -139,11 +147,7 @@ export default function SearchPanel({
   };
 
   useEffect(() => {
-    if (!pattern) {
-      setResult(null);
-      setError(null);
-      return;
-    }
+    if (!pattern) return;
     const mine = ++seq.current;
     const t = setTimeout(() => {
       runSearch({ pattern, regex, caseSensitive, wholeWord }).then(

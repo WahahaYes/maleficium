@@ -42,7 +42,7 @@ function flat(cmds: MenuCommand[]): MenuCommand[] {
 
 /** Run the menu row for `id`, as a click on it would. */
 function run(id: TableCommandId, fake = fakeGroups(), label?: string) {
-  const row = flat(buildMenus(ctx, fake.g).flatMap((s) => s.commands)).find(
+  const row = flat(buildMenus(ctx, () => fake.g).flatMap((s) => s.commands)).find(
     (c) => c.id === id && c.run && (label === undefined || c.label === label),
   );
   void row?.run?.();
@@ -100,7 +100,7 @@ describe('command table', () => {
   });
 
   it('builds a menu section for every section a row names', () => {
-    const titles = buildMenus(ctx, fakeGroups().g).map((s) => [s.id, s.title]);
+    const titles = buildMenus(ctx, () => fakeGroups().g).map((s) => [s.id, s.title]);
     expect(titles).toEqual([
       ['file', 'File'],
       ['edit', 'Edit'],
@@ -211,7 +211,7 @@ describe('command table', () => {
 
   it('Selection commands no-op before the editor mounts', () => {
     const { g, viewport } = fakeGroups();
-    const fake = { g: { ...g, editor: { ...g.editor, viewport: () => null } }, viewport };
+    const fake = { g: { ...g, editor: { ...g.editor, viewport: { current: null } } }, viewport };
     expect(() => {
       for (const id of ['edit.find', 'selection.select-all'] as const) run(id, fake);
     }).not.toThrow();
@@ -233,7 +233,7 @@ describe('command table', () => {
 
   it('hides Reload and Keep Mine until a file changed on disk', () => {
     const visible = (reloadPending: boolean) =>
-      buildMenus({ ...ctx, reloadPending }, fakeGroups().g)
+      buildMenus({ ...ctx, reloadPending }, () => fakeGroups().g)
         .find((s) => s.id === 'file')!
         .commands.filter((c) => c.visible !== false)
         .map((c) => c.id);
@@ -384,7 +384,7 @@ describe('chords from the table', () => {
 
   it('reads the platform as other without a navigator', () => {
     expect(currentPlatform()).toBe('other');
-    const accelerators = buildMenus(ctx, fakeGroups().g)
+    const accelerators = buildMenus(ctx, () => fakeGroups().g)
       .flatMap((s) => flat(s.commands))
       .filter((c) => c.accelerator)
       .map((c) => [c.id, c.accelerator]);
@@ -464,7 +464,7 @@ describe('shortcut rows', () => {
         walk(c.children ?? [], label);
       }
     };
-    for (const s of buildMenus(ctx, fakeGroups().g)) walk(s.commands, s.title);
+    for (const s of buildMenus(ctx, () => fakeGroups().g)) walk(s.commands, s.title);
     expect(paths.length).toBeGreaterThan(0);
     for (const [label, keys] of paths) expect(listed.get(label), label).toBe(keys);
   });

@@ -71,13 +71,15 @@ export default function PaletteDialog({
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
-  // The command list is taken as the palette opens and held while it is up.
-  const commandsRef = useRef(commands);
-  if (!open) commandsRef.current = commands;
-
-  useEffect(() => {
+  // Opening (or reopening in another mode) starts from `initial`; the command
+  // list is taken as the palette opens and held while it is up.
+  const [openCommands, setOpenCommands] = useState(commands);
+  const [shown, setShown] = useState({ open, initial });
+  if (open !== shown.open || initial !== shown.initial) {
+    setShown({ open, initial });
     if (open) setText(initial);
-  }, [open, initial]);
+    if (open && !shown.open) setOpenCommands(commands);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -93,7 +95,7 @@ export default function PaletteDialog({
       if (mine === seq.current) setError(String(e));
     };
     if (mode === 'commands') {
-      const commands = commandsRef.current;
+      const commands = openCommands;
       rank(
         query,
         commands.map((c) => c.label),
@@ -128,7 +130,7 @@ export default function PaletteDialog({
         fail,
       );
     }
-  }, [open, text, findFiles, rank, onOpenFile]);
+  }, [open, text, openCommands, findFiles, rank, onOpenFile]);
 
   const runRow = (r: Row | undefined) => {
     if (!r) return;

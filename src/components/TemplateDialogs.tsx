@@ -57,13 +57,29 @@ export default function TemplateDialogs({
   const [main, setMain] = useState('main.tex');
   const [busy, setBusy] = useState(false);
 
+  // Opening in a mode starts from a clean form (and save mode from the main
+  // file); the gallery's lists load below.
+  const [shown, setShown] = useState<{ mode: typeof mode; mainRel: string | null }>({
+    mode: null,
+    mainRel,
+  });
+  if (mode !== shown.mode || mainRel !== shown.mainRel) {
+    setShown({ mode, mainRel });
+    if (mode != null) {
+      setBusy(false);
+      setDescription('');
+      if (mode === 'gallery') {
+        setPicked(null);
+        setFolder('');
+      } else {
+        setName('');
+        setMain(mode === 'save' ? (mainRel ?? 'main.tex') : 'main.tex');
+      }
+    }
+  }
+
   useEffect(() => {
-    if (mode == null) return;
-    setBusy(false);
-    setDescription('');
     if (mode === 'gallery') {
-      setPicked(null);
-      setFolder('');
       homeDirectory().then(
         (h) => setLocation((l) => l || h),
         () => undefined,
@@ -90,11 +106,8 @@ export default function TemplateDialogs({
             event: { action: 'template.list-failed', error: errorText(e) },
           }),
       );
-    } else {
-      setName('');
-      setMain(mode === 'save' ? (mainRel ?? 'main.tex') : 'main.tex');
     }
-  }, [mode, mainRel]);
+  }, [mode]);
 
   async function browse() {
     const dir = await dialog().openDirectory({

@@ -5,7 +5,7 @@
 // the automatic popup off (the Settings toggle turns it back on). Escape
 // closes it unless something else took the key or a dialog is open.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -38,13 +38,12 @@ export default function PrecheckPanel({
   onClose: (dontShowAgain: boolean) => void;
 }) {
   const [dontShow, setDontShow] = useState(false);
-  const closeRef = useRef(() => onClose(dontShow));
-  closeRef.current = () => onClose(dontShow);
+  const closeOnEscape = useEffectEvent(() => onClose(dontShow));
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (document.querySelector('.MuiDialog-root')) return;
-      closeRef.current();
+      closeOnEscape();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

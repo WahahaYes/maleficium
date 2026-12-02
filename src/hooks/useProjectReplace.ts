@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
 import { historyStore } from '../lib/history';
 import { joinPath } from '../lib/paths';
@@ -109,6 +109,10 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
     }
   }, [projectId, root, lastReplace]);
   // A replace belongs to the project it ran in.
-  useEffect(() => setLastReplace(null), [projectId]);
+  const [replaceProject, setReplaceProject] = useState(projectId);
+  if (projectId !== replaceProject) {
+    setReplaceProject(projectId);
+    setLastReplace(null);
+  }
   return { lastReplace, runSearch, runPreview, runApply, undoReplace };
 }

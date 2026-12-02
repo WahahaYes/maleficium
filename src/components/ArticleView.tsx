@@ -16,7 +16,7 @@
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 import {
   articleModeMessage,
   articleSandbox,
@@ -68,14 +68,8 @@ export default function ArticleView({
   mode,
 }: ArticleViewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const syncRef = useRef(onSync);
-  syncRef.current = onSync;
-  const approveRef = useRef(onApproveRequest);
-  approveRef.current = onApproveRequest;
-  const anchorRef = useRef(anchorId);
-  anchorRef.current = anchorId;
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
+  const synced = useEffectEvent((anchor: string) => onSync?.(anchor));
+  const approvalAsked = useEffectEvent((widgetId: string) => onApproveRequest?.(widgetId));
 
   // Denial point for frame messages. Validates origin, source and shape,
   // then logs a figure's settled state, or hands the approval ask to the
@@ -96,7 +90,7 @@ export default function ArticleView({
         return;
       }
       if (!isArticleMessage(e.data, e.origin, e.source, frame)) return;
-      approveRef.current?.(e.data.widgetId);
+      approvalAsked(e.data.widgetId);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -113,7 +107,7 @@ export default function ArticleView({
     post();
     const t = setInterval(post, 250);
     const stop = setTimeout(() => clearInterval(t), 500);
-    syncRef.current?.(anchorId);
+    synced(anchorId);
     return () => {
       clearInterval(t);
       clearTimeout(stop);
@@ -140,8 +134,8 @@ export default function ArticleView({
   const onFrameLoad = () => {
     const win = frameRef.current?.contentWindow;
     if (!win) return;
-    win.postMessage(articleModeMessage(modeRef.current), '*');
-    if (anchorRef.current) win.postMessage(articleScrollMessage(anchorRef.current), '*');
+    win.postMessage(articleModeMessage(mode), '*');
+    if (anchorId) win.postMessage(articleScrollMessage(anchorId), '*');
   };
 
   // The pending-approval banner wraps every article state, so the held

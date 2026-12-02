@@ -63,12 +63,15 @@ export function useExternalChanges() {
   }, [check]);
 
   // A conflict whose buffer closed or no longer differs has nothing to decide.
+  const live = conflicts.filter((p) => buffers.get(p)?.dirty);
+  if (live.length !== conflicts.length) setConflicts(live);
+  // Writes to a conflicted path wait for the user's choice.
   useEffect(() => {
-    const stale = conflicts.filter((p) => !buffers.get(p)?.dirty);
-    if (stale.length === 0) return;
-    for (const p of stale) holdWrites(p, false);
-    setConflicts((c) => c.filter((p) => !stale.includes(p)));
-  }, [buffers, conflicts]);
+    for (const p of conflicts) holdWrites(p, true);
+    return () => {
+      for (const p of conflicts) holdWrites(p, false);
+    };
+  }, [conflicts]);
 
   /** Resolve the oldest open conflict. */
   const resolve = useCallback(

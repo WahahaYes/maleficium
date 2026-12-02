@@ -5,7 +5,7 @@
 // buffers are persisted before the engine reads the tree, and a run that
 // does not own its target aborts rather than clobbering another buffer.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   cancelCompile,
   compileLogText,
@@ -84,33 +84,33 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
   };
 
   /** Read the project's offline readiness onto the bus and the badge. */
-  const refreshReadiness = async (p: SessionRoot) => {
-    try {
-      const r = await offlineReadiness(p.rootId);
-      const badge = offlineBadge(r);
-      setOffline(badge);
-      const line = readinessLine(r);
-      emit({
-        scope: 'compile',
-        kind: line.kind,
-        actor: 'system',
-        message: line.message,
-        event: { action: 'offline.readiness', root: p.path, state: r.state, needs: r.needs },
-      });
-    } catch (e) {
-      setOffline(null);
-      emit({
-        scope: 'compile',
-        kind: 'warn',
-        actor: 'system',
-        message: 'offline readiness unavailable: ' + errorText(e),
-        event: { action: 'offline.readiness-failed', root: p.path, error: errorText(e) },
-      });
-    }
-  };
+  const refreshReadiness = (p: SessionRoot): Promise<void> =>
+    offlineReadiness(p.rootId).then(
+      (r) => {
+        const badge = offlineBadge(r);
+        setOffline(badge);
+        const line = readinessLine(r);
+        emit({
+          scope: 'compile',
+          kind: line.kind,
+          actor: 'system',
+          message: line.message,
+          event: { action: 'offline.readiness', root: p.path, state: r.state, needs: r.needs },
+        });
+      },
+      (e: unknown) => {
+        setOffline(null);
+        emit({
+          scope: 'compile',
+          kind: 'warn',
+          actor: 'system',
+          message: 'offline readiness unavailable: ' + errorText(e),
+          event: { action: 'offline.readiness-failed', root: p.path, error: errorText(e) },
+        });
+      },
+    );
   useEffect(() => {
     if (root && projectId) void refreshReadiness({ rootId: projectId, path: root });
-    else setOffline(null);
   }, [root, projectId]);
 
   useEffect(() => {
@@ -215,13 +215,17 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       event: { action: 'compile.start', target: target ?? fileName },
     });
     finish('compiling');
-    setCompileStart(Date.now());
+    // runCompile runs from handlers only; the compiler treats an unmemoized
+    // hook function as possibly running during render.
+    // eslint-disable-next-line react-hooks/purity -- not called during render (above)
+    const t0 = Date.now();
+    const elapsedMs = () => Date.now() - t0;
+    setCompileStart(t0);
     setCompileTimer(0);
     workspace.setStatus('compiling...');
     // Write-then-compile: the engine reads from disk, so persist first.
     let workdir: string;
     const unlisten = await forwardCompileLines(actor, emitProgress);
-    const t0 = Date.now();
     const stopHeartbeat = startHeartbeat(actor, target ?? fileName, t0);
     const stopProbe = startFrameProbe();
     // Persist before compile: every dirty buffer goes to its own file, so
@@ -361,7 +365,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           ok: true,
           target: activeTarget,
           pdfUrl: String(r.pdfUrl),
-          ms: Date.now() - t0,
+          ms: elapsedMs(),
         },
       });
       emitPdf({ url: r.pdfUrl, source: src, revision: null });
@@ -389,7 +393,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           ok: false,
           target: activeTarget,
           reason: spawnFailed ? 'spawn-failed' : (r.failure ?? 'engine-error'),
-          ms: Date.now() - t0,
+          ms: elapsedMs(),
         },
       });
       await publishProblems(r.log, mainDir, src, actor, doc.project?.root ?? null);
@@ -421,7 +425,32 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     }
   });
   const autoRef = useRef({ ...INITIAL_AUTO, enabled: autoCompile });
+  // Path of the save that armed the pending run: a file closed since
+  // (e.g. close-all persists, then evicts) must not fire it.
+  const savePathRef = useRef<string | null>(null);
+  // The auto-run's action, against the latest render (filled after each commit).
   const autoFireRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    autoFireRef.current = () => {
+      // A main file from before a root switch must never auto-fire: the
+      // backend would refuse it as outside the project.
+      const { project, buffers, active } = workspace.get();
+      if (mainFile && hasDir(mainFile) && project && relUnder(project.root, mainFile) === null) {
+        return;
+      }
+      const saved = savePathRef.current;
+      if (saved && !buffers.has(saved)) return;
+      const target = mainFile ?? active.path;
+      emit({
+        scope: 'compile',
+        kind: 'info',
+        actor: 'system',
+        message: 'auto-compile after save: ' + target,
+        event: { action: 'compile.auto', target },
+      });
+      void compile(false);
+    };
+  });
   const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const feedAuto = useRef((i: AutoInput) => {
     const r = stepAuto(autoRef.current, i);
@@ -437,28 +466,6 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       );
     }
   });
-  // Path of the save that armed the pending run: a file closed since
-  // (e.g. close-all persists, then evicts) must not fire it.
-  const savePathRef = useRef<string | null>(null);
-  autoFireRef.current = () => {
-    // A main file from before a root switch must never auto-fire: the
-    // backend would refuse it as outside the project.
-    const { project, buffers, active } = workspace.get();
-    if (mainFile && hasDir(mainFile) && project && relUnder(project.root, mainFile) === null) {
-      return;
-    }
-    const saved = savePathRef.current;
-    if (saved && !buffers.has(saved)) return;
-    const target = mainFile ?? active.path;
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'system',
-      message: 'auto-compile after save: ' + target,
-      event: { action: 'compile.auto', target },
-    });
-    void compile(false);
-  };
   useEffect(
     () =>
       transport().subscribe((e) => {
@@ -472,11 +479,14 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       }),
     [],
   );
-  useEffect(() => {
-    feedAuto.current({ kind: 'reset' });
+  // A project switch starts the auto-run and the pre-compile findings afresh.
+  useEffect(() => feedAuto.current({ kind: 'reset' }), [projectId]);
+  const [checkedProject, setCheckedProject] = useState(projectId);
+  if (projectId !== checkedProject) {
+    setCheckedProject(projectId);
     setPrecheck(null);
     setPrecheckOpen(false);
-  }, [projectId]);
+  }
 
   /** Record a run's findings and pop the panel when the pop rule says so. */
   function showFindings(p: PrecheckFindings, popup: boolean, actor: Actor) {
@@ -613,7 +623,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     compile,
     compilePhase,
     compileTimer,
-    offline,
+    // Readiness is a project's: with none open there is no badge.
+    offline: root && projectId ? offline : null,
     compiled,
     progress: progressLabel(progress),
     autoCompile,

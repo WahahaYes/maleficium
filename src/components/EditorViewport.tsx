@@ -19,7 +19,7 @@ import { DEFAULT_PREFS } from '../lib/appearance';
 import type { AppearancePrefs } from '../lib/appearance';
 import { editorTheme } from '../lib/editorTheme';
 import { mathPreview } from '../lib/mathPreview';
-import type { ProjectMacro } from '../lib/project-index';
+import type { DefinitionBridge } from '../hooks/useNavigation';
 import FindBar from './FindBar';
 
 export interface EditorViewportProps {
@@ -58,7 +58,7 @@ function EditorViewport({
   onDoubleClick,
   filePath,
   prefs,
-  definitionRef,
+  definition,
 }: EditorViewportProps & {
   /** Drives select-all/expand/shrink/goto on the live view. */
   viewportRef?: React.MutableRefObject<EditorViewportHandle | null>;
@@ -69,16 +69,12 @@ function EditorViewport({
   /** Live appearance prefs driving editor font and size. */
   prefs?: AppearancePrefs;
   /** Definitions: hover text for a line + column, and Ctrl+click to go there. */
-  definitionRef?: React.MutableRefObject<{
-    hover: (line: string, col: number) => Promise<string | null>;
-    go: (line: string, col: number) => void;
-    /** The project's macros, for the math preview. */
-    macros: () => Promise<ProjectMacro[]>;
-  } | null>;
+  definition?: DefinitionBridge;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const prefsRef = useLatest(prefs ?? DEFAULT_PREFS);
+  const definitionRef = useLatest(definition);
   // The file and handler at click time, not when the view was built.
   const onEditorDoubleClick = useEffectEvent((line: number) =>
     onDoubleClick?.(filePath ?? '', line),
@@ -91,7 +87,7 @@ function EditorViewport({
   const muiTheme = useTheme();
   const muiThemeRef = useLatest(muiTheme);
   // Theme compartment: prefs + tokens restyle the live view on mode flip.
-  const themeCompartment = useRef(new Compartment()).current;
+  const [themeCompartment] = useState(() => new Compartment());
   // MUI find bar state: opened by Ctrl+F or the menu, seeded from selection.
   const [findOpen, setFindOpen] = useState(false);
   const [findSeed, setFindSeed] = useState('');
@@ -110,8 +106,6 @@ function EditorViewport({
     setFindKey((k) => k + 1);
     setFindOpen(true);
   }, []);
-  const openBarRef = useRef(() => {});
-  openBarRef.current = doOpenFind;
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -125,10 +119,10 @@ function EditorViewport({
         EditorView.lineWrapping,
         // In-file find uses the MUI bar below, never the stock panel.
         search(),
-        Prec.highest(keymap.of(appOwnedEditorKeys(() => openBarRef.current()))),
+        Prec.highest(keymap.of(appOwnedEditorKeys(doOpenFind))),
         // Hover a reference, macro or input: where it is defined.
         hoverTooltip(async (view, pos) => {
-          const hover = definitionRef?.current?.hover;
+          const hover = definitionRef.current?.hover;
           if (!hover) return null;
           const line = view.state.doc.lineAt(pos);
           const text = await hover(line.text, pos - line.from);
@@ -149,7 +143,7 @@ function EditorViewport({
         }),
         // Caret in a formula: the formula rendered above it.
         mathPreview({
-          macros: () => definitionRef?.current?.macros() ?? Promise.resolve([]),
+          macros: () => definitionRef.current?.macros() ?? Promise.resolve([]),
           errorColor: () => muiThemeRef.current.palette.error.main,
         }),
         themeCompartment.of(editorTheme(prefsRef.current, muiTheme)),
@@ -173,7 +167,7 @@ function EditorViewport({
           // lag the visible buffer after a fast file switch + double-click).
           // Ctrl+click = go to definition of what was clicked.
           mousedown: (e, view) => {
-            if (!(e.ctrlKey || e.metaKey) || !definitionRef?.current) return false;
+            if (!(e.ctrlKey || e.metaKey) || !definitionRef.current) return false;
             const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
             if (pos == null) return false;
             const line = view.state.doc.lineAt(pos);

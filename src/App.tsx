@@ -312,7 +312,8 @@ export default function App({
     autoCompile,
     precheckCount: precheck?.findings.length ?? 0,
     pdfOpen: pdfUrl != null,
-    editorReady: viewportRef.current != null && largeFile == null,
+    // The editor is mounted exactly while a text document shows.
+    editorReady: ws.active.kind === 'text',
     view: shell.view,
     preset: shell.preset,
     logCollapsed,
@@ -361,8 +362,8 @@ export default function App({
       openHistory: history.openHistory,
     },
     editor: {
-      viewport: () => viewportRef.current,
-      goToDefinition: () => nav.goToDefinitionRef.current(),
+      viewport: viewportRef,
+      goToDefinition: nav.goToDefinition,
       pickSection: setCurrentLine,
       togglePick: outline.togglePick,
     },
@@ -379,7 +380,7 @@ export default function App({
     exporter,
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
   };
-  const menuSections = buildMenus(menuCtx, actionGroups);
+  const menuSections = buildMenus(menuCtx, () => actionGroups);
   /** Run a command from the table against this render's state (menus, chords, buttons). */
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
@@ -505,7 +506,7 @@ export default function App({
               onDoubleClick: forwardSyncLine,
               filePath: fileName,
               prefs,
-              definitionRef: nav.definitionRef,
+              definition: nav.definition,
             }}
           />
         }

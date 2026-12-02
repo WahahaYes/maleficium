@@ -17,6 +17,7 @@ import {
   type HistoryAvailability,
   type RevisionRow,
 } from '../lib/history.view';
+import { relUnder } from '../lib/paths';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
@@ -68,9 +69,17 @@ export function useRevisionHistory() {
     [refreshRevisionCount],
   );
   // The counter follows the active file; a file outside the project reads 0.
+  const activeRel = root ? relUnder(root, fileName) : null;
   useEffect(() => {
-    void refreshRevisionCount(fileName);
-  }, [fileName, refreshRevisionCount]);
+    if (!projectId || !activeRel) return;
+    let live = true;
+    void history.listRevisions(projectId, activeRel).then((revs) => {
+      if (live) setRevisionCount(revs.length);
+    });
+    return () => {
+      live = false;
+    };
+  }, [history, projectId, activeRel]);
 
   const openHistory = useCallback(async () => {
     const rel = relInProject(fileName);
@@ -137,7 +146,7 @@ export function useRevisionHistory() {
   );
 
   return {
-    revisionCount,
+    revisionCount: projectId && activeRel ? revisionCount : 0,
     historyOpen,
     setHistoryOpen,
     historyRows,

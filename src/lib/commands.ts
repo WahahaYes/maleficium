@@ -84,7 +84,7 @@ export interface MenuSection {
 }
 
 /** The menu bar's sections, in order. */
-function menuCommand(row: TableRow, ctx: MenuContext, g: ActionGroups): MenuCommand {
+function menuCommand(row: TableRow, ctx: MenuContext, g: () => ActionGroups): MenuCommand {
   const run = row.run;
   const children = [
     ...(row.items?.(ctx) ?? []).map((item): MenuCommand => ({
@@ -92,7 +92,7 @@ function menuCommand(row: TableRow, ctx: MenuContext, g: ActionGroups): MenuComm
       label: item.label,
       checked: item.checked,
       enabled: true,
-      run: () => void item.run(g),
+      run: () => void item.run(g()),
     })),
     ...(row.children ?? [])
       .filter((child) => child.visible?.(ctx) ?? true)
@@ -107,7 +107,7 @@ function menuCommand(row: TableRow, ctx: MenuContext, g: ActionGroups): MenuComm
     enabled: row.enabled?.(ctx) ?? true,
     visible: row.visible?.(ctx),
     children: row.items || row.children ? children : undefined,
-    run: run && (() => void run(g)),
+    run: run && (() => void run(g())),
   };
 }
 
@@ -116,7 +116,7 @@ function tableSection(
   id: SectionId,
   title: string,
   ctx: MenuContext,
-  g: ActionGroups,
+  g: () => ActionGroups,
 ): MenuSection {
   return {
     id,
@@ -126,7 +126,8 @@ function tableSection(
 }
 
 /** The menus, every section built from the command table. */
-export function buildMenus(ctx: MenuContext, g: ActionGroups): MenuSection[] {
+/** The menus for `ctx`; each command looks up its actions through `g` when it runs. */
+export function buildMenus(ctx: MenuContext, g: () => ActionGroups): MenuSection[] {
   return SECTIONS.map(([id, title]) => tableSection(id, title, ctx, g));
 }
 

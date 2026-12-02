@@ -41,7 +41,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
       openHistory: vi.fn(),
     },
     editor: {
-      viewport: (): typeof viewport | null => viewport,
+      viewport: { current: viewport as typeof viewport | null },
       goToDefinition: vi.fn(),
       pickSection: vi.fn(),
       togglePick: vi.fn(),

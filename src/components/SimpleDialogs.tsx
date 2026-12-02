@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -10,10 +10,11 @@ import Typography from '@mui/material/Typography';
 // The draft resets to `initial` each time the dialog opens.
 function useDraft(open: boolean, initial: string) {
   const [draft, setDraft] = useState(initial);
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
     if (open) setDraft(initial);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on open only
-  }, [open]);
+  }
   return [draft, setDraft] as const;
 }
 

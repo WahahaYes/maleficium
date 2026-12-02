@@ -18,9 +18,10 @@ export interface SyncLockParams {
   /** Page from the pager prop, clamped to the document. */
   page: number;
   docKey: string;
-  dimsVersion: number;
+  /** Page sizes; a change re-anchors the scroll. */
+  dims: ReadonlyMap<number, unknown>;
   scrollRef: RefObject<HTMLDivElement | null>;
-  shellRefs: RefObject<Map<number, HTMLDivElement>>;
+  shellsRef: RefObject<Map<number, HTMLDivElement>>;
   lockRef: RefObject<{ target: number; until: number } | null>;
   pendingScrollRef: RefObject<number | null>;
   compRef: RefObject<{ page: number; delta: number } | null>;
@@ -40,9 +41,9 @@ export interface SyncLock {
 export function useSyncLock({
   page,
   docKey,
-  dimsVersion,
+  dims,
   scrollRef,
-  shellRefs,
+  shellsRef,
   lockRef,
   pendingScrollRef,
   compRef,
@@ -66,7 +67,7 @@ export function useSyncLock({
   const scrollToShell = useCallback(
     (n: number) => {
       const box = scrollRef.current;
-      const shell = shellRefs.current.get(n);
+      const shell = shellsRef.current.get(n);
       if (!box || !shell) return;
       const delta =
         shell.getBoundingClientRect().top - box.getBoundingClientRect().top - SCROLL_PAD_TOP;
@@ -76,7 +77,7 @@ export function useSyncLock({
         box.scrollTop = top;
       }
     },
-    [scrollRef, shellRefs],
+    [scrollRef, shellsRef],
   );
 
   const armJumpTimeout = useCallback(
@@ -119,7 +120,7 @@ export function useSyncLock({
       return;
     }
     const box = scrollRef.current;
-    const shell = shellRefs.current.get(c.page);
+    const shell = shellsRef.current.get(c.page);
     if (!box || !shell) return;
     const shift = shell.getBoundingClientRect().top - box.getBoundingClientRect().top - c.delta;
     if (Math.abs(shift) <= 0.5) return;
@@ -130,7 +131,7 @@ export function useSyncLock({
       programmaticRef.current = true;
       box.scrollTop = top;
     }
-  }, [dimsVersion, scrollToShell, compRef, pendingScrollRef, scrollRef, shellRefs]);
+  }, [dims, scrollToShell, compRef, pendingScrollRef, scrollRef, shellsRef]);
 
   // Picking comes from the observer (rAF-throttled). Scroll events only
   // separate programmatic jumps from user scrolls: a user grab mid-jump

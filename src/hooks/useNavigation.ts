@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
 import { emit } from '../lib/events';
@@ -7,6 +7,14 @@ import { joinPath } from '../lib/paths';
 import { projectIndex, type ProjectMacro } from '../lib/project-index';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
+
+/** What the editor asks of the project index: hover text, Ctrl+click, macros. */
+export interface DefinitionBridge {
+  hover: (line: string, col: number) => Promise<string | null>;
+  go: (line: string, col: number) => void;
+  /** The project's macros, for the math preview. */
+  macros: () => Promise<ProjectMacro[]>;
+}
 
 /** A range to select in the editor once `path` is the active file. */
 export interface EditorReveal {
@@ -85,12 +93,7 @@ export function useNavigation({
     [root, lookupAt, revealAt],
   );
   // The editor's definition bridge (hover, Ctrl+click, macro completion).
-  const definitionRef = useRef<{
-    hover: (line: string, col: number) => Promise<string | null>;
-    go: (line: string, col: number) => void;
-    macros: () => Promise<ProjectMacro[]>;
-  } | null>(null);
-  definitionRef.current = {
+  const definition: DefinitionBridge = {
     hover: (line, col) =>
       lookupAt(line, col).then(
         (l) => (l ? hoverText(l) : null),
@@ -104,8 +107,6 @@ export function useNavigation({
     const at = viewportRef.current?.caretAt();
     if (at) void goToDefinitionAt(at.text, at.col);
   };
-  const goToDefinitionRef = useRef(goToDefinition);
-  goToDefinitionRef.current = goToDefinition;
 
   const findFiles = useCallback(
     (query: string) =>
@@ -135,8 +136,8 @@ export function useNavigation({
 
   return {
     reveal,
-    definitionRef,
-    goToDefinitionRef,
+    definition,
+    goToDefinition,
     findFiles,
     rankNames,
     openFileRel,
