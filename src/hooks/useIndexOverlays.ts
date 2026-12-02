@@ -5,7 +5,7 @@
 // its overlay. A new project starts from none: opening the index drops them.
 
 import { useEffect, useRef } from 'react';
-import { emit } from '../lib/events';
+import { emitFailure } from '../lib/events';
 import { overlayDelta, projectIndex } from '../lib/project-index';
 import type { BufferState } from '../lib/buffers';
 
@@ -35,13 +35,14 @@ export function useIndexOverlays(
         projectIndex()
           .overlay(projectId, rel, text)
           .catch((e: unknown) =>
-            emit({
-              scope: 'fs',
-              kind: 'warn',
-              actor: 'system',
-              message: 'project index not updated: ' + String(e).slice(0, 120),
-              event: { action: 'index.failed', root: projectId, error: String(e).slice(0, 200) },
-            }),
+            emitFailure(
+              'fs',
+              'system',
+              'project index not updated',
+              e,
+              { action: 'index.failed', root: projectId },
+              'warn',
+            ),
           );
       }
     }, OVERLAY_DEBOUNCE_MS);

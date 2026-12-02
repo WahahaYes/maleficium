@@ -9,7 +9,7 @@
 import { useEffect } from 'react';
 import { useLatest } from './useLatest';
 import { outputPdf, outputStamp } from '../lib/compile';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import { INITIAL_REFRESH, onAppEvent, onPoll, watchTarget } from '../lib/externalRefresh';
 import { emitPdf, onPdf, type PreviewDoc, type PreviewSource } from '../lib/preview-bus';
@@ -65,8 +65,8 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
             scope: 'preview',
             kind: 'warn',
             actor: 'system',
-            message: 'cannot watch the pdf for outside changes: ' + String(e).slice(0, 200),
-            event: { action: 'preview.stamp-failed', error: String(e).slice(0, 200) },
+            message: 'cannot watch the pdf for outside changes: ' + errorText(e),
+            event: { action: 'preview.stamp-failed', error: errorText(e) },
           });
         })
         .finally(() => {

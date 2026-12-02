@@ -115,7 +115,7 @@ export default function MenuBar({
   status,
 }: {
   sections: MenuSection[];
-  /** Right-side cluster (compile icon + phase). */
+  /** Right-side cluster (the compile button). */
   status?: React.ReactNode;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);

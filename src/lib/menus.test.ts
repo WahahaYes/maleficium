@@ -251,6 +251,22 @@ describe('command registry', () => {
     expect(chord({ ...step, ctrlKey: true, key: 'ArrowRight' })).toBeNull();
     expect(chord({ ...step, target: null, key: 'ArrowRight' })).toBeNull();
   });
+  it('ctrl+a is claimed outside the editor and text fields only', () => {
+    const chord = (target: unknown) =>
+      menuChordId({
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        key: 'a',
+        target,
+      } as unknown as KeyboardEvent);
+    expect(chord({ tagName: 'INPUT' })).toBeNull();
+    expect(chord({ tagName: 'TEXTAREA' })).toBeNull();
+    expect(chord({ tagName: 'DIV', closest: () => ({}) })).toBeNull();
+    expect(chord({ tagName: 'DIV', closest: () => null })).toBe('selection.select-all');
+    expect(chord({ tagName: 'BODY' })).toBe('selection.select-all');
+  });
   it('recent projects submenu lists recents, disabled when empty', () => {
     const all = buildMenus(baseCtx, actions).flatMap((s) => s.commands);
     expect(all.find((c) => c.id === 'file.recent')!.enabled).toBe(false);

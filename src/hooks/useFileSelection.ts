@@ -5,7 +5,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { fs } from '../lib/fs-provider';
 import { getOrCreateBuffer, enforceBufferCap, markSaved, type BufferState } from '../lib/buffers';
 import { hasDir } from '../lib/paths';
@@ -62,12 +62,12 @@ export function useFileSelection({
               scope: 'fs',
               kind: 'error',
               actor: 'user',
-              message: `save failed: ${fileName} (${String(e).slice(0, 120)})`,
+              message: `save failed: ${fileName} (${errorText(e, 120)})`,
               event: {
                 action: 'file.save-failed',
                 path: fileName,
                 trigger: 'switch',
-                error: String(e).slice(0, 200),
+                error: errorText(e),
               },
             });
           }
@@ -157,13 +157,13 @@ export function useFileSelection({
         if (rootRef.current && projectIdRef.current && path.endsWith('.tex'))
           void resolveMain(rootRef.current, projectIdRef.current, path);
       } catch (e) {
-        setLog('load failed: ' + String(e).slice(0, 120));
+        setLog('load failed: ' + errorText(e, 120));
         emit({
           scope: 'fs',
           kind: 'error',
           actor: 'user',
           message: 'load failed ' + path,
-          event: { action: 'file.load-failed', path, error: String(e).slice(0, 200) },
+          event: { action: 'file.load-failed', path, error: errorText(e) },
         });
       }
     },

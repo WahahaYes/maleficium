@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { loadPreviewBytes, previewKindFor, extOf, mimeFor } from '../lib/files';
+import { errorText } from '../lib/events';
 import Preview from './Preview';
 
 export default function BinaryPreview({ path }: { path: string }) {
@@ -30,7 +31,7 @@ export default function BinaryPreview({ path }: { path: string }) {
         if (live) setUrl(obj);
         else URL.revokeObjectURL(obj);
       } catch (e) {
-        if (live) setError(`Preview unavailable: ${String(e).slice(0, 120)}`);
+        if (live) setError(`Preview unavailable: ${errorText(e, 120)}`);
       }
     })();
     return () => {

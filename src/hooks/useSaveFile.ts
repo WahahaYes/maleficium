@@ -1,5 +1,5 @@
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { changesDisk, markSaved, type BufferState } from '../lib/buffers';
 import { hasDir } from '../lib/paths';
 import { saveTex, saveTexToDisk } from '../lib/files';
@@ -82,12 +82,12 @@ export function useSaveFile({
         scope: 'fs',
         kind: 'error',
         actor: 'user',
-        message: `save failed: ${fileName} (${String(e).slice(0, 120)})`,
+        message: `save failed: ${fileName} (${errorText(e, 120)})`,
         event: {
           action: 'file.save-failed',
           path: fileName,
           trigger: 'manual',
-          error: String(e).slice(0, 200),
+          error: errorText(e),
         },
       });
     }
@@ -123,12 +123,12 @@ export function useSaveFile({
               scope: 'fs',
               kind: 'error',
               actor: 'system',
-              message: `save failed: ${fileName} (${String(e).slice(0, 120)})`,
+              message: `save failed: ${fileName} (${errorText(e, 120)})`,
               event: {
                 action: 'file.save-failed',
                 path: fileName,
                 trigger: 'auto',
-                error: String(e).slice(0, 200),
+                error: errorText(e),
               },
             });
           });

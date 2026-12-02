@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
-import { emit } from '../lib/events';
+import { emit, emitFailure } from '../lib/events';
 import { historyStore } from '../lib/history';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type Query } from '../lib/project-index';
@@ -85,13 +85,7 @@ export function useProjectReplace({
         });
         return res;
       } catch (e) {
-        emit({
-          scope: 'fs',
-          kind: 'warn',
-          actor: 'user',
-          message: 'replace refused: ' + String(e).slice(0, 120),
-          event: { action: 'replace.failed', error: String(e).slice(0, 200) },
-        });
+        emitFailure('fs', 'user', 'replace refused', e, { action: 'replace.failed' }, 'warn');
         throw e;
       }
     },
