@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTokens, parseInit, parseParams, parseTheme, tokenValueOk } from './bridge';
+import {
+  MAX_KEYS,
+  cleanTokens,
+  parseInit,
+  parseParams,
+  parseSelections,
+  parseTheme,
+  selectionValueOk,
+  tokenValueOk,
+} from './bridge';
 
 const theme = { mode: 'dark', tokens: { '--m-color-text': '#fff', color: 'red', '--m-x': 3 } };
 const good = {
@@ -109,5 +118,45 @@ describe('protocol 2 params', () => {
       odd: { value: 1, writable: false, type: 'number' },
     });
     expect(parseParams(null)).toEqual({});
+  });
+});
+
+describe('protocol 2 selections', () => {
+  const selections = {
+    pick: { kind: 'keys', value: ['a', 2] },
+    span: { kind: 'interval', value: [0.5, 3] },
+    none: { kind: 'interval', value: null },
+  };
+  it('reads selections in protocol 2 and none in protocol 1', () => {
+    expect(parseInit({ ...good, protocol: 2, selections })?.selections).toEqual(selections);
+    expect(parseInit({ ...good, selections })?.selections).toEqual({});
+    expect(parseInit({ ...good, protocol: 2 })?.selections).toEqual({});
+  });
+  it('checks a value against its kind', () => {
+    expect(selectionValueOk('keys', [])).toBe(true);
+    expect(selectionValueOk('keys', ['x', 1, -2.5])).toBe(true);
+    expect(selectionValueOk('keys', [NaN])).toBe(false);
+    expect(selectionValueOk('keys', [{ id: 1 }])).toBe(false);
+    expect(selectionValueOk('keys', ['x'.repeat(201)])).toBe(false);
+    expect(selectionValueOk('keys', new Array(MAX_KEYS + 1).fill(1))).toBe(false);
+    expect(selectionValueOk('interval', [1, 1])).toBe(true);
+    expect(selectionValueOk('interval', [2, 1])).toBe(false);
+    expect(selectionValueOk('interval', [1, Infinity])).toBe(false);
+    expect(selectionValueOk('interval', [1, 2, 3])).toBe(false);
+    expect(selectionValueOk('interval', ['1', '2'])).toBe(false);
+    expect(selectionValueOk('keys', null)).toBe(true);
+    expect(selectionValueOk('keys', 'a')).toBe(false);
+  });
+  it('drops malformed selections and keeps the rest', () => {
+    expect(
+      parseSelections({
+        ok: { kind: 'keys', value: null },
+        brush: { kind: 'range', value: null },
+        span: { kind: 'interval', value: [3, 1] },
+        Bad: { kind: 'keys', value: [] },
+        bare: 'keys',
+      }),
+    ).toEqual({ ok: { kind: 'keys', value: null } });
+    expect(parseSelections([])).toEqual({});
   });
 });

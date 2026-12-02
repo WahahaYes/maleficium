@@ -180,9 +180,9 @@
 \define@key{mfwrt}{id}{\def\mfw@id{#1}}
 \define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
 \define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
-% bind={<local>=<name>,...}: document params the widget follows ("document
-% params" below). The built-in kinds read the mfw family, so it is there too;
-% \interactive refuses it.
+% bind={<local>=<name>,...}: document params and selections the widget
+% binds ("document params" below). The built-in kinds and \interactive read
+% the mfw family, so it is there too; author html only reads params.
 \define@key{mfwrt}{bind}{\def\mfw@rt@binds{#1}}
 \define@key{mfw}{bind}{\def\mfw@rt@binds{#1}}
 \newcommand{\mfw@resetkeys}{%
@@ -922,7 +922,10 @@
 %                     typesets the default
 %   \interactiveruntime[bind={<local>=<name>, ...}]
 %                     the widget follows the param under its own local name,
-%                     or exports its runtime's param <local> as <name>
+%                     exports its runtime's param <local> as <name>, or
+%                     shares its runtime's selection <local> as <name>
+%   \interactive[bind={<local>=<name>, ...}]
+%                     author html reads the param under its local name
 % A document param is declared before any use, and its name is a lowercase
 % letter then up to 23 lowercase letters or digits. Its numbers follow the
 % equation rules above. Sidecar lines (docparam when declared, bind after
@@ -1683,12 +1686,6 @@
 
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\setkeys{mfw}{#1}%
-  \ifx\mfw@rt@binds\empty\else
-    \PackageError{maleficium-interactive}%
-      {bind= is for \string\interactiveruntime, not \string\interactive}%
-      {Remove bind=.}%
-    \def\mfw@rt@binds{}%
-  \fi
   \mfw@needalt%
   \def\mfw@type{html}%
   \mfw@params{framedomains,resourcedomains}{html}%

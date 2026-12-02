@@ -131,6 +131,17 @@
       "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
       "additionalProperties": { "$ref": "#/$defs/param" }
     },
+    "selections": {
+      "type": "object",
+      "description": "document selections by name (bridge protocol 2): what each holds; every widget that binds one may set it; omitted when none",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": { "kind": { "enum": ["keys", "interval"] } }
+      }
+    },
     "runtimes": {
       "type": "object",
       "description": "every runtime a live widget runs, by ref, built-in or custom; omitted when none",
@@ -424,6 +435,12 @@
         "params": {
           "type": "object",
           "description": "the document params this widget binds: its local name to the document's; omitted when none",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
+          "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$" }
+        },
+        "selections": {
+          "type": "object",
+          "description": "the document selections this widget binds: its local name to the document's; omitted when none",
           "propertyNames": { "pattern": "^[a-z][a-z0-9]{0,23}$" },
           "additionalProperties": { "type": "string", "pattern": "^[a-z][a-z0-9]{0,23}$" }
         },

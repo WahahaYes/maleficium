@@ -34,6 +34,16 @@
   },
   "capabilities": { "webgl": false },
   "kit": { "version": "m-kit@1", "modules": ["chart", "tooltip"] },
+  "selections": {
+    "select": {
+      "kind": "keys",
+      "description": "The keys of a point selection named select in the spec, or the keys a spec param of that name follows."
+    },
+    "brush": {
+      "kind": "interval",
+      "description": "The range of an interval selection named brush in the spec, or the range a spec param of that name follows."
+    }
+  },
   "vendored": [
     {
       "name": "vega",

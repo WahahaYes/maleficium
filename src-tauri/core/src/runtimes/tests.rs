@@ -207,6 +207,10 @@ fn every_manifest_rule_has_its_message() {
             "`params` needs contract 3",
         ),
         (
+            with(good(), &["selections"], json!({"pick": {"kind": "keys"}})),
+            "`selections` needs contract 3",
+        ),
+        (
             with(good(), &["extends"], json!("chart@1")),
             "`extends` needs contract 3",
         ),
@@ -636,6 +640,11 @@ fn composable() -> Value {
         &["params"],
         json!({"k": {"type": "integer", "default": 3, "minimum": 0, "maximum": 9, "step": 1}}),
     );
+    let v = with(
+        v,
+        &["selections"],
+        json!({"pick": {"kind": "keys", "description": "Rows picked."}, "span": {"kind": "interval"}}),
+    );
     with(v, &["extends"], json!("chart@1"))
 }
 
@@ -648,12 +657,15 @@ fn contract_3_adds_kit_params_and_extends() {
     assert_eq!(m.params["k"].default, json!(3));
     assert_eq!(m.params["k"].step, Some(1.0));
     assert_eq!(m.extends.as_deref(), Some("chart@1"));
+    assert_eq!(m.selections["pick"].kind, SelectionKind::Keys);
+    assert_eq!(m.selections["span"].kind, SelectionKind::Interval);
     let out = serde_json::to_value(&m).unwrap();
     assert_eq!(out["kit"], kit());
+    assert_eq!(out["selections"]["span"], json!({"kind": "interval"}));
     assert_eq!(out["extends"], "chart@1");
     // Contract 1 manifests serialize as before: no composable keys.
     let plain = serde_json::to_value(parse(&good()).unwrap()).unwrap();
-    for k in ["kit", "params", "extends"] {
+    for k in ["kit", "params", "selections", "extends"] {
         assert!(plain.get(k).is_none(), "{k}");
     }
     // Contract 3 with none of them is contract 1's manifest.
@@ -790,6 +802,58 @@ fn every_composable_rule_has_its_message() {
                 ),
             ),
             "params: at most 16 params",
+        ),
+        (
+            with(v.clone(), &["selections", "pick"], json!({"kind": "range"})),
+            "unknown variant `range`",
+        ),
+        (
+            with(
+                v.clone(),
+                &["selections", "pick"],
+                json!({"kind": "keys", "field": "id"}),
+            ),
+            "unknown field `field`",
+        ),
+        (
+            with(v.clone(), &["selections", "k"], json!({"kind": "keys"})),
+            "selections: `k` is also a param",
+        ),
+        (
+            with(v.clone(), &["selections", "rows"], json!({"kind": "keys"})),
+            "selections: `rows` is also an option",
+        ),
+        (
+            with(v.clone(), &["selections", "bind"], json!({"kind": "keys"})),
+            "selections: `bind` is not an allowed selection name",
+        ),
+        (
+            with(
+                v.clone(),
+                &["selections", "scale"],
+                json!({"kind": "interval"}),
+            ),
+            "selections: `scale` is the package's scale option",
+        ),
+        (
+            with(
+                v.clone(),
+                &["selections", "pick", "description"],
+                json!("x".repeat(201)),
+            ),
+            "selections.pick: description must be at most 200 characters",
+        ),
+        (
+            with(
+                v.clone(),
+                &["selections"],
+                Value::Object(
+                    (0..9)
+                        .map(|i| (format!("s{i}"), json!({"kind": "keys"})))
+                        .collect(),
+                ),
+            ),
+            "selections: at most 8 selections",
         ),
         (
             with(v.clone(), &["extends"], json!("heat@1")),

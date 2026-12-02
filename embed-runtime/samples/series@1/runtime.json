@@ -26,5 +26,11 @@
       "step": 1,
       "description": "The cursor: the index of the point it marks."
     }
+  },
+  "selections": {
+    "span": {
+      "kind": "interval",
+      "description": "The indices the reader brushes across the series, shared when the document binds it."
+    }
   }
 }

@@ -1,5 +1,4 @@
 (function(mkit_chart) {
-	// embed-runtime/src/bridge.ts
 	/** The protocols this side speaks, announced in `ready`. */
 	var PROTOCOLS = [1, 2];
 	var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -80,6 +79,28 @@
 		}
 		return out;
 	}
+	/** Whether `v` is a value a selection of `kind` may hold. */
+	function selectionValueOk(kind, v) {
+		if (v === null) return true;
+		if (!Array.isArray(v)) return false;
+		if (kind === "interval") return v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) && v[0] <= v[1];
+		return v.length <= 1e3 && v.every((x) => typeof x === "number" && Number.isFinite(x) || typeof x === "string" && x.length <= 200);
+	}
+	/** Validates protocol 2's `selections` record; a malformed entry is dropped. */
+	function parseSelections(v) {
+		const out = {};
+		if (!isObject(v)) return out;
+		for (const [k, s] of Object.entries(v)) {
+			if (!NAME.test(k) || !isObject(s)) continue;
+			if (s.kind !== "keys" && s.kind !== "interval") continue;
+			if (!selectionValueOk(s.kind, s.value)) continue;
+			out[k] = {
+				kind: s.kind,
+				value: s.value
+			};
+		}
+		return out;
+	}
 	/** Validates an `init` message body; null when its shape is wrong. */
 	function parseInit(data) {
 		if (!isObject(data) || data.type !== "init") return null;
@@ -104,7 +125,8 @@
 			options: isObject(data.options) ? data.options : {},
 			sources,
 			theme,
-			params: data.protocol === 2 ? parseParams(data.params) : {}
+			params: data.protocol === 2 ? parseParams(data.params) : {},
+			selections: data.protocol === 2 ? parseSelections(data.selections) : {}
 		};
 	}
 	/** Applies every token as a custom property on :root and records the colour mode. */
@@ -127,6 +149,19 @@
 			...message ? { message: message.slice(0, 200) } : {}
 		});
 	}
+	/**
+	* Protocol 2: sets a document selection this widget binds, for every other
+	* widget that binds it; null clears it. Any widget that binds a selection
+	* may set it. The host checks the value against the selection's kind and
+	* drops it otherwise; it does not echo the change back.
+	*/
+	function select(name, value) {
+		post({
+			type: "select",
+			name,
+			value
+		});
+	}
 	/** Installs the one message listener and announces `ready`. */
 	function startBridge(h) {
 		window.addEventListener("message", (e) => {
@@ -142,6 +177,7 @@
 					const theme = parseTheme(d);
 					if (theme) h.onTheme(theme);
 				} else if (d.type === "param" && typeof d.name === "string" && paramValueOk(d.value)) h.onParam?.(d.name, d.value);
+				else if (d.type === "selection" && typeof d.name === "string" && (selectionValueOk("keys", d.value) || selectionValueOk("interval", d.value))) h.onSelection?.(d.name, d.value);
 				else if (d.type === "snapshot-request" && typeof d.requestId === "string") {
 					const png = h.onSnapshot();
 					if (png && png.length < 8388608) post({
@@ -169,6 +205,10 @@
 	var scale = 1;
 	/** The bound params' current values, by local name. */
 	var bound = {};
+	/** The bound selections: their kinds and the document's current values, by local name. */
+	var selections = {};
+	/** The compiled spec's dataset names, to tell a selection param (`<name>_store`) from a plain one. */
+	var datasets = /* @__PURE__ */ new Set();
 	var unknownSignals = /* @__PURE__ */ new Set();
 	var aspect = 0;
 	var drawnWidth = 0;
@@ -192,12 +232,44 @@
 			width,
 			height: Math.max(MIN_PLOT, Math.round(width / aspect))
 		};
-		view = (0, mkit_chart.createView)((0, mkit_chart.compileSpec)(spec, theme.tokens, size), "svg");
+		const compiled = (0, mkit_chart.compileSpec)(spec, theme.tokens, size);
+		datasets = new Set((compiled.data ?? []).map((d) => d.name));
+		view = (0, mkit_chart.createView)(compiled, "svg");
 		view.tooltip(tip.handler);
 		view.initialize(host);
 		for (const [name, value] of Object.entries(bound)) setSignal(view, name, value);
+		for (const [name, s] of Object.entries(selections)) if (!picks(name)) setSignal(view, name, s.value);
+		else listenSelection(view, name, s.kind);
 		await view.runAsync();
 		return true;
+	}
+	/** Whether the spec's param `name` is a selection the reader makes. */
+	function picks(name) {
+		return datasets.has(`${name}_store`);
+	}
+	var misfits = /* @__PURE__ */ new Set();
+	/** Tells the document each change of the spec's selection `name`. */
+	function listenSelection(v, name, kind) {
+		v.addSignalListener(name, (_n, raw) => {
+			const value = (0, mkit_chart.selectionOf)(kind, raw);
+			if (value === void 0) {
+				if (!misfits.has(name)) {
+					misfits.add(name);
+					console.warn(`chart: the spec's selection \`${name}\` is not ${kind === "keys" ? "a point selection on one field" : "an interval on one encoding"}`);
+				}
+				return;
+			}
+			selections[name].value = value;
+			select(name, value);
+		});
+	}
+	async function followSelection(name, value) {
+		if (!selections[name]) return;
+		selections[name].value = value;
+		if (!view || picks(name)) return;
+		setSignal(view, name, value);
+		await view.runAsync();
+		await capture();
 	}
 	/** Sets signal `name`; a spec without one warns once and is left alone. */
 	function setSignal(v, name, value) {
@@ -222,6 +294,7 @@
 		theme = msg.theme;
 		scale = (0, mkit_chart.parseScale)(msg.options.scale);
 		for (const [name, p] of Object.entries(msg.params)) bound[name] = p.value;
+		for (const [name, s] of Object.entries(msg.selections)) selections[name] = { ...s };
 		applyTheme(theme);
 		host.setAttribute("aria-label", msg.alt);
 		status("loading");
@@ -252,7 +325,8 @@
 			draw().then(capture);
 		},
 		onSnapshot: snapshot,
-		onParam: (name, value) => void follow(name, value)
+		onParam: (name, value) => void follow(name, value),
+		onSelection: (name, value) => void followSelection(name, value)
 	});
 	var resizeTimer = 0;
 	window.addEventListener("resize", () => {

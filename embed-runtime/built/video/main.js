@@ -1,5 +1,4 @@
 (function(mkit_layout) {
-	// embed-runtime/src/bridge.ts
 	/** The protocols this side speaks, announced in `ready`. */
 	var PROTOCOLS = [1, 2];
 	var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -80,6 +79,28 @@
 		}
 		return out;
 	}
+	/** Whether `v` is a value a selection of `kind` may hold. */
+	function selectionValueOk(kind, v) {
+		if (v === null) return true;
+		if (!Array.isArray(v)) return false;
+		if (kind === "interval") return v.length === 2 && v.every((x) => typeof x === "number" && Number.isFinite(x)) && v[0] <= v[1];
+		return v.length <= 1e3 && v.every((x) => typeof x === "number" && Number.isFinite(x) || typeof x === "string" && x.length <= 200);
+	}
+	/** Validates protocol 2's `selections` record; a malformed entry is dropped. */
+	function parseSelections(v) {
+		const out = {};
+		if (!isObject(v)) return out;
+		for (const [k, s] of Object.entries(v)) {
+			if (!NAME.test(k) || !isObject(s)) continue;
+			if (s.kind !== "keys" && s.kind !== "interval") continue;
+			if (!selectionValueOk(s.kind, s.value)) continue;
+			out[k] = {
+				kind: s.kind,
+				value: s.value
+			};
+		}
+		return out;
+	}
 	/** Validates an `init` message body; null when its shape is wrong. */
 	function parseInit(data) {
 		if (!isObject(data) || data.type !== "init") return null;
@@ -104,7 +125,8 @@
 			options: isObject(data.options) ? data.options : {},
 			sources,
 			theme,
-			params: data.protocol === 2 ? parseParams(data.params) : {}
+			params: data.protocol === 2 ? parseParams(data.params) : {},
+			selections: data.protocol === 2 ? parseSelections(data.selections) : {}
 		};
 	}
 	/** Applies every token as a custom property on :root and records the colour mode. */
@@ -142,6 +164,7 @@
 					const theme = parseTheme(d);
 					if (theme) h.onTheme(theme);
 				} else if (d.type === "param" && typeof d.name === "string" && paramValueOk(d.value)) h.onParam?.(d.name, d.value);
+				else if (d.type === "selection" && typeof d.name === "string" && (selectionValueOk("keys", d.value) || selectionValueOk("interval", d.value))) h.onSelection?.(d.name, d.value);
 				else if (d.type === "snapshot-request" && typeof d.requestId === "string") {
 					const png = h.onSnapshot();
 					if (png && png.length < 8388608) post({

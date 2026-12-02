@@ -25,6 +25,8 @@ Each needs `alt=` text. The package's header comments show their options by exam
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
+**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. The page runs with no `eval` or `new Function`, so a library that compiles code at run time will not work. Anything from another site needs its origin declared ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
+
 ## Live equations
 
 A `liveequation` is a display equation whose numbers a reader can change:
@@ -60,7 +62,21 @@ Move it: \paramcontrol{threshold}.
 - **Place its control** with `\paramcontrol{name}`: the exported paper puts a slider and a number box there, and the PDF prints the default. A param without a control still shows its value in the text, and bound widgets still follow it.
 - **In a live equation**, `\maleficiumparam{name}` with no default uses the document param. The equation has no control of its own for it and recomputes when the param moves.
 - **In a widget**, `bind={<local>=<name>, ...}` gives the widget the param under its own local name, read-only. `chart@1` sets the spec's param of that name (a Vega-Lite `params` entry, or a Vega signal), so a condition like `datum.score > cutoff` follows the paper. A custom runtime receives bound params over bridge protocol 2 ([RUNTIMES.md](RUNTIMES.md)).
+- **In your own HTML**, `\interactive[bind={<local>=<name>}]` gives the page the param read-only, if it speaks the bridge ([RUNTIMES.md](RUNTIMES.md#bridge-messages)): after posting `{mfw: 1, type: 'ready', protocols: [1, 2]}` to its parent, it gets an `init` message whose `params` holds `{value, ...}` under each local name, then a `param` message `{name, value}` each time one changes. It cannot set a param, own one, or bind a selection: those need a runtime.
 - **From a widget**, when `<local>` is one of the runtime's own params, `bind={<local>=<name>}` exports it as document param `<name>`, owned by that widget: its control drives every widget that binds `<name>`. Only widgets may bind a name the paper does not declare. To show a widget's value in the text or a live equation, declare it with `\maleficiumparam` and bind the widget to it: the widget takes it over, the PDF prints the declared default, and the article's text follows the widget. Such a param has no `\paramcontrol`, since the widget draws the control. Mistakes (two owners, a bind nobody owns, a takeover whose range the runtime does not allow) show in the compile's diagnostics and refuse the export.
+
+## Linked selections
+
+A selection links what a reader picks in one widget to the others: brush a range across a series, and a chart highlights the points inside it. Bind the same name in each widget:
+
+```latex
+\interactiveruntime[runtime=series@1, alt={...}, bind={span=window}]{data/series.csv}
+\interactiveruntime[runtime=chart@1, alt={...}, bind={brush=window}]{charts/points.vl.json}
+```
+
+A runtime declares the selections it has, each holding a set of keys (picked points) or one interval (a brushed range). Every widget that binds a name may set it, and the others follow; widgets that bind one name must agree on its kind. `chart@1` has two: `select`, a set of keys, and `brush`, an interval. If the spec's param of that name is a Vega-Lite selection (a point selection on one field, `{"name": "select", "select": {"type": "point", "fields": ["id"]}}`, or an interval on one encoding, `{"name": "brush", "select": {"type": "interval", "encodings": ["x"]}}`), the reader's pick sets the document's selection. If it is a plain param (`{"name": "brush", "value": null}`), it follows the document's: an array of keys, `[low, high]`, or `null`. A condition like `brush && datum.x >= brush[0] && datum.x <= brush[1]` then highlights the points inside the range. A chart whose spec makes the selection shows the reader's own pick, not the other widgets'.
+
+Keys are matched by value, so give the widgets' data one shared key field. The PDF has no selections: every figure is printed unselected. A name cannot be both a param and a selection; mistakes show in the compile's diagnostics and refuse the export.
 
 ## Posters
 
