@@ -175,11 +175,14 @@ for (const name of names) {
     old.init?.protocol === 1 && old.init.params === null && old.init.selections === null,
     JSON.stringify(old.init),
   );
+  // The owner sets `span` to [1, 3] once its own init arrives, so a binder
+  // mounted after that set starts at [1, 3] instead of null.
+  const binderSpan = (v) =>
+    `{"b":{"kind":"interval","value":${v}},"p":{"kind":"keys","value":null}}`;
   check(
     at('init carries each bound selection, kind and value, under its local name'),
     JSON.stringify(owner.init?.selections) === '{"s":{"kind":"interval","value":null}}' &&
-      JSON.stringify(binder.init?.selections) ===
-        '{"b":{"kind":"interval","value":null},"p":{"kind":"keys","value":null}}',
+      [binderSpan('null'), binderSpan('[1,3]')].includes(JSON.stringify(binder.init?.selections)),
     JSON.stringify([owner.init?.selections, binder.init?.selections]),
   );
   check(
