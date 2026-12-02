@@ -14,7 +14,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { dialog } from '../lib/fs-provider';
 import { homeDirectory } from '../lib/fs-provider.tauri';
 import { joinPath } from '../lib/paths';
@@ -86,8 +86,8 @@ export default function TemplateDialogs({
             scope: 'app',
             kind: 'error',
             actor: 'system',
-            message: 'templates unavailable: ' + String(e).slice(0, 200),
-            event: { action: 'template.list-failed', error: String(e).slice(0, 200) },
+            message: 'templates unavailable: ' + errorText(e),
+            event: { action: 'template.list-failed', error: errorText(e) },
           }),
       );
     } else {
@@ -123,11 +123,11 @@ export default function TemplateDialogs({
         scope: 'app',
         kind: 'error',
         actor: 'user',
-        message: `could not create from ${picked.name}: ` + String(e).slice(0, 200),
+        message: `could not create from ${picked.name}: ` + errorText(e),
         event: {
           action: 'template.create-failed',
           template: picked.id,
-          error: String(e).slice(0, 200),
+          error: errorText(e),
         },
       });
     } finally {
@@ -169,8 +169,8 @@ export default function TemplateDialogs({
         scope: 'app',
         kind: 'error',
         actor: 'user',
-        message: `could not save template ${info.name}: ` + String(e).slice(0, 200),
-        event: { action: 'template.save-failed', name: info.name, error: String(e).slice(0, 200) },
+        message: `could not save template ${info.name}: ` + errorText(e),
+        event: { action: 'template.save-failed', name: info.name, error: errorText(e) },
       });
     } finally {
       setBusy(false);

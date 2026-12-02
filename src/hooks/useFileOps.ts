@@ -4,7 +4,7 @@
 // in place. Core marks every mutation as an own write, so the project
 // watcher never echoes one back as an external change.
 
-import { emit } from '../lib/events';
+import { emit, emitFailure } from '../lib/events';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { dropBuffer, renameBuffer, type BufferState } from '../lib/buffers';
@@ -57,12 +57,10 @@ export function useFileOps(deps: UseFileOpsDeps) {
       if (root) await reloadTree(root, false);
       await handleSelect(full);
     } catch (e) {
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: 'create failed: ' + String(e).slice(0, 120),
-        event: { action: 'file.create-failed', dir: dirPath, name, error: String(e).slice(0, 200) },
+      emitFailure('fs', 'user', 'create failed', e, {
+        action: 'file.create-failed',
+        dir: dirPath,
+        name,
       });
     }
   }
@@ -83,12 +81,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
       });
       if (root) await reloadTree(root, false);
     } catch (e) {
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: 'rename failed: ' + String(e).slice(0, 120),
-        event: { action: 'file.rename-failed', from: oldPath, error: String(e).slice(0, 200) },
+      emitFailure('fs', 'user', 'rename failed', e, {
+        action: 'file.rename-failed',
+        from: oldPath,
       });
     }
   }

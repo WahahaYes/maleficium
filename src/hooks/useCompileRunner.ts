@@ -11,6 +11,7 @@ import { markSaved, type BufferState } from '../lib/buffers';
 import {
   cancelCompile,
   compileLogText,
+  failureLine,
   type CompiledOutput,
   compileTex,
   describeFinding,
@@ -24,7 +25,7 @@ import {
   outputsFresh,
   type CompileResult,
 } from '../lib/compile';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { detach, forwardCompileLines, startFrameProbe, startHeartbeat } from '../lib/compileRun';
 import { foldProgress, IDLE_PROGRESS, progressLabel } from '../lib/compileProgress';
 import { INITIAL_AUTO, parseAutoCompile, stepAuto, type AutoInput } from '../lib/autoCompile';
@@ -127,8 +128,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         scope: 'compile',
         kind: 'warn',
         actor: 'system',
-        message: 'offline readiness unavailable: ' + String(e).slice(0, 200),
-        event: { action: 'offline.readiness-failed', root: p.path, error: String(e).slice(0, 200) },
+        message: 'offline readiness unavailable: ' + errorText(e),
+        event: { action: 'offline.readiness-failed', root: p.path, error: errorText(e) },
       });
     }
   };
@@ -284,8 +285,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         scope: 'compile',
         kind: 'error',
         actor,
-        message: 'save failed: ' + String(e).slice(0, 200),
-        event: { action: 'compile.persist-failed', target, error: String(e).slice(0, 200) },
+        message: 'save failed: ' + errorText(e),
+        event: { action: 'compile.persist-failed', target, error: errorText(e) },
       });
       stopHeartbeat();
       detach(unlisten);
@@ -320,11 +321,11 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           scope: 'compile',
           kind: 'warn',
           actor,
-          message: 'pre-compile checks unavailable: ' + String(e).slice(0, 200),
+          message: 'pre-compile checks unavailable: ' + errorText(e),
           event: {
             action: 'compile.precheck-failed',
             target: activeTarget,
-            error: String(e).slice(0, 200),
+            error: errorText(e),
           },
         });
       }
@@ -397,7 +398,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         scope: 'compile',
         kind: 'error',
         actor,
-        message: String(r.log).slice(0, 300),
+        message: failureLine(r).slice(0, 300),
         event: {
           action: 'compile.finish',
           ok: false,

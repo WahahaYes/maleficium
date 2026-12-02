@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { dialog } from '../lib/fs-provider';
 import { exportBundle, exportCancel, exportPdf, exportZip, previewInBrowser } from '../lib/compile';
-import { emit } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import type { BundleProfile, ExportKind } from '../lib/generated/events';
 import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
@@ -45,8 +45,8 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
           scope: 'app',
           kind: 'error',
           actor: 'user',
-          message: `export ${kind} failed: ` + String(err).slice(0, 200),
-          event: { action: 'export.failed', kind, error: String(err).slice(0, 200) },
+          message: `export ${kind} failed: ` + errorText(err),
+          event: { action: 'export.failed', kind, error: errorText(err) },
         }),
     );
 
@@ -139,7 +139,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       });
     } catch (err) {
       if (isCancelled(err)) cancelled(src.mainRel, profile);
-      else fail(String(err).slice(0, 300));
+      else fail(errorText(err, 300));
     } finally {
       setRun(null);
     }
@@ -183,7 +183,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
         cancelled(src.mainRel, profile);
         return;
       }
-      const error = String(err).slice(0, 300);
+      const error = errorText(err, 300);
       emit({
         scope: 'app',
         kind: 'error',

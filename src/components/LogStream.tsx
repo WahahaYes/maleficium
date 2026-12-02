@@ -1,17 +1,20 @@
 // LogStream.tsx — the single unified log event stream.
 //
 // Every surface emits here; `compile.problem` entries inside a session root
-// render as click-to-jump rows. The bus keeps the newest 500 events; the
-// view refreshes four times a second and renders the newest 100.
+// render as click-to-jump rows, and each `compile.start` renders as a captioned
+// divider between runs. Diagnostic events (timing probes) stay out of
+// the panel. The bus keeps the newest 500 events; the view refreshes four
+// times a second and renders the newest 100 non-diagnostic ones.
 
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import Typography from '@mui/material/Typography';
-import { tailEvents, eventOf } from '../lib/events';
+import { tailEvents, visibleEvents, eventOf, compileDividerCaption } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import type { BusEvent } from '../lib/generated/events';
 import { typeScale } from '../lib/theme';
@@ -97,6 +100,7 @@ export default function LogStream({
     if (el) el.scrollTop = el.scrollHeight;
   }, [evts]);
 
+  const visibleCount = visibleEvents(evts).length;
   const tail = tailEvents(evts);
 
   if (collapsed) {
@@ -113,7 +117,7 @@ export default function LogStream({
           borderColor: 'divider',
         }}
       >
-        <Typography variant="caption">Log ({evts.length})</Typography>
+        <Typography variant="caption">Log ({visibleCount})</Typography>
         <Box sx={{ flex: 1 }} />
         <Button size="small" aria-label="Expand log" onClick={onToggleCollapse}>
           show
@@ -161,7 +165,7 @@ export default function LogStream({
       />
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, flexShrink: 0 }}>
         <Typography variant="caption">
-          Log ({tail.length}/{evts.length}){evts.length > tail.length ? ' (last 100)' : ''}
+          Log ({tail.length}/{visibleCount}){visibleCount > tail.length ? ' (last 100)' : ''}
         </Typography>
         <Box sx={{ flex: 1 }} />
         <Button
@@ -187,6 +191,25 @@ export default function LogStream({
             </ListItem>
           ) : (
             tail.map((e, i) => {
+              const start = eventOf(e, 'compile.start');
+              if (start) {
+                return (
+                  <ListItem key={i} disablePadding sx={{ px: 2 }}>
+                    <Divider textAlign="left" sx={{ width: '100%' }}>
+                      <Typography
+                        variant="body2"
+                        sx={{
+                          fontFamily: typeScale.uiMonoFamily,
+                          fontSize: typeScale.dense,
+                          color: 'text.secondary',
+                        }}
+                      >
+                        {compileDividerCaption(start.target, e.at)}
+                      </Typography>
+                    </Divider>
+                  </ListItem>
+                );
+              }
               const jump = problemRefOf(e);
               if (jump) {
                 return (

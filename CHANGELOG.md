@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Compile status shows in the status bar only.** The menu bar keeps the compile button, and the editor has no caption under it.
 - **Live equations.** A `liveequation` is an equation whose numbers a reader can change: the PDF shows the values at their defaults, and the exported paper adds controls that recompute them in the text or, with `mode=widget`, in a frame of its own. See [Live equations](docs/INTERACTIVE-PAPERS.md#live-equations).
 - **Document params.** `\maleficiumparam{name}{default}[min,max,step]` outside an equation declares a number the whole paper shares, `\paramcontrol{name}` places its slider, and `bind={local=name}` hands it to a widget. The PDF shows the default; in the exported paper the text, live equations and bound widgets follow the control. `chart@1` sets the spec's param of the bound name. See [Document params](docs/INTERACTIVE-PAPERS.md#document-params).
 - **Widgets share their own params.** A custom runtime may declare `params` in its `runtime.json` (contract 3) and draw their controls with the widget kit. `bind={local=name}` on a param the runtime owns exports it under a document name, so one widget's slider drives every widget bound to that name. Bound to a param the paper declares, the widget takes it over, and the text and live equations follow it.
@@ -69,13 +70,17 @@
 - **Drop the version-of-record line.** `\maleficiumreaderpdfnote{off}` removes "paper.pdf is the version of record." from the exported page. The PDF still ships.
 - **A runtime may take no sources.** A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}` (contract 3) and needs no samples. Its widget takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}`. See [A runtime with no sources](docs/RUNTIMES.md#a-runtime-with-no-sources).
 - **The main argument is the primary source.** Naming the runtime's primary role in `sources=` with the main argument's file again is now the same source, where the export used to refuse it. Another file there is still an error, and the compile's diagnostics and `widget` `check` now report it in the export's words, as they do everything the export would refuse about a widget's sources and options: an undeclared role or option, a wrong extension, a missing primary file, a file outside the project or over its role's size cap. `widget` `check` on a custom widget reports its runtime's approval.
+- **The Log panel shows what you did and what TeX said.** Timing probes (page renders, PDF load, frame times, tree and index timings) stay in the event log file and out of the panel.
+- **Each compile starts under its own line in the Log panel.** A divider names the file and the time, so an earlier run's errors read as that run's.
 
 - **A remote video's url and checksum are checked early.** A non-https `remote=` and a `sha256=` its local copy does not match now show in the compile's diagnostics and `widget` `check`, in the export's words, instead of only at export.
 
 ### Fixes
 
+- **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
 - **Shift+Alt+Right and Shift+Alt+Left expand and shrink the selection.** In the editor, the shortcuts the Selection menu shows for Expand Selection and Shrink Selection ran CodeMirror's syntax selection instead of those commands.
 - **The runtime scan no longer flags script bodies or XML namespaces.** An inline `<script>` or `<style>` line such as `var src = x;` was read as a file reference, and `createElementNS('http://www.w3.org/2000/svg', ...)` as a remote load, so valid runtimes failed validation. The attribute checks now read only the markup, and the XML namespace names are exempt.
+- **Ctrl+A in a text field selects that field's text.** In the file filter, the search field and dialog fields it no longer selects the editor's document; outside any text field it still runs Select All.
 - **Posters and renders say what a headless host needs.** On Linux with no display, `runtime_read` `render` and compile-time posters say they need a desktop session (or `xvfb-run`), that validate, install and live export still work, and to ask the user to render or approve the runtime instead. A render that times out names the bridge step it waited for.
 - **Screen readers announce plain submenu entries as menu items.** Entries such as File > Open Recent and Export Paper Bundle were announced as radio buttons; only entries with a checked state are now, and top-level toggles are announced as checkboxes.
 
