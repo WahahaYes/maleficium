@@ -930,12 +930,45 @@ fn metadata_comes_from_the_preamble_and_falls_back_with_a_warning() {
             ("Alan Turing".to_string(), vec!["University B".to_string()])
         ]
     );
+    // No head macros: the description is the abstract, the language en.
+    assert_eq!(m.head.description, m.abstract_text);
     assert!(m.abstract_text.unwrap().starts_with("We study"));
+    assert_eq!((m.head.language.as_str(), m.head.canonical), ("en", None));
 
     let mut w = Vec::new();
     let m = paper_meta("\\begin{document}x\\end{document}", "main", &mut w);
     assert_eq!((m.title.as_str(), m.authors.len()), ("main", 1));
+    assert_eq!(m.head.description, None);
     assert_eq!(w.len(), 2);
+    assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
+
+    // The head macros win over the defaults; a url keeps what TeX escaped.
+    let mut w = Vec::new();
+    let m = paper_meta(
+        "\\title{T}\\author{A}\\maleficiumdescription{How gaze \\emph{picks} objects}\\maleficiumlanguage{pt-BR}\\maleficiumcanonical{https://example.org/p/~gaze/?q=50\\%\\_x}\\begin{document}\\begin{abstract}Long.\\end{abstract}\\end{document}",
+        "main",
+        &mut w,
+    );
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(
+        m.head.description.as_deref(),
+        Some("How gaze picks objects")
+    );
+    assert_eq!(m.head.language, "pt-BR");
+    assert_eq!(
+        m.head.canonical.as_deref(),
+        Some("https://example.org/p/~gaze/?q=50%_x")
+    );
+
+    // A value outside its form is dropped with a warning, never passed on.
+    let mut w = Vec::new();
+    let m = paper_meta(
+        "\\title{T}\\author{A}\\maleficiumlanguage{english please}\\maleficiumcanonical{javascript:alert(1)}",
+        "main",
+        &mut w,
+    );
+    assert_eq!((m.head.language.as_str(), m.head.canonical), ("en", None));
+    assert_eq!(w.len(), 2, "{w:?}");
     assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
 }
 
