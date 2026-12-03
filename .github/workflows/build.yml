@@ -466,10 +466,18 @@ jobs:
           # or saved and prune everything else: other refs' entries, and main's
           # superseded keys. The run's creation time, not this attempt's, so a
           # rerun of failed jobs keeps what the first attempt used.
-          # If the lookup fails, `since` is empty and no main entry is pruned.
+          # If the lookup fails, `since` is empty and only superseded entries go.
+          # A lockfile change restores the old entry as a fallback before
+          # saving a new one, so both count as used: of the entries keyed on a
+          # lockfile hash (rust, npm), keep only the newest of each key minus
+          # that hash.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
-          gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt --limit 100 \
-            --jq ".[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\") | \"\(.id) \(.key)\"" |
+          gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
+            --jq "([.[] | select(.ref == \"refs/heads/main\" and (.key | test(\"^(v0-rust-|npm-)\")))]
+                    | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
+                  | .[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\"
+                      or (.id as \$i | any(\$superseded[]; . == \$i)))
+                  | \"\(.id) \(.key)\"" |
             while read -r id key; do
               echo "prune $key"
               gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true
