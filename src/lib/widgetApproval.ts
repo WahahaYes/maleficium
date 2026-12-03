@@ -278,7 +278,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     return state.reviews[ref]?.status.digest ?? digestOf(ref);
   }
 
-  async function decide(ref: string, decision: 'allowed' | 'denied'): Promise<void> {
+  async function decide(ref: string, decision: 'approved' | 'revoked'): Promise<void> {
     const digest = reviewedDigest(ref);
     if (!digest) return;
     await withBusy(ref, async () => {
@@ -304,8 +304,8 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     refresh,
     loadReview,
     hideReview,
-    allow: (ref: string) => decide(ref, 'allowed'),
-    deny: (ref: string) => decide(ref, 'denied'),
+    approve: (ref: string) => decide(ref, 'approved'),
+    revoke: (ref: string) => decide(ref, 'revoked'),
   };
 }
 

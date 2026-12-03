@@ -256,18 +256,18 @@ export function reviewFiles(files: readonly ReviewFile[]): FileReviewView[] {
 // status (one per `<name>@<major>` the document uses) plus the
 // `runtimes/<ref>` rows of `unavailable` (missing or invalid packages).
 
-export type RuntimeSection = 'needs' | 'allowed' | 'allowed-auto' | 'changed' | 'denied';
+export type RuntimeSection = 'needs' | 'approved' | 'approved-auto' | 'changed' | 'revoked';
 
 export const RUNTIME_SECTION_LABEL: Record<RuntimeSection, string> = {
   needs: 'Needs approval',
-  allowed: 'Allowed',
-  'allowed-auto': 'Allowed (auto)',
+  approved: 'Approved',
+  'approved-auto': 'Approved (auto)',
   changed: 'Changed',
-  denied: 'Denied',
+  revoked: 'Revoked',
 };
 
 export interface RuntimeRow {
-  /** `<name>@<major>`, the key the user allows or denies. */
+  /** `<name>@<major>`, the key the user approves or revokes. */
   ref: string;
   title: string;
   version: string;
@@ -281,19 +281,19 @@ export interface RuntimeRow {
   vendored: VendoredId[];
   section: RuntimeSection;
   sectionLabel: string;
-  /** Why it waits, in a sentence; null when allowed. */
+  /** Why it waits, in a sentence; null when approved. */
   detail: string | null;
-  /** Allowed by auto-approval after a change the user had allowed before. */
+  /** Approved by auto-approval after a change to a version the user had approved. */
   viaAuto: boolean;
-  canAllow: boolean;
-  canDeny: boolean;
-  /** An earlier allowed version exists to diff against. */
+  canApprove: boolean;
+  canRevoke: boolean;
+  /** An earlier approved version exists to diff against. */
   hasApproved: boolean;
 }
 
 function runtimeSectionOf(s: WidgetApprovalStatus): RuntimeSection {
-  if (s.status === 'approved') return s.via === 'auto' ? 'allowed-auto' : 'allowed';
-  if (s.cause === 'revoked') return 'denied';
+  if (s.status === 'approved') return s.via === 'auto' ? 'approved-auto' : 'approved';
+  if (s.cause === 'revoked') return 'revoked';
   if (s.cause === 'never_approved') return 'needs';
   return 'changed';
 }
@@ -317,9 +317,9 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow | null {
     section,
     sectionLabel: RUNTIME_SECTION_LABEL[section],
     detail: s.status === 'approved' ? null : causeDetail(s.cause),
-    viaAuto: section === 'allowed-auto',
-    canAllow: section === 'needs' || section === 'changed' || section === 'denied',
-    canDeny: section === 'needs' || section === 'allowed' || section === 'changed',
+    viaAuto: section === 'approved-auto',
+    canApprove: section === 'needs' || section === 'changed' || section === 'revoked',
+    canRevoke: section === 'approved' || section === 'approved-auto' || section === 'changed',
     hasApproved: s.status === 'approval_required' && s.approvedDigest != null,
   };
 }
@@ -333,7 +333,7 @@ export function buildRuntimeRows(status: WidgetsStatus): RuntimeRow[] {
   return out;
 }
 
-/** Held custom runtimes: every package the store has not allowed. */
+/** Held custom runtimes: every package the store has not approved. */
 export function pendingRuntimes(status: WidgetsStatus | null): RuntimeRow[] {
   if (!status) return [];
   const out: RuntimeRow[] = [];

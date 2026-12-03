@@ -302,7 +302,7 @@ check("custom runtime sidecar line is exact",
 
 # poster= is optional for a custom runtime: without one the document still
 # compiles, records an empty poster field, and the pdf shows a placeholder
-# until the runtime is allowed and proposes one.
+# until the runtime is approved and proposes one.
 nr = compile("runtime-noposter.tex", rounds=20)
 check("custom runtime without poster= compiles",
       nr.get("status") == "success", str(nr)[:200])

@@ -212,11 +212,11 @@ pub enum WidgetApprovalCause {
     ChangedSinceApproval,
     /// It declares an origin the user's approval did not cover.
     DeclaredOriginsChanged,
-    /// The user revoked its approval (for a custom runtime: denied it);
+    /// The user revoked its approval;
     /// auto-approval does not bring it back.
     Revoked,
     /// A custom runtime's licence or vendored libraries changed since the
-    /// user allowed it: auto-approval never covers that.
+    /// user approved it: auto-approval never covers that.
     LicenseOrVendoredChanged,
 }
 
@@ -224,8 +224,8 @@ pub enum WidgetApprovalCause {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeDecision {
-    Allowed,
-    Denied,
+    Approved,
+    Revoked,
 }
 
 /// The layout an exported paper bundle takes (bundle spec section 5).
@@ -779,8 +779,8 @@ pub enum AppEvent {
         frame_domains: Vec<String>,
     },
     /// An export found a custom runtime waiting for the user (never
-    /// allowed, changed, or its licence or vendored libraries changed). The
-    /// window asks about it; `widgets` are the ids that use it.
+    /// approved, changed, or its licence or vendored libraries changed). The
+    /// window counts it among those waiting; `widgets` are the ids that use it.
     #[serde(rename = "runtime.approval-required")]
     RuntimeApprovalRequired {
         root_id: String,
@@ -789,7 +789,7 @@ pub enum AppEvent {
         cause: WidgetApprovalCause,
         widgets: Vec<String>,
     },
-    /// The user allowed or denied a custom runtime at this digest.
+    /// The user approved or revoked a custom runtime at this digest.
     #[serde(rename = "runtime.decided")]
     RuntimeDecided {
         root_id: String,

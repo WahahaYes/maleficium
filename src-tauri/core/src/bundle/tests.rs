@@ -1879,8 +1879,8 @@ impl Custom {
         )
         .unwrap();
     }
-    fn allow(&self) {
-        self.decide(crate::widget_approval::RuntimeDecision::Allowed);
+    fn approve(&self) {
+        self.decide(crate::widget_approval::RuntimeDecision::Approved);
     }
     fn rt(&self) -> PathBuf {
         self.p.root.join("runtimes/heatmap@1")
@@ -1909,7 +1909,7 @@ const STL_MISSING: &str = "runtime stl-viewer@1 is not installed in this project
 #[test]
 fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     let c = custom_project("rt-live", HEAT_LINE);
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper");
     let r = c.export(&d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
@@ -2003,7 +2003,7 @@ fn allow_runtime(base: &Path, p: &Project, runtime: &str, users: &[&str]) {
             main_rel: "main.tex".into(),
             runtime: runtime.into(),
             digest: checked.snapshot.digest,
-            decision: crate::widget_approval::RuntimeDecision::Allowed,
+            decision: crate::widget_approval::RuntimeDecision::Approved,
         },
     )
     .unwrap();
@@ -2068,7 +2068,7 @@ fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
 fn the_licence_block_cannot_close_its_comment() {
     let c = custom_project("rt-licence", HEAT_LINE);
     std::fs::write(c.rt().join("LICENSE"), "MIT -- see --> and <!-- and ---x-").unwrap();
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let doc =
@@ -2085,7 +2085,7 @@ fn the_licence_block_cannot_close_its_comment() {
 }
 
 #[test]
-fn a_denied_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs() {
+fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs() {
     let c = custom_project("rt-gate", HEAT_LINE);
     let run = |name: &str| {
         let d = dest(&c.p, name);
@@ -2133,16 +2133,16 @@ fn a_denied_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs(
     };
     live("unapproved");
 
-    c.decide(crate::widget_approval::RuntimeDecision::Denied);
-    let (why, warns, _) = run("denied");
-    assert_eq!(why, "denied");
+    c.decide(crate::widget_approval::RuntimeDecision::Revoked);
+    let (why, warns, _) = run("revoked");
+    assert_eq!(why, "revoked");
     assert_eq!(
         warns[0],
-        "runtime heatmap@1 is denied in this project: fig-chart export as posters only. Allow it in View > Widgets to export it live."
+        "runtime heatmap@1 is revoked in this project: fig-chart export as posters only. Approve it in View > Widgets to export it live."
     );
 
-    // Allowed, then changed with auto off: unapproved again, and live.
-    c.allow();
+    // Approved, then changed with auto off: unapproved again, and live.
+    c.approve();
     std::fs::write(
         c.rt().join("index.html"),
         std::fs::read_to_string(c.rt().join("index.html")).unwrap() + "<!-- edit -->",
@@ -2177,7 +2177,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
     let d = dest(&c.p, "paper");
     for approve in [false, true] {
         if approve {
-            c.allow();
+            c.approve();
         }
         let e = c.export(&d, BundleProfile::Folder).unwrap_err();
         assert_eq!(
@@ -2210,7 +2210,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         "\"extensions\": [\"csv\"], \"maxBytes\": 8",
     );
     std::fs::write(&m, text).unwrap();
-    c.allow();
+    c.approve();
     let e = c
         .export(&dest(&c.p, "paper"), BundleProfile::Folder)
         .unwrap_err();
@@ -2240,7 +2240,7 @@ fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early
         ),
     );
     assert!(said(&c).is_empty(), "{:?}", said(&c));
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
@@ -2272,7 +2272,7 @@ fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early
 #[test]
 fn a_single_file_export_carries_only_live_documents() {
     let c = custom_project("rt-single", HEAT_LINE);
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -2323,7 +2323,7 @@ fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
         "\"properties\": {\n      \"caption\": { \"type\": \"string\" },",
     );
     std::fs::write(&m, text).unwrap();
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -2338,7 +2338,7 @@ fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
 #[test]
 fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named() {
     let c = custom_project("rt-invariants", HEAT_LINE);
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let good = manifest_of(Path::new(&d));
@@ -2382,7 +2382,7 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
     assert!(bad(&|m| m["widgets"][j]["fallback"] = "lost".into()).contains("schema"));
     assert!(bad(&|m| m["widgets"][i]["runtime"] = "Heat@1".into()).contains("schema"));
     assert!(
-        bad(&|m| m["widgets"][0]["fallback"] = "denied".into()).contains("schema"),
+        bad(&|m| m["widgets"][0]["fallback"] = "revoked".into()).contains("schema"),
         "built-ins never fall back"
     );
     assert!(bad(&|m| m["runtimes"]["heatmap@1"]["license"] = "GPL-3.0".into()).contains("schema"));
@@ -3229,7 +3229,7 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
 #[test]
 fn a_proof_bundle_with_one_live_runtime_and_one_fallback() {
     let c = custom_project("rt-proof", HEAT_LINE);
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "proof.html");
     let r = c.export(&d, BundleProfile::SingleFile).unwrap();
     assert_eq!(runtime_warnings(&r), [STL_MISSING]);
@@ -3241,7 +3241,7 @@ fn a_proof_bundle_with_one_live_runtime_and_one_fallback() {
 #[test]
 fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
     let c = custom_project("rt-article", HEAT_LINE);
-    c.allow();
+    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -3483,7 +3483,7 @@ fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
 fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
     let heat = HEAT_LINE.replace("|figures/chart.png|", "||");
     let c = custom_project("rt-propose", &heat);
-    c.allow();
+    c.approve();
     let light = pair_png([200, 10, 10], [10, 10, 200]);
     let dark = pair_png([10, 10, 200], [200, 10, 10]);
     let lines = propose(&c, &light, &dark);
@@ -3516,7 +3516,7 @@ fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
 fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
     let heat = HEAT_LINE.replace("|figures/chart.png|", "||");
     let c = custom_project("rt-stale", &heat);
-    c.allow();
+    c.approve();
     let light = pair_png([200, 10, 10], [10, 10, 200]);
     let dark = pair_png([10, 10, 200], [200, 10, 10]);
     propose(&c, &light, &dark);

@@ -432,7 +432,7 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
                 "The non-destructive half of runtime authoring: drafts live in the library, reviewed in the app before anything installs.",
                 "scaffold takes only name and extends or kit (no session root); validate and render take reference, with root_id for a project's installed copy.",
                 "The loop: scaffold, edit the draft's files, validate, render to see it, repeat. render draws the samples/ files, so put data worth seeing there.",
-                "Validate before install (runtime_install copies only a draft that validates, and installing never approves: ask the user to allow it in View > Widgets).",
+                "Validate before install (runtime_install copies only a draft that validates, and installing never approves: ask the user to approve it in View > Widgets).",
             ],
             vec![json!({"action": "validate", "reference": "orbit-view@1"})],
             "scaffold returns reference and library path; validate and render by reference, or by reference with root_id for the installed copy. Each render overwrites its PNG. install stays a separate trust-gated tool.".to_string(),

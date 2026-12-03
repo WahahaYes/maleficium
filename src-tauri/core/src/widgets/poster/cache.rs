@@ -328,7 +328,7 @@ fn keyed(
 }
 
 /// A custom widget's standing: judged on one snapshot of its runtime
-/// package, keyed only while the verdict is approved (allowed at this
+/// package, keyed only while the verdict is approved (approved at this
 /// digest, or an auto-covered change). Anything else gets no map entry.
 fn custom_keyed(
     base: &Path,
