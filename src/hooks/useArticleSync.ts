@@ -3,11 +3,10 @@ import { anchorForLine, shouldRefreshArticle } from '../lib/article';
 import { transport } from '../lib/event-transport';
 import { emit, eventOf } from '../lib/events';
 import { sourceFor } from '../lib/preview-bus';
-import { approvalBannerText, pendingRuntimes, pendingWidgets } from '../lib/widgets.view';
 import { useArticle } from './useArticle';
 import type { useWidgetApproval } from './useWidgetApproval';
 
-type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'state' | 'runtimeState' | 'openPanel'>;
+type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'awaiting' | 'openPanel'>;
 
 // The Article tab kept in step with the project: reloads after a newer
 // compile, follows the caret's section, names held widgets, and
@@ -75,14 +74,7 @@ export function useArticleSync({
 
   // The banner names the held widgets and runtimes from the same listing
   // the Widgets panel shows; approving there clears it.
-  const approvalText = useMemo(
-    () =>
-      approvalBannerText(
-        pendingWidgets(widgets.state?.status ?? null),
-        pendingRuntimes(widgets.runtimeState?.status ?? null),
-      ),
-    [widgets.state, widgets.runtimeState],
-  );
+  const approvalText = widgets.awaiting.text;
   // Approve round-trip: the bytes' Approve button opens the Widgets panel
   // (approval wants the panel's review, never a blind click-through); the
   // approval settled there re-exports the article.

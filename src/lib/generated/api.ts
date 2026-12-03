@@ -288,7 +288,7 @@ export type RuntimeDecisionParams = { rootId: string, mainRel: string,
 runtime: string, 
 /**
  * The digest shown for review: the decision is refused if the package
- * no longer hashes to it (a denial too).
+ * no longer hashes to it (a revocation too).
  */
 digest: string, decision: RuntimeDecision, };
 

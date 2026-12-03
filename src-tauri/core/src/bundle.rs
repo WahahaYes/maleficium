@@ -98,7 +98,7 @@ pub enum BundleWarningKind {
     /// main file's folder, EPS, too large).
     Figure,
     /// A custom runtime's widgets export as posters only (not installed,
-    /// invalid or denied; in the in-app article also not approved); one
+    /// invalid or revoked; in the in-app article also not approved); one
     /// warning per runtime.
     Runtime,
     /// A custom widget's cached poster was rendered for an older state of
@@ -693,7 +693,7 @@ enum Fallback {
     Missing,
     Invalid(String),
     Unapproved,
-    Denied,
+    Revoked,
 }
 
 impl Fallback {
@@ -703,7 +703,7 @@ impl Fallback {
             Fallback::Missing => "runtime-missing",
             Fallback::Invalid(_) => "runtime-invalid",
             Fallback::Unapproved => "unapproved",
-            Fallback::Denied => "denied",
+            Fallback::Revoked => "revoked",
         }
     }
 
@@ -712,7 +712,7 @@ impl Fallback {
         let why = match self {
             Fallback::Missing => "is not installed",
             Fallback::Invalid(_) => "did not pass validation",
-            Fallback::Unapproved | Fallback::Denied => "was not approved by the author",
+            Fallback::Unapproved | Fallback::Revoked => "was not approved by the author",
         };
         format!("Interactive version not included in this copy: runtime {r} {why}.")
     }
@@ -732,8 +732,8 @@ impl Fallback {
                 "runtime {r} is not approved in this project: {ids} export as posters only. Approve it in {} and export again.",
                 crate::widget_approval::PANEL
             ),
-            Fallback::Denied => format!(
-                "runtime {r} is denied in this project: {ids} export as posters only. Allow it in {} to export it live.",
+            Fallback::Revoked => format!(
+                "runtime {r} is revoked in this project: {ids} export as posters only. Approve it in {} to export it live.",
                 crate::widget_approval::PANEL
             ),
         }
@@ -801,12 +801,12 @@ impl Plan<'_> {
                         (_, Some(S::ApprovalRequired(a)))
                             if a.cause == maleficium_events::WidgetApprovalCause::Revoked =>
                         {
-                            Some(Fallback::Denied)
+                            Some(Fallback::Revoked)
                         }
                         // Approval gates running a runtime inside the app, not
                         // what an export ships: the reader's sandbox holds a
                         // live widget either way, as it does an html widget. A
-                        // denied runtime stays a poster, the author's own no.
+                        // revoked runtime stays a poster, the author's own no.
                         (Gate::Approvals(_), _) => None,
                         (_, _) => Some(Fallback::Unapproved),
                     };

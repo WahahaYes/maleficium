@@ -1,13 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequired, WidgetApprovalStatus, WidgetsStatus } from './generated/api';
 import type { BusEvent } from './generated/events';
-import {
-  createPromptQueue,
-  createWidgetsModel,
-  promptFromEvent,
-  widgetEventFor,
-  type WidgetsIo,
-} from './widgetApproval';
+import { createWidgetsModel, widgetEventFor, type WidgetsIo } from './widgetApproval';
 
 const NO = { connectDomains: [], resourceDomains: [], frameDomains: [] };
 const REQ = (over: Partial<ApprovalRequired> = {}) =>
@@ -152,48 +146,6 @@ describe('widgets model', () => {
   });
 });
 
-describe('approval prompt', () => {
-  const required = REQ({ digest: 'p1' }) as ApprovalRequired;
-
-  it('queues a synthetic approval-required once per version and approves the shown digest', async () => {
-    const approve = vi.fn(async () => REQ());
-    const q = createPromptQueue({ approve }, 'r', 'main.tex');
-    q.onApprovalRequired(required);
-    q.onApprovalRequired(required);
-    expect(q.current()?.widget).toBe('sim');
-    await q.approve();
-    expect(approve).toHaveBeenCalledOnce();
-    expect(approve).toHaveBeenCalledWith({
-      rootId: 'r',
-      mainRel: 'main.tex',
-      widget: 'sim',
-      digest: 'p1',
-    });
-    expect(q.current()).toBeNull();
-  });
-
-  it('skip drops the prompt without approving', () => {
-    const approve = vi.fn();
-    const q = createPromptQueue({ approve }, 'r', 'main.tex');
-    q.onApprovalRequired(required);
-    q.skip();
-    expect(q.current()).toBeNull();
-    expect(approve).not.toHaveBeenCalled();
-  });
-
-  it('reports a refused approval and points at the panel', async () => {
-    const q = createPromptQueue(
-      { approve: vi.fn().mockRejectedValue(new Error('digest mismatch')) },
-      'r',
-      'm',
-    );
-    q.onApprovalRequired(required);
-    await q.approve();
-    expect(q.failure()).toContain('digest mismatch');
-    expect(q.failure()).toContain('View > Widgets');
-  });
-});
-
 describe('bus events', () => {
   const ev = (event: BusEvent['event']): BusEvent => ({
     scope: 'app',
@@ -215,12 +167,6 @@ describe('bus events', () => {
       autoApproved,
     });
 
-  it('prompts for a change that needs the user, not for an auto-approved one or another project', () => {
-    expect(promptFromEvent(changed(false), 'r')?.digest).toBe('b');
-    expect(promptFromEvent(changed(true), 'r')).toBeNull();
-    expect(promptFromEvent(changed(false, 'other'), 'r')).toBeNull();
-  });
-
   const needed = (rootId = 'r', digest = 'b') =>
     ev({
       action: 'widget.approval-required',
@@ -234,45 +180,13 @@ describe('bus events', () => {
       frameDomains: [],
     });
 
-  it('prompts, origins included, for a widget a compile found waiting', () => {
-    const p = promptFromEvent(needed(), 'r');
-    expect(p).toMatchObject({ widget: 'sim', digest: 'b', cause: 'never_approved' });
-    expect(p?.origins).toEqual(['connect: api.example.org']);
-    expect(promptFromEvent(needed('other'), 'r')).toBeNull();
-  });
-
-  it('asks once per widget version: a skip holds until the digest changes', () => {
-    const q = createPromptQueue({ approve: vi.fn() }, 'r', 'main.tex');
-    const feed = (e: BusEvent) => {
-      const p = promptFromEvent(e, 'r');
-      if (p) q.enqueue(p);
-    };
-    feed(needed());
-    feed(needed());
-    expect(q.current()?.digest).toBe('b');
-    q.skip();
-    expect(q.current()).toBeNull();
-    feed(needed());
-    expect(q.current()).toBeNull();
-    feed(needed('r', 'c'));
-    expect(q.current()?.digest).toBe('c');
-  });
-
-  it('forgets a skip once the user acts on the folder elsewhere', () => {
-    const q = createPromptQueue({ approve: vi.fn() }, 'r', 'main.tex');
-    q.enqueue(promptFromEvent(needed(), 'r')!);
-    q.skip();
-    q.settled('figs/sim');
-    q.enqueue(promptFromEvent(needed(), 'r')!);
-    expect(q.current()?.digest).toBe('b');
-    q.settled('figs/sim');
-    expect(q.current()).toBeNull();
-  });
-
-  it('flags approval, revoke and auto-approval events for this project as panel refreshes', () => {
+  it('flags approval, revoke, auto-approval and waiting widgets of this project as listing refreshes', () => {
     expect(widgetEventFor(ev({ action: 'widget.revoked', rootId: 'r', path: 'p' }), 'r')).toBe(
       true,
     );
+    expect(widgetEventFor(needed(), 'r')).toBe(true);
+    expect(widgetEventFor(changed(false), 'r')).toBe(true);
+    expect(widgetEventFor(needed('other'), 'r')).toBe(false);
     expect(widgetEventFor(ev({ action: 'widgets.auto-approve', rootId: 'x', on: true }), 'r')).toBe(
       false,
     );

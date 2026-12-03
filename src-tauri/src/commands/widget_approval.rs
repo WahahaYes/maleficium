@@ -67,7 +67,7 @@ pub struct RuntimeInstallParams {
     pub runtime: String,
 }
 
-/// Allow or deny one custom runtime at the digest shown for review; refused
+/// Approve or revoke one custom runtime at the digest shown for review; refused
 /// if its package changed since.
 #[tauri::command(async)]
 pub fn runtime_decide(

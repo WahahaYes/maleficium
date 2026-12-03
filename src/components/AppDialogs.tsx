@@ -17,7 +17,6 @@ import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, GoToLineDialog, RenameDialog } from './SimpleDialogs';
 import TemplateDialogs from './TemplateDialogs';
-import WidgetApprovalPrompt from './WidgetApprovalPrompt';
 import WidgetsPanel from './WidgetsPanel';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
@@ -126,13 +125,6 @@ export default function AppDialogs({
         state={widgets.state}
         runtimeModel={widgets.runtimeModel}
         runtimeState={widgets.runtimeState}
-      />
-      <WidgetApprovalPrompt
-        prompt={widgets.prompts?.current() ?? null}
-        failure={widgets.prompts?.failure() ?? null}
-        onApprove={() => void widgets.prompts?.approve()}
-        onSkip={() => widgets.prompts?.skip()}
-        onDismissFailure={() => widgets.prompts?.clearFailure()}
       />
       {conflicts.labels.length > 0 ? (
         <ExternalChangeDialog
