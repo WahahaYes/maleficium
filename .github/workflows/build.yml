@@ -387,27 +387,11 @@ jobs:
       # already ran apt-get update, so this resolves without another one.
       - name: E2E-only system packages (uncached)
         run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri mupdf-tools
-      # The browsers belong to the playwright-core version in the lockfile.
-      # A cache hit restores the browsers, but their system libraries are
-      # not cacheable, so they install on every run; a miss downloads both.
-      - name: Playwright browsers cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      # Uncached: a fresh download takes 25-40s against ~20s for a restore
+      # plus the system libraries, which install either way, and the three
+      # browsers would hold 495 MiB of the repo's 10 GiB cache.
       - name: Playwright browsers and their system libraries
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install --with-deps chromium firefox webkit
-      - name: Playwright system libraries
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright-core install-deps chromium firefox webkit
-      - name: Playwright browsers cache save
-        if: github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       # The TeX bundle the suites compile against, fetched on first use and
       # content-addressed by the pinned digest. The key carries the tectonic
       # version too, so a toolchain bump starts a new entry instead of
