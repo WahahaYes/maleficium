@@ -1350,7 +1350,7 @@ def self_test_runtime_authoring(server):
                     ok, inst = mcp.call("runtime_install", args)
                     check("install-copies-unapproved",
                           ok and inst["outcome"] == "installed" and not inst["approved"]
-                          and inst["ask_user"] and inst["hint"].startswith("Ask the user to allow")
+                          and inst["ask_user"] and inst["hint"].startswith("Ask the user to approve")
                           and inst["path"] == "runtimes/self-test-fork@1"
                           and os.path.isfile(os.path.join(proj, "runtimes", "self-test-fork@1", "runtime.json")),
                           inst)

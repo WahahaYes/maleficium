@@ -59,8 +59,8 @@ describe('runtime rows', () => {
       buildRuntimeRow(RUNTIME_REQ({ cause: 'license_or_vendored_changed', approvedDigest: 'a' }))
         ?.section,
     ).toBe('changed');
-    expect(buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))?.section).toBe('denied');
-    const allowed = buildRuntimeRow({
+    expect(buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))?.section).toBe('revoked');
+    const approved = buildRuntimeRow({
       status: 'approved',
       kind: 'custom_runtime',
       widget: 'fig-part',
@@ -71,7 +71,8 @@ describe('runtime rows', () => {
       autoApprove: false,
       runtime: { ...INFO },
     });
-    expect(allowed?.section).toBe('allowed');
+    expect(approved?.section).toBe('approved');
+    expect([approved?.canApprove, approved?.canRevoke]).toEqual([false, true]);
     const auto = buildRuntimeRow({
       status: 'approved',
       kind: 'custom_runtime',
@@ -84,18 +85,23 @@ describe('runtime rows', () => {
       approvedDigest: 'e'.repeat(64),
       runtime: { ...INFO },
     });
-    expect(auto?.section).toBe('allowed-auto');
+    expect(auto?.section).toBe('approved-auto');
+    expect([auto?.canApprove, auto?.canRevoke]).toEqual([false, true]);
   });
 
-  it('enables Allow and Deny only where they mean something', () => {
+  it('enables Approve and Revoke only where they mean something', () => {
     const needs = buildRuntimeRow(RUNTIME_REQ())!;
-    expect([needs.canAllow, needs.canDeny]).toEqual([true, true]);
+    expect([needs.canApprove, needs.canRevoke]).toEqual([true, false]);
     const changed = buildRuntimeRow(
       RUNTIME_REQ({ cause: 'changed_since_approval', approvedDigest: 'a' }),
     )!;
-    expect([changed.canAllow, changed.canDeny, changed.hasApproved]).toEqual([true, true, true]);
-    const denied = buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))!;
-    expect([denied.canAllow, denied.canDeny]).toEqual([true, false]);
+    expect([changed.canApprove, changed.canRevoke, changed.hasApproved]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const revoked = buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))!;
+    expect([revoked.canApprove, revoked.canRevoke]).toEqual([true, false]);
   });
 
   it('ignores html widget entries', () => {
@@ -168,13 +174,13 @@ describe('runtime model', () => {
     await m.refresh();
     await m.loadReview('stl-viewer@1');
     expect(m.get().reviews['stl-viewer@1'].files).toHaveLength(1);
-    await m.allow('stl-viewer@1');
+    await m.approve('stl-viewer@1');
     expect(f.io.decideRuntime).toHaveBeenCalledWith({
       rootId: 'r',
       mainRel: 'main.tex',
       runtime: 'stl-viewer@1',
       digest: 'e'.repeat(64),
-      decision: 'allowed',
+      decision: 'approved',
     });
     expect(f.io.status).toHaveBeenCalledTimes(2);
   });
@@ -186,8 +192,8 @@ describe('runtime model', () => {
     const m = createRuntimeModel(f.io, 'r', 'main.tex');
     await m.refresh();
     await m.loadReview('stl-viewer@1');
-    await m.deny('stl-viewer@1');
-    expect(m.get().notice).toContain('Not denied: changed since review');
+    await m.revoke('stl-viewer@1');
+    expect(m.get().notice).toContain('Not revoked: changed since review');
     expect(m.get().reviews['stl-viewer@1']).toBeUndefined();
   });
 });
@@ -201,7 +207,7 @@ describe('runtime bus events', () => {
     at: 1,
     event,
   });
-  it('flags a decision on this project as a panel refresh', () => {
+  it('flags a decision or a waiting runtime of this project as a listing refresh', () => {
     expect(
       runtimeEventFor(
         ev({
@@ -209,11 +215,22 @@ describe('runtime bus events', () => {
           rootId: 'r',
           runtime: 'stl-viewer@1',
           digest: 'e'.repeat(64),
-          decision: 'allowed',
-        } as unknown as BusEvent['event']),
+          decision: 'approved',
+        }),
         'r',
       ),
     ).toBe(true);
+    const waiting = (rootId: string) =>
+      ev({
+        action: 'runtime.approval-required',
+        rootId,
+        runtime: 'stl-viewer@1',
+        digest: 'e'.repeat(64),
+        cause: 'never_approved',
+        widgets: ['fig-part'],
+      });
+    expect(runtimeEventFor(waiting('r'), 'r')).toBe(true);
+    expect(runtimeEventFor(waiting('other'), 'r')).toBe(false);
     expect(
       runtimeEventFor(
         ev({

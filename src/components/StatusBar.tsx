@@ -1,9 +1,9 @@
 // StatusBar.tsx — fixed 32px bottom bar (phase + timer + pre-compile warnings
-// + offline badge + main + restorables).
+// + widgets awaiting approval + offline badge + main + restorables).
 //
 // Constant height; scalar props only. Each indicator is an icon whose tooltip
 // and aria-label carry its explanation. The revision count opens the History
-// dialog.
+// dialog; the approval count opens View > Widgets.
 
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -11,11 +11,13 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import CircleIcon from '@mui/icons-material/Circle';
+import GppMaybeOutlinedIcon from '@mui/icons-material/GppMaybeOutlined';
 import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import type { CompilePhase } from '../hooks/useCompileRunner';
 import type { OfflineBadge } from '../lib/compile';
+import { WIDGETS_PANEL_PATH } from '../lib/widgets.view';
 
 /** Theme palette key a status colour is drawn from. */
 type PaletteKey = 'success.main' | 'error.main' | 'warning.main' | 'text.secondary';
@@ -33,6 +35,19 @@ const TONE_COLOR: Record<OfflineBadge['tone'], PaletteKey> = {
   error: 'error.main',
   neutral: 'text.secondary',
 };
+
+/** A count that opens what it counts: pre-compile warnings, widgets awaiting approval. */
+const COUNT_CHIP_SX = {
+  flexShrink: 0,
+  gap: 0.5,
+  px: 0.75,
+  border: 1,
+  borderRadius: 1,
+  borderColor: 'divider',
+  typography: 'caption',
+  color: 'warning.main',
+  '&:hover': { bgcolor: 'action.hover' },
+} as const;
 
 /** An icon that names itself to assistive tech and on hover. */
 function LabeledIcon({ label, children }: { label: string; children: React.ReactNode }) {
@@ -59,6 +74,9 @@ export default function StatusBar({
   offline,
   warnings,
   onOpenWarnings,
+  approvals,
+  approvalsText,
+  onOpenApprovals,
 }: {
   mainFile: string | null;
   mainFileTitle: string | null;
@@ -78,9 +96,15 @@ export default function StatusBar({
   /** Pre-compile findings of the latest run; the chip opens their panel. */
   warnings: number;
   onOpenWarnings: () => void;
+  /** Widgets and runtimes waiting for approval; the chip opens View > Widgets. */
+  approvals: number;
+  /** One sentence naming what waits. */
+  approvalsText: string | null;
+  onOpenApprovals: () => void;
 }) {
   const color = PHASE_COLOR[phase];
   const warningsTitle = `${warnings} pre-compile warning${warnings === 1 ? '' : 's'} — click to review`;
+  const approvalsTitle = `${approvalsText ?? `${approvals} waiting for approval.`} Click to review in ${WIDGETS_PANEL_PATH}.`;
   const trashTitle = `${historyCount} deleted file${historyCount === 1 ? '' : 's'} restorable (Edit → Undo Delete)`;
   return (
     <Box
@@ -117,20 +141,23 @@ export default function StatusBar({
             onClick={onOpenWarnings}
             data-testid="precheck-chip"
             aria-label={warningsTitle}
-            sx={{
-              flexShrink: 0,
-              gap: 0.5,
-              px: 0.75,
-              border: 1,
-              borderRadius: 1,
-              borderColor: 'divider',
-              typography: 'caption',
-              color: 'warning.main',
-              '&:hover': { bgcolor: 'action.hover' },
-            }}
+            sx={COUNT_CHIP_SX}
           >
             <WarningAmberIcon fontSize="inherit" aria-hidden />
             {warnings}
+          </ButtonBase>
+        </Tooltip>
+      ) : null}
+      {approvals > 0 ? (
+        <Tooltip title={approvalsTitle}>
+          <ButtonBase
+            onClick={onOpenApprovals}
+            data-testid="approval-chip"
+            aria-label={approvalsTitle}
+            sx={COUNT_CHIP_SX}
+          >
+            <GppMaybeOutlinedIcon fontSize="inherit" aria-hidden />
+            {approvals}
           </ButtonBase>
         </Tooltip>
       ) : null}

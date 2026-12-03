@@ -86,7 +86,7 @@ Rendered posters are cached in `.maleficium/` beside your main file. It is safe 
 
 ## Approving your own widgets
 
-An HTML widget or custom runtime is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. An agent cannot approve.
+An HTML widget or custom runtime is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. While any wait, the status bar shows how many; click the count to open the panel. An agent cannot approve.
 
 Auto-approval is a per-project setting, off by default. It approves content changes and new widgets that declare no origins. It never approves a new origin.
 

@@ -397,7 +397,7 @@
           "description": "the runtime's ref, <name>@<major>, listed in runtimes when the widget is live; absent for html"
         },
         "fallback": {
-          "enum": ["runtime-missing", "runtime-invalid", "unapproved", "denied"],
+          "enum": ["runtime-missing", "runtime-invalid", "unapproved", "revoked"],
           "description": "why a custom widget exports as its poster only"
         },
         "entry": {

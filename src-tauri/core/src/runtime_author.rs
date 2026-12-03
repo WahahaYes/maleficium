@@ -382,7 +382,7 @@ pub struct Installed {
 /// `runtimes/<ref>/`. Only a draft that validates (no errors) installs,
 /// and a different copy already in the project is replaced only with
 /// `replace`. Installing is copying reviewed files, not approving them:
-/// the runtime runs only once the user allows its digest in the app.
+/// the runtime runs only once the user approves its digest in the app.
 pub fn install(
     cx: &Core,
     root_id: &str,
@@ -491,17 +491,17 @@ pub struct AfterInstall {
     pub approved: bool,
     /// The project's auto-approval setting.
     pub auto_approve: bool,
-    /// The user has to allow it: the agent asks them to.
+    /// The user has to approve it: the agent asks them to.
     pub ask_user: bool,
     /// What to do or relay next.
     pub hint: String,
 }
 
 /// The agent's next step once `reference` is installed: nothing when the
-/// user allowed these exact files or auto-approval covers the change, else
+/// user approved these exact files or auto-approval covers the change, else
 /// ask the user. Auto-approval covers only an update to a runtime the user
-/// already allowed (same licence and vendored libraries), never a first
-/// install or a denied runtime, so the setting alone does not decide.
+/// already approved (same licence and vendored libraries), never a first
+/// install or a revoked runtime, so the setting alone does not decide.
 pub fn after_install(
     reference: &str,
     status: &crate::widget_approval::WidgetApprovalStatus,
@@ -516,27 +516,27 @@ pub fn after_install(
             ask_user: false,
             hint: match a.via {
                 ApprovedVia::Auto => format!(
-                    "The user allowed {r} before and auto-approval is on, so this update runs on the next compile. Nothing to ask the user."
+                    "The user approved {r} before and auto-approval is on, so this update runs on the next compile. Nothing to ask the user."
                 ),
                 ApprovedVia::User => format!(
-                    "The user already allowed exactly these files of {r}: it runs on the next compile. Nothing to ask the user."
+                    "The user already approved exactly these files of {r}: it runs on the next compile. Nothing to ask the user."
                 ),
             },
         },
         WidgetApprovalStatus::ApprovalRequired(q) => {
             let why = match q.cause {
                 Cause::NeverApproved if q.auto_approve => format!(
-                    "{r} is new to this project; auto-approval is on but only covers updates to a runtime the user already allowed."
+                    "{r} is new to this project; auto-approval is on but only covers updates to a runtime the user already approved."
                 ),
                 Cause::NeverApproved => format!("{r} is new to this project."),
                 Cause::Revoked => format!(
-                    "The user denied {r} in this project; tell them it is installed, and leave it to them."
+                    "The user revoked {r} in this project; tell them it is installed, and leave it to them."
                 ),
                 Cause::LicenseOrVendoredChanged => format!(
-                    "{r} changed its licence or vendored libraries since the user allowed it, which always needs the user, even with auto-approval on."
+                    "{r} changed its licence or vendored libraries since the user approved it, which always needs the user, even with auto-approval on."
                 ),
                 Cause::ChangedSinceApproval | Cause::DeclaredOriginsChanged => format!(
-                    "{r} changed since the user allowed it, and auto-approval is off for this project."
+                    "{r} changed since the user approved it, and auto-approval is off for this project."
                 ),
             };
             AfterInstall {
@@ -544,7 +544,7 @@ pub fn after_install(
                 auto_approve: q.auto_approve,
                 ask_user: true,
                 hint: format!(
-                    "Ask the user to allow {r}. {why} After the next compile, the banner above the article links to {}, where they review and allow it. Do not retry, poll, or rework the runtime to get around this.",
+                    "Ask the user to approve {r}. {why} After the next compile, the status bar and the banner above the article link to {}, where they review and approve it. Do not retry, poll, or rework the runtime to get around this.",
                     q.panel
                 ),
             }

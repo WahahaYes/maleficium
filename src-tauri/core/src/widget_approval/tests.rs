@@ -960,9 +960,9 @@ impl Project {
             },
         )
     }
-    fn allow(&self) -> WidgetApprovalStatus {
+    fn rt_approve(&self) -> WidgetApprovalStatus {
         let d = self.rt_check().snapshot.digest;
-        self.decide(&d, RuntimeDecision::Allowed).unwrap()
+        self.decide(&d, RuntimeDecision::Approved).unwrap()
     }
 }
 
@@ -1069,7 +1069,7 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
         assert!(r.declared_origins.is_empty() && r.approved_digest.is_none());
         assert_eq!(
             r.message,
-            "Runtime 'heatmap@1' (used by fig-chart) has not been allowed in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Allow; until then its widgets export as posters only."
+            "Runtime 'heatmap@1' (used by fig-chart) has not been approved in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
         );
         assert!(r.agent_must_not[1].contains("no tool approves runtimes"));
         let info = r.runtime.as_ref().unwrap();
@@ -1083,19 +1083,19 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
 }
 
 #[test]
-fn judge_row_denied_stays_denied_at_any_digest_and_with_auto_on() {
+fn judge_row_revoked_stays_revoked_at_any_digest_and_with_auto_on() {
     let (snap, _) = pure_case();
     for d in [snap.digest.as_str(), "0".repeat(64).as_str()] {
         for auto in [false, true] {
             let s = verdict(&store_with(
                 auto,
-                Some(rec(RuntimeDecision::Denied, d, "MIT-0", vec![])),
+                Some(rec(RuntimeDecision::Revoked, d, "MIT-0", vec![])),
             ));
             let r = required(&s);
             assert_eq!(r.cause, WidgetApprovalCause::Revoked);
             assert_eq!(
                 r.message,
-                "The user denied runtime 'heatmap@1' in this project. Only the user can allow it, in View > Widgets."
+                "The user revoked runtime 'heatmap@1' in this project. Only the user can approve it again, in View > Widgets."
             );
             assert!(r.approved_digest.is_none());
         }
@@ -1103,11 +1103,16 @@ fn judge_row_denied_stays_denied_at_any_digest_and_with_auto_on() {
 }
 
 #[test]
-fn judge_row_allowed_same_digest_is_approved_by_the_user() {
+fn judge_row_approved_same_digest_is_approved_by_the_user() {
     let (snap, _) = pure_case();
     let s = verdict(&store_with(
         false,
-        Some(rec(RuntimeDecision::Allowed, &snap.digest, "MIT-0", vec![])),
+        Some(rec(
+            RuntimeDecision::Approved,
+            &snap.digest,
+            "MIT-0",
+            vec![],
+        )),
     ));
     let a = approved(&s);
     assert_eq!(
@@ -1130,7 +1135,7 @@ fn judge_row_licence_or_vendored_change_always_needs_the_user() {
             let s = verdict(&store_with(
                 auto,
                 Some(rec(
-                    RuntimeDecision::Allowed,
+                    RuntimeDecision::Approved,
                     &other,
                     license,
                     vendored.clone(),
@@ -1156,7 +1161,7 @@ fn judge_row_other_digest_with_auto_on_is_approved_by_auto() {
     let other = "1".repeat(64);
     let s = verdict(&store_with(
         true,
-        Some(rec(RuntimeDecision::Allowed, &other, "MIT-0", vec![])),
+        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
     ));
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
@@ -1168,13 +1173,13 @@ fn judge_row_other_digest_with_auto_off_needs_approval_again() {
     let other = "1".repeat(64);
     let s = verdict(&store_with(
         false,
-        Some(rec(RuntimeDecision::Allowed, &other, "MIT-0", vec![])),
+        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
     ));
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
         r.message,
-        "Runtime 'heatmap@1' changed since the user allowed it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Allow; until then its widgets export as posters only."
+        "Runtime 'heatmap@1' changed since the user approved it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
     );
 }
 
@@ -1182,7 +1187,7 @@ fn judge_row_other_digest_with_auto_off_needs_approval_again() {
 fn a_format_1_store_reads_as_empty_and_fails_closed() {
     let p = rt_project("rt-v1");
     p.approve();
-    p.allow();
+    p.rt_approve();
     p.auto(true);
     assert!(p.rt_status().is_approved() && p.check().status.is_approved());
     let file = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
@@ -1211,11 +1216,11 @@ fn a_format_1_store_reads_as_empty_and_fails_closed() {
 }
 
 #[test]
-fn decide_runtime_allows_denies_and_refuses_what_it_cannot_bind() {
+fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
     let p = rt_project("rt-decide");
     let d = p.rt_check().snapshot.digest;
-    // A stale digest is refused, a denial too.
-    for decision in [RuntimeDecision::Allowed, RuntimeDecision::Denied] {
+    // A stale digest is refused, a revocation too.
+    for decision in [RuntimeDecision::Approved, RuntimeDecision::Revoked] {
         let e = p.decide(&"0".repeat(64), decision).unwrap_err();
         assert_eq!(
             e,
@@ -1231,15 +1236,15 @@ fn decide_runtime_allows_denies_and_refuses_what_it_cannot_bind() {
             .join(STORE_FILE)
             .exists()
     );
-    let s = p.decide(&d, RuntimeDecision::Allowed).unwrap();
+    let s = p.decide(&d, RuntimeDecision::Approved).unwrap();
     assert_eq!(approved(&s).via, ApprovedVia::User);
-    // A deny is sticky across digests, auto-approval included.
+    // A revocation is sticky across digests, auto-approval included.
     p.auto(true);
-    p.decide(&d, RuntimeDecision::Denied).unwrap();
+    p.decide(&d, RuntimeDecision::Revoked).unwrap();
     p.rt_write("index.html", b"<!doctype html><p>changed</p>");
     assert_eq!(required(&p.rt_status()).cause, WidgetApprovalCause::Revoked);
     // Only the user brings it back.
-    let s = p.allow();
+    let s = p.rt_approve();
     assert_eq!(approved(&s).via, ApprovedVia::User);
 
     // A runtime the document does not use.
@@ -1251,7 +1256,7 @@ fn decide_runtime_allows_denies_and_refuses_what_it_cannot_bind() {
             main_rel: "main.tex".into(),
             runtime: "stl-viewer@1".into(),
             digest: d.clone(),
-            decision: RuntimeDecision::Allowed,
+            decision: RuntimeDecision::Approved,
         },
     )
     .unwrap_err();
@@ -1259,18 +1264,18 @@ fn decide_runtime_allows_denies_and_refuses_what_it_cannot_bind() {
     // An invalid package and a missing one.
     p.rt_manifest(|v| v["license"] = "GPL-3.0".into());
     let d = p.rt_check().snapshot.digest;
-    let e = p.decide(&d, RuntimeDecision::Allowed).unwrap_err();
+    let e = p.decide(&d, RuntimeDecision::Approved).unwrap_err();
     assert!(
         e.starts_with("runtime heatmap@1 is not valid (license `GPL-3.0` is not on the allowlist"),
         "{e}"
     );
-    assert!(e.ends_with("; fix it before allowing it"), "{e}");
-    assert!(p.decide(&d, RuntimeDecision::Denied).is_err());
+    assert!(e.ends_with("; fix it before approving it"), "{e}");
+    assert!(p.decide(&d, RuntimeDecision::Revoked).is_err());
     std::fs::remove_dir_all(p.rt_dir()).unwrap();
-    let e = p.decide(&d, RuntimeDecision::Allowed).unwrap_err();
+    let e = p.decide(&d, RuntimeDecision::Approved).unwrap_err();
     assert_eq!(
         e,
-        "runtime heatmap@1 is not valid (not installed in this project (no runtimes/heatmap@1/runtime.json)); fix it before allowing it"
+        "runtime heatmap@1 is not valid (not installed in this project (no runtimes/heatmap@1/runtime.json)); fix it before approving it"
     );
 }
 
@@ -1282,7 +1287,7 @@ fn status_lists_runtimes_and_counts_them_and_never_exempts_them() {
     assert_eq!(s.runtimes.len(), 1);
     // fig-demo (html) and heatmap@1 both wait.
     assert_eq!(s.pending, 2);
-    p.allow();
+    p.rt_approve();
     let s = p.status();
     assert_eq!(s.pending, 1);
     assert!(s.runtimes[0].is_approved());
@@ -1410,7 +1415,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
 #[test]
 fn review_runtime_diffs_against_the_last_decision() {
     let p = rt_project("rt-review");
-    p.allow();
+    p.rt_approve();
     p.rt_write("index.html", b"<!doctype html><p>new</p>");
     p.rt_write("extra.js", b"var x;");
     let r = review_runtime_at(&p.base, &p.cx, &p.id, "main.tex", RT).unwrap();
@@ -1454,15 +1459,15 @@ fn runtime_events_name_the_runtime_and_the_decision() {
         main_rel: "main.tex".into(),
         runtime: RT.into(),
         digest: "d".into(),
-        decision: RuntimeDecision::Denied,
+        decision: RuntimeDecision::Revoked,
     };
     let e = runtime_decided_event(&p.id, &params);
     assert_eq!(e.actor, Actor::User);
     let v = serde_json::to_value(&e.event).unwrap();
     assert_eq!(v["action"], "runtime.decided");
-    assert_eq!(v["decision"], "denied");
-    // A licence change after an allow is a digest change too.
-    p.allow();
+    assert_eq!(v["decision"], "revoked");
+    // A licence change after an approval is a digest change too.
+    p.rt_approve();
     p.rt_manifest(|v| v["license"] = "ISC".into());
     let s = p.rt_status();
     assert_eq!(
@@ -1482,7 +1487,7 @@ fn runtime_events_name_the_runtime_and_the_decision() {
 #[test]
 fn the_runtime_judged_is_the_snapshot_handed_back() {
     let p = rt_project("rt-one-read");
-    p.allow();
+    p.rt_approve();
     let c = p.rt_check();
     let a = approved(c.status.as_ref().unwrap());
     // The caller folds `snapshot.files`: they are the bytes that hash to the
@@ -1493,7 +1498,7 @@ fn the_runtime_judged_is_the_snapshot_handed_back() {
 
 /// After an install the agent asks the user unless auto-approval covers it:
 /// it never covers a first install, and covers an update only once the
-/// user allowed the runtime.
+/// user approved the runtime.
 #[test]
 fn after_install_asks_the_user_unless_auto_approval_covers_the_update() {
     use crate::runtime_author::after_install;
@@ -1503,7 +1508,7 @@ fn after_install_asks_the_user_unless_auto_approval_covers_the_update() {
     assert!(
         first
             .hint
-            .starts_with("Ask the user to allow heatmap@1. heatmap@1 is new"),
+            .starts_with("Ask the user to approve heatmap@1. heatmap@1 is new"),
         "{}",
         first.hint
     );
@@ -1518,13 +1523,13 @@ fn after_install_asks_the_user_unless_auto_approval_covers_the_update() {
         first_auto.hint
     );
 
-    p.allow();
-    let allowed = after_install(RT, &p.rt_status());
-    assert!(allowed.approved && !allowed.ask_user);
+    p.rt_approve();
+    let ok = after_install(RT, &p.rt_status());
+    assert!(ok.approved && !ok.ask_user);
     assert!(
-        allowed.hint.contains("already allowed exactly these files"),
+        ok.hint.contains("already approved exactly these files"),
         "{}",
-        allowed.hint
+        ok.hint
     );
 
     p.rt_write("index.html", b"<!doctype html><p>an update</p>");

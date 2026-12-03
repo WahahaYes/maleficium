@@ -182,10 +182,10 @@ function Row({ row, model, state }: { row: WidgetRow; model: WidgetsModel; state
 
 const RUNTIME_CHIP_COLOR: Record<RuntimeSection, 'success' | 'warning' | 'default' | 'error'> = {
   needs: 'default',
-  allowed: 'success',
-  'allowed-auto': 'success',
+  approved: 'success',
+  'approved-auto': 'success',
   changed: 'warning',
-  denied: 'error',
+  revoked: 'error',
 };
 
 function RuntimeFacts({ row }: { row: RuntimeRow }) {
@@ -228,7 +228,7 @@ function RuntimeRowView({
   state: RuntimeState;
 }) {
   const busy = state.busy.includes(row.ref);
-  // A review is open exactly while its source is loaded; allowing, denying
+  // A review is open exactly while its source is loaded; approving, revoking
   // or a change on disk drops it.
   const open = state.reviews[row.ref] !== undefined;
   return (
@@ -247,7 +247,7 @@ function RuntimeRowView({
           data-testid={`runtime-state-${row.ref}`}
         />
         <Box sx={{ flex: 1 }} />
-        {row.section !== 'allowed-auto' ? (
+        {row.section !== 'approved-auto' ? (
           <Button
             size="small"
             disabled={busy}
@@ -263,20 +263,20 @@ function RuntimeRowView({
         <Button
           size="small"
           variant="contained"
-          disabled={busy || !row.canAllow}
-          data-testid={`runtime-allow-${row.ref}`}
-          onClick={() => void model.allow(row.ref)}
+          disabled={busy || !row.canApprove}
+          data-testid={`runtime-approve-${row.ref}`}
+          onClick={() => void model.approve(row.ref)}
         >
-          Allow
+          Approve
         </Button>
         <Button
           size="small"
           color="error"
-          disabled={busy || !row.canDeny}
-          data-testid={`runtime-deny-${row.ref}`}
-          onClick={() => void model.deny(row.ref)}
+          disabled={busy || !row.canRevoke}
+          data-testid={`runtime-revoke-${row.ref}`}
+          onClick={() => void model.revoke(row.ref)}
         >
-          Deny
+          Revoke
         </Button>
       </Box>
       <RuntimeFacts row={row} />
@@ -318,7 +318,7 @@ export default function WidgetsPanel({
   const status = state?.status ?? null;
   const runtimeRows = runtimeState?.status ? buildRuntimeRows(runtimeState.status) : [];
   const runtimeMissing = runtimeState?.status ? runtimeUnavailable(runtimeState.status) : [];
-  const sections: RuntimeSection[] = ['needs', 'allowed', 'allowed-auto', 'changed', 'denied'];
+  const sections: RuntimeSection[] = ['needs', 'approved', 'approved-auto', 'changed', 'revoked'];
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth data-testid="widgets-panel">
       <DialogTitle>{WIDGETS_PANEL_TITLE}</DialogTitle>

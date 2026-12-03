@@ -22,8 +22,8 @@
 //! declared origins are not reachable from a poster render.
 //!
 //! A `custom` widget may propose its poster: when its runtime is approved
-//! (allowed at this digest, or an auto-covered change; never when missing,
-//! invalid, unapproved, denied or licence-changed) the judged snapshot's
+//! (approved at this digest, or an auto-covered change; never when missing,
+//! invalid, unapproved, revoked or licence-changed) the judged snapshot's
 //! files are folded like an export and the runtime renders them twice,
 //! once per colour mode. Both snapshots must be sane, non-blank PNGs that
 //! differ (the runtime answers the theme); the light one is the poster.
@@ -549,8 +549,8 @@ fn html_job(
 }
 
 /// A custom widget's proposal job, built only while its runtime is
-/// approved: allowed at this digest, or an auto-covered content change. A
-/// missing, invalid, unapproved, denied or licence-changed runtime renders
+/// approved: approved at this digest, or an auto-covered content change. A
+/// missing, invalid, unapproved, revoked or licence-changed runtime renders
 /// nothing (the first two are errors, the rest come back as
 /// approval_required). The document is the judged snapshot's files folded
 /// exactly as the export folds them, so the bytes that run are the bytes

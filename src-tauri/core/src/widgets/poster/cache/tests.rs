@@ -902,13 +902,13 @@ fn custom_allow(c: &(Core, String, PathBuf, PathBuf)) {
             main_rel: "main.tex".into(),
             runtime: "heatmap@1".into(),
             digest,
-            decision: crate::widget_approval::RuntimeDecision::Allowed,
+            decision: crate::widget_approval::RuntimeDecision::Approved,
         },
     )
     .unwrap();
 }
 
-fn custom_deny(c: &(Core, String, PathBuf, PathBuf)) {
+fn custom_revoke(c: &(Core, String, PathBuf, PathBuf)) {
     let digest = custom_check(c).snapshot.digest;
     crate::widget_approval::decide_runtime_at(
         &c.3,
@@ -918,7 +918,7 @@ fn custom_deny(c: &(Core, String, PathBuf, PathBuf)) {
             main_rel: "main.tex".into(),
             runtime: "heatmap@1".into(),
             digest,
-            decision: crate::widget_approval::RuntimeDecision::Denied,
+            decision: crate::widget_approval::RuntimeDecision::Revoked,
         },
     )
     .unwrap();
@@ -946,8 +946,8 @@ fn a_custom_widget_is_keyed_only_while_its_runtime_is_approved() {
     let (key, digest) = custom_key(&c, &house).expect("approved, keyed");
     assert!(is_key(&key));
     assert_eq!(digest, custom_check(&c).snapshot.digest);
-    custom_deny(&c);
-    assert!(custom_key(&c, &house).is_none(), "denied, no key");
+    custom_revoke(&c);
+    assert!(custom_key(&c, &house).is_none(), "revoked, no key");
 }
 
 #[test]
@@ -1008,7 +1008,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     std::fs::write(c.2.join("data/grid.csv"), "9,9\n").unwrap();
     assert_ne!(custom_key(&c, &house).unwrap().0, k0, "sources");
     std::fs::write(c.2.join("data/grid.csv"), GRID_KEY).unwrap();
-    // A changed runtime digest names one as well, once allowed again.
+    // A changed runtime digest names one as well, once approved again.
     std::fs::write(
         c.2.join("runtimes/heatmap@1/index.html"),
         std::fs::read_to_string(c.2.join("runtimes/heatmap@1/index.html")).unwrap() + "<!-- v2 -->",
