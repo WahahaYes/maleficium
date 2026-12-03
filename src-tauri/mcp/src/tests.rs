@@ -1358,6 +1358,8 @@ fn every_registered_tool_has_a_case_and_runs() {
             template: None,
             parent_dir: None,
             name: None,
+            root_id: None,
+            main_rel: None,
         }))
         .unwrap();
     let ScaffoldOut::List(listed) = listed.0 else {
@@ -1373,6 +1375,8 @@ fn every_registered_tool_has_a_case_and_runs() {
             template: Some("welcome".into()),
             parent_dir: Some(tpl_parent.to_string_lossy().to_string()),
             name: Some("proj1".into()),
+            root_id: None,
+            main_rel: None,
         }))
         .unwrap();
     let ScaffoldOut::Created(created) = created.0 else {
@@ -2304,7 +2308,17 @@ fn scaffold_validates_per_action() {
         .map(String::as_str)
         .collect();
     props.sort();
-    assert_eq!(props, ["action", "name", "parent_dir", "template"]);
+    assert_eq!(
+        props,
+        [
+            "action",
+            "main_rel",
+            "name",
+            "parent_dir",
+            "root_id",
+            "template"
+        ]
+    );
     assert_eq!(schema["additionalProperties"], false);
 
     let m = Maleficium::default();
@@ -2314,6 +2328,8 @@ fn scaffold_validates_per_action() {
             template: None,
             parent_dir: None,
             name: None,
+            root_id: None,
+            main_rel: None,
         }))
         .expect("a list lists")
         .0;
@@ -2327,6 +2343,8 @@ fn scaffold_validates_per_action() {
             template: Some("article".into()),
             parent_dir: None,
             name: None,
+            root_id: None,
+            main_rel: None,
         }))
         .err()
         .expect("list rejects a template");
@@ -2338,6 +2356,8 @@ fn scaffold_validates_per_action() {
             template: template.map(Into::into),
             parent_dir: parent.map(Into::into),
             name: name.map(Into::into),
+            root_id: None,
+            main_rel: None,
         }))
     };
     let dir = core::test_scratch::dir("mcp-scaffold");
@@ -2368,6 +2388,37 @@ fn scaffold_validates_per_action() {
         .expect("create refuses a folder in use");
     assert!(err.contains("not empty"), "{err}");
 
+    // The interactive package goes beside a granted project's main file,
+    // never over the project's own copy.
+    let add = |root_id: Option<&str>, main_rel: Option<&str>| {
+        m.scaffold(Parameters(ScaffoldParams {
+            action: ScaffoldAction::AddInteractivePackage,
+            template: None,
+            parent_dir: None,
+            name: None,
+            root_id: root_id.map(Into::into),
+            main_rel: main_rel.map(Into::into),
+        }))
+    };
+    let (canon, root_id) = core::grant_project(&m.cx, &created.root).unwrap();
+    let err = add(Some(&root_id), Some(&created.main))
+        .err()
+        .expect("the welcome project already has the package");
+    assert!(err.contains("already exists"), "{err}");
+    std::fs::remove_file(canon.join("maleficium-interactive.sty")).unwrap();
+    let err = add(Some(&root_id), None)
+        .err()
+        .expect("add without a main file fails");
+    assert!(err.contains("main_rel"), "{err}");
+    let added = add(Some(&root_id), Some(&created.main))
+        .expect("an add adds")
+        .0;
+    let ScaffoldOut::Added(added) = added else {
+        panic!("add returns the path it wrote");
+    };
+    assert_eq!(added.path, "maleficium-interactive.sty");
+    assert!(canon.join("maleficium-interactive.sty").is_file());
+
     let err = serde_json::from_value::<ScaffoldParams>(serde_json::json!({
         "action": "creat", "template": "article", "parent_dir": "/tmp/x", "name": "p",
     }))
@@ -2375,10 +2426,22 @@ fn scaffold_validates_per_action() {
     assert!(err.to_string().contains("did you mean `create`?"), "{err}");
     assert!(
         serde_json::from_value::<ScaffoldParams>(serde_json::json!({
-            "action": "list", "root_id": "r",
+            "action": "list", "root": "r",
         }))
         .is_err()
     );
+    let err = m
+        .scaffold(Parameters(ScaffoldParams {
+            action: ScaffoldAction::List,
+            template: None,
+            parent_dir: None,
+            name: None,
+            root_id: Some("r".into()),
+            main_rel: None,
+        }))
+        .err()
+        .expect("list rejects a root");
+    assert!(err.contains("takes no `root_id`"), "{err}");
 }
 
 /// `describe` is the read-only reference behind the short upfront

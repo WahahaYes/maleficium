@@ -73,6 +73,7 @@ params! {
     TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
     TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
+    PackageAddInteractiveParams { root_id: String, main_rel: String },
     WidgetsParams { root_id: String, main_rel: String },
     WidgetsStatusParams { root_id: String, main_rel: String },
     WidgetReviewParams { root_id: String, main_rel: String, widget: String },
@@ -164,6 +165,7 @@ operations! {
     TemplateSaveProject via template_save_project(TemplateSaveProjectParams) -> TemplateInfo,
     TemplateImportFolder via template_import_folder(TemplateImportFolderParams) -> TemplateInfo,
     TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
+    PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
     WidgetsStatus via widgets_status(WidgetsStatusParams) -> WidgetsStatus,
     WidgetReview via widget_review(WidgetReviewParams) -> Box<WidgetReview>,
@@ -280,6 +282,10 @@ fn template_import_folder(
     p: TemplateImportFolderParams,
 ) -> Result<TemplateInfo, String> {
     crate::templates::import_folder(&p.dir, p.info)
+}
+
+fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
+    crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
 fn template_welcome(_cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
@@ -557,6 +563,7 @@ pub fn typescript() -> String {
         TemplateSaveProjectParams::decl(&cfg),
         TemplateImportFolderParams::decl(&cfg),
         TemplateWelcomeParams::decl(&cfg),
+        PackageAddInteractiveParams::decl(&cfg),
         WidgetsParams::decl(&cfg),
         crate::widgets::WidgetTypeName::decl(&cfg),
         crate::widgets::WidgetRect::decl(&cfg),

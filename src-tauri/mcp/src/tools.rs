@@ -518,7 +518,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Start from a bundled or user template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it.",
+        description = "Start from a bundled or user template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it. `add_interactive_package` writes the bundled maleficium-interactive.sty beside main_rel in a granted project, the fix when prechecks or a compile report it missing; refused when a file of that name is already there.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -536,6 +536,8 @@ impl Maleficium {
                     ("template", p.template.is_some()),
                     ("parent_dir", p.parent_dir.is_some()),
                     ("name", p.name.is_some()),
+                    ("root_id", p.root_id.is_some()),
+                    ("main_rel", p.main_rel.is_some()),
                 ] {
                     if set {
                         return Err(format!(
@@ -546,6 +548,16 @@ impl Maleficium {
                 Ok(Json(ScaffoldOut::List(core::templates::list())))
             }
             ScaffoldAction::Create => {
+                for (name, set) in [
+                    ("root_id", p.root_id.is_some()),
+                    ("main_rel", p.main_rel.is_some()),
+                ] {
+                    if set {
+                        return Err(format!(
+                            "create takes no `{name}` (pass it under action `add_interactive_package`)"
+                        ));
+                    }
+                }
                 let template = p.template.as_deref().ok_or_else(|| {
                     "create requires `template`: a template id from `list` (or \"welcome\")"
                         .to_string()
@@ -560,6 +572,29 @@ impl Maleficium {
                 Ok(Json(ScaffoldOut::Created(core::templates::instantiate(
                     template, parent_dir, name,
                 )?)))
+            }
+            ScaffoldAction::AddInteractivePackage => {
+                for (name, set) in [
+                    ("template", p.template.is_some()),
+                    ("parent_dir", p.parent_dir.is_some()),
+                    ("name", p.name.is_some()),
+                ] {
+                    if set {
+                        return Err(format!(
+                            "add_interactive_package takes no `{name}` (pass it under action `create`)"
+                        ));
+                    }
+                }
+                let root_id = p.root_id.as_deref().ok_or_else(|| {
+                    "add_interactive_package requires `root_id`: the granted project".to_string()
+                })?;
+                let main_rel = p.main_rel.as_deref().ok_or_else(|| {
+                    "add_interactive_package requires `main_rel`: the main file it goes beside"
+                        .to_string()
+                })?;
+                Ok(Json(ScaffoldOut::Added(PathOut {
+                    path: core::templates::add_interactive_package(&self.cx, root_id, main_rel)?,
+                })))
             }
         })
     }
