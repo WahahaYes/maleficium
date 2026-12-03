@@ -311,8 +311,8 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
 
-/** True when a bus event means the runtime panel data is stale. */
+/** True when a bus event means the runtime listing is stale: a decision, or an export found one waiting. */
 export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
-  const raw = e.event as unknown as { action?: string; rootId?: string };
-  return raw.action === 'runtime.decided' && raw.rootId === rootId;
+  const ev = eventOf(e, 'runtime.decided') ?? eventOf(e, 'runtime.approval-required');
+  return ev?.rootId === rootId;
 }

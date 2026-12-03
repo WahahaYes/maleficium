@@ -207,7 +207,7 @@ describe('runtime bus events', () => {
     at: 1,
     event,
   });
-  it('flags a decision on this project as a panel refresh', () => {
+  it('flags a decision or a waiting runtime of this project as a listing refresh', () => {
     expect(
       runtimeEventFor(
         ev({
@@ -216,10 +216,21 @@ describe('runtime bus events', () => {
           runtime: 'stl-viewer@1',
           digest: 'e'.repeat(64),
           decision: 'approved',
-        } as unknown as BusEvent['event']),
+        }),
         'r',
       ),
     ).toBe(true);
+    const waiting = (rootId: string) =>
+      ev({
+        action: 'runtime.approval-required',
+        rootId,
+        runtime: 'stl-viewer@1',
+        digest: 'e'.repeat(64),
+        cause: 'never_approved',
+        widgets: ['fig-part'],
+      });
+    expect(runtimeEventFor(waiting('r'), 'r')).toBe(true);
+    expect(runtimeEventFor(waiting('other'), 'r')).toBe(false);
     expect(
       runtimeEventFor(
         ev({
