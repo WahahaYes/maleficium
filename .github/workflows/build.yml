@@ -18,8 +18,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    # labeled: adding full-ci to a PR starts the full platform matrix.
-    types: [opened, synchronize, reopened, labeled]
   workflow_call:
     inputs:
       skip_tests:
@@ -98,7 +96,9 @@ jobs:
 
       # Pull requests get the Linux package job always, and macOS and Windows
       # only when the PR touches a platform-sensitive path or carries the
-      # full-ci label. Pushes to main, releases and the like get all four.
+      # full-ci label (read when a push or reopen starts the run; adding the
+      # label alone starts nothing). Pushes to main, releases and the like get
+      # all four.
       - id: matrix
         env:
           EVENT: ${{ github.event_name }}
