@@ -256,7 +256,7 @@ jobs:
         with:
           with-python: 'true'
           engine-logs-dir: ${{ runner.temp }}/engine-logs
-          rust-key: lto-${{ env.MALEFICIUM_LTO }}
+          rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
           rust-save: ${{ github.ref == 'refs/heads/main' }}
 
       # The same on every OS from here.
@@ -314,17 +314,23 @@ jobs:
     if: needs.changes.outputs.fixtures == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # As in the package job, whose rust cache entry this job restores: the
+      # profile is part of the entry's key.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # The sidecar links system libraries. No npm here: this job only
-      # runs papers-run.py, and its rust cache is restore-only (a sidecar
-      # build for fixtures never seeds the shared cache).
+      # runs papers-run.py. Its debug build restores the Linux package job's
+      # rust cache entry (that job's platform checks build the same
+      # dependencies) and never saves.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
           with-npm: 'false'
+          rust-shared-key: lto-thin-package
           rust-save: 'false'
       - name: Changed vendored papers and examples
         id: papers
@@ -380,34 +386,21 @@ jobs:
         with:
           with-python: 'true'
           python-packages: 'jsonschema'
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          # The Linux package job's entry, restore-only: its platform checks
+          # build the same debug dependencies, so e2e needs no entry of its own.
+          rust-shared-key: lto-thin-package
+          rust-save: 'false'
       # The three display/PDF helpers install uncached: routing them through
       # the setup action's cached apt install would mint a second full apt
       # cache copy keyed on the longer package list. The setup step above
       # already ran apt-get update, so this resolves without another one.
       - name: E2E-only system packages (uncached)
         run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri mupdf-tools
-      # The browsers belong to the playwright-core version in the lockfile.
-      # A cache hit restores the browsers, but their system libraries are
-      # not cacheable, so they install on every run; a miss downloads both.
-      - name: Playwright browsers cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      # Uncached: a fresh download takes 25-40s against ~20s for a restore
+      # plus the system libraries, which install either way, and the three
+      # browsers would hold 495 MiB of the repo's 10 GiB cache.
       - name: Playwright browsers and their system libraries
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright-core install --with-deps chromium firefox webkit
-      - name: Playwright system libraries
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright-core install-deps chromium firefox webkit
-      - name: Playwright browsers cache save
-        if: github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       # The TeX bundle the suites compile against, fetched on first use and
       # content-addressed by the pinned digest. The key carries the tectonic
       # version too, so a toolchain bump starts a new entry instead of

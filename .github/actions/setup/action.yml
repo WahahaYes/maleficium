@@ -34,8 +34,8 @@ inputs:
   engine-logs-dir:
     description: Directory for per-step engine build logs (CI_ENGINE_LOGS)
     default: ''
-  rust-key:
-    description: Additional rust-cache key, alongside the automatic job-based one (e.g. the LTO mode)
+  rust-shared-key:
+    description: Name of a rust-cache entry that jobs share (empty for the job's own entry)
     default: ''
   rust-save:
     description: Whether rust-cache may save (pass 'true' only where main seeds the cache)
@@ -130,7 +130,7 @@ runs:
         workspaces: |
           src-tauri
           src-tauri/engine
-        key: ${{ inputs.rust-key }}
+        shared-key: ${{ inputs.rust-shared-key }}
         save-if: ${{ inputs.rust-save }}
     - uses: ./.github/actions/npm
       if: inputs.with-npm == 'true'
