@@ -86,6 +86,7 @@
 
 ### Fixes
 
+- **Shortcuts stay out of open dialogs.** With a dialog up, such as a widget approval prompt, `?`, Ctrl+P and the other shortcuts no longer open a second dialog over it; Escape and Enter still go to the dialog.
 - **Deleting the open file shows another one.** The editor kept showing the deleted file's text under its old name; now the most recently opened remaining file shows, or a fresh untitled document. Renaming a previewed file keeps the preview on it.
 - **Saving the untitled document tells the truth.** Cancelling its save dialog no longer reports "saved", a completed save clears its unsaved mark, and a write that fails says "save failed" instead of passing silently.
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.
