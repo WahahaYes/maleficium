@@ -412,10 +412,9 @@ export function format(v: number, places: number): string | null {
   const d = sixteen(v);
   const drop = -places - d.exp;
   let digits = drop > 0 ? roundDigits(d.digits, drop) : d.digits;
-  let exp = drop > 0 ? d.exp + drop : d.exp;
+  const exp = drop > 0 ? d.exp + drop : d.exp;
   // Pad so the digit string reaches the last decimal place shown.
   digits += '0'.repeat(Math.max(0, exp + places));
-  exp = -places;
   digits = digits.padStart(places + 1, '0');
   const int = digits.slice(0, digits.length - places).replace(/^0+(?=\d)/, '');
   const frac = digits.slice(digits.length - places);
