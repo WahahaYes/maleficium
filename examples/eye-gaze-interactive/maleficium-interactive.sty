@@ -26,6 +26,10 @@
 %   \maleficiumcontents{off}                   % optional; on is default
 %   \maleficiumreaderpdfnote{off}              % optional; on is default
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
+%   \maleficiumdescription{...}               % optional: the reader page's description;
+%                                              %   the abstract by default
+%   \maleficiumlanguage{en}                    % optional: the reader page's language tag
+%   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
 %   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, height=6cm]{models/mesh.glb}
 %   \interactiveruntime[runtime=model@1, height=6cm, alt={...}]{models/mesh.glb}  % auto-poster
 %   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, size=800x600,
@@ -247,6 +251,12 @@
       {Pass \protect\maleficiummeasure{narrow}, \protect\maleficiummeasure{default}, \protect\maleficiummeasure{wide} or \protect\maleficiummeasure{full}.}%
   }%
 }
+
+% The reader page's head defaults: read from the source by the exporter, so
+% the PDF ignores them.
+\newcommand{\maleficiumdescription}[1]{}
+\newcommand{\maleficiumlanguage}[1]{}
+\newcommand{\maleficiumcanonical}[1]{}
 
 % -- strings -------------------------------------------------------------------
 % Id validation and slugifying run on the LaTeX3 string layer: hand-rolled
