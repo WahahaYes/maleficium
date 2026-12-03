@@ -1,25 +1,21 @@
-// useWidgetApproval — binds the Widgets panel model and the approval prompt
-// queue to the open project and its main file, and keeps them current from
-// the app bus. The listing stays fresh with the panel closed, so the
-// article banner reads the same state. Custom runtimes ride along: their
-// own panel sections, their own export pop-up queue, and the export gate
-// built on that queue.
+// useWidgetApproval — binds the Widgets panel model to the open project and
+// its main file, and keeps it current from the app bus. The listing stays
+// fresh with the panel closed, so the status bar chip and the article banner
+// read the same state: what waits for approval, never a prompt. Custom
+// runtimes ride along in their own panel sections.
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { desktopWidgetsIo } from '../lib/widgetApproval.tauri';
 import { transport } from '../lib/event-transport';
-import { eventOf } from '../lib/events';
 import {
-  createPromptQueue,
   createRuntimeModel,
   createWidgetsModel,
-  promptFromEvent,
   runtimeEventFor,
   widgetEventFor,
-  type PromptQueue,
   type RuntimeModel,
   type WidgetsModel,
 } from '../lib/widgetApproval';
+import { approvalBannerText, pendingRuntimes, pendingWidgets } from '../lib/widgets.view';
 
 export function useWidgetApproval(deps: { projectId: string | null; mainRel: string | null }) {
   const { projectId, mainRel } = deps;
@@ -30,11 +26,6 @@ export function useWidgetApproval(deps: { projectId: string | null; mainRel: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [target?.projectId, target?.mainRel],
   );
-  const prompts: PromptQueue | null = useMemo(
-    () => (target ? createPromptQueue(desktopWidgetsIo, target.projectId, target.mainRel) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [target?.projectId, target?.mainRel],
-  );
   const runtimeModel: RuntimeModel | null = useMemo(
     () => (target ? createRuntimeModel(desktopWidgetsIo, target.projectId, target.mainRel) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -42,20 +33,13 @@ export function useWidgetApproval(deps: { projectId: string | null; mainRel: str
   );
 
   useEffect(() => {
-    if (!model || !prompts || !projectId) return;
+    if (!model || !projectId) return;
     return transport().subscribe((e) => {
-      const p = promptFromEvent(e, projectId);
-      if (p) {
-        prompts.enqueue(p);
-        void model.refresh();
-      }
-      const acted = eventOf(e, 'widget.approved') ?? eventOf(e, 'widget.revoked');
-      if (acted && acted.rootId === projectId) prompts.settled(acted.path);
       if (widgetEventFor(e, projectId)) void model.refresh();
       // A compile can add or drop held widgets without an approval event.
       if (e.event.action === 'compile.finish') void model.refresh();
     });
-  }, [model, prompts, projectId]);
+  }, [model, projectId]);
 
   useEffect(() => {
     if (!runtimeModel || !projectId) return;
@@ -89,15 +73,17 @@ export function useWidgetApproval(deps: { projectId: string | null; mainRel: str
     (cb) => (model ? model.subscribe(cb) : () => {}),
     () => (model ? model.get() : null),
   );
-  const promptState = useSyncExternalStore(
-    (cb) => (prompts ? prompts.subscribe(cb) : () => {}),
-    () => (prompts ? `${prompts.current()?.key ?? ''}|${prompts.failure() ?? ''}` : ''),
-  );
-  void promptState;
   const runtimeState = useSyncExternalStore(
     (cb) => (runtimeModel ? runtimeModel.subscribe(cb) : () => {}),
     () => (runtimeModel ? runtimeModel.get() : null),
   );
+
+  // What waits for approval, for the status bar chip and the article banner.
+  const awaiting = useMemo(() => {
+    const w = pendingWidgets(state?.status ?? null);
+    const r = pendingRuntimes(runtimeState?.status ?? null);
+    return { count: w.length + r.length, text: approvalBannerText(w, r) };
+  }, [state, runtimeState]);
 
   return {
     panelOpen,
@@ -105,9 +91,7 @@ export function useWidgetApproval(deps: { projectId: string | null; mainRel: str
     closePanel: () => setPanelOpen(false),
     model,
     state,
-    prompts,
-    /** Entry point for the poster renderer. */
-    onApprovalRequired: prompts ? prompts.onApprovalRequired : null,
+    awaiting,
     runtimeModel,
     runtimeState,
   };

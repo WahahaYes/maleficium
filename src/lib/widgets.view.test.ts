@@ -14,7 +14,6 @@ import {
   originLines,
   pendingRuntimes,
   pendingWidgets,
-  promptFrom,
   reviewFiles,
   WIDGETS_PANEL_PATH,
 } from './widgets.view';
@@ -144,14 +143,6 @@ describe('reviewFiles', () => {
     expect(v.map((f) => f.path)).toEqual(['b.js', 'c.png']);
     expect(v[0].lines.map((l) => l.kind)).toEqual(['del', 'add']);
     expect(v[1].note).toContain('no text shown');
-  });
-});
-
-describe('promptFrom', () => {
-  it('keys one prompt per widget version', () => {
-    const r = required() as ApprovalRequired & { status: string };
-    expect(promptFrom(r).key).toBe(`figs/sim@${'d'.repeat(64)}`);
-    expect(promptFrom(r).cause).toBe('never_approved');
   });
 });
 

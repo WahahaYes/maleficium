@@ -1652,7 +1652,7 @@ pub fn auto_event(root_id: &str, on: bool) -> BusEvent {
 }
 
 /// A compile found an html widget, or an export a custom runtime, waiting
-/// for the user: the window opens its approval prompt from this.
+/// for the user: the window refreshes its count of waiting widgets from this.
 pub fn approval_required_event(root_id: &str, r: &ApprovalRequired, actor: Actor) -> BusEvent {
     if let Some(rt) = &r.runtime {
         return bus(

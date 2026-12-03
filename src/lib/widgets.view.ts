@@ -1,10 +1,9 @@
-// widgets.view.ts — view model for the Widgets panel and the approval
-// prompt: row states, wording, origins, and the read-only source diff.
+// widgets.view.ts — view model for the Widgets panel and the notices that
+// lead to it: row states, wording, origins, and the read-only source diff.
 // Pure functions, no IO and no React, so what the panel tells the user about
 // a widget's code is pinned headlessly.
 
 import type {
-  ApprovalRequired,
   ReviewFile,
   VendoredId,
   WidgetApprovalStatus,
@@ -250,30 +249,6 @@ export function reviewFiles(files: readonly ReviewFile[]): FileReviewView[] {
         lines: diffLines(f.before ?? '', f.after ?? ''),
       };
     });
-}
-
-// ---- The approval prompt --------------------------------------------
-
-/** What the poster prompt asks the user about. */
-export interface ApprovalPrompt {
-  /** `path@digest`: one prompt per widget version. */
-  key: string;
-  widget: string;
-  path: string;
-  digest: string;
-  cause: WidgetApprovalCause;
-  origins: string[];
-}
-
-export function promptFrom(r: ApprovalRequired): ApprovalPrompt {
-  return {
-    key: `${r.path}@${r.digest}`,
-    widget: r.widget,
-    path: r.path,
-    digest: r.digest,
-    cause: r.cause,
-    origins: originLines(r.declaredOrigins),
-  };
 }
 
 // ---- Custom runtimes --------------------------------------------------
