@@ -6,6 +6,10 @@
 #    (scripts/engine-key.sh), so a runner image that changes none of them still
 #    hits; build-engine.sh skips its build when the restored binary is stamped
 #    with the current key. The key step prints the library list it covers.
+#  - bundle files: build-engine.sh's dump and smoke steps run on every job and
+#    fetch the pinned bundle's files (about 18 MB, most of a minute) into
+#    TECTONIC_CACHE_DIR; keyed with the dumps, since both follow the bundle pin.
+#    Only bundles/ is kept: the formats beside it rebuild offline in seconds.
 # Run after the toolchains and the OS's engine libraries are set up.
 name: engine
 description: Build or restore the engine and format dumps
@@ -34,8 +38,16 @@ runs:
       with:
         path: src-tauri/binaries
         key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.engine-key.outputs.key }}
+    - name: Bundle files cache
+      id: bundle-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/tectonic/bundles
+        key: bundle-${{ steps.dumps-key.outputs.key }}
     - name: Engine
       shell: bash
+      env:
+        TECTONIC_CACHE_DIR: ${{ runner.temp }}/tectonic
       run: sh scripts/build-engine.sh
     # The binary is installed in src-tauri/binaries, cached above. Its release
     # build would otherwise ride in the job's rust cache (about 1 GiB, saved by
@@ -50,6 +62,12 @@ runs:
       with:
         path: src-tauri/binaries
         key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.engine-key.outputs.key }}
+    - name: Bundle files cache save
+      if: github.ref == 'refs/heads/main' && steps.bundle-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/tectonic/bundles
+        key: bundle-${{ steps.dumps-key.outputs.key }}
     - name: Format dumps cache save
       if: github.ref == 'refs/heads/main' && steps.dumps-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
