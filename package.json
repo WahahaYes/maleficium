@@ -74,7 +74,7 @@
     "prettier": "^3.9.8",
     "three": "0.187.0",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.70.0",
+    "typescript-eslint": "^8.74.0",
     "vega": "^6.4.0",
     "vega-interpreter": "^2.3.2",
     "vega-lite": "^6.5.0",
