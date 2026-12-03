@@ -197,8 +197,8 @@
 	};
 	var scene = new Scene();
 	var camera = new PerspectiveCamera(FOV, 1, .1, 1e3);
-	camera.add(new DirectionalLight(16777215, 2.2));
-	scene.add(camera, new HemisphereLight(16777215, 9079445, 1.6));
+	camera.add(new DirectionalLight(0xffffff, 2.2));
+	scene.add(camera, new HemisphereLight(0xffffff, 9079445, 1.6));
 	function fail(message) {
 		note.hidden = false;
 		note.textContent = message;

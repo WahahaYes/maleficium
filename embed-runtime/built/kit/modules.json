@@ -3,46 +3,46 @@
     "deps": [
       "scales"
     ],
-    "bytes": 2543
+    "bytes": 2537
   },
   "chart": {
     "deps": [
       "tooltip"
     ],
-    "bytes": 783875
+    "bytes": 783623
   },
   "controls": {
     "deps": [],
-    "bytes": 7211
+    "bytes": 7196
   },
   "layout": {
     "deps": [],
-    "bytes": 3069
+    "bytes": 3042
   },
   "legend": {
     "deps": [
       "scales"
     ],
-    "bytes": 3406
+    "bytes": 3400
   },
   "plotly": {
     "deps": [],
-    "bytes": 1709002
+    "bytes": 1708553
   },
   "scales": {
     "deps": [],
-    "bytes": 2549
+    "bytes": 2528
   },
   "scene3d": {
     "deps": [],
-    "bytes": 811234
+    "bytes": 810726
   },
   "table": {
     "deps": [],
-    "bytes": 4646
+    "bytes": 4628
   },
   "tooltip": {
     "deps": [],
-    "bytes": 3068
+    "bytes": 3062
   }
 }
