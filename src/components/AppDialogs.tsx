@@ -65,6 +65,7 @@ export default function AppDialogs({
     popup: boolean;
     close: (dontShowAgain: boolean) => void;
     onJump: (rootPath: string, rel: string, line: number) => void;
+    onAddPackage: (target: string) => void;
   };
   openForAgent: ComponentProps<typeof OpenRequestPrompt>['onOpen'];
 }) {
@@ -148,6 +149,7 @@ export default function AppDialogs({
           precheck={precheck.findings}
           popupEnabled={precheck.popup}
           onJump={precheck.onJump}
+          onAddPackage={precheck.onAddPackage}
           onClose={precheck.close}
         />
       ) : null}

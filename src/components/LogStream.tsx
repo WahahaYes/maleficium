@@ -1,13 +1,15 @@
 // LogStream.tsx — the single unified log event stream.
 //
 // Every surface emits here; `compile.problem` entries inside a session root
-// render as click-to-jump rows, and each `compile.start` renders as a captioned
+// render as click-to-jump rows, a `compile.missing` row for the package the
+// app carries offers to add it, and each `compile.start` renders as a captioned
 // divider between runs. Diagnostic events (timing probes) stay out of
 // the panel. The bus keeps the newest 500 events; the view refreshes four
 // times a second and renders the newest 100 non-diagnostic ones.
 
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import List from '@mui/material/List';
@@ -21,6 +23,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { tailEvents, visibleEvents, eventOf, compileDividerCaption } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import type { BusEvent } from '../lib/generated/events';
+import { canAddPackage } from '../lib/compile';
 import { typeScale } from '../lib/theme';
 
 /** A problem's jump target: root-relative, inside a known session root. */
@@ -71,12 +74,15 @@ export default function LogStream({
   collapsed,
   onToggleCollapse,
   onJump,
+  onAddPackage,
 }: {
   height: number;
   onHeight: (h: number) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onJump: (target: ProblemRef) => void;
+  /** Adds the missing interactive package beside the compiled main file. */
+  onAddPackage: (target: string) => void;
 }) {
   const [evts, setEvts] = useState<BusEvent[]>(() => transport().snapshot());
   const dirty = useRef(false);
@@ -218,6 +224,22 @@ export default function LogStream({
                         {compileDividerCaption(start.target, e.at)}
                       </Typography>
                     </Divider>
+                  </ListItem>
+                );
+              }
+              const missing = eventOf(e, 'compile.missing');
+              if (missing && canAddPackage(missing.reason, missing.file)) {
+                return (
+                  <ListItem key={i} disablePadding sx={{ px: 2, gap: 1, alignItems: 'baseline' }}>
+                    <RowText e={e} />
+                    <Button
+                      size="small"
+                      onClick={() => onAddPackage(missing.target)}
+                      data-testid="log-add-package"
+                      sx={{ flexShrink: 0 }}
+                    >
+                      Add it to the project
+                    </Button>
                   </ListItem>
                 );
               }

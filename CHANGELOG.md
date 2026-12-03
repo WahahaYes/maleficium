@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **The app adds `maleficium-interactive.sty` for you.** When a compile or the pre-compile warnings say a project lacks the package, the message offers **Add it to the project**: the app writes its own copy next to the main file, never over one already there, and compiles again. Agents get the same action as `scaffold` with `add_interactive_package`.
 - **The untitled document is a tab like any file.** It shows as `hello.tex` in the tab row from launch, carries the unsaved dot once you type in it, and Close File resets it. Opening a file or a project replaces it, and closing the last file brings back a fresh one.
 - **Shortcut labels follow the platform.** On macOS, menus, the command palette and the shortcuts list show `⌘`, `⇧` and `⌥` where they showed Ctrl, Shift and Alt.
 - **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
