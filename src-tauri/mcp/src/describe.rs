@@ -95,7 +95,7 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
         ]),
         "sync_view" => Some(&["forward", "inverse", "snippet"]),
         "sync_render" => Some(&["render"]),
-        "scaffold" => Some(&["list", "create"]),
+        "scaffold" => Some(&["list", "create", "add_interactive_package"]),
         "presence" => Some(&["windows", "request_open"]),
         "search" => Some(&["search", "find_files"]),
         "replace" => Some(&["preview", "apply", "undo"]),
@@ -195,6 +195,10 @@ pub(crate) fn action_notes(
         ("scaffold", "create") => (
             "create needs `template`, `parent_dir` (absolute) and `name`. Refused when the folder exists and is not empty.",
             json!({"action": "create", "template": "article", "parent_dir": "/abs/work", "name": "paper"}),
+        ),
+        ("scaffold", "add_interactive_package") => (
+            "add_interactive_package needs `root_id` and `main_rel`: it writes the bundled maleficium-interactive.sty beside the main file. Refused when that file is already there.",
+            json!({"root_id": "agent", "action": "add_interactive_package", "main_rel": "main.tex"}),
         ),
         ("presence", "windows") => (
             "windows takes nothing: every open window with its project, files and root_id, most recently active first.",
@@ -374,6 +378,7 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
             vec![
                 "The way to create a project; create refuses a folder that is in use.",
                 "Grant the returned root (session with action grant) to work in it.",
+                "When prechecks or a compile says maleficium-interactive.sty is not in the TeX bundle, add_interactive_package puts the bundled copy beside the main file.",
             ],
             vec![json!({"action": "create", "template": "article", "parent_dir": "/abs/work", "name": "paper"})],
             "create returns root and main; session-grant the root to work in it. list carries no state.".to_string(),

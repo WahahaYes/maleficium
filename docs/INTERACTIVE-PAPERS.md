@@ -4,7 +4,7 @@ A paper stays a normal LaTeX document that compiles to the PDF a venue wants. It
 
 ## Setup
 
-Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, copy [the package](../embed-runtime/tex/maleficium-interactive.sty) next to your main file.
+Projects made from a template already hold `maleficium-interactive.sty`. It is an ordinary project file. For an older project, click **Add it to the project** where the log or the pre-compile warnings say it is missing, and the app puts its copy next to your main file and compiles again; or copy [the package](../embed-runtime/tex/maleficium-interactive.sty) there yourself. An agent does the same with the `scaffold` tool's `add_interactive_package` action.
 
 ## Widgets
 

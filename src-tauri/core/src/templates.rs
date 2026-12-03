@@ -13,8 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/templates.rs"));
 
 const MANIFEST: &str = "template.json";
 /// The interactive-widget package every template carries (see build.rs).
-#[cfg(test)]
-const INTERACTIVE_PACKAGE: &str = "maleficium-interactive.sty";
+pub const INTERACTIVE_PACKAGE: &str = "maleficium-interactive.sty";
 /// The first-run tour: bundled, instantiable, never listed.
 pub const WELCOME: &str = "welcome";
 
@@ -288,6 +287,43 @@ fn import_folder_in(base: &Path, dir: &str, info: TemplateInfo) -> Result<Templa
     )
 }
 
+/// The bundled interactive-widget package: every bundled template carries
+/// the same bytes.
+fn interactive_package() -> Result<&'static [u8], String> {
+    TEMPLATES
+        .iter()
+        .flat_map(|(_, files)| files.iter())
+        .find(|(rel, _)| *rel == INTERACTIVE_PACKAGE)
+        .map(|(_, bytes)| *bytes)
+        .ok_or_else(|| format!("this build carries no {INTERACTIVE_PACKAGE}"))
+}
+
+/// Writes the bundled `maleficium-interactive.sty` beside `main_rel` in
+/// project `root_id` and returns its root-relative path. Refused when a file
+/// of that name is already there: the project's own copy is never replaced.
+pub fn add_interactive_package(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
+    let rel = match main_rel.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{INTERACTIVE_PACKAGE}"),
+        None => INTERACTIVE_PACKAGE.to_string(),
+    };
+    let abs = crate::fs::resolve_write(cx, root_id, &rel)?;
+    let bytes = interactive_package()?;
+    let mut f = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&abs)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(format!("{rel} already exists; it is left as it is"));
+        }
+        Err(e) => return Err(format!("could not add {rel}: {e}")),
+    };
+    std::io::Write::write_all(&mut f, bytes).map_err(|e| format!("could not add {rel}: {e}"))?;
+    crate::watch::mark_written(cx, &abs, bytes);
+    Ok(rel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +505,38 @@ mod tests {
                 .unwrap_or_else(|_| panic!("{id}: {INTERACTIVE_PACKAGE} not in the new project"));
             assert_eq!(have, canon, "{id}: package differs from interactive/");
         }
+    }
+
+    /// A project that lacks the package gets the bundled copy beside its
+    /// main file, and never over a file of that name already there.
+    #[test]
+    fn a_project_without_the_interactive_package_gets_it_beside_its_main_file() {
+        let cx = &Core::default();
+        let dir = tmp("add-package");
+        std::fs::create_dir_all(dir.join("paper")).unwrap();
+        let (canon, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
+
+        assert_eq!(
+            add_interactive_package(cx, &id, "paper/main.tex").unwrap(),
+            "paper/maleficium-interactive.sty"
+        );
+        let added = std::fs::read(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap();
+        assert_eq!(added, interactive_package().unwrap());
+        assert_eq!(
+            add_interactive_package(cx, &id, "main.tex").unwrap(),
+            INTERACTIVE_PACKAGE
+        );
+
+        std::fs::write(canon.join("paper").join(INTERACTIVE_PACKAGE), "% mine").unwrap();
+        assert_eq!(
+            add_interactive_package(cx, &id, "paper/main.tex").unwrap_err(),
+            "paper/maleficium-interactive.sty already exists; it is left as it is"
+        );
+        assert_eq!(
+            std::fs::read_to_string(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap(),
+            "% mine"
+        );
+        assert!(add_interactive_package(cx, &id, "../main.tex").is_err());
     }
 
     #[test]

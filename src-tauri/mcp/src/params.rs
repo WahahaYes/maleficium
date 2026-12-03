@@ -465,6 +465,7 @@ impl schemars::JsonSchema for ExportReadOut {
 pub(crate) enum ScaffoldAction {
     List,
     Create,
+    AddInteractivePackage,
 }
 
 impl<'de> Deserialize<'de> for ScaffoldAction {
@@ -473,18 +474,19 @@ impl<'de> Deserialize<'de> for ScaffoldAction {
         match s.as_str() {
             "list" => Ok(Self::List),
             "create" => Ok(Self::Create),
+            "add_interactive_package" => Ok(Self::AddInteractivePackage),
             other => Err(serde::de::Error::custom(unknown_action(
                 other,
-                &["list", "create"],
+                &["list", "create", "add_interactive_package"],
             ))),
         }
     }
 }
 
 /// Unknown fields are refused: a scaffold call names an action and the
-/// template it needs, nothing that could approve, fetch or write elsewhere.
-/// No session root: templates are global, and `create` takes an absolute
-/// parent folder.
+/// template or project it needs, nothing that could approve, fetch or write
+/// elsewhere. Templates are global and `create` takes an absolute parent
+/// folder; only `add_interactive_package` names a session root.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScaffoldParams {
@@ -495,15 +497,21 @@ pub(crate) struct ScaffoldParams {
     pub(crate) parent_dir: Option<String>,
     /// The new project's folder name. Required iff action is create.
     pub(crate) name: Option<String>,
+    /// The granted project. Required iff action is add_interactive_package.
+    pub(crate) root_id: Option<String>,
+    /// The main file the package goes beside. Required iff action is
+    /// add_interactive_package.
+    pub(crate) main_rel: Option<String>,
 }
 
 /// The `scaffold` result for one action, verbatim: `list` the templates,
-/// `create` the new project.
+/// `create` the new project, `add_interactive_package` the path it wrote.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum ScaffoldOut {
     List(core::templates::TemplateList),
     Created(core::templates::Created),
+    Added(PathOut),
 }
 
 // An untagged union has no object schema of its own; name the object shape
@@ -515,7 +523,7 @@ impl schemars::JsonSchema for ScaffoldOut {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "object",
-            "description": "Per-action result, verbatim: `list` returns the templates, `create` returns the new project.",
+            "description": "Per-action result, verbatim: `list` returns the templates, `create` returns the new project, `add_interactive_package` returns the root-relative path it wrote.",
         })
     }
 }

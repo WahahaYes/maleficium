@@ -74,6 +74,22 @@ export async function compileTex(
   }
 }
 
+/** The interactive-widget package the app carries and can add to a project. */
+export const INTERACTIVE_PACKAGE = 'maleficium-interactive.sty';
+
+/** Whether a missing file is the package the app can add from its own copy. */
+export function canAddPackage(reason: string, file: string | null | undefined): boolean {
+  return reason === 'not-in-bundle' && file === INTERACTIVE_PACKAGE;
+}
+
+/**
+ * Writes the bundled package beside `mainRel` and resolves to its
+ * root-relative path; rejects when a file of that name is already there.
+ */
+export async function addInteractivePackage(rootId: string, mainRel: string): Promise<string> {
+  return await request('packageAddInteractive', { rootId, mainRel });
+}
+
 /** One sentence naming what a compile lacked and what would fix it. */
 export function describeMissing(m: MissingDependency): string {
   const f = m.file ?? 'a file';

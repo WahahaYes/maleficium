@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canAddPackage,
   compileLogText,
   describeFinding,
   describeMissing,
@@ -79,6 +80,13 @@ describe('describeMissing', () => {
     expect(describeMissing({ file: 'maleficium-interactive.sty', reason: 'not-in-bundle' })).toBe(
       'maleficium-interactive.sty is not in the TeX bundle: add it to your project folder next to your main file.',
     );
+  });
+
+  it('offers to add only the package the app carries, when the bundle lacks it', () => {
+    expect(canAddPackage('not-in-bundle', 'maleficium-interactive.sty')).toBe(true);
+    expect(canAddPackage('not-in-bundle', 'myclass.cls')).toBe(false);
+    expect(canAddPackage('not-cached', 'maleficium-interactive.sty')).toBe(false);
+    expect(canAddPackage('not-in-bundle', null)).toBe(false);
   });
 });
 

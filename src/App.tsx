@@ -16,6 +16,7 @@ import { publishPresence } from './lib/presence';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
 import { useExternalChanges } from './hooks/useExternalChanges';
+import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, loadTex, TreeEntry } from './lib/files';
 import {
   activeText,
@@ -222,6 +223,8 @@ export default function App({
       warmCompile,
       closeAll: handleCloseAll,
     });
+  const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
+
   // An agent's ask the user accepted: the File > Open path (or the open
   // project already), then the named file.
   const openForAgent = useCallback(
@@ -545,6 +548,7 @@ export default function App({
         collapsed={logCollapsed}
         onToggleCollapse={shell.toggleLog}
         onJump={handleProblemJump}
+        onAddPackage={(target) => void addPackage(target)}
       />
       <StatusBar
         mainFile={relOf(mainFile)}
@@ -600,6 +604,7 @@ export default function App({
           popup: precheckPopup,
           close: closePrecheck,
           onJump: nav.openFinding,
+          onAddPackage: (target) => void addPackage(target),
         }}
         openForAgent={openForAgent}
       />

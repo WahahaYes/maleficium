@@ -1,7 +1,8 @@
 // PrecheckPanel.tsx — non-modal popout listing a run's pre-compile findings.
 //
 // Sits above the status bar; the compile keeps running underneath. Each row
-// jumps to where the document asks for the dependency. The checkbox turns
+// jumps to where the document asks for the dependency; the row for the
+// interactive package the app carries also offers to add it. The checkbox turns
 // the automatic popup off (the Settings toggle turns it back on). Escape
 // closes it unless something else took the key or a dialog is open.
 
@@ -17,6 +18,7 @@ import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/Close';
 import type { CheckKind } from '../lib/generated/structure';
 import type { PrecheckFindings } from '../hooks/useCompileRunner';
+import { canAddPackage } from '../lib/compile';
 
 const KIND_LABEL: Record<CheckKind, string> = {
   'not-in-bundle': 'Missing package',
@@ -29,12 +31,15 @@ export default function PrecheckPanel({
   precheck,
   popupEnabled,
   onJump,
+  onAddPackage,
   onClose,
 }: {
   precheck: PrecheckFindings;
   /** Whether the panel opens on its own; the checkbox shows only then. */
   popupEnabled: boolean;
   onJump: (rootPath: string, rel: string, line: number) => void;
+  /** Adds the missing interactive package beside the compiled main file. */
+  onAddPackage: (target: string) => void;
   onClose: (dontShowAgain: boolean) => void;
 }) {
   const [dontShow, setDontShow] = useState(false);
@@ -111,6 +116,16 @@ export default function PrecheckPanel({
                 </Typography>
               ) : null}
             </ButtonBase>
+            {canAddPackage(f.kind, f.name) ? (
+              <Button
+                size="small"
+                onClick={() => onAddPackage(precheck.target)}
+                data-testid="precheck-add-package"
+                sx={{ ml: 1, mb: 0.5 }}
+              >
+                Add it to the project
+              </Button>
+            ) : null}
           </Box>
         ))}
       </Box>

@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **The app adds `maleficium-interactive.sty` for you.** When a compile or the pre-compile warnings say a project lacks the package, the message offers **Add it to the project**: the app writes its own copy next to the main file, never over one already there, and compiles again. Agents get the same action as `scaffold` with `add_interactive_package`.
 - **Widgets waiting for approval no longer interrupt you.** A compile that finds HTML widgets or custom runtimes you have not approved shows their count in the status bar instead of asking about each one in turn; click it, or the Article tab's banner, to review them in View › Widgets.
 - **Custom runtimes are approved and revoked like widgets.** View › Widgets offers Approve and Revoke for both kinds, where runtimes had Allow and Deny, and Revoke appears only on something approved. The saved decision, the `runtime.decided` event and a paper bundle's `fallback` say `approved` and `revoked` (the bundle's `denied` becomes `revoked`). A project whose approvals 0.4 saved with a runtime decision opens with none: approve its widgets and runtimes again in View › Widgets.
 - **The untitled document is a tab like any file.** It shows as `hello.tex` in the tab row from launch, carries the unsaved dot once you type in it, and Close File resets it. Opening a file or a project replaces it, and closing the last file brings back a fresh one.
