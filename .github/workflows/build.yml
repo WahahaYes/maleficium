@@ -57,6 +57,8 @@ jobs:
               - 'embed-runtime/**'
               - 'scripts/**'
               - 'e2e/**/*.py'
+              - 'package.json'
+              - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
             # What can differ by platform: the app and engine builds, packaging,
