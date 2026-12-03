@@ -5,6 +5,8 @@
 ### Changes
 
 - **The app adds `maleficium-interactive.sty` for you.** When a compile or the pre-compile warnings say a project lacks the package, the message offers **Add it to the project**: the app writes its own copy next to the main file, never over one already there, and compiles again. Agents get the same action as `scaffold` with `add_interactive_package`.
+- **Widgets waiting for approval no longer interrupt you.** A compile that finds HTML widgets or custom runtimes you have not approved shows their count in the status bar instead of asking about each one in turn; click it, or the Article tab's banner, to review them in View › Widgets.
+- **Custom runtimes are approved and revoked like widgets.** View › Widgets offers Approve and Revoke for both kinds, where runtimes had Allow and Deny, and Revoke appears only on something approved. The saved decision, the `runtime.decided` event and a paper bundle's `fallback` say `approved` and `revoked` (the bundle's `denied` becomes `revoked`). A project whose approvals 0.4 saved with a runtime decision opens with none: approve its widgets and runtimes again in View › Widgets.
 - **The untitled document is a tab like any file.** It shows as `hello.tex` in the tab row from launch, carries the unsaved dot once you type in it, and Close File resets it. Opening a file or a project replaces it, and closing the last file brings back a fresh one.
 - **Shortcut labels follow the platform.** On macOS, menus, the command palette and the shortcuts list show `⌘`, `⇧` and `⌥` where they showed Ctrl, Shift and Alt.
 - **Keyboard shortcuts follow their menu commands.** A shortcut does nothing while its command is disabled, so Ctrl+R does not start a second compile during one and the zoom keys do nothing with no PDF open. The shortcuts list names each command by its menu path, such as View › Zoom › Zoom In.
@@ -87,6 +89,7 @@
 
 ### Fixes
 
+- **Shortcuts stay out of open dialogs.** With a dialog up, such as a widget approval prompt, `?`, Ctrl+P and the other shortcuts no longer open a second dialog over it; Escape and Enter still go to the dialog.
 - **Deleting the open file shows another one.** The editor kept showing the deleted file's text under its old name; now the most recently opened remaining file shows, or a fresh untitled document. Renaming a previewed file keeps the preview on it.
 - **Saving the untitled document tells the truth.** Cancelling its save dialog no longer reports "saved", a completed save clears its unsaved mark, and a write that fails says "save failed" instead of passing silently.
 - **A compile that misses a package says so once.** When a project uses a `.sty` or `.cls` the TeX bundle lacks, the status bar and the Log panel each name it once.

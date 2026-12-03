@@ -709,7 +709,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch (optionally on kit modules) or extends a built-in; `validate` checks a package's manifest, entry, vendored files and static scan; `render` draws it on its own samples to a PNG you can see, headless and offline, in the library or a project's installed copy. Nothing here approves or installs: the user reviews and allows the draft in the app (View > Widgets), and only a draft that validates installs or renders.",
+        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch (optionally on kit modules) or extends a built-in; `validate` checks a package's manifest, entry, vendored files and static scan; `render` draws it on its own samples to a PNG you can see, headless and offline, in the library or a project's installed copy. Nothing here approves or installs: the user reviews and approves the draft in the app (View > Widgets), and only a draft that validates installs or renders.",
         output_schema = rmcp::handler::server::common::schema_for_output::<RuntimeReadOut>(),
         annotations(
             read_only_hint = false,
@@ -1028,7 +1028,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Install a custom widget runtime from the user library into a project: copies maleficium-runtimes/<ref>/ to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a draft that validates installs (run runtime_validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged. Installing never approves. When the result has ask_user true, ask the user to allow the runtime in the app (View > Widgets) as its hint says: auto-approval covers only an update to a runtime the user already allowed, never a first install.",
+        description = "Install a custom widget runtime from the user library into a project: copies maleficium-runtimes/<ref>/ to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a draft that validates installs (run runtime_validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged. Installing never approves. When the result has ask_user true, ask the user to approve the runtime in the app (View > Widgets) as its hint says: auto-approval covers only an update to a runtime the user already allowed, never a first install.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,

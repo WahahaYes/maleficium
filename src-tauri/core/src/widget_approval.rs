@@ -24,10 +24,10 @@
 //! judged, never a second read of the folder.
 //!
 //! Custom runtimes (`runtimes/<name>@<major>/` in the project) are judged
-//! the same way, per runtime ref: allowed or denied by the user at a digest
-//! ([`decide_runtime`], user only, like [`approve`]). Auto-approval never
-//! covers a first decision, a denial, or a change of licence or vendored
-//! libraries; a denial is sticky across digests. An invalid or missing
+//! the same way, per runtime ref: approved or revoked by the user at a
+//! digest ([`decide_runtime`], user only, like [`approve`]). Auto-approval
+//! never covers a first approval, a revocation, or a change of licence or
+//! vendored libraries; a revocation is sticky across digests. An invalid or missing
 //! package is never judged. [`check_runtime`] returns the snapshot it
 //! judged, and the exporter folds exactly those files.
 
@@ -334,7 +334,7 @@ pub struct RuntimeDecisionParams {
     /// `<name>@<major>`.
     pub runtime: String,
     /// The digest shown for review: the decision is refused if the package
-    /// no longer hashes to it (a denial too).
+    /// no longer hashes to it (a revocation too).
     pub digest: String,
     pub decision: RuntimeDecision,
 }
@@ -1352,7 +1352,7 @@ fn runtime_info(
     }
 }
 
-const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the runtime's widgets export as posters only until the user allows it. The compile and the PDF are not affected.";
+const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the runtime's widgets export as posters only until the user approves it. The compile and the PDF are not affected.";
 
 /// The verdict on a valid runtime package against a project's store, one
 /// row of the contract's table per arm. Pure.
@@ -1384,22 +1384,22 @@ fn judge_runtime(
     };
     let need = |cause: WidgetApprovalCause| {
         let ask = format!(
-            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Allow; until then its widgets export as posters only."
+            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
         );
         let message = match cause {
             WidgetApprovalCause::NeverApproved => format!(
-                "Runtime '{reference}' (used by {}) has not been allowed in this project. {ask}",
+                "Runtime '{reference}' (used by {}) has not been approved in this project. {ask}",
                 widgets.join(", ")
             ),
             WidgetApprovalCause::LicenseOrVendoredChanged => format!(
-                "Runtime '{reference}' changed its licence or vendored libraries since the user allowed it; that always needs the user, even with auto-approval on. {ask}"
+                "Runtime '{reference}' changed its licence or vendored libraries since the user approved it; that always needs the user, even with auto-approval on. {ask}"
             ),
             WidgetApprovalCause::Revoked => format!(
-                "The user denied runtime '{reference}' in this project. Only the user can allow it, in {PANEL}."
+                "The user revoked runtime '{reference}' in this project. Only the user can approve it again, in {PANEL}."
             ),
             WidgetApprovalCause::ChangedSinceApproval
             | WidgetApprovalCause::DeclaredOriginsChanged => format!(
-                "Runtime '{reference}' changed since the user allowed it, so it needs approval again. {ask}"
+                "Runtime '{reference}' changed since the user approved it, so it needs approval again. {ask}"
             ),
         };
         WidgetApprovalStatus::ApprovalRequired(ApprovalRequired {
@@ -1410,14 +1410,14 @@ fn judge_runtime(
             cause,
             declared_origins: WidgetCsp::default(),
             approved_digest: rec
-                .filter(|r| r.decision == RuntimeDecision::Allowed)
+                .filter(|r| r.decision == RuntimeDecision::Approved)
                 .map(|r| r.digest.clone()),
             approved_origins: None,
             auto_approve: auto,
             panel: PANEL.to_string(),
             what_happens: RUNTIME_WHAT_HAPPENS.to_string(),
             user_action: format!(
-                "In Maleficium open {PANEL}, find runtime '{reference}', review its files, and click Allow."
+                "In Maleficium open {PANEL}, find runtime '{reference}', review its files, and click Approve."
             ),
             agent_must_not: agent_must_not("runtime"),
             message,
@@ -1426,7 +1426,7 @@ fn judge_runtime(
     };
     match rec {
         None => need(WidgetApprovalCause::NeverApproved),
-        Some(r) if r.decision == RuntimeDecision::Denied => need(WidgetApprovalCause::Revoked),
+        Some(r) if r.decision == RuntimeDecision::Revoked => need(WidgetApprovalCause::Revoked),
         Some(r) if r.digest == snap.digest => approved(ApprovedVia::User),
         Some(r) if r.license != m.license || r.vendored != vendored_ids(m) => {
             need(WidgetApprovalCause::LicenseOrVendoredChanged)
@@ -1501,14 +1501,14 @@ fn valid_package<'a>(
         let reason = reason
             .strip_prefix(&format!("runtime {reference}: "))
             .unwrap_or(reason);
-        format!("runtime {reference} is not valid ({reason}); fix it before allowing it")
+        format!("runtime {reference} is not valid ({reason}); fix it before approving it")
     })
 }
 
-/// The user allows or denies runtime `p.runtime` of `p.main_rel` at
+/// The user approves or revokes runtime `p.runtime` of `p.main_rel` at
 /// `p.digest`, the digest they reviewed. Refused when the document uses no
 /// such runtime, the package is missing or invalid, or it no longer hashes
-/// to the digest (a denial too). For the app's user action only: no MCP
+/// to the digest (a revocation too). For the app's user action only: no MCP
 /// tool and no shared-contract operation reach it.
 pub fn decide_runtime(
     cx: &Core,
@@ -1531,7 +1531,7 @@ pub(crate) fn decide_runtime_at(
         Err(e) => {
             let reason = e.strip_prefix(&format!("runtime {r}: ")).unwrap_or(&e);
             return Err(format!(
-                "runtime {r} is not valid ({reason}); fix it before allowing it"
+                "runtime {r} is not valid ({reason}); fix it before approving it"
             ));
         }
     };
@@ -1652,7 +1652,7 @@ pub fn auto_event(root_id: &str, on: bool) -> BusEvent {
 }
 
 /// A compile found an html widget, or an export a custom runtime, waiting
-/// for the user: the window opens its approval prompt from this.
+/// for the user: the window refreshes its count of waiting widgets from this.
 pub fn approval_required_event(root_id: &str, r: &ApprovalRequired, actor: Actor) -> BusEvent {
     if let Some(rt) = &r.runtime {
         return bus(
@@ -1685,11 +1685,11 @@ pub fn approval_required_event(root_id: &str, r: &ApprovalRequired, actor: Actor
     )
 }
 
-/// The user allowed or denied a custom runtime.
+/// The user approved or revoked a custom runtime.
 pub fn runtime_decided_event(root_id: &str, p: &RuntimeDecisionParams) -> BusEvent {
     let verb = match p.decision {
-        RuntimeDecision::Allowed => "allowed",
-        RuntimeDecision::Denied => "denied",
+        RuntimeDecision::Approved => "approved",
+        RuntimeDecision::Revoked => "revoked",
     };
     bus(
         EventKind::Info,

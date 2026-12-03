@@ -614,7 +614,7 @@ impl<'de> Deserialize<'de> for RuntimeReadAction {
 }
 
 /// Unknown fields are refused: a runtime read names an action and the draft
-/// or package it needs, nothing that could approve, install or allow.
+/// or package it needs, nothing that could approve or install.
 /// `scaffold` takes a name and an optional `extends` or `kit`, never a
 /// session root: drafts are global. `validate` and `render` take the
 /// package ref, and with it the project's installed copy, without it the
@@ -828,7 +828,7 @@ pub(crate) struct AppWindowsOut {
 }
 
 /// Unknown fields are refused: the install copies one validated draft,
-/// and nothing it takes could approve, allow or decide.
+/// and nothing it takes could approve or revoke.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RuntimeInstallParams {
@@ -848,12 +848,12 @@ pub(crate) struct RuntimeInstallOut {
     pub(crate) files: usize,
     /// `installed`, `replaced`, or `unchanged` (already exactly these files).
     pub(crate) outcome: String,
-    /// Whether this copy may run now: the user allowed this exact content
+    /// Whether this copy may run now: the user approved this exact content
     /// before, or auto-approval covers it.
     pub(crate) approved: bool,
     /// The user's auto-approval setting for this project.
     pub(crate) auto_approve: bool,
-    /// True when the user has to allow it in the app: ask them to.
+    /// True when the user has to approve it in the app: ask them to.
     pub(crate) ask_user: bool,
     /// What happens next, written for the agent to act on or relay.
     pub(crate) hint: String,

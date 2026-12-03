@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { chordCommand } from '../lib/keymap';
+import { chordCommand, inModal } from '../lib/keymap';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
@@ -11,11 +11,13 @@ export interface KeymapActions {
 // The window-level keymap. It subscribes once and calls the latest actions,
 // so a chord never runs against stale render state. A chord runs its command
 // through the command table, which declines while the command is disabled;
-// the key is never left to the webview.
+// the key is never left to the webview. No chord runs from inside a modal
+// dialog; the dialog's own keys (Escape, Enter) still reach it.
 export function useGlobalKeymap(actions: KeymapActions) {
   const act = useLatest(actions);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (inModal(e.target)) return;
       const a = act.current;
       const id = chordCommand(e);
       if (id) {

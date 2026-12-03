@@ -566,6 +566,9 @@ export default function App({
         offline={compilePhase === 'compiling' ? null : offline}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}
+        approvals={widgetApproval.awaiting.count}
+        approvalsText={widgetApproval.awaiting.text}
+        onOpenApprovals={widgetApproval.openPanel}
       />
       <AppDialogs
         dialogs={dialogs}

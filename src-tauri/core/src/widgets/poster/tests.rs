@@ -909,9 +909,9 @@ fn a_custom_widget_proposes_only_while_its_runtime_is_approved() {
 }
 
 #[test]
-fn a_denied_runtime_proposes_nothing() {
-    let c = CustomRt::new("custom-denied", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Denied);
+fn a_revoked_runtime_proposes_nothing() {
+    let c = CustomRt::new("custom-revoked", HEAT_CUSTOM);
+    c.decide(widget_approval::RuntimeDecision::Revoked);
     let mut ran = false;
     let res = run_at(&c.base, &c.cx, &c.req(), |_job| {
         ran = true;
@@ -957,7 +957,7 @@ fn an_invalid_runtime_is_an_error() {
 #[test]
 fn a_licence_change_after_approval_asks_again() {
     let c = CustomRt::new("custom-licence", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Allowed);
+    c.decide(widget_approval::RuntimeDecision::Approved);
     // MIT and Apache-2.0 are both allowlisted: the package stays valid,
     // but the verdict lapses until the user allows the new licence.
     c.set_licence("\"MIT-0\"", "\"Apache-2.0\"");
@@ -978,7 +978,7 @@ fn a_licence_change_after_approval_asks_again() {
 #[test]
 fn an_approved_runtime_renders_the_judged_bytes_in_both_modes() {
     let c = CustomRt::new("custom-approved", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Allowed);
+    c.decide(widget_approval::RuntimeDecision::Approved);
     let light = rgb_png(4, 3, [200, 10, 10], [10, 10, 200]);
     let dark = rgb_png(4, 3, [10, 10, 200], [200, 10, 10]);
     let mut modes = Vec::new();
@@ -1054,7 +1054,7 @@ fn a_custom_widget_with_its_own_poster_still_gates_the_render() {
         r.cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
-    c.decide(widget_approval::RuntimeDecision::Allowed);
+    c.decide(widget_approval::RuntimeDecision::Approved);
     assert!(matches!(
         prepare_at(&c.base, &c.cx, &c.req()).unwrap(),
         Prepared::Job(_)
@@ -1064,7 +1064,7 @@ fn a_custom_widget_with_its_own_poster_still_gates_the_render() {
 #[test]
 fn a_digest_the_runtime_no_longer_has_is_refused() {
     let c = CustomRt::new("custom-stale", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Allowed);
+    c.decide(widget_approval::RuntimeDecision::Approved);
     let at = c.check().snapshot.digest;
     std::fs::write(
         c.root.join("runtimes/heatmap@1/index.html"),
