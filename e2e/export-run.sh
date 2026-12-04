@@ -320,6 +320,10 @@ for profile, name in [("single-file", "flags-single.html"), ("folder", "flags-fo
     check(f"flags: {profile} measure wide overrides the article column",
           'data-measure="wide"' in html, "")
     check(f"flags: {profile} no flag marker survives in the article", "m-flag" not in html, "")
+    check(f"flags: {profile} the head carries the paper's language, description and canonical url",
+          html.startswith('<!doctype html><html lang="de">')
+          and '</title><meta name="description" content="Reader flags, checked."><link rel="canonical" href="https://example.org/flags/?q=1%">' in html,
+          html[:400])
     check(f"flags: {profile} pdfnote:false omits the version-of-record line",
           'class="m-version"' not in html, "")
     if profile == "folder":

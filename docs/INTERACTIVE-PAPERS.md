@@ -100,13 +100,15 @@ The bundle's `index.html` is the paper reflowed for the screen, with each widget
 
 The page opens with `paper.pdf is the version of record.` and a download link. `\maleficiumreaderpdfnote{off}` in the source drops that line; the PDF still ships in the bundle. `\maleficiumcontents{off}` likewise drops the reflowed article's contents list. Both take `on` (the default) or `off`.
 
+Three optional commands fill the page's head for search and sharing. `\maleficiumdescription{...}` sets its description, which is otherwise the abstract. `\maleficiumlanguage{pt-BR}` sets its language tag, `en` when absent. `\maleficiumcanonical{https://example.org/posts/paper/}` adds a canonical link, for a paper you post at one address; write `%` in it as `\%`. The PDF ignores all three. A value the export cannot use, such as a language that is not a tag or a url that is not `http` or `https`, is dropped with a warning.
+
 Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Maleficium, such as a site's build, and the export is reproducible: the same sources give a byte-identical bundle, PDF included. The PDF's dates and `\today` then show that moment. Without it, each compile stamps the PDF with the time it ran.
 
 ## Hosting a bundle
 
 An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. However the bundle's format version changes, these anchors stay where they are:
 
-- The head holds exactly one `<title>`. Add your head tags right after `</title>`.
+- The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
 - The page has exactly one `<main>` start tag, written `<main>` with no attributes. Add your top-of-page chrome, such as a back link or a banner, right after it.
 - `<p class="m-version">` is the version-of-record note. It is there unless the paper turns it off with `\maleficiumreaderpdfnote{off}`; a host may remove it.
 - The bundle's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.

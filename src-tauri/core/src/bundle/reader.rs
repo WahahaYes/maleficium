@@ -36,8 +36,21 @@ const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 /// Where the "Made with Maleficium" colophon links, like `\mlHome`.
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
 
+/// The author's head defaults (`\\maleficiumlanguage`,
+/// `\\maleficiumdescription`, `\\maleficiumcanonical`), already checked:
+/// written right after `</title>`, where a host adds its own tags.
+pub(super) struct Head {
+    /// `<html lang>`: a checked language tag, `en` when the paper names none.
+    pub language: String,
+    /// `<meta name="description">`: the author's text, else the abstract.
+    pub description: Option<String>,
+    /// `<link rel="canonical">`: an absolute http or https url.
+    pub canonical: Option<String>,
+}
+
 pub(super) struct Reader<'a> {
     pub title: &'a str,
+    pub head: &'a Head,
     pub folder: bool,
     /// The sanitized `<article>`, mount units in place.
     pub article: &'a str,
@@ -124,11 +137,25 @@ pub(super) fn render(r: &Reader) -> String {
         _ => "paper.pdf".to_string(),
     };
     let mut page = String::new();
-    page.push_str("<!doctype html><html lang=\"en\"><head><title>");
+    page.push_str(&format!(
+        "<!doctype html><html lang=\"{}\"><head><title>",
+        fold::attr(&r.head.language)
+    ));
     page.push_str(&fold::text(r.title));
-    page.push_str(
-        "</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>",
-    );
+    page.push_str("</title>");
+    if let Some(d) = &r.head.description {
+        page.push_str(&format!(
+            "<meta name=\"description\" content=\"{}\">",
+            fold::attr(d)
+        ));
+    }
+    if let Some(c) = &r.head.canonical {
+        page.push_str(&format!(
+            "<link rel=\"canonical\" href=\"{}\">",
+            fold::attr(c)
+        ));
+    }
+    page.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>");
     page.push_str(r.theme_css);
     page.push_str(CSS);
     page.push_str(r.author_css);
@@ -187,6 +214,7 @@ mod tests {
         let theme = crate::theme::Theme::house();
         render(&Reader {
             title: "T & <title>",
+            head: &no_head(),
             folder,
             article: ARTICLE,
             measure: Measure::Default,
@@ -204,10 +232,23 @@ mod tests {
         })
     }
 
+    fn no_head() -> Head {
+        Head {
+            language: "en".into(),
+            description: None,
+            canonical: None,
+        }
+    }
+
     fn page_with(folder: bool, measure: Measure, pdf_note: bool) -> String {
+        page_head(folder, measure, pdf_note, &no_head())
+    }
+
+    fn page_head(folder: bool, measure: Measure, pdf_note: bool, head: &Head) -> String {
         let theme = crate::theme::Theme::house();
         render(&Reader {
             title: "T & <title>",
+            head,
             folder,
             article: ARTICLE,
             measure,
@@ -231,6 +272,7 @@ mod tests {
         let theme_css = theme.css().unwrap();
         let page = render(&Reader {
             title: "T",
+            head: &no_head(),
             folder: false,
             article: ARTICLE,
             measure: Measure::Default,
@@ -369,6 +411,32 @@ mod tests {
                 "{folder}: {policy}"
             );
         }
+    }
+
+    #[test]
+    fn the_author_head_defaults_follow_the_title_escaped() {
+        let head = Head {
+            language: "pt-BR".into(),
+            description: Some("Gaze \"picks\" <objects> & more".into()),
+            canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
+        };
+        for folder in [false, true] {
+            let h = page_head(folder, Measure::Default, true, &head);
+            assert!(
+                h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
+                "{folder}"
+            );
+            assert!(
+                h.contains("</title><meta name=\"description\" content=\"Gaze &quot;picks&quot; &lt;objects&gt; &amp; more\"><link rel=\"canonical\" href=\"https://example.org/posts/gaze/?a=1&amp;b=2\"><meta name=\"viewport\""),
+                "{folder}: {h}"
+            );
+            let after_head = &h[h.find("<head>").unwrap() + "<head>".len()..];
+            assert!(after_head.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+            assert_eq!(h.matches("<title>").count(), 1);
+        }
+        // With none set, the head holds neither tag.
+        let bare = page(true);
+        assert!(!bare.contains("name=\"description\"") && !bare.contains("rel=\"canonical\""));
     }
 
     #[test]

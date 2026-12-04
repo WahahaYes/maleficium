@@ -413,6 +413,41 @@ struct Meta {
     title: String,
     authors: Vec<(String, Vec<String>)>,
     abstract_text: Option<String>,
+    head: reader::Head,
+}
+
+/// A language tag as `<html lang>` takes it: a 2 or 3 letter primary
+/// subtag, then subtags of 1 to 8 letters or digits.
+fn language_tag(s: &str) -> bool {
+    let mut parts = s.split('-');
+    let primary = parts.next().unwrap_or_default();
+    (2..=3).contains(&primary.len())
+        && primary.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// An absolute `http` or `https` url with a host and no whitespace.
+fn canonical_url(s: &str) -> bool {
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
+    match rest {
+        Some(r) => {
+            let host = r.split(['/', '?', '#']).next().unwrap_or_default();
+            !host.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+        }
+        None => false,
+    }
+}
+
+/// A url as written in a TeX argument: the escapes TeX needs (`\%`, `\#`,
+/// `\_`, `\&`) undone, nothing else touched.
+fn tex_url(s: &str) -> String {
+    s.trim()
+        .replace("\\%", "%")
+        .replace("\\#", "#")
+        .replace("\\_", "_")
+        .replace("\\&", "&")
 }
 
 /// Title, authors and abstract of the main file, as far as its own preamble
@@ -462,10 +497,39 @@ fn paper_meta(tex: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Meta 
             body.find("\\end{abstract}").map(|e| plain(&body[..e]))
         })
         .filter(|a| !a.is_empty());
+    let description = command_arg(&tex, "maleficiumdescription")
+        .map(|d| plain(&d))
+        .filter(|d| !d.is_empty())
+        .or_else(|| abstract_text.clone());
+    let language = match command_arg(&tex, "maleficiumlanguage").map(|l| l.trim().to_string()) {
+        Some(l) if language_tag(&l) => l,
+        Some(l) => {
+            warn(format!(
+                "\\maleficiumlanguage{{{l}}} is not a language tag such as en or pt-BR: the page says en"
+            ));
+            "en".to_string()
+        }
+        None => "en".to_string(),
+    };
+    let canonical = match command_arg(&tex, "maleficiumcanonical").map(|c| tex_url(&c)) {
+        Some(c) if canonical_url(&c) => Some(c),
+        Some(c) => {
+            warn(format!(
+                "\\maleficiumcanonical{{{c}}} is not an absolute http or https url: the page has no canonical link"
+            ));
+            None
+        }
+        None => None,
+    };
     Meta {
         title,
         authors,
         abstract_text,
+        head: reader::Head {
+            language,
+            description,
+            canonical,
+        },
     }
 }
 
@@ -2695,6 +2759,7 @@ fn export_inner(
             .concat();
             let html = reader::render(&reader::Reader {
                 title: &meta.title,
+                head: &meta.head,
                 folder: false,
                 article: &article_html,
                 measure: flag_scan.flags.measure,
@@ -2792,6 +2857,7 @@ fn export_inner(
             }
             let html = reader::render(&reader::Reader {
                 title: &meta.title,
+                head: &meta.head,
                 folder: true,
                 article: &article_html,
                 measure: flag_scan.flags.measure,

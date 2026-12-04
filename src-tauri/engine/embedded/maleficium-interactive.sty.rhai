@@ -28,6 +28,9 @@
 //   \maleficiumtheme, \maleficiumsetup,
 //   \maleficiumreaderstyle   no output (their keys are
 //                       consumed, never surfaced in the article)
+//   \maleficiumdescription, \maleficiumlanguage,
+//   \maleficiumcanonical   no output (the exporter reads them from the
+//                       source for the reader page's head)
 //   \mfwSlash           no output (the PDF's brand mark)
 //   liveequation(*)     equation (displaymath), options dropped
 //   \maleficiumparam    in math, one number token <mn class="m-param m-param-NAME">,
@@ -71,6 +74,9 @@ DefMacro("\\maleficiumtheme Semiverbatim", |x| "");
 DefMacro("\\maleficiumsetup Semiverbatim", |x| "");
 // The reader stylesheet rides the sidecar (a style line), never the article.
 DefMacro("\\maleficiumreaderstyle Semiverbatim", |x| "");
+DefMacro("\\maleficiumdescription Semiverbatim", |x| "");
+DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
+DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
 DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-html\"/>");
