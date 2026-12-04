@@ -22,6 +22,9 @@
 # (default: a temp dir, removed on exit); it still streams to the console
 # through tee, so a failure needs no re-run to be seen. Each step's status is
 # captured past the tee, as in scripts/ci-e2e.sh.
+# The dump and smoke steps fetch bundle files into TECTONIC_CACHE_DIR (default
+# src-tauri/engine/target/dump-cache), which CI restores from a cache; a fetch
+# that fails on the network is tried again, three tries in all.
 # POSIX sh.
 set -eu
 unset CDPATH
@@ -161,6 +164,29 @@ else
 fi
 
 DUMPS="$ROOT/src-tauri/resources/dumps"
+CACHE=${TECTONIC_CACHE_DIR:-$ROOT/src-tauri/engine/target/dump-cache}
+# Tectonic's "couldn't get it from the internet" and the HTTP client's own errors.
+NET_ERRORS="get it from the internet|error sending request|error decoding response body|operation timed out"
+# fetching <step> <command...>: runs a step that may fetch bundle files, logged
+# as <step>.log, again after a network failure; returns the last try's status.
+fetching() {
+    step=$1
+    shift
+    try=1
+    while :; do
+        {
+            st=0
+            "$@" 2>&1 || st=$?
+            echo "$st" >"$ELOGS/$step.status"
+        } | tee "$ELOGS/$step.log"
+        st=$(cat "$ELOGS/$step.status")
+        [ "$st" -eq 0 ] && return 0
+        { [ "$try" -lt 3 ] && grep -Eq "$NET_ERRORS" "$ELOGS/$step.log"; } || return "$st"
+        try=$((try + 1))
+        say "$step: a bundle fetch failed, try $try of 3"
+        sleep 10
+    done
+}
 dumps_key=$(sh "$ROOT/scripts/dumps-key.sh") || die "cannot read the dump key"
 bundle_url=$(sh "$ROOT/scripts/dumps-key.sh" url) || die "cannot read the bundle pin"
 if [ "$(cat "$DUMPS/.stamp" 2>/dev/null)" = "$dumps_key" ] && ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1; then
@@ -169,14 +195,8 @@ else
     say "generating format dumps ($dumps_key)"
     mkdir -p "$DUMPS"
     rm -f "$DUMPS"/*.dump.txt "$DUMPS"/*.version "$DUMPS/.stamp"
-    {
-        st=0
-        "$engine" dump --out "$DUMPS" --bundle "$bundle_url" \
-            --cache "$ROOT/src-tauri/engine/target/dump-cache" 2>&1 || st=$?
-        echo "$st" >"$ELOGS/dump.status"
-    } | tee "$ELOGS/dump.log"
-    st=$(cat "$ELOGS/dump.status")
-    [ "$st" -eq 0 ] || die "dump failed (log $ELOGS/dump.log)"
+    fetching dump "$engine" dump --out "$DUMPS" --bundle "$bundle_url" --cache "$CACHE" \
+        || die "dump failed (log $ELOGS/dump.log)"
     ls "$DUMPS"/plain.*.dump.txt "$DUMPS"/latex.*.dump.txt "$DUMPS"/texlive.*.version >/dev/null \
         || die "dump wrote no dumps"
     printf '%s\n' "$dumps_key" >"$DUMPS/.stamp"
@@ -189,13 +209,12 @@ else
     trap 'rm -rf "$doc" "$ELOGS"' EXIT
 fi
 printf '\\documentclass{article}\n\\begin{document}\nfirst page\n\\newpage\nsecond page\n\\end{document}\n' >"$doc/smoke.tex"
-{
-    st=0
-    (cd "$doc" && "$engine" compile smoke.tex --synctex) 2>&1 || st=$?
-    echo "$st" >"$ELOGS/smoke-compile.status"
-} | tee "$ELOGS/smoke-compile.log"
-st=$(cat "$ELOGS/smoke-compile.status")
-[ "$st" -eq 0 ] || die "smoke compile failed (log $ELOGS/smoke-compile.log)"
+# Compiled as the app does (core/engine.rs): the pinned bundle, its cache
+# through TECTONIC_CACHE_DIR.
+smoke_compile() {
+    cd "$doc" && TECTONIC_CACHE_DIR=$CACHE "$engine" compile smoke.tex --synctex -b "$bundle_url"
+}
+fetching smoke-compile smoke_compile || die "smoke compile failed (log $ELOGS/smoke-compile.log)"
 # Queried as the app does (core/synctex.rs): from inside the output dir,
 # absolute tex path, relative pdf. pwd -W gives MSYS2 the native C:/ form,
 # which a native Windows binary needs. tr: Windows output ends in CRLF.
@@ -209,13 +228,10 @@ edit=$(cd "$doc" && "$engine" synctex edit -o "1:100:100:smoke.pdf" | tr -d '\r'
 # Convert with no TeX installed: the engine answers latexml's kpsewhich calls
 # from the pinned bundle.
 printf '\\documentclass{article}\n\\begin{document}\n\\section{Smoke}\nHello $x^2$.\n\\end{document}\n' >"$doc/convert.tex"
-{
-    st=0
-    (cd "$doc" && "$engine" convert convert.tex --out convert.html --bundle "$bundle_url" \
-        --cache "$ROOT/src-tauri/engine/target/dump-cache" --dumps "$DUMPS") 2>&1 || st=$?
-    echo "$st" >"$ELOGS/smoke-convert.status"
-} | tee "$ELOGS/smoke-convert.log"
-st=$(cat "$ELOGS/smoke-convert.status")
-[ "$st" -eq 0 ] || die "smoke convert failed (log $ELOGS/smoke-convert.log)"
+smoke_convert() {
+    cd "$doc" && "$engine" convert convert.tex --out convert.html --bundle "$bundle_url" \
+        --cache "$CACHE" --dumps "$DUMPS"
+}
+fetching smoke-convert smoke_convert || die "smoke convert failed (log $ELOGS/smoke-convert.log)"
 grep -q 'ltx_title_section' "$doc/convert.html" || die "smoke convert produced no section"
 say "$TRIPLE: smoke ok"
