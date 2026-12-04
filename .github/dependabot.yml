@@ -10,6 +10,9 @@ updates:
     groups:
       npm:
         patterns: ['*']
+        # Vendored into the committed runtimes (runtime.json `vendored`): a
+        # bump needs a rebuild, so each gets its own PR.
+        exclude-patterns: ['plotly.js', 'three', 'vega', 'vega-interpreter', 'vega-lite']
         update-types: ['minor', 'patch']
   - package-ecosystem: 'cargo'
     directory: '/src-tauri'
