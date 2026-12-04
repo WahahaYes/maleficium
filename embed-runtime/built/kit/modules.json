@@ -9,7 +9,7 @@
     "deps": [
       "tooltip"
     ],
-    "bytes": 783623
+    "bytes": 783633
   },
   "controls": {
     "deps": [],
@@ -27,7 +27,7 @@
   },
   "plotly": {
     "deps": [],
-    "bytes": 1708553
+    "bytes": 1710007
   },
   "scales": {
     "deps": [],
