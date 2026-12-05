@@ -155,12 +155,12 @@ sleep 3
 click 700 300
 key ctrl+r
 wait_for '"action":"compile.finish"' 1200
-grep -q '"action":"compile.finish","ok":true' "$LOG" || die "the demo project did not compile"
+grep '"action":"compile.finish"' "$LOG" | grep -q '"ok":true' || die "the demo project did not compile"
 sleep 6
 debug compiled
 
-# editor.png: log hidden, preview widened, PDF at 100%.
-click 1559 729
+# editor.png: log collapsed, preview widened, PDF at 100%.
+click 1577 729
 sleep 2
 drag 1063 450 720
 click 130 600
@@ -175,7 +175,7 @@ sleep 1
 shot editor
 
 # The search shots favor the editor: splitter right, preview fit to width.
-drag 777 450 1150
+drag 785 450 1150
 click 130 600
 key ctrl+0
 sleep 3
@@ -189,9 +189,11 @@ sleep 3
 shot search
 
 # replace-light.png: Solarized Light, then a replace preview.
-click 143 15
-click 174 361
+key ctrl+shift+p
+typ "Settings"
+key Return
 sleep 1
+debug settings
 click 800 257
 typ "Solarized Light"
 sleep 1
