@@ -325,6 +325,11 @@ body.m-reader {
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
+/* The date ends the title block: space it from the text that follows (an
+   abstract's top margin is the same and collapses with it). */
+.m-reader :where(main) .ltx_dates {
+  margin-bottom: var(--m-space-4);
+}
 .m-reader :where(main) .ltx_author_notes_content {
   display: block;
 }
