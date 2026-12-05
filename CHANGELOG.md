@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-04
+
 ### Changes
 
 - **Exported papers can describe themselves to search and sharing.** `\maleficiumdescription{...}`, `\maleficiumlanguage{...}` and `\maleficiumcanonical{...}` in the source set the reader page's description, language and canonical link; the description is otherwise the abstract and the language `en`. The PDF ignores them, and a value the export cannot use is dropped with a warning.
