@@ -159,23 +159,6 @@ fn quoted_brackets_in_attributes_do_not_confuse_the_scan() {
 }
 
 #[test]
-fn omit_contents_drops_only_the_nav() {
-    let article = "<article class=\"ltx_document\"><h1>T</h1>\
-        <nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>\
-        <ol><li><a href=\"#S1\">One</a></li></ol></nav><section id=\"S1\"><h2>One</h2></section></article>";
-    let out = omit_contents(article);
-    assert!(!out.contains("m-contents"));
-    assert!(out.contains("<section id=\"S1\">"));
-    assert!(out.contains("<h1>T</h1>"));
-}
-
-#[test]
-fn omit_contents_without_a_nav_changes_nothing() {
-    let article = "<article class=\"ltx_document\"><h1>T</h1></article>";
-    assert_eq!(omit_contents(article), article);
-}
-
-#[test]
 fn measure_tokens_map_to_closed_widths() {
     assert_eq!(Measure::Narrow.token(), "narrow");
     assert_eq!(Measure::Default.token(), "default");

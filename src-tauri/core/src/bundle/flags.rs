@@ -16,9 +16,9 @@
 //! marker of each kind wins) and strips every marker element from the
 //! article, so none reaches the page. Anything outside the closed sets is a
 //! hostile or stale marker: it is ignored with a warning, never coerced and
-//! never passed to CSS. [`omit_contents`] then drops the generated contents
-//! nav when the flags switch it off (not-emit, rather than hide), and the
-//! reader drops its version-of-record line when `pdf_note` is off.
+//! never passed to CSS. The article builder then places the contents nav
+//! where [`Contents`] says, or emits none, and the reader drops its
+//! version-of-record line when `pdf_note` is off.
 //!
 //! The scanner is purpose-built like [`crate::reflow::join`]'s: it tokenizes
 //! tags properly (quoted attribute values may hold `<` and `>`), skips
@@ -27,7 +27,7 @@
 
 /// The class token every flag marker carries.
 const FLAG_CLASS: &str = "m-flag";
-/// The value token of a contents marker: `m-flag-contents-left|top|off`.
+/// The value token of a contents marker: `m-flag-contents-left|top|inline|off`.
 const CONTENTS_PREFIX: &str = "m-flag-contents-";
 /// The value token of a pdf-note marker: `m-flag-pdfnote-on|off`.
 const PDFNOTE_PREFIX: &str = "m-flag-pdfnote-";
@@ -37,10 +37,13 @@ const MEASURE_PREFIX: &str = "m-flag-measure-";
 /// Where the contents list goes (`paper.reader.contents`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Contents {
-    /// Beside the text when `<main>` has room, above it, collapsed, otherwise.
+    /// Beside the text when `<main>` has room, in the text after the
+    /// abstract otherwise.
     Left,
-    /// Above the text, collapsed, at any width.
+    /// In the text, under the title block and before the abstract.
     Top,
+    /// In the text, after the abstract.
+    Inline,
     /// No contents list: the nav is not emitted.
     Off,
 }
@@ -51,6 +54,7 @@ impl Contents {
         match self {
             Contents::Left => "left",
             Contents::Top => "top",
+            Contents::Inline => "inline",
             Contents::Off => "off",
         }
     }
@@ -59,6 +63,7 @@ impl Contents {
         match s {
             "left" => Some(Contents::Left),
             "top" => Some(Contents::Top),
+            "inline" => Some(Contents::Inline),
             "off" => Some(Contents::Off),
             _ => None,
         }
@@ -293,23 +298,6 @@ fn is_marker(class: Option<&str>) -> bool {
         .unwrap_or_default()
         .split_ascii_whitespace()
         .any(|t| t == FLAG_CLASS)
-}
-
-/// The article without its generated contents nav: `contents: off` omits
-/// the nav (not-emit), rather than hiding it. The nav the pipeline builds
-/// holds only a heading and nested lists, never another nav, so the first
-/// close tag ends it. No nav, or no close tag, leaves the article as is.
-pub fn omit_contents(article: &str) -> String {
-    const OPEN: &str = "<nav class=\"m-contents\"";
-    const CLOSE: &str = "</nav>";
-    let Some(start) = article.find(OPEN) else {
-        return article.to_string();
-    };
-    let Some(off) = article[start..].find(CLOSE) else {
-        return article.to_string();
-    };
-    let end = start + off + CLOSE.len();
-    format!("{}{}", &article[..start], &article[end..])
 }
 
 /// Index just past the first `pat` at or after `from`, or the end.

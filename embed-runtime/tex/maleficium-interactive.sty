@@ -23,7 +23,7 @@
 %
 % Usage:
 %   \maleficiumtheme{house}                    % optional; house is default
-%   \maleficiumcontents{top}                   % optional: left (default), top or off
+%   \maleficiumcontents{top}                   % optional: left (default), top, inline or off
 %   \maleficiumreaderpdfnote{off}              % optional; on is default
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
 %   \maleficiumdescription{...}               % optional: the reader page's description;
@@ -223,12 +223,12 @@
 % a marker. Closed sets only: anything else fails the compile like a bad id.
 \newcommand{\maleficiumcontents}[1]{%
   \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{left,top,off}{%
+  \mfw@ifin{\mfw@flag}{left,top,inline,off}{%
     \gdef\mfw@contents{#1}%
   }{%
     \PackageError{maleficium-interactive}%
-      {Contents flag `#1' must be left, top or off}%
-      {Pass \protect\maleficiumcontents{left}, \protect\maleficiumcontents{top} or \protect\maleficiumcontents{off}.}%
+      {Contents flag `#1' must be left, top, inline or off}%
+      {Pass \protect\maleficiumcontents{left}, \protect\maleficiumcontents{top}, \protect\maleficiumcontents{inline} or \protect\maleficiumcontents{off}.}%
   }%
 }
 \newcommand{\maleficiumreaderpdfnote}[1]{%

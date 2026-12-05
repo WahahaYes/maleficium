@@ -137,6 +137,20 @@ pub struct Input<'a> {
     pub mounts: &'a [Mount<'a>],
     /// The page title, shown when the article has none of its own.
     pub title: &'a str,
+    /// Where the contents list goes, if anywhere.
+    pub contents: ContentsAt,
+}
+
+/// Where the article's contents list sits in the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentsAt {
+    /// Under the title block: before the abstract, or before the opening
+    /// text when there is none.
+    BeforeAbstract,
+    /// After the abstract, or before the first section when there is none.
+    AfterAbstract,
+    /// No contents list: the nav is not emitted.
+    Nowhere,
 }
 
 pub struct Article {
@@ -280,7 +294,7 @@ pub fn build(input: Input) -> Result<Article, String> {
         }
     };
 
-    let (post, undefined) = post_process(&html, input.title, &unplaced);
+    let (post, undefined) = post_process(&html, input.title, &unplaced, input.contents);
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
@@ -293,7 +307,12 @@ pub fn build(input: Input) -> Result<Article, String> {
 
 /// Step 5. Returns the article element's html and the `ltx_ERROR` spans
 /// grouped by macro name.
-fn post_process(html: &str, title: &str, unplaced: &[&Mount]) -> (String, Vec<UndefinedMacro>) {
+fn post_process(
+    html: &str,
+    title: &str,
+    unplaced: &[&Mount],
+    contents_at: ContentsAt,
+) -> (String, Vec<UndefinedMacro>) {
     let doc = dom_query::Document::from(html);
     let found = doc.select("article.ltx_document").first();
     let article = match found.nodes().first() {
@@ -308,6 +327,7 @@ fn post_process(html: &str, title: &str, unplaced: &[&Mount]) -> (String, Vec<Un
                 &format!("<article class=\"ltx_document\">{body}</article>"),
                 title,
                 unplaced,
+                contents_at,
             );
         }
     };
@@ -387,7 +407,7 @@ fn post_process(html: &str, title: &str, unplaced: &[&Mount]) -> (String, Vec<Un
     );
 
     let entries = contents(&article, 0);
-    if entries.len() > 1 {
+    if entries.len() > 1 && contents_at != ContentsAt::Nowhere {
         let mut nav = String::from(
             "<nav class=\"m-contents\" aria-label=\"Contents\"><h2 class=\"m-contents-title\">Contents</h2>",
         );
@@ -395,7 +415,19 @@ fn post_process(html: &str, title: &str, unplaced: &[&Mount]) -> (String, Vec<Un
         nav.push_str("</nav>");
         let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
         let first_section = doc.select("article.ltx_document > section").first();
-        if abstract_.exists() {
+        // The title block: the title, then the authors and the date.
+        let title_block = doc
+            .select(
+                "article.ltx_document > .ltx_title_document, \
+                 article.ltx_document > .ltx_authors, \
+                 article.ltx_document > .ltx_dates",
+            )
+            .last();
+        if contents_at == ContentsAt::BeforeAbstract && abstract_.exists() {
+            abstract_.before_html(nav);
+        } else if contents_at == ContentsAt::BeforeAbstract && title_block.exists() {
+            title_block.after_html(nav);
+        } else if abstract_.exists() {
             abstract_.after_html(nav);
         } else if first_section.exists() {
             first_section.before_html(nav);

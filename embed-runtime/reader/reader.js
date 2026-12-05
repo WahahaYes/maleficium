@@ -1100,10 +1100,11 @@ var mfwParams = (function () {
 
   // Contents: the list is in the page already (the article carries its own
   // `nav.m-contents`, which reads with scripts off, above the text). Here it
-  // gains its place, a collapse when above the text and a marker on the
-  // section in view. paper.reader.contents is left (beside the text when
-  // main has room), top (always above) or off. Defensive: the exporter omits
-  // the nav when it is off, but a preview reuse may carry one anyway.
+  // gains its place and a marker on the section in view. The exporter put it
+  // in the text, before the abstract (top) or after it (left and inline);
+  // left moves beside the text when main has room. It is always open.
+  // Defensive: the exporter omits the nav when paper.reader.contents is off,
+  // but a preview reuse may carry one anyway.
   var place = (manifest.paper && manifest.paper.reader && manifest.paper.reader.contents) || 'left';
   var nav = article.querySelector('nav.m-contents');
   if (nav && place === 'off') {
@@ -1122,65 +1123,38 @@ var mfwParams = (function () {
     items.push({ id: id, h: h });
   });
   if (!items.length) return;
-  if (place !== 'top') article.classList.add('m-has-contents');
-  // Wide is room in the main element (a host may make it narrower than the window):
-  // reader.css's container query lays the contents beside the text, making
-  // the article a grid, and the script follows what the stylesheet chose.
-  var wide = { matches: false };
-  function isWide() {
+  if (place === 'left') article.classList.add('m-has-contents');
+  // Beside the text is room in the main element (a host may make it narrower
+  // than the window): reader.css's container query makes the article a grid,
+  // and the script follows what the stylesheet chose.
+  function beside() {
     return window.getComputedStyle(article).display === 'grid';
   }
-  var title = nav.querySelector('.m-contents-title');
-  var toggle = null;
-  if (title) {
-    toggle = el('button', 'm-contents-toggle', title.textContent);
-    toggle.type = 'button';
-    toggle.setAttribute('aria-controls', 'm-contents-list');
-    title.textContent = '';
-    title.appendChild(toggle);
-  }
-  var list = nav.querySelector('ol');
-  if (list) list.id = 'm-contents-list';
-  function collapse(on) {
-    nav.classList.toggle('m-collapsed', on);
-    if (toggle) toggle.setAttribute('aria-expanded', on ? 'false' : 'true');
-  }
-  wide.matches = isWide();
-  collapse(!wide.matches);
-  new ResizeObserver(function () {
-    if (isWide() === wide.matches) return;
-    wide.matches = !wide.matches;
-    collapse(!wide.matches);
-  }).observe(article.closest('main') || article);
-  if (toggle)
-    toggle.addEventListener('click', function () {
-      if (!wide.matches) collapse(!nav.classList.contains('m-collapsed'));
-    });
-  nav.addEventListener('click', function (ev) {
-    if (!wide.matches && ev.target && ev.target.closest && ev.target.closest('a')) collapse(true);
-  });
 
-  // Scroll-spy: the last heading above a line a quarter down the screen.
+  // Scroll-spy: the last heading above a line a quarter down the screen;
+  // none before the first one gets there.
   var current = null;
   var queued = false;
   function spy() {
     queued = false;
     var line = window.innerHeight * 0.25;
-    var hit = items[0];
+    var hit = null;
     for (var i = 0; i < items.length; i++) {
       if (items[i].h.getBoundingClientRect().top <= line) hit = items[i];
       else break;
     }
-    if (current === hit.id) return;
+    var id = hit ? hit.id : null;
+    if (current === id) return;
     if (current && links[current]) {
       links[current].classList.remove('m-active');
       links[current].removeAttribute('aria-current');
     }
-    current = hit.id;
+    current = id;
+    if (!current) return;
     var a = links[current];
     a.classList.add('m-active');
     a.setAttribute('aria-current', 'location');
-    if (wide.matches && nav.scrollHeight > nav.clientHeight) {
+    if (beside() && nav.scrollHeight > nav.clientHeight) {
       nav.scrollTop = Math.max(0, a.offsetTop - nav.clientHeight / 2);
     }
   }

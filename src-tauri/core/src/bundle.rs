@@ -1571,9 +1571,9 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
         if !obj
             .get("contents")
             .and_then(Value::as_str)
-            .is_some_and(|s| matches!(s, "left" | "top" | "off"))
+            .is_some_and(|s| matches!(s, "left" | "top" | "inline" | "off"))
         {
-            return Err("paper.reader.contents is not left, top or off".to_string());
+            return Err("paper.reader.contents is not left, top, inline or off".to_string());
         }
         if !obj
             .get("measure")
@@ -2557,18 +2557,20 @@ fn export_inner(
         sidecar: sidecar.as_deref(),
         mounts: &mount_units,
         title: &meta.title,
+        // `contents: off` omits the nav (not-emit), rather than hiding it.
+        contents: match flag_scan.flags.contents {
+            flags::Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
+            flags::Contents::Left | flags::Contents::Inline => {
+                reflow::article::ContentsAt::AfterAbstract
+            }
+            flags::Contents::Off => reflow::article::ContentsAt::Nowhere,
+        },
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
         &conversion.errors,
         &article.issues,
     ));
-    // `contents: off` omits the nav (not-emit), rather than hiding it.
-    let article_html = if flag_scan.flags.contents == flags::Contents::Off {
-        flags::omit_contents(&article.html)
-    } else {
-        article.html
-    };
 
     let mut paper = Map::new();
     paper.insert("title".into(), meta.title.clone().into());
@@ -2764,7 +2766,7 @@ fn export_inner(
                 title: &meta.title,
                 head: &meta.head,
                 folder: false,
-                article: &article_html,
+                article: &article.html,
                 measure: flag_scan.flags.measure,
                 pdf_note: flag_scan.flags.pdf_note,
                 pdf: Some(&pdf_bytes),
@@ -2862,7 +2864,7 @@ fn export_inner(
                 title: &meta.title,
                 head: &meta.head,
                 folder: true,
-                article: &article_html,
+                article: &article.html,
                 measure: flag_scan.flags.measure,
                 pdf_note: flag_scan.flags.pdf_note,
                 pdf: None,
