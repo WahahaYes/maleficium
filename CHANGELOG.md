@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changes
+
+- **A site can set an exported paper in its own pages.** The reader page promises one `</main>` as well as `<main>`, both directly inside `<body>`, so a host can add a masthead before the paper and a footer after it. A host with its own light and dark control sets `data-m-mode` on `<html>`; the reader follows it and hides its own mode button. See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
+
 ## 0.5.0 - 2026-12-04
 
 ### Changes
