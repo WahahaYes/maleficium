@@ -383,8 +383,8 @@ mod tests {
 
     #[test]
     fn the_host_anchors_hold_in_every_profile() {
-        // A host freezes an export and adds its own head tags and back link
-        // at build time: these four anchors are a promise kept across bundle
+        // A host freezes an export and adds its own head tags and chrome
+        // at build time: these anchors are a promise kept across bundle
         // formats, so a format bump never moves them.
         for folder in [false, true] {
             let h = page(folder);
@@ -396,6 +396,19 @@ mod tests {
             // 2. Exactly one bare main start tag: hosts insert after it.
             assert_eq!(h.matches("<main").count(), 1, "{folder}");
             assert_eq!(h.matches("<main>").count(), 1, "{folder}");
+            // ...and one end tag, both children of body: hosts wrap main in
+            // their own layout and add chrome before and after it.
+            assert_eq!(h.matches("</main>").count(), 1, "{folder}");
+            let body = h.find("<body").unwrap();
+            assert!(
+                h[body..].split_once('>').unwrap().1.starts_with("<main>"),
+                "{folder}"
+            );
+            let after = &h[h.find("</main>").unwrap() + "</main>".len()..];
+            assert!(
+                after.starts_with('<') && !after.starts_with("</"),
+                "{folder}: {after:.40}"
+            );
             // 3. The version note, which a host may remove.
             assert!(h.contains("<p class=\"m-version\">"), "{folder}");
             // 4. The policy is first in head and allows inline styles, so a

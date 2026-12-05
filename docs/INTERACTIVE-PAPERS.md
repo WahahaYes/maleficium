@@ -109,7 +109,7 @@ Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Malefi
 An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. However the bundle's format version changes, these anchors stay where they are:
 
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
-- The page has exactly one `<main>` start tag, written `<main>` with no attributes. Add your top-of-page chrome, such as a back link or a banner, right after it.
+- The page has exactly one `<main>` start tag, written `<main>` with no attributes, and one `</main>`, both children of `<body>`. Add top-of-page chrome, such as a back link or a banner, right after `<main>`, or set the page in your own layout: a masthead before `<main>`, a footer after `</main>`, a wrapper around both.
 - `<p class="m-version">` is the version-of-record note. It is there unless the paper turns it off with `\maleficiumreaderpdfnote{off}`; a host may remove it.
 - The bundle's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 

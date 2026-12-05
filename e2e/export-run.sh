@@ -211,7 +211,7 @@ for profile, name in [("folder", "folder"), ("single-file", "single.html"), ("ho
               ["manifest.json", "index.html", "paper.pdf", "theme/theme.json", "theme/theme.css"] + [f"widgets/{w}/index.html" for w in WIDGETS]))
         docs = {w: open(os.path.join(dest, f"widgets/{w}/index.html"), encoding="utf-8").read() for w in WIDGETS}
     # The anchors a host relies on: its build inserts head tags after the
-    # title and its chrome after main, and removes the version note if it
+    # title and its chrome around main, and removes the version note if it
     # likes. The policy stays first and admits a host's inline style.
     reader = html if profile == "single-file" else open(os.path.join(dest, "index.html"), encoding="utf-8").read()
     head = reader[:reader.find("</head>")]
@@ -223,6 +223,10 @@ for profile, name in [("folder", "folder"), ("single-file", "single.html"), ("ho
           head.count("<title>") == 1 and head.count("</title>") == 1
           and before_islands.count("<main") == 1 and before_islands.count("<main>") == 1
           and '<p class="m-version">' in before_islands)
+    body_rest = reader[reader.find("<body"):].split(">", 1)[1]
+    after_main = reader.split("</main>", 1)[1] if reader.count("</main>") == 1 else ""
+    check(f"{profile}: main opens and closes once, as a child of body",
+          body_rest.startswith("<main>") and after_main.startswith("<") and not after_main.startswith("</"))
     check(f"{profile}: the policy is first in head and admits a host's inline style",
           after_head.startswith('<meta http-equiv="Content-Security-Policy"')
           and "'unsafe-inline'" in style_src)
