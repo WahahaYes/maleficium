@@ -63,9 +63,12 @@ explain_failed() {
 
 # Step 1: the release branch and PR. Sets PR and HEAD_SHA.
 open_pr() {
-    # The commit hooks run prettier from ./node_modules; the scratch worktree
-    # borrows this checkout's.
+    # The commit hooks run prettier from ./node_modules and, when a commit
+    # touches Rust manifests, clippy, which needs the engine sidecar; the
+    # scratch worktree borrows both from this checkout.
     [ -d "$ROOT/node_modules" ] || die "no node_modules in $ROOT; run npm ci first"
+    ls "$ROOT"/src-tauri/binaries/maleficium-engine-* >/dev/null 2>&1 \
+        || die "no engine in $ROOT/src-tauri/binaries; run sh scripts/build-engine.sh first"
     [ -z "$NOTES_FILE" ] || NOTES_FILE=$(cd -- "$(dirname -- "$NOTES_FILE")" && pwd -P)/$(basename -- "$NOTES_FILE")
     [ -z "$NOTES_FILE" ] || [ -s "$NOTES_FILE" ] || die "notes file $NOTES_FILE is missing or empty"
     BRANCH="release-$VER"
@@ -89,6 +92,10 @@ open_pr() {
         git -C "$ROOT" worktree add --quiet --detach "$WT" origin/main
     fi
     ln -s "$ROOT/node_modules" "$WT/node_modules"
+    mkdir -p "$WT/src-tauri/binaries"
+    for b in "$ROOT"/src-tauri/binaries/*; do
+        ln -s "$b" "$WT/src-tauri/binaries/"
+    done
     # This script's own release-meta.py, run against the worktree.
     meta() { RELEASE_ROOT="$WT" python3 "$ROOT/scripts/release-meta.py" "$@"; }
 
@@ -109,7 +116,11 @@ open_pr() {
 
     git -C "$WT" add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
         src-tauri/tauri.conf.json CHANGELOG.md
-    git -C "$WT" diff --cached --quiet || git -C "$WT" commit --quiet -m "release $VER"
+    # The hooks' clippy builds in this checkout's warm target, not a cold one
+    # in the scratch worktree.
+    git -C "$WT" diff --cached --quiet \
+        || CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}" \
+            git -C "$WT" commit --quiet -m "release $VER"
     HEAD_SHA=$(git -C "$WT" rev-parse HEAD)
     if [ "$PUSH" = 0 ]; then
         KEEP=1
