@@ -268,6 +268,8 @@ jobs:
           path: out/*
           if-no-files-found: error
       - name: Smoke the installed packages
+        # ~1-2 min normally; bounds a stuck install or launch well below the job's.
+        timeout-minutes: 10
         env:
           CI_SMOKE_LOGS: ${{ runner.temp }}/smoke-logs
           # The clean Linux containers use the runner's own Ubuntu mirror, not

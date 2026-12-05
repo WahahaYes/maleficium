@@ -28,7 +28,7 @@ On Ubuntu 24.04 or newer, or Debian 13 or newer, install the packages CI and the
 xargs -a scripts/linux-deps.txt sudo apt-get install -y --no-install-recommends
 ```
 
-The engine links ICU, freetype, fontconfig, graphite2, libpng, libxml2 and libxslt from the system. The `-dev` packages in that list are build dependencies, and the `.deb` declares the matching libraries as runtime dependencies (`bundle.linux.deb.depends` in `src-tauri/tauri.conf.json`).
+The engine links ICU, freetype, fontconfig, graphite2, libpng, libxml2 and libxslt statically (`scripts/engine-env.sh`). The `-dev` packages in that list are build inputs that supply the static archives; `scripts/build-engine.sh` builds the ones they lack (graphite2, libxml2, libxslt) from checksum-pinned releases. The `.deb` needs none of them at run time: it depends only on GTK, libstdc++ and WebKitGTK (`bundle.linux.deb.depends` in `src-tauri/tauri.conf.json`).
 
 On Fedora or Arch, install the [Tauri 2 Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), plus git, python3, graphite2 and a static zlib (Fedora: `zlib-ng-compat-static`).
 

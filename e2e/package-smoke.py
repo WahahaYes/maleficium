@@ -32,7 +32,8 @@ Needs: python3 3.9+; Linux: docker. A first launch needs no recent
 projects, so macOS and Windows expect a fresh user (CI runners are).
 APT_MIRROR=<url> (an Ubuntu archive, e.g. http://azure.archive.ubuntu.com/ubuntu)
 points the Linux containers' apt there instead of the image's own hosts; CI
-sets it to the runner's mirror. Container apt retries a failed download.
+sets it to the runner's mirror. Container apt retries a failed download and
+gives up on an unresponsive mirror after 20 s.
 """
 import argparse, atexit, contextlib, glob, json, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, time
 
@@ -237,12 +238,12 @@ def probes_then_leaks(leaks, probes):
 # ---- per OS ----------------------------------------------------------------
 
 
-# Prepares apt in a clean container before its first update: retries, and
-# APT_MIRROR (passed through by docker -e) in place of the archive and
-# security hosts the image names.
+# Prepares apt in a clean container before its first update: retries, a 20 s
+# connect/read timeout, and APT_MIRROR (passed through by docker -e) in place
+# of the archive and security hosts the image names.
 APT_PREP = (
     "export DEBIAN_FRONTEND=noninteractive; "
-    "echo 'Acquire::Retries \"5\";' >/etc/apt/apt.conf.d/80-retries; "
+    "printf 'Acquire::Retries \"5\";\\nAcquire::http::Timeout \"20\";\\n' >/etc/apt/apt.conf.d/80-retries; "
     'if [ -n "${APT_MIRROR:-}" ]; then '
     "for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; do "
     '[ -f "$f" ] && sed -i -E "s#https?://(archive|security)\\.ubuntu\\.com/ubuntu/?#${APT_MIRROR%/}/#g" "$f"; '
