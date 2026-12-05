@@ -179,13 +179,14 @@ pub(super) fn render(r: &Reader) -> String {
         ));
     }
     page.push_str(r.article);
-    page.push_str("</main>");
-    // The colophon mirrors the PDF footer mark; it is reader chrome, so it
-    // holds in every profile and prints.
+    // The colophon mirrors the PDF footer mark. It ends the paper, inside
+    // main, so a host's chrome after main follows it; it holds in every
+    // profile and prints.
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
     page.push_str(&format!(
         "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"
     ));
+    page.push_str("</main>");
     page.push_str(r.islands);
     let mut theme = r.theme.json();
     if !r.plates.is_empty() {
@@ -446,6 +447,11 @@ mod tests {
             assert!(
                 after.starts_with('<') && !after.starts_with("</"),
                 "{folder}: {after:.40}"
+            );
+            // The colophon ends main, so a host's footer comes after it.
+            assert!(
+                h.contains("Made with Maleficium</span></a></footer></main>"),
+                "{folder}"
             );
             // 3. The version note, which a host may remove.
             assert!(h.contains("<p class=\"m-version\">"), "{folder}");

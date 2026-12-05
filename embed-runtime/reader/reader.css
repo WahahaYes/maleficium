@@ -905,7 +905,7 @@ body.m-reader {
   color: var(--m-color-link);
 }
 .m-reader .m-colophon {
-  margin: var(--m-space-5) auto var(--m-space-4);
+  margin: var(--m-space-5) auto 0;
   text-align: center;
 }
 .m-reader .m-made-with {
