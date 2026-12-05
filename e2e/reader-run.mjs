@@ -82,7 +82,9 @@ const MIME = {
 // One static host per bundle, plus a listener that must never be reached.
 // `nocsp` serves the same index.html with its reader CSP meta removed, and
 // `hosted` with a host's head script that sets the colour mode to dark and
-// a host's header before <main>.
+// a host's header before <main>; `inline` with paper.reader.contents set to
+// inline in its manifest (the nav already sits after the abstract, where the
+// exporter puts an inline list).
 const leaks = [];
 const leakServer = createServer((req, res) => {
   leaks.push(req.url);
@@ -100,10 +102,19 @@ function host(root, indexFile) {
     let rel = decodeURIComponent(url.pathname);
     let body;
     let type = 'text/html';
-    if (rel === '/' || rel === '/index.html' || rel === '/nocsp.html' || rel === '/hosted.html') {
+    if (
+      rel === '/' ||
+      rel === '/index.html' ||
+      rel === '/nocsp.html' ||
+      rel === '/hosted.html' ||
+      rel === '/inline.html'
+    ) {
       body = readFileSync(indexFile, 'utf8');
       if (rel === '/nocsp.html') {
         body = body.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+      }
+      if (rel === '/inline.html') {
+        body = body.replace('"contents":"left"', '"contents":"inline"');
       }
       if (rel === '/hosted.html') {
         body = body
@@ -569,7 +580,7 @@ await fH.ctx.close();
   const layout = () =>
     page.evaluate(() => ({
       grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
-      collapsed: document.querySelector('.m-contents')?.classList.contains('m-collapsed'),
+      open: (document.querySelector('.m-contents ol')?.getBoundingClientRect().height ?? 0) > 0,
     }));
   const hostWidth = (rule) =>
     page.evaluate((rule) => {
@@ -584,17 +595,17 @@ await fH.ctx.close();
   await hostWidth('main { max-width: 30rem }');
   const narrow = await until(async () => {
     const l = await layout();
-    return !l.grid && l.collapsed ? l : null;
+    return !l.grid && l.open ? l : null;
   }, 5000);
   check(
-    'hosted: in a narrow host main the contents sit above the text, collapsed',
+    'hosted: in a narrow host main the contents sit in the text, open',
     !!narrow,
     JSON.stringify(await layout()),
   );
   await hostWidth('main { max-width: 80rem }');
   const roomy = await until(async () => {
     const l = await layout();
-    return l.grid && !l.collapsed ? l : null;
+    return l.grid && l.open ? l : null;
   }, 5000);
   check(
     'hosted: widening main puts the contents beside the text again',
@@ -610,6 +621,40 @@ await fH.ctx.close();
     'hosted: the page follows the host changing the attribute, storing nothing',
     light?.stored === null,
     JSON.stringify(light ?? (await state())),
+  );
+  await ctx.close();
+}
+
+// ---- a paper whose contents sit in the text ----
+// paper.reader.contents inline keeps the list in the text, open, even where
+// main has room to put it beside the text.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(`${folder.origin}/inline.html`);
+  const layout = () =>
+    page.evaluate(() => {
+      const nav = document.querySelector('.m-contents');
+      return {
+        manifest: JSON.parse(document.getElementById('mfw-manifest').textContent).paper.reader
+          .contents,
+        grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
+        open: (nav?.querySelector('ol')?.getBoundingClientRect().height ?? 0) > 0,
+        toggle: !!nav?.querySelector('button'),
+        above:
+          !!nav &&
+          nav.getBoundingClientRect().bottom <=
+            document.querySelector('main section').getBoundingClientRect().top,
+      };
+    });
+  const inline = await until(async () => {
+    const l = await layout();
+    return l.open ? l : null;
+  }, 10_000);
+  check(
+    'contents inline: in a wide window the list stays in the text, open, with no toggle',
+    inline?.manifest === 'inline' && !inline.grid && !inline.toggle && inline.above,
+    JSON.stringify(inline ?? (await layout())),
   );
   await ctx.close();
 }

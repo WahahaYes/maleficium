@@ -906,8 +906,8 @@ fn the_committed_schema_is_the_one_the_note_describes() {
         json!(["narrow", "default", "wide", "full"])
     );
     assert_eq!(
-        s["properties"]["paper"]["properties"]["reader"]["properties"]["contents"]["type"],
-        "boolean"
+        s["properties"]["paper"]["properties"]["reader"]["properties"]["contents"]["enum"],
+        json!(["left", "top", "inline", "off"])
     );
 }
 
@@ -1306,7 +1306,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
 fn flagged_conversion() -> String {
     let html = clean_conversion();
     let markers = concat!(
-        "<span class=\"ltx_text m-flag m-flag-contents-on\"></span>",
+        "<span class=\"ltx_text m-flag m-flag-contents-top\"></span>",
         "<span class=\"ltx_text m-flag m-flag-measure-narrow\"></span>",
         "<span class=\"ltx_text m-flag m-flag-contents-off\"></span>",
         "<span class=\"ltx_text m-flag m-flag-pdfnote-off\"></span>",
@@ -1331,14 +1331,14 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             let m = manifest_of(Path::new(&d));
             assert_eq!(
                 m["paper"]["reader"],
-                json!({"contents": false, "measure": "wide"})
+                json!({"contents": "off", "measure": "wide"})
             );
         }
         let html = reader_html(&d, profile);
         assert!(!html.contains("m-flag"), "{name}: markers are stripped");
         assert!(
             !html.contains("<nav class=\"m-contents\""),
-            "{name}: contents:false omits the nav"
+            "{name}: contents:off omits the nav"
         );
         assert!(
             !html.contains("<p class=\"m-version\">"),
@@ -1359,14 +1359,14 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
 }
 
 #[test]
-fn reader_flags_default_to_contents_with_the_theme_measure() {
+fn reader_flags_default_to_contents_on_the_left_with_the_theme_measure() {
     let p = project("flag-defaults", REAL_SIDECAR);
     let d = dest(&p, "folder");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
     assert_eq!(
         m["paper"]["reader"],
-        json!({"contents": true, "measure": "default"})
+        json!({"contents": "left", "measure": "default"})
     );
     let html = reader_html(&d, BundleProfile::Folder);
     assert!(
@@ -1388,7 +1388,7 @@ fn the_reader_block_enforces_its_closed_shapes() {
     let good = good_manifest("manifest-reader");
     assert_eq!(
         good["paper"]["reader"],
-        json!({"contents": true, "measure": "default"})
+        json!({"contents": "left", "measure": "default"})
     );
     validate_manifest(&good).unwrap();
     // A bundle from before flags existed still validates.
@@ -1401,10 +1401,15 @@ fn the_reader_block_enforces_its_closed_shapes() {
         validate_manifest(&m).unwrap_err()
     };
     assert!(bad(&|m| m["paper"]["reader"] = "wide".into()).contains("not an object"));
-    assert!(bad(&|m| m["paper"]["reader"]["contents"] = 1.into()).contains("not a boolean"));
     assert!(
-        bad(&|m| m["paper"]["reader"]["contents"] = "false".into()).contains("not a boolean"),
-        "no string coerces to a boolean"
+        bad(&|m| m["paper"]["reader"]["contents"] = true.into())
+            .contains("not left, top, inline or off"),
+        "the boolean of older builds is not a place"
+    );
+    assert!(
+        bad(&|m| m["paper"]["reader"]["contents"] = "on".into())
+            .contains("not left, top, inline or off"),
+        "no open place reaches the reader"
     );
     assert!(
         bad(&|m| m["paper"]["reader"]["measure"] = "huge".into())

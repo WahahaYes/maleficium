@@ -931,46 +931,35 @@ body.m-reader {
 }
 .m-reader .m-contents {
   margin: 0 0 var(--m-space-4);
+  padding: 0 0 0 var(--m-space-3);
+  border-left: 2px solid var(--m-color-rule);
   font-family: var(--m-font-heading);
   font-size: var(--m-size-small);
-  padding: var(--m-space-2) var(--m-space-3);
-  background: var(--m-color-surface);
-  border: 1px solid var(--m-color-rule);
-  border-radius: var(--m-radius);
 }
 .m-reader .m-contents-title {
-  margin: 0;
+  margin: 0 0 var(--m-space-1);
   padding: 0;
   border: 0;
-  font-size: 1em;
+  font-size: 0.85em;
   font-weight: 600;
-}
-.m-reader .m-contents-toggle {
-  all: unset;
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  cursor: pointer;
-  padding: var(--m-space-1) 0;
-}
-.m-reader .m-contents-toggle::after {
-  content: ' \25BE';
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--m-color-muted);
-}
-.m-reader .m-contents.m-collapsed .m-contents-toggle::after {
-  content: ' \25B8';
-}
-.m-reader .m-contents-toggle:focus-visible {
-  outline: 2px solid var(--m-color-accent);
-  outline-offset: 2px;
-}
-.m-reader .m-contents.m-collapsed > ol {
-  display: none;
 }
 .m-reader .m-contents ol {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+/* In the text, a long list runs in up to two columns, kept close together
+   however wide the measure. */
+.m-reader .m-contents > ol {
+  columns: 2 14rem;
+  column-gap: var(--m-space-4);
+  max-width: 52rem;
+}
+.m-reader .m-contents > ol > li {
+  break-inside: avoid;
 }
 .m-reader .m-contents ol ol {
   padding-left: var(--m-space-3);
@@ -984,19 +973,16 @@ body.m-reader {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.m-reader .m-contents a:hover {
+.m-reader .m-contents > ol > li > a {
   color: var(--m-color-text);
+}
+.m-reader .m-contents a:hover {
+  color: var(--m-color-link);
 }
 .m-reader .m-contents a.m-active {
   color: var(--m-color-link);
   border-left-color: var(--m-color-accent);
   font-weight: 600;
-}
-@container m-main (width < 62rem) {
-  .m-reader .m-contents > ol {
-    max-height: 50vh;
-    overflow-y: auto;
-  }
 }
 /* From 62rem of main (a 1024px window, standalone) the contents list fits
    beside a full measure of text. */
@@ -1021,15 +1007,12 @@ body.m-reader {
     max-height: calc(100vh - 2 * var(--m-space-3));
     overflow-y: auto;
     margin: 0;
-    background: none;
     border: 0;
     padding: 0;
   }
-  .m-reader .m-contents-toggle {
-    cursor: default;
-  }
-  .m-reader .m-contents-toggle::after {
-    content: none;
+  .m-reader :where(main) article.m-has-contents > .m-contents > ol {
+    columns: auto;
+    max-width: none;
   }
 }
 

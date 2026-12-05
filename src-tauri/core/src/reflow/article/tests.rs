@@ -48,6 +48,7 @@ fn build_with(html: &str, sidecar: Option<&str>, mode: figures::Mode) -> Article
         sidecar,
         mounts: &m,
         title: "Fallback <Title>",
+        contents: ContentsAt::AfterAbstract,
     })
     .unwrap()
 }
@@ -300,6 +301,42 @@ fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
 }
 
 #[test]
+fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
+    let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_abstract\"><p>A.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
+    let at = |c| {
+        let (h, _) = post_process(html, "T", &[], c);
+        let nav = h.find("<nav class=\"m-contents\"");
+        (h.clone(), nav, h.find("ltx_abstract").unwrap())
+    };
+    let (h, nav, abs) = at(ContentsAt::BeforeAbstract);
+    let nav = nav.unwrap();
+    assert!(
+        h.find("ltx_title_document").unwrap() < nav && nav < abs,
+        "{h}"
+    );
+    let (h, nav, abs) = at(ContentsAt::AfterAbstract);
+    let nav = nav.unwrap();
+    assert!(abs < nav && nav < h.find("id=\"S1\"").unwrap(), "{h}");
+    let (h, nav, _) = at(ContentsAt::Nowhere);
+    assert!(nav.is_none() && !h.contains("m-contents"), "{h}");
+    // No abstract: before the opening text, under the authors, or before the
+    // first section.
+    let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_authors\">A</div><div class=\"ltx_para\"><p>Hi.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
+    let (h, _) = post_process(html, "T", &[], ContentsAt::BeforeAbstract);
+    let nav = h.find("<nav class=\"m-contents\"").unwrap();
+    assert!(
+        h.find("ltx_authors").unwrap() < nav && nav < h.find("Hi.").unwrap(),
+        "{h}"
+    );
+    let (h, _) = post_process(html, "T", &[], ContentsAt::AfterAbstract);
+    let nav = h.find("<nav class=\"m-contents\"").unwrap();
+    assert!(
+        h.find("Hi.").unwrap() < nav && nav < h.find("id=\"S1\"").unwrap(),
+        "{h}"
+    );
+}
+
+#[test]
 fn an_article_without_a_title_gets_the_page_title_and_no_contents_for_one_section() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 Only</h2><p>x</p></section></article></body></html>";
     let a = build_with(html, Some("mfw 1\n"), figures::Mode::SingleFile);
@@ -329,6 +366,7 @@ fn a_proof_final_qed_becomes_a_drawn_mark() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin\">Proof.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Jensen gives it.\n∎</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(
         html.contains("<span class=\"m-qed\" role=\"img\" aria-label=\"End of proof\"></span>")
@@ -342,6 +380,7 @@ fn a_non_trailing_qed_stays_text() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">∎ marks the spot, and text follows.</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(html.contains('∎'));
     assert!(!html.contains("m-qed"));
@@ -355,6 +394,7 @@ fn a_doubled_final_qed_becomes_one_drawn_mark() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Explicit qed at end ∎∎</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert_eq!(html.matches("m-qed").count(), 1);
     assert!(!html.contains('∎'));
@@ -368,6 +408,7 @@ fn a_lone_paragraph_qed_becomes_a_drawn_mark() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Text then display math:</p><table class=\"ltx_equation ltx_eqn_table\"><tbody><tr><td class=\"ltx_eqn_cell ltx_align_center\"><math display=\"block\"><mrow><msup><mi>x</mi><mn>2</mn></msup></mrow></math></td></tr></tbody></table><p class=\"ltx_p\">∎</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(
         html.contains("<span class=\"m-qed\" role=\"img\" aria-label=\"End of proof\"></span>")
@@ -383,6 +424,7 @@ fn a_qedhere_in_display_math_moves_the_mark_out() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Qedhere inside display math:</p><table class=\"ltx_equation ltx_eqn_table\"><tbody><tr><td class=\"ltx_eqn_cell ltx_align_center\"><math display=\"block\"><mrow><msup><mi>x</mi><mn>2</mn></msup><mo class=\"ltx_mathvariant_italic\" mathvariant=\"italic\" separator=\"true\">∎</mo></mrow></math></td></tr></tbody></table></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(!html.contains('∎'));
     assert!(!html.contains("<mo"));
@@ -399,6 +441,7 @@ fn a_qedhere_at_the_end_of_inline_math_moves_the_mark_out() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Ends with inline math <math display=\"inline\"><mrow><msup><mi>x</mi><mn>2</mn></msup><mo class=\"ltx_mathvariant_italic\" mathvariant=\"italic\" separator=\"true\">∎</mo></mrow></math></p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(!html.contains('∎'));
     let math = html.find("</math>").expect("the formula stays");
@@ -416,6 +459,7 @@ fn a_mid_proof_math_mark_stays_text() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Qedhere in inline math <math display=\"inline\"><mrow><msup><mi>x</mi><mn>2</mn></msup><mo class=\"ltx_mathvariant_italic\" mathvariant=\"italic\" separator=\"true\">∎</mo></mrow></math> done.</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(html.contains('∎'));
     assert!(!html.contains("m-qed"));
@@ -429,6 +473,7 @@ fn an_equation_number_after_the_mark_does_not_hide_it() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Qedhere inside equation:</p><table class=\"ltx_equation ltx_eqn_table\"><tbody><tr><td class=\"ltx_eqn_cell ltx_align_center\"><math display=\"block\"><mrow><msup><mi>x</mi><mn>2</mn></msup><mo class=\"ltx_mathvariant_italic\" mathvariant=\"italic\" separator=\"true\">∎</mo></mrow></math></td><td class=\"ltx_eqn_cell ltx_eqn_eqno ltx_align_right\"><span class=\"ltx_tag ltx_tag_equation ltx_align_right\">(1)</span></td></tr></tbody></table></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(!html.contains('∎'));
     assert!(html.contains("(1)"), "the equation number stays");
@@ -489,6 +534,7 @@ fn a_proof_folds_into_open_details_with_its_title_as_the_summary() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof of Theorem 3.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Jensen gives it.\n∎</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(
         html.contains("<details class=\"ltx_proof\" open=\"\"><summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof of Theorem 3.</h6></summary><div class=\"ltx_para\">"),
@@ -506,6 +552,7 @@ fn a_proof_without_a_title_gets_the_plain_one() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Obvious.</p></div></div></article>",
         "T",
         &[],
+        ContentsAt::AfterAbstract,
     );
     assert!(
         html.contains("<summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof.</h6></summary><div class=\"ltx_para\">"),
