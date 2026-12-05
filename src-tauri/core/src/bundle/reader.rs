@@ -382,6 +382,44 @@ mod tests {
     }
 
     #[test]
+    fn the_reader_rules_reach_only_main_and_its_own_classes() {
+        // A host puts its chrome in <body> beside <main>: no reader rule may
+        // style it. Below .m-reader every selector goes through main or an
+        // m- class, or is main's own box, which a host overrides; outside it
+        // only box-sizing, smooth scrolling and m- classes.
+        let css = regex::Regex::new(r"(?s)/\*.*?\*/")
+            .unwrap()
+            .replace_all(CSS, "");
+        let reader =
+            regex::Regex::new(r"^(?:body)?\.m-reader\S*$|^:where\(\.m-reader[^)]*\) main$")
+                .unwrap();
+        let scoped =
+            regex::Regex::new(r"^(?:body)?\.m-reader\S*\s+(?::where\(main\)|main\b|\.m-)").unwrap();
+        let mut stray = Vec::new();
+        for prelude in regex::Regex::new(r"([^{};]+)\{")
+            .unwrap()
+            .captures_iter(&css)
+        {
+            let prelude = prelude[1].trim();
+            if prelude.starts_with('@') {
+                continue;
+            }
+            for sel in prelude
+                .split(',')
+                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            {
+                let own = reader.is_match(&sel) || scoped.is_match(&sel);
+                let page_wide = matches!(sel.as_str(), "*" | "html")
+                    || (sel.starts_with(".m-") && !sel.starts_with(".m-reader"));
+                if !own && !page_wide {
+                    stray.push(sel);
+                }
+            }
+        }
+        assert!(stray.is_empty(), "reader rules outside main: {stray:?}");
+    }
+
+    #[test]
     fn the_host_anchors_hold_in_every_profile() {
         // A host freezes an export and adds its own head tags and chrome
         // at build time: these anchors are a promise kept across bundle

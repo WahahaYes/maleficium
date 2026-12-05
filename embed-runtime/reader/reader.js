@@ -1121,7 +1121,13 @@ var mfwParams = (function () {
   });
   if (!items.length) return;
   article.classList.add('m-has-contents');
-  var wide = window.matchMedia('(min-width: 1100px)');
+  // Wide is room in the main element (a host may make it narrower than the window):
+  // reader.css's container query lays the contents beside the text, making
+  // the article a grid, and the script follows what the stylesheet chose.
+  var wide = { matches: false };
+  function isWide() {
+    return window.getComputedStyle(article).display === 'grid';
+  }
   var title = nav.querySelector('.m-contents-title');
   var toggle = null;
   if (title) {
@@ -1137,10 +1143,13 @@ var mfwParams = (function () {
     nav.classList.toggle('m-collapsed', on);
     if (toggle) toggle.setAttribute('aria-expanded', on ? 'false' : 'true');
   }
+  wide.matches = isWide();
   collapse(!wide.matches);
-  wide.addEventListener('change', function () {
+  new ResizeObserver(function () {
+    if (isWide() === wide.matches) return;
+    wide.matches = !wide.matches;
     collapse(!wide.matches);
-  });
+  }).observe(article.closest('main') || article);
   if (toggle)
     toggle.addEventListener('click', function () {
       if (!wide.matches) collapse(!nav.classList.contains('m-collapsed'));

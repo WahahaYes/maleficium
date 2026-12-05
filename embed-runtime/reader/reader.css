@@ -11,46 +11,50 @@ body.m-reader {
 .m-reader[data-theme='dark'] {
   color-scheme: dark;
 }
-.m-reader main {
+/* The main element's box is the host's to set (host contract): these rules
+   carry no weight past the element, so any host rule on main wins. The paper lays
+   itself out inside main's width, through the m-main container. */
+:where(.m-reader) main {
   max-width: var(--m-figure-max);
   margin: 0 auto;
   padding: var(--m-space-5) var(--m-space-3);
+  container: m-main / inline-size;
 }
-.m-reader header,
-.m-reader figcaption,
-.m-reader .note {
+.m-reader :where(main) header,
+.m-reader :where(main) figcaption,
+.m-reader :where(main) .note {
   max-width: var(--m-measure);
 }
-.m-reader h1,
-.m-reader h2 {
+.m-reader :where(main) h1,
+.m-reader :where(main) h2 {
   font-family: var(--m-font-heading);
   line-height: 1.2;
 }
-.m-reader h1 {
+.m-reader :where(main) h1 {
   font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale) * var(--m-scale));
   margin: 0 0 var(--m-space-2);
 }
-.m-reader h2 {
+.m-reader :where(main) h2 {
   font-size: calc(var(--m-size-base) * var(--m-scale));
   margin: var(--m-space-5) 0 var(--m-space-3);
   border-top: 1px solid var(--m-color-rule);
   padding-top: var(--m-space-3);
 }
-.m-reader .authors,
-.m-reader .note {
+.m-reader :where(main) .authors,
+.m-reader :where(main) .note {
   color: var(--m-color-muted);
 }
-.m-reader a {
+.m-reader :where(main) a {
   color: var(--m-color-link);
 }
-.m-reader a:focus-visible {
+.m-reader :where(main) a:focus-visible {
   outline: 2px solid var(--m-color-accent);
   outline-offset: 2px;
 }
-.m-reader figure {
+.m-reader :where(main) figure {
   margin: 0 0 var(--m-space-5);
 }
-.m-reader .frame {
+.m-reader :where(main) .frame {
   position: relative;
   /* The host owns the width: the column, or the author's width= as a
      fraction of it (--fw), never narrower than 20rem while the column
@@ -65,58 +69,58 @@ body.m-reader {
   border-radius: var(--m-radius);
   overflow: hidden;
 }
-.m-reader .frame iframe,
-.m-reader .frame img {
+.m-reader :where(main) .frame iframe,
+.m-reader :where(main) .frame img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
 }
-.m-reader .frame img {
+.m-reader :where(main) .frame img {
   object-fit: contain;
 }
-.m-reader .frame.sized {
+.m-reader :where(main) .frame.sized {
   aspect-ratio: auto;
 }
 /* Posters are pictures of the page, light in both modes, like graphics:
   they keep the paper's light plate. The live widget is on the mode's
   plate, --m-figure-bg. */
-.m-reader .frame .poster {
+.m-reader :where(main) .frame .poster {
   background: var(--m-paper);
 }
-.m-reader .frame iframe {
+.m-reader :where(main) .frame iframe {
   opacity: 0;
   pointer-events: none;
 }
-.m-reader figure.live iframe {
+.m-reader :where(main) figure.live iframe {
   opacity: 1;
   pointer-events: auto;
 }
-.m-reader figure.live .poster {
+.m-reader :where(main) figure.live .poster {
   display: none;
 }
-.m-reader figcaption {
+.m-reader :where(main) figcaption {
   margin-top: var(--m-space-2);
   font-size: var(--m-size-small);
 }
-.m-reader figure[data-state='error'] iframe {
+.m-reader :where(main) figure[data-state='error'] iframe {
   opacity: 0;
   pointer-events: none;
 }
-.m-reader figure[data-state='error'] .poster {
+.m-reader :where(main) figure[data-state='error'] .poster {
   display: block;
 }
-.m-reader figure[data-state='error'] figcaption::after {
+.m-reader :where(main) figure[data-state='error'] figcaption::after {
   content: ' (the interactive view failed; the poster is shown)';
   color: var(--m-color-muted);
 }
 /* A widget this copy cannot run (a custom runtime left out, or one this
   reader does not know) keeps its poster, with a short note why. */
-.m-reader figure[data-state='poster-only'] iframe {
+.m-reader :where(main) figure[data-state='poster-only'] iframe {
   display: none;
 }
-.m-reader figure[data-state='poster-only'] .poster {
+.m-reader :where(main) figure[data-state='poster-only'] .poster {
   display: block;
 }
 .m-reader .m-widget-note {
@@ -141,7 +145,7 @@ body.m-reader {
   outline: 2px solid var(--m-color-accent);
   outline-offset: 2px;
 }
-.m-reader .unsupported {
+.m-reader :where(main) .unsupported {
   padding: var(--m-space-3);
   background: var(--m-color-target);
   border-radius: var(--m-radius);
@@ -156,9 +160,9 @@ body.m-reader {
     scroll-behavior: smooth;
   }
 }
-.m-reader article,
-.m-reader .ltx_page_main,
-.m-reader .ltx_page_content {
+.m-reader :where(main) article,
+.m-reader :where(main) .ltx_page_main,
+.m-reader :where(main) .ltx_page_content {
   max-width: var(--m-measure);
   margin: 0 auto;
   hyphens: auto;
@@ -178,17 +182,17 @@ body.m-reader {
   --m-measure: 100%;
   --m-figure-max: 100%;
 }
-.m-reader[data-measure='full'] main {
+:where(.m-reader[data-measure='full']) main {
   padding-inline: var(--m-space-5);
 }
-.m-reader .ltx_page_footer,
-.m-reader .ltx_page_logo {
+.m-reader :where(main) .ltx_page_footer,
+.m-reader :where(main) .ltx_page_logo {
   display: none;
 }
-.m-reader [id] {
+.m-reader :where(main) [id] {
   scroll-margin-top: var(--m-space-3);
 }
-.m-reader :target,
+.m-reader :where(main) :target,
 .m-reader .m-flash {
   background: var(--m-color-target);
   box-shadow: 0 0 0 var(--m-space-1) var(--m-color-target);
@@ -200,10 +204,10 @@ body.m-reader {
 .m-reader {
   --m-slash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10.6 8'%3E%3Cpath d='M0 8H3.4L6.4 0H3Z M4.6 8H7.6L10.6 0H7.6Z'/%3E%3C/svg%3E");
 }
-.m-reader .ltx_title_document::after,
-.m-reader .ltx_title_section::before,
-.m-reader .ltx_title_bibliography::before,
-.m-reader .ltx_title_appendix::before {
+.m-reader :where(main) .ltx_title_document::after,
+.m-reader :where(main) .ltx_title_section::before,
+.m-reader :where(main) .ltx_title_bibliography::before,
+.m-reader :where(main) .ltx_title_appendix::before {
   content: '';
   display: inline-block;
   height: 0.47em;
@@ -218,18 +222,18 @@ body.m-reader {
   -webkit-mask: var(--m-slash) center / contain no-repeat;
   mask: var(--m-slash) center / contain no-repeat;
 }
-.m-reader .ltx_title_section::before,
-.m-reader .ltx_title_bibliography::before,
-.m-reader .ltx_title_appendix::before {
+.m-reader :where(main) .ltx_title_section::before,
+.m-reader :where(main) .ltx_title_bibliography::before,
+.m-reader :where(main) .ltx_title_appendix::before {
   margin-right: 0.45em;
   vertical-align: 0.05em;
 }
-.m-reader .ltx_title_document::after {
+.m-reader :where(main) .ltx_title_document::after {
   display: block;
   height: 0.6em;
   margin-top: var(--m-space-3);
 }
-.m-reader .ltx_title {
+.m-reader :where(main) .ltx_title {
   font-family: var(--m-font-heading);
   line-height: 1.25;
   font-weight: 600;
@@ -237,7 +241,7 @@ body.m-reader {
   border: 0;
   padding: 0;
 }
-.m-reader .ltx_title_document {
+.m-reader :where(main) .ltx_title_document {
   font-family: var(--m-font-body);
   font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale) * var(--m-scale) * 1.15);
   font-weight: 600;
@@ -245,42 +249,42 @@ body.m-reader {
   text-align: left;
   margin: var(--m-space-4) 0 var(--m-space-3);
 }
-.m-reader .ltx_title_section,
-.m-reader .ltx_title_bibliography,
-.m-reader .ltx_title_appendix {
+.m-reader :where(main) .ltx_title_section,
+.m-reader :where(main) .ltx_title_bibliography,
+.m-reader :where(main) .ltx_title_appendix {
   font-size: calc(var(--m-size-base) * var(--m-scale) * var(--m-scale));
   margin-top: var(--m-space-5);
 }
-.m-reader .ltx_title_subsection {
+.m-reader :where(main) .ltx_title_subsection {
   font-size: calc(var(--m-size-base) * var(--m-scale));
   margin-top: var(--m-space-4);
 }
-.m-reader .ltx_title_subsubsection,
-.m-reader .ltx_title_paragraph {
+.m-reader :where(main) .ltx_title_subsubsection,
+.m-reader :where(main) .ltx_title_paragraph {
   font-size: var(--m-size-base);
   margin-top: var(--m-space-3);
 }
-.m-reader .ltx_title_paragraph {
+.m-reader :where(main) .ltx_title_paragraph {
   display: inline;
   margin-right: 0.5em;
 }
-.m-reader .ltx_title_paragraph + .ltx_para {
+.m-reader :where(main) .ltx_title_paragraph + .ltx_para {
   display: inline;
 }
-.m-reader .ltx_tag_section,
-.m-reader .ltx_tag_subsection,
-.m-reader .ltx_tag_subsubsection,
-.m-reader .ltx_tag_appendix {
+.m-reader :where(main) .ltx_tag_section,
+.m-reader :where(main) .ltx_tag_subsection,
+.m-reader :where(main) .ltx_tag_subsubsection,
+.m-reader :where(main) .ltx_tag_appendix {
   display: inline-block;
   min-width: 1.4em;
   margin-right: 0.5em;
   color: var(--m-color-accent);
   font-variant-numeric: tabular-nums;
 }
-.m-reader .ltx_title_subsubsection {
+.m-reader :where(main) .ltx_title_subsubsection {
   color: var(--m-color-accent);
 }
-.m-reader .ltx_subtitle {
+.m-reader :where(main) .ltx_subtitle {
   text-align: center;
   font-family: var(--m-font-heading);
   color: var(--m-color-muted);
@@ -288,7 +292,7 @@ body.m-reader {
 }
 
 /* Authors and front matter */
-.m-reader .ltx_authors {
+.m-reader :where(main) .ltx_authors {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
   gap: var(--m-space-3) var(--m-space-4);
@@ -296,81 +300,81 @@ body.m-reader {
   color: var(--m-color-text);
   font-family: var(--m-font-heading);
 }
-.m-reader .ltx_author_before {
+.m-reader :where(main) .ltx_author_before {
   display: none;
 }
-.m-reader .ltx_creator {
+.m-reader :where(main) .ltx_creator {
   display: block;
   flex: 0 1 auto;
 }
-.m-reader .ltx_pubnotes {
+.m-reader :where(main) .ltx_pubnotes {
   font-size: 0.8em;
   line-height: 1.45;
   margin-bottom: var(--m-space-3);
 }
-.m-reader .ltx_personname {
+.m-reader :where(main) .ltx_personname {
   font-family: var(--m-font-heading);
   font-weight: 600;
 }
-.m-reader .ltx_author_notes,
-.m-reader .ltx_contact,
-.m-reader .ltx_pubnotes,
-.m-reader .ltx_dates,
-.m-reader .ltx_keywords {
+.m-reader :where(main) .ltx_author_notes,
+.m-reader :where(main) .ltx_contact,
+.m-reader :where(main) .ltx_pubnotes,
+.m-reader :where(main) .ltx_dates,
+.m-reader :where(main) .ltx_keywords {
   display: block;
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
-.m-reader .ltx_author_notes_content {
+.m-reader :where(main) .ltx_author_notes_content {
   display: block;
 }
-.m-reader .ltx_contact {
+.m-reader :where(main) .ltx_contact {
   display: block;
 }
-.m-reader .ltx_pubnotes {
+.m-reader :where(main) .ltx_pubnotes {
   text-align: left;
   font-family: var(--m-font-heading);
 }
-.m-reader .ltx_contact_name,
-.m-reader .ltx_pubnote .ltx_note_name {
+.m-reader :where(main) .ltx_contact_name,
+.m-reader :where(main) .ltx_pubnote .ltx_note_name {
   display: none;
 }
-.m-reader .ltx_pubnote.ltx_role_conference {
+.m-reader :where(main) .ltx_pubnote.ltx_role_conference {
   color: var(--m-color-text);
   font-weight: 600;
 }
-.m-reader .ltx_pubnote.ltx_role_doi::before,
-.m-reader .ltx_pubnote.ltx_role_isbn::before {
+.m-reader :where(main) .ltx_pubnote.ltx_role_doi::before,
+.m-reader :where(main) .ltx_pubnote.ltx_role_isbn::before {
   content: 'DOI ';
   font-weight: 600;
   letter-spacing: 0.04em;
 }
-.m-reader .ltx_pubnote.ltx_role_isbn::before {
+.m-reader :where(main) .ltx_pubnote.ltx_role_isbn::before {
   content: 'ISBN ';
 }
-.m-reader .ltx_pubnote.ltx_role_ccs {
+.m-reader :where(main) .ltx_pubnote.ltx_role_ccs {
   display: inline-block;
   margin: var(--m-space-1) var(--m-space-1) 0 0;
   padding: 0 var(--m-space-2);
   border: 1px solid var(--m-color-rule);
   border-radius: 999px;
 }
-.m-reader .ltx_pubnote {
+.m-reader :where(main) .ltx_pubnote {
   display: block;
 }
-.m-reader .ltx_pubnote.ltx_role_booktitle {
+.m-reader :where(main) .ltx_pubnote.ltx_role_booktitle {
   display: none;
 }
-.m-reader .ltx_orcidlogo {
+.m-reader :where(main) .ltx_orcidlogo {
   height: 1em;
   width: 1em;
   vertical-align: -0.1em;
 }
-.m-reader .ltx_keywords {
+.m-reader :where(main) .ltx_keywords {
   font-family: var(--m-font-heading);
   margin: var(--m-space-2) 0 var(--m-space-4);
 }
-.m-reader .ltx_keywords .ltx_title {
+.m-reader :where(main) .ltx_keywords .ltx_title {
   display: inline;
   font-size: inherit;
   margin: 0;
@@ -379,7 +383,7 @@ body.m-reader {
   text-transform: uppercase;
   color: var(--m-color-accent);
 }
-.m-reader .ltx_abstract {
+.m-reader :where(main) .ltx_abstract {
   margin: var(--m-space-4) auto;
   padding: var(--m-space-2) var(--m-space-3);
   background: var(--m-color-surface);
@@ -389,11 +393,11 @@ body.m-reader {
   line-height: 1.55;
   hyphens: manual;
 }
-.m-reader .ltx_abstract > :last-child,
-.m-reader .ltx_abstract > :last-child > .ltx_p:last-child {
+.m-reader :where(main) .ltx_abstract > :last-child,
+.m-reader :where(main) .ltx_abstract > :last-child > .ltx_p:last-child {
   margin-bottom: 0;
 }
-.m-reader .ltx_abstract .ltx_title {
+.m-reader :where(main) .ltx_abstract .ltx_title {
   font-size: var(--m-size-small);
   font-weight: 700;
   text-transform: uppercase;
@@ -403,40 +407,40 @@ body.m-reader {
 }
 
 /* Text, paragraphs, lists */
-.m-reader .ltx_p {
+.m-reader :where(main) .ltx_p {
   margin: 0 0 var(--m-space-3);
 }
-.m-reader .ltx_para > .ltx_p:last-child {
+.m-reader :where(main) .ltx_para > .ltx_p:last-child {
   margin-bottom: var(--m-space-3);
 }
-.m-reader .ltx_font_bold {
+.m-reader :where(main) .ltx_font_bold {
   font-weight: 700;
 }
-.m-reader .ltx_font_italic,
-.m-reader .ltx_font_slanted,
-.m-reader .ltx_font_oblique {
+.m-reader :where(main) .ltx_font_italic,
+.m-reader :where(main) .ltx_font_slanted,
+.m-reader :where(main) .ltx_font_oblique {
   font-style: italic;
 }
-.m-reader .ltx_font_smallcaps {
+.m-reader :where(main) .ltx_font_smallcaps {
   font-variant: small-caps;
 }
-.m-reader .ltx_font_typewriter,
-.m-reader .ltx_verbatim,
-.m-reader code {
+.m-reader :where(main) .ltx_font_typewriter,
+.m-reader :where(main) .ltx_verbatim,
+.m-reader :where(main) code {
   font-family: var(--m-font-mono);
   font-size: 0.9em;
 }
-.m-reader .ltx_font_sansserif {
+.m-reader :where(main) .ltx_font_sansserif {
   font-family: var(--m-font-heading);
 }
-.m-reader code.ltx_verbatim {
+.m-reader :where(main) code.ltx_verbatim {
   background: var(--m-color-surface);
   padding: 0.05em 0.3em;
   border-radius: 3px;
 }
-.m-reader pre,
-.m-reader .ltx_listing,
-.m-reader .ltx_verbatim.ltx_block {
+.m-reader :where(main) pre,
+.m-reader :where(main) .ltx_listing,
+.m-reader :where(main) .ltx_verbatim.ltx_block {
   display: block;
   font-family: var(--m-font-mono);
   font-size: 0.85em;
@@ -449,98 +453,98 @@ body.m-reader {
   white-space: pre;
   margin: 0 0 var(--m-space-3);
 }
-.m-reader .ltx_itemize,
-.m-reader .ltx_enumerate,
-.m-reader .ltx_description {
+.m-reader :where(main) .ltx_itemize,
+.m-reader :where(main) .ltx_enumerate,
+.m-reader :where(main) .ltx_description {
   margin: 0 0 var(--m-space-3);
   padding-left: 1.6em;
 }
-.m-reader .ltx_itemize,
-.m-reader .ltx_enumerate {
+.m-reader :where(main) .ltx_itemize,
+.m-reader :where(main) .ltx_enumerate {
   list-style: none;
 }
-.m-reader .ltx_item {
+.m-reader :where(main) .ltx_item {
   margin: 0 0 var(--m-space-1);
   position: relative;
 }
-.m-reader .ltx_itemize > .ltx_item > .ltx_tag_item,
-.m-reader .ltx_enumerate > .ltx_item > .ltx_tag_item {
+.m-reader :where(main) .ltx_itemize > .ltx_item > .ltx_tag_item,
+.m-reader :where(main) .ltx_enumerate > .ltx_item > .ltx_tag_item {
   position: absolute;
   left: -1.6em;
   width: 1.4em;
   text-align: right;
   color: var(--m-color-muted);
 }
-.m-reader .ltx_item > .ltx_para:first-of-type > .ltx_p:first-child {
+.m-reader :where(main) .ltx_item > .ltx_para:first-of-type > .ltx_p:first-child {
   margin-top: 0;
 }
-.m-reader .ltx_description {
+.m-reader :where(main) .ltx_description {
   padding-left: 0;
 }
-.m-reader .ltx_description dt {
+.m-reader :where(main) .ltx_description dt {
   font-weight: 700;
   margin-top: var(--m-space-2);
 }
-.m-reader .ltx_description dd {
+.m-reader :where(main) .ltx_description dd {
   margin-left: 1.6em;
 }
-.m-reader .ltx_centering,
-.m-reader .ltx_align_center {
+.m-reader :where(main) .ltx_centering,
+.m-reader :where(main) .ltx_align_center {
   text-align: center;
 }
-.m-reader .ltx_align_left {
+.m-reader :where(main) .ltx_align_left {
   text-align: left;
 }
-.m-reader .ltx_align_right {
+.m-reader :where(main) .ltx_align_right {
   text-align: right;
 }
-.m-reader .ltx_sup {
+.m-reader :where(main) .ltx_sup {
   vertical-align: super;
   font-size: 0.75em;
 }
 
 /* Figures, captions, tables */
-.m-reader figure.ltx_figure,
-.m-reader figure.ltx_table {
+.m-reader :where(main) figure.ltx_figure,
+.m-reader :where(main) figure.ltx_table {
   display: flex;
   flex-direction: column;
   margin: var(--m-space-4) 0;
 }
-.m-reader figure.ltx_figure > figcaption {
+.m-reader :where(main) figure.ltx_figure > figcaption {
   order: 2;
 }
 /* A widget inside a captioned float: the float's caption is its caption, and
    latexml's empty paragraphs around it take no room. */
-.m-reader figure.ltx_figure p:empty,
-.m-reader figure.ltx_table p:empty {
+.m-reader :where(main) figure.ltx_figure p:empty,
+.m-reader :where(main) figure.ltx_table p:empty {
   display: none;
 }
-.m-reader figure.ltx_figure > figure[data-widget],
-.m-reader figure.ltx_table > figure[data-widget],
-.m-reader figure.ltx_figure_panel > figure[data-widget] {
+.m-reader :where(main) figure.ltx_figure > figure[data-widget],
+.m-reader :where(main) figure.ltx_table > figure[data-widget],
+.m-reader :where(main) figure.ltx_figure_panel > figure[data-widget] {
   margin: 0;
   width: 100%;
 }
-.m-reader figcaption.ltx_caption {
+.m-reader :where(main) figcaption.ltx_caption {
   max-width: none;
   margin: var(--m-space-2) 0 0;
   font-size: var(--m-size-small);
   line-height: 1.45;
   text-align: left;
 }
-.m-reader .ltx_caption .ltx_tag {
+.m-reader :where(main) .ltx_caption .ltx_tag {
   font-weight: 700;
   font-family: var(--m-font-heading);
   color: var(--m-color-accent);
 }
-.m-reader figure.ltx_table > figcaption {
+.m-reader :where(main) figure.ltx_table > figcaption {
   margin: 0 0 var(--m-space-2);
 }
-.m-reader img {
+.m-reader :where(main) img {
   max-width: 100%;
   height: auto;
 }
-.m-reader img.ltx_graphics {
+.m-reader :where(main) img.ltx_graphics {
   display: block;
   margin: 0 auto;
   background: var(--m-paper);
@@ -551,23 +555,23 @@ body.m-reader {
    tiny source as a dot and a huge one overflowing. The float, not the
    pixel count, decides the size; small sources upscale, large ones keep
    their clamp from the generic img rule above. */
-.m-reader figure img.ltx_graphics {
+.m-reader :where(main) figure img.ltx_graphics {
   width: 100%;
   height: auto;
 }
-.m-reader .ltx_flex_figure,
-.m-reader .ltx_flex_cell {
+.m-reader :where(main) .ltx_flex_figure,
+.m-reader :where(main) .ltx_flex_cell {
   display: flex;
   flex-wrap: wrap;
   gap: var(--m-space-3);
   justify-content: center;
 }
-.m-reader .ltx_flex_cell {
+.m-reader :where(main) .ltx_flex_cell {
   flex: 1 1 14rem;
   flex-direction: column;
 }
-.m-reader .ltx_missing_image,
-.m-reader .ltx_missing_figure,
+.m-reader :where(main) .ltx_missing_image,
+.m-reader :where(main) .ltx_missing_figure,
 .m-reader .m-missing {
   display: flex;
   align-items: center;
@@ -587,8 +591,8 @@ body.m-reader {
   text-align: center;
   overflow-wrap: anywhere;
 }
-.m-reader .ltx_tabular,
-.m-reader table.ltx_tabular {
+.m-reader :where(main) .ltx_tabular,
+.m-reader :where(main) table.ltx_tabular {
   display: block;
   max-width: 100%;
   overflow-x: auto;
@@ -597,65 +601,65 @@ body.m-reader {
   font-size: var(--m-size-small);
   font-variant-numeric: tabular-nums;
 }
-.m-reader .ltx_tabular td,
-.m-reader .ltx_tabular th {
+.m-reader :where(main) .ltx_tabular td,
+.m-reader :where(main) .ltx_tabular th {
   padding: 0.25em 0.7em;
   vertical-align: baseline;
 }
-.m-reader .ltx_border_t,
-.m-reader .ltx_border_tt {
+.m-reader :where(main) .ltx_border_t,
+.m-reader :where(main) .ltx_border_tt {
   border-top: 1px solid var(--m-color-text);
 }
-.m-reader .ltx_border_b,
-.m-reader .ltx_border_bb {
+.m-reader :where(main) .ltx_border_b,
+.m-reader :where(main) .ltx_border_bb {
   border-bottom: 1px solid var(--m-color-text);
 }
-.m-reader .ltx_border_l {
+.m-reader :where(main) .ltx_border_l {
   border-left: 1px solid var(--m-color-text);
 }
-.m-reader .ltx_border_r {
+.m-reader :where(main) .ltx_border_r {
   border-right: 1px solid var(--m-color-text);
 }
-.m-reader .ltx_border_tt {
+.m-reader :where(main) .ltx_border_tt {
   border-top-width: 2px;
 }
-.m-reader .ltx_border_bb {
+.m-reader :where(main) .ltx_border_bb {
   border-bottom-width: 2px;
 }
 
 /* Theorems and proofs */
-.m-reader .ltx_theorem,
-.m-reader .ltx_proof,
-.m-reader .ltx_remark {
+.m-reader :where(main) .ltx_theorem,
+.m-reader :where(main) .ltx_proof,
+.m-reader :where(main) .ltx_remark {
   margin: var(--m-space-3) 0;
   padding: var(--m-space-1) 0 var(--m-space-1) var(--m-space-3);
   border-left: 3px solid var(--m-color-rule);
 }
-.m-reader .ltx_theorem {
+.m-reader :where(main) .ltx_theorem {
   border-left-color: var(--m-color-accent);
 }
-.m-reader .ltx_runin {
+.m-reader :where(main) .ltx_runin {
   display: inline;
   margin: 0 0.4em 0 0;
   font-family: inherit;
   font-size: inherit;
 }
-.m-reader .ltx_runin + .ltx_para,
-.m-reader .ltx_runin + .ltx_para > .ltx_p:first-child {
+.m-reader :where(main) .ltx_runin + .ltx_para,
+.m-reader :where(main) .ltx_runin + .ltx_para > .ltx_p:first-child {
   display: inline;
 }
 /* A proof folds: its title is the summary, with a drawn disclosure mark. */
-.m-reader details.ltx_proof > summary {
+.m-reader :where(main) details.ltx_proof > summary {
   display: block;
   width: fit-content;
   list-style: none;
   cursor: pointer;
   border-radius: 2px;
 }
-.m-reader details.ltx_proof > summary::-webkit-details-marker {
+.m-reader :where(main) details.ltx_proof > summary::-webkit-details-marker {
   display: none;
 }
-.m-reader details.ltx_proof > summary::before {
+.m-reader :where(main) details.ltx_proof > summary::before {
   content: '';
   display: inline-block;
   margin-right: 0.45em;
@@ -665,14 +669,14 @@ body.m-reader {
   vertical-align: 0.05em;
   transition: transform 0.15s;
 }
-.m-reader details.ltx_proof[open] > summary::before {
+.m-reader :where(main) details.ltx_proof[open] > summary::before {
   transform: rotate(90deg);
 }
-.m-reader details.ltx_proof > summary:focus-visible {
+.m-reader :where(main) details.ltx_proof > summary:focus-visible {
   outline: 2px solid var(--m-color-accent);
   outline-offset: 2px;
 }
-.m-reader details.ltx_proof > summary .ltx_runin {
+.m-reader :where(main) details.ltx_proof > summary .ltx_runin {
   margin: 0;
 }
 /* A proof's closing mark, drawn instead of the qed glyph (U+220E renders
@@ -686,10 +690,10 @@ body.m-reader {
 }
 
 /* Math */
-.m-reader math {
+.m-reader :where(main) math {
   font-family: var(--m-font-math);
 }
-.m-reader math[display='block'] {
+.m-reader :where(main) math[display='block'] {
   display: block;
   display: block math;
   text-align: center;
@@ -699,24 +703,24 @@ body.m-reader {
   max-width: 100%;
   padding: var(--m-space-1) 0;
 }
-.m-reader table.ltx_equation,
-.m-reader table.ltx_eqn_table {
+.m-reader :where(main) table.ltx_equation,
+.m-reader :where(main) table.ltx_eqn_table {
   width: 100%;
   margin: var(--m-space-3) 0;
   border-collapse: collapse;
   table-layout: fixed;
 }
-.m-reader .ltx_eqn_cell {
+.m-reader :where(main) .ltx_eqn_cell {
   padding: 0;
   overflow-x: auto;
   overflow-y: hidden;
   text-align: center;
 }
-.m-reader .ltx_eqn_center_padleft,
-.m-reader .ltx_eqn_center_padright {
+.m-reader :where(main) .ltx_eqn_center_padleft,
+.m-reader :where(main) .ltx_eqn_center_padright {
   width: 0;
 }
-.m-reader .ltx_eqno {
+.m-reader :where(main) .ltx_eqno {
   width: 3.5em;
   text-align: right;
   color: var(--m-color-muted);
@@ -724,40 +728,40 @@ body.m-reader {
 }
 
 /* Citations, references, bibliography, footnotes */
-.m-reader .ltx_cite {
+.m-reader :where(main) .ltx_cite {
   font-style: normal;
 }
-.m-reader a.ltx_ref {
+.m-reader :where(main) a.ltx_ref {
   text-decoration-thickness: 1px;
   text-underline-offset: 0.15em;
 }
-.m-reader a.ltx_url,
-.m-reader a.ltx_href {
+.m-reader :where(main) a.ltx_url,
+.m-reader :where(main) a.ltx_href {
   overflow-wrap: anywhere;
 }
-.m-reader .ltx_biblist {
+.m-reader :where(main) .ltx_biblist {
   list-style: none;
   margin: 0;
   padding: 0;
   font-size: var(--m-size-small);
   line-height: 1.5;
 }
-.m-reader .ltx_bibitem {
+.m-reader :where(main) .ltx_bibitem {
   margin: 0 0 var(--m-space-2);
   padding-left: 2.6em;
   text-indent: -2.6em;
 }
-.m-reader .ltx_bibitem .ltx_tag_bibitem {
+.m-reader :where(main) .ltx_bibitem .ltx_tag_bibitem {
   display: inline-block;
   min-width: 2.2em;
   margin-right: 0.4em;
   color: var(--m-color-muted);
   text-indent: 0;
 }
-.m-reader .ltx_bibblock {
+.m-reader :where(main) .ltx_bibblock {
   text-indent: 0;
 }
-.m-reader .ltx_bib_title {
+.m-reader :where(main) .ltx_bib_title {
   font-style: italic;
 }
 /* A citation's preview card: its bibliography entry, beside the link. */
@@ -781,32 +785,32 @@ body.m-reader {
   margin-right: 0.4em;
   color: var(--m-color-muted);
 }
-.m-reader .ltx_note_outer {
+.m-reader :where(main) .ltx_note_outer {
   display: contents;
 }
-.m-reader .ltx_note_content {
+.m-reader :where(main) .ltx_note_content {
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
-.m-reader .ltx_note_content::before {
+.m-reader :where(main) .ltx_note_content::before {
   content: ' [';
 }
-.m-reader .ltx_note_content::after {
+.m-reader :where(main) .ltx_note_content::after {
   content: ']';
 }
-.m-reader .ltx_note_content > .ltx_note_mark,
-.m-reader .ltx_note_content > .ltx_tag_note {
+.m-reader :where(main) .ltx_note_content > .ltx_note_mark,
+.m-reader :where(main) .ltx_note_content > .ltx_tag_note {
   display: none;
 }
-.m-reader .ltx_note > .ltx_note_mark,
-.m-reader a.m-note-ref {
+.m-reader :where(main) .ltx_note > .ltx_note_mark,
+.m-reader :where(main) a.m-note-ref {
   font-size: 0.75em;
   font-family: var(--m-font-heading);
   vertical-align: super;
   line-height: 0;
   margin-left: 1px;
 }
-.m-reader.m-notes-on .ltx_note_outer {
+.m-reader.m-notes-on :where(main) .ltx_note_outer {
   display: none;
 }
 .m-reader .m-notes ol {
@@ -835,12 +839,12 @@ body.m-reader {
 }
 
 /* acmart's license note is a mark and a bare word, not a footnote */
-.m-reader .ltx_note.ltx_role_cc-license {
+.m-reader :where(main) .ltx_note.ltx_role_cc-license {
   display: none;
 }
 
 /* Visible markers for what went wrong */
-.m-reader .ltx_ERROR {
+.m-reader :where(main) .ltx_ERROR {
   font-family: var(--m-font-mono);
   font-size: 0.9em;
   color: var(--m-color-error);
@@ -983,25 +987,27 @@ body.m-reader {
   border-left-color: var(--m-color-accent);
   font-weight: 600;
 }
-@media (max-width: 1099px) {
+@container m-main (width < 62rem) {
   .m-reader .m-contents > ol {
     max-height: 50vh;
     overflow-y: auto;
   }
 }
-@media (min-width: 1100px) {
-  .m-reader article.m-has-contents {
+/* From 62rem of main (a 1024px window, standalone) the contents list fits
+   beside a full measure of text. */
+@container m-main (width >= 62rem) {
+  .m-reader :where(main) article.m-has-contents {
     display: grid;
     grid-template-columns: 15rem minmax(0, var(--m-measure));
     column-gap: var(--m-space-5);
     justify-content: center;
     max-width: none;
   }
-  .m-reader article.m-has-contents > * {
+  .m-reader :where(main) article.m-has-contents > * {
     grid-column: 2;
     min-width: 0;
   }
-  .m-reader article.m-has-contents > .m-contents {
+  .m-reader :where(main) article.m-has-contents > .m-contents {
     grid-column: 1;
     grid-row: 1 / span 200;
     align-self: start;
@@ -1033,13 +1039,13 @@ body.m-reader {
 }
 
 @media (max-width: 600px) {
-  .m-reader main {
+  :where(.m-reader) main {
     padding: var(--m-space-3) var(--m-space-3) var(--m-space-5);
   }
   .m-reader {
     --m-size-base: 1rem;
   }
-  .m-reader .ltx_abstract {
+  .m-reader :where(main) .ltx_abstract {
     margin-left: calc(-1 * var(--m-space-2));
     margin-right: calc(-1 * var(--m-space-2));
   }
@@ -1095,50 +1101,50 @@ body.m-reader {
     --m-color-error: #b3261e;
   }
   .m-reader .m-contents,
-  .m-reader noscript {
+  .m-reader :where(main) noscript {
     display: none;
   }
   .m-reader main,
-  .m-reader article.m-has-contents {
+  .m-reader :where(main) article.m-has-contents {
     display: block;
     max-width: none;
     padding: 0;
   }
-  .m-reader article,
-  .m-reader .ltx_page_main,
-  .m-reader .ltx_page_content {
+  .m-reader :where(main) article,
+  .m-reader :where(main) .ltx_page_main,
+  .m-reader :where(main) .ltx_page_content {
     max-width: none;
   }
-  .m-reader .frame iframe {
+  .m-reader :where(main) .frame iframe {
     display: none;
   }
   /* Print shows the poster: back to its own aspect. */
-  .m-reader .frame.sized {
+  .m-reader :where(main) .frame.sized {
     height: auto !important;
     aspect-ratio: var(--ar, 4/3);
   }
-  .m-reader figure.live .poster {
+  .m-reader :where(main) figure.live .poster {
     display: block;
   }
-  .m-reader a {
+  .m-reader :where(main) a {
     color: inherit;
     text-decoration: none;
   }
-  .m-reader figure,
-  .m-reader .ltx_theorem,
-  .m-reader .ltx_bibitem {
+  .m-reader :where(main) figure,
+  .m-reader :where(main) .ltx_theorem,
+  .m-reader :where(main) .ltx_bibitem {
     break-inside: avoid;
   }
-  .m-reader .ltx_title {
+  .m-reader :where(main) .ltx_title {
     break-after: avoid;
   }
-  .m-reader :target,
+  .m-reader :where(main) :target,
   .m-reader .m-flash {
     background: none;
     box-shadow: none;
   }
   .m-reader .m-cite-card,
-  .m-reader details.ltx_proof > summary::before {
+  .m-reader :where(main) details.ltx_proof > summary::before {
     display: none;
   }
 }
@@ -1146,14 +1152,14 @@ body.m-reader {
 /* Live equations: the controls under an inline one (reader.js), and the
    frame of a mode=widget one, whose poster is the equation itself: the
    frame takes the equation's height until the widget reports its own. */
-.m-reader figure.m-liveeq-widget {
+.m-reader :where(main) figure.m-liveeq-widget {
   margin: var(--m-space-3) 0;
 }
-.m-reader figure.m-liveeq-widget .frame {
+.m-reader :where(main) figure.m-liveeq-widget .frame {
   width: 100%;
   aspect-ratio: auto;
 }
-.m-reader figure.m-liveeq-widget .frame .poster {
+.m-reader :where(main) figure.m-liveeq-widget .frame .poster {
   background: none;
 }
 .m-liveeq-controls {
