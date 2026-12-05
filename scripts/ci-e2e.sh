@@ -4,8 +4,8 @@
 # the one list of them; each e2e/<suite>-run.sh header says what it proves.
 # Stops at the first failing suite and exits non-zero.
 # Needs what the suites' headers name: the engine and its format dumps
-# from scripts/build-engine.sh, python3 with jsonschema, npm ci and
-# playwright-core's three browsers, Xvfb, and openssl. Linux only.
+# from scripts/build-engine.sh, python3 with jsonschema, npm ci, Xvfb, and
+# openssl. Linux only. It fetches playwright-core's three browsers if missing.
 #   sh scripts/ci-e2e.sh [suite...]     default: every suite
 # CI_E2E_LOGS=<dir> keeps each suite's output as <suite>.log (default: a temp
 # dir, removed on exit); CI_E2E_TIMEOUT caps each suite in seconds (1800).
@@ -61,6 +61,11 @@ if [ -e "$COPY" ]; then
     cmp -s "$COPY" "$ENGINE" || die "$COPY differs from $ENGINE: touch $ENGINE and rebuild"
 fi
 say "engine: $(sha256sum "$ENGINE" | cut -c1-16)"
+
+# The browser builds the installed playwright-core drives: only the missing
+# ones download, so a playwright-core bump brings its browsers along.
+npx --no-install playwright-core install chromium firefox webkit >/dev/null \
+    || die "cannot install playwright-core's browsers: run npm ci"
 
 for s in "$@"; do
     log="$LOGS/$s.log"

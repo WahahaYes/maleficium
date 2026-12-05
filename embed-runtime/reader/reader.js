@@ -103,17 +103,25 @@ var mfwParams = (function () {
   var themes = island('mfw-theme');
   var dark = window.matchMedia('(prefers-color-scheme: dark)');
   // The colour mode is the reader's choice, kept in this browser: system
-  // (prefers-color-scheme), light or dark. An embedding app drives it
-  // instead with an `article-mode` message, and the page's toggle steps
-  // aside (see below).
+  // (prefers-color-scheme), light or dark. A host page with a control of
+  // its own sets `data-m-mode` on <html> before the reader starts, and an
+  // app framing the page sends an `article-mode` message; either way the
+  // page's toggle steps aside and nothing is stored (see below).
   var MODES = ['system', 'light', 'dark'];
   var MODE_KEY = 'mfw-reader-mode';
+  var HOST_MODE = 'data-m-mode';
+  var root = document.documentElement;
+  var hosted = MODES.indexOf(root.getAttribute(HOST_MODE)) >= 0;
   var choice = 'system';
-  try {
-    var saved = window.localStorage.getItem(MODE_KEY);
-    if (MODES.indexOf(saved) >= 0) choice = saved;
-  } catch (_) {
-    // No storage (a sandboxed frame, a file:// page in some browsers).
+  if (hosted) {
+    choice = root.getAttribute(HOST_MODE);
+  } else {
+    try {
+      var saved = window.localStorage.getItem(MODE_KEY);
+      if (MODES.indexOf(saved) >= 0) choice = saved;
+    } catch (_) {
+      // No storage (a sandboxed frame, a file:// page in some browsers).
+    }
   }
   function mode() {
     if (choice !== 'system') return choice;
@@ -441,7 +449,16 @@ var mfwParams = (function () {
     label();
     applyMode();
   });
+  toggle.hidden = hosted;
   body.appendChild(toggle);
+  // The host page's own control: follow its attribute as it changes.
+  if (hosted)
+    new MutationObserver(function () {
+      var m = root.getAttribute(HOST_MODE);
+      if (MODES.indexOf(m) < 0 || m === choice) return;
+      choice = m;
+      applyMode();
+    }).observe(root, { attributes: true, attributeFilter: [HOST_MODE] });
   // An embedding app (the in-app Article tab) sets the mode itself; only
   // the parent is heard, and its choice is not stored here.
   window.addEventListener('message', function (e) {
@@ -1104,7 +1121,13 @@ var mfwParams = (function () {
   });
   if (!items.length) return;
   article.classList.add('m-has-contents');
-  var wide = window.matchMedia('(min-width: 1100px)');
+  // Wide is room in the main element (a host may make it narrower than the window):
+  // reader.css's container query lays the contents beside the text, making
+  // the article a grid, and the script follows what the stylesheet chose.
+  var wide = { matches: false };
+  function isWide() {
+    return window.getComputedStyle(article).display === 'grid';
+  }
   var title = nav.querySelector('.m-contents-title');
   var toggle = null;
   if (title) {
@@ -1120,10 +1143,13 @@ var mfwParams = (function () {
     nav.classList.toggle('m-collapsed', on);
     if (toggle) toggle.setAttribute('aria-expanded', on ? 'false' : 'true');
   }
+  wide.matches = isWide();
   collapse(!wide.matches);
-  wide.addEventListener('change', function () {
+  new ResizeObserver(function () {
+    if (isWide() === wide.matches) return;
+    wide.matches = !wide.matches;
     collapse(!wide.matches);
-  });
+  }).observe(article.closest('main') || article);
   if (toggle)
     toggle.addEventListener('click', function () {
       if (!wide.matches) collapse(!nav.classList.contains('m-collapsed'));

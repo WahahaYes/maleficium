@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changes
+
+- **A site can set an exported paper in its own pages.** The reader page promises one `</main>` as well as `<main>`, both directly inside `<body>`, so a host can add a masthead before the paper and a footer after it, and the reader's styles stay inside `<main>` and its own `m-` elements, so they leave that chrome alone. The host sets `<main>`'s width and padding, and the paper lays itself out in that width: the contents list moves beside the text when `<main>`, not the window, has room for it. The "Made with Maleficium" line now ends `<main>`, above anything a host adds after it. A host with its own light and dark control sets `data-m-mode` on `<html>`; the reader follows it and hides its own mode button. See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
+
+### Fixes
+
+- **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.
+
 ## 0.5.0 - 2026-12-04
 
 ### Changes

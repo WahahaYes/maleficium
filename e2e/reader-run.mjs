@@ -80,7 +80,9 @@ const MIME = {
 };
 
 // One static host per bundle, plus a listener that must never be reached.
-// `nocsp` serves the same index.html with its reader CSP meta removed.
+// `nocsp` serves the same index.html with its reader CSP meta removed, and
+// `hosted` with a host's head script that sets the colour mode to dark and
+// a host's header before <main>.
 const leaks = [];
 const leakServer = createServer((req, res) => {
   leaks.push(req.url);
@@ -98,10 +100,21 @@ function host(root, indexFile) {
     let rel = decodeURIComponent(url.pathname);
     let body;
     let type = 'text/html';
-    if (rel === '/' || rel === '/index.html' || rel === '/nocsp.html') {
+    if (rel === '/' || rel === '/index.html' || rel === '/nocsp.html' || rel === '/hosted.html') {
       body = readFileSync(indexFile, 'utf8');
       if (rel === '/nocsp.html') {
         body = body.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+      }
+      if (rel === '/hosted.html') {
+        body = body
+          .replace(
+            '</title>',
+            `</title><script>document.documentElement.setAttribute('data-m-mode', 'dark')</script>`,
+          )
+          .replace(
+            '<main>',
+            '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
+          );
       }
     } else {
       const p = join(root, normalize(rel));
@@ -508,6 +521,98 @@ check(
   folder.requests.join(','),
 );
 await fH.ctx.close();
+
+// ---- a host page that sets the colour mode itself ----
+// The host's head script sets data-m-mode before the reader starts: the
+// page follows it, the reader's own toggle is hidden, nothing is stored,
+// and a later change to the attribute repaints the page.
+{
+  const ctx = await browser.newContext({ colorScheme: 'light' });
+  const page = await ctx.newPage();
+  await page.goto(`${folder.origin}/hosted.html`);
+  const state = () =>
+    page.evaluate(() => ({
+      theme: document.body.getAttribute('data-theme'),
+      toggle: document.querySelector('.m-mode')?.hidden,
+      stored: localStorage.getItem('mfw-reader-mode'),
+    }));
+  const first = await until(async () => {
+    const s = await state();
+    return s.theme ? s : null;
+  }, 10_000);
+  check(
+    'hosted: the host-set dark mode wins over a light system, with the toggle hidden',
+    first?.theme === 'dark' && first.toggle === true && first.stored === null,
+    JSON.stringify(first),
+  );
+  const chrome = await page.evaluate(() => {
+    const css = (el) => getComputedStyle(el);
+    const host = document.querySelector('.host-chrome');
+    const own = document.querySelector('main article a, main a');
+    return {
+      maxWidth: css(host).maxWidth,
+      hostLink: css(host.querySelector('a')).color,
+      readerLink: own && css(own).color,
+      // The reader sets its h1 margin to 0; the host's keeps the browser's.
+      hostH1Margin: css(host.querySelector('h1')).marginTop,
+    };
+  });
+  check(
+    "hosted: the reader's rules leave the host's header beside main alone",
+    chrome.maxWidth === 'none' &&
+      chrome.hostLink !== chrome.readerLink &&
+      chrome.hostH1Margin !== '0px',
+    JSON.stringify(chrome),
+  );
+  // The host sizes main with a plain rule, and the paper lays itself out in
+  // main's width, not the window's (1280px here).
+  const layout = () =>
+    page.evaluate(() => ({
+      grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
+      collapsed: document.querySelector('.m-contents')?.classList.contains('m-collapsed'),
+    }));
+  const hostWidth = (rule) =>
+    page.evaluate((rule) => {
+      let s = document.getElementById('host-width');
+      if (!s) {
+        s = document.createElement('style');
+        s.id = 'host-width';
+        document.body.append(s);
+      }
+      s.textContent = rule;
+    }, rule);
+  await hostWidth('main { max-width: 30rem }');
+  const narrow = await until(async () => {
+    const l = await layout();
+    return !l.grid && l.collapsed ? l : null;
+  }, 5000);
+  check(
+    'hosted: in a narrow host main the contents sit above the text, collapsed',
+    !!narrow,
+    JSON.stringify(await layout()),
+  );
+  await hostWidth('main { max-width: 80rem }');
+  const roomy = await until(async () => {
+    const l = await layout();
+    return l.grid && !l.collapsed ? l : null;
+  }, 5000);
+  check(
+    'hosted: widening main puts the contents beside the text again',
+    !!roomy,
+    JSON.stringify(await layout()),
+  );
+  await page.evaluate(() => document.documentElement.setAttribute('data-m-mode', 'light'));
+  const light = await until(async () => {
+    const s = await state();
+    return s.theme === 'light' ? s : null;
+  }, 5000);
+  check(
+    'hosted: the page follows the host changing the attribute, storing nothing',
+    light?.stored === null,
+    JSON.stringify(light ?? (await state())),
+  );
+  await ctx.close();
+}
 
 const fF = await browser.newContext();
 const fFP = await fF.newPage();

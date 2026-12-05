@@ -179,13 +179,14 @@ pub(super) fn render(r: &Reader) -> String {
         ));
     }
     page.push_str(r.article);
-    page.push_str("</main>");
-    // The colophon mirrors the PDF footer mark; it is reader chrome, so it
-    // holds in every profile and prints.
+    // The colophon mirrors the PDF footer mark. It ends the paper, inside
+    // main, so a host's chrome after main follows it; it holds in every
+    // profile and prints.
     let mark = base64::engine::general_purpose::STANDARD.encode(MARK);
     page.push_str(&format!(
         "<footer class=\"m-colophon\"><a class=\"m-made-with\" href=\"{HOME}\" target=\"_blank\" rel=\"noopener noreferrer\"><img class=\"m-mark\" alt=\"Maleficium\" src=\"data:image/svg+xml;base64,{mark}\"><span class=\"m-made-with-text\">Made with Maleficium</span></a></footer>"
     ));
+    page.push_str("</main>");
     page.push_str(r.islands);
     let mut theme = r.theme.json();
     if !r.plates.is_empty() {
@@ -382,9 +383,47 @@ mod tests {
     }
 
     #[test]
+    fn the_reader_rules_reach_only_main_and_its_own_classes() {
+        // A host puts its chrome in <body> beside <main>: no reader rule may
+        // style it. Below .m-reader every selector goes through main or an
+        // m- class, or is main's own box, which a host overrides; outside it
+        // only box-sizing, smooth scrolling and m- classes.
+        let css = regex::Regex::new(r"(?s)/\*.*?\*/")
+            .unwrap()
+            .replace_all(CSS, "");
+        let reader =
+            regex::Regex::new(r"^(?:body)?\.m-reader\S*$|^:where\(\.m-reader[^)]*\) main$")
+                .unwrap();
+        let scoped =
+            regex::Regex::new(r"^(?:body)?\.m-reader\S*\s+(?::where\(main\)|main\b|\.m-)").unwrap();
+        let mut stray = Vec::new();
+        for prelude in regex::Regex::new(r"([^{};]+)\{")
+            .unwrap()
+            .captures_iter(&css)
+        {
+            let prelude = prelude[1].trim();
+            if prelude.starts_with('@') {
+                continue;
+            }
+            for sel in prelude
+                .split(',')
+                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            {
+                let own = reader.is_match(&sel) || scoped.is_match(&sel);
+                let page_wide = matches!(sel.as_str(), "*" | "html")
+                    || (sel.starts_with(".m-") && !sel.starts_with(".m-reader"));
+                if !own && !page_wide {
+                    stray.push(sel);
+                }
+            }
+        }
+        assert!(stray.is_empty(), "reader rules outside main: {stray:?}");
+    }
+
+    #[test]
     fn the_host_anchors_hold_in_every_profile() {
-        // A host freezes an export and adds its own head tags and back link
-        // at build time: these four anchors are a promise kept across bundle
+        // A host freezes an export and adds its own head tags and chrome
+        // at build time: these anchors are a promise kept across bundle
         // formats, so a format bump never moves them.
         for folder in [false, true] {
             let h = page(folder);
@@ -396,6 +435,24 @@ mod tests {
             // 2. Exactly one bare main start tag: hosts insert after it.
             assert_eq!(h.matches("<main").count(), 1, "{folder}");
             assert_eq!(h.matches("<main>").count(), 1, "{folder}");
+            // ...and one end tag, both children of body: hosts wrap main in
+            // their own layout and add chrome before and after it.
+            assert_eq!(h.matches("</main>").count(), 1, "{folder}");
+            let body = h.find("<body").unwrap();
+            assert!(
+                h[body..].split_once('>').unwrap().1.starts_with("<main>"),
+                "{folder}"
+            );
+            let after = &h[h.find("</main>").unwrap() + "</main>".len()..];
+            assert!(
+                after.starts_with('<') && !after.starts_with("</"),
+                "{folder}: {after:.40}"
+            );
+            // The colophon ends main, so a host's footer comes after it.
+            assert!(
+                h.contains("Made with Maleficium</span></a></footer></main>"),
+                "{folder}"
+            );
             // 3. The version note, which a host may remove.
             assert!(h.contains("<p class=\"m-version\">"), "{folder}");
             // 4. The policy is first in head and allows inline styles, so a
