@@ -10,7 +10,7 @@ fn no_markers_resolve_the_defaults_and_change_nothing() {
     let s = scan(html);
     assert_eq!(
         (s.flags.contents, s.flags.pdf_note, s.flags.measure),
-        (true, true, Measure::Default)
+        (Contents::Left, true, Measure::Default)
     );
     assert_eq!(s.html, html);
     assert!(s.warnings.is_empty());
@@ -22,7 +22,7 @@ fn valid_markers_resolve_and_are_stripped() {
     let s = scan(&html);
     assert_eq!(
         (s.flags.contents, s.flags.pdf_note, s.flags.measure),
-        (false, false, Measure::Wide)
+        (Contents::Off, false, Measure::Wide)
     );
     assert_eq!(s.html, "<article><p>One.</p><p>Two.</p></article>");
     assert!(s.warnings.is_empty(), "{:?}", s.warnings);
@@ -69,12 +69,12 @@ fn the_last_pdf_note_marker_wins() {
 fn the_last_valid_marker_of_each_kind_wins() {
     let html = "<span class=\"m-flag m-flag-contents-off\"></span>\
         <span class=\"m-flag m-flag-measure-narrow\"></span>\
-        <span class=\"m-flag m-flag-contents-on\"></span>\
+        <span class=\"m-flag m-flag-contents-top\"></span>\
         <span class=\"m-flag m-flag-measure-default\"></span>";
     let s = scan(html);
     assert_eq!(
         (s.flags.contents, s.flags.measure),
-        (true, Measure::Default)
+        (Contents::Top, Measure::Default)
     );
     assert!(!s.html.contains("m-flag"));
     assert!(s.warnings.is_empty());
@@ -87,7 +87,7 @@ fn an_unknown_token_falls_back_with_a_warning_and_never_coerces() {
     );
     let s = scan(&html);
     // The hostile marker votes nothing; the later valid one still applies.
-    assert!(!s.flags.contents);
+    assert_eq!(s.flags.contents, Contents::Off);
     assert_eq!(s.flags.measure, Measure::Default);
     assert_eq!(s.warnings.len(), 1);
     assert!(
@@ -103,7 +103,7 @@ fn a_marker_naming_no_flag_warns_and_is_stripped() {
     let s = scan("<p>A.</p><span class=\"m-flag\"></span><p>B.</p>");
     assert_eq!(
         (s.flags.contents, s.flags.measure),
-        (true, Measure::Default)
+        (Contents::Left, Measure::Default)
     );
     assert_eq!(s.html, "<p>A.</p><p>B.</p>");
     assert_eq!(s.warnings.len(), 1);
@@ -114,7 +114,11 @@ fn a_marker_naming_no_flag_warns_and_is_stripped() {
 fn a_marker_holding_text_sets_nothing_and_keeps_its_text() {
     let html = format!("<p>A.</p><span class=\"m-flag m-flag-contents-off\">kept</span>{WIDE}");
     let s = scan(&html);
-    assert!(s.flags.contents, "a non-empty marker never votes");
+    assert_eq!(
+        s.flags.contents,
+        Contents::Left,
+        "a non-empty marker never votes"
+    );
     assert_eq!(s.flags.measure, Measure::Wide);
     assert_eq!(s.html, "<p>A.</p>kept");
     assert_eq!(s.warnings.len(), 1);
@@ -125,7 +129,7 @@ fn a_marker_holding_text_sets_nothing_and_keeps_its_text() {
 fn an_unclosed_marker_warns_and_is_left_in_place() {
     let html = "<p>A.</p><span class=\"m-flag m-flag-contents-off\">";
     let s = scan(html);
-    assert!(s.flags.contents);
+    assert_eq!(s.flags.contents, Contents::Left);
     assert_eq!(s.html, html);
     assert_eq!(s.warnings.len(), 1);
     assert!(s.warnings[0].contains("unclosed"), "{}", s.warnings[0]);
@@ -139,7 +143,7 @@ fn markers_in_comments_and_raw_text_are_inert() {
     let s = scan(html);
     assert_eq!(
         (s.flags.contents, s.flags.measure),
-        (true, Measure::Default)
+        (Contents::Left, Measure::Default)
     );
     assert_eq!(s.html, html);
     assert!(s.warnings.is_empty());
@@ -149,7 +153,7 @@ fn markers_in_comments_and_raw_text_are_inert() {
 fn quoted_brackets_in_attributes_do_not_confuse_the_scan() {
     let html = "<p title=\"a < b\">One.</p><span class=\"m-flag m-flag-contents-off\" data-x=\"a>b\"></span>";
     let s = scan(html);
-    assert!(!s.flags.contents);
+    assert_eq!(s.flags.contents, Contents::Off);
     assert_eq!(s.html, "<p title=\"a < b\">One.</p>");
     assert!(s.warnings.is_empty());
 }

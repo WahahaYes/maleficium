@@ -19,8 +19,8 @@
 // Macros of the .sty and what they become here:
 //   \interactive, \interactiveruntime   placeholder, arguments read
 //                       verbatim and dropped (custom: any runtime's widget)
-//   \maleficiumcontents{on|off}             one empty flag marker per call:
-//                       <ltx:text class="m-flag m-flag-contents-on|off"/>
+//   \maleficiumcontents{left|top|off}       one empty flag marker per call:
+//                       <ltx:text class="m-flag m-flag-contents-left|top|off"/>
 //   \maleficiumreaderpdfnote{on|off}        one empty flag marker per call:
 //                       <ltx:text class="m-flag m-flag-pdfnote-on|off"/>
 //   \maleficiummeasure{narrow|default|wide|full}  one empty flag marker per call:
@@ -84,12 +84,12 @@ DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text cl
 
 DefConstructor("\\maleficiumcontents Semiverbatim", |document, v| {
   let s = ToString(v);
-  if s == "on" || s == "off" {
+  if s == "left" || s == "top" || s == "off" {
     document.openElement("ltx:text");
     document.setAttribute("class", "m-flag m-flag-contents-" + s);
     document.closeElement("ltx:text");
   } else {
-    Error("maleficium", "maleficiumcontents", "contents flag `" + s + "' must be on or off");
+    Error("maleficium", "maleficiumcontents", "contents flag `" + s + "' must be left, top or off");
   }
 });
 

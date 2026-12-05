@@ -1099,12 +1099,14 @@ var mfwParams = (function () {
   });
 
   // Contents: the list is in the page already (the article carries its own
-  // `nav.m-contents`, which reads with scripts off). Here it only gains a
-  // collapse on narrow screens and a marker on the section in view.
-  // Defensive: the exporter omits the nav when paper.reader.contents is
-  // false, but a preview reuse may carry one anyway.
+  // `nav.m-contents`, which reads with scripts off, above the text). Here it
+  // gains its place, a collapse when above the text and a marker on the
+  // section in view. paper.reader.contents is left (beside the text when
+  // main has room), top (always above) or off. Defensive: the exporter omits
+  // the nav when it is off, but a preview reuse may carry one anyway.
+  var place = (manifest.paper && manifest.paper.reader && manifest.paper.reader.contents) || 'left';
   var nav = article.querySelector('nav.m-contents');
-  if (nav && manifest.paper && manifest.paper.reader && manifest.paper.reader.contents === false) {
+  if (nav && place === 'off') {
     nav.remove();
   }
   nav = article.querySelector('nav.m-contents');
@@ -1120,7 +1122,7 @@ var mfwParams = (function () {
     items.push({ id: id, h: h });
   });
   if (!items.length) return;
-  article.classList.add('m-has-contents');
+  if (place !== 'top') article.classList.add('m-has-contents');
   // Wide is room in the main element (a host may make it narrower than the window):
   // reader.css's container query lays the contents beside the text, making
   // the article a grid, and the script follows what the stylesheet chose.

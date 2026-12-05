@@ -71,9 +71,9 @@
           "required": ["contents", "measure"],
           "properties": {
             "contents": {
-              "type": "boolean",
-              "default": true,
-              "description": "whether the article shows its contents list; false omits the nav"
+              "enum": ["left", "top", "off"],
+              "default": "left",
+              "description": "where the article shows its contents list: left beside the text when main has room and above it, collapsed, otherwise; top above the text, collapsed, at any width; off omits the nav"
             },
             "measure": {
               "enum": ["narrow", "default", "wide", "full"],

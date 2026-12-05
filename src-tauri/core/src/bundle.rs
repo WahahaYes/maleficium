@@ -1563,14 +1563,17 @@ fn validator() -> Result<jsonschema::Validator, String> {
 pub fn validate_manifest(m: &Value) -> Result<(), String> {
     // paper.reader: closed shapes with named errors (the schema repeats
     // them). Absent means a bundle from before flags existed: still valid.
-    // A boolean is strict: no number or string coerces to it.
     let reader = &m["paper"]["reader"];
     if !reader.is_null() {
         let obj = reader
             .as_object()
             .ok_or_else(|| "paper.reader is not an object".to_string())?;
-        if !obj.get("contents").is_some_and(Value::is_boolean) {
-            return Err("paper.reader.contents is not a boolean".to_string());
+        if !obj
+            .get("contents")
+            .and_then(Value::as_str)
+            .is_some_and(|s| matches!(s, "left" | "top" | "off"))
+        {
+            return Err("paper.reader.contents is not left, top or off".to_string());
         }
         if !obj
             .get("measure")
@@ -2560,11 +2563,11 @@ fn export_inner(
         &conversion.errors,
         &article.issues,
     ));
-    // `contents: false` omits the nav (not-emit), rather than hiding it.
-    let article_html = if flag_scan.flags.contents {
-        article.html
-    } else {
+    // `contents: off` omits the nav (not-emit), rather than hiding it.
+    let article_html = if flag_scan.flags.contents == flags::Contents::Off {
         flags::omit_contents(&article.html)
+    } else {
+        article.html
     };
 
     let mut paper = Map::new();
@@ -2591,7 +2594,7 @@ fn export_inner(
     paper.insert(
         "reader".into(),
         json!({
-            "contents": flag_scan.flags.contents,
+            "contents": flag_scan.flags.contents.token(),
             "measure": flag_scan.flags.measure.token(),
         }),
     );

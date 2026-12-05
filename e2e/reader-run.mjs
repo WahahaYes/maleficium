@@ -82,7 +82,8 @@ const MIME = {
 // One static host per bundle, plus a listener that must never be reached.
 // `nocsp` serves the same index.html with its reader CSP meta removed, and
 // `hosted` with a host's head script that sets the colour mode to dark and
-// a host's header before <main>.
+// a host's header before <main>; `top` with paper.reader.contents set to top
+// in its manifest.
 const leaks = [];
 const leakServer = createServer((req, res) => {
   leaks.push(req.url);
@@ -100,10 +101,19 @@ function host(root, indexFile) {
     let rel = decodeURIComponent(url.pathname);
     let body;
     let type = 'text/html';
-    if (rel === '/' || rel === '/index.html' || rel === '/nocsp.html' || rel === '/hosted.html') {
+    if (
+      rel === '/' ||
+      rel === '/index.html' ||
+      rel === '/nocsp.html' ||
+      rel === '/hosted.html' ||
+      rel === '/top.html'
+    ) {
       body = readFileSync(indexFile, 'utf8');
       if (rel === '/nocsp.html') {
         body = body.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
+      }
+      if (rel === '/top.html') {
+        body = body.replace('"contents":"left"', '"contents":"top"');
       }
       if (rel === '/hosted.html') {
         body = body
@@ -611,6 +621,45 @@ await fH.ctx.close();
     light?.stored === null,
     JSON.stringify(light ?? (await state())),
   );
+  await ctx.close();
+}
+
+// ---- a paper whose contents sit on top ----
+// paper.reader.contents top keeps the list above the text, collapsed, even
+// where main has room to put it beside the text.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  const page = await ctx.newPage();
+  await page.goto(`${folder.origin}/top.html`);
+  const layout = () =>
+    page.evaluate(() => {
+      const nav = document.querySelector('.m-contents');
+      return {
+        manifest: JSON.parse(document.getElementById('mfw-manifest').textContent).paper.reader
+          .contents,
+        grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
+        collapsed: nav?.classList.contains('m-collapsed'),
+        above:
+          !!nav &&
+          nav.getBoundingClientRect().bottom <=
+            document.querySelector('main section').getBoundingClientRect().top,
+      };
+    });
+  const top = await until(async () => {
+    const l = await layout();
+    return l.collapsed !== undefined ? l : null;
+  }, 10_000);
+  check(
+    'contents top: in a wide window the list stays above the text, collapsed',
+    top?.manifest === 'top' && !top.grid && top.collapsed === true && top.above,
+    JSON.stringify(top),
+  );
+  await page.click('.m-contents-toggle');
+  const open = await until(async () => {
+    const l = await layout();
+    return l.collapsed === false ? l : null;
+  }, 5000);
+  check('contents top: the toggle opens the list', !!open, JSON.stringify(await layout()));
   await ctx.close();
 }
 

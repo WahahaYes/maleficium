@@ -27,12 +27,43 @@
 
 /// The class token every flag marker carries.
 const FLAG_CLASS: &str = "m-flag";
-/// The value token of a contents marker: `m-flag-contents-on|off`.
+/// The value token of a contents marker: `m-flag-contents-left|top|off`.
 const CONTENTS_PREFIX: &str = "m-flag-contents-";
 /// The value token of a pdf-note marker: `m-flag-pdfnote-on|off`.
 const PDFNOTE_PREFIX: &str = "m-flag-pdfnote-";
 /// The value token of a measure marker: `m-flag-measure-narrow|default|wide|full`.
 const MEASURE_PREFIX: &str = "m-flag-measure-";
+
+/// Where the contents list goes (`paper.reader.contents`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Contents {
+    /// Beside the text when `<main>` has room, above it, collapsed, otherwise.
+    Left,
+    /// Above the text, collapsed, at any width.
+    Top,
+    /// No contents list: the nav is not emitted.
+    Off,
+}
+
+impl Contents {
+    /// The manifest token.
+    pub fn token(self) -> &'static str {
+        match self {
+            Contents::Left => "left",
+            Contents::Top => "top",
+            Contents::Off => "off",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Contents> {
+        match s {
+            "left" => Some(Contents::Left),
+            "top" => Some(Contents::Top),
+            "off" => Some(Contents::Off),
+            _ => None,
+        }
+    }
+}
 
 /// The article column width (`paper.reader.measure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
@@ -82,8 +113,8 @@ impl Measure {
 /// The resolved flags: what the manifest's `paper.reader` records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
-    /// Whether the article shows its contents list.
-    pub contents: bool,
+    /// Where the article shows its contents list, if at all.
+    pub contents: Contents,
     /// Whether the reader opens with the version-of-record line.
     pub pdf_note: bool,
     /// The article column width.
@@ -93,7 +124,7 @@ pub struct Flags {
 impl Default for Flags {
     fn default() -> Self {
         Flags {
-            contents: true,
+            contents: Contents::Left,
             pdf_note: true,
             measure: Measure::Default,
         }
@@ -109,7 +140,7 @@ pub struct Scan {
 }
 
 enum Vote {
-    Contents(bool),
+    Contents(Contents),
     PdfNote(bool),
     Measure(Measure),
     Unknown(String),
@@ -212,10 +243,9 @@ fn votes_of(class: &str) -> Vec<Vote> {
             continue;
         }
         if let Some(v) = t.strip_prefix(CONTENTS_PREFIX) {
-            votes.push(match v {
-                "on" => Vote::Contents(true),
-                "off" => Vote::Contents(false),
-                _ => Vote::Unknown(t.to_string()),
+            votes.push(match Contents::parse(v) {
+                Some(c) => Vote::Contents(c),
+                None => Vote::Unknown(t.to_string()),
             });
         } else if let Some(v) = t.strip_prefix(PDFNOTE_PREFIX) {
             votes.push(match v {
@@ -240,7 +270,7 @@ fn votes_of(class: &str) -> Vec<Vote> {
 fn apply(flags: &mut Flags, warnings: &mut Vec<String>, votes: &[Vote]) {
     for v in votes {
         match v {
-            Vote::Contents(on) => flags.contents = *on,
+            Vote::Contents(c) => flags.contents = *c,
             Vote::PdfNote(on) => flags.pdf_note = *on,
             Vote::Measure(m) => flags.measure = *m,
             Vote::Unknown(t) => warn(
@@ -265,7 +295,7 @@ fn is_marker(class: Option<&str>) -> bool {
         .any(|t| t == FLAG_CLASS)
 }
 
-/// The article without its generated contents nav: `contents: false` omits
+/// The article without its generated contents nav: `contents: off` omits
 /// the nav (not-emit), rather than hiding it. The nav the pipeline builds
 /// holds only a heading and nested lists, never another nav, so the first
 /// close tag ends it. No nav, or no close tag, leaves the article as is.
