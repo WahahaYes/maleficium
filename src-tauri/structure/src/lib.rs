@@ -14,6 +14,7 @@ mod diagnostics;
 mod engine;
 mod files;
 mod outline;
+pub mod patterns;
 mod symbols;
 mod text;
 
