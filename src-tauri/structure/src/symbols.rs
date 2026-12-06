@@ -281,9 +281,10 @@ fn macro_rest(text: &str, command: &str, i: usize) -> Option<(Option<u8>, String
     match command {
         "def" | "gdef" | "edef" | "xdef" => {
             let open = i + text[i..].find('{')?;
-            let params = text[i..open].matches('#').count() as u8;
+            // Past u8, the count is unknown, as for an unparsable `[n]` below.
+            let params = u8::try_from(text[i..open].matches('#').count()).ok();
             let (body, _) = brace_group(text, open)?;
-            Some((Some(params), capped(body)))
+            Some((params, capped(body)))
         }
         "DeclareMathOperator" => brace_group(text, i).map(|(b, _)| (Some(0), capped(b))),
         "NewDocumentCommand"
