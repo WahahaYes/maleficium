@@ -38,6 +38,7 @@ pub struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a leftover scratch folder is removed by a later run's prune
         let _ = fs::remove_dir_all(&self.scratch);
     }
 }
@@ -139,7 +140,7 @@ pub fn prepare(o: &Options) -> Result<Session, String> {
     for d in [&bin, &tmp] {
         fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     }
-    private(&scratch);
+    private(&scratch)?;
 
     let exe = std::env::current_exe().map_err(|e| format!("cannot find the engine: {e}"))?;
     let link = bin.join(if cfg!(windows) {
@@ -197,14 +198,16 @@ fn link_executable(exe: &Path, link: &Path) -> Result<(), String> {
 }
 
 /// Owner-only, so another user cannot plant files the engine will read.
-fn private(dir: &Path) {
+fn private(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("cannot make {} private: {e}", dir.display()))?;
     }
     #[cfg(not(unix))]
     let _ = dir;
+    Ok(())
 }
 
 /// Removes scratch directories a killed run left behind: ones older than
@@ -216,6 +219,7 @@ fn prune(root: &Path) {
     };
     for e in entries.flatten() {
         if stale(&e.path()) {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a stale folder that stays is retried by the next run's prune
             let _ = fs::remove_dir_all(e.path());
         }
     }
