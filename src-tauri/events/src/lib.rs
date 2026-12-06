@@ -731,7 +731,12 @@ pub enum AppEvent {
     #[serde(rename = "replace.failed")]
     ReplaceFailed { error: String },
     #[serde(rename = "revision.restore-unavailable")]
-    RevisionRestoreUnavailable { rel: String, rev: String },
+    RevisionRestoreUnavailable {
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        rel: Utf8UnixPathBuf,
+        rev: String,
+    },
 
     #[serde(rename = "outline.parse")]
     OutlineParse { entries: u32, ms: u64 },
