@@ -232,7 +232,10 @@ pub fn sidecar_triple() -> Option<&'static str> {
 /// A child process that opens no console window on Windows: the release app
 /// has no console of its own, so each spawn would otherwise flash one.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[allow(unused_mut)]
+    #[cfg_attr(
+        not(windows),
+        expect(unused_mut, reason = "only the Windows branch changes it")
+    )]
     let mut cmd = std::process::Command::new(program);
     #[cfg(windows)]
     {

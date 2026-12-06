@@ -3,6 +3,7 @@ name = "maleficium-index"
 version = "0.1.0"
 license = "AGPL-3.0-only"
 edition = "2024"
+rust-version.workspace = true
 description = "Project index: every file's text and symbols, cross-file maps, search (pure, no I/O, wasm32-ready)"
 
 [dependencies]

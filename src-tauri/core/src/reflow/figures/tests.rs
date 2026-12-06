@@ -43,7 +43,7 @@ fn single(html: &str, root: &Path, opts: &Options) -> Embedded {
 }
 
 fn src_of(html: &str) -> String {
-    parse_attrs(img_re().find(html).unwrap().as_str())
+    parse_attrs(patterns::IMG_TAG.find(html).unwrap().as_str())
         .into_iter()
         .find(|(k, _)| k == "src")
         .unwrap()
@@ -459,7 +459,7 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     )
     .unwrap();
     assert!(e.warnings.is_empty(), "{:?}", e.warnings);
-    let srcs: Vec<String> = img_re()
+    let srcs: Vec<String> = patterns::IMG_TAG
         .find_iter(&e.html)
         .map(|m| {
             parse_attrs(m.as_str())

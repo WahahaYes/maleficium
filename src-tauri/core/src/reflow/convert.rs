@@ -22,7 +22,7 @@ use crate::compile::JobStatus;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// How long one conversion may run before it is killed.
 pub const CONVERT_TIMEOUT_SECS: u64 = 300;
@@ -69,10 +69,15 @@ pub(crate) struct Running {
 /// Kill every running conversion; the export it belongs to reads as
 /// cancelled.
 pub fn cancel(cx: &Core) -> Result<String, String> {
-    let slots: Vec<_> = cx.converts().live.lock().unwrap().clone();
+    let slots: Vec<_> = cx
+        .converts()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let mut killed = 0;
     for (_, slot) in slots {
-        if let Some(mut c) = slot.lock().unwrap().take() {
+        if let Some(mut c) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
             let _ = c.kill();
             let _ = c.wait();
             killed += 1;
@@ -166,11 +171,14 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
     let reg = cx.converts();
     let id = reg.next.fetch_add(1, Ordering::Relaxed);
     let slot = Arc::new(Mutex::new(Some(child)));
-    reg.live.lock().unwrap().push((id, slot.clone()));
+    reg.live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((id, slot.clone()));
     // Poll so a cancel can take the child between checks.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
     let status = loop {
-        let mut guard = slot.lock().unwrap();
+        let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(child) = guard.as_mut() else {
             break JobStatus::Cancelled;
         };
@@ -185,7 +193,9 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
             }
             Ok(None) if std::time::Instant::now() < deadline => {}
             _ => {
-                let mut c = guard.take().expect("checked above");
+                let Some(mut c) = guard.take() else {
+                    break JobStatus::Cancelled;
+                };
                 let _ = c.kill();
                 let _ = c.wait();
                 break JobStatus::TimedOut;
@@ -194,7 +204,10 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
         drop(guard);
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    reg.live.lock().unwrap().retain(|(i, _)| *i != id);
+    reg.live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(i, _)| *i != id);
     (status, Ok(()))
 }
 

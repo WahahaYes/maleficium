@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use maleficium_events::{CompileLine, CompileStream};
 use maleficium_structure::{
@@ -107,7 +107,10 @@ pub fn bundle_files(cache: &Path) -> Option<Arc<HashSet<String>>> {
     let path = index_path(cache);
     let meta = std::fs::metadata(&path).ok()?;
     let key = (path.clone(), meta.len(), meta.modified().ok());
-    let mut memo = INDEX.get_or_init(|| Mutex::new(None)).lock().unwrap();
+    let mut memo = INDEX
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if let Some((k, names)) = memo.as_ref()
         && *k == key
     {
@@ -355,7 +358,9 @@ fn run(
             "bundled tectonic spawn failed: sidecar pipes unavailable",
         ));
     };
-    slot.lock().unwrap().replace(child);
+    slot.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(child);
 
     let (tx, rx) = std::sync::mpsc::channel::<CompileLine>();
     let pump = |pipe: Box<dyn std::io::Read + Send>, stream: CompileStream| {
@@ -391,7 +396,7 @@ fn run(
         let _ = r.join();
     }
 
-    let taken = slot.lock().unwrap().take();
+    let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     let status = match taken {
         None => JobStatus::Cancelled,
         Some(c) => match super::wait_for_child(c, timeout_secs) {

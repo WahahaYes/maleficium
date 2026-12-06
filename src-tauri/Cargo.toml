@@ -7,7 +7,7 @@ authors = ["Ethan Wilson"]
 repository = "https://github.com/WahahaYes/maleficium"
 homepage = "https://github.com/WahahaYes/maleficium"
 edition = "2024"
-rust-version = "1.100"
+rust-version.workspace = true
 default-run = "maleficium"
 
 [workspace]
@@ -16,6 +16,7 @@ members = ["core", "mcp", "structure", "events", "index"]
 # The app version; the MCP server reports it too.
 [workspace.package]
 version = "0.5.0"
+rust-version = "1.100"
 
 [lib]
 # Distinct from the bin name: on Windows a shared name collides
@@ -51,5 +52,4 @@ maleficium-core = { path = "core", features = ["test-support"] }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
 strip = true
