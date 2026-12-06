@@ -71,6 +71,7 @@ fn byte_at(line: &str, col: u32) -> usize {
         if units >= col {
             return i;
         }
+        // necro-allow rust/lossy-cast: a char's UTF-16 length is 1 or 2
         units += c.len_utf16() as u32;
     }
     line.len()

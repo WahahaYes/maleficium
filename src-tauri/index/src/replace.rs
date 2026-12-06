@@ -153,7 +153,8 @@ pub fn plan(
                 rel: rel.to_string(),
                 source: f.source,
                 revision: f.revision.to_string(),
-                replacements: found.len() as u32,
+                // A display count: saturates.
+                replacements: u32::try_from(found.len()).unwrap_or(u32::MAX),
                 hunks,
             },
             before: text.to_string(),

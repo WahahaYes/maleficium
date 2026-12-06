@@ -110,8 +110,9 @@ pub fn matches(re: &Regex, text: &str, whole_word: bool) -> Vec<(usize, usize)> 
         .collect()
 }
 
+/// UTF-16 length of `s`, saturating at `u32::MAX`.
 fn utf16_len(s: &str) -> u32 {
-    s.encode_utf16().count() as u32
+    u32::try_from(s.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
 fn floor_boundary(s: &str, mut i: usize) -> usize {
@@ -148,7 +149,8 @@ pub fn hit_parts<'a>(
     let ms = (s - ls).min(line.len());
     let me = (e.min(le_trim)).saturating_sub(ls).max(ms);
     (
-        li as u32 + 1,
+        // A display line number: saturates.
+        u32::try_from(li).unwrap_or(u32::MAX).saturating_add(1),
         utf16_len(&line[..ms]),
         utf16_len(&line[ms..me]),
         line,
@@ -205,6 +207,8 @@ pub fn search(
     max: usize,
 ) -> Result<SearchResult, String> {
     let re = compile(q)?;
+    // Capping at the u32 range keeps out.hits (at most max) countable.
+    let max = max.min(u32::MAX as usize);
     let mut out = SearchResult {
         files: Vec::new(),
         hits: 0,
@@ -224,7 +228,9 @@ pub fn search(
             continue;
         }
         let room = max.saturating_sub(out.hits as usize);
-        out.truncated += found.len().saturating_sub(room) as u32;
+        // A display count: saturates.
+        let left_out = u32::try_from(found.len().saturating_sub(room)).unwrap_or(u32::MAX);
+        out.truncated = out.truncated.saturating_add(left_out);
         if room == 0 {
             continue;
         }
@@ -234,6 +240,7 @@ pub fn search(
             .take(room)
             .map(|m| hit_at(text, &starts, m))
             .collect();
+        // necro-allow rust/lossy-cast: hits.len() <= room = max - out.hits, and max is capped at u32::MAX above
         out.hits += hits.len() as u32;
         out.files.push(FileHits {
             rel: rel.to_string(),
@@ -303,7 +310,9 @@ pub fn fuzzy_score(query: &str, rel: &str) -> Option<(i32, Vec<u32>)> {
     if qi < q.len() {
         return None;
     }
-    Some((score * 16 - rel.len() as i32, positions))
+    // A path longer than i32::MAX ranks last: saturates.
+    let len = i32::try_from(rel.len()).unwrap_or(i32::MAX);
+    Some((score.saturating_mul(16).saturating_sub(len), positions))
 }
 
 /// One ranked item of a caller's list.
@@ -323,8 +332,10 @@ pub fn rank(query: &str, items: &[String], max: usize) -> Vec<Ranked> {
         .iter()
         .enumerate()
         .filter_map(|(i, s)| {
+            // An item past u32::MAX has no index to report: dropped.
+            let index = u32::try_from(i).ok()?;
             fuzzy_score(query, s).map(|(score, positions)| Ranked {
-                index: i as u32,
+                index,
                 score,
                 positions,
             })
