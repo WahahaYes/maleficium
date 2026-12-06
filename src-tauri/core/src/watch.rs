@@ -17,7 +17,7 @@
 //! the backstop: a missed event costs freshness, never correctness.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -68,13 +68,18 @@ const DEBOUNCE_MS: u64 = 250;
 /// the next read still converges the index, so nothing is lost but latency).
 const MAX_QUEUED: usize = 2000;
 
-/// Map key for an absolute path: separators normalized (a rename target the
-/// OS reports with `/` must match the `\`-joined mark on Windows).
+/// Map key for an absolute path: rebuilt from its components, so a rename
+/// target the OS reports with `/` matches the `\`-joined mark on Windows
+/// (where case is folded too).
 fn key_of(abs: &Path) -> String {
-    let s = abs.to_string_lossy().into_owned();
+    let s = abs
+        .components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned();
     #[cfg(windows)]
     {
-        s.replace('\\', "/").to_lowercase()
+        s.to_lowercase()
     }
     #[cfg(not(windows))]
     {
