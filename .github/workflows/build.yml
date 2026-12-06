@@ -138,7 +138,7 @@ jobs:
       # necro rust/* checks link through pkg-config (gio-2.0/glib-2.0), so
       # the runner needs the same system libraries as the build; clippy's
       # tauri build script needs the bundled engine binary, restored here
-      # before prek runs. fast_check runs vitest only.
+      # before prek runs. fast_check needs neither.
       - uses: ./.github/actions/setup
         with:
           rust-save: ${{ github.ref == 'refs/heads/main' }}
@@ -296,11 +296,34 @@ jobs:
     if: needs.changes.outputs.src == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      # No debug info, as in the package job: clippy only type-checks, and
+      # the build scripts' debug info is most of the cache entry.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/npm
+      # npm, and Rust with the Windows target for the clippy step below. No
+      # system libraries or engine: neither the cross check nor vitest links
+      # anything. The rust cache is this job's own entry (its artifacts are
+      # for the Windows target, which no other job builds), seeded by main.
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-engine: 'false'
+          rust-targets: x86_64-pc-windows-gnu
+          rust-save: ${{ github.ref == 'refs/heads/main' }}
       - name: Unit tests
         run: npx vitest run --coverage
+      # The platform-neutral crates, linted as Windows code on every PR, so
+      # Unix-only path code fails here before the windows-x86_64 package job
+      # (which a PR runs only when it touches a platform path). The app crate
+      # is left out: its tauri build script needs the bundled engine. Every
+      # crate listed cross-checks from Linux; none has a C build script.
+      - name: Clippy for Windows (platform-neutral crates)
+        if: ${{ !cancelled() }}
+        working-directory: src-tauri
+        run: >-
+          cargo clippy --target x86_64-pc-windows-gnu -p maleficium-core -p maleficium-mcp -p maleficium-structure -p maleficium-events -p maleficium-index -- -D warnings
       # Coverage is a signal, not a gate: a failed upload never fails the job.
       - name: Upload coverage to Codecov
         if: ${{ !cancelled() }}
