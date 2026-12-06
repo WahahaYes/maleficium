@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 use maleficium_structure::{self as ms, KeyAt, MacroAt, Symbols};
 use serde::Serialize;
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 /// Where a file's indexed text came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
@@ -53,14 +54,18 @@ pub enum Disk {
 /// A place in the project: root-relative file and 1-based line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 pub struct Loc {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
 }
 
 /// One macro definition and where it is.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
 pub struct MacroDef {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub command: String,
     pub params: Option<u8>,
@@ -341,7 +346,7 @@ impl ProjectIndex {
                 if let Some(s) = f.symbols {
                     for l in &s.labels {
                         m.labels.entry(l.key.clone()).or_default().push(Loc {
-                            rel: f.rel.to_string(),
+                            rel: Utf8UnixPathBuf::from(f.rel),
                             line: l.line,
                         });
                     }
@@ -354,7 +359,7 @@ impl ProjectIndex {
                 }
                 for k in f.bib {
                     m.bib_entries.entry(k.key.clone()).or_default().push(Loc {
-                        rel: f.rel.to_string(),
+                        rel: Utf8UnixPathBuf::from(f.rel),
                         line: k.line,
                     });
                 }
@@ -366,7 +371,7 @@ impl ProjectIndex {
 
 fn macro_def(rel: &str, d: &MacroAt) -> MacroDef {
     MacroDef {
-        rel: rel.to_string(),
+        rel: Utf8UnixPathBuf::from(rel),
         line: d.line,
         command: d.command.clone(),
         params: d.params,

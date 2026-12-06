@@ -107,9 +107,10 @@ pub fn apply(
         held.files
             .iter()
             .filter(|f| {
-                l.index.get(&f.file.rel).map(|v| v.revision) != Some(f.file.revision.as_str())
+                l.index.get(f.file.rel.as_str()).map(|v| v.revision)
+                    != Some(f.file.revision.as_str())
             })
-            .map(|f| f.file.rel.clone())
+            .map(|f| f.file.rel.to_string())
             .collect()
     })?;
     if !stale.is_empty() {
@@ -121,20 +122,20 @@ pub fn apply(
     let prior: Vec<(String, Vec<u8>)> = held
         .files
         .iter()
-        .map(|f| (f.file.rel.clone(), f.before.clone().into_bytes()))
+        .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
     let batch = super::history::record_batch(cx, root_id, &prior)?;
     let mut written = Vec::new();
     let mut edits = Vec::new();
     for f in &held.files {
-        if keep_open.iter().any(|k| k.as_str() == f.file.rel) {
+        if keep_open.iter().any(|k| k.as_str() == f.file.rel.as_str()) {
             edits.push(BufferEdit {
                 rel: f.file.rel.clone(),
                 text: f.after.clone(),
             });
             continue;
         }
-        let abs = super::fs::resolve_in(cx, root_id, &f.file.rel)?;
+        let abs = super::fs::resolve_in(cx, root_id, f.file.rel.as_str())?;
         std::fs::write(&abs, &f.after)
             .map_err(|e| format!("write failed: {}: {}", f.file.rel, e))?;
         super::watch::mark_written(cx, &abs, f.after.as_bytes());

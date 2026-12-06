@@ -5,6 +5,7 @@
 use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::ProjectIndex;
 use crate::graph::{dir_of, resolve_input};
@@ -37,7 +38,9 @@ pub struct RefAt {
 /// One place a reference is defined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 pub struct Definition {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
     /// For hover: the defining line, a bib entry summary, the macro
     /// definition, or the input file's first line.
@@ -185,7 +188,7 @@ pub fn lookup(index: &ProjectIndex, r: &RefAt, main: Option<&str>) -> Lookup {
                     .map(|l| Definition {
                         rel: l.rel.clone(),
                         line: l.line,
-                        summary: line_of(text_of(&l.rel), l.line).to_string(),
+                        summary: line_of(text_of(l.rel.as_str()), l.line).to_string(),
                     })
                     .collect()
             })
@@ -198,7 +201,7 @@ pub fn lookup(index: &ProjectIndex, r: &RefAt, main: Option<&str>) -> Lookup {
                     .map(|l| Definition {
                         rel: l.rel.clone(),
                         line: l.line,
-                        summary: bib_summary(text_of(&l.rel), l.line),
+                        summary: bib_summary(text_of(l.rel.as_str()), l.line),
                     })
                     .collect()
             })
@@ -234,7 +237,7 @@ pub fn lookup(index: &ProjectIndex, r: &RefAt, main: Option<&str>) -> Lookup {
                         .trim()
                         .to_string();
                     vec![Definition {
-                        rel,
+                        rel: Utf8UnixPathBuf::from(rel),
                         line: 1,
                         summary,
                     }]

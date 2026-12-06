@@ -9,6 +9,7 @@
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::graph::Document;
 use crate::{ProjectIndex, Source};
@@ -51,7 +52,9 @@ pub struct Hit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileHits {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub source: Source,
     pub revision: String,
     pub hits: Vec<Hit>,
@@ -236,7 +239,7 @@ pub fn search(
             .collect();
         out.hits += hits.len() as u32;
         out.files.push(FileHits {
-            rel: rel.to_string(),
+            rel: Utf8UnixPathBuf::from(rel),
             source: f.source,
             revision: f.revision.to_string(),
             hits,
@@ -249,7 +252,9 @@ pub fn search(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMatch {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub score: i32,
     /// UTF-16 positions in `rel` of the query's characters, for highlighting.
     pub positions: Vec<u32>,
@@ -341,13 +346,17 @@ pub fn find_files(index: &ProjectIndex, query: &str, max: usize) -> Vec<FileMatc
         .iter()
         .filter_map(|f| {
             fuzzy_score(query, f.rel).map(|(score, positions)| FileMatch {
-                rel: f.rel.to_string(),
+                rel: Utf8UnixPathBuf::from(f.rel),
                 score,
                 positions,
             })
         })
         .collect();
-    out.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.rel.cmp(&b.rel)));
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.rel.as_str().cmp(b.rel.as_str()))
+    });
     out.truncate(max);
     out
 }
@@ -378,7 +387,7 @@ mod tests {
             .flat_map(|f| {
                 f.hits
                     .iter()
-                    .map(move |h| (f.rel.clone(), h.line, h.col, h.len))
+                    .map(move |h| (f.rel.to_string(), h.line, h.col, h.len))
             })
             .collect()
     }
@@ -528,7 +537,7 @@ mod tests {
         ]);
         let got: Vec<String> = find_files(&i, "main", 10)
             .into_iter()
-            .map(|m| m.rel)
+            .map(|m| m.rel.into_string())
             .collect();
         assert_eq!(got, ["main.tex", "figures/main-plot.pdf", "misc/a/i/n.tex"]);
         let intro = find_files(&i, "ch intro", 10);

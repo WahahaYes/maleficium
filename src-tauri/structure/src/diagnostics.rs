@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use typed_path::{Utf8TypedPath, Utf8TypedPathBuf};
+use typed_path::{Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPathBuf};
 
 use crate::patterns;
 
@@ -32,8 +32,9 @@ pub enum Severity {
 pub struct Diagnostic {
     /// Root-relative source path; `None` when `external`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub path: Option<String>,
+    #[schemars(with = "Option<String>")]
+    #[ts(as = "Option<String>", optional)]
+    pub path: Option<Utf8UnixPathBuf>,
     pub line: u32,
     pub message: String,
     pub severity: Severity,
@@ -44,15 +45,14 @@ pub struct Diagnostic {
 /// `file` (absolute, or relative to `base`) as a root-relative `/`-path, or
 /// `None` when it resolves outside `root`. Lexical: `..` never climbs past
 /// the filesystem root.
-fn root_relative(file: &str, root: &Utf8TypedPathBuf, base: &Utf8TypedPathBuf) -> Option<String> {
+fn root_relative(
+    file: &str,
+    root: &Utf8TypedPathBuf,
+    base: &Utf8TypedPathBuf,
+) -> Option<Utf8UnixPathBuf> {
     let abs = base.join(file).normalize();
     let rel = abs.strip_prefix(root.as_str()).ok()?;
-    Some(
-        rel.components()
-            .map(|c| c.as_str())
-            .collect::<Vec<_>>()
-            .join("/"),
-    )
+    Some(rel.components().map(|c| c.as_str()).collect())
 }
 
 /// XeTeX font tracing (`\XeTeXtracingfonts=1`, set by libertine.sty under
@@ -171,6 +171,7 @@ pub fn tex_warnings(log: &str) -> Vec<TexWarning> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use typed_path::Utf8UnixPath;
 
     #[test]
     fn tex_warnings_name_the_key_and_line() {
@@ -318,7 +319,7 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
         let got = diagnostics(log, "/p", "/p");
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].severity, Severity::Warning);
-        assert_eq!(got[0].path.as_deref(), Some("w.tex"));
+        assert_eq!(got[0].path.as_deref(), Some(Utf8UnixPath::new("w.tex")));
     }
 
     #[test]
@@ -337,7 +338,7 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
              warning: main.tex:159: Overfull \\hbox (3.27449pt too wide) in paragraph at lines 159--159";
         let got = diagnostics(log, "/p", "/p");
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].path.as_deref(), Some("main.tex"));
+        assert_eq!(got[0].path.as_deref(), Some(Utf8UnixPath::new("main.tex")));
         assert_eq!(got[0].line, 159);
         assert!(got[0].message.contains("Overfull"), "{}", got[0].message);
     }

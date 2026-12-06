@@ -1571,7 +1571,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     let ReplaceOut::Applied(done) = applied.0 else {
         panic!("apply must return what it wrote");
     };
-    assert!(done.written.contains(&"main.tex".to_string()));
+    assert!(done.written.iter().any(|w| w.as_str() == "main.tex"));
     assert!(
         std::fs::read_to_string(canon.join("main.tex"))
             .unwrap()
@@ -2684,7 +2684,7 @@ fn replace_token_flow() {
     let ReplaceOut::Applied(done) = m.replace(Parameters(apply)).unwrap().0 else {
         panic!("apply returns what it wrote");
     };
-    assert!(done.written.contains(&"main.tex".to_string()));
+    assert!(done.written.iter().any(|w| w.as_str() == "main.tex"));
     assert!(
         std::fs::read_to_string(root.join("main.tex"))
             .unwrap()

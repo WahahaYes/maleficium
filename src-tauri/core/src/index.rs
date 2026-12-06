@@ -249,12 +249,12 @@ pub fn set_watched(cx: &Core, root_id: &str, watched: bool) -> Result<(), String
 }
 
 /// Apply a batch of changed paths (absolute or root-relative).
-pub fn touch(cx: &Core, root_id: &str, paths: &[String]) -> Result<(), String> {
+pub fn touch<S: AsRef<str>>(cx: &Core, root_id: &str, paths: &[S]) -> Result<(), String> {
     let root = super::fs::session_root(cx, root_id)?;
     let rels: Vec<String> = paths
         .iter()
         .filter_map(|p| {
-            let p = Path::new(p);
+            let p = Path::new(p.as_ref());
             if p.is_absolute() {
                 rel_of(&root, p)
             } else {
