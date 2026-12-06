@@ -359,7 +359,7 @@ fn run(
         .spawn()
         .map_err(|e| format!("bundled tectonic spawn failed: {}", e))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
+        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
         let _ = child.kill();
         // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the spawn error below is what matters
         let _ = child.wait();

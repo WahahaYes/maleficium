@@ -721,7 +721,7 @@ pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
         .unwrap_or_else(PoisonError::into_inner)
         .take()
     {
-        // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
+        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
         let _ = c.kill();
         // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the job reads as cancelled regardless
         let _ = c.wait();

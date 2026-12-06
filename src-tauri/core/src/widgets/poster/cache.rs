@@ -1267,7 +1267,7 @@ fn run_lines(
     // A cancel takes the child from the slot and reaps it; otherwise it is
     // still parked here.
     if let Some(mut parked) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
+        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
         let _ = parked.kill();
         // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
         let _ = parked.wait();

@@ -161,7 +161,7 @@ pub fn wait_for_child(mut child: Child, timeout_secs: u64) -> JobOutcome {
             Err(_) => return JobOutcome::TimedOut,
         }
         if Instant::now() >= deadline {
-            // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
+            // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
             let _ = child.kill();
             match child.wait() {
                 Ok(s) => {
