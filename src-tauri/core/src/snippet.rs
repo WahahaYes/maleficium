@@ -114,7 +114,8 @@ pub fn snippet(
 
     let pdf = hayro::hayro_syntax::Pdf::new(pdf_bytes)
         .map_err(|e| format!("cannot read the pdf of {}: {:?}", main_rel, e))?;
-    let pages = pdf.pages().len() as u32;
+    let pages = u32::try_from(pdf.pages().len())
+        .map_err(|_| format!("the pdf of {} has too many pages", main_rel))?;
     if page == 0 || page > pages {
         return Err(format!(
             "page {} is out of range: the pdf has {} pages",
@@ -196,7 +197,8 @@ pub fn render_page(
         .map_err(|_| format!("no compiled output for {}: compile it first", main_rel))?;
     let pdf = hayro::hayro_syntax::Pdf::new(pdf_bytes)
         .map_err(|e| format!("cannot read the pdf of {}: {:?}", main_rel, e))?;
-    let pages = pdf.pages().len() as u32;
+    let pages = u32::try_from(pdf.pages().len())
+        .map_err(|_| format!("the pdf of {} has too many pages", main_rel))?;
     if page == 0 || page > pages {
         return Err(format!(
             "page {} is out of range: the pdf has {} pages",
@@ -373,7 +375,9 @@ fn render(
         let (w, h) = (full.width() as usize, full.height() as usize);
         let (top, bottom) = match region {
             Some(r) => {
+                // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0); clamped into 0..=h just below
                 let top = ((r.y - PAD_PT).max(0.0) * scale) as usize;
+                // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0); clamped into 0..=h just below
                 let bottom = (((r.y + r.height + PAD_PT).min(page_h)) * scale).ceil() as usize;
                 (
                     top.min(h.saturating_sub(1)),
@@ -391,7 +395,7 @@ fn render(
             .into_png()
             .map_err(|e| format!("cannot encode page {}: {}", page, e))?;
         if bytes.len() <= MAX_PNG_BYTES {
-            return Ok((bytes, w as u32, (bottom - top) as u32));
+            return Ok((bytes, u32::from(w16), u32::from(h16)));
         }
         scale *= 0.75;
     }

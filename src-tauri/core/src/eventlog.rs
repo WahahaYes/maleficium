@@ -27,7 +27,8 @@ pub const MAX_MESSAGE_CHARS: usize = 300;
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        // Saturates: u64 milliseconds last 584 million years.
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 
@@ -129,8 +130,8 @@ fn rotate_path(path: &Path) -> Result<RotateReport, String> {
     }
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
-    let dropped = all.len().saturating_sub(MAX_LOG_EVENTS) as u64;
-    let kept = &all[dropped as usize..];
+    let dropped = all.len().saturating_sub(MAX_LOG_EVENTS);
+    let kept = &all[dropped..];
     if dropped > 0 {
         let mut body = kept.join("\n");
         body.push('\n');
@@ -139,7 +140,7 @@ fn rotate_path(path: &Path) -> Result<RotateReport, String> {
     Ok(RotateReport {
         path: path.to_string_lossy().to_string(),
         kept: kept.len() as u64,
-        dropped,
+        dropped: dropped as u64,
     })
 }
 

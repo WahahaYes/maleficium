@@ -186,6 +186,21 @@ fn equation_number(m: &dom_query::NodeRef) -> Option<String> {
     None
 }
 
+/// The placeholders as widget refs; refused past `u32::MAX` widgets.
+fn widget_refs(found: Vec<super::reflow::join::Placeholder>) -> Result<Vec<WidgetRef>, String> {
+    found
+        .into_iter()
+        .map(|h| {
+            let index = u32::try_from(h.index)
+                .map_err(|_| format!("widget {} is past the countable range", h.index))?;
+            Ok(WidgetRef {
+                index,
+                kind: h.kind,
+            })
+        })
+        .collect()
+}
+
 /// The six categories of converted HTML, in document order within each.
 /// Pure: no fs, no converter, so tests hand it HTML directly.
 pub fn parse(html: &str) -> Parts {
@@ -200,12 +215,13 @@ pub fn parse(html: &str) -> Parts {
         if id.is_empty() {
             continue;
         }
-        let level = s
+        let depth = s
             .ancestors(None)
             .into_iter()
             .filter(|a| a.has_name("section"))
-            .count() as u32
-            + 1;
+            .count();
+        // A display level: saturates.
+        let level = u32::try_from(depth).unwrap_or(u32::MAX).saturating_add(1);
         let title = heading(s)
             .map(|h| words(h.text().as_ref()))
             .filter(|t| !t.is_empty())
@@ -276,7 +292,8 @@ pub fn parse(html: &str) -> Parts {
     keys.dedup();
     for key in keys {
         out.citations.push(Citation {
-            cites: uses.iter().filter(|u| *u == &key).count() as u32,
+            // A display count: saturates.
+            cites: u32::try_from(uses.iter().filter(|u| *u == &key).count()).unwrap_or(u32::MAX),
             entry: entries.get(&key).cloned(),
             key,
         });
@@ -336,14 +353,11 @@ pub fn parse(html: &str) -> Parts {
     // Widgets are the conversion's placeholders in document order. Best
     // effort here: document_structure re-extracts strictly and refuses an
     // unreadable placeholder, so a malformed span never voids the rest.
-    if let Ok(found) = super::reflow::join::extract_placeholders(html) {
-        out.widgets = found
-            .into_iter()
-            .map(|h| WidgetRef {
-                index: h.index as u32,
-                kind: h.kind,
-            })
-            .collect();
+    if let Ok(widgets) = super::reflow::join::extract_placeholders(html)
+        .map_err(|e| e.to_string())
+        .and_then(widget_refs)
+    {
+        out.widgets = widgets;
     }
 
     out
@@ -416,13 +430,7 @@ pub fn document_structure(
     let placeholders =
         super::reflow::join::extract_placeholders(&html).map_err(|e| e.to_string())?;
     let mut p = parse(&html);
-    p.widgets = placeholders
-        .into_iter()
-        .map(|h| WidgetRef {
-            index: h.index as u32,
-            kind: h.kind,
-        })
-        .collect();
+    p.widgets = widget_refs(placeholders)?;
     let truncated = cap(&mut p.sections)
         + cap(&mut p.theorems)
         + cap(&mut p.equations)

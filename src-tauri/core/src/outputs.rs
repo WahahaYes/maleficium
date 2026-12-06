@@ -91,7 +91,8 @@ pub fn output_stamp(
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as u64);
+        // Saturates: u64 milliseconds last 584 million years.
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Ok(Some(OutputStamp {
         mtime_ms,
         bytes: meta.len(),
