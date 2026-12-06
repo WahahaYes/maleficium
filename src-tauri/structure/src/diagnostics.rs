@@ -12,12 +12,12 @@
 //! Windows cases are tested on every OS.
 
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::{Utf8TypedPath, Utf8TypedPathBuf};
+
+use crate::patterns;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema, TS,
@@ -41,10 +41,6 @@ pub struct Diagnostic {
     pub external: bool,
 }
 
-static LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|\s)((?:[A-Za-z]:)?[\w\-./\\]+\.tex):(\d+):?\s*(.*)").unwrap()
-});
-
 /// `file` (absolute, or relative to `base`) as a root-relative `/`-path, or
 /// `None` when it resolves outside `root`. Lexical: `..` never climbs past
 /// the filesystem root.
@@ -62,12 +58,8 @@ fn root_relative(file: &str, root: &Utf8TypedPathBuf, base: &Utf8TypedPathBuf) -
 /// XeTeX font tracing (`\XeTeXtracingfonts=1`, set by libertine.sty under
 /// XeTeX): each trace line arrives as its own warning. Neither the request
 /// nor its resolution is actionable, so both shapes are dropped.
-static FONT_TRACE_REQUEST_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^Requested font ".+" at [0-9.]+pt$"#).unwrap());
-static FONT_TRACE_TARGET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-> \S+$").unwrap());
-
 fn is_font_trace(message: &str) -> bool {
-    FONT_TRACE_REQUEST_RE.is_match(message) || FONT_TRACE_TARGET_RE.is_match(message)
+    patterns::FONT_TRACE_REQUEST.is_match(message) || patterns::FONT_TRACE_TARGET.is_match(message)
 }
 
 pub fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
@@ -75,7 +67,7 @@ pub fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
     let base = Utf8TypedPath::derive(base).normalize();
     let mut all: Vec<Diagnostic> = Vec::new();
     for line in log.lines() {
-        match LINE_RE.captures(line) {
+        match patterns::LOG_FILE_LINE.captures(line) {
             Some(m) => {
                 let message = m[3].to_string();
                 if is_font_trace(&message) {
@@ -136,13 +128,6 @@ pub enum TexWarningKind {
     DuplicateLabel,
 }
 
-static TEX_WARNING_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"LaTeX Warning: (?:(Reference|Citation) [`']([^']+)' on page \S+ undefined on input line (\d+)|Label `([^']+)' multiply defined)",
-    )
-    .unwrap()
-});
-
 /// TeX's log width: a longer line continues on the next.
 const TEX_LOG_WIDTH: usize = 79;
 
@@ -162,7 +147,7 @@ pub fn tex_warnings(log: &str) -> Vec<TexWarning> {
     joined
         .iter()
         .filter_map(|l| {
-            let m = TEX_WARNING_RE.captures(l)?;
+            let m = patterns::TEX_WARNING.captures(l)?;
             let (kind, key, line) = match (m.get(1).map(|k| k.as_str()), m.get(4)) {
                 (Some("Reference"), _) => {
                     (TexWarningKind::UndefinedReference, &m[2], m[3].parse().ok())

@@ -5,11 +5,11 @@
 //! TeX transcript it embeds between `=====` rules. Whether a file is in the
 //! bundle is the caller's lookup against the bundle index.
 
-use std::sync::LazyLock;
-
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use crate::patterns;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -90,57 +90,6 @@ pub enum LineSignal {
     },
 }
 
-static DOWNLOADING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^note: downloading (\S.*)$").unwrap());
-static FETCH_FAILED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"failed to download "([^"]+)"; please check your network connection"#).unwrap()
-});
-static FILE_NOT_FOUND: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"LaTeX Error: File `([^']+)' not found").unwrap());
-static INPUT_UNOPENED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^error: failed to open input file "([^"]+)""#).unwrap());
-/// TeX's miss of a font's metrics: `Font \x=cmr17 not loadable: Metric
-/// (TFM) file not found`, or XeTeX's `... file or installed font not found`,
-/// with an optional `at 17.28pt`/`scaled 1200`. The name is a bare TFM name;
-/// a quoted XeTeX font name (`"Foo Sans"`, `"[foo.otf]"`) does not match.
-static TFM_MISSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"Font [^\s=]+=([^\s"\[\]=]+)(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file (?:or installed font )?not found"#,
-    )
-    .unwrap()
-});
-/// XeTeX's miss of a font file fontspec names by file (the TU default's Latin
-/// Modern): `Font TU/lmr/m/it/8=[lmroman8-italic]:mapping=tex-text; at 8.0pt
-/// not loadable: ...`. The bracketed name is the file, `.otf` when bare.
-static OTF_MISSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"Font [^\s=]+=\[([^\s"\[\]]+)\](?::\S*)?(?: at [0-9.]+pt| scaled -?[0-9]+)? not loadable: Metric \(TFM\) file or installed font not found"#,
-    )
-    .unwrap()
-});
-/// xdvipdfmx's miss of the glyph file behind a font TeX already measured:
-/// `warning: >> Please check if kpathsea library can find this font: cmmi10.pfb`.
-/// TeX succeeded, so only the PDF stage names the file.
-static GLYPHS_MISSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^warning: >> Please check if kpathsea library can find this font: (\S+)$").unwrap()
-});
-static FONT_MISSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^error: .*Package fontspec Error: The font "([^"]+)" cannot be found"#).unwrap()
-});
-static SHELL_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^error: .*Package (\S+) Error: You must invoke LaTeX with the -shell-escape flag")
-        .unwrap()
-});
-static ABSOLUTE_PATH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^warning: accessing absolute path `([^`]+)`").unwrap());
-static EXTERNAL_TOOL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^note: Running external tool (\S+)").unwrap());
-
-static RERUN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^note: Rerunning TeX because (.+?)(?: \.\.\.)?$").unwrap());
-static WRITING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^note: Writing `(?:[^`]*/)?([^`/]+)`").unwrap());
-
 const BUNDLE_UNREACHABLE: &str =
     "this bundle isn't cached, and we couldn't get it from the internet";
 const BUNDLE_INVALID: &str = "doesn't specify a valid bundle";
@@ -169,31 +118,33 @@ pub fn line_signal(text: &str) -> Option<LineSignal> {
     if text.starts_with("note: Running TeX") {
         return phase(CompilePhase::Tex, None);
     }
-    if let Some(m) = RERUN.captures(text) {
+    if let Some(m) = patterns::RERUN.captures(text) {
         return phase(CompilePhase::Tex, Some(&m[1]));
     }
     if text.starts_with("note: Running BibTeX") {
         return phase(CompilePhase::Bibliography, Some("bibtex"));
     }
-    if let Some(m) = EXTERNAL_TOOL.captures(text) {
+    if let Some(m) = patterns::EXTERNAL_TOOL.captures(text) {
         return phase(CompilePhase::Bibliography, Some(&m[1]));
     }
     if text.starts_with("note: Running xdvipdfmx") {
         return phase(CompilePhase::Xdvipdfmx, None);
     }
-    if let Some(m) = WRITING.captures(text) {
+    if let Some(m) = patterns::WRITING.captures(text) {
         return phase(CompilePhase::Writing, Some(&m[1]));
     }
-    if let Some(m) = DOWNLOADING.captures(text) {
+    if let Some(m) = patterns::DOWNLOADING.captures(text) {
         return Some(LineSignal::Fetch {
             file: m[1].trim().to_string(),
             outcome: FetchOutcome::Fetched,
         });
     }
-    FETCH_FAILED.captures(text).map(|m| LineSignal::Fetch {
-        file: m[1].to_string(),
-        outcome: FetchOutcome::Failed,
-    })
+    patterns::FETCH_FAILED
+        .captures(text)
+        .map(|m| LineSignal::Fetch {
+            file: m[1].to_string(),
+            outcome: FetchOutcome::Failed,
+        })
 }
 
 /// What a run used from outside the bundle: programs it ran and files it
@@ -208,9 +159,9 @@ pub fn external_needs<S: AsRef<str>>(lines: &[S]) -> ExternalNeeds {
     let mut needs = ExternalNeeds::default();
     for l in console_lines(lines) {
         let (re, list) = if l.starts_with("note:") {
-            (&*EXTERNAL_TOOL, &mut needs.tools)
+            (&*patterns::EXTERNAL_TOOL, &mut needs.tools)
         } else {
-            (&*ABSOLUTE_PATH, &mut needs.files)
+            (&*patterns::ABSOLUTE_PATH, &mut needs.files)
         };
         if let Some(m) = re.captures(l)
             && !list.iter().any(|x| x == &m[1])
@@ -266,13 +217,15 @@ fn missing_font(lines: &[&str]) -> Option<String> {
         .map(|l| l.to_string())
         .chain(joined)
         .find_map(|l| {
-            if let Some(m) = TFM_MISSING.captures(&l) {
+            if let Some(m) = patterns::TFM_MISSING.captures(&l) {
                 return Some(with_ext(m[1].to_string(), "tfm"));
             }
-            if let Some(m) = OTF_MISSING.captures(&l) {
+            if let Some(m) = patterns::OTF_MISSING.captures(&l) {
                 return Some(with_ext(m[1].to_string(), "otf"));
             }
-            GLYPHS_MISSING.captures(&l).map(|m| m[1].to_string())
+            patterns::GLYPHS_MISSING
+                .captures(&l)
+                .map(|m| m[1].to_string())
         })
 }
 
@@ -306,27 +259,28 @@ pub fn missing_dependency<S: AsRef<str>>(
     if has(FORMAT_INPUT_MISSING) {
         return found(None, MissingReason::CacheEmpty);
     }
-    if let Some(font) = first(&lines, &FONT_MISSING) {
+    if let Some(font) = first(&lines, &patterns::FONT_MISSING) {
         return found(Some(font), MissingReason::SystemFont);
     }
-    if let Some(pkg) = first(&lines, &SHELL_ESCAPE) {
+    if let Some(pkg) = first(&lines, &patterns::SHELL_ESCAPE) {
         return found(Some(pkg), MissingReason::ShellEscapeRequired);
     }
     if lines.iter().any(|l| l.trim() == TOOL_NOT_FOUND)
-        && let Some(tool) = lines
-            .iter()
-            .rev()
-            .find_map(|l| EXTERNAL_TOOL.captures(l).map(|m| m[1].to_string()))
+        && let Some(tool) = lines.iter().rev().find_map(|l| {
+            patterns::EXTERNAL_TOOL
+                .captures(l)
+                .map(|m| m[1].to_string())
+        })
     {
         return found(Some(tool), MissingReason::ExternalTool);
     }
-    let failed_fetch = first(&lines, &FETCH_FAILED);
+    let failed_fetch = first(&lines, &patterns::FETCH_FAILED);
     // TeX's own miss (a file or a font's metrics), or the engine's miss of a
     // file it reads directly (a format input, when the cache was left partly
     // fetched).
-    if let Some(file) = first(&lines, &FILE_NOT_FOUND)
+    if let Some(file) = first(&lines, &patterns::FILE_NOT_FOUND)
         .or_else(|| missing_font(&lines))
-        .or_else(|| first(&lines, &INPUT_UNOPENED))
+        .or_else(|| first(&lines, &patterns::INPUT_UNOPENED))
     {
         return if in_bundle(&file) {
             if has(CACHED_ONLY) {
