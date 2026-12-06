@@ -2,11 +2,9 @@
 //! and cite uses, input edges, bibliography resources. Resolving them across
 //! files is the caller's job (it owns the file graph).
 
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde::Serialize;
 
+use crate::patterns;
 use crate::text::{Lines, strip_comments};
 
 /// A key (or path, as written) and the 1-based line it appears on.
@@ -68,48 +66,6 @@ pub struct Symbols {
     pub macros: Vec<MacroAt>,
 }
 
-static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\label\{([^}]*)\}").unwrap());
-static REF_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\\(?:ref|eqref|pageref|autoref|nameref|vref|cref|Cref|cpageref|Cpageref)\*?\{([^}]*)\}",
-    )
-    .unwrap()
-});
-// Any `\...cite...` command (natbib, biblatex, plain) with up to two optional
-// arguments before the key list.
-static CITE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\[a-zA-Z]*cite[a-zA-Z]*\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}").unwrap()
-});
-static INPUT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\(input|include|subfile)\{([^}]*)\}").unwrap());
-static BIBLIOGRAPHY_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\bibliography\{([^}]*)\}").unwrap());
-static ADDBIB_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\addbibresource(?:\[[^\]]*\])?\{([^}]*)\}").unwrap());
-static PACKAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\\(usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}",
-    )
-    .unwrap()
-});
-static FONT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\\(?:setmainfont|setsansfont|setmonofont|setmathfont|fontspec|(?:newfontfamily|newfontface)\s*\\[A-Za-z@]+)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}",
-    )
-    .unwrap()
-});
-static WRITE18_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\write18\b").unwrap());
-// The head of a macro definition: the defining command, then the name
-// braced or bare. The rest (parameters, body) is read by brace matching.
-static MACRO_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|def|gdef|edef|xdef)\b\*?\s*(?:\{\s*(\\[A-Za-z@]+|\\.)\s*\}|(\\[A-Za-z@]+|\\.))",
-    )
-    .unwrap()
-});
-static BIB_ENTRY_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"@([a-zA-Z]+)\s*[{(]\s*([^,\s{}()]+)\s*,").unwrap());
-
 /// Comma-separated keys of one match, trimmed, empties and `*` dropped.
 fn keys(list: &str) -> impl Iterator<Item = &str> {
     list.split(',')
@@ -122,7 +78,7 @@ pub fn symbols(text: &str) -> Symbols {
     let lines = Lines::new(&stripped);
     let at = |m: &regex::Captures| lines.line_of(m.get(0).unwrap().start());
     let mut s = Symbols::default();
-    for m in LABEL_RE.captures_iter(&stripped) {
+    for m in patterns::LABEL.captures_iter(&stripped) {
         let key = m[1].trim();
         if !key.is_empty() {
             s.labels.push(KeyAt {
@@ -131,21 +87,21 @@ pub fn symbols(text: &str) -> Symbols {
             });
         }
     }
-    for m in REF_RE.captures_iter(&stripped) {
+    for m in patterns::REF.captures_iter(&stripped) {
         let line = at(&m);
         s.refs.extend(keys(&m[1]).map(|k| KeyAt {
             key: k.into(),
             line,
         }));
     }
-    for m in CITE_RE.captures_iter(&stripped) {
+    for m in patterns::CITE.captures_iter(&stripped) {
         let line = at(&m);
         s.cites.extend(keys(&m[1]).map(|k| KeyAt {
             key: k.into(),
             line,
         }));
     }
-    for m in INPUT_RE.captures_iter(&stripped) {
+    for m in patterns::INPUT_COMMAND.captures_iter(&stripped) {
         let target = m[2].trim();
         if !target.is_empty() {
             s.inputs.push(InputAt {
@@ -155,7 +111,7 @@ pub fn symbols(text: &str) -> Symbols {
             });
         }
     }
-    for m in BIBLIOGRAPHY_RE.captures_iter(&stripped) {
+    for m in patterns::BIBLIOGRAPHY.captures_iter(&stripped) {
         let line = at(&m);
         s.bibliographies.extend(keys(&m[1]).map(|k| KeyAt {
             key: if k.ends_with(".bib") {
@@ -166,7 +122,7 @@ pub fn symbols(text: &str) -> Symbols {
             line,
         }));
     }
-    for m in ADDBIB_RE.captures_iter(&stripped) {
+    for m in patterns::ADDBIBRESOURCE.captures_iter(&stripped) {
         let key = m[1].trim();
         if !key.is_empty() {
             s.bibliographies.push(KeyAt {
@@ -176,7 +132,7 @@ pub fn symbols(text: &str) -> Symbols {
         }
     }
     s.bibliographies.sort_by_key(|b| b.line);
-    for m in PACKAGE_RE.captures_iter(&stripped) {
+    for m in patterns::PACKAGE_LOAD.captures_iter(&stripped) {
         let line = at(&m);
         let class = matches!(&m[1], "documentclass" | "LoadClass");
         let options = m.get(2).map(|o| o.as_str().trim().to_string());
@@ -187,7 +143,7 @@ pub fn symbols(text: &str) -> Symbols {
             line,
         }));
     }
-    for m in FONT_RE.captures_iter(&stripped) {
+    for m in patterns::FONT_SELECTION.captures_iter(&stripped) {
         let key = m[1].trim();
         if !key.is_empty() {
             s.fonts.push(KeyAt {
@@ -196,13 +152,13 @@ pub fn symbols(text: &str) -> Symbols {
             });
         }
     }
-    for m in WRITE18_RE.find_iter(&stripped) {
+    for m in patterns::WRITE18.find_iter(&stripped) {
         s.shell_escapes.push(KeyAt {
             key: String::from("\\write18"),
             line: lines.line_of(m.start()),
         });
     }
-    for m in MACRO_RE.captures_iter(&stripped) {
+    for m in patterns::MACRO_DEFINITION.captures_iter(&stripped) {
         let name = m.get(2).or(m.get(3)).unwrap().as_str();
         let command = &m[1];
         if let Some((params, body)) = macro_rest(&stripped, command, m.get(0).unwrap().end()) {
@@ -307,7 +263,7 @@ fn macro_rest(text: &str, command: &str, i: usize) -> Option<(Option<u8>, String
 /// Entry keys of a `.bib` text (`@comment`, `@string`, `@preamble` skipped).
 pub fn bib_keys(text: &str) -> Vec<KeyAt> {
     let lines = Lines::new(text);
-    BIB_ENTRY_RE
+    patterns::BIB_ENTRY_HEAD
         .captures_iter(text)
         .filter(|m| {
             !matches!(

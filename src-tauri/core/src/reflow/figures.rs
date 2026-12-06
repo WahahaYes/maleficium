@@ -35,12 +35,11 @@
 
 use crate::guard;
 use base64::Engine;
-use regex::Regex;
+use maleficium_structure::patterns;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 /// Largest figure file read, in bytes.
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
@@ -164,7 +163,7 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
 
     let mut out = String::with_capacity(html.len());
     let mut last = 0;
-    for m in img_re().find_iter(html) {
+    for m in patterns::IMG_TAG.find_iter(html) {
         let attrs = parse_attrs(m.as_str());
         let is_figure = attrs
             .iter()
@@ -491,23 +490,11 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn img_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?is)<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>"#).unwrap())
-}
-
-fn attr_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r#"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
-    })
-}
-
 /// Attribute name/raw value pairs of one tag, in order. Names are lowercased;
 /// values stay as written (entity-escaped).
 fn parse_attrs(tag: &str) -> Vec<(String, String)> {
     let inner = tag.trim_start_matches("<img");
-    attr_re()
+    patterns::QUOTED_ATTR
         .captures_iter(inner)
         .map(|c| {
             (

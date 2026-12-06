@@ -34,6 +34,7 @@ use crate::widgets::{Widget, WidgetRect, WidgetType};
 pub use maleficium_events::BundleProfile;
 
 use base64::Engine;
+use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -403,8 +404,7 @@ fn plain(s: &str) -> String {
         }
     }
     let s = s.replace("\\\\", " ").replace("\\&", "&").replace('~', " ");
-    let cmd = regex::Regex::new(r"\\[A-Za-z]+\*?").unwrap();
-    let s = cmd.replace_all(&s, "");
+    let s = patterns::STARRED_COMMAND.replace_all(&s, "");
     let s: String = s.chars().filter(|c| *c != '{' && *c != '}').collect();
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -471,8 +471,7 @@ fn paper_meta(tex: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Meta 
     });
     let mut authors: Vec<(String, Vec<String>)> = Vec::new();
     if let Some(a) = command_arg(&tex, "author") {
-        let split = regex::Regex::new(r"\\(?:and|And|AND)\b").unwrap();
-        for part in split.split(&a) {
+        for part in patterns::AUTHOR_SEPARATOR.split(&a) {
             let lines: Vec<String> = part
                 .split("\\\\")
                 .map(plain)
