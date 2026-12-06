@@ -441,7 +441,10 @@ fn js_rules() -> Vec<JsRule> {
 /// 1-based line the text starts on. URL loads go to `urls`, references
 /// to `refs`, the rest to findings (errors, except `global-hook`; the
 /// `wasm` rule stays silent when the runtime declared `capabilities.wasm`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one script's inputs plus the four outputs it fills"
+)]
 fn scan_script(
     file: &str,
     text: &str,
