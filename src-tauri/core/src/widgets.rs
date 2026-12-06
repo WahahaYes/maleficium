@@ -126,7 +126,9 @@ impl schemars::JsonSchema for WidgetType {
 /// from the registry, not the type system.
 #[derive(TS)]
 #[ts(rename = "WidgetType")]
-pub struct WidgetTypeName(#[allow(dead_code)] String);
+pub struct WidgetTypeName(
+    #[expect(dead_code, reason = "only ts-rs reads it, to emit the type")] String,
+);
 
 /// An axis-aligned rectangle in PDF user units, origin bottom-left,
 /// `x0 < x1` and `y0 < y1`.

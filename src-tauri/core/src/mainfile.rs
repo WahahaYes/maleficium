@@ -11,6 +11,7 @@
 
 use crate::Core;
 
+use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -68,13 +69,11 @@ fn clean(path: &Path) -> PathBuf {
 }
 
 fn parse_magic_comment(content: &str) -> Option<String> {
-    use regex::Regex;
-    use std::sync::OnceLock;
-    static MAGIC_RE: OnceLock<Regex> = OnceLock::new();
-    let re = MAGIC_RE.get_or_init(|| {
-        Regex::new(r"(?im)^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$").expect("magic comment regex")
-    });
-    let v = re.captures(content)?.get(1)?.as_str().trim();
+    let v = patterns::TEX_ROOT_COMMENT
+        .captures(content)?
+        .get(1)?
+        .as_str()
+        .trim();
     let v = v.strip_prefix('"').unwrap_or(v);
     let v = v.strip_prefix('\'').unwrap_or(v);
     let v = v.strip_suffix('"').unwrap_or(v);
@@ -88,13 +87,7 @@ fn parse_magic_comment(content: &str) -> Option<String> {
 }
 
 fn has_documentclass(content: &str) -> bool {
-    use regex::Regex;
-    use std::sync::OnceLock;
-    static CLASS_RE: OnceLock<Regex> = OnceLock::new();
-    let re = CLASS_RE.get_or_init(|| {
-        Regex::new(r"\\documentclass(\[[^\]]*\])?\{[^}]*\}").expect("documentclass regex")
-    });
-    re.is_match(content)
+    patterns::DOCUMENTCLASS.is_match(content)
 }
 
 /// Folders the scan never descends into: version control, build outputs,

@@ -2,6 +2,7 @@
 //! with a static zlib. The parser reads `<pdf>.synctex.gz`.
 
 use std::env;
+use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
@@ -9,8 +10,9 @@ use std::path::PathBuf;
 /// Writes `$OUT_DIR/embedded.rs`: a table of every file in `embedded/` (dotfiles
 /// skipped), so the `kpsewhich` mode serves it without a code change. Adding a
 /// file to the directory is all it takes.
-fn embedded_table() {
-    let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("embedded");
+fn embedded_table() -> Result<(), Box<dyn Error>> {
+    let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("CARGO_MANIFEST_DIR unset")?)
+        .join("embedded");
     let mut names: Vec<String> = fs::read_dir(&dir)
         .map(|rd| {
             rd.filter_map(Result::ok)
@@ -28,17 +30,17 @@ fn embedded_table() {
             src,
             "    ({n:?}, include_bytes!({:?})),",
             path.display().to_string()
-        )
-        .unwrap();
+        )?;
     }
     src.push_str("];\n");
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("embedded.rs");
-    fs::write(out, src).unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR unset")?).join("embedded.rs");
+    fs::write(&out, src).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("cargo:rerun-if-changed=embedded");
+    Ok(())
 }
 
-fn main() {
-    embedded_table();
+fn main() -> Result<(), Box<dyn Error>> {
+    embedded_table()?;
     let mut build = cc::Build::new();
     build
         .file("synctex/synctex_parser.c")
@@ -59,4 +61,5 @@ fn main() {
         _ => println!("cargo:rustc-link-lib=m"),
     }
     println!("cargo:rerun-if-changed=synctex");
+    Ok(())
 }

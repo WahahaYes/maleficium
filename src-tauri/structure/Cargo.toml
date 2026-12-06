@@ -3,6 +3,7 @@ name = "maleficium-structure"
 version = "0.1.0"
 license = "AGPL-3.0-only"
 edition = "2024"
+rust-version.workspace = true
 description = "Document structure of LaTeX text: pure, no I/O, no Tauri (wasm32-ready)"
 
 [dependencies]

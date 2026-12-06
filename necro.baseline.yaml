@@ -112,462 +112,46 @@ entries:
     path: 'src/lib/vscodeTheme.ts'
     fingerprint: "yellow: '#e0af68',"
     line: 34
-  - rule: 'rust/cargo-manifest'
-    path: 'src-tauri/core/Cargo.toml'
-    fingerprint: ''
-    line: 0
-  - rule: 'rust/cargo-manifest'
-    path: 'src-tauri/events/Cargo.toml'
-    fingerprint: ''
-    line: 0
-  - rule: 'rust/cargo-manifest'
-    path: 'src-tauri/index/Cargo.toml'
-    fingerprint: ''
-    line: 0
-  - rule: 'rust/cargo-manifest'
-    path: 'src-tauri/mcp/Cargo.toml'
-    fingerprint: ''
-    line: 0
-  - rule: 'rust/cargo-manifest'
-    path: 'src-tauri/structure/Cargo.toml'
-    fingerprint: ''
-    line: 0
-  - rule: 'rust/lint-override-reason'
-    path: 'src-tauri/core/src/lib.rs'
-    fingerprint: '#[allow(unused_mut)]'
-    line: 235
-  - rule: 'rust/lint-override-reason'
-    path: 'src-tauri/core/src/runtimes/scan.rs'
-    fingerprint: '#[allow(clippy::too_many_arguments)]'
-    line: 477
-  - rule: 'rust/lint-override-reason'
-    path: 'src-tauri/core/src/widgets.rs'
-    fingerprint: 'pub struct WidgetTypeName(#[allow(dead_code)] String);'
-    line: 129
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'if e.file_type().expect("file type").is_dir() {'
-    line: 13
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut entries: Vec<_> = std::fs::read_dir(dir.join(rel))'
-    line: 6
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut ids: Vec<_> = std::fs::read_dir(&root)'
-    line: 56
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut names: Vec<_> = std::fs::read_dir(&src_dir)'
-    line: 141
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let name = Path::new(file)'
-    line: 85
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let text = std::fs::read_to_string(&manifest).expect("runtime.json readable");'
-    line: 155
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let text = std::fs::read_to_string(&path).expect("templates/shared/overlay.txt readable");'
-    line: 33
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'std::fs::write(out, src).expect("builtins table written");'
-    line: 191
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'std::fs::write(out, src).expect("templates table written");'
-    line: 112
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/mainfile.rs'
-    fingerprint: "Regex::new(r\"(?im)^\\s*%\\s*!\\s*TEX\\s+root\\s*=\\s*(.+?)\\s*$\").expect(\"magic comment regex\")"
-    line: 75
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/mainfile.rs'
-    fingerprint: "Regex::new(r\"\\\\documentclass(\\[[^\\]]*\\])?\\{[^}]*\\}\").expect(\"documentclass regex\")"
-    line: 95
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'let mut c = guard.take().expect("checked above");'
-    line: 196
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/runtimes.rs'
-    fingerprint: 'cell.get_or_init(|| Regex::new(pattern).expect("a static pattern compiles"))'
-    line: 95
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/runtimes/scan.rs'
-    fingerprint: 'cell.get_or_init(|| regex::Regex::new(pattern).expect("a static pattern compiles"))'
-    line: 34
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/theme.rs'
-    fingerprint: 'cell.get_or_init(|| regex::Regex::new(pattern).expect("a static pattern compiles"))'
-    line: 153
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/index/src/replace.rs'
-    fingerprint: 'let f = index.get(rel).expect("ordered paths are indexed");'
-    line: 117
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/index/src/search.rs'
-    fingerprint: 'let f = index.get(rel).expect("ordered paths are indexed");'
-    line: 220
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/src/lib.rs'
-    fingerprint: 'tauri::Builder::default()'
-    line: 15
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/src/poster.rs'
-    fingerprint: 'let blank = tauri::Url::parse("about:blank").expect("a static url parses");'
-    line: 204
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/src/poster.rs'
-    fingerprint: 'tauri::Url::parse(&s).expect("a static url parses")'
-    line: 80
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../embed-runtime");'
-    line: 138
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");'
-    line: 190
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("templates.rs");'
-    line: 111
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../templates");'
-    line: 51
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'writeln!('
-    line: 101
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'writeln!(src, "    ({id:?}, &[").unwrap();'
-    line: 98
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: "let cmd = regex::Regex::new(r\"\\\\[A-Za-z]+\\*?\").unwrap();"
-    line: 406
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: "let split = regex::Regex::new(r\"\\\\(?:and|And|AND)\\b\").unwrap();"
-    line: 474
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "&& Regex::new(r#\"(?m)\\bimport\\s*(?:[\\w{*]|[\"'(])\"#)"
-    line: 410
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: 'Regex::new(&format!('
-    line: 357
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: 'if Regex::new(r"(?i)@import").unwrap().is_match(&out) {'
-    line: 307
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "let doctype = Regex::new(r\"(?i)^\\s*<!doctype[^>]*>\").unwrap();"
-    line: 108
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "let has_charset = Regex::new(r#\"(?i)<meta[^>]*\\bcharset\\s*=\"#)"
-    line: 92
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "let head = Regex::new(r\"(?i)<head(\\s[^>]*)?>\").unwrap();"
-    line: 100
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: 'let re = Regex::new(&format!('
-    line: 343
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: 'let re = Regex::new(&format!(r"(?i)</({tag})")).unwrap();'
-    line: 338
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "let root = Regex::new(r\"(?i)<html(\\s[^>]*)?>\").unwrap();"
-    line: 104
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/bundle/fold.rs'
-    fingerprint: "let url = Regex::new(r#\"(?i)url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\\s]*))\\s*\\)\"#).unwrap();"
-    line: 295
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/history.rs'
-    fingerprint: 'std::fs::create_dir_all(blob.parent().unwrap()).map_err(|e| e.to_string())?;'
-    line: 262
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/figures.rs'
-    fingerprint: "RE.get_or_init(|| Regex::new(r#\"(?is)<img\\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>\"#).unwrap())"
-    line: 496
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/figures.rs'
-    fingerprint: "Regex::new(r#\"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\"#).unwrap()"
-    line: 502
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'fs::write(out, src).unwrap();'
-    line: 36
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("embedded");'
-    line: 13
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("embedded.rs");'
-    line: 35
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'writeln!('
-    line: 27
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/index/src/definition.rs'
-    fingerprint: 'Regex::new('
-    line: 60
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/index/src/definition.rs'
-    fingerprint: "Regex::new(r#\"(?i)\\b(author|title|year)\\s*=\\s*(?:\\{((?:[^{}]|\\{[^{}]*\\})*)\\}|\"([^\"]*)\"|(\\d+))\"#)"
-    line: 148
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/index/src/definition.rs'
-    fingerprint: 'let list = m.get(2).unwrap();'
-    line: 90
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/index/src/definition.rs'
-    fingerprint: 'let whole = m.get(0).unwrap();'
-    line: 85
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/index/src/definition.rs'
-    fingerprint: "static MACRO_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\\\[A-Za-z@]+\").unwrap());"
-    line: 65
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/diagnostics.rs'
-    fingerprint: 'LazyLock::new(|| Regex::new(r#"^Requested font ".+" at [0-9.]+pt$"#).unwrap());'
-    line: 66
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/diagnostics.rs'
-    fingerprint: 'Regex::new('
-    line: 140
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/diagnostics.rs'
-    fingerprint: "Regex::new(r\"(?:^|\\s)((?:[A-Za-z]:)?[\\w\\-./\\\\]+\\.tex):(\\d+):?\\s*(.*)\").unwrap()"
-    line: 45
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/diagnostics.rs'
-    fingerprint: "static FONT_TRACE_TARGET_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"^-> \\S+$\").unwrap());"
-    line: 67
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'LazyLock::new(|| Regex::new(r"LaTeX Error: File `([^'']+)'' not found").unwrap());'
-    line: 99
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"^note: Rerunning TeX because (.+?)(?: \\.\\.\\.)?$\").unwrap());"
-    line: 140
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"^note: Running external tool (\\S+)\").unwrap());"
-    line: 137
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'LazyLock::new(|| Regex::new(r"^note: Writing `(?:[^`]*/)?([^`/]+)`").unwrap());'
-    line: 142
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"^note: downloading (\\S.*)$\").unwrap());"
-    line: 94
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'LazyLock::new(|| Regex::new(r"^warning: accessing absolute path `([^`]+)`").unwrap());'
-    line: 135
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'LazyLock::new(|| Regex::new(r#"^error: failed to open input file "([^"]+)""#).unwrap());'
-    line: 101
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'Regex::new('
-    line: 107
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'Regex::new('
-    line: 116
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: "Regex::new(r\"^error: .*Package (\\S+) Error: You must invoke LaTeX with the -shell-escape flag\")"
-    line: 131
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: "Regex::new(r\"^warning: >> Please check if kpathsea library can find this font: (\\S+)$\").unwrap()"
-    line: 125
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'Regex::new(r#"^error: .*Package fontspec Error: The font "([^"]+)" cannot be found"#).unwrap()'
-    line: 128
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/engine.rs'
-    fingerprint: 'Regex::new(r#"failed to download "([^"]+)"; please check your network connection"#).unwrap()'
-    line: 96
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\(?:input|include)\\{([^}]*)\\}\").unwrap());"
-    line: 62
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\begin\\{(figure|table)\\*?\\}\").unwrap());"
-    line: 56
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\caption(?:\\[[^\\]]*\\])?\\{([^}]*)\\}\").unwrap());"
-    line: 58
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\includegraphics(?:\\[[^\\]]*\\])?\\{([^}]*)\\}\").unwrap());"
-    line: 60
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "Regex::new(r\"\\\\(?:textbf|textit|textsc|textsf|texttt|emph|verb)\\{([^}]*)\\}\").unwrap()"
-    line: 64
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "Regex::new(r\"\\\\(chapter|section|subsection|subsubsection|paragraph)\\*?\\{([^}]*)\\}\").unwrap()"
-    line: 52
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: 'let off = m.get(0).unwrap().start();'
-    line: 174
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: 'let whole = m.get(0).unwrap();'
-    line: 107
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: 'offset: m.get(0).unwrap().start(),'
-    line: 155
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: 'offset: m.get(0).unwrap().start(),'
-    line: 230
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "static COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\\\[a-zA-Z]+\\s?\").unwrap());"
-    line: 67
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\\\label\\{([^}]*)\\}\").unwrap());"
-    line: 54
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "static MATH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\$[^$]*\\$\").unwrap());"
-    line: 66
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/outline.rs'
-    fingerprint: "static SPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\s+\").unwrap());"
-    line: 68
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"@([a-zA-Z]+)\\s*[{(]\\s*([^,\\s{}()]+)\\s*,\").unwrap());"
-    line: 111
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\(input|include|subfile)\\{([^}]*)\\}\").unwrap());"
-    line: 84
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\addbibresource(?:\\[[^\\]]*\\])?\\{([^}]*)\\}\").unwrap());"
-    line: 88
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "LazyLock::new(|| Regex::new(r\"\\\\bibliography\\{([^}]*)\\}\").unwrap());"
-    line: 86
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'Regex::new('
-    line: 73
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'Regex::new('
-    line: 90
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'Regex::new('
-    line: 96
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'Regex::new('
-    line: 105
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "Regex::new(r\"\\\\[a-zA-Z]*cite[a-zA-Z]*\\*?(?:\\s*\\[[^\\]]*\\]){0,2}\\s*\\{([^}]*)\\}\").unwrap()"
-    line: 81
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'if let Some((params, body)) = macro_rest(&stripped, command, m.get(0).unwrap().end()) {'
-    line: 208
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'let at = |m: &regex::Captures| lines.line_of(m.get(0).unwrap().start());'
-    line: 123
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'let name = m.get(2).or(m.get(3)).unwrap().as_str();'
-    line: 206
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: 'line: lines.line_of(m.get(0).unwrap().start()),'
-    line: 321
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\\\label\\{([^}]*)\\}\").unwrap());"
-    line: 71
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/structure/src/symbols.rs'
-    fingerprint: "static WRITE18_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r\"\\\\write18\\b\").unwrap());"
-    line: 101
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 1867
+    line: 1866
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 2231
+    line: 2230
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 2287
+    line: 2286
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&self.0);'
-    line: 1876
+    line: 1875
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
+    line: 2705
+  - rule: 'rust/swallowed-error'
+    path: 'src-tauri/core/src/bundle.rs'
+    fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
+    line: 2886
+  - rule: 'rust/swallowed-error'
+    path: 'src-tauri/core/src/bundle.rs'
+    fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
+    line: 2916
+  - rule: 'rust/swallowed-error'
+    path: 'src-tauri/core/src/bundle.rs'
+    fingerprint: 'let _ = std::fs::remove_file(&stage);'
     line: 2706
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
+    fingerprint: 'let _ = std::fs::remove_file(&stage);'
     line: 2887
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
+    fingerprint: 'let _ = std::fs::remove_file(&stage);'
     line: 2917
-  - rule: 'rust/swallowed-error'
-    path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2707
-  - rule: 'rust/swallowed-error'
-    path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2888
-  - rule: 'rust/swallowed-error'
-    path: 'src-tauri/core/src/bundle.rs'
-    fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2918
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ ='
@@ -655,7 +239,7 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.kill();'
-    line: 197
+    line: 199
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.wait();'
@@ -663,7 +247,7 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.wait();'
-    line: 198
+    line: 200
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = cancel(cx);'
@@ -779,19 +363,19 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = slot.done.send(if path == "/done" {'
-    line: 131
+    line: 132
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = win.destroy();'
-    line: 153
+    line: 154
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = win.with_webview(move |w| {'
-    line: 166
+    line: 167
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = win.with_webview(|w| {'
-    line: 149
+    line: 150
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/speculative.rs'
     fingerprint: 'let _ = win.with_webview(move |w| {'

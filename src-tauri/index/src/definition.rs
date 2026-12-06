@@ -2,9 +2,7 @@
 //! (a label key, a citation key, a macro, an input target), and where that
 //! is defined, with a one-line summary for hover.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
+use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -56,14 +54,6 @@ pub struct Lookup {
     pub definitions: Vec<Definition>,
 }
 
-static KEYED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\\(label|ref|eqref|pageref|autoref|nameref|vref|cref|Cref|cpageref|Cpageref|[a-zA-Z]*cite[a-zA-Z]*|input|include|subfile)\*?(?:\s*\[[^\]]*\]){0,2}\s*\{([^}]*)\}",
-    )
-    .unwrap()
-});
-static MACRO_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[A-Za-z@]+").unwrap());
-
 /// Byte offset of UTF-16 column `col` in `line` (clamped to the end).
 fn byte_at(line: &str, col: u32) -> usize {
     let mut units = 0u32;
@@ -81,13 +71,13 @@ fn byte_at(line: &str, col: u32) -> usize {
 /// Inside a key list (`\cite{a,b}`) the key under the column is taken.
 pub fn ref_at(line: &str, col: u32) -> Option<RefAt> {
     let at = byte_at(line, col);
-    for m in KEYED_RE.captures_iter(line) {
-        let whole = m.get(0).unwrap();
+    for m in patterns::KEYED_COMMAND.captures_iter(line) {
+        let whole = m.get_match();
         if at < whole.start() || at > whole.end() {
             continue;
         }
         let cmd = &m[1];
-        let list = m.get(2).unwrap();
+        let Some(list) = m.get(2) else { continue };
         let (kind, command) = match cmd {
             "input" | "include" | "subfile" => (RefKind::Input, Some(cmd.to_string())),
             "label" => (RefKind::Label, None),
@@ -127,7 +117,7 @@ pub fn ref_at(line: &str, col: u32) -> Option<RefAt> {
             command: None,
         });
     }
-    MACRO_RE
+    patterns::MACRO_NAME
         .find_iter(line)
         .find(|m| at >= m.start() && at <= m.end())
         .map(|m| RefAt {
@@ -144,11 +134,6 @@ fn line_of(text: &str, line: u32) -> &str {
         .trim()
 }
 
-static FIELD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(author|title|year)\s*=\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|"([^"]*)"|(\d+))"#)
-        .unwrap()
-});
-
 /// `Author — Title (year)` from the entry starting at `line` of a bib text.
 pub fn bib_summary(text: &str, line: u32) -> String {
     let start = text
@@ -163,7 +148,7 @@ pub fn bib_summary(text: &str, line: u32) -> String {
         .unwrap_or(rest.len());
     let entry = &rest[..end];
     let (mut author, mut title, mut year) = (None, None, None);
-    for c in FIELD_RE.captures_iter(entry) {
+    for c in patterns::BIB_SUMMARY_FIELD.captures_iter(entry) {
         let v = c
             .get(2)
             .or(c.get(3))
