@@ -317,42 +317,6 @@ entries:
     fingerprint: 'self.starts.partition_point(|&s| s <= offset) as u32'
     line: 50
   - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'if e.file_type().expect("file type").is_dir() {'
-    line: 13
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut entries: Vec<_> = std::fs::read_dir(dir.join(rel))'
-    line: 6
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut ids: Vec<_> = std::fs::read_dir(&root)'
-    line: 56
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let mut names: Vec<_> = std::fs::read_dir(&src_dir)'
-    line: 141
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let name = Path::new(file)'
-    line: 85
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let text = std::fs::read_to_string(&manifest).expect("runtime.json readable");'
-    line: 155
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let text = std::fs::read_to_string(&path).expect("templates/shared/overlay.txt readable");'
-    line: 33
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'std::fs::write(out, src).expect("builtins table written");'
-    line: 191
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'std::fs::write(out, src).expect("templates table written");'
-    line: 112
-  - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/mainfile.rs'
     fingerprint: "Regex::new(r\"(?im)^\\s*%\\s*!\\s*TEX\\s+root\\s*=\\s*(.+?)\\s*$\").expect(\"magic comment regex\")"
     line: 75
@@ -396,30 +360,6 @@ entries:
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'tauri::Url::parse(&s).expect("a static url parses")'
     line: 80
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../embed-runtime");'
-    line: 138
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");'
-    line: 190
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("templates.rs");'
-    line: 111
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../templates");'
-    line: 51
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'writeln!('
-    line: 101
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
-    fingerprint: 'writeln!(src, "    ({id:?}, &[").unwrap();'
-    line: 98
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: "let cmd = regex::Regex::new(r\"\\\\[A-Za-z]+\\*?\").unwrap();"
@@ -480,22 +420,6 @@ entries:
     path: 'src-tauri/core/src/reflow/figures.rs'
     fingerprint: "Regex::new(r#\"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\"#).unwrap()"
     line: 502
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'fs::write(out, src).unwrap();'
-    line: 36
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("embedded");'
-    line: 13
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("embedded.rs");'
-    line: 35
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/engine/build.rs'
-    fingerprint: 'writeln!('
-    line: 27
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/index/src/definition.rs'
     fingerprint: 'Regex::new('
