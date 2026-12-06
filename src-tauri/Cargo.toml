@@ -51,5 +51,4 @@ maleficium-core = { path = "core", features = ["test-support"] }
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
 strip = true
