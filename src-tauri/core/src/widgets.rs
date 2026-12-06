@@ -636,7 +636,7 @@ fn marks(bytes: Vec<u8>) -> Result<Vec<Mark>, String> {
     let pdf = Pdf::new(bytes).map_err(|e| format!("cannot read the pdf: {e:?}"))?;
     let mut out: Vec<Mark> = Vec::new();
     for (i, page) in pdf.pages().iter().enumerate() {
-        let page_no = i as u32 + 1;
+        let page_no = u32::try_from(i + 1).map_err(|_| "the pdf has too many pages".to_string())?;
         let Some(annots) = page.raw().get::<Array>("Annots") else {
             continue;
         };
@@ -1106,7 +1106,8 @@ pub fn event(
             format!("{} widgets in {main_rel}", l.widgets.len()),
             AppEvent::WidgetsRead {
                 main: main_rel.to_string(),
-                count: l.widgets.len() as u32,
+                // An event's count: saturates.
+                count: u32::try_from(l.widgets.len()).unwrap_or(u32::MAX),
             },
         ),
         Err(e) => (

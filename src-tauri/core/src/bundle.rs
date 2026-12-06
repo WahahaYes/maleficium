@@ -1047,6 +1047,7 @@ fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let p = &pdf.pages()[page as usize - 1];
         let (_, page_h) = p.render_dimensions();
+        // necro-allow rust/lossy-cast: f64 to f32 only rounds; hayro takes an f32 scale, and an out-of-range width is inf, scale 0, refused below
         let width_pt = ((r.x1 - r.x0) as f32).max(1.0);
         let scale = 2.0f32.min(1600.0 / width_pt);
         let pixmap = hayro::PixmapSettings {
@@ -1062,15 +1063,14 @@ fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result
             &pixmap,
         );
         let (w, h) = (full.width() as usize, full.height() as usize);
-        let px = |v: f32, hi: usize| ((v * scale).max(0.0) as usize).min(hi);
-        let (x0, x1) = (
-            px(r.x0 as f32, w),
-            (((r.x1 as f32) * scale).ceil() as usize).min(w),
-        );
-        let (y0, y1) = (
-            px(page_h - r.y1 as f32, h),
-            (((page_h - r.y0 as f32) * scale).ceil() as usize).min(h),
-        );
+        let scale_px = f64::from(scale);
+        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
+        let floor_px = |v: f64, hi: usize| ((v * scale_px).max(0.0) as usize).min(hi);
+        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
+        let ceil_px = |v: f64, hi: usize| ((v * scale_px).ceil().max(0.0) as usize).min(hi);
+        let page_h = f64::from(page_h);
+        let (x0, x1) = (floor_px(r.x0, w), ceil_px(r.x1, w));
+        let (y0, y1) = (floor_px(page_h - r.y1, h), ceil_px(page_h - r.y0, h));
         if x1 <= x0 || y1 <= y0 {
             return Err(format!("the widget's rect lies outside page {page}"));
         }
@@ -2395,7 +2395,8 @@ fn export_inner(
         .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
     let pdf = hayro::hayro_syntax::Pdf::new(pdf_bytes.clone())
         .map_err(|e| format!("cannot read the pdf of {main_rel}: {e:?}"))?;
-    let pages = pdf.pages().len() as u32;
+    let pages = u32::try_from(pdf.pages().len())
+        .map_err(|_| format!("the pdf of {main_rel} has too many pages"))?;
     if pages == 0 || pdf_bytes.is_empty() {
         return Err(format!("the pdf of {main_rel} has no pages"));
     }
@@ -2937,8 +2938,9 @@ fn export_inner(
         path: out.to_string_lossy().to_string(),
         profile,
         bytes: total,
-        widgets: planned.len() as u32,
-        assets: plan.assets.len() as u32,
+        // Report counts: saturate rather than fail a bundle already in place.
+        widgets: u32::try_from(planned.len()).unwrap_or(u32::MAX),
+        assets: u32::try_from(plan.assets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     })
 }
@@ -2969,7 +2971,8 @@ pub fn event(
                 path: b.path.clone(),
                 bytes: b.bytes,
                 widgets: b.widgets,
-                warnings: b.warnings.len() as u32,
+                // An event's count: saturates.
+                warnings: u32::try_from(b.warnings.len()).unwrap_or(u32::MAX),
             },
         ),
         Err(e) => (

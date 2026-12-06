@@ -47,7 +47,8 @@ impl Lines {
     }
 
     pub(crate) fn line_of(&self, offset: usize) -> u32 {
-        self.starts.partition_point(|&s| s <= offset) as u32
+        // A display line number: saturates.
+        u32::try_from(self.starts.partition_point(|&s| s <= offset)).unwrap_or(u32::MAX)
     }
 }
 

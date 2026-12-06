@@ -259,6 +259,7 @@ fn out_path(s: &str) -> Result<PathBuf, String> {
 }
 
 fn clamp_side(v: f64) -> u32 {
+    // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0), then clamped to MIN_SIDE..=MAX_SIDE
     (v.round() as u32).clamp(params::MIN_SIDE, params::MAX_SIDE)
 }
 

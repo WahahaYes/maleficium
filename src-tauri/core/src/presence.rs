@@ -51,7 +51,8 @@ static CURRENT: Mutex<Option<Presence>> = Mutex::new(None);
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        // Saturates: u64 milliseconds last 584 million years.
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 

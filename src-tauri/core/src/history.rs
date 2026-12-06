@@ -81,7 +81,8 @@ fn parse_index(raw: &str) -> Result<Index, String> {
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        // Saturates: u64 milliseconds last 584 million years.
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 
@@ -406,14 +407,17 @@ impl Store {
     pub fn retention(&self) -> RetentionInfo {
         let (revisions, bytes) = match self.read_index() {
             Ok(i) => (
-                i.files.values().map(Vec::len).sum::<usize>() as u32,
+                // A display count: saturates.
+                u32::try_from(i.files.values().map(Vec::len).sum::<usize>()).unwrap_or(u32::MAX),
                 distinct_bytes(&i),
             ),
             Err(_) => (0, 0),
         };
         RetentionInfo {
+            // necro-allow rust/lossy-cast: the constant 50, declared above
             max_revisions_per_file: MAX_REVISIONS_PER_FILE as u32,
             max_history_bytes_per_project: MAX_HISTORY_BYTES_PER_PROJECT,
+            // necro-allow rust/lossy-cast: the constant 5, declared above
             min_revisions_kept_per_file: MIN_REVISIONS_KEPT_PER_FILE as u32,
             snapshot_max_file_bytes: SNAPSHOT_MAX_FILE_BYTES,
             revisions,

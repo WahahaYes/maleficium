@@ -34,7 +34,11 @@ const SIZE_LIMIT: usize = 5 * 1024 * 1024;
 
 /// 1-based line number of the byte offset in the text.
 fn line_of(text: &str, offset: usize) -> u32 {
-    text[..offset].bytes().filter(|&b| b == b'\n').count() as u32 + 1
+    // A display line number: saturates.
+    let newlines = text[..offset].bytes().filter(|&b| b == b'\n').count();
+    u32::try_from(newlines)
+        .unwrap_or(u32::MAX)
+        .saturating_add(1)
 }
 
 /// An absolute remote URL: any scheme plus `://`, or protocol-relative.
