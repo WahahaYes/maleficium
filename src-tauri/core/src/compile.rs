@@ -265,13 +265,7 @@ pub fn report(
     };
     Ok(match c.status {
         JobStatus::Success => CompileReport {
-            // URLs use forward slashes on every OS.
-            pdf_url: Some(
-                out.outdir
-                    .join(&out.pdf_name)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            ),
+            pdf_url: Some(crate::fs::path_url(&out.outdir.join(&out.pdf_name))?),
             failure: None,
             missing: c.missing.clone(),
             message: String::new(),
