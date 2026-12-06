@@ -29,9 +29,36 @@ fn main() -> anyhow::Result<()> {
         return export_cli(args);
     }
 
-    maleficium_lib::run();
-    Ok(())
+    match args.next().map(|a| a.to_string_lossy()) {
+        None => {
+            maleficium_lib::run();
+            Ok(())
+        }
+        Some(a) if a == "--version" => {
+            println!("maleficium {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some(a) if a == "--help" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        Some(other) => {
+            eprintln!("error: unknown argument: {other}");
+            eprint!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
 }
+
+/// One line per mode; with no arguments the app opens its window.
+const USAGE: &str = "\
+usage: maleficium                          open the editor
+       maleficium --mcp                    serve MCP over stdio
+       maleficium --render-posters <root>  render posters over stdin/stdout
+       maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+       maleficium --version                print the version
+       maleficium --help                   print this help
+";
 
 fn export_cli(
     mut args: std::iter::Peekable<std::slice::Iter<'_, std::ffi::OsString>>,
