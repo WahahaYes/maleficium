@@ -91,6 +91,6 @@ repos:
         name: necro house rules
         entry: necro --fix
         language: python
-        additional_dependencies: ['necronomicon==0.5.*']
+        additional_dependencies: ['necronomicon==0.6.*']
         always_run: true
         require_serial: true
