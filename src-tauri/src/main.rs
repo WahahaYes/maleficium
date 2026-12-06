@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
 
     match args.next().map(|a| a.to_string_lossy()) {
         None => {
-            maleficium_lib::run();
+            maleficium_lib::run()?;
             Ok(())
         }
         Some(a) if a == "--version" => {

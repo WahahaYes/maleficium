@@ -213,7 +213,7 @@ pub fn search(
         unsearched: 0,
     };
     for rel in ordered(index, main) {
-        let f = index.get(rel).expect("ordered paths are indexed");
+        let Some(f) = index.get(rel) else { continue };
         let Some(text) = f.text else {
             out.unsearched += 1;
             continue;
