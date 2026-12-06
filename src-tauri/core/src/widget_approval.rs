@@ -982,7 +982,7 @@ pub(crate) fn status_at(
         }
     }
     for (reference, widgets) in runtime_users(&list.widgets) {
-        let path = Utf8UnixPath::new(crate::runtimes::RUNTIMES_DIR).join(&reference);
+        let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
         let unavailable = |error: String| WidgetUnavailable {
             widget: widgets[0].clone(),
             path: path.clone(),
@@ -1228,7 +1228,7 @@ pub fn snapshot_runtime(
     reference: &str,
 ) -> Result<RuntimeSnapshot, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let path = Utf8UnixPath::new(crate::runtimes::RUNTIMES_DIR).join(reference);
+    let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
     if !crate::runtimes::valid_ref(reference) {
         return Err(format!(
             "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
