@@ -5,11 +5,12 @@
 use crate::Core;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use super::{FileEntry, hash_root, is_hidden_name};
 
@@ -126,6 +127,44 @@ pub fn resolve_read(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, Str
         }
     }
     Ok(root.join(candidate))
+}
+
+/// `path` relative to `base`, `/`-separated on every OS. Refuses a path
+/// outside `base` and one that is not UTF-8.
+pub fn rel_to(base: &Path, path: &Path) -> Result<Utf8UnixPathBuf, String> {
+    let rel = path
+        .strip_prefix(base)
+        .map_err(|_| format!("{} is outside {}", path.display(), base.display()))?;
+    rel.components()
+        .map(|c| match c {
+            Component::Normal(s) => s
+                .to_str()
+                .ok_or_else(|| format!("{} is not a UTF-8 path", path.display())),
+            _ => Err(format!("{} is not a plain relative path", path.display())),
+        })
+        .collect()
+}
+
+/// An OS path as text for the JSON/MCP boundary. Refuses one that is not
+/// UTF-8.
+pub fn path_text(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("{} is not a UTF-8 path", path.display()))
+}
+
+/// An OS path as text with `/` separators on every OS, for URLs.
+pub fn path_url(path: &Path) -> Result<String, String> {
+    Ok(path_text(path)?
+        .chars()
+        .map(|c| if std::path::is_separator(c) { '/' } else { c })
+        .collect())
+}
+
+/// The folder of the project-relative `main_rel` (empty at the root).
+pub fn main_dir(main_rel: &str) -> &Utf8UnixPath {
+    Utf8UnixPath::new(main_rel)
+        .parent()
+        .unwrap_or(Utf8UnixPath::new(""))
 }
 
 /// App-scoped trash home for one root: the same dir the app's undo reads
