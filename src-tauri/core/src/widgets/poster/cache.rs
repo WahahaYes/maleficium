@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -1233,7 +1233,9 @@ fn run_lines(
     // The renderer parks in the compile's child slot: a cancel between
     // engine runs kills it like an engine child. Plain kill and wait, as
     // for the engine.
-    slot.lock().unwrap().replace(child);
+    slot.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(child);
     let mut out = Vec::with_capacity(lines.len());
     let mut stopped = false;
     while out.len() < lines.len() {
@@ -1264,7 +1266,7 @@ fn run_lines(
     }
     // A cancel takes the child from the slot and reaps it; otherwise it is
     // still parked here.
-    if let Some(mut parked) = slot.lock().unwrap().take() {
+    if let Some(mut parked) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
         // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
         let _ = parked.kill();
         // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless

@@ -6,7 +6,7 @@ use crate::Core;
 use std::collections::HashMap;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use maleficium_structure::{
     CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason,
@@ -332,20 +332,27 @@ pub fn run_blocking(
     let child = Arc::new(Mutex::new(None));
     let cancelled = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
-    cx.jobs().live.lock().unwrap().insert(
-        id.clone(),
-        LiveJob {
-            child: child.clone(),
-            cancelled: cancelled.clone(),
-            done: done.clone(),
-            lines: Vec::new(),
-            progress: Progress::default(),
-            done_tx: None,
-            done_rx: None,
-            finished: None,
-        },
-    );
-    *cx.jobs().current.lock().unwrap() = Some(id.clone());
+    cx.jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            id.clone(),
+            LiveJob {
+                child: child.clone(),
+                cancelled: cancelled.clone(),
+                done: done.clone(),
+                lines: Vec::new(),
+                progress: Progress::default(),
+                done_tx: None,
+                done_rx: None,
+                finished: None,
+            },
+        );
+    *cx.jobs()
+        .current
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
     let off = || cancelled.load(Ordering::SeqCst);
     if !off() {
         posters::before_compile_job(
@@ -386,11 +393,25 @@ pub fn run_blocking(
     if off() {
         c = Ok(cancelled_compile());
     }
-    if cx.jobs().current.lock().unwrap().as_deref() == Some(id.as_str()) {
-        *cx.jobs().current.lock().unwrap() = None;
+    if cx
+        .jobs()
+        .current
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_deref()
+        == Some(id.as_str())
+    {
+        *cx.jobs()
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
     done.store(true, Ordering::SeqCst);
-    cx.jobs().live.lock().unwrap().remove(&id);
+    cx.jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id);
     let c = match c {
         Ok(c) => c,
         Err(message) => {
@@ -417,7 +438,12 @@ pub fn run_blocking(
 /// Cancel the foreground compile, if one is running: the adapter's Cancel
 /// button names no job id.
 pub fn cancel_current(cx: &Core) -> Result<String, String> {
-    let id = cx.jobs().current.lock().unwrap().take();
+    let id = cx
+        .jobs()
+        .current
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
     match id {
         Some(job_id) => cancel(cx, &job_id),
         None => Err(String::from("nothing to cancel")),
@@ -427,12 +453,22 @@ pub fn cancel_current(cx: &Core) -> Result<String, String> {
 /// Kill every live compile child, reaping each: the process exit hook calls
 /// this with the registry instead of holding its own child slot.
 pub fn shutdown(cx: &Core) {
-    let ids: Vec<String> = cx.jobs().live.lock().unwrap().keys().cloned().collect();
+    let ids: Vec<String> = cx
+        .jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .cloned()
+        .collect();
     for id in ids {
         // necro-allow rust/swallowed-error: cancel refuses only a job that finished or left the registry, which has no child left to kill
         let _ = cancel(cx, &id);
     }
-    *cx.jobs().current.lock().unwrap() = None;
+    *cx.jobs()
+        .current
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// A project's offline readiness from its record, the engine cache, and
@@ -467,19 +503,23 @@ pub fn run(
     let cancelled = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = std::sync::mpsc::channel();
-    cx.jobs().live.lock().unwrap().insert(
-        id.clone(),
-        LiveJob {
-            child: child.clone(),
-            cancelled: cancelled.clone(),
-            done: done.clone(),
-            lines: Vec::new(),
-            progress: Progress::default(),
-            done_tx: Some(tx),
-            done_rx: Some(rx),
-            finished: None,
-        },
-    );
+    cx.jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            id.clone(),
+            LiveJob {
+                child: child.clone(),
+                cancelled: cancelled.clone(),
+                done: done.clone(),
+                lines: Vec::new(),
+                progress: Progress::default(),
+                done_tx: Some(tx),
+                done_rx: Some(rx),
+                finished: None,
+            },
+        );
 
     let job_id = id.clone();
     let (root_id, rel) = (root_id.to_string(), rel.to_string());
@@ -487,7 +527,13 @@ pub fn run(
     std::thread::spawn(move || {
         let cx = &cx;
         let mut on_line = |l: &maleficium_events::CompileLine| {
-            if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {
+            if let Some(job) = cx
+                .jobs()
+                .live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(&job_id)
+            {
                 job.lines.push(l.text.clone());
                 job.progress.note(l.signal.as_ref());
             }
@@ -555,7 +601,7 @@ pub fn run(
                     .jobs()
                     .live
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(PoisonError::into_inner)
                     .get(&job_id)
                     .map(|j| (j.lines.clone(), j.progress.clone()))
                     .unwrap_or_default();
@@ -584,7 +630,13 @@ pub fn run(
                 }
             }
         };
-        if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {
+        if let Some(job) = cx
+            .jobs()
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&job_id)
+        {
             job.lines = record.lines.clone();
             job.done.store(true, Ordering::SeqCst);
             if let Some(tx) = job.done_tx.take() {
@@ -600,7 +652,11 @@ pub fn run(
 /// Non-blocking poll: running jobs report collected lines so far; finished
 /// jobs report the final record.
 pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, String> {
-    let mut guard = cx.jobs().live.lock().unwrap();
+    let mut guard = cx
+        .jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let job = guard
         .get_mut(job_id)
         .ok_or_else(|| format!("unknown job: {}", job_id))?;
@@ -647,7 +703,11 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
 /// still stops the compile) and kills + reaps the parked child, engine or
 /// poster renderer. A settled job keeps the old "nothing to cancel".
 pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
-    let mut guard = cx.jobs().live.lock().unwrap();
+    let mut guard = cx
+        .jobs()
+        .live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let job = guard
         .get_mut(job_id)
         .ok_or_else(|| format!("unknown job: {}", job_id))?;
@@ -655,7 +715,12 @@ pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
         return Err(String::from("nothing to cancel"));
     }
     job.cancelled.store(true, Ordering::SeqCst);
-    if let Some(mut c) = job.child.lock().unwrap().take() {
+    if let Some(mut c) = job
+        .child
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
         // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
         let _ = c.kill();
         // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the job reads as cancelled regardless

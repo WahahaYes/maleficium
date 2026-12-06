@@ -363,7 +363,7 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let mut c = guard.take().expect("checked above");'
-    line: 191
+    line: 199
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/runtimes.rs'
     fingerprint: 'cell.get_or_init(|| Regex::new(pattern).expect("a static pattern compiles"))'
@@ -469,105 +469,9 @@ entries:
     fingerprint: "let url = Regex::new(r#\"(?i)url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\\s]*))\\s*\\)\"#).unwrap();"
     line: 295
   - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = None;'
-    line: 390
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = None;'
-    line: 435
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = Some(id.clone());'
-    line: 348
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().insert('
-    line: 335
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().insert('
-    line: 470
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().remove(&id);'
-    line: 393
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if cx.jobs().current.lock().unwrap().as_deref() == Some(id.as_str()) {'
-    line: 389
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {'
-    line: 490
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {'
-    line: 587
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(mut c) = job.child.lock().unwrap().take() {'
-    line: 658
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let (lines, progress) = cx'
-    line: 554
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let id = cx.jobs().current.lock().unwrap().take();'
-    line: 420
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let ids: Vec<String> = cx.jobs().live.lock().unwrap().keys().cloned().collect();'
-    line: 430
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let mut guard = cx.jobs().live.lock().unwrap();'
-    line: 603
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let mut guard = cx.jobs().live.lock().unwrap();'
-    line: 650
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'let mut memo = INDEX.get_or_init(|| Mutex::new(None)).lock().unwrap();'
-    line: 110
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'let taken = slot.lock().unwrap().take();'
-    line: 405
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'slot.lock().unwrap().replace(child);'
-    line: 367
-  - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/history.rs'
     fingerprint: 'std::fs::create_dir_all(blob.parent().unwrap()).map_err(|e| e.to_string())?;'
     line: 262
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/index.rs'
-    fingerprint: 'let mut reg = cx.indexes().0.lock().unwrap();'
-    line: 43
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'if let Some(mut c) = slot.lock().unwrap().take() {'
-    line: 75
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'let mut guard = slot.lock().unwrap();'
-    line: 176
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'let slots: Vec<_> = cx.converts().live.lock().unwrap().clone();'
-    line: 72
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'reg.live.lock().unwrap().push((id, slot.clone()));'
-    line: 172
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'reg.live.lock().unwrap().retain(|(i, _)| *i != id);'
-    line: 202
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/reflow/figures.rs'
     fingerprint: "RE.get_or_init(|| Regex::new(r#\"(?is)<img\\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>\"#).unwrap())"
@@ -576,14 +480,6 @@ entries:
     path: 'src-tauri/core/src/reflow/figures.rs'
     fingerprint: "Regex::new(r#\"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\"#).unwrap()"
     line: 502
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/widgets/poster/cache.rs'
-    fingerprint: 'if let Some(mut parked) = slot.lock().unwrap().take() {'
-    line: 1267
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/widgets/poster/cache.rs'
-    fingerprint: 'slot.lock().unwrap().replace(child);'
-    line: 1236
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/engine/build.rs'
     fingerprint: 'fs::write(out, src).unwrap();'
