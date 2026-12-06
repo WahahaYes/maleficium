@@ -130,6 +130,7 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
                     };
                     let mut o = std::io::stdout().lock();
                     let _ = writeln!(o, "{out}");
+                    // necro-allow rust/swallowed-error: stdout is the parent's pipe; a failed flush means the parent stopped reading and no longer waits for this answer
                     let _ = o.flush();
                 }
                 handle.exit(0);

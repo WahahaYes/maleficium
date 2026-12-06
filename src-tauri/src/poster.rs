@@ -128,6 +128,7 @@ pub fn protocol<R: Runtime>(
         }
         (true, "/done" | "/fail") if req.body().len() <= MAX_BODY => {
             let text = String::from_utf8_lossy(req.body()).into_owned();
+            // necro-allow rust/swallowed-error: the receiver goes away once render timed out and returned; a late answer then has no one to hear it
             let _ = slot.done.send(if path == "/done" {
                 Ok(text)
             } else {
@@ -146,10 +147,12 @@ pub fn protocol<R: Runtime>(
 /// destroys the window.
 fn kill<R: Runtime>(win: &WebviewWindow<R>) {
     #[cfg(target_os = "linux")]
+    // necro-allow rust/swallowed-error: fails only once the webview or event loop is gone, which leaves no web process to end
     let _ = win.with_webview(|w| {
         use webkit2gtk::WebViewExt;
         w.inner().terminate_web_process();
     });
+    // necro-allow rust/swallowed-error: fails only when the window is already gone, which is what this asks for
     let _ = win.destroy();
 }
 
@@ -163,13 +166,16 @@ fn software_video<R: Runtime>(win: &WebviewWindow<R>) {
     #[cfg(target_os = "linux")]
     {
         let label = win.label().to_string();
-        let _ = win.with_webview(move |w| {
+        let queued = win.with_webview(move |w| {
             use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
             if let Some(s) = WebViewExt::settings(&w.inner()) {
                 s.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
                 eprintln!("hardware acceleration off in {label}");
             }
         });
+        if let Err(e) = queued {
+            eprintln!("hardware acceleration left on in {}: {e}", win.label());
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = win;

@@ -39,7 +39,7 @@ pub fn off<R: Runtime>(win: &WebviewWindow<R>) {
     #[cfg(target_os = "linux")]
     {
         let label = win.label().to_string();
-        let _ = win.with_webview(move |w| {
+        let queued = win.with_webview(move |w| {
             let found = linux::off(&w.inner());
             eprintln!(
                 "speculative loading off in {label}: {}",
@@ -50,6 +50,9 @@ pub fn off<R: Runtime>(win: &WebviewWindow<R>) {
                 }
             );
         });
+        if let Err(e) = queued {
+            eprintln!("speculative loading left on in {}: {e}", win.label());
+        }
     }
     #[cfg(not(target_os = "linux"))]
     let _ = win;
