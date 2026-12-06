@@ -7,7 +7,7 @@ use crate::Core;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use maleficium_index::{Disk, ProjectIndex, Unindexed};
@@ -40,7 +40,11 @@ pub struct Live {
 pub(crate) struct Indexes(Mutex<HashMap<String, Arc<Mutex<Live>>>>);
 
 fn live_of(cx: &Core, root_id: &str) -> Arc<Mutex<Live>> {
-    let mut reg = cx.indexes().0.lock().unwrap();
+    let mut reg = cx
+        .indexes()
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     reg.entry(root_id.to_string())
         .or_insert_with(|| {
             Arc::new(Mutex::new(Live {

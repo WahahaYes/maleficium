@@ -5,14 +5,6 @@ entries:
     fingerprint: "backgroundColor: 'rgba(128, 128, 128, 0.12)',"
     line: 277
   - rule: 'manifest-theme-tokens-only'
-    path: 'src/components/WidgetsPanel.tsx'
-    fingerprint: "add: 'rgba(46,160,67,0.22)',"
-    line: 49
-  - rule: 'manifest-theme-tokens-only'
-    path: 'src/components/WidgetsPanel.tsx'
-    fingerprint: "del: 'rgba(248,81,73,0.22)',"
-    line: 50
-  - rule: 'manifest-theme-tokens-only'
     path: 'src/lib/appearance.test.ts'
     fingerprint: "expect(theme.palette.background?.default).toBe('#1a1b26');"
     line: 32
@@ -143,15 +135,11 @@ entries:
   - rule: 'rust/lint-override-reason'
     path: 'src-tauri/core/src/lib.rs'
     fingerprint: '#[allow(unused_mut)]'
-    line: 233
-  - rule: 'rust/lint-override-reason'
-    path: 'src-tauri/core/src/runtimes.rs'
-    fingerprint: '#[allow(dead_code)]'
-    line: 356
+    line: 235
   - rule: 'rust/lint-override-reason'
     path: 'src-tauri/core/src/runtimes/scan.rs'
     fingerprint: '#[allow(clippy::too_many_arguments)]'
-    line: 440
+    line: 473
   - rule: 'rust/lint-override-reason'
     path: 'src-tauri/core/src/widgets.rs'
     fingerprint: 'pub struct WidgetTypeName(#[allow(dead_code)] String);'
@@ -159,43 +147,43 @@ entries:
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: '(((page_h - r.y0 as f32) * scale).ceil() as usize).min(h),'
-    line: 828
+    line: 1073
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: '(((r.x1 as f32) * scale).ceil() as usize).min(w),'
-    line: 824
+    line: 1069
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'assets: plan.assets.len() as u32,'
-    line: 2534
+    line: 2926
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let pages = pdf.pages().len() as u32;'
-    line: 2084
+    line: 2382
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let px = |v: f32, hi: usize| ((v * scale).max(0.0) as usize).min(hi);'
-    line: 821
+    line: 1066
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let width_pt = ((r.x1 - r.x0) as f32).max(1.0);'
-    line: 806
+    line: 1051
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'px(page_h - r.y1 as f32, h),'
-    line: 827
+    line: 1072
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'px(r.x0 as f32, w),'
-    line: 823
+    line: 1068
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'warnings: b.warnings.len() as u32,'
-    line: 2565
+    line: 2957
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'widgets: planned.len() as u32,'
-    line: 2533
+    line: 2925
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/document.rs'
     fingerprint: 'cites: uses.iter().filter(|u| *u == &key).count() as u32,'
@@ -227,19 +215,19 @@ entries:
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/history.rs'
     fingerprint: 'i.files.values().map(Vec::len).sum::<usize>() as u32,'
-    line: 401
-  - rule: 'rust/lossy-cast'
-    path: 'src-tauri/core/src/history.rs'
-    fingerprint: 'max_revisions_per_file: MAX_REVISIONS_PER_FILE as u32,'
     line: 407
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/history.rs'
+    fingerprint: 'max_revisions_per_file: MAX_REVISIONS_PER_FILE as u32,'
+    line: 413
+  - rule: 'rust/lossy-cast'
+    path: 'src-tauri/core/src/history.rs'
     fingerprint: 'min_revisions_kept_per_file: MIN_REVISIONS_KEPT_PER_FILE as u32,'
-    line: 409
+    line: 415
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/liveeq.rs'
     fingerprint: 'n: want as u32,'
-    line: 220
+    line: 322
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/outputs.rs'
     fingerprint: '.map_or(0, |d| d.as_millis() as u64);'
@@ -279,11 +267,11 @@ entries:
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/widgets.rs'
     fingerprint: 'count: l.widgets.len() as u32,'
-    line: 1018
+    line: 1107
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/widgets.rs'
     fingerprint: 'let page_no = i as u32 + 1;'
-    line: 583
+    line: 637
   - rule: 'rust/lossy-cast'
     path: 'src-tauri/core/src/widgets/poster.rs'
     fingerprint: '(v.round() as u32).clamp(params::MIN_SIDE, params::MAX_SIDE)'
@@ -343,7 +331,7 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let mut names: Vec<_> = std::fs::read_dir(&src_dir)'
-    line: 123
+    line: 141
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let name = Path::new(file)'
@@ -351,7 +339,7 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let text = std::fs::read_to_string(&manifest).expect("runtime.json readable");'
-    line: 136
+    line: 155
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let text = std::fs::read_to_string(&path).expect("templates/shared/overlay.txt readable");'
@@ -359,7 +347,7 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'std::fs::write(out, src).expect("builtins table written");'
-    line: 165
+    line: 191
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'std::fs::write(out, src).expect("templates table written");'
@@ -375,23 +363,11 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let mut c = guard.take().expect("checked above");'
-    line: 188
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/runtime_author.rs'
-    fingerprint: 'let mut text = serde_json::to_string_pretty(&v).expect("a literal manifest serializes");'
-    line: 143
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/runtime_author.rs'
-    fingerprint: 'let v: serde_json::Value = serde_json::from_str(PACKAGE_JSON).expect("package.json parses");'
-    line: 150
-  - rule: 'rust/no-expect'
-    path: 'src-tauri/core/src/runtime_author.rs'
-    fingerprint: 'v["devDependencies"]["three"]'
-    line: 151
+    line: 196
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/runtimes.rs'
     fingerprint: 'cell.get_or_init(|| Regex::new(pattern).expect("a static pattern compiles"))'
-    line: 81
+    line: 95
   - rule: 'rust/no-expect'
     path: 'src-tauri/core/src/runtimes/scan.rs'
     fingerprint: 'cell.get_or_init(|| regex::Regex::new(pattern).expect("a static pattern compiles"))'
@@ -415,19 +391,19 @@ entries:
   - rule: 'rust/no-expect'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let blank = tauri::Url::parse("about:blank").expect("a static url parses");'
-    line: 168
+    line: 204
   - rule: 'rust/no-expect'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'tauri::Url::parse(&s).expect("a static url parses")'
-    line: 53
+    line: 80
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../embed-runtime");'
-    line: 120
+    line: 138
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("builtins.rs");'
-    line: 164
+    line: 190
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/build.rs'
     fingerprint: 'let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("templates.rs");'
@@ -442,24 +418,20 @@ entries:
     line: 101
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/build.rs'
-    fingerprint: 'writeln!('
-    line: 154
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/build.rs'
     fingerprint: 'writeln!(src, "    ({id:?}, &[").unwrap();'
     line: 98
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: "let cmd = regex::Regex::new(r\"\\\\[A-Za-z]+\\*?\").unwrap();"
-    line: 380
+    line: 406
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: "let split = regex::Regex::new(r\"\\\\(?:and|And|AND)\\b\").unwrap();"
-    line: 413
+    line: 474
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/bundle/fold.rs'
     fingerprint: "&& Regex::new(r#\"(?m)\\bimport\\s*(?:[\\w{*]|[\"'(])\"#)"
-    line: 402
+    line: 410
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/bundle/fold.rs'
     fingerprint: 'Regex::new(&format!('
@@ -497,105 +469,9 @@ entries:
     fingerprint: "let url = Regex::new(r#\"(?i)url\\(\\s*(?:\"([^\"]*)\"|'([^']*)'|([^)\\s]*))\\s*\\)\"#).unwrap();"
     line: 295
   - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = None;'
-    line: 388
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = None;'
-    line: 432
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: '*cx.jobs().current.lock().unwrap() = Some(id.clone());'
-    line: 346
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().insert('
-    line: 333
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().insert('
-    line: 467
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'cx.jobs().live.lock().unwrap().remove(&id);'
-    line: 391
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if cx.jobs().current.lock().unwrap().as_deref() == Some(id.as_str()) {'
-    line: 387
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {'
-    line: 487
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(job) = cx.jobs().live.lock().unwrap().get_mut(&job_id) {'
-    line: 581
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'if let Some(mut c) = job.child.lock().unwrap().take() {'
-    line: 651
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let (lines, progress) = cx'
-    line: 548
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let id = cx.jobs().current.lock().unwrap().take();'
-    line: 418
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let ids: Vec<String> = cx.jobs().live.lock().unwrap().keys().cloned().collect();'
-    line: 428
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let mut guard = cx.jobs().live.lock().unwrap();'
-    line: 596
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/compile.rs'
-    fingerprint: 'let mut guard = cx.jobs().live.lock().unwrap();'
-    line: 643
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'let mut memo = INDEX.get_or_init(|| Mutex::new(None)).lock().unwrap();'
-    line: 110
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'let taken = slot.lock().unwrap().take();'
-    line: 394
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/engine.rs'
-    fingerprint: 'slot.lock().unwrap().replace(child);'
-    line: 358
-  - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/history.rs'
     fingerprint: 'std::fs::create_dir_all(blob.parent().unwrap()).map_err(|e| e.to_string())?;'
-    line: 255
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/index.rs'
-    fingerprint: 'let mut reg = cx.indexes().0.lock().unwrap();'
-    line: 43
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'if let Some(mut c) = slot.lock().unwrap().take() {'
-    line: 75
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'let mut guard = slot.lock().unwrap();'
-    line: 173
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'let slots: Vec<_> = cx.converts().live.lock().unwrap().clone();'
-    line: 72
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'reg.live.lock().unwrap().push((id, slot.clone()));'
-    line: 169
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/reflow/convert.rs'
-    fingerprint: 'reg.live.lock().unwrap().retain(|(i, _)| *i != id);'
-    line: 197
+    line: 261
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/core/src/reflow/figures.rs'
     fingerprint: "RE.get_or_init(|| Regex::new(r#\"(?is)<img\\b(?:\"[^\"]*\"|'[^']*'|[^>\"'])*>\"#).unwrap())"
@@ -604,14 +480,6 @@ entries:
     path: 'src-tauri/core/src/reflow/figures.rs'
     fingerprint: "Regex::new(r#\"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')\"#).unwrap()"
     line: 502
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/widgets/poster/cache.rs'
-    fingerprint: 'if let Some(mut parked) = slot.lock().unwrap().take() {'
-    line: 1211
-  - rule: 'rust/no-unwrap'
-    path: 'src-tauri/core/src/widgets/poster/cache.rs'
-    fingerprint: 'slot.lock().unwrap().replace(child);'
-    line: 1180
   - rule: 'rust/no-unwrap'
     path: 'src-tauri/engine/build.rs'
     fingerprint: 'fs::write(out, src).unwrap();'
@@ -835,63 +703,63 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 1573
+    line: 1867
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 1933
+    line: 2231
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
-    line: 1989
+    line: 2287
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&self.0);'
-    line: 1582
+    line: 1876
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
-    line: 2332
+    line: 2705
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
-    line: 2494
+    line: 2886
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&stage);'
-    line: 2524
+    line: 2916
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2333
+    line: 2706
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2495
+    line: 2887
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/bundle.rs'
     fingerprint: 'let _ = std::fs::remove_file(&stage);'
-    line: 2525
+    line: 2917
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ ='
-    line: 544
+    line: 590
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = c.kill();'
-    line: 652
+    line: 717
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = c.wait();'
-    line: 653
+    line: 718
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = cancel(cx, &id);'
-    line: 430
+    line: 463
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = job.done_rx.insert(rx);'
-    line: 611
+    line: 667
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = readiness::store(&root, &r);'
@@ -899,7 +767,7 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/compile.rs'
     fingerprint: 'let _ = tx.send(record);'
-    line: 585
+    line: 637
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/document.rs'
     fingerprint: 'let _ = std::fs::remove_dir_all(&dir);'
@@ -911,27 +779,27 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/engine.rs'
     fingerprint: 'let _ = child.kill();'
-    line: 352
+    line: 355
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/engine.rs'
     fingerprint: 'let _ = child.wait();'
-    line: 353
+    line: 356
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/engine.rs'
     fingerprint: 'let _ = r.join();'
-    line: 391
+    line: 396
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/engine.rs'
     fingerprint: 'let _ = std::fs::remove_file(super::tex_log_file(&out.outdir, &out.main_file));'
-    line: 202
+    line: 205
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/history.rs'
     fingerprint: 'let _ = std::fs::remove_file(self.blob_path(h));'
-    line: 234
+    line: 240
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/lib.rs'
     fingerprint: 'let _ = child.kill();'
-    line: 162
+    line: 164
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/outputs.rs'
     fingerprint: "let _ = std::fs::write(log, lines.join(\"\\n\"));"
@@ -955,27 +823,27 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.kill();'
-    line: 76
+    line: 81
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.kill();'
-    line: 189
+    line: 197
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.wait();'
-    line: 77
+    line: 82
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = c.wait();'
-    line: 190
+    line: 198
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/reflow/convert.rs'
     fingerprint: 'let _ = cancel(cx);'
-    line: 90
+    line: 95
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/runtime_author.rs'
     fingerprint: 'let _ = crate::fs::remove_path(cx, root_id, &staging, true);'
-    line: 481
+    line: 476
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/watch.rs'
     fingerprint: 'let _ = super::index::set_watched(cx, root_id, false);'
@@ -1011,15 +879,15 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/widgets/poster.rs'
     fingerprint: 'let _ = std::fs::remove_file(&tmp);'
-    line: 866
+    line: 909
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/widgets/poster/cache.rs'
     fingerprint: 'let _ = parked.kill();'
-    line: 1212
+    line: 1266
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/widgets/poster/cache.rs'
     fingerprint: 'let _ = parked.wait();'
-    line: 1213
+    line: 1267
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/widgets/poster/cache.rs'
     fingerprint: 'let _ = std::fs::remove_file(&tmp);'
@@ -1035,7 +903,7 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/core/src/widgets/poster/cache.rs'
     fingerprint: 'let _ = stdin.write_all(input.as_bytes());'
-    line: 1156
+    line: 1213
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/engine/src/session.rs'
     fingerprint: 'let _ = fs::remove_dir_all(&self.scratch);'
@@ -1051,27 +919,27 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(&changed);'
-    line: 1852
+    line: 651
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event('
-    line: 1816
+    line: 624
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&e));'
-    line: 1891
+    line: 704
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));'
-    line: 1511
+    line: 74
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/mcp/src/tools.rs'
     fingerprint: 'let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));'
-    line: 1521
+    line: 147
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/commands/compile.rs'
     fingerprint: 'let _ = self.app.emit("compile-line", line.clone());'
-    line: 18
+    line: 27
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/commands/widget_approval.rs'
     fingerprint: 'let _ = maleficium_core::eventlog::append(std::slice::from_ref(&event));'
@@ -1079,23 +947,23 @@ entries:
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/lib.rs'
     fingerprint: 'let _ = o.flush();'
-    line: 125
+    line: 133
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = slot.done.send(if path == "/done" {'
-    line: 96
-  - rule: 'rust/swallowed-error'
-    path: 'src-tauri/src/poster.rs'
-    fingerprint: 'let _ = win.destroy();'
-    line: 118
-  - rule: 'rust/swallowed-error'
-    path: 'src-tauri/src/poster.rs'
-    fingerprint: 'let _ = win.with_webview(move |w| {'
     line: 131
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/poster.rs'
+    fingerprint: 'let _ = win.destroy();'
+    line: 153
+  - rule: 'rust/swallowed-error'
+    path: 'src-tauri/src/poster.rs'
+    fingerprint: 'let _ = win.with_webview(move |w| {'
+    line: 166
+  - rule: 'rust/swallowed-error'
+    path: 'src-tauri/src/poster.rs'
     fingerprint: 'let _ = win.with_webview(|w| {'
-    line: 114
+    line: 149
   - rule: 'rust/swallowed-error'
     path: 'src-tauri/src/speculative.rs'
     fingerprint: 'let _ = win.with_webview(move |w| {'
