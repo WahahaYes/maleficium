@@ -14,9 +14,9 @@
 //! the record is read, and again when CSS is written. Names outside
 //! [`TOKENS`] are refused.
 
+use maleficium_structure::patterns;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 /// What a token's value may be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,46 +149,24 @@ fn token(name: &str) -> Option<&'static Token> {
     TOKENS.iter().find(|t| t.name == name)
 }
 
-fn re(cell: &'static OnceLock<regex::Regex>, pattern: &str) -> &'static regex::Regex {
-    cell.get_or_init(|| regex::Regex::new(pattern).expect("a static pattern compiles"))
-}
-
-const NUM: &str = r"-?(?:\d{1,4}(?:\.\d{1,4})?|\.\d{1,4})";
-const UNIT: &str = r"(?:px|rem|em|ch|pt|vw|vh|%)";
-
 fn length_ok(v: &str) -> bool {
-    static ONE: OnceLock<regex::Regex> = OnceLock::new();
-    static MIN: OnceLock<regex::Regex> = OnceLock::new();
-    let one = format!(r"^(?:0|{NUM}{UNIT})$");
-    let len = format!(r"(?:0|{NUM}{UNIT})");
-    let min = format!(r"^min\({len}, ?{len}\)$");
-    re(&ONE, &one).is_match(v) || re(&MIN, &min).is_match(v)
+    patterns::CSS_LENGTH.is_match(v) || patterns::CSS_MIN_LENGTH.is_match(v)
 }
 
 fn color_ok(v: &str) -> bool {
-    static HEX: OnceLock<regex::Regex> = OnceLock::new();
-    static FUNC: OnceLock<regex::Regex> = OnceLock::new();
     if let Some(h) = v.strip_prefix('#') {
-        return re(&HEX, r"^[0-9A-Fa-f]+$").is_match(h) && matches!(h.len(), 3 | 4 | 6 | 8);
+        return patterns::HEX_DIGITS.is_match(h) && matches!(h.len(), 3 | 4 | 6 | 8);
     }
-    let arg = r"(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})(?:%|deg)?";
-    let func = format!(r"^(?:rgb|rgba|hsl|hsla)\({arg}(?:(?:, ?| | ?/ ?){arg}){{2,3}}\)$");
-    re(&FUNC, &func).is_match(v)
+    patterns::CSS_COLOR_FUNCTION.is_match(v)
 }
 
 fn font_ok(v: &str) -> bool {
-    static ITEM: OnceLock<regex::Regex> = OnceLock::new();
-    let item = re(
-        &ITEM,
-        r#"^(?:"[A-Za-z0-9][A-Za-z0-9 -]{0,39}"|[A-Za-z][A-Za-z0-9-]{0,39})$"#,
-    );
     let items: Vec<&str> = v.split(", ").collect();
-    items.len() <= 8 && items.iter().all(|i| item.is_match(i))
+    items.len() <= 8 && items.iter().all(|i| patterns::FONT_FAMILY.is_match(i))
 }
 
 fn number_ok(v: &str) -> bool {
-    static N: OnceLock<regex::Regex> = OnceLock::new();
-    re(&N, r"^(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})$").is_match(v)
+    patterns::UNITLESS_NUMBER.is_match(v)
 }
 
 fn shadow_ok(v: &str) -> bool {

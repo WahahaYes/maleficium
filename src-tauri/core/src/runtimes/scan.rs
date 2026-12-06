@@ -8,8 +8,10 @@
 //! whether the manifest declared `capabilities.wasm` (undeclared
 //! WebAssembly use is a `wasm` error).
 
+use maleficium_structure::patterns;
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 #[cfg(test)]
 mod tests;
@@ -30,10 +32,6 @@ pub struct Report {
 /// Packages over this many bytes earn a `size` warning.
 const SIZE_LIMIT: usize = 5 * 1024 * 1024;
 
-fn re<'a>(cell: &'a OnceLock<regex::Regex>, pattern: &str) -> &'a regex::Regex {
-    cell.get_or_init(|| regex::Regex::new(pattern).expect("a static pattern compiles"))
-}
-
 /// 1-based line number of the byte offset in the text.
 fn line_of(text: &str, offset: usize) -> u32 {
     text[..offset].bytes().filter(|&b| b == b'\n').count() as u32 + 1
@@ -41,8 +39,7 @@ fn line_of(text: &str, offset: usize) -> u32 {
 
 /// An absolute remote URL: any scheme plus `://`, or protocol-relative.
 fn is_absolute_url(value: &str) -> bool {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    re(&CELL, r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)").is_match(value.trim())
+    patterns::ABSOLUTE_URL.is_match(value.trim())
 }
 
 /// Values that never name a package file: fragments, `data:`/`blob:`
@@ -111,11 +108,7 @@ const NAMESPACE_URIS: &[&str] = &[
 /// (`"https:" + "//..."`) strings are missed; quoted prose that merely
 /// mentions a URL is flagged.
 fn check_js_string_urls(text: &str, base_line: u32, out: &mut Vec<(u32, String)>) {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern = re(
-        &CELL,
-        r#"['"]((?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)[^'"]*)['"]"#,
-    );
+    let pattern = &patterns::JS_QUOTED_URL;
     for m in pattern.captures_iter(text) {
         let url = m.get(1).map(|g| g.as_str()).unwrap_or("");
         if NAMESPACE_URIS.contains(&url.trim()) {
@@ -132,11 +125,7 @@ fn check_js_string_urls(text: &str, base_line: u32, out: &mut Vec<(u32, String)>
 /// (self-closed tags) keep the slash; `longdesc` and SVG `xlink:href`
 /// are not watched.
 fn scan_html_attrs(text: &str) -> Vec<(u32, String, bool)> {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern = re(
-        &CELL,
-        r#"(?i)[\s>](src|href|srcset|poster|data|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#,
-    );
+    let pattern = &patterns::LOADING_ATTR;
     let mut out: Vec<(u32, String, bool)> = Vec::new();
     for c in pattern.captures_iter(text) {
         let name = c
@@ -174,13 +163,8 @@ fn scan_html_attrs(text: &str) -> Vec<(u32, String, bool)> {
 /// Remote loads and references in CSS: `url()` and `@import`. Gap: HTML
 /// `<style>` bodies are scanned by the caller; `@use` is not watched.
 fn scan_css_urls(text: &str, base_line: u32) -> Vec<(u32, String, bool)> {
-    static URL: OnceLock<regex::Regex> = OnceLock::new();
-    static IMPORT: OnceLock<regex::Regex> = OnceLock::new();
-    let url = re(
-        &URL,
-        r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)"#,
-    );
-    let import = re(&IMPORT, r#"(?i)@import\s+("[^"]*"|'[^']*')"#);
+    let url = &patterns::CSS_URL_NONEMPTY;
+    let import = &patterns::CSS_IMPORT_QUOTED;
     let mut out = Vec::new();
     let mut push = |raw: &str, start: usize| {
         let v = raw.trim().trim_matches(|c| c == '"' || c == '\'');
@@ -210,13 +194,8 @@ fn scan_css_urls(text: &str, base_line: u32) -> Vec<(u32, String, bool)> {
 /// Relative module references in JS (`from "..."`, `import("...")`).
 /// Absolute URLs are left to the string scan above.
 fn scan_js_refs(text: &str, base_line: u32) -> Vec<(u32, String)> {
-    static FROM: OnceLock<regex::Regex> = OnceLock::new();
-    static DYNAMIC: OnceLock<regex::Regex> = OnceLock::new();
-    let from = re(
-        &FROM,
-        r#"(?m)\b(?:import\s+(?:[^;'"]*?\bfrom\s+)?|export\s+[^;]*?\bfrom\s+)(['"])([^'"]+)(['"])"#,
-    );
-    let dynamic = re(&DYNAMIC, r#"\bimport\s*\(\s*(['"])([^'"]+)(['"])"#);
+    let from = &patterns::JS_FROM_PATH;
+    let dynamic = &patterns::JS_DYNAMIC_IMPORT_PATH;
     let mut out = Vec::new();
     for c in from.captures_iter(text).chain(dynamic.captures_iter(text)) {
         // No backreferences in this regex engine: skip mismatched quotes.
@@ -237,11 +216,7 @@ fn scan_js_refs(text: &str, base_line: u32) -> Vec<(u32, String)> {
 /// Inline `<script>` bodies as `(attributes, body, body_start_offset)`.
 /// Gap: a literal `</script>` inside a script string ends the block early.
 fn script_blocks(text: &str) -> Vec<(String, String, usize)> {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern = re(
-        &CELL,
-        r"(?is)<script(?P<attrs>[^>]*)>(?P<body>.*?)</script\s*>",
-    );
+    let pattern = &patterns::SCRIPT_ELEMENT;
     pattern
         .captures_iter(text)
         .map(|c| {
@@ -259,8 +234,7 @@ fn script_blocks(text: &str) -> Vec<(String, String, usize)> {
 
 /// Inline `<style>` bodies as `(body, body_start_offset)`.
 fn style_blocks(text: &str) -> Vec<(String, usize)> {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern = re(&CELL, r"(?is)<style[^>]*>(?P<body>.*?)</style\s*>");
+    let pattern = &patterns::STYLE_BODY;
     pattern
         .captures_iter(text)
         .map(|c| {
@@ -291,24 +265,22 @@ fn markup_only(text: &str) -> String {
 }
 
 fn has_src_attr(attrs: &str) -> bool {
-    static CELL: OnceLock<regex::Regex> = OnceLock::new();
-    re(&CELL, r"(?i)\bsrc\s*=").is_match(attrs)
+    patterns::SRC_ATTR.is_match(attrs)
 }
 
 /// One `(pattern, rule, message)` scan over JS text. Each pattern carries
 /// its own gap: matches inside comments and strings are flagged, and
 /// renamed (`window["local" + "Storage"]`) uses are missed.
 struct JsRule {
-    pattern: &'static str,
+    pattern: &'static LazyLock<Regex>,
     rule: &'static str,
     message: &'static str,
     hint: &'static str,
-    cell: OnceLock<regex::Regex>,
 }
 
 impl JsRule {
     const fn new(
-        pattern: &'static str,
+        pattern: &'static LazyLock<Regex>,
         rule: &'static str,
         message: &'static str,
         hint: &'static str,
@@ -318,7 +290,6 @@ impl JsRule {
             rule,
             message,
             hint,
-            cell: OnceLock::new(),
         }
     }
 }
@@ -326,139 +297,139 @@ impl JsRule {
 fn js_rules() -> Vec<JsRule> {
     vec![
         JsRule::new(
-            r"\beval\s*\(",
+            &patterns::JS_EVAL,
             "eval",
             "uses eval(); the sandbox blocks it",
             "parse data with JSON.parse or a small reader instead",
         ),
         JsRule::new(
-            r"\bnew\s+Function\s*\(",
+            &patterns::JS_NEW_FUNCTION,
             "eval",
             "uses new Function(); the sandbox blocks it",
             "write a plain function instead",
         ),
         JsRule::new(
-            r#"\bsetTimeout\s*\(\s*['"`]"#,
+            &patterns::JS_SET_TIMEOUT_STRING,
             "eval",
             "passes a string to setTimeout(); the sandbox treats it as eval",
             "pass a function instead of a string",
         ),
         JsRule::new(
-            r#"\bsetInterval\s*\(\s*['"`]"#,
+            &patterns::JS_SET_INTERVAL_STRING,
             "eval",
             "passes a string to setInterval(); the sandbox treats it as eval",
             "pass a function instead of a string",
         ),
         JsRule::new(
-            r"(?m)^\s*import\b",
+            &patterns::JS_IMPORT_STATEMENT,
             "module-import",
             "uses a module import; runtimes are classic scripts",
             "use a classic <script> with no import or export",
         ),
         JsRule::new(
-            r"\bimport\s*\(",
+            &patterns::JS_DYNAMIC_IMPORT,
             "module-import",
             "uses a dynamic import(); runtimes are classic scripts",
             "use a classic <script> with no import or export",
         ),
         JsRule::new(
-            r"(?m)(?:^|[;{}])\s*export\b",
+            &patterns::JS_EXPORT_STATEMENT,
             "module-import",
             "uses a module export; runtimes are classic scripts",
             "use a classic <script> with no import or export",
         ),
         JsRule::new(
-            r"\bfetch\s*\(",
+            &patterns::JS_FETCH,
             "network-api",
             "uses fetch(); the sandbox allows no network",
             "take source bytes from the init message instead",
         ),
         JsRule::new(
-            r"\bXMLHttpRequest\b",
+            &patterns::JS_XML_HTTP_REQUEST,
             "network-api",
             "uses XMLHttpRequest; the sandbox allows no network",
             "take source bytes from the init message instead",
         ),
         JsRule::new(
-            r"\bWebSocket\b",
+            &patterns::JS_WEB_SOCKET,
             "network-api",
             "uses WebSocket; the sandbox allows no network",
             "take source bytes from the init message instead",
         ),
         JsRule::new(
-            r"\bEventSource\b",
+            &patterns::JS_EVENT_SOURCE,
             "network-api",
             "uses EventSource; the sandbox allows no network",
             "take source bytes from the init message instead",
         ),
         JsRule::new(
-            r"\bnew\s+Worker\s*\(",
+            &patterns::JS_NEW_WORKER,
             "worker",
             "uses new Worker(); the sandbox allows no workers",
             "do the work on the main thread instead",
         ),
         JsRule::new(
-            r"\bimportScripts\s*\(",
+            &patterns::JS_IMPORT_SCRIPTS,
             "worker",
             "uses importScripts(); the sandbox allows no workers",
             "inline the script instead",
         ),
         JsRule::new(
-            r"\bSharedWorker\b",
+            &patterns::JS_SHARED_WORKER,
             "worker",
             "uses SharedWorker; the sandbox allows no workers",
             "do the work on the main thread instead",
         ),
         JsRule::new(
-            r"\bserviceWorker\b",
+            &patterns::JS_SERVICE_WORKER,
             "worker",
             "uses a service worker; the sandbox allows no workers",
             "do the work on the main thread instead",
         ),
         JsRule::new(
-            r"\blocalStorage\b",
+            &patterns::JS_LOCAL_STORAGE,
             "storage",
             "uses localStorage; the sandbox keeps no storage",
             "keep state in memory instead",
         ),
         JsRule::new(
-            r"\bsessionStorage\b",
+            &patterns::JS_SESSION_STORAGE,
             "storage",
             "uses sessionStorage; the sandbox keeps no storage",
             "keep state in memory instead",
         ),
         JsRule::new(
-            r"\bindexedDB\b",
+            &patterns::JS_INDEXED_DB,
             "storage",
             "uses indexedDB; the sandbox keeps no storage",
             "keep state in memory instead",
         ),
         JsRule::new(
-            r"\bdocument\s*\.\s*cookie\b",
+            &patterns::JS_DOCUMENT_COOKIE,
             "storage",
             "uses document.cookie; the sandbox keeps no storage",
             "keep state in memory instead",
         ),
         JsRule::new(
-            r"\bWebAssembly\b",
+            &patterns::JS_WEB_ASSEMBLY,
             "wasm",
             "uses WebAssembly; the runtime must declare capabilities.wasm",
             "declare `\"wasm\": true` under `capabilities` in runtime.json",
         ),
         JsRule::new(
-            r"\.wasm\b",
+            &patterns::JS_WASM_FILE,
             "wasm",
             "references a .wasm module; the runtime must declare capabilities.wasm",
             "declare `\"wasm\": true` under `capabilities` in runtime.json",
         ),
         JsRule::new(
-            r"window\s*\.\s*__[A-Za-z0-9_$]*",
+            &patterns::JS_WINDOW_DUNDER,
             "global-hook",
             "assigns a window.__ hook; runtimes must not touch shared globals",
             "keep state in a closure instead",
         ),
         JsRule::new(
-            r#"window\s*\[\s*['"]__"#,
+            &patterns::JS_WINDOW_DUNDER_INDEX,
             "global-hook",
             "assigns a window.__ hook; runtimes must not touch shared globals",
             "keep state in a closure instead",
@@ -495,8 +466,7 @@ fn scan_script(
         if wasm && rule.rule == "wasm" {
             continue;
         }
-        let pattern = re(&rule.cell, rule.pattern);
-        for m in pattern.find_iter(text) {
+        for m in rule.pattern.find_iter(text) {
             let f = finding(
                 rule.rule,
                 file,
@@ -529,11 +499,7 @@ pub fn scan(files: &BTreeMap<String, Vec<u8>>, vendored: &BTreeSet<String>, wasm
     let mut referenced: BTreeSet<String> = BTreeSet::new();
     let rules = js_rules();
 
-    static META: OnceLock<regex::Regex> = OnceLock::new();
-    let meta_refresh = re(
-        &META,
-        r#"(?i)<meta\b[^>]*?http-equiv\s*=\s*["']?\s*refresh"#,
-    );
+    let meta_refresh = &patterns::META_REFRESH;
 
     for (path, bytes) in files {
         if super::is_package_metadata(path) {

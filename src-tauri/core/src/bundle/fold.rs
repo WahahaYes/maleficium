@@ -11,6 +11,7 @@
 use crate::widgets::WidgetCsp;
 
 use base64::Engine;
+use maleficium_structure::patterns;
 use regex::{Captures, Regex};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,24 +90,19 @@ pub fn with_policy(html: &str, policy: &str) -> String {
     let meta = meta_csp(policy);
     // Only the head counts: a page's script may carry the markup of another.
     let head_part = html.split_once("</head>").map_or(html, |(h, _)| h);
-    let has_charset = Regex::new(r#"(?i)<meta[^>]*\bcharset\s*="#)
-        .unwrap()
-        .is_match(head_part);
+    let has_charset = patterns::META_CHARSET.is_match(head_part);
     let ins = if has_charset {
         meta
     } else {
         format!("{meta}{CHARSET_META}")
     };
-    let head = Regex::new(r"(?i)<head(\s[^>]*)?>").unwrap();
-    if let Some(m) = head.find(html) {
+    if let Some(m) = patterns::HEAD_START.find(html) {
         return format!("{}{ins}{}", &html[..m.end()], &html[m.end()..]);
     }
-    let root = Regex::new(r"(?i)<html(\s[^>]*)?>").unwrap();
-    if let Some(m) = root.find(html) {
+    if let Some(m) = patterns::HTML_START.find(html) {
         return format!("{}<head>{ins}</head>{}", &html[..m.end()], &html[m.end()..]);
     }
-    let doctype = Regex::new(r"(?i)^\s*<!doctype[^>]*>").unwrap();
-    if let Some(m) = doctype.find(html) {
+    if let Some(m) = patterns::DOCTYPE.find(html) {
         return format!("{}{ins}{}", &html[..m.end()], &html[m.end()..]);
     }
     format!("{ins}{html}")
@@ -292,8 +288,7 @@ impl<'a> Folder<'a> {
     /// `url(...)` references in css, rewritten to data URLs relative to the
     /// css file's own folder.
     fn css(&mut self, css: &str, css_dir: &str) -> String {
-        let url = Regex::new(r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#).unwrap();
-        let out = url.replace_all(css, |c: &Captures| {
+        let out = patterns::CSS_URL.replace_all(css, |c: &Captures| {
             let r = c
                 .get(1)
                 .or_else(|| c.get(2))
@@ -304,7 +299,7 @@ impl<'a> Folder<'a> {
                 None => c[0].to_string(),
             }
         });
-        if Regex::new(r"(?i)@import").unwrap().is_match(&out) {
+        if patterns::CSS_IMPORT.is_match(&out) {
             self.notes
                 .push("a stylesheet uses @import, which is not folded".to_string());
         }
@@ -394,8 +389,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
     f.inlined.insert(ENTRY.to_string());
 
     // <script src=...></script>
-    let script = Regex::new(r"(?is)<script\b([^>]*)>\s*</script\s*>").map_err(|e| e.to_string())?;
-    let html = script
+    let html = patterns::EMPTY_SCRIPT
         .replace_all(&html, |c: &Captures| {
             let attrs = c[1].to_string();
             let Some(src) = attr_value(&attrs, "src") else {
@@ -407,9 +401,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
             let body = String::from_utf8_lossy(bytes).into_owned();
             let is_module = attr_value(&attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
             if is_module
-                && Regex::new(r#"(?m)\bimport\s*(?:[\w{*]|["'(])"#)
-                    .unwrap()
-                    .is_match(&body)
+                && patterns::JS_MODULE_IMPORT.is_match(&body)
             {
                 f.notes.push(format!(
                     "module script {src} imports other files: bundle it to one classic script, or it will not run"
@@ -421,8 +413,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
         .into_owned();
 
     // <link rel=stylesheet href=...> and other local link targets.
-    let link = Regex::new(r"(?is)<link\b([^>]*)>").map_err(|e| e.to_string())?;
-    let html = link
+    let html = patterns::LINK_TAG
         .replace_all(&html, |c: &Captures| {
             let attrs = format!(" {}", c[1].trim().trim_end_matches('/'));
             let Some(href) = attr_value(&attrs, "href") else {
@@ -452,8 +443,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
         .into_owned();
 
     // <style> blocks: url() references.
-    let style = Regex::new(r"(?is)<style\b([^>]*)>(.*?)</style\s*>").map_err(|e| e.to_string())?;
-    let html = style
+    let html = patterns::STYLE_ELEMENT
         .replace_all(&html, |c: &Captures| {
             let css = f.css(&c[2], &entry_dir);
             format!("<style{}>{}</style>", &c[1], escape_raw(&css, "style"))
@@ -461,9 +451,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
         .into_owned();
 
     // Media elements: src and poster.
-    let media = Regex::new(r"(?is)<(img|source|video|audio|track|image|embed|input)\b([^>]*)>")
-        .map_err(|e| e.to_string())?;
-    let html = media
+    let html = patterns::MEDIA_TAG
         .replace_all(&html, |c: &Captures| {
             let mut attrs = format!(" {}", c[2].trim().trim_end_matches('/'));
             for name in ["src", "poster"] {

@@ -14,11 +14,10 @@ pub use layer::layered;
 
 use crate::widgets::{Widget, WidgetSource};
 
-use regex::Regex;
+use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 /// The project folder that holds installed runtimes.
 pub const RUNTIMES_DIR: &str = "runtimes";
@@ -91,38 +90,6 @@ pub fn is_package_metadata(path: &str) -> bool {
     matches!(path, MANIFEST | "README.md" | "LICENSE") || path.starts_with(SAMPLES_DIR)
 }
 
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
-    cell.get_or_init(|| Regex::new(pattern).expect("a static pattern compiles"))
-}
-
-macro_rules! pattern {
-    ($name:ident, $p:expr) => {
-        fn $name() -> &'static Regex {
-            static CELL: OnceLock<Regex> = OnceLock::new();
-            re(&CELL, $p)
-        }
-    };
-}
-
-pattern!(name_re, r"^[a-z][a-z0-9-]{1,39}$");
-pattern!(ref_re, r"^([a-z][a-z0-9-]{1,39})@([1-9][0-9]{0,3})$");
-pattern!(
-    version_re,
-    r"^([1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$"
-);
-pattern!(role_re, r"^[a-z][a-z0-9]{0,15}$");
-pattern!(key_re, r"^[a-z][a-z0-9]{0,23}$");
-pattern!(ext_re, r"^[a-z0-9]{1,10}$");
-pattern!(path_re, r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$");
-pattern!(vendored_name_re, r"^[a-z0-9@][a-z0-9._/@-]{0,213}$");
-pattern!(vendored_version_re, r"^[0-9A-Za-z.+-]{1,64}$");
-pattern!(string_value_re, r"^[^|,{}#\\%]{0,200}$");
-pattern!(integer_value_re, r"^-?(0|[1-9][0-9]{0,14})$");
-pattern!(
-    number_value_re,
-    r"^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,15})?([eE][+-]?[0-9]{1,3})?$"
-);
-
 /// A name a package may not take: a built-in's, `html` or `custom`.
 pub fn reserved_name(n: &str) -> bool {
     matches!(n, "html" | "custom") || crate::builtins::by_name(n).is_some()
@@ -130,7 +97,7 @@ pub fn reserved_name(n: &str) -> bool {
 
 /// A runtime name: the name pattern, not reserved.
 pub fn valid_name(n: &str) -> bool {
-    name_re().is_match(n)
+    patterns::RUNTIME_NAME.is_match(n)
         && !reserved_name(n)
         && !RESERVED_PREFIXES.iter().any(|p| n.starts_with(p))
 }
@@ -147,23 +114,23 @@ pub fn split_ref(r: &str) -> Option<(&str, u32)> {
 
 /// [`split_ref`] without the reserved-name rule: a built-in's ref passes.
 fn split_any_ref(r: &str) -> Option<(&str, u32)> {
-    let c = ref_re().captures(r)?;
+    let c = patterns::RUNTIME_REF.captures(r)?;
     Some((c.get(1)?.as_str(), c.get(2)?.as_str().parse().ok()?))
 }
 
 /// A source role name: plain, and not the sidecar's reserved `primary`.
 pub fn valid_role(r: &str) -> bool {
-    role_re().is_match(r) && r != PRIMARY
+    patterns::RUNTIME_ROLE.is_match(r) && r != PRIMARY
 }
 
 /// An option key's shape (the reserved keys are refused by the manifest).
 pub fn valid_option_key(k: &str) -> bool {
-    key_re().is_match(k)
+    patterns::RUNTIME_KEY.is_match(k)
 }
 
 /// A relative path inside a package: plain segments, never `.` or `..`.
 pub fn valid_path(p: &str) -> bool {
-    path_re().is_match(p) && p.split('/').all(|s| s != "." && s != "..")
+    patterns::PACKAGE_PATH.is_match(p) && p.split('/').all(|s| s != "." && s != "..")
 }
 
 fn allowed_license(l: &str) -> bool {
@@ -581,7 +548,7 @@ fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
 }
 
 fn string_ok(s: &str) -> bool {
-    string_value_re().is_match(s) && !s.chars().any(char::is_control)
+    patterns::STRING_VALUE.is_match(s) && !s.chars().any(char::is_control)
 }
 
 fn shown(v: f64) -> String {
@@ -655,13 +622,13 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
             _ => return Err(not()),
         },
         OptionType::Integer => {
-            if !integer_value_re().is_match(raw) {
+            if !patterns::INTEGER_VALUE.is_match(raw) {
                 return Err(not());
             }
             Value::from(raw.parse::<i64>().map_err(|_| not())?)
         }
         OptionType::Number => {
-            if !number_value_re().is_match(raw) {
+            if !patterns::NUMBER_VALUE.is_match(raw) {
                 return Err(not());
             }
             let f: f64 = raw.parse().map_err(|_| not())?;
@@ -700,7 +667,9 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     }
     let split = match origin {
         Origin::Package | Origin::Layered => split_ref(reference),
-        Origin::Builtin => split_any_ref(reference).filter(|(n, _)| name_re().is_match(n)),
+        Origin::Builtin => {
+            split_any_ref(reference).filter(|(n, _)| patterns::RUNTIME_NAME.is_match(n))
+        }
     };
     let (folder_name, major) =
         split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
@@ -726,7 +695,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     if f.name != folder_name {
         return Err(format!("name `{}` does not match its folder", f.name));
     }
-    let version_major = version_re()
+    let version_major = patterns::RUNTIME_VERSION
         .captures(&f.version)
         .and_then(|c| c.get(1))
         .and_then(|m| m.as_str().parse::<u32>().ok());
@@ -776,7 +745,11 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         if s.extensions.is_empty() || s.extensions.len() > MAX_EXTENSIONS {
             return Err(format!("sources.{r}: extensions must list 1 to 16 values"));
         }
-        if let Some(e) = s.extensions.iter().find(|e| !ext_re().is_match(e)) {
+        if let Some(e) = s
+            .extensions
+            .iter()
+            .find(|e| !patterns::RUNTIME_EXTENSION.is_match(e))
+        {
             return Err(format!("sources.{r}: `{e}` is not a plain extension"));
         }
         if !(1..=MAX_MAX_BYTES).contains(&s.max_bytes) {
@@ -844,10 +817,10 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     }
     for v in &f.vendored {
         let n = &v.name;
-        if !vendored_name_re().is_match(n) {
+        if !patterns::VENDORED_NAME.is_match(n) {
             return Err(format!("vendored `{n}` is not a plain library name"));
         }
-        if !vendored_version_re().is_match(&v.version) {
+        if !patterns::VENDORED_VERSION.is_match(&v.version) {
             return Err(format!(
                 "vendored {n}: version `{}` is not plain",
                 v.version
