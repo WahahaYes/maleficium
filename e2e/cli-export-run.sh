@@ -109,6 +109,31 @@ else
     pass "destination inside project is refused"
 fi
 
+# Test 9: --version prints the version and exits 0
+out=$(env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --version) || fail "--version should exit 0"
+version=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' "$DEVROOT/src-tauri/Cargo.toml")
+[ "$out" = "maleficium $version" ] || fail "--version printed '$out', expected 'maleficium $version'"
+pass "--version prints the version"
+
+# Test 10: --help exits 0 and names every mode
+out=$(env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --help) || fail "--help should exit 0"
+for mode in --mcp --render-posters export --version --help; do
+    grep -q -- "maleficium $mode" <<<"$out" || fail "--help does not name $mode"
+done
+pass "--help names every mode"
+
+# Test 11: unknown flag exits 2 with the usage on stderr
+if env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --bogus >"$SCRATCH/bogus.out" 2>"$SCRATCH/bogus.err"; then
+    fail "--bogus should be usage error (exit 2)"
+else
+    code=$?
+    [ "$code" -eq 2 ] || fail "--bogus exit code should be 2, got $code"
+    grep -q -- "--bogus" "$SCRATCH/bogus.err" || fail "--bogus error does not name the argument"
+    grep -q "^usage: maleficium" "$SCRATCH/bogus.err" || fail "--bogus does not print the usage on stderr"
+    [ ! -s "$SCRATCH/bogus.out" ] || fail "--bogus wrote to stdout"
+    pass "--bogus exits 2 with the usage on stderr"
+fi
+
 echo ""
 echo "CLI EXPORT TESTS PASSED"
 exit 0
