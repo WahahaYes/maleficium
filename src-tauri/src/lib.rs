@@ -11,7 +11,7 @@ fn context() -> tauri::Context {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
@@ -57,8 +57,7 @@ pub fn run() {
             commands::widget_approval::runtime_review,
             commands::widget_approval::runtime_install
         ])
-        .build(context())
-        .expect("error while building tauri application")
+        .build(context())?
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 maleficium_core::presence::withdraw();
@@ -68,6 +67,7 @@ pub fn run() {
                 }
             }
         });
+    Ok(())
 }
 
 /// `maleficium --render-posters <project root>`: renders posters with no

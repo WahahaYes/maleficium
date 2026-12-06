@@ -77,6 +77,7 @@ fn host_url() -> tauri::Url {
     let s = format!("http://{SCHEME}.localhost/host");
     #[cfg(not(windows))]
     let s = format!("{SCHEME}://localhost/host");
+    // necro-allow rust/no-expect: built from a constant scheme, always parses
     tauri::Url::parse(&s).expect("a static url parses")
 }
 
@@ -207,6 +208,7 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
     );
     // The window opens blank; speculative loading goes off before the host
     // page (and the widget in it) is navigated to, in the same queue.
+    // necro-allow rust/no-expect: a constant url always parses
     let blank = tauri::Url::parse("about:blank").expect("a static url parses");
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .title("Maleficium poster")

@@ -196,7 +196,9 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
             }
             Ok(None) if std::time::Instant::now() < deadline => {}
             _ => {
-                let mut c = guard.take().expect("checked above");
+                let Some(mut c) = guard.take() else {
+                    break JobStatus::Cancelled;
+                };
                 // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
                 let _ = c.kill();
                 // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the conversion reads as timed out regardless

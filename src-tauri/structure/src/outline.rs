@@ -4,12 +4,10 @@
 //! along as non-hierarchical marker rows at the current section level (the
 //! indent column stays a pure section tree).
 
-use std::sync::LazyLock;
-
-use regex::Regex;
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::patterns;
 use crate::text::{Lines, base_name, strip_comments};
 
 /// Rows past this cap are counted in `Outline::truncated`, not returned.
@@ -45,28 +43,6 @@ pub struct Outline {
     pub truncated: usize,
 }
 
-// Bodies match `[^}]*` and are length-checked after: equivalent to a bounded
-// repetition (the class cannot cross the closing brace) without the automaton
-// blow-up a Unicode `{1,200}` costs.
-static SECTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\(chapter|section|subsection|subsubsection|paragraph)\*?\{([^}]*)\}").unwrap()
-});
-static LABEL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\label\{([^}]*)\}").unwrap());
-static FLOAT_BEGIN_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\begin\{(figure|table)\*?\}").unwrap());
-static CAPTION_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\caption(?:\[[^\]]*\])?\{([^}]*)\}").unwrap());
-static GRAPHICS_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]*)\}").unwrap());
-static INPUT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\\(?:input|include)\{([^}]*)\}").unwrap());
-static FORMAT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\\(?:textbf|textit|textsc|textsf|texttt|emph|verb)\{([^}]*)\}").unwrap()
-});
-static MATH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$[^$]*\$").unwrap());
-static COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[a-zA-Z]+\s?").unwrap());
-static SPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
-
 /// How far past `\begin{...}` the matching `\end` may start.
 const FLOAT_BODY_MAX: usize = 2000;
 
@@ -78,17 +54,17 @@ fn within(s: &str, min: usize, max: usize) -> bool {
 /// Titles are display text: keep formatted text, drop short math spans and
 /// bare commands, collapse whitespace.
 fn clean_title(raw: &str) -> String {
-    let s = FORMAT_RE.replace_all(raw, "$1");
-    let s = MATH_RE.replace_all(&s, |c: &regex::Captures| {
+    let s = patterns::TEXT_FORMAT.replace_all(raw, "$1");
+    let s = patterns::INLINE_MATH.replace_all(&s, |c: &regex::Captures| {
         if c[0].chars().count() <= 82 {
             String::new()
         } else {
             c[0].to_string()
         }
     });
-    let s = COMMAND_RE.replace_all(&s, "");
+    let s = patterns::COMMAND_AND_SPACE.replace_all(&s, "");
     let s = s.replace(['{', '}'], "");
-    SPACE_RE.replace_all(&s, " ").trim().to_string()
+    patterns::WHITESPACE.replace_all(&s, " ").trim().to_string()
 }
 
 struct Raw {
@@ -103,8 +79,8 @@ struct Raw {
 fn floats(stripped: &str) -> Vec<(usize, usize, &'static str)> {
     let mut out = Vec::new();
     let mut from = 0;
-    while let Some(m) = FLOAT_BEGIN_RE.captures_at(stripped, from) {
-        let whole = m.get(0).unwrap();
+    while let Some(m) = patterns::FLOAT_BEGIN.captures_at(stripped, from) {
+        let whole = m.get_match();
         let env: &'static str = if &m[1] == "figure" { "figure" } else { "table" };
         let body_start = whole.end();
         let needle = format!("\\end{{{}", env);
@@ -138,7 +114,7 @@ pub fn outline(text: &str) -> Outline {
     let lines = Lines::new(&stripped);
     let mut raws: Vec<Raw> = Vec::new();
 
-    for m in SECTION_RE.captures_iter(&stripped) {
+    for m in patterns::SECTION.captures_iter(&stripped) {
         let body = &m[2];
         if !within(body, 1, 200) {
             continue;
@@ -152,7 +128,7 @@ pub fn outline(text: &str) -> Outline {
         };
         let title = clean_title(body);
         raws.push(Raw {
-            offset: m.get(0).unwrap().start(),
+            offset: m.get_match().start(),
             kind: OutlineKind::Section,
             level: Some(level),
             title: if title.is_empty() {
@@ -169,9 +145,9 @@ pub fn outline(text: &str) -> Outline {
     // double the same key.
     let in_float = |off: usize| spans.iter().any(|&(a, b, _)| off > a && off < b);
 
-    for m in LABEL_RE.captures_iter(&stripped) {
+    for m in patterns::LABEL.captures_iter(&stripped) {
         let key = m[1].trim();
-        let off = m.get(0).unwrap().start();
+        let off = m.get_match().start();
         if !within(&m[1], 1, 120) || in_float(off) {
             continue;
         }
@@ -190,12 +166,12 @@ pub fn outline(text: &str) -> Outline {
 
     for &(a, b, env) in &spans {
         let body = &stripped[a..b];
-        let cap = CAPTION_RE
+        let cap = patterns::CAPTION
             .captures(body)
             .map(|c| c[1].to_string())
             .filter(|c| within(c, 0, 160))
             .unwrap_or_default();
-        let gfx = GRAPHICS_RE
+        let gfx = patterns::INCLUDEGRAPHICS
             .captures(body)
             .map(|c| c[1].trim().to_string())
             .filter(|g| within(g, 1, 160))
@@ -221,13 +197,13 @@ pub fn outline(text: &str) -> Outline {
         });
     }
 
-    for m in INPUT_RE.captures_iter(&stripped) {
+    for m in patterns::INPUT_OR_INCLUDE.captures_iter(&stripped) {
         if !within(&m[1], 1, 160) {
             continue;
         }
         let rel = m[1].trim();
         raws.push(Raw {
-            offset: m.get(0).unwrap().start(),
+            offset: m.get_match().start(),
             kind: OutlineKind::Input,
             level: None,
             title: base_name(rel).to_string(),

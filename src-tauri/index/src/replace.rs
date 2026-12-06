@@ -114,7 +114,7 @@ pub fn plan(
     let mut shown = 0usize;
     let mut left_out = 0u32;
     for rel in ordered(index, main) {
-        let f = index.get(rel).expect("ordered paths are indexed");
+        let Some(f) = index.get(rel) else { continue };
         let Some(text) = f.text else { continue };
         let found = matches(&re, text, q.whole_word);
         if found.is_empty() {
