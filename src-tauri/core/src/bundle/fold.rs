@@ -328,18 +328,16 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Content that sits inside `<script>` or `<style>` must not close it.
-fn escape_raw(s: &str, tag: &str) -> String {
-    let re = Regex::new(&format!(r"(?i)</({tag})")).unwrap();
-    re.replace_all(s, "<\\/$1").into_owned()
+/// Content that sits inside `<script>` or `<style>` must not close it:
+/// `closing` is that element's [`patterns::closing_tag`].
+fn escape_raw(s: &str, closing: &Regex) -> String {
+    closing.replace_all(s, "<\\/$1").into_owned()
 }
 
+/// The value of attribute `name` in `tag`; `None` when it is absent or its
+/// pattern does not compile.
 fn attr_value(tag: &str, name: &str) -> Option<String> {
-    let re = Regex::new(&format!(
-        r#"(?is)(?:^|\s){name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#
-    ))
-    .unwrap();
-    let c = re.captures(tag)?;
+    let c = patterns::attr_assignment(name).ok()?.captures(tag)?;
     Some(
         c.get(1)
             .or_else(|| c.get(2))
@@ -348,13 +346,13 @@ fn attr_value(tag: &str, name: &str) -> Option<String> {
     )
 }
 
+/// `attrs` without attribute `name`; unchanged when its pattern does not
+/// compile.
 fn without_attr(attrs: &str, name: &str) -> String {
-    Regex::new(&format!(
-        r#"(?is)(?:^|\s){name}(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?"#
-    ))
-    .unwrap()
-    .replace_all(attrs, "")
-    .into_owned()
+    match patterns::attr(name) {
+        Ok(re) => re.replace_all(attrs, "").into_owned(),
+        Err(_) => attrs.to_string(),
+    }
 }
 
 /// The bundle's entry page.
@@ -388,6 +386,9 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
     };
     f.inlined.insert(ENTRY.to_string());
 
+    let script_close = patterns::closing_tag("script").map_err(|e| e.to_string())?;
+    let style_close = patterns::closing_tag("style").map_err(|e| e.to_string())?;
+
     // <script src=...></script>
     let html = patterns::EMPTY_SCRIPT
         .replace_all(&html, |c: &Captures| {
@@ -408,7 +409,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
                 ));
             }
             let kept = without_attr(&without_attr(&without_attr(&attrs, "src"), "integrity"), "crossorigin");
-            format!("<script{kept}>{}</script>", escape_raw(&body, "script"))
+            format!("<script{kept}>{}</script>", escape_raw(&body, &script_close))
         })
         .into_owned();
 
@@ -430,7 +431,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
                 let media = attr_value(&attrs, "media")
                     .map(|m| format!(" media=\"{}\"", attr(&m)))
                     .unwrap_or_default();
-                return format!("<style{media}>{}</style>", escape_raw(&css, "style"));
+                return format!("<style{media}>{}</style>", escape_raw(&css, &style_close));
             }
             match f.as_data_url(&entry_dir, &href) {
                 Some(d) => format!(
@@ -446,7 +447,7 @@ pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String
     let html = patterns::STYLE_ELEMENT
         .replace_all(&html, |c: &Captures| {
             let css = f.css(&c[2], &entry_dir);
-            format!("<style{}>{}</style>", &c[1], escape_raw(&css, "style"))
+            format!("<style{}>{}</style>", &c[1], escape_raw(&css, &style_close))
         })
         .into_owned();
 
