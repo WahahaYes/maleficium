@@ -470,6 +470,7 @@ fn hex_rgb(v: &str) -> Option<[f64; 3]> {
 }
 
 fn rgb_hex(c: &[f64]) -> String {
+    // necro-allow rust/lossy-cast: clamped to 0..=255 on this line (NaN casts to 0)
     let b = |v: f64| v.round().clamp(0.0, 255.0) as u8;
     format!("#{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]))
 }

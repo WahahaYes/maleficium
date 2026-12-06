@@ -318,8 +318,10 @@ pub(crate) fn add_record(
                     eq.id, f[5]
                 ))
             })?;
+            let n = u32::try_from(want)
+                .map_err(|_| at(format!("equation {}: too many results", eq.id)))?;
             eq.results.push(LiveResult {
-                n: want as u32,
+                n,
                 places: places(f[3]).map_err(at)?,
                 shown: shown(f[4]).map_err(at)?,
                 formula: f[5].to_string(),
