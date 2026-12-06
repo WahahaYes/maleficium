@@ -193,7 +193,9 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
             }
             Ok(None) if std::time::Instant::now() < deadline => {}
             _ => {
-                let mut c = guard.take().expect("checked above");
+                let Some(mut c) = guard.take() else {
+                    break JobStatus::Cancelled;
+                };
                 let _ = c.kill();
                 let _ = c.wait();
                 break JobStatus::TimedOut;

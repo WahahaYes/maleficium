@@ -258,7 +258,8 @@ impl Store {
         let blob = self.blob_path(&hash);
         let deduped = blob.exists();
         if !deduped {
-            std::fs::create_dir_all(blob.parent().unwrap()).map_err(|e| e.to_string())?;
+            let dir = blob.parent().ok_or("blob path has no parent")?;
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             std::fs::write(&blob, bytes).map_err(|e| e.to_string())?;
         }
         index.seq += 1;

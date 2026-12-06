@@ -76,7 +76,7 @@ fn keys(list: &str) -> impl Iterator<Item = &str> {
 pub fn symbols(text: &str) -> Symbols {
     let stripped = strip_comments(text);
     let lines = Lines::new(&stripped);
-    let at = |m: &regex::Captures| lines.line_of(m.get(0).unwrap().start());
+    let at = |m: &regex::Captures| lines.line_of(m.get_match().start());
     let mut s = Symbols::default();
     for m in patterns::LABEL.captures_iter(&stripped) {
         let key = m[1].trim();
@@ -159,9 +159,11 @@ pub fn symbols(text: &str) -> Symbols {
         });
     }
     for m in patterns::MACRO_DEFINITION.captures_iter(&stripped) {
-        let name = m.get(2).or(m.get(3)).unwrap().as_str();
+        let Some(name) = m.get(2).or(m.get(3)).map(|g| g.as_str()) else {
+            continue;
+        };
         let command = &m[1];
-        if let Some((params, body)) = macro_rest(&stripped, command, m.get(0).unwrap().end()) {
+        if let Some((params, body)) = macro_rest(&stripped, command, m.get_match().end()) {
             s.macros.push(MacroAt {
                 name: name.into(),
                 command: command.into(),
@@ -273,7 +275,7 @@ pub fn bib_keys(text: &str) -> Vec<KeyAt> {
         })
         .map(|m| KeyAt {
             key: m[2].into(),
-            line: lines.line_of(m.get(0).unwrap().start()),
+            line: lines.line_of(m.get_match().start()),
         })
         .collect()
 }

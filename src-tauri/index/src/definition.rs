@@ -71,12 +71,12 @@ fn byte_at(line: &str, col: u32) -> usize {
 pub fn ref_at(line: &str, col: u32) -> Option<RefAt> {
     let at = byte_at(line, col);
     for m in patterns::KEYED_COMMAND.captures_iter(line) {
-        let whole = m.get(0).unwrap();
+        let whole = m.get_match();
         if at < whole.start() || at > whole.end() {
             continue;
         }
         let cmd = &m[1];
-        let list = m.get(2).unwrap();
+        let Some(list) = m.get(2) else { continue };
         let (kind, command) = match cmd {
             "input" | "include" | "subfile" => (RefKind::Input, Some(cmd.to_string())),
             "label" => (RefKind::Label, None),

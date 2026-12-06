@@ -80,7 +80,7 @@ fn floats(stripped: &str) -> Vec<(usize, usize, &'static str)> {
     let mut out = Vec::new();
     let mut from = 0;
     while let Some(m) = patterns::FLOAT_BEGIN.captures_at(stripped, from) {
-        let whole = m.get(0).unwrap();
+        let whole = m.get_match();
         let env: &'static str = if &m[1] == "figure" { "figure" } else { "table" };
         let body_start = whole.end();
         let needle = format!("\\end{{{}", env);
@@ -128,7 +128,7 @@ pub fn outline(text: &str) -> Outline {
         };
         let title = clean_title(body);
         raws.push(Raw {
-            offset: m.get(0).unwrap().start(),
+            offset: m.get_match().start(),
             kind: OutlineKind::Section,
             level: Some(level),
             title: if title.is_empty() {
@@ -147,7 +147,7 @@ pub fn outline(text: &str) -> Outline {
 
     for m in patterns::LABEL.captures_iter(&stripped) {
         let key = m[1].trim();
-        let off = m.get(0).unwrap().start();
+        let off = m.get_match().start();
         if !within(&m[1], 1, 120) || in_float(off) {
             continue;
         }
@@ -203,7 +203,7 @@ pub fn outline(text: &str) -> Outline {
         }
         let rel = m[1].trim();
         raws.push(Raw {
-            offset: m.get(0).unwrap().start(),
+            offset: m.get_match().start(),
             kind: OutlineKind::Input,
             level: None,
             title: base_name(rel).to_string(),
