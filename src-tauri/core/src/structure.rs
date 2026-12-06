@@ -159,9 +159,9 @@ fn cap<T>(v: &mut Vec<T>) -> usize {
 }
 
 /// Outline of one file.
-pub fn outline_of(cx: &Core, root_id: &str, rel: &str) -> Result<OutlineDoc, String> {
+pub fn outline_of(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, rel)?;
+    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
     let rel = super::fs::rel_to(&root, &abs)?.into_string();
     super::index::with(cx, root_id, |l| {
         let f = l
@@ -708,7 +708,7 @@ mod tests {
         super::super::index::overlay(
             cx,
             &id,
-            "paper/chapters/b.tex",
+            Utf8UnixPath::new("paper/chapters/b.tex"),
             Some("\\label{fresh}".into()),
         )
         .unwrap();
@@ -721,10 +721,10 @@ mod tests {
     fn outline_and_escapes() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "outline");
-        let o = outline_of(cx, &id, "paper/chapters/a.tex").unwrap();
+        let o = outline_of(cx, &id, Utf8UnixPath::new("paper/chapters/a.tex")).unwrap();
         assert_eq!(o.rel, "paper/chapters/a.tex");
         assert_eq!(o.entries[0].title, "A");
-        assert!(outline_of(cx, &id, "../x.tex").is_err());
+        assert!(outline_of(cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
         assert!(file_graph(cx, &id, Utf8UnixPath::new("paper")).is_err());
         assert!(file_graph(cx, "nope", Utf8UnixPath::new("paper/main.tex")).is_err());
     }

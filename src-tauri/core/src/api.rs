@@ -22,7 +22,7 @@ use maleficium_index::search::{FileMatch, Query, Ranked, SearchResult};
 use maleficium_structure::{Diagnostic, Outline};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-use typed_path::Utf8UnixPath;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::bundle::BundleExported;
 use crate::eventlog::RotateReport;
@@ -48,11 +48,11 @@ pub struct ProjectGrant {
 }
 
 macro_rules! params {
-    ($($name:ident { $($field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
+    ($($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
         $(#[derive(Debug, Clone, Serialize, Deserialize, TS)]
         #[serde(rename_all = "camelCase")]
         pub struct $name {
-            $(pub $field: $ty),*
+            $($(#[$attr])* pub $field: $ty),*
         })*
     };
 }
@@ -60,32 +60,32 @@ macro_rules! params {
 params! {
     GrantProjectParams { root: String },
     GrantUntitledParams {},
-    CompileDiagnosticsParams { root_id: String, main_rel: String },
+    CompileDiagnosticsParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OfflineReadinessParams { root_id: String },
-    PrecompileChecksParams { root_id: String, main_rel: String },
-    OutputStampParams { root_id: String, main_rel: String },
-    OutputPdfParams { root_id: String, main_rel: String },
-    ExportPdfParams { root_id: String, main_rel: String, dest: String },
+    PrecompileChecksParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputStampParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputPdfParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    ExportPdfParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
     ExportZipParams { root_id: String, dest: String },
-    OutputsFreshParams { root_id: String, main_rel: String },
-    CleanOutputsParams { root_id: String, main_rel: String },
+    OutputsFreshParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    CleanOutputsParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     TemplatesListParams {},
     TemplateInstantiateParams { template: String, parent: String, name: String },
     TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
     TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
-    PackageAddInteractiveParams { root_id: String, main_rel: String },
-    WidgetsParams { root_id: String, main_rel: String },
-    WidgetsStatusParams { root_id: String, main_rel: String },
-    WidgetReviewParams { root_id: String, main_rel: String, widget: String },
-    ExportBundleParams { root_id: String, main_rel: String, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
+    PackageAddInteractiveParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetsParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetsStatusParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetReviewParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf, widget: String },
+    ExportBundleParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
     ExportCancelParams {},
-    ForwardSyncParams { root_id: String, main_rel: String, tex_rel: String, line: u32 },
-    InverseSyncParams { root_id: String, main_rel: String, page: u32, x: f32, y: f32 },
+    ForwardSyncParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
+    InverseSyncParams { root_id: String, #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
     StructureOutlineParams { text: String },
     StructureDiagnosticsParams { log: String, root: String, base: String },
-    HistoryRecordParams { root_id: String, rel: String, text: String },
-    HistoryListParams { root_id: String, rel: String },
+    HistoryRecordParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
+    HistoryListParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
     HistoryBatchFilesParams { root_id: String, batch: String },
     IndexOpenParams { root_id: String },
@@ -94,29 +94,29 @@ params! {
     WatchStartParams { root_id: String },
     WatchPollParams { root_id: String },
     WatchStopParams { root_id: String },
-    IndexOverlayParams { root_id: String, rel: String, text: Option<String> },
-    IndexSearchParams { root_id: String, query: Query, main_rel: Option<String>, max: Option<usize> },
+    IndexOverlayParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, text: Option<String> },
+    IndexSearchParams { root_id: String, query: Query, #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, max: Option<usize> },
     IndexFindFilesParams { root_id: String, query: String, max: Option<usize> },
-    IndexReplacePreviewParams { root_id: String, query: Query, replacement: String, main_rel: Option<String> },
-    IndexReplaceApplyParams { root_id: String, token: String, keep_open: Vec<String> },
+    IndexReplacePreviewParams { root_id: String, query: Query, replacement: String, #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
+    IndexReplaceApplyParams { root_id: String, token: String, #[ts(as = "Vec<String>")] keep_open: Vec<Utf8UnixPathBuf> },
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
-    IndexDefinitionAtParams { root_id: String, line: String, col: u32, main_rel: Option<String> },
+    IndexDefinitionAtParams { root_id: String, line: String, col: u32, #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
     IndexMacrosParams { root_id: String },
-    PresenceSetParams { root_id: Option<String>, main_rel: Option<String>, active_rel: Option<String> },
+    PresenceSetParams { root_id: Option<String>, #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, #[ts(as = "Option<String>")] active_rel: Option<Utf8UnixPathBuf> },
     PresencePendingParams {},
     PresenceAnswerParams { id: String, outcome: OpenOutcome },
     MainResolveParams { root_id: String, opened_abs: Option<String> },
-    MainSetAssociationParams { root_id: String, rel: String },
-    FileReadParams { root_id: String, rel: String },
-    FileReadBytesParams { root_id: String, rel: String },
-    FileWriteParams { root_id: String, rel: String, text: String },
-    FileSaveParams { root_id: String, rel: String, text: String, base: Option<String> },
-    FileListParams { root_id: String, rel: String },
-    FileRenameParams { root_id: String, old_rel: String, new_rel: String },
-    FileMkdirParams { root_id: String, rel: String },
-    FileRemoveParams { root_id: String, rel: String, recursive: bool },
-    FileStatParams { root_id: String, rel: String },
-    FileTrashParams { root_id: String, rel: String, confirm: String },
+    MainSetAssociationParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileReadParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileReadBytesParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileWriteParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
+    FileSaveParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String, base: Option<String> },
+    FileListParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileRenameParams { root_id: String, #[ts(as = "String")] old_rel: Utf8UnixPathBuf, #[ts(as = "String")] new_rel: Utf8UnixPathBuf },
+    FileMkdirParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileRemoveParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, recursive: bool },
+    FileStatParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileTrashParams { root_id: String, #[ts(as = "String")] rel: Utf8UnixPathBuf, confirm: String },
     FileUndoTrashParams { root_id: String, trash_path: String },
     EventAppendParams { events: Vec<BusEvent> },
     EventRotateParams {},
@@ -231,10 +231,7 @@ fn grant_untitled_access(cx: &Core, _p: GrantUntitledParams) -> Result<ProjectGr
 }
 
 fn compile_diagnostics(cx: &Core, p: CompileDiagnosticsParams) -> Result<Vec<Diagnostic>, String> {
-    Ok(
-        crate::structure::diagnostics(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), 100)?
-            .diagnostics,
-    )
+    Ok(crate::structure::diagnostics(cx, &p.root_id, &p.main_rel, 100)?.diagnostics)
 }
 
 fn offline_readiness(cx: &Core, p: OfflineReadinessParams) -> Result<OfflineReadiness, String> {
@@ -242,19 +239,19 @@ fn offline_readiness(cx: &Core, p: OfflineReadinessParams) -> Result<OfflineRead
 }
 
 fn precompile_checks(cx: &Core, p: PrecompileChecksParams) -> Result<Precheck, String> {
-    crate::structure::precompile_checks(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::structure::precompile_checks(cx, &p.root_id, &p.main_rel)
 }
 
 fn output_stamp(cx: &Core, p: OutputStampParams) -> Result<Option<OutputStamp>, String> {
-    crate::output_stamp(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::output_stamp(cx, &p.root_id, &p.main_rel)
 }
 
 fn output_pdf(cx: &Core, p: OutputPdfParams) -> Result<Option<String>, String> {
-    crate::output_pdf(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::output_pdf(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
-    crate::export::export_pdf(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.dest)
+    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest)
 }
 
 fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
@@ -262,11 +259,11 @@ fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
 }
 
 fn outputs_fresh(cx: &Core, p: OutputsFreshParams) -> Result<bool, String> {
-    crate::outputs_fresh(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::outputs_fresh(cx, &p.root_id, &p.main_rel)
 }
 
 fn clean_outputs(cx: &Core, p: CleanOutputsParams) -> Result<usize, String> {
-    crate::clean_outputs(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::clean_outputs(cx, &p.root_id, &p.main_rel)
 }
 
 fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, String> {
@@ -289,7 +286,7 @@ fn template_import_folder(
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
-    crate::templates::add_interactive_package(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
 fn template_welcome(_cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
@@ -300,7 +297,7 @@ fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, Str
     crate::bundle::export_bundle(
         cx,
         &p.root_id,
-        Utf8UnixPath::new(&p.main_rel),
+        &p.main_rel,
         &p.dest,
         p.profile,
         p.size_cap_bytes,
@@ -314,39 +311,25 @@ fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
 }
 
 fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
-    crate::widgets::listed(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::widgets::listed(cx, &p.root_id, &p.main_rel)
 }
 
 /// Read-only: approving, revoking and the auto-approval switch are not
 /// operations of this contract (see `widget_approval`).
 fn widgets_status(cx: &Core, p: WidgetsStatusParams) -> Result<WidgetsStatus, String> {
-    crate::widget_approval::widgets_status(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))
+    crate::widget_approval::widgets_status(cx, &p.root_id, &p.main_rel)
 }
 
 fn widget_review(cx: &Core, p: WidgetReviewParams) -> Result<Box<WidgetReview>, String> {
-    crate::widget_approval::review(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.widget)
-        .map(Box::new)
+    crate::widget_approval::review(cx, &p.root_id, &p.main_rel, &p.widget).map(Box::new)
 }
 
 fn forward_sync(cx: &Core, p: ForwardSyncParams) -> Result<ForwardHit, String> {
-    crate::forward(
-        cx,
-        &p.root_id,
-        Utf8UnixPath::new(&p.main_rel),
-        &p.tex_rel,
-        p.line,
-    )
+    crate::forward(cx, &p.root_id, &p.main_rel, &p.tex_rel, p.line)
 }
 
 fn inverse_sync(cx: &Core, p: InverseSyncParams) -> Result<InverseHit, String> {
-    crate::inverse(
-        cx,
-        &p.root_id,
-        Utf8UnixPath::new(&p.main_rel),
-        p.page,
-        p.x,
-        p.y,
-    )
+    crate::inverse(cx, &p.root_id, &p.main_rel, p.page, p.x, p.y)
 }
 
 fn structure_outline(_cx: &Core, p: StructureOutlineParams) -> Result<Outline, String> {

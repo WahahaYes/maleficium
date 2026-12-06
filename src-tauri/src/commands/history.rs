@@ -5,6 +5,7 @@
 use maleficium_core::Core;
 use tauri::State;
 use tauri::ipc::Response;
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_core::history;
 
@@ -13,7 +14,7 @@ use maleficium_core::history;
 pub fn history_get(
     cx: State<'_, Core>,
     root_id: String,
-    rel: String,
+    rel: Utf8UnixPathBuf,
     rev: String,
 ) -> Result<Response, String> {
     history::get(&cx, &root_id, &rel, &rev)
@@ -26,7 +27,7 @@ pub fn history_get(
 pub fn history_restore(
     cx: State<'_, Core>,
     root_id: String,
-    rel: String,
+    rel: Utf8UnixPathBuf,
     rev: String,
 ) -> Result<Response, String> {
     history::restore(&cx, &root_id, &rel, &rev)

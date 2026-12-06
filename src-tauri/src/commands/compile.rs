@@ -14,7 +14,7 @@
 
 use maleficium_core::Core;
 use tauri::{AppHandle, Emitter, State};
-use typed_path::Utf8UnixPath;
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_core::compile::EventSink;
 use maleficium_events::{CompileLine, CompileReport};
@@ -36,14 +36,14 @@ pub fn compile_tex(
     cx: State<'_, Core>,
     app: AppHandle,
     root_id: String,
-    main_rel: String,
+    main_rel: Utf8UnixPathBuf,
     networked: Option<bool>,
 ) -> Result<CompileReport, String> {
     let mut sink = WindowSink { app };
     maleficium_core::compile::run_blocking(
         &cx,
         &root_id,
-        Utf8UnixPath::new(&main_rel),
+        &main_rel,
         networked.unwrap_or(false),
         &mut sink,
     )

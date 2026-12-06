@@ -1093,12 +1093,18 @@ fn synctex_adapters_reject_identically() {
     ];
     for (root_id, main_rel, tex_rel) in cases {
         let main_rel = main_rel.to_string();
-        let desktop = core::forward(cx, root_id, Utf8UnixPath::new(&main_rel), tex_rel, 1);
+        let desktop = core::forward(
+            cx,
+            root_id,
+            Utf8UnixPath::new(&main_rel),
+            Utf8UnixPath::new(tex_rel),
+            1,
+        );
         let base = SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Forward,
-            main_rel: main_rel.clone(),
-            tex_rel: Some(tex_rel.to_string()),
+            main_rel: main_rel.clone().into(),
+            tex_rel: Some(tex_rel.into()),
             line: Some(1),
             label: None,
             page: None,
@@ -1116,7 +1122,7 @@ fn synctex_adapters_reject_identically() {
         let mcp = m.sync_view(Parameters(SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Inverse,
-            main_rel: main_rel.clone(),
+            main_rel: main_rel.clone().into(),
             tex_rel: None,
             line: None,
             label: None,

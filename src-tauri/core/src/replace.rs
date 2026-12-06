@@ -4,6 +4,7 @@
 //! prior content goes into one history batch, so one undo restores them all.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::sync::Mutex;
 
@@ -30,10 +31,10 @@ pub fn preview(
     root_id: &str,
     q: &Query,
     replacement: &str,
-    main_rel: Option<&str>,
+    main_rel: Option<&Utf8UnixPath>,
 ) -> Result<ReplacePreview, String> {
     let (files, hunks_truncated) = super::index::with(cx, root_id, |l| {
-        replace::plan(&l.index, q, replacement, main_rel)
+        replace::plan(&l.index, q, replacement, main_rel.map(Utf8UnixPath::as_str))
     })??;
     let replacements = files.iter().map(|f| f.file.replacements).sum();
     let seed = format!(
@@ -88,7 +89,7 @@ pub fn apply(
     cx: &Core,
     root_id: &str,
     token: &str,
-    keep_open: &[String],
+    keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceApplied, String> {
     let held = {
         let mut plans = cx
@@ -126,7 +127,7 @@ pub fn apply(
     let mut written = Vec::new();
     let mut edits = Vec::new();
     for f in &held.files {
-        if keep_open.contains(&f.file.rel) {
+        if keep_open.iter().any(|k| k.as_str() == f.file.rel) {
             edits.push(BufferEdit {
                 rel: f.file.rel.clone(),
                 text: f.after.clone(),
@@ -244,9 +245,15 @@ mod tests {
     fn open_buffers_come_back_as_edits_and_join_the_batch() {
         let cx = &Core::default();
         let (id, dir) = project(cx, "open", &[("a.tex", "x on disk"), ("b.tex", "x")]);
-        super::super::index::overlay(cx, &id, "a.tex", Some("x unsaved".into())).unwrap();
+        super::super::index::overlay(
+            cx,
+            &id,
+            Utf8UnixPath::new("a.tex"),
+            Some("x unsaved".into()),
+        )
+        .unwrap();
         let p = preview(cx, &id, &q("x"), "y", None).unwrap();
-        let a = apply(cx, &id, &p.token, &["a.tex".to_string()]).unwrap();
+        let a = apply(cx, &id, &p.token, &["a.tex".into()]).unwrap();
         assert_eq!(a.written, ["b.tex"]);
         assert_eq!(
             a.edits,
@@ -259,7 +266,7 @@ mod tests {
         let members = super::super::history::batch_files(cx, &id, &a.batch);
         let a_rev = &members.iter().find(|f| f.rel == "a.tex").unwrap().rev;
         assert_eq!(
-            super::super::history::get(cx, &id, "a.tex", a_rev).unwrap(),
+            super::super::history::get(cx, &id, Utf8UnixPath::new("a.tex"), a_rev).unwrap(),
             b"x unsaved"
         );
     }

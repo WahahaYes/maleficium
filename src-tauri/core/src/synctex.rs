@@ -143,11 +143,11 @@ fn forward_text(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    tex_rel: &str,
+    tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<String, String> {
     let q = query_for(cx, root_id, main_rel)?;
-    let tex = super::fs::resolve_in(cx, root_id, tex_rel)?;
+    let tex = super::fs::resolve_in(cx, root_id, tex_rel.as_str())?;
     // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     run_sidecar(
@@ -167,7 +167,7 @@ pub fn forward(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    tex_rel: &str,
+    tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<ForwardHit, String> {
     let text = forward_text(cx, root_id, main_rel, tex_rel, line)?;
@@ -179,7 +179,7 @@ pub(crate) fn forward_boxes(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    tex_rel: &str,
+    tex_rel: &Utf8UnixPath,
     line: u32,
 ) -> Result<Vec<LineBox>, String> {
     let text = forward_text(cx, root_id, main_rel, tex_rel, line)?;

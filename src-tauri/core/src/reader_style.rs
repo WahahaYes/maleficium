@@ -104,7 +104,7 @@ pub fn load(
     if !rel.as_str().to_ascii_lowercase().ends_with(".css") {
         return Err(format!("reader style `{style}` is not a .css file"));
     }
-    let bytes = crate::fs::read_bytes(cx, root_id, rel.as_str())
+    let bytes = crate::fs::read_bytes(cx, root_id, &rel)
         .map_err(|e| format!("reader style `{style}` cannot be read: {e}"))?;
     if bytes.len() > MAX_CSS_BYTES {
         return Err(format!(
@@ -122,7 +122,7 @@ pub fn load(
     }
     let css_dir = rel.parent().unwrap_or(Utf8UnixPath::new(""));
     inline_urls(&css, css_dir, |path| {
-        crate::fs::read_bytes(cx, root_id, path)
+        crate::fs::read_bytes(cx, root_id, Utf8UnixPath::new(path))
     })
     .map_err(|e| format!("reader style `{style}` is not applied: {e}"))
 }

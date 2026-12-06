@@ -235,7 +235,7 @@ rules:
           m = re.search(r"struct %s \{(.*?)\n\}" % struct, psrc, re.S)
           for f in re.findall(r"^    (?:pub\(crate\) )?\w+: (.*?),?\s*$", m.group(1), re.M):
               inner = re.sub(r"^Option<(.*)>$", r"\1", f)
-              if not re.match(r"^(String|bool|usize|u64|f32|[\w:]+(Action|Profile|Kind))$", inner):
+              if not re.match(r"^(String|Utf8UnixPathBuf|bool|usize|u64|f32|[\w:]+(Action|Profile|Kind))$", inner):
                   print(f"{pp}:1: `{struct}` field `{f}` breaks the flat object")
       ends = [i for i, l in enumerate(lines) if re.match(r"\s*\)\]\s*$", l)]
       starts = [i for i, l in enumerate(lines) if l.lstrip().startswith("#[tool(")]
@@ -254,6 +254,6 @@ rules:
     files: '^src-tauri/mcp/src/(tools|params)\.rs$'
     message: a grouped noun tool drifted from the flat-object recipe
     why: >-
-      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, widget_validates_per_action, runtime_read_stays_library_scoped_and_cannot_approve, paper_validates_per_action and search_and_replace_reject_unknown_fields at src-tauri/mcp/src/tests.rs).
+      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars (project paths are strings on the wire) and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, widget_validates_per_action, runtime_read_stays_library_scoped_and_cannot_approve, paper_validates_per_action and search_and_replace_reject_unknown_fields at src-tauri/mcp/src/tests.rs).
     fix: >-
       add the action to the noun tool's enum with its per-action validation, or split the noun deliberately with the twins.

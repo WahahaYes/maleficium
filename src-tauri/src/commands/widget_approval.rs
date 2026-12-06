@@ -10,7 +10,7 @@ use maleficium_core::widget_approval::{
     WidgetAutoApproveParams, WidgetReview, WidgetRevokeParams,
 };
 use tauri::State;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 fn log(event: maleficium_events::BusEvent) {
     let _ = maleficium_core::eventlog::append(std::slice::from_ref(&event));
@@ -54,7 +54,7 @@ pub fn widget_auto_approve(
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeReviewParams {
     pub root_id: String,
-    pub main_rel: String,
+    pub main_rel: Utf8UnixPathBuf,
     /// `<name>@<major>`.
     pub runtime: String,
 }
@@ -89,12 +89,7 @@ pub fn runtime_review(
     cx: State<'_, Core>,
     params: RuntimeReviewParams,
 ) -> Result<WidgetReview, String> {
-    widget_approval::review_runtime(
-        &cx,
-        &params.root_id,
-        Utf8UnixPath::new(&params.main_rel),
-        &params.runtime,
-    )
+    widget_approval::review_runtime(&cx, &params.root_id, &params.main_rel, &params.runtime)
 }
 
 /// Copy the user's library copy of a runtime into the project as
@@ -105,7 +100,7 @@ pub fn runtime_review(
 pub fn runtime_install(
     cx: State<'_, Core>,
     params: RuntimeInstallParams,
-) -> Result<String, String> {
+) -> Result<Utf8UnixPathBuf, String> {
     let reference = params.runtime.as_str();
     if !maleficium_core::runtimes::valid_ref(reference) {
         return Err(format!(
@@ -120,8 +115,8 @@ pub fn runtime_install(
         return Err(format!("runtime {reference} is not in the runtime library"));
     }
     let root = maleficium_core::fs::session_root(&cx, &params.root_id)?;
-    let rel = format!("{}/{reference}", maleficium_core::runtimes::RUNTIMES_DIR);
-    let dest = root.join(&rel);
+    let rel = Utf8UnixPath::new(maleficium_core::runtimes::RUNTIMES_DIR).join(reference);
+    let dest = root.join(rel.as_str());
     if dest.exists() {
         return Err(format!(
             "{rel} already exists in this project: remove it before reinstalling"

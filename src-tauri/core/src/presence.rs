@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The folder of presence files, under the app-data dir.
 pub const DIR: &str = "maleficium-instances";
@@ -35,12 +35,14 @@ pub struct Presence {
     pub project: Option<String>,
     /// The document's main file, relative to the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    #[ts(as = "Option<String>", optional)]
+    pub main_rel: Option<Utf8UnixPathBuf>,
     /// The file in the editor, relative to the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub active_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    #[ts(as = "Option<String>", optional)]
+    pub active_rel: Option<Utf8UnixPathBuf>,
     /// Unix ms the app started and last wrote this.
     pub started_ms: u64,
     pub updated_ms: u64,
@@ -66,8 +68,8 @@ pub fn dir() -> PathBuf {
 pub fn set(
     cx: &Core,
     root_id: Option<&str>,
-    main_rel: Option<String>,
-    active_rel: Option<String>,
+    main_rel: Option<Utf8UnixPathBuf>,
+    active_rel: Option<Utf8UnixPathBuf>,
 ) -> Result<(), String> {
     set_at(&dir(), cx, root_id, main_rel, active_rel)
 }
@@ -76,8 +78,8 @@ pub(crate) fn set_at(
     base: &Path,
     cx: &Core,
     root_id: Option<&str>,
-    main_rel: Option<String>,
-    active_rel: Option<String>,
+    main_rel: Option<Utf8UnixPathBuf>,
+    active_rel: Option<Utf8UnixPathBuf>,
 ) -> Result<(), String> {
     let project = match root_id {
         Some(id) => Some(
@@ -260,7 +262,7 @@ fn write_request(base: &Path, r: &OpenRequest) -> Result<(), String> {
 pub fn request_open(
     pid: Option<u32>,
     project: &str,
-    file: Option<&str>,
+    file: Option<&Utf8UnixPath>,
 ) -> Result<OpenRequest, String> {
     request_open_at(
         &dir(),
@@ -278,7 +280,7 @@ pub(crate) fn request_open_at(
     now: u64,
     pid: Option<u32>,
     project: &str,
-    file: Option<&str>,
+    file: Option<&Utf8UnixPath>,
 ) -> Result<OpenRequest, String> {
     let windows = list_at(base, now);
     let target = match pid {
@@ -310,7 +312,7 @@ pub(crate) fn request_open_at(
             "`{project}` holds Maleficium's own data, not a project"
         ));
     }
-    let file = match file.map(str::trim).filter(|f| !f.is_empty()) {
+    let file = match file.map(|f| f.as_str().trim()).filter(|f| !f.is_empty()) {
         None => None,
         Some(f) => {
             let p = Path::new(f);
@@ -397,7 +399,6 @@ pub(crate) fn requests_at(base: &Path, now: u64) -> Vec<OpenRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use typed_path::Utf8UnixPath;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = crate::test_scratch::dir(name);
@@ -437,8 +438,14 @@ mod tests {
         let open = list_at(&base, now_ms());
         assert_eq!(open.len(), 1);
         assert_eq!(open[0].project.as_deref(), Some(&*root.to_string_lossy()));
-        assert_eq!(open[0].main_rel.as_deref(), Some("main.tex"));
-        assert_eq!(open[0].active_rel.as_deref(), Some("ch/intro.tex"));
+        assert_eq!(
+            open[0].main_rel.as_deref(),
+            Some(Utf8UnixPath::new("main.tex"))
+        );
+        assert_eq!(
+            open[0].active_rel.as_deref(),
+            Some(Utf8UnixPath::new("ch/intro.tex"))
+        );
         assert!(set_at(&base, cx, Some("nope"), None, None).is_err());
         assert_eq!(
             granted_as(cx, &root.to_string_lossy()).as_deref(),
@@ -537,7 +544,8 @@ mod tests {
             (None, p.as_str(), Some("../x.tex"), "does not exist"),
             (None, p.as_str(), Some("ch"), "not a file in the project"),
         ] {
-            let e = request_open_at(&base, &data, now, pid, project, file).unwrap_err();
+            let e = request_open_at(&base, &data, now, pid, project, file.map(Utf8UnixPath::new))
+                .unwrap_err();
             assert!(e.contains(says), "{project} {file:?}: {e}");
         }
         let inside = data.join("x");
@@ -548,7 +556,15 @@ mod tests {
                 .contains("Maleficium's own data")
         );
 
-        let r = request_open_at(&base, &data, now, None, &p, Some("./ch/intro.tex")).unwrap();
+        let r = request_open_at(
+            &base,
+            &data,
+            now,
+            None,
+            &p,
+            Some(Utf8UnixPath::new("./ch/intro.tex")),
+        )
+        .unwrap();
         assert_eq!(
             r.file.as_deref().map(Utf8UnixPath::as_str),
             Some("ch/intro.tex")

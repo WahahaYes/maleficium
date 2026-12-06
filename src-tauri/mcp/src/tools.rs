@@ -209,14 +209,17 @@ impl Maleficium {
                 Ok(Json(FileOut::Text(TextOut { text })))
             }
             FileAction::List => {
-                let entries =
-                    core::list_dir(&self.cx, &p.root_id, p.rel.as_deref().unwrap_or("."))?
-                        .into_iter()
-                        .map(|e| EntryOut {
-                            name: e.name,
-                            entry_type: e.entry_type,
-                        })
-                        .collect();
+                let entries = core::list_dir(
+                    &self.cx,
+                    &p.root_id,
+                    p.rel.as_deref().unwrap_or(Utf8UnixPath::new(".")),
+                )?
+                .into_iter()
+                .map(|e| EntryOut {
+                    name: e.name,
+                    entry_type: e.entry_type,
+                })
+                .collect();
                 Ok(Json(FileOut::Listing(ListOut { entries })))
             }
         })
@@ -268,17 +271,14 @@ impl Maleficium {
                                 .main
                                 .ok_or_else(|| format!("no main file resolved for root {root_id}"))?;
                             let root = core::session_root(&self.cx, root_id)?;
-                            std::path::Path::new(&abs)
-                                .strip_prefix(&root)
-                                .map_err(|_| format!("resolved main file is outside the project: {abs}"))?
-                                .to_string_lossy()
-                                .to_string()
+                            core::fs::rel_to(&root, std::path::Path::new(&abs))
+                                .map_err(|e| format!("resolved main file: {e}"))?
                         }
                     };
                     let job_id = core::run_job(
                         &self.cx,
                         root_id,
-                        Utf8UnixPath::new(&rel),
+                        &rel,
                         p.networked.unwrap_or(false),
                         core::compile::COMPILE_TIMEOUT_SECS,
                     )?;
@@ -368,7 +368,7 @@ impl Maleficium {
                     Ok(Json(PaperOut::Diagnostics(core::structure::diagnostics(
                         &self.cx,
                         root_id,
-                        Utf8UnixPath::new(main_rel),
+                        main_rel,
                         p.max.unwrap_or(100),
                     )?)))
                 }
@@ -393,7 +393,7 @@ impl Maleficium {
                         "prechecks requires `main_rel`: the main file to check".to_string()
                     })?;
                     Ok(Json(PaperOut::Prechecks(
-                        core::structure::precompile_checks(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
+                        core::structure::precompile_checks(&self.cx, root_id, main_rel)?,
                     )))
                 }
                 PaperAction::Readiness => {
@@ -440,7 +440,7 @@ impl Maleficium {
                             .to_string()
                     })?;
                     Ok(Json(PaperOut::Stamped(OutputStampOut {
-                        stamp: core::output_stamp(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
+                        stamp: core::output_stamp(&self.cx, root_id, main_rel)?,
                     })))
                 }
                 PaperAction::Log => {
@@ -464,7 +464,7 @@ impl Maleficium {
                             .to_string()
                     })?;
                     Ok(Json(PaperOut::Logged(TextOut {
-                        text: core::log_tail(&self.cx, root_id, Utf8UnixPath::new(main_rel), p.max.unwrap_or(50))?,
+                        text: core::log_tail(&self.cx, root_id, main_rel, p.max.unwrap_or(50))?,
                     })))
                 }
             }
@@ -492,7 +492,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ExportReadOut::Stamp(OutputStampOut {
-                    stamp: core::output_stamp(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
+                    stamp: core::output_stamp(&self.cx, &p.root_id, main_rel)?,
                 })))
             }
             ExportReadAction::Status => {
@@ -501,7 +501,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ExportReadOut::Status(ExportStatusOut {
-                    fresh: core::outputs_fresh(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
+                    fresh: core::outputs_fresh(&self.cx, &p.root_id, main_rel)?,
                 })))
             }
             ExportReadAction::Cancel => {
@@ -594,7 +594,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ScaffoldOut::Added(PathOut {
-                    path: core::templates::add_interactive_package(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
+                    path: core::templates::add_interactive_package(&self.cx, root_id, main_rel)?,
                 })))
             }
         })
@@ -621,9 +621,9 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let r = core::widgets::listed(&self.cx, &p.root_id, Utf8UnixPath::new(&p.main_rel));
+                let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
                 let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
-                    Utf8UnixPath::new(&p.main_rel),
+                    &p.main_rel,
                     &r,
                     maleficium_events::Actor::Agent,
                 )));
@@ -636,11 +636,7 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let s = core::widget_approval::widgets_status(
-                    &self.cx,
-                    &p.root_id,
-                    Utf8UnixPath::new(&p.main_rel),
-                )?;
+                let s = core::widget_approval::widgets_status(&self.cx, &p.root_id, &p.main_rel)?;
                 let changed: Vec<_> = s
                     .widgets
                     .iter()
@@ -660,20 +656,14 @@ impl Maleficium {
                 let widget = p.widget.as_deref().ok_or_else(|| {
                     "check requires `widget`: the widget id, as `list` lists it".to_string()
                 })?;
-                let list =
-                    core::widgets::widgets(&self.cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))?;
+                let list = core::widgets::widgets(&self.cx, &p.root_id, &p.main_rel)?;
                 let w = list
                     .widgets
                     .iter()
                     .find(|w| w.id == widget)
                     .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
                 // What the export would refuse comes first, in its words.
-                core::bundle::check_widget(
-                    &self.cx,
-                    &p.root_id,
-                    Utf8UnixPath::new(&p.main_rel),
-                    w,
-                )?;
+                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, w)?;
                 let status = match (w.kind, &w.runtime) {
                     (core::widgets::WidgetType::Custom, Some(r)) => {
                         let users: Vec<String> = list
@@ -690,7 +680,7 @@ impl Maleficium {
                     }
                     _ => {
                         let target = core::widget_approval::WidgetTarget::of(
-                            Utf8UnixPath::new(&p.main_rel),
+                            &p.main_rel,
                             w,
                         )?
                         .ok_or_else(|| {
@@ -952,7 +942,7 @@ impl Maleficium {
                     request_id: r.id,
                     pid: r.pid,
                     project: r.project,
-                    file: r.file.map(|f| f.into_string()),
+                    file: r.file,
                     outcome: outcome.to_string(),
                     hint,
                 })))
@@ -1110,7 +1100,7 @@ impl Maleficium {
                 Ok(Json(ExportWriteOut::Exported(core::export::export_pdf(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                     dest,
                 )?)))
             }
@@ -1148,12 +1138,12 @@ impl Maleficium {
                 let r = core::bundle::export_bundle(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                     dest,
                     profile,
                     p.size_cap_bytes,
                 );
-                Self::log_bundle_event(Utf8UnixPath::new(main_rel), profile, &r);
+                Self::log_bundle_event(main_rel, profile, &r);
                 Ok(Json(ExportWriteOut::Bundle(r?)))
             }
             ExportWriteAction::Preview => {
@@ -1172,9 +1162,9 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel));
+                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
                 Self::log_bundle_event(
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                     core::bundle::BundleProfile::SingleFile,
                     &r,
                 );
@@ -1203,9 +1193,9 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel));
+                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
                 Self::log_bundle_event(
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                     core::bundle::BundleProfile::SingleFile,
                     &r,
                 );
@@ -1251,7 +1241,7 @@ impl Maleficium {
                     let hit = core::forward(
                         &self.cx,
                         &p.root_id,
-                        Utf8UnixPath::new(&p.main_rel),
+                        &p.main_rel,
                         tex_rel,
                         narrow_u32(line, "line")?,
                     )?;
@@ -1273,7 +1263,7 @@ impl Maleficium {
                     let hit = core::inverse(
                         &self.cx,
                         &p.root_id,
-                        Utf8UnixPath::new(&p.main_rel),
+                        &p.main_rel,
                         narrow_u32(page, "page")?,
                         p.x.unwrap_or(0.0),
                         p.y.unwrap_or(0.0),
@@ -1286,7 +1276,7 @@ impl Maleficium {
                     let s = core::snippet::snippet(
                         &self.cx,
                         &p.root_id,
-                        Utf8UnixPath::new(&p.main_rel),
+                        &p.main_rel,
                         &target,
                         p.with_image.unwrap_or(false),
                     )?;
@@ -1323,7 +1313,7 @@ impl Maleficium {
                 let r = core::snippet::render_page(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(&p.main_rel),
+                    &p.main_rel,
                     narrow_u32(p.page, "page")?,
                     p.region,
                     p.scale,
@@ -1443,7 +1433,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::FileGraph(core::structure::file_graph(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                 )?)))
             }
             StructureAction::LabelsRefs => {
@@ -1467,7 +1457,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::LabelsRefs(core::structure::labels_refs(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                 )?)))
             }
             StructureAction::Citations => {
@@ -1491,7 +1481,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::Citations(core::structure::citations(
                     &self.cx,
                     &p.root_id,
-                    Utf8UnixPath::new(main_rel),
+                    main_rel,
                 )?)))
             }
             StructureAction::DocumentStructure => {
@@ -1513,7 +1503,7 @@ impl Maleficium {
                     }
                 }
                 Ok(Json(StructureOut::Document(
-                    core::document::document_structure(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
+                    core::document::document_structure(&self.cx, &p.root_id, main_rel)?,
                 )))
             }
             StructureAction::Definition => {
@@ -1548,7 +1538,7 @@ impl Maleficium {
                         &self.cx,
                         &p.root_id,
                         target,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                     )?,
                 })))
             }
@@ -1590,7 +1580,7 @@ impl Maleficium {
                         &self.cx,
                         &p.root_id,
                         &q,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                         p.max.unwrap_or(core::search::MAX_HITS),
                     )?)))
                 }
@@ -1668,7 +1658,7 @@ impl Maleficium {
                         &p.root_id,
                         &q,
                         &replacement,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                     )?)))
                 }
                 ReplaceAction::Apply => {

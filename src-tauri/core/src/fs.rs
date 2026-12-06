@@ -244,8 +244,13 @@ fn split_trash_name(name: &str) -> Option<(String, String)> {
 }
 
 /// Move a project file to the app-local trash home. Returns the trash path.
-pub fn trash_file(cx: &Core, id: &str, rel: &str, confirm: &str) -> Result<String, String> {
-    let abs = resolve_in(cx, id, rel)?;
+pub fn trash_file(
+    cx: &Core,
+    id: &str,
+    rel: &Utf8UnixPath,
+    confirm: &str,
+) -> Result<String, String> {
+    let abs = resolve_in(cx, id, rel.as_str())?;
     // Compared as paths, not strings: on Windows the caller may spell the
     // same file with `/`, mixed separators, or another letter case. Only an
     // absolute path confirms (a bare name would resolve against the CWD).
@@ -271,7 +276,7 @@ pub fn trash_file(cx: &Core, id: &str, rel: &str, confirm: &str) -> Result<Strin
     let root = session_root(cx, id)?;
     let home = trash_home(&root);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
-    let dest = home.join(trash_name(&abs, rel));
+    let dest = home.join(trash_name(&abs, rel.as_str()));
     let trashed = match std::fs::rename(&abs, &dest) {
         Ok(()) => Ok(dest.to_string_lossy().to_string()),
         Err(_) => {
@@ -320,11 +325,11 @@ pub fn undo_trash(cx: &Core, id: &str, trash_path: &str) -> Result<String, Strin
 }
 
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
-pub fn list_dir(cx: &Core, id: &str, rel: &str) -> Result<Vec<FileEntry>, String> {
-    let dir = if rel.is_empty() || rel == "." {
+pub fn list_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<FileEntry>, String> {
+    let dir = if rel.as_str().is_empty() || rel.as_str() == "." {
         session_root(cx, id)?
     } else {
-        resolve_read(cx, id, rel)?
+        resolve_read(cx, id, rel.as_str())?
     };
     if !dir.is_dir() {
         return Err(format!("not a directory: {}", rel));
@@ -362,8 +367,8 @@ pub fn list_dir(cx: &Core, id: &str, rel: &str) -> Result<Vec<FileEntry>, String
 }
 
 /// Read a project file as UTF-8 text.
-pub fn read_text(cx: &Core, id: &str, rel: &str) -> Result<String, String> {
-    let abs = resolve_in(cx, id, rel)?;
+pub fn read_text(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<String, String> {
+    let abs = resolve_in(cx, id, rel.as_str())?;
     std::fs::read_to_string(&abs).map_err(|e| format!("read failed: {}", e))
 }
 
@@ -400,14 +405,14 @@ pub fn resolve_write(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, St
 
 /// Read a project file as bytes (previews go through here; text reads use
 /// `read_text`).
-pub fn read_bytes(cx: &Core, id: &str, rel: &str) -> Result<Vec<u8>, String> {
-    let abs = resolve_in(cx, id, rel)?;
+pub fn read_bytes(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<u8>, String> {
+    let abs = resolve_in(cx, id, rel.as_str())?;
     std::fs::read(&abs).map_err(|e| format!("read failed: {}", e))
 }
 
 /// Write bytes to a project file. The destination's parents must exist.
-pub fn write_bytes(cx: &Core, id: &str, rel: &str, bytes: &[u8]) -> Result<(), String> {
-    let abs = resolve_write(cx, id, rel)?;
+pub fn write_bytes(cx: &Core, id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> Result<(), String> {
+    let abs = resolve_write(cx, id, rel.as_str())?;
     std::fs::write(&abs, bytes).map_err(|e| format!("write failed: {}", e))?;
     super::watch::mark_written(cx, &abs, bytes);
     Ok(())
@@ -422,11 +427,11 @@ pub fn write_bytes(cx: &Core, id: &str, rel: &str, bytes: &[u8]) -> Result<(), S
 pub fn save(
     cx: &Core,
     id: &str,
-    rel: &str,
+    rel: &Utf8UnixPath,
     bytes: &[u8],
     base: Option<&[u8]>,
 ) -> Result<maleficium_events::RecordOutcome, String> {
-    let abs = resolve_write(cx, id, rel)?;
+    let abs = resolve_write(cx, id, rel.as_str())?;
     let current = std::fs::read(&abs).ok();
     // A missing file writes fresh, as the frontend's null-disk read does.
     if let (Some(want), Some(cur)) = (base, current.as_deref())
@@ -447,9 +452,14 @@ pub fn save(
 }
 
 /// Rename within the project. Both sides stay confined.
-pub fn rename_path(cx: &Core, id: &str, old_rel: &str, new_rel: &str) -> Result<(), String> {
-    let from = resolve_write(cx, id, old_rel)?;
-    let to = resolve_write(cx, id, new_rel)?;
+pub fn rename_path(
+    cx: &Core,
+    id: &str,
+    old_rel: &Utf8UnixPath,
+    new_rel: &Utf8UnixPath,
+) -> Result<(), String> {
+    let from = resolve_write(cx, id, old_rel.as_str())?;
+    let to = resolve_write(cx, id, new_rel.as_str())?;
     std::fs::rename(&from, &to).map_err(|e| format!("rename failed: {}", e))?;
     super::watch::mark_removed(cx, &from);
     super::watch::mark_settled(cx, &to);
@@ -457,16 +467,16 @@ pub fn rename_path(cx: &Core, id: &str, old_rel: &str, new_rel: &str) -> Result<
 }
 
 /// Create a project directory and its missing parents.
-pub fn make_dir(cx: &Core, id: &str, rel: &str) -> Result<(), String> {
-    let abs = resolve_write(cx, id, rel)?;
+pub fn make_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
+    let abs = resolve_write(cx, id, rel.as_str())?;
     std::fs::create_dir_all(&abs).map_err(|e| format!("mkdir failed: {}", e))?;
     super::watch::mark_settled(cx, &abs);
     Ok(())
 }
 
 /// Remove a project file or directory (directories only with `recursive`).
-pub fn remove_path(cx: &Core, id: &str, rel: &str, recursive: bool) -> Result<(), String> {
-    let abs = resolve_write(cx, id, rel)?;
+pub fn remove_path(cx: &Core, id: &str, rel: &Utf8UnixPath, recursive: bool) -> Result<(), String> {
+    let abs = resolve_write(cx, id, rel.as_str())?;
     if abs.is_dir() {
         if recursive {
             std::fs::remove_dir_all(&abs)
@@ -491,11 +501,11 @@ pub struct FileStat {
     pub is_dir: bool,
 }
 
-pub fn stat_path(cx: &Core, id: &str, rel: &str) -> Result<Option<FileStat>, String> {
-    let probe = if rel.is_empty() || rel == "." {
+pub fn stat_path(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
+    let probe = if rel.as_str().is_empty() || rel.as_str() == "." {
         session_root(cx, id)?
     } else {
-        resolve_read(cx, id, rel)?
+        resolve_read(cx, id, rel.as_str())?
     };
     let root = session_root(cx, id)?;
     let canon = match dunce::canonicalize(&probe) {
@@ -576,17 +586,17 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         // The first call asks for the confirm, naming the value to pass.
-        let ask = trash_file(cx, &id, "a.tex", "").unwrap_err();
+        let ask = trash_file(cx, &id, Utf8UnixPath::new("a.tex"), "").unwrap_err();
         assert!(
             ask.starts_with("confirm needed") && ask.ends_with(&abs),
             "{ask}"
         );
-        let wrong = trash_file(cx, &id, "a.tex", "a.tex").unwrap_err();
+        let wrong = trash_file(cx, &id, Utf8UnixPath::new("a.tex"), "a.tex").unwrap_err();
         assert!(
             wrong.contains("absolute path") && wrong.ends_with(&abs),
             "{wrong}"
         );
-        assert!(trash_file(cx, &id, "a.tex", "wrong").is_err());
+        assert!(trash_file(cx, &id, Utf8UnixPath::new("a.tex"), "wrong").is_err());
         assert!(dir.join("a.tex").exists());
     }
 
@@ -596,7 +606,7 @@ mod tests {
         let (id, dir) = grant_tmp(cx, "confirm-spelling");
         std::fs::write(dir.join("a.tex"), "hi").unwrap();
         let spelled = format!("{}/./a.tex", dir.to_string_lossy());
-        assert!(trash_file(cx, &id, "a.tex", &spelled).is_ok());
+        assert!(trash_file(cx, &id, Utf8UnixPath::new("a.tex"), &spelled).is_ok());
         assert!(!dir.join("a.tex").exists());
     }
 
@@ -606,7 +616,7 @@ mod tests {
         let (id, dir) = grant_tmp(cx, "roundtrip");
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
         let abs = dir.join("a.tex").to_string_lossy().to_string();
-        let trashed = trash_file(cx, &id, "a.tex", &abs).unwrap();
+        let trashed = trash_file(cx, &id, Utf8UnixPath::new("a.tex"), &abs).unwrap();
         assert!(!dir.join("a.tex").exists());
         let back = undo_trash(cx, &id, &trashed).unwrap();
         assert_eq!(back, abs);
@@ -620,7 +630,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("sub/a.tex"), "x").unwrap();
         let abs = dir.join("sub/a.tex").to_string_lossy().to_string();
-        let trashed = PathBuf::from(trash_file(cx, &id, "sub/a.tex", &abs).unwrap());
+        let trashed =
+            PathBuf::from(trash_file(cx, &id, Utf8UnixPath::new("sub/a.tex"), &abs).unwrap());
         let app_dir = super::super::data_base_dir()
             .join("maleficium-trash")
             .join(hash_root(&dir.to_string_lossy()));
@@ -679,7 +690,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("a__b")).unwrap();
         std::fs::write(dir.join("a__b/my__notes.tex"), "u").unwrap();
         let abs = dir.join("a__b/my__notes.tex").to_string_lossy().to_string();
-        let trashed = trash_file(cx, &id, "a__b/my__notes.tex", &abs).unwrap();
+        let trashed = trash_file(cx, &id, Utf8UnixPath::new("a__b/my__notes.tex"), &abs).unwrap();
         assert!(!dir.join("a__b/my__notes.tex").exists());
         let back = undo_trash(cx, &id, &trashed).unwrap();
         assert_eq!(back, abs);
@@ -702,17 +713,35 @@ mod tests {
     fn write_rename_mkdir_remove_stat_round_trip() {
         let cx = &Core::default();
         let (id, dir) = grant_tmp(cx, "mutate");
-        make_dir(cx, &id, "sub").unwrap();
-        write_bytes(cx, &id, "sub/a.tex", b"hello").unwrap();
-        assert_eq!(read_bytes(cx, &id, "sub/a.tex").unwrap(), b"hello");
-        let st = stat_path(cx, &id, "sub/a.tex").unwrap().unwrap();
+        make_dir(cx, &id, Utf8UnixPath::new("sub")).unwrap();
+        write_bytes(cx, &id, Utf8UnixPath::new("sub/a.tex"), b"hello").unwrap();
+        assert_eq!(
+            read_bytes(cx, &id, Utf8UnixPath::new("sub/a.tex")).unwrap(),
+            b"hello"
+        );
+        let st = stat_path(cx, &id, Utf8UnixPath::new("sub/a.tex"))
+            .unwrap()
+            .unwrap();
         assert_eq!((st.size, st.is_file, st.is_dir), (5, true, false));
-        rename_path(cx, &id, "sub/a.tex", "sub/b.tex").unwrap();
+        rename_path(
+            cx,
+            &id,
+            Utf8UnixPath::new("sub/a.tex"),
+            Utf8UnixPath::new("sub/b.tex"),
+        )
+        .unwrap();
         assert!(!dir.join("sub/a.tex").exists());
-        assert_eq!(read_bytes(cx, &id, "sub/b.tex").unwrap(), b"hello");
-        remove_path(cx, &id, "sub/b.tex", false).unwrap();
-        assert!(stat_path(cx, &id, "sub/b.tex").unwrap().is_none());
-        remove_path(cx, &id, "sub", false).unwrap();
+        assert_eq!(
+            read_bytes(cx, &id, Utf8UnixPath::new("sub/b.tex")).unwrap(),
+            b"hello"
+        );
+        remove_path(cx, &id, Utf8UnixPath::new("sub/b.tex"), false).unwrap();
+        assert!(
+            stat_path(cx, &id, Utf8UnixPath::new("sub/b.tex"))
+                .unwrap()
+                .is_none()
+        );
+        remove_path(cx, &id, Utf8UnixPath::new("sub"), false).unwrap();
         assert!(!dir.join("sub").exists());
     }
 
@@ -722,17 +751,35 @@ mod tests {
         let (id, _dir) = grant_tmp(cx, "mut-escape");
         for bad in crate::test_scratch::escapes() {
             assert!(resolve_write(cx, &id, bad).is_err(), "{bad}");
-            assert!(write_bytes(cx, &id, bad, b"x").is_err(), "{bad}");
-            assert!(read_bytes(cx, &id, bad).is_err(), "{bad}");
-            assert!(rename_path(cx, &id, bad, "ok.tex").is_err(), "{bad}");
-            assert!(rename_path(cx, &id, "ok.tex", bad).is_err(), "{bad}");
-            assert!(make_dir(cx, &id, bad).is_err(), "{bad}");
-            assert!(remove_path(cx, &id, bad, true).is_err(), "{bad}");
-            assert!(stat_path(cx, &id, bad).is_err(), "{bad}");
-            assert!(save(cx, &id, bad, b"x", None).is_err(), "{bad}");
+            assert!(
+                write_bytes(cx, &id, Utf8UnixPath::new(bad), b"x").is_err(),
+                "{bad}"
+            );
+            assert!(
+                read_bytes(cx, &id, Utf8UnixPath::new(bad)).is_err(),
+                "{bad}"
+            );
+            assert!(
+                rename_path(cx, &id, Utf8UnixPath::new(bad), Utf8UnixPath::new("ok.tex")).is_err(),
+                "{bad}"
+            );
+            assert!(
+                rename_path(cx, &id, Utf8UnixPath::new("ok.tex"), Utf8UnixPath::new(bad)).is_err(),
+                "{bad}"
+            );
+            assert!(make_dir(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
+            assert!(
+                remove_path(cx, &id, Utf8UnixPath::new(bad), true).is_err(),
+                "{bad}"
+            );
+            assert!(stat_path(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
+            assert!(
+                save(cx, &id, Utf8UnixPath::new(bad), b"x", None).is_err(),
+                "{bad}"
+            );
         }
         // Writes never create parents on their own.
-        assert!(write_bytes(cx, &id, "no/such/parent/a.tex", b"x").is_err());
+        assert!(write_bytes(cx, &id, Utf8UnixPath::new("no/such/parent/a.tex"), b"x").is_err());
     }
 
     #[test]
@@ -740,17 +787,43 @@ mod tests {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "save-conflict");
         // A missing file writes fresh, and the write snapshots a revision.
-        let first = save(cx, &id, "a.tex", b"mine", Some(b"synced")).unwrap();
+        let first = save(
+            cx,
+            &id,
+            Utf8UnixPath::new("a.tex"),
+            b"mine",
+            Some(b"synced"),
+        )
+        .unwrap();
         assert!(first.stored, "{first:?}");
         // Saving over the text the buffer last synced, or over its own
         // text, succeeds; an unseen outside edit is refused.
-        assert!(save(cx, &id, "a.tex", b"mine2", Some(b"mine")).is_ok());
-        assert!(save(cx, &id, "a.tex", b"mine2", Some(b"mine2")).is_ok());
-        let err = save(cx, &id, "a.tex", b"mine3", Some(b"stale")).unwrap_err();
+        assert!(save(cx, &id, Utf8UnixPath::new("a.tex"), b"mine2", Some(b"mine")).is_ok());
+        assert!(
+            save(
+                cx,
+                &id,
+                Utf8UnixPath::new("a.tex"),
+                b"mine2",
+                Some(b"mine2")
+            )
+            .is_ok()
+        );
+        let err = save(
+            cx,
+            &id,
+            Utf8UnixPath::new("a.tex"),
+            b"mine3",
+            Some(b"stale"),
+        )
+        .unwrap_err();
         assert!(err.contains("changed on disk"), "{err}");
-        assert_eq!(read_bytes(cx, &id, "a.tex").unwrap(), b"mine2");
+        assert_eq!(
+            read_bytes(cx, &id, Utf8UnixPath::new("a.tex")).unwrap(),
+            b"mine2"
+        );
         // No base: overwrite, as the compile persist does.
-        assert!(save(cx, &id, "a.tex", b"forced", None).is_ok());
+        assert!(save(cx, &id, Utf8UnixPath::new("a.tex"), b"forced", None).is_ok());
     }
 
     #[test]
@@ -758,24 +831,40 @@ mod tests {
         let cx = &Core::default();
         let (id, dir) = grant_tmp(cx, "save-first-revision");
         std::fs::write(dir.join("a.tex"), "original").unwrap();
-        save(cx, &id, "a.tex", b"edited", Some(b"original")).unwrap();
-        let revs = crate::history::list(cx, &id, "a.tex");
+        save(
+            cx,
+            &id,
+            Utf8UnixPath::new("a.tex"),
+            b"edited",
+            Some(b"original"),
+        )
+        .unwrap();
+        let revs = crate::history::list(cx, &id, Utf8UnixPath::new("a.tex"));
         assert_eq!(revs.len(), 2, "{revs:?}");
         let rev = &revs[1].rev;
         assert_eq!(
-            crate::history::restore(cx, &id, "a.tex", rev).unwrap(),
+            crate::history::restore(cx, &id, Utf8UnixPath::new("a.tex"), rev).unwrap(),
             b"original"
         );
-        assert_eq!(read_bytes(cx, &id, "a.tex").unwrap(), b"original");
+        assert_eq!(
+            read_bytes(cx, &id, Utf8UnixPath::new("a.tex")).unwrap(),
+            b"original"
+        );
     }
 
     #[test]
     fn stat_missing_reads_absent_and_root_stats() {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "stat-absent");
-        assert!(stat_path(cx, &id, "missing.tex").unwrap().is_none());
+        assert!(
+            stat_path(cx, &id, Utf8UnixPath::new("missing.tex"))
+                .unwrap()
+                .is_none()
+        );
         for root in ["", "."] {
-            let st = stat_path(cx, &id, root).unwrap().unwrap();
+            let st = stat_path(cx, &id, Utf8UnixPath::new(root))
+                .unwrap()
+                .unwrap();
             assert!((st.is_dir, st.is_file) == (true, false), "{st:?}");
         }
     }
@@ -792,22 +881,34 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("secret.tex"), dir.join("link.tex")).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("linkdir")).unwrap();
         // Every mutating op refuses the link itself...
-        assert!(write_bytes(cx, &id, "link.tex", b"x").is_err());
-        assert!(save(cx, &id, "link.tex", b"x", None).is_err());
-        assert!(rename_path(cx, &id, "link.tex", "b.tex").is_err());
-        assert!(remove_path(cx, &id, "link.tex", false).is_err());
+        assert!(write_bytes(cx, &id, Utf8UnixPath::new("link.tex"), b"x").is_err());
+        assert!(save(cx, &id, Utf8UnixPath::new("link.tex"), b"x", None).is_err());
+        assert!(
+            rename_path(
+                cx,
+                &id,
+                Utf8UnixPath::new("link.tex"),
+                Utf8UnixPath::new("b.tex")
+            )
+            .is_err()
+        );
+        assert!(remove_path(cx, &id, Utf8UnixPath::new("link.tex"), false).is_err());
         // ...as well as paths beneath the linked directory, whether or not
         // the far side exists.
-        assert!(write_bytes(cx, &id, "linkdir/a.tex", b"x").is_err());
-        assert!(write_bytes(cx, &id, "linkdir/secret.tex", b"x").is_err());
-        assert!(make_dir(cx, &id, "linkdir/sub").is_err());
+        assert!(write_bytes(cx, &id, Utf8UnixPath::new("linkdir/a.tex"), b"x").is_err());
+        assert!(write_bytes(cx, &id, Utf8UnixPath::new("linkdir/secret.tex"), b"x").is_err());
+        assert!(make_dir(cx, &id, Utf8UnixPath::new("linkdir/sub")).is_err());
         // The outside file is untouched throughout.
         assert_eq!(
             std::fs::read_to_string(outside.join("secret.tex")).unwrap(),
             "secret"
         );
         // A stat through the link reads as absent, never as the outside file.
-        assert!(stat_path(cx, &id, "link.tex").unwrap().is_none());
+        assert!(
+            stat_path(cx, &id, Utf8UnixPath::new("link.tex"))
+                .unwrap()
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(&outside);
     }
 }

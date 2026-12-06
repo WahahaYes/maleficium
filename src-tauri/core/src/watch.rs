@@ -381,6 +381,7 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use typed_path::Utf8UnixPath;
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("watch-{}", name));
@@ -466,7 +467,7 @@ mod tests {
     fn save_marks_its_own_write() {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "save-marks");
-        super::super::save(cx, &id, "a.tex", b"hello", None).unwrap();
+        super::super::save(cx, &id, Utf8UnixPath::new("a.tex"), b"hello", None).unwrap();
         let root = super::super::session_root(cx, &id).unwrap();
         assert!(is_echo(cx, &root.join("a.tex")));
         std::fs::write(root.join("a.tex"), "theirs").unwrap();
@@ -527,7 +528,7 @@ mod tests {
         start_with_mode(cx, &id, Mode::Recommended).unwrap();
         // Let the watcher thread build its watch before the save lands.
         std::thread::sleep(Duration::from_millis(500));
-        super::super::save(cx, &id, "b.tex", b"mine", None).unwrap();
+        super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine", None).unwrap();
         // Drain for longer than the batch window: an echo would arrive here.
         std::thread::sleep(Duration::from_millis(1200));
         let got = poll(cx, &id).unwrap();

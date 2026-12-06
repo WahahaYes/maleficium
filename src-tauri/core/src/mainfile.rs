@@ -10,6 +10,7 @@
 //! resolves to `main.tex` instead of travelling with its `..`.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
@@ -153,9 +154,9 @@ pub fn association(cx: &Core, root_id: &str) -> Result<Option<String>, String> {
 }
 
 /// Persist the explicit association ("Set as Main File") for one root.
-pub fn set_association(cx: &Core, root_id: &str, rel: &str) -> Result<(), String> {
+pub fn set_association(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
     super::fs::session_root(cx, root_id)?;
-    if rel.trim().is_empty() {
+    if rel.as_str().trim().is_empty() {
         return Err(String::from("empty main-file association"));
     }
     let path = assoc_path();
@@ -399,7 +400,7 @@ mod tests {
         let cx = &Core::default();
         assert!(resolve(cx, "nope", None).is_err());
         assert!(association(cx, "nope").is_err());
-        assert!(set_association(cx, "nope", "main.tex").is_err());
+        assert!(set_association(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
     }
 
     #[test]
@@ -410,6 +411,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "mainfile-empty-rel", &canon.to_string_lossy()).unwrap();
-        assert!(set_association(cx, "mainfile-empty-rel", "  ").is_err());
+        assert!(set_association(cx, "mainfile-empty-rel", Utf8UnixPath::new("  ")).is_err());
     }
 }

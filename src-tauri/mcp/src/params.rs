@@ -2,6 +2,7 @@
 //! parse actions.
 
 use serde::{Deserialize, Serialize};
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_core as core;
 
@@ -72,7 +73,8 @@ pub(crate) struct FileParams {
     pub(crate) action: FileAction,
     /// Required iff action is read; the level to list iff action is list
     /// (defaults to the root).
-    pub(crate) rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) rel: Option<Utf8UnixPathBuf>,
 }
 
 /// The `file` result for one action, verbatim: `read` the file's text,
@@ -127,7 +129,8 @@ pub(crate) struct FileMutateParams {
     pub(crate) root_id: String,
     pub(crate) action: FileMutateAction,
     /// Required iff action is delete.
-    pub(crate) rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) rel: Option<Utf8UnixPathBuf>,
     /// Iff action is delete: the absolute path from the refused first call.
     pub(crate) confirm: Option<String>,
     /// Required iff action is undo: the trash path from a `delete`.
@@ -214,11 +217,13 @@ pub(crate) struct StructureParams {
     pub(crate) action: StructureAction,
     /// Required iff action is outline, or for the at-position spelling of
     /// definition (with `line` and `col`).
-    pub(crate) rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is file_graph, labels_refs, citations or
     /// document_structure; optional for definition (inputs resolve from its
     /// directory, else from the root).
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is definition, with `key`: the reference kind (label,
     /// citation, macro or input).
     pub(crate) kind: Option<maleficium_index::definition::RefKind>,
@@ -321,7 +326,8 @@ pub(crate) struct PaperParams {
     /// Iff action is start: the main file; absent resolves the same main
     /// file the app would. Required iff action is diagnostics, prechecks,
     /// output or log.
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is start: fetch everything online first, then prove it
     /// compiles from the cache alone (the app's Make Available Offline).
     pub(crate) networked: Option<bool>,
@@ -339,7 +345,8 @@ pub(crate) struct PaperParams {
 pub(crate) struct CompileRunOut {
     pub(crate) job_id: String,
     /// The main file the job compiles (root-relative).
-    pub(crate) main_rel: String,
+    #[schemars(with = "String")]
+    pub(crate) main_rel: Utf8UnixPathBuf,
 }
 
 /// The longest a poll waits for a running job, and how often it looks.
@@ -427,7 +434,8 @@ pub(crate) struct ExportReadParams {
     pub(crate) root_id: String,
     pub(crate) action: ExportReadAction,
     /// Required iff action is stamp or status.
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -501,7 +509,8 @@ pub(crate) struct ScaffoldParams {
     pub(crate) root_id: Option<String>,
     /// The main file the package goes beside. Required iff action is
     /// add_interactive_package.
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
 }
 
 /// The `scaffold` result for one action, verbatim: `list` the templates,
@@ -560,7 +569,8 @@ impl<'de> Deserialize<'de> for WidgetAction {
 pub(crate) struct WidgetParams {
     pub(crate) root_id: String,
     pub(crate) action: WidgetAction,
-    pub(crate) main_rel: String,
+    #[schemars(with = "String")]
+    pub(crate) main_rel: Utf8UnixPathBuf,
     /// Required iff action is check: the widget id, as `list` lists it.
     pub(crate) widget: Option<String>,
 }
@@ -728,7 +738,8 @@ pub(crate) struct PresenceParams {
     /// The project folder, absolute. Required iff action is request_open.
     pub(crate) project: Option<String>,
     /// Iff action is request_open: a file in it to show.
-    pub(crate) file: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) file: Option<Utf8UnixPathBuf>,
     /// Iff action is request_open: the window to ask (from windows);
     /// needed when several are open.
     pub(crate) pid: Option<u64>,
@@ -795,9 +806,11 @@ pub(crate) struct AppWindow {
     /// The open project folder (absolute); absent when none is open.
     pub(crate) project: Option<String>,
     /// The document's main file, relative to the project.
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// The file in the user's editor, relative to the project.
-    pub(crate) active_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) active_rel: Option<Utf8UnixPathBuf>,
     /// The root id this server already granted for the project, if any.
     pub(crate) root_id: Option<String>,
     /// The open request this window holds, if any: waiting (no outcome),
@@ -812,7 +825,8 @@ pub(crate) struct AppRequestOpenOut {
     pub(crate) request_id: String,
     pub(crate) pid: u32,
     pub(crate) project: String,
-    pub(crate) file: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) file: Option<Utf8UnixPathBuf>,
     /// `opened`, `dismissed`, or `waiting` (the user has not answered yet).
     pub(crate) outcome: String,
     /// What to do next.
@@ -844,7 +858,8 @@ pub(crate) struct RuntimeInstallParams {
 pub(crate) struct RuntimeInstallOut {
     pub(crate) reference: String,
     /// The project-relative folder: `runtimes/<ref>`.
-    pub(crate) path: String,
+    #[schemars(with = "String")]
+    pub(crate) path: Utf8UnixPathBuf,
     pub(crate) files: usize,
     /// `installed`, `replaced`, or `unchanged` (already exactly these files).
     pub(crate) outcome: String,
@@ -909,7 +924,8 @@ pub(crate) struct ExportWriteParams {
     pub(crate) root_id: String,
     pub(crate) action: ExportWriteAction,
     /// Required iff action is pdf, bundle, preview or open.
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is pdf, zip or bundle: the absolute path outside
     /// the project to write (a new or empty folder for folder and hosted, the
     /// file to write for pdf, zip and single-file).
@@ -991,9 +1007,11 @@ impl<'de> Deserialize<'de> for SyncViewAction {
 pub(crate) struct SyncViewParams {
     pub(crate) root_id: String,
     pub(crate) action: SyncViewAction,
-    pub(crate) main_rel: String,
+    #[schemars(with = "String")]
+    pub(crate) main_rel: Utf8UnixPathBuf,
     /// Iff action is forward, or the line target of snippet: with `line`.
-    pub(crate) tex_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) tex_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is forward, or the line target of snippet: with `tex_rel`.
     pub(crate) line: Option<u64>,
     /// Or the label target of snippet.
@@ -1070,7 +1088,8 @@ impl<'de> Deserialize<'de> for SyncRenderAction {
 pub(crate) struct SyncRenderParams {
     pub(crate) root_id: String,
     pub(crate) action: SyncRenderAction,
-    pub(crate) main_rel: String,
+    #[schemars(with = "String")]
+    pub(crate) main_rel: Utf8UnixPathBuf,
     /// The page to render (1-based).
     pub(crate) page: u64,
     /// Crop to a full-width band around this region (pdf points from the
@@ -1166,7 +1185,8 @@ pub(crate) struct SearchParams {
     pub(crate) case_sensitive: Option<bool>,
     pub(crate) whole_word: Option<bool>,
     /// Files reachable from this main file rank first (search only).
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Hit cap. Defaults: 1000 (search), 50 (find_files).
     pub(crate) max: Option<usize>,
 }
@@ -1206,7 +1226,8 @@ pub(crate) struct ReplaceParams {
     pub(crate) regex: Option<bool>,
     pub(crate) case_sensitive: Option<bool>,
     pub(crate) whole_word: Option<bool>,
-    pub(crate) main_rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff apply. The token from `preview`.
     pub(crate) token: Option<String>,
     /// Required iff undo. The batch id from `apply`.
