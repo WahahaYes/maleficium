@@ -247,7 +247,7 @@ pub(crate) fn sha_of(bytes: &[u8]) -> String {
 /// order; then the profile and main file, which change the output too.
 pub(crate) fn source_digest(
     root: &Path,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     profile: BundleProfile,
 ) -> Result<String, String> {
     let mut h = Sha256::new();
@@ -622,7 +622,12 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 /// cap for a custom runtime, and a built-in's `remote=` an https url whose
 /// declared `sha256=` its local copy matches. Html widgets and widgets
 /// without a runtime pass.
-pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Result<(), String> {
+pub fn check_widget(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    w: &Widget,
+) -> Result<(), String> {
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
     };
@@ -677,7 +682,7 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
 /// refusal with its widget's id, in document order. Nothing when the
 /// document has not compiled or its widget list fails (that failure is
 /// reported where the list is read).
-pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, String)> {
+pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Vec<(String, String)> {
     let Ok(list) = crate::widgets::widgets(cx, root_id, main_rel) else {
         return Vec::new();
     };
@@ -696,7 +701,7 @@ pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, 
 struct Plan<'a> {
     cx: &'a Core,
     root_id: &'a str,
-    main_rel: &'a str,
+    main_rel: &'a Utf8UnixPath,
     root: PathBuf,
     main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
@@ -2159,7 +2164,7 @@ fn staging_name(out: &Path) -> PathBuf {
 pub fn export_bundle(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     size_cap_bytes: Option<u64>,
@@ -2181,7 +2186,11 @@ pub fn export_bundle(
 /// written as `index.html` into a scratch folder under the OS app-data dir
 /// (never in the project). One folder per project, replaced on the next run,
 /// so only the latest preview is kept. The caller decides whether to open it.
-pub fn preview_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<BundleExported, String> {
+pub fn preview_bundle(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<BundleExported, String> {
     preview_bundle_in(
         cx,
         root_id,
@@ -2194,7 +2203,7 @@ pub fn preview_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<Bundle
 pub(crate) fn preview_bundle_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     base: &Path,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
@@ -2236,7 +2245,11 @@ pub(crate) fn preview_bundle_in(
 /// them). One folder per project, replaced on the next run. Unlike the
 /// browser preview, the approval gate applies: custom runtimes are judged
 /// and unapproved html widgets are held back to their posters.
-pub fn article_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<ArticleView, String> {
+pub fn article_bundle(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<ArticleView, String> {
     article_bundle_in(
         cx,
         root_id,
@@ -2251,7 +2264,7 @@ pub fn article_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<Articl
 pub(crate) fn article_bundle_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     base: &Path,
     approvals: &Path,
 ) -> Result<ArticleView, String> {
@@ -2314,7 +2327,7 @@ fn preview_dir(base: &Path, root: &Path) -> PathBuf {
 pub fn export_bundle_with(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     opts: &BundleOptions,
@@ -2338,7 +2351,7 @@ pub(crate) fn export_bundle_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
@@ -2356,7 +2369,7 @@ pub(crate) fn export_bundle_at(
 fn export_inner(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     opts: &BundleOptions,
@@ -2517,7 +2530,7 @@ fn export_inner(
     // (figures, widget mounts, contents, sanitizing). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir)?;
-    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel)?;
+    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
         .map(Path::to_path_buf)
@@ -2924,7 +2937,7 @@ fn export_inner(
 
 /// The bus event for one export call, shared by the adapters that log it.
 pub fn event(
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     profile: BundleProfile,
     r: &Result<BundleExported, String>,
     actor: maleficium_events::Actor,

@@ -44,6 +44,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
+use typed_path::Utf8UnixPath;
 
 /// The time limit when a request gives none, and the bounds of one it gives.
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
@@ -215,7 +216,7 @@ pub fn renders_poster(w: &Widget) -> bool {
 /// only killing the process recovers from that. False when the request
 /// does not name a widget of the last compile.
 pub fn needs_process(cx: &Core, req: &PosterRequest) -> bool {
-    read(cx, &req.root_id, &req.main_rel).is_ok_and(|(list, _)| {
+    read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel)).is_ok_and(|(list, _)| {
         list.widgets
             .iter()
             .any(|w| w.id == req.widget_id && poster_moment(w).is_some())
@@ -271,7 +272,7 @@ type SourceRead = (String, WidgetSource, Vec<u8>);
 fn read_sources(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
 ) -> Result<Vec<SourceRead>, String> {
     let id = &w.id;
@@ -307,7 +308,7 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
     );
-    let (list, theme) = read(cx, &req.root_id, &req.main_rel)?;
+    let (list, theme) = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?;
     let w = list
         .widgets
         .iter()
@@ -358,7 +359,7 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
 
     let mut sources = Vec::new();
     let mut meta = Map::new();
-    for (key, s, bytes) in read_sources(cx, &req.root_id, &req.main_rel, w)? {
+    for (key, s, bytes) in read_sources(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel), w)? {
         let name = Path::new(&s.path)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -509,7 +510,7 @@ fn html_job(
     timeout: Duration,
 ) -> Result<Prepared, String> {
     let id = &w.id;
-    let target = WidgetTarget::of(&req.main_rel, w)?
+    let target = WidgetTarget::of(Utf8UnixPath::new(&req.main_rel), w)?
         .ok_or_else(|| format!("widget {id}: an html widget has no bundle folder"))?;
     let checked = widget_approval::check_at(base, cx, &req.root_id, &target)?;
     if let Some(want) = &req.digest
@@ -566,7 +567,7 @@ fn custom_job(
     if reference.is_empty() {
         return Err(format!("widget {id}: a custom widget records no runtime"));
     }
-    let list = read(cx, &req.root_id, &req.main_rel)?.0;
+    let list = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?.0;
     let users: Vec<String> = list
         .widgets
         .iter()
@@ -600,7 +601,7 @@ fn custom_job(
         Some(WidgetApprovalStatus::Approved(_)) => {
             let bound =
                 crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
-            let main_dir = crate::fs::main_dir(&req.main_rel);
+            let main_dir = crate::fs::main_dir(Utf8UnixPath::new(&req.main_rel));
             let mut sources = Vec::new();
             let mut meta = Map::new();
             for (role, s) in &bound.sources {

@@ -5,6 +5,7 @@ use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     tool, tool_router,
 };
+use typed_path::Utf8UnixPath;
 
 use maleficium_core as core;
 
@@ -53,7 +54,7 @@ impl Maleficium {
     /// already ran, so a dropped log write is noted here and never fails
     /// the tool.
     fn log_bundle_event(
-        main_rel: &str,
+        main_rel: &Utf8UnixPath,
         profile: maleficium_events::BundleProfile,
         r: &Result<core::bundle::BundleExported, String>,
     ) {
@@ -277,7 +278,7 @@ impl Maleficium {
                     let job_id = core::run_job(
                         &self.cx,
                         root_id,
-                        &rel,
+                        Utf8UnixPath::new(&rel),
                         p.networked.unwrap_or(false),
                         core::compile::COMPILE_TIMEOUT_SECS,
                     )?;
@@ -367,7 +368,7 @@ impl Maleficium {
                     Ok(Json(PaperOut::Diagnostics(core::structure::diagnostics(
                         &self.cx,
                         root_id,
-                        main_rel,
+                        Utf8UnixPath::new(main_rel),
                         p.max.unwrap_or(100),
                     )?)))
                 }
@@ -392,7 +393,7 @@ impl Maleficium {
                         "prechecks requires `main_rel`: the main file to check".to_string()
                     })?;
                     Ok(Json(PaperOut::Prechecks(
-                        core::structure::precompile_checks(&self.cx, root_id, main_rel)?,
+                        core::structure::precompile_checks(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
                     )))
                 }
                 PaperAction::Readiness => {
@@ -439,7 +440,7 @@ impl Maleficium {
                             .to_string()
                     })?;
                     Ok(Json(PaperOut::Stamped(OutputStampOut {
-                        stamp: core::output_stamp(&self.cx, root_id, main_rel)?,
+                        stamp: core::output_stamp(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
                     })))
                 }
                 PaperAction::Log => {
@@ -463,7 +464,7 @@ impl Maleficium {
                             .to_string()
                     })?;
                     Ok(Json(PaperOut::Logged(TextOut {
-                        text: core::log_tail(&self.cx, root_id, main_rel, p.max.unwrap_or(50))?,
+                        text: core::log_tail(&self.cx, root_id, Utf8UnixPath::new(main_rel), p.max.unwrap_or(50))?,
                     })))
                 }
             }
@@ -491,7 +492,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ExportReadOut::Stamp(OutputStampOut {
-                    stamp: core::output_stamp(&self.cx, &p.root_id, main_rel)?,
+                    stamp: core::output_stamp(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
                 })))
             }
             ExportReadAction::Status => {
@@ -500,7 +501,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ExportReadOut::Status(ExportStatusOut {
-                    fresh: core::outputs_fresh(&self.cx, &p.root_id, main_rel)?,
+                    fresh: core::outputs_fresh(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
                 })))
             }
             ExportReadAction::Cancel => {
@@ -593,7 +594,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 Ok(Json(ScaffoldOut::Added(PathOut {
-                    path: core::templates::add_interactive_package(&self.cx, root_id, main_rel)?,
+                    path: core::templates::add_interactive_package(&self.cx, root_id, Utf8UnixPath::new(main_rel))?,
                 })))
             }
         })
@@ -620,9 +621,9 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
+                let r = core::widgets::listed(&self.cx, &p.root_id, Utf8UnixPath::new(&p.main_rel));
                 let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
-                    &p.main_rel,
+                    Utf8UnixPath::new(&p.main_rel),
                     &r,
                     maleficium_events::Actor::Agent,
                 )));
@@ -635,7 +636,11 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let s = core::widget_approval::widgets_status(&self.cx, &p.root_id, &p.main_rel)?;
+                let s = core::widget_approval::widgets_status(
+                    &self.cx,
+                    &p.root_id,
+                    Utf8UnixPath::new(&p.main_rel),
+                )?;
                 let changed: Vec<_> = s
                     .widgets
                     .iter()
@@ -655,14 +660,20 @@ impl Maleficium {
                 let widget = p.widget.as_deref().ok_or_else(|| {
                     "check requires `widget`: the widget id, as `list` lists it".to_string()
                 })?;
-                let list = core::widgets::widgets(&self.cx, &p.root_id, &p.main_rel)?;
+                let list =
+                    core::widgets::widgets(&self.cx, &p.root_id, Utf8UnixPath::new(&p.main_rel))?;
                 let w = list
                     .widgets
                     .iter()
                     .find(|w| w.id == widget)
                     .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
                 // What the export would refuse comes first, in its words.
-                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, w)?;
+                core::bundle::check_widget(
+                    &self.cx,
+                    &p.root_id,
+                    Utf8UnixPath::new(&p.main_rel),
+                    w,
+                )?;
                 let status = match (w.kind, &w.runtime) {
                     (core::widgets::WidgetType::Custom, Some(r)) => {
                         let users: Vec<String> = list
@@ -671,29 +682,24 @@ impl Maleficium {
                             .filter(|u| u.runtime.as_ref() == Some(r))
                             .map(|u| u.id.clone())
                             .collect();
-                        let checked = core::widget_approval::check_runtime(
-                            &self.cx,
-                            &p.root_id,
-                            r,
-                            &users,
-                        )?;
-                        checked.status.ok_or_else(|| {
-                            checked.snapshot.invalid.clone().unwrap_or_default()
-                        })?
+                        let checked =
+                            core::widget_approval::check_runtime(&self.cx, &p.root_id, r, &users)?;
+                        checked
+                            .status
+                            .ok_or_else(|| checked.snapshot.invalid.clone().unwrap_or_default())?
                     }
                     _ => {
-                        let target = core::widget_approval::WidgetTarget::of(&p.main_rel, w)?
-                            .ok_or_else(|| {
-                                format!(
-                                    "widget {widget} runs a first-party runtime: it needs no approval"
-                                )
-                            })?;
-                        core::widget_approval::check_widget_approval(
-                            &self.cx,
-                            &p.root_id,
-                            &target,
+                        let target = core::widget_approval::WidgetTarget::of(
+                            Utf8UnixPath::new(&p.main_rel),
+                            w,
                         )?
-                        .status
+                        .ok_or_else(|| {
+                            format!(
+                                "widget {widget} runs a first-party runtime: it needs no approval"
+                            )
+                        })?;
+                        core::widget_approval::check_widget_approval(&self.cx, &p.root_id, &target)?
+                            .status
                     }
                 };
                 if let Some(e) = core::widget_approval::digest_changed_event(
@@ -703,7 +709,9 @@ impl Maleficium {
                 ) {
                     let _ = core::eventlog::append(std::slice::from_ref(&e));
                 }
-                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut { status }))))
+                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
+                    status,
+                }))))
             }
         })
     }
@@ -1102,7 +1110,7 @@ impl Maleficium {
                 Ok(Json(ExportWriteOut::Exported(core::export::export_pdf(
                     &self.cx,
                     &p.root_id,
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                     dest,
                 )?)))
             }
@@ -1140,12 +1148,12 @@ impl Maleficium {
                 let r = core::bundle::export_bundle(
                     &self.cx,
                     &p.root_id,
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                     dest,
                     profile,
                     p.size_cap_bytes,
                 );
-                Self::log_bundle_event(main_rel, profile, &r);
+                Self::log_bundle_event(Utf8UnixPath::new(main_rel), profile, &r);
                 Ok(Json(ExportWriteOut::Bundle(r?)))
             }
             ExportWriteAction::Preview => {
@@ -1164,9 +1172,9 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
+                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel));
                 Self::log_bundle_event(
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                     core::bundle::BundleProfile::SingleFile,
                     &r,
                 );
@@ -1195,9 +1203,9 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
+                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel));
                 Self::log_bundle_event(
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                     core::bundle::BundleProfile::SingleFile,
                     &r,
                 );
@@ -1243,7 +1251,7 @@ impl Maleficium {
                     let hit = core::forward(
                         &self.cx,
                         &p.root_id,
-                        &p.main_rel,
+                        Utf8UnixPath::new(&p.main_rel),
                         tex_rel,
                         narrow_u32(line, "line")?,
                     )?;
@@ -1265,7 +1273,7 @@ impl Maleficium {
                     let hit = core::inverse(
                         &self.cx,
                         &p.root_id,
-                        &p.main_rel,
+                        Utf8UnixPath::new(&p.main_rel),
                         narrow_u32(page, "page")?,
                         p.x.unwrap_or(0.0),
                         p.y.unwrap_or(0.0),
@@ -1278,7 +1286,7 @@ impl Maleficium {
                     let s = core::snippet::snippet(
                         &self.cx,
                         &p.root_id,
-                        &p.main_rel,
+                        Utf8UnixPath::new(&p.main_rel),
                         &target,
                         p.with_image.unwrap_or(false),
                     )?;
@@ -1315,7 +1323,7 @@ impl Maleficium {
                 let r = core::snippet::render_page(
                     &self.cx,
                     &p.root_id,
-                    &p.main_rel,
+                    Utf8UnixPath::new(&p.main_rel),
                     narrow_u32(p.page, "page")?,
                     p.region,
                     p.scale,
@@ -1435,7 +1443,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::FileGraph(core::structure::file_graph(
                     &self.cx,
                     &p.root_id,
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                 )?)))
             }
             StructureAction::LabelsRefs => {
@@ -1459,7 +1467,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::LabelsRefs(core::structure::labels_refs(
                     &self.cx,
                     &p.root_id,
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                 )?)))
             }
             StructureAction::Citations => {
@@ -1483,7 +1491,7 @@ impl Maleficium {
                 Ok(Json(StructureOut::Citations(core::structure::citations(
                     &self.cx,
                     &p.root_id,
-                    main_rel,
+                    Utf8UnixPath::new(main_rel),
                 )?)))
             }
             StructureAction::DocumentStructure => {
@@ -1505,7 +1513,7 @@ impl Maleficium {
                     }
                 }
                 Ok(Json(StructureOut::Document(
-                    core::document::document_structure(&self.cx, &p.root_id, main_rel)?,
+                    core::document::document_structure(&self.cx, &p.root_id, Utf8UnixPath::new(main_rel))?,
                 )))
             }
             StructureAction::Definition => {

@@ -2,6 +2,7 @@
 //! root-relative path. The outdir is derived here and never crosses the seam.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
 
@@ -9,8 +10,12 @@ use super::MainOutputs;
 use ts_rs::TS;
 
 /// Resolve a main file inside the root and derive where its outputs live.
-pub fn outputs_of(cx: &Core, root_id: &str, main_rel: &str) -> Result<MainOutputs, String> {
-    let main = super::fs::resolve_in(cx, root_id, main_rel)?;
+pub fn outputs_of(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<MainOutputs, String> {
+    let main = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     if !main.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
@@ -44,13 +49,13 @@ pub fn write_engine_log(log: &Path, lines: &[String]) {
 }
 
 /// TeX's transcript of the last compile, empty when it left none.
-pub fn tex_log(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
+pub fn tex_log(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<String, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     Ok(std::fs::read_to_string(tex_log_file(&o.outdir, &o.main_file)).unwrap_or_default())
 }
 
 /// The full engine log of the last compile.
-pub fn engine_log(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
+pub fn engine_log(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<String, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     std::fs::read_to_string(log_path(&o)).map_err(|e| format!("log unavailable: {}", e))
 }
@@ -59,7 +64,7 @@ pub fn engine_log(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, St
 pub fn log_tail(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     max_lines: usize,
 ) -> Result<String, String> {
     let text = engine_log(cx, root_id, main_rel)?;
@@ -81,7 +86,7 @@ pub struct OutputStamp {
 pub fn output_stamp(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<Option<OutputStamp>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     let Ok(meta) = std::fs::metadata(o.outdir.join(&o.pdf_name)) else {
@@ -101,21 +106,25 @@ pub fn output_stamp(
 /// Where the main file's compiled pdf is, or `None` before any compile left
 /// one: what a viewer opens when someone else (an agent over MCP) compiled
 /// a document this app has not.
-pub fn output_pdf(cx: &Core, root_id: &str, main_rel: &str) -> Result<Option<String>, String> {
+pub fn output_pdf(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<Option<String>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     Ok(pdf.is_file().then(|| pdf.to_string_lossy().to_string()))
 }
 
 /// Whether a previous compile left a pdf for this main file.
-pub fn outputs_fresh(cx: &Core, root_id: &str, main_rel: &str) -> Result<bool, String> {
+pub fn outputs_fresh(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<bool, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     Ok(o.outdir.join(&o.pdf_name).is_file())
 }
 
 /// Remove the build artifacts of this main file's outdir; sources are never
 /// there. Returns how many files went. A missing outdir is already clean.
-pub fn clean_outputs(cx: &Core, root_id: &str, main_rel: &str) -> Result<usize, String> {
+pub fn clean_outputs(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<usize, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
     let entries = match std::fs::read_dir(&o.outdir) {
         Ok(e) => e,
@@ -151,21 +160,33 @@ mod tests {
     fn outputs_live_in_the_app_cache_and_round_trip() {
         let cx = &Core::default();
         let (id, root) = project(cx, "rt");
-        assert!(!outputs_fresh(cx, &id, "main.tex").unwrap());
-        assert_eq!(clean_outputs(cx, &id, "main.tex").unwrap(), 0);
-        assert!(engine_log(cx, &id, "main.tex").is_err());
+        assert!(!outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
+        assert_eq!(
+            clean_outputs(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            0
+        );
+        assert!(engine_log(cx, &id, Utf8UnixPath::new("main.tex")).is_err());
 
-        let o = outputs_of(cx, &id, "main.tex").unwrap();
+        let o = outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         assert!(!o.outdir.starts_with(&root));
         std::fs::create_dir_all(o.outdir.join("keep")).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
         std::fs::write(log_path(&o), "a\nb\nc").unwrap();
-        assert!(outputs_fresh(cx, &id, "main.tex").unwrap());
-        assert_eq!(engine_log(cx, &id, "main.tex").unwrap(), "a\nb\nc");
-        assert_eq!(log_tail(cx, &id, "main.tex", 2).unwrap(), "b\nc");
+        assert!(outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
+        assert_eq!(
+            engine_log(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            "a\nb\nc"
+        );
+        assert_eq!(
+            log_tail(cx, &id, Utf8UnixPath::new("main.tex"), 2).unwrap(),
+            "b\nc"
+        );
 
-        assert_eq!(clean_outputs(cx, &id, "main.tex").unwrap(), 2);
-        assert!(!outputs_fresh(cx, &id, "main.tex").unwrap());
+        assert_eq!(
+            clean_outputs(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            2
+        );
+        assert!(!outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
         assert!(root.join("main.tex").is_file());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
@@ -177,27 +198,46 @@ mod tests {
         let mut bads = crate::test_scratch::escapes();
         bads.extend(["ch", "missing.tex", ""]);
         for bad in bads {
-            assert!(outputs_fresh(cx, &id, bad).is_err(), "{}", bad);
-            assert!(clean_outputs(cx, &id, bad).is_err(), "{}", bad);
-            assert!(engine_log(cx, &id, bad).is_err(), "{}", bad);
+            assert!(
+                outputs_fresh(cx, &id, Utf8UnixPath::new(bad)).is_err(),
+                "{}",
+                bad
+            );
+            assert!(
+                clean_outputs(cx, &id, Utf8UnixPath::new(bad)).is_err(),
+                "{}",
+                bad
+            );
+            assert!(
+                engine_log(cx, &id, Utf8UnixPath::new(bad)).is_err(),
+                "{}",
+                bad
+            );
         }
-        assert!(clean_outputs(cx, "nope", "main.tex").is_err());
+        assert!(clean_outputs(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
     }
 
     #[test]
     fn output_stamp_tracks_the_pdf() {
         let cx = &Core::default();
         let (id, _dir) = project(cx, "stamp");
-        assert_eq!(output_stamp(cx, &id, "main.tex").unwrap(), None);
-        let o = outputs_of(cx, &id, "main.tex").unwrap();
+        assert_eq!(
+            output_stamp(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            None
+        );
+        let o = outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
-        let a = output_stamp(cx, &id, "main.tex").unwrap().unwrap();
+        let a = output_stamp(cx, &id, Utf8UnixPath::new("main.tex"))
+            .unwrap()
+            .unwrap();
         assert_eq!(a.bytes, 6);
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
-        let b = output_stamp(cx, &id, "main.tex").unwrap().unwrap();
+        let b = output_stamp(cx, &id, Utf8UnixPath::new("main.tex"))
+            .unwrap()
+            .unwrap();
         assert_ne!(a, b);
-        assert!(output_stamp(cx, &id, "../escape.tex").is_err());
+        assert!(output_stamp(cx, &id, Utf8UnixPath::new("../escape.tex")).is_err());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
 
@@ -205,13 +245,19 @@ mod tests {
     fn output_pdf_appears_with_the_first_compile() {
         let cx = Core::default();
         let (id, _dir) = project(&cx, "pdfpath");
-        assert_eq!(output_pdf(&cx, &id, "main.tex").unwrap(), None);
-        let o = outputs_of(&cx, &id, "main.tex").unwrap();
+        assert_eq!(
+            output_pdf(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            None
+        );
+        let o = outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
         let want = o.outdir.join(&o.pdf_name).to_string_lossy().to_string();
-        assert_eq!(output_pdf(&cx, &id, "main.tex").unwrap(), Some(want));
-        assert!(output_pdf(&cx, &id, "../escape.tex").is_err());
+        assert_eq!(
+            output_pdf(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
+            Some(want)
+        );
+        assert!(output_pdf(&cx, &id, Utf8UnixPath::new("../escape.tex")).is_err());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
 }

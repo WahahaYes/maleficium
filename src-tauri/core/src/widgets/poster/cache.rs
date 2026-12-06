@@ -57,6 +57,7 @@ use std::sync::{
     Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
+use typed_path::Utf8UnixPath;
 
 /// The project folder the app owns, beside the main file.
 pub const CACHE_DIR: &str = ".maleficium";
@@ -189,7 +190,7 @@ fn key_tokens(theme: &Theme) -> String {
 pub fn poster_key(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Result<String, String> {
@@ -252,7 +253,7 @@ pub fn html_key(w: &Widget, folder: &str, approval_digest: &str, theme: &Theme) 
 fn custom_material(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
     snap: &widget_approval::RuntimeSnapshot,
@@ -304,7 +305,7 @@ fn keyed(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Result<Keyed, String> {
@@ -331,7 +332,7 @@ fn custom_keyed(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Result<Keyed, String> {
@@ -386,7 +387,11 @@ pub fn approval_line(r: &ApprovalRequired) -> String {
 /// user's approval: the ones the window asks about. A widget whose document
 /// gives its own poster is asked about too: it still runs when the app
 /// renders it, and View > Widgets lists it as pending.
-pub fn approvals_needed(cx: &Core, root_id: &str, main_rel: &str) -> Vec<ApprovalRequired> {
+pub fn approvals_needed(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Vec<ApprovalRequired> {
     approvals_needed_at(&widget_approval::store_base(), cx, root_id, main_rel)
 }
 
@@ -395,7 +400,7 @@ pub(crate) fn approvals_needed_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Vec<ApprovalRequired> {
     let Ok(list) = widgets(cx, root_id, main_rel) else {
         return Vec::new();
@@ -696,7 +701,7 @@ fn wanted<'w>(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     paper: (&'w [Widget], &Theme),
     c: &Cache,
     say: &mut dyn FnMut(String),
@@ -758,7 +763,7 @@ fn job_of(main_file: &str) -> &str {
 pub fn before_compile(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
     before_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
@@ -769,7 +774,7 @@ pub(crate) fn before_compile_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
     before_compile_inner(base, cx, root_id, main_rel, say, None, None)
@@ -782,7 +787,7 @@ pub(crate) fn before_compile_at(
 pub fn before_compile_job(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
     slot: &Mutex<Option<Child>>,
     cancelled: &AtomicBool,
@@ -802,7 +807,7 @@ fn before_compile_inner(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
     slot: Option<&Mutex<Option<Child>>>,
     cancelled: Option<&AtomicBool>,
@@ -915,7 +920,12 @@ fn before_compile_inner(
 /// The second pass, after a successful compile: rewrite the map from the
 /// new widget list and collect garbage. Does nothing when the cache does
 /// not exist.
-pub fn after_compile(cx: &Core, root_id: &str, main_rel: &str, say: &mut dyn FnMut(String)) {
+pub fn after_compile(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    say: &mut dyn FnMut(String),
+) {
     after_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
 }
 
@@ -924,7 +934,7 @@ pub(crate) fn after_compile_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) {
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
@@ -980,7 +990,7 @@ pub(crate) fn after_compile_at(
 pub fn cached_poster(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Option<PathBuf> {
@@ -999,7 +1009,7 @@ pub(crate) fn cached_poster_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Option<PathBuf> {
@@ -1019,7 +1029,7 @@ pub(crate) fn cached_poster_at(
 pub(crate) fn map_key_for(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget_id: &str,
 ) -> Option<String> {
     let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
@@ -1038,7 +1048,7 @@ pub(crate) fn custom_key_now_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
 ) -> Option<(String, String)> {

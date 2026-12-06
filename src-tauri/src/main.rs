@@ -125,7 +125,11 @@ fn export_cli(
         .map_err(|e| anyhow::anyhow!("failed to grant project root: {}", e))?;
 
     // Resolve main file if not provided (but we require --main per design)
-    let main_rel = main_rel.to_string_lossy().to_string();
+    let main_rel = typed_path::Utf8UnixPathBuf::from(
+        main_rel
+            .to_str()
+            .ok_or_else(|| usage_error("--main is not a UTF-8 path"))?,
+    );
 
     // Compile the document
     eprintln!("compiling {}", main_rel);

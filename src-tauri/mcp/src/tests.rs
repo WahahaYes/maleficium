@@ -1,6 +1,7 @@
 //! Tests for the MCP tools: schemas, hints, descriptions and per-tool cases.
 
 use rmcp::handler::server::wrapper::Parameters;
+use typed_path::Utf8UnixPath;
 
 use maleficium_core as core;
 
@@ -918,7 +919,7 @@ fn widget_check_action_returns_approval_required_as_a_normal_result() {
     std::fs::write(dir.join("widgets/demo/index.html"), "<p>demo</p>").unwrap();
     let root = dunce::canonicalize(&dir).unwrap();
     core::grant_root(&m.cx, "ap", &root.to_string_lossy()).unwrap();
-    let o = core::outputs::outputs_of(&m.cx, "ap", "main.tex").unwrap();
+    let o = core::outputs::outputs_of(&m.cx, "ap", Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(
         o.outdir.join(&o.pdf_name),
@@ -1092,7 +1093,7 @@ fn synctex_adapters_reject_identically() {
     ];
     for (root_id, main_rel, tex_rel) in cases {
         let main_rel = main_rel.to_string();
-        let desktop = core::forward(cx, root_id, &main_rel, tex_rel, 1);
+        let desktop = core::forward(cx, root_id, Utf8UnixPath::new(&main_rel), tex_rel, 1);
         let base = SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Forward,
@@ -1111,7 +1112,7 @@ fn synctex_adapters_reject_identically() {
             .unwrap_or_else(|| panic!("accepted: {:?}", (root_id, &main_rel)));
         assert_eq!(mcp.err(), Some(err));
 
-        let desktop = core::inverse(cx, root_id, &main_rel, 1, 0.0, 0.0);
+        let desktop = core::inverse(cx, root_id, Utf8UnixPath::new(&main_rel), 1, 0.0, 0.0);
         let mcp = m.sync_view(Parameters(SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Inverse,

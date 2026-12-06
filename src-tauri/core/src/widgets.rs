@@ -9,6 +9,7 @@
 //! `html` widget is its bundle's `widget.json`, read from inside the project.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 pub mod params;
 pub mod poster;
@@ -923,7 +924,7 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
 /// PDF carries widgets its sidecar does not (or the reverse), and when a
 /// widget's bundle manifest is invalid. A compile of a document without
 /// widgets leaves neither sidecar nor annotations and lists nothing.
-pub fn widgets(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, String> {
+pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     read(cx, root_id, main_rel).map(|(list, _)| list)
 }
 
@@ -931,7 +932,7 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, S
 /// named by the role its installed runtime declares (with what it extends),
 /// not the sidecar's `primary`. A runtime that is missing or does not
 /// parse keeps `primary`.
-pub fn listed(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, String> {
+pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     let mut list = widgets(cx, root_id, main_rel)?;
     let mut roles: BTreeMap<String, Option<String>> = BTreeMap::new();
     for w in list
@@ -969,7 +970,7 @@ pub fn listed(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, St
 pub fn read(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<(WidgetList, crate::theme::Theme), String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     let pdf_path = o.outdir.join(&o.pdf_name);
@@ -1069,7 +1070,7 @@ pub fn read(
 pub(crate) fn sidecar_guards(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<BTreeMap<String, String>, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     let path = sidecar_file(&o);
@@ -1092,7 +1093,7 @@ fn guards_of(text: &str) -> BTreeMap<String, String> {
 
 /// The bus event for one `widgets` call, shared by the adapters that log it.
 pub fn event(
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     r: &Result<WidgetList, String>,
     actor: maleficium_events::Actor,
 ) -> maleficium_events::BusEvent {

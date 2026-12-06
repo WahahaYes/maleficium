@@ -84,7 +84,7 @@ fn project(name: &str, sidecar: &str) -> Project {
     let root = dunce::canonicalize(&root_dir).unwrap();
     let id = format!("bundle-{name}");
     crate::fs::grant_root(&cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -100,7 +100,14 @@ fn project(name: &str, sidecar: &str) -> Project {
 }
 
 fn export(p: &Project, dest: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-    export_bundle(&p.cx, &p.id, "main.tex", dest, profile, None)
+    export_bundle(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        dest,
+        profile,
+        None,
+    )
 }
 
 fn dest(p: &Project, name: &str) -> String {
@@ -426,7 +433,7 @@ fn the_single_file_profile_warns_past_its_cap_and_still_writes() {
     let r = export_bundle(
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::SingleFile,
         Some(1000),
@@ -563,8 +570,15 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
             fetcher: Some(&fetcher),
             ..BundleOptions::default()
         };
-        let e = export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o)
-            .unwrap_err();
+        let e = export_bundle_with(
+            &p.cx,
+            &p.id,
+            Utf8UnixPath::new("main.tex"),
+            &d,
+            BundleProfile::Folder,
+            &o,
+        )
+        .unwrap_err();
         assert!(e.contains("approve"), "{e}");
     }
     assert_eq!(calls.get(), 0, "nothing is downloaded without approval");
@@ -577,7 +591,15 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
         fetcher: Some(&fetcher),
         ..BundleOptions::default()
     };
-    export_bundle_with(&p.cx, &p.id, "main.tex", &d, BundleProfile::Folder, &o).unwrap();
+    export_bundle_with(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &d,
+        BundleProfile::Folder,
+        &o,
+    )
+    .unwrap();
     assert_eq!(calls.get(), 1);
     let m = manifest_of(Path::new(&d));
     validate_manifest(&m).unwrap();
@@ -603,7 +625,7 @@ fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
     let e = export_bundle_with(
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &dest(&p, "again"),
         BundleProfile::Folder,
         &o,
@@ -661,7 +683,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     // again from the hash they keep while the file is unchanged.
     for _ in 0..2 {
         assert_eq!(
-            check_compiled(&p.cx, &p.id, "main.tex"),
+            check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
             [("fig-clip".to_string(), e.clone())]
         );
     }
@@ -673,7 +695,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
         ),
     );
     let p = project("remote-right", &right);
-    assert!(check_compiled(&p.cx, &p.id, "main.tex").is_empty());
+    assert!(check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).is_empty());
     // http is never accepted.
     let http = REAL_SIDECAR.replace(
         "remote=,sha256=|",
@@ -683,7 +705,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let e = export(&p, &dest(&p, "h"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("https"), "{e}");
     assert_eq!(
-        check_compiled(&p.cx, &p.id, "main.tex"),
+        check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         [("fig-clip".to_string(), e)]
     );
     // Only a runtime with a remote role takes one.
@@ -740,7 +762,7 @@ fn a_failed_export_leaves_nothing_at_the_destination() {
 
     // Never compiled: a clear error and no destination.
     let q = project("never", REAL_SIDECAR);
-    let o = crate::outputs::outputs_of(&q.cx, &q.id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&q.cx, &q.id, Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::remove_file(o.outdir.join(&o.pdf_name)).unwrap();
     let e = export(&q, &dest(&q, "paper"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("compile"), "{e}");
@@ -977,7 +999,7 @@ fn the_events_name_the_profile_and_the_outcome() {
         warnings: vec![],
     });
     let e = event(
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         BundleProfile::Folder,
         &ok,
         maleficium_events::Actor::Agent,
@@ -986,7 +1008,7 @@ fn the_events_name_the_profile_and_the_outcome() {
     assert_eq!(j["event"]["action"], "bundle.exported");
     assert_eq!(j["event"]["profile"], "folder");
     let bad = event(
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         BundleProfile::SingleFile,
         &Err("no".into()),
         maleficium_events::Actor::User,
@@ -1002,7 +1024,7 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     let base = p.out.join("previews");
     let before = files_under(&p.root);
 
-    let r = preview_bundle_in(&p.cx, &p.id, "main.tex", &base).unwrap();
+    let r = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
     let html = PathBuf::from(&r.path);
     assert_eq!(html.file_name().unwrap(), "index.html");
     assert!(html.is_file());
@@ -1018,7 +1040,7 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     // A stray file in the project's scratch folder is gone after the next run.
     let dir = html.parent().unwrap().to_path_buf();
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    let again = preview_bundle_in(&p.cx, &p.id, "main.tex", &base).unwrap();
+    let again = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
     assert_eq!(again.path, r.path, "same folder per project");
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -1027,7 +1049,12 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
 #[test]
 fn a_preview_base_that_overlaps_the_project_is_refused() {
     let p = project("preview-inside", REAL_SIDECAR);
-    let r = preview_bundle_in(&p.cx, &p.id, "main.tex", &p.root.join("previews"));
+    let r = preview_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &p.root.join("previews"),
+    );
     assert!(r.unwrap_err().contains("overlaps the project"));
     assert!(!p.root.join("previews").exists());
 }
@@ -1037,8 +1064,8 @@ fn previews_of_different_projects_do_not_share_a_folder() {
     let a = project("preview-a", REAL_SIDECAR);
     let b = project("preview-b", REAL_SIDECAR);
     let base = a.out.join("previews");
-    let ra = preview_bundle_in(&a.cx, &a.id, "main.tex", &base).unwrap();
-    let rb = preview_bundle_in(&b.cx, &b.id, "main.tex", &base).unwrap();
+    let ra = preview_bundle_in(&a.cx, &a.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let rb = preview_bundle_in(&b.cx, &b.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
     assert_ne!(ra.path, rb.path);
     assert!(PathBuf::from(&ra.path).is_file(), "b did not clear a");
 }
@@ -1047,7 +1074,7 @@ fn previews_of_different_projects_do_not_share_a_folder() {
 fn a_failed_preview_leaves_no_stale_folder() {
     let p = project("preview-fail", REAL_SIDECAR);
     let base = p.out.join("previews");
-    let r = preview_bundle_in(&p.cx, &p.id, "nothere.tex", &base);
+    let r = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"), &base);
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);
 }
@@ -1279,7 +1306,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
     }
     // The conversion's scratch folder is gone, and nothing was written into
     // the project.
-    let o = crate::outputs::outputs_of(&p.cx, &p.id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(
         !std::fs::read_dir(&o.outdir)
             .unwrap()
@@ -1487,7 +1514,7 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
     // The event says the export warned.
     assert_eq!(
         event(
-            "main.tex",
+            Utf8UnixPath::new("main.tex"),
             BundleProfile::SingleFile,
             &Ok(r),
             maleficium_events::Actor::User
@@ -1718,11 +1745,11 @@ fn dry_run_exports_a_real_paper() {
     let compiled = crate::compile::run_blocking(
         &cx,
         "dry-run",
-        parts[1],
+        Utf8UnixPath::new(parts[1]),
         false,
         &mut |l: &maleficium_events::CompileLine| eprintln!("compile: {}", l.text),
     );
-    let o = crate::outputs::outputs_of(&cx, "dry-run", parts[1]).unwrap();
+    let o = crate::outputs::outputs_of(&cx, "dry-run", Utf8UnixPath::new(parts[1])).unwrap();
     if !o.outdir.join(&o.pdf_name).is_file() {
         eprintln!("no pdf ({compiled:?}); exporting with a stand-in");
         std::fs::create_dir_all(&o.outdir).unwrap();
@@ -1741,7 +1768,7 @@ fn dry_run_exports_a_real_paper() {
         let r = export_bundle(
             &cx,
             "dry-run",
-            parts[1],
+            Utf8UnixPath::new(parts[1]),
             &dest.to_string_lossy(),
             profile,
             None,
@@ -1884,7 +1911,14 @@ fn custom_project(name: &str, heat: &str) -> Custom {
 
 impl Custom {
     fn export(&self, d: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-        export_bundle_at(&self.base, &self.p.cx, &self.p.id, "main.tex", d, profile)
+        export_bundle_at(
+            &self.base,
+            &self.p.cx,
+            &self.p.id,
+            Utf8UnixPath::new("main.tex"),
+            d,
+            profile,
+        )
     }
     fn check(&self) -> crate::widget_approval::RuntimeChecked {
         crate::widget_approval::check_runtime_at(
@@ -2062,7 +2096,15 @@ fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
     allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
     allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
     let d = dest(&p, "paper");
-    export_bundle_at(&base, &p.cx, &p.id, "main.tex", &d, BundleProfile::Folder).unwrap();
+    export_bundle_at(
+        &base,
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &d,
+        BundleProfile::Folder,
+    )
+    .unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
     validate_manifest(&m).unwrap();
@@ -2258,7 +2300,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
 
 /// What the compile's diagnostics and widget check report for `c`.
 fn said(c: &Custom) -> Vec<(String, String)> {
-    check_compiled(&c.p.cx, &c.p.id, "main.tex")
+    check_compiled(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex"))
 }
 
 #[test]
@@ -2327,7 +2369,7 @@ fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     let c = custom_project("rt-preview", HEAT_LINE);
     let base = c.p.out.join("previews");
     // No decision at all: the export gates it, the preview does not.
-    let r = preview_bundle_in(&c.p.cx, &c.p.id, "main.tex", &base).unwrap();
+    let r = preview_bundle_in(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
@@ -2336,7 +2378,7 @@ fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     // Invalid stays invalid in the preview too.
     let mf = c.rt().join("runtime.json");
     std::fs::write(&mf, "{").unwrap();
-    let r = preview_bundle_in(&c.p.cx, &c.p.id, "main.tex", &base).unwrap();
+    let r = preview_bundle_in(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
@@ -2538,7 +2580,7 @@ fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
         &base,
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::SingleFile,
     )
@@ -2662,7 +2704,16 @@ fn export_with_kit(
     } else {
         Gate::Approvals(base)
     };
-    let r = export_inner(&p.cx, &p.id, "main.tex", &d, profile, &opts, gate).unwrap();
+    let r = export_inner(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &d,
+        profile,
+        &opts,
+        gate,
+    )
+    .unwrap();
     (d, r)
 }
 
@@ -2918,7 +2969,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     let (f, _) = export_with_kit(&p, &base, real, "tf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
 
@@ -2973,7 +3024,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         let e = export_inner(
             &p.cx,
             &p.id,
-            "main.tex",
+            Utf8UnixPath::new("main.tex"),
             &d,
             BundleProfile::SingleFile,
             &BundleOptions {
@@ -2985,7 +3036,9 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         .unwrap_err();
         assert!(e.contains(why), "{name}: {e}");
         // The compile's diagnostics say the same, before any export.
-        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex").unwrap();
+        let (id, said) =
+            crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex"))
+                .unwrap();
         assert_eq!(
             (said, id.as_str()),
             (
@@ -3003,7 +3056,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     let e = export_inner(
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::SingleFile,
         &BundleOptions {
@@ -3019,7 +3072,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         ),
         "{e}"
     );
-    let said = crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex");
+    let said = crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex"));
     assert_eq!(said, Some(("fig-chart".to_string(), e)));
 
     // An owner left to its poster (here its runtime is not installed)
@@ -3029,7 +3082,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
     // Compiling, a runtime not installed may own what it binds: no error.
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
     let (d, r) = export_with_kit(&p, &base, real, "r.html", BundleProfile::SingleFile, false);
@@ -3052,7 +3105,7 @@ fn export_refusal(p: &Project, base: &Path) -> String {
     export_inner(
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::SingleFile,
         &BundleOptions {
@@ -3101,7 +3154,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
     let (f, _) = export_with_kit(&p, &base, real, "sf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
 
@@ -3151,7 +3204,8 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
         let e = export_refusal(&p, &base);
         assert!(e.contains(why), "{name}: {e}");
         let (said_id, said) =
-            crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex").unwrap();
+            crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex"))
+                .unwrap();
         assert_eq!((said, said_id.as_str()), (e.clone(), id), "{name}");
     }
 }
@@ -3176,7 +3230,7 @@ fn author_html_reads_the_params_it_binds() {
     );
     assert_eq!(m["params"]["gain"]["owner"], "paper");
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, "main.tex"),
+        crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
 
@@ -3317,9 +3371,9 @@ fn fresh_approvals(name: &str) -> PathBuf {
 }
 
 fn approve_demo(p: &Project, approvals: &Path) {
-    let list = crate::widgets::widgets(&p.cx, &p.id, "main.tex").unwrap();
+    let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    let target = crate::widget_approval::WidgetTarget::of("main.tex", w)
+    let target = crate::widget_approval::WidgetTarget::of(Utf8UnixPath::new("main.tex"), w)
         .unwrap()
         .unwrap();
     let digest = crate::widget_approval::check_at(approvals, &p.cx, &p.id, &target)
@@ -3350,7 +3404,14 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     let base = p.out.join("articles");
     let approvals = fresh_approvals("article-gate");
 
-    let view = article_bundle_in(&p.cx, &p.id, "main.tex", &base, &approvals).unwrap();
+    let view = article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &base,
+        &approvals,
+    )
+    .unwrap();
     let demo = demo_figure(&view.html);
     assert!(demo.contains("data-approval=\"required\""), "{demo}");
     assert!(demo.contains("class=\"poster\""), "the poster stays");
@@ -3371,7 +3432,14 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     );
 
     approve_demo(&p, &approvals);
-    let view = article_bundle_in(&p.cx, &p.id, "main.tex", &base, &approvals).unwrap();
+    let view = article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &base,
+        &approvals,
+    )
+    .unwrap();
     assert!(
         !demo_figure(&view.html).contains("data-approval"),
         "an approved widget runs"
@@ -3379,7 +3447,13 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     assert!(island_json(&view.html, "mfw-widgets")["fig-demo"].is_string());
 
     // The browser preview never holds html widgets back.
-    let r = preview_bundle_in(&p.cx, &p.id, "main.tex", &p.out.join("previews")).unwrap();
+    let r = preview_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &p.out.join("previews"),
+    )
+    .unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));
     assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
@@ -3392,7 +3466,14 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
     let approvals = fresh_approvals("article-outside");
     let before = files_under(&p.root);
 
-    article_bundle_in(&p.cx, &p.id, "main.tex", &base, &approvals).unwrap();
+    article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &base,
+        &approvals,
+    )
+    .unwrap();
     let dir = preview_dir(&base, &p.root);
     assert!(dir.join("index.html").is_file());
     assert!(!dir.starts_with(&p.root), "never inside the project");
@@ -3400,7 +3481,14 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
 
     // A stray file in the article folder is gone after the next run.
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    article_bundle_in(&p.cx, &p.id, "main.tex", &base, &approvals).unwrap();
+    article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &base,
+        &approvals,
+    )
+    .unwrap();
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
@@ -3412,7 +3500,7 @@ fn an_article_base_that_overlaps_the_project_is_refused() {
     let r = article_bundle_in(
         &p.cx,
         &p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &p.root.join("articles"),
         &approvals,
     );
@@ -3425,7 +3513,13 @@ fn a_failed_article_leaves_no_stale_folder() {
     let p = project("article-fail", REAL_SIDECAR);
     let base = p.out.join("articles");
     let approvals = fresh_approvals("article-fail");
-    let r = article_bundle_in(&p.cx, &p.id, "nothere.tex", &base, &approvals);
+    let r = article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("nothere.tex"),
+        &base,
+        &approvals,
+    );
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);
 }
@@ -3433,7 +3527,7 @@ fn a_failed_article_leaves_no_stale_folder() {
 #[test]
 fn an_article_for_an_unknown_root_fails_without_naming_a_path() {
     let cx = Core::default();
-    let e = article_bundle(&cx, "no-such-root", "main.tex").unwrap_err();
+    let e = article_bundle(&cx, "no-such-root", Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(!e.is_empty() && !e.contains('/'), "{e}");
 }
 
@@ -3505,7 +3599,7 @@ fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
         &c.base,
         &c.p.cx,
         &c.p.id,
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &mut |l| lines.push(l),
     );
     lines
@@ -3526,8 +3620,13 @@ fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
         "{lines:?}"
     );
     // The map names the widget's current key (map-match).
-    let key = crate::widgets::poster::cache::map_key_for(&c.p.cx, &c.p.id, "main.tex", "fig-chart")
-        .expect("the proposal is mapped");
+    let key = crate::widgets::poster::cache::map_key_for(
+        &c.p.cx,
+        &c.p.id,
+        Utf8UnixPath::new("main.tex"),
+        "fig-chart",
+    )
+    .expect("the proposal is mapped");
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
@@ -3553,12 +3652,17 @@ fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
     let dark = pair_png([10, 10, 200], [200, 10, 10]);
     propose(&c, &light, &dark);
     assert!(
-        crate::widgets::poster::cache::map_key_for(&c.p.cx, &c.p.id, "main.tex", "fig-chart")
-            .is_some()
+        crate::widgets::poster::cache::map_key_for(
+            &c.p.cx,
+            &c.p.id,
+            Utf8UnixPath::new("main.tex"),
+            "fig-chart"
+        )
+        .is_some()
     );
     // New options (the runtime untouched, so still approved): the mapped
     // key no longer matches, and no new poster was rendered.
-    let o = crate::outputs::outputs_of(&c.p.cx, &c.p.id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = o.outdir.join("main.mfw");
     std::fs::write(
         &side,
@@ -3806,7 +3910,7 @@ fn every_profile_records_the_source_digest() {
             BundleProfile::SingleFile,
         ),
     ] {
-        let want = source_digest(&p.root, "main.tex", profile).unwrap();
+        let want = source_digest(&p.root, Utf8UnixPath::new("main.tex"), profile).unwrap();
         assert_eq!(m["source"], json!({ "digest": want }));
     }
 }
@@ -3819,7 +3923,9 @@ fn the_source_digest_follows_the_sources_and_nothing_else() {
     std::fs::create_dir_all(a.join("figs")).unwrap();
     std::fs::write(a.join("main.tex"), "\\documentclass{article}").unwrap();
     std::fs::write(a.join("figs/one.csv"), "1,2\n").unwrap();
-    let d = |root: &Path, main: &str| source_digest(root, main, BundleProfile::Folder).unwrap();
+    let d = |root: &Path, main: &str| {
+        source_digest(root, Utf8UnixPath::new(main), BundleProfile::Folder).unwrap()
+    };
     let first = d(&a, "main.tex");
     assert!(
         first.starts_with("sha256:") && first.len() == 7 + 64,
@@ -3844,7 +3950,7 @@ fn the_source_digest_follows_the_sources_and_nothing_else() {
     );
     assert_ne!(d(&a, "other.tex"), first, "the main file counts");
     assert_ne!(
-        source_digest(&a, "main.tex", BundleProfile::SingleFile).unwrap(),
+        source_digest(&a, Utf8UnixPath::new("main.tex"), BundleProfile::SingleFile).unwrap(),
         first,
         "the profile counts"
     );

@@ -56,7 +56,7 @@ pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
 pub fn export_pdf(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
 ) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
@@ -336,14 +336,25 @@ mod tests {
         let (id, _root) = project(cx, "pdf");
         let out = crate::test_scratch::dir("export.pdf");
         assert!(
-            export_pdf(cx, &id, "main.tex", &out.to_string_lossy())
-                .unwrap_err()
-                .contains("compile first")
+            export_pdf(
+                cx,
+                &id,
+                Utf8UnixPath::new("main.tex"),
+                &out.to_string_lossy()
+            )
+            .unwrap_err()
+            .contains("compile first")
         );
-        let o = super::super::outputs_of(cx, &id, "main.tex").unwrap();
+        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
-        let e = export_pdf(cx, &id, "main.tex", &out.to_string_lossy()).unwrap();
+        let e = export_pdf(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            &out.to_string_lossy(),
+        )
+        .unwrap();
         assert_eq!(e.bytes, 13);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
         let _ = std::fs::remove_file(out);

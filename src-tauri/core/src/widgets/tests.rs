@@ -24,7 +24,7 @@ fn compiled(
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("widgets-{name}");
     crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(cx, &id, main).unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new(main)).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     let stem = o.main_file.strip_suffix(".tex").unwrap();
@@ -89,7 +89,7 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("index.html"), "<p>hi</p>").unwrap();
 
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let order: Vec<&str> = l.widgets.iter().map(|w| w.id.as_str()).collect();
     // Page, then top to bottom: page 1 mesh (y 647) above the table (y 360).
     assert_eq!(
@@ -175,11 +175,16 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
 fn a_plain_pdf_without_a_sidecar_lists_nothing_but_an_annotated_one_fails() {
     let cx = &Core::default();
     let (id, _r, out) = compiled(cx, "plain", "main.tex", Some(&plain_pdf()), None);
-    assert_eq!(widgets(cx, &id, "main.tex").unwrap().widgets, []);
+    assert_eq!(
+        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
+            .unwrap()
+            .widgets,
+        []
+    );
     let _ = std::fs::remove_dir_all(out);
 
     let (id, _r, out) = compiled(cx, "nosidecar", "main.tex", Some(REAL_PDF), None);
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(
         e.contains("no widget sidecar") && e.contains("fig-mesh"),
         "{e}"
@@ -195,7 +200,7 @@ fn a_sidecar_that_disagrees_with_the_pdf_is_stale_and_names_the_ids() {
         "{REAL_SIDECAR}widget|gone|chart|chart@1|||house|p.png|spec=a.json|height=1pt|Gone\n"
     );
     let (id, _r, out) = compiled(cx, "stale1", "main.tex", Some(REAL_PDF), Some(&extra));
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(
         e.contains("in the sidecar but not the pdf: gone") && e.contains("recompile"),
         "{e}"
@@ -209,7 +214,7 @@ fn a_sidecar_that_disagrees_with_the_pdf_is_stale_and_names_the_ids() {
         .map(|l| format!("{l}\n"))
         .collect();
     let (id, _r, out) = compiled(cx, "stale2", "main.tex", Some(REAL_PDF), Some(&short));
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(
         e.contains("in the pdf but not the sidecar: fig-clip"),
         "{e}"
@@ -224,7 +229,7 @@ fn a_sidecar_that_disagrees_with_the_pdf_is_stale_and_names_the_ids() {
         Some(&plain_pdf()),
         Some(REAL_SIDECAR),
     );
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("in the sidecar but not the pdf"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
@@ -233,7 +238,7 @@ fn a_sidecar_that_disagrees_with_the_pdf_is_stale_and_names_the_ids() {
 fn a_main_that_never_compiled_or_a_bad_pdf_is_an_error() {
     let cx = &Core::default();
     let (id, _r, out) = compiled(cx, "none", "main.tex", None, Some(REAL_SIDECAR));
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("no compiled pdf"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 
@@ -245,16 +250,16 @@ fn a_main_that_never_compiled_or_a_bad_pdf_is_an_error() {
         Some(REAL_SIDECAR),
     );
     assert!(
-        widgets(cx, &id, "main.tex")
+        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
             .unwrap_err()
             .contains("cannot read the pdf")
     );
     let _ = std::fs::remove_dir_all(out);
 
-    assert!(widgets(cx, "nope", "main.tex").is_err());
+    assert!(widgets(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
     let (id, _r, out) = compiled(cx, "esc", "main.tex", None, None);
     for bad in crate::test_scratch::escapes() {
-        assert!(widgets(cx, &id, bad).is_err(), "{bad}");
+        assert!(widgets(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
     }
     let _ = std::fs::remove_dir_all(out);
 }
@@ -300,7 +305,7 @@ fn a_malformed_sidecar_fails_loudly() {
             Some(REAL_PDF),
             Some(&side),
         );
-        let e = widgets(cx, &id, "main.tex").unwrap_err();
+        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(e.contains(want), "{name}: {e}");
         let _ = std::fs::remove_dir_all(out);
     }
@@ -321,7 +326,7 @@ fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
     let (id, root, out) = compiled(cx, "params", "main.tex", Some(REAL_PDF), Some(&side));
     std::fs::create_dir_all(root.join("widgets/demo")).unwrap();
     std::fs::write(root.join("widgets/demo/index.html"), "<p>hi</p>").unwrap();
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let opt = |w: &str, k: &str| {
         by_id(&l, w)
             .options
@@ -365,7 +370,7 @@ fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
             Some(REAL_PDF),
             Some(&REAL_SIDECAR.replace(from, to)),
         );
-        let e = widgets(cx, &id, "main.tex").unwrap_err();
+        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(e.contains(want), "{name}: {e}");
         let _ = std::fs::remove_dir_all(out);
     }
@@ -406,7 +411,10 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
     std::fs::create_dir_all(&b).unwrap();
     std::fs::write(b.join("index.html"), "x").unwrap();
     assert_eq!(
-        widgets(cx, &id, "paper/main.tex").unwrap().widgets[0].csp,
+        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+            .unwrap()
+            .widgets[0]
+            .csp,
         None
     );
 
@@ -414,7 +422,9 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
     put(
         r#"{"csp":{"connectDomains":["https://api.example.org"],"frameDomains":["https://x.org:8443"]}}"#,
     );
-    let csp = widgets(cx, &id, "paper/main.tex").unwrap().widgets[0]
+    let csp = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+        .unwrap()
+        .widgets[0]
         .csp
         .clone()
         .unwrap();
@@ -424,12 +434,18 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
 
     put(r#"{"csp":{}}"#);
     assert_eq!(
-        widgets(cx, &id, "paper/main.tex").unwrap().widgets[0].csp,
+        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+            .unwrap()
+            .widgets[0]
+            .csp,
         None
     );
     put(r#"{"name":"demo"}"#);
     assert_eq!(
-        widgets(cx, &id, "paper/main.tex").unwrap().widgets[0].csp,
+        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+            .unwrap()
+            .widgets[0]
+            .csp,
         None
     );
 
@@ -463,7 +479,7 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
         ("{not json", "not valid JSON"),
     ] {
         put(bad);
-        let e = widgets(cx, &id, "paper/main.tex").unwrap_err();
+        let e = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err();
         assert!(e.contains(want), "{bad}: {e}");
     }
 
@@ -479,13 +495,15 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
         s
     };
     put(&padded(MAX_MANIFEST_BYTES));
-    let csp = widgets(cx, &id, "paper/main.tex").unwrap().widgets[0]
+    let csp = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+        .unwrap()
+        .widgets[0]
         .csp
         .clone()
         .unwrap();
     assert_eq!(csp.frame_domains, ["https://x.org"]);
     put(&padded(MAX_MANIFEST_BYTES + 1));
-    let e = widgets(cx, &id, "paper/main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err();
     assert!(e.contains("widget.json is larger than 64 KiB"), "{e}");
     // The approval snapshot parses the same text through the same check.
     let e = manifest_csp("a-1", &padded(MAX_MANIFEST_BYTES + 1)).unwrap_err();
@@ -503,7 +521,7 @@ fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
         Some(&annotated_pdf()),
         Some(&html_sidecar("w/demo/")),
     );
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("bundle folder"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 
@@ -514,7 +532,7 @@ fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
         Some(&annotated_pdf()),
         Some(&html_sidecar("../../..")),
     );
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("forbidden path"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
@@ -523,13 +541,17 @@ fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
 fn outcomes_become_typed_events() {
     use maleficium_events::{Actor, AppEvent, EventKind};
     let ok = event(
-        "main.tex",
+        Utf8UnixPath::new("main.tex"),
         &Ok(WidgetList { widgets: vec![] }),
         Actor::Agent,
     );
     assert_eq!(ok.kind, EventKind::Success);
     assert!(matches!(ok.event, AppEvent::WidgetsRead { ref main, count: 0 } if main == "main.tex"));
-    let err = event("main.tex", &Err("stale".into()), Actor::User);
+    let err = event(
+        Utf8UnixPath::new("main.tex"),
+        &Err("stale".into()),
+        Actor::User,
+    );
     assert_eq!((err.kind, err.actor), (EventKind::Error, Actor::User));
     assert!(matches!(err.event, AppEvent::WidgetsFailed { ref error, .. } if error == "stale"));
 }
@@ -713,7 +735,10 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
         ",framedomains=https://b.org https://a.org https://b.org,resourcedomains=https://cdn.org",
     );
     let b = root.join("w/demo");
-    let w = widgets(cx, &id, "main.tex").unwrap().widgets[0].clone();
+    let w = widgets(cx, &id, Utf8UnixPath::new("main.tex"))
+        .unwrap()
+        .widgets[0]
+        .clone();
     let csp = w.csp.clone().unwrap();
     assert_eq!(csp.frame_domains, ["https://a.org", "https://b.org"]);
     assert_eq!(csp.resource_domains, ["https://cdn.org"]);
@@ -729,7 +754,9 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
         r#"{"csp":{"frameDomains":["https://c.org","https://a.org"],"connectDomains":["https://api.org"]}}"#,
     )
     .unwrap();
-    let csp = widgets(cx, &id, "main.tex").unwrap().widgets[0]
+    let csp = widgets(cx, &id, Utf8UnixPath::new("main.tex"))
+        .unwrap()
+        .widgets[0]
         .csp
         .clone()
         .unwrap();
@@ -759,7 +786,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
     {
         let cx = &Core::default();
         let (id, _root, out) = embed_project(cx, &format!("badopt{i}"), opts);
-        let e = widgets(cx, &id, "main.tex").unwrap_err();
+        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(e.contains(want), "{opts}: {e}");
         let _ = std::fs::remove_dir_all(out);
     }
@@ -769,7 +796,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
         .collect();
     let cx = &Core::default();
     let (id, root, out) = embed_project(cx, "budget", &format!(",framedomains={}", half.join(" ")));
-    assert!(widgets(cx, &id, "main.tex").is_ok());
+    assert!(widgets(cx, &id, Utf8UnixPath::new("main.tex")).is_ok());
     let more: Vec<String> = (0..MAX_ORIGINS / 2)
         .map(|i| format!("\"https://m{i}.org\""))
         .collect();
@@ -778,7 +805,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
         format!(r#"{{"csp":{{"resourceDomains":[{}]}}}}"#, more.join(",")),
     )
     .unwrap();
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("at most"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
@@ -954,7 +981,7 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
     let (id, root, out) = compiled(cx, "custom", "main.tex", Some(REAL_PDF), Some(&sidecar));
     std::fs::create_dir_all(root.join("widgets/demo")).unwrap();
     std::fs::write(root.join("widgets/demo/index.html"), "<p>hi</p>").unwrap();
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let w = by_id(&l, "fig-chart");
     assert_eq!(
         (w.kind, w.runtime.as_deref()),

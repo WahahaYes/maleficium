@@ -2293,6 +2293,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
+ "typed-path",
  "webkit2gtk",
 ]
 
@@ -2361,6 +2362,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "typed-path",
 ]
 
 [[package]]

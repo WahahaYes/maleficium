@@ -14,6 +14,7 @@
 
 use maleficium_core::Core;
 use tauri::{AppHandle, Emitter, State};
+use typed_path::Utf8UnixPath;
 
 use maleficium_core::compile::EventSink;
 use maleficium_events::{CompileLine, CompileReport};
@@ -42,7 +43,7 @@ pub fn compile_tex(
     maleficium_core::compile::run_blocking(
         &cx,
         &root_id,
-        &main_rel,
+        Utf8UnixPath::new(&main_rel),
         networked.unwrap_or(false),
         &mut sink,
     )

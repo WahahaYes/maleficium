@@ -34,6 +34,7 @@
 use crate::Core;
 use crate::runtimes::RuntimeManifest;
 use crate::widgets::{Widget, WidgetCsp, WidgetType};
+use typed_path::Utf8UnixPath;
 
 pub use maleficium_events::RuntimeDecision;
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope, WidgetApprovalCause};
@@ -93,7 +94,7 @@ pub struct WidgetTarget {
 impl WidgetTarget {
     /// The approval target of a listed widget of `main_rel`, or `None` for a
     /// first-party runtime widget, which needs no approval.
-    pub fn of(main_rel: &str, w: &Widget) -> Result<Option<Self>, String> {
+    pub fn of(main_rel: &Utf8UnixPath, w: &Widget) -> Result<Option<Self>, String> {
         if w.kind != WidgetType::Html {
             return Ok(None);
         }
@@ -921,7 +922,11 @@ pub(crate) fn check_at(
 }
 
 /// Every html widget of `main_rel`'s last compile with its approval state.
-pub fn widgets_status(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetsStatus, String> {
+pub fn widgets_status(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<WidgetsStatus, String> {
     status_at(&store_base(), cx, root_id, main_rel)
 }
 
@@ -929,7 +934,7 @@ pub(crate) fn status_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<WidgetsStatus, String> {
     let root = crate::fs::session_root(cx, root_id)?;
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -995,7 +1000,7 @@ pub(crate) fn status_at(
 fn target_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetTarget, String> {
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -1012,7 +1017,7 @@ fn target_in(
 pub fn review(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetReview, String> {
     review_at(&store_base(), cx, root_id, main_rel, widget)
@@ -1028,7 +1033,7 @@ pub(crate) fn review_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetReview, String> {
     let root = crate::fs::session_root(cx, root_id)?;
@@ -1096,7 +1101,7 @@ pub(crate) fn approve_at(
     p: &WidgetApproveParams,
 ) -> Result<WidgetApprovalStatus, String> {
     let root = crate::fs::session_root(cx, &p.root_id)?;
-    let target = target_in(cx, &p.root_id, &p.main_rel, &p.widget)?;
+    let target = target_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.widget)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let snap = snapshot(cx, &p.root_id, &target)?;
     if snap.digest != p.digest {
@@ -1467,7 +1472,7 @@ fn runtime_users(list: &[Widget]) -> BTreeMap<String, Vec<String>> {
 fn runtime_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<Vec<String>, String> {
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -1509,7 +1514,7 @@ pub(crate) fn decide_runtime_at(
 ) -> Result<WidgetApprovalStatus, String> {
     let r = &p.runtime;
     let root = crate::fs::session_root(cx, &p.root_id)?;
-    let widgets = runtime_in(cx, &p.root_id, &p.main_rel, r)?;
+    let widgets = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let snap = match snapshot_runtime(cx, &p.root_id, r) {
         Ok(s) => s,
@@ -1549,7 +1554,7 @@ pub(crate) fn decide_runtime_at(
 pub fn review_runtime(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<WidgetReview, String> {
     review_runtime_at(&store_base(), cx, root_id, main_rel, reference)
@@ -1559,7 +1564,7 @@ pub(crate) fn review_runtime_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<WidgetReview, String> {
     let root = crate::fs::session_root(cx, root_id)?;

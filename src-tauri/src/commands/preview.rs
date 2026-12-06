@@ -7,6 +7,7 @@ use maleficium_core::Core;
 use maleficium_core::article_shelf::{self, ArticleServed};
 use maleficium_core::bundle::{self, BundleExported};
 use tauri::State;
+use typed_path::Utf8UnixPath;
 
 #[tauri::command]
 pub fn preview_in_browser(
@@ -14,7 +15,7 @@ pub fn preview_in_browser(
     root_id: String,
     main_rel: String,
 ) -> Result<BundleExported, String> {
-    let exported = bundle::preview_bundle(&cx, &root_id, &main_rel)?;
+    let exported = bundle::preview_bundle(&cx, &root_id, Utf8UnixPath::new(&main_rel))?;
     open::that_detached(&exported.path)
         .map_err(|e| format!("cannot open {} in the browser: {e}", exported.path))?;
     Ok(exported)
@@ -30,10 +31,14 @@ pub fn article_bundle(
     root_id: String,
     main_rel: String,
 ) -> Result<ArticleServed, String> {
-    article_view(&cx, &root_id, &main_rel)
+    article_view(&cx, &root_id, Utf8UnixPath::new(&main_rel))
 }
 
-fn article_view(cx: &Core, root_id: &str, main_rel: &str) -> Result<ArticleServed, String> {
+fn article_view(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<ArticleServed, String> {
     article_shelf::serve(cx, root_id, main_rel)
 }
 
@@ -45,7 +50,7 @@ mod tests {
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
         let cx = Core::default();
-        let e = article_view(&cx, "no-such-root", "main.tex").unwrap_err();
+        let e = article_view(&cx, "no-such-root", Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(!e.is_empty() && !e.contains('/'), "{e}");
     }
 

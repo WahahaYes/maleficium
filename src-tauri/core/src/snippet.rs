@@ -5,6 +5,7 @@
 //! root-relative, and the image is optional (it costs model context).
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use serde::{Deserialize, Serialize};
 
@@ -86,7 +87,7 @@ const LOOK_BACK_LINES: u32 = 8;
 pub fn snippet(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     target: &Target,
     with_image: bool,
 ) -> Result<Snippet, String> {
@@ -186,7 +187,7 @@ const MAX_ZOOM: f32 = 3.0;
 pub fn render_page(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     page: u32,
     region: Option<Region>,
     scale: Option<f32>,
@@ -232,7 +233,7 @@ type Placed = (u32, Option<Region>, Option<SourceExcerpt>, bool);
 fn at_line(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
     pdf_mtime: Option<std::time::SystemTime>,
@@ -259,7 +260,7 @@ fn at_line(
 fn placed(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
 ) -> Result<Option<(u32, Region)>, String> {
@@ -297,7 +298,7 @@ fn placed(
 fn refine(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
     (page, region): (u32, Region),
@@ -545,42 +546,103 @@ pub(crate) mod tests {
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let root = dunce::canonicalize(&dir).unwrap();
         crate::fs::grant_root(cx, "snip", &root.to_string_lossy()).unwrap();
-        let err = snippet(cx, "snip", "main.tex", &Target::Page { page: 1 }, false).unwrap_err();
+        let err = snippet(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            &Target::Page { page: 1 },
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("compile it first"), "{err}");
         for bad in crate::test_scratch::escapes() {
             assert!(
-                snippet(cx, "snip", bad, &Target::Page { page: 1 }, false).is_err(),
+                snippet(
+                    cx,
+                    "snip",
+                    Utf8UnixPath::new(bad),
+                    &Target::Page { page: 1 },
+                    false
+                )
+                .is_err(),
                 "{bad}"
             );
         }
-        let out = crate::outputs_of(cx, "snip", "main.tex").unwrap();
+        let out = crate::outputs_of(cx, "snip", Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&out.outdir).unwrap();
         std::fs::write(out.outdir.join(&out.pdf_name), tiny_pdf()).unwrap();
-        let s = snippet(cx, "snip", "main.tex", &Target::Page { page: 1 }, true).unwrap();
+        let s = snippet(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            &Target::Page { page: 1 },
+            true,
+        )
+        .unwrap();
         assert_eq!((s.page, s.pages, s.region), (1, 1, None));
         assert!(
             s.png.is_some() && s.image.as_ref().unwrap().bytes == s.png.as_ref().unwrap().len()
         );
-        let r = render_page(cx, "snip", "main.tex", 1, None, Some(1.0)).unwrap();
+        let r = render_page(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            1,
+            None,
+            Some(1.0),
+        )
+        .unwrap();
         assert_eq!((r.page, r.pages, png_size(&r.png)), (1, 1, (612, 792)));
-        assert!(render_page(cx, "snip", "main.tex", 2, None, None).is_err());
-        assert!(render_page(cx, "snip", "main.tex", 1, None, Some(f32::NAN)).is_err());
-        let big = render_page(cx, "snip", "main.tex", 1, None, Some(99.0)).unwrap();
+        assert!(render_page(cx, "snip", Utf8UnixPath::new("main.tex"), 2, None, None).is_err());
+        assert!(
+            render_page(
+                cx,
+                "snip",
+                Utf8UnixPath::new("main.tex"),
+                1,
+                None,
+                Some(f32::NAN)
+            )
+            .is_err()
+        );
+        let big = render_page(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            1,
+            None,
+            Some(99.0),
+        )
+        .unwrap();
         assert!(big.image.width <= MAX_WIDTH_PX as u32 && big.png.len() <= MAX_PNG_BYTES);
         let json = serde_json::to_string(&r).unwrap();
         assert!(
             !json.contains(&*root.to_string_lossy()) && !json.contains("png"),
             "{json}"
         );
-        let plain = snippet(cx, "snip", "main.tex", &Target::Page { page: 1 }, false).unwrap();
+        let plain = snippet(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            &Target::Page { page: 1 },
+            false,
+        )
+        .unwrap();
         assert!(plain.png.is_none() && plain.image.is_none());
-        let err = snippet(cx, "snip", "main.tex", &Target::Page { page: 2 }, false).unwrap_err();
+        let err = snippet(
+            cx,
+            "snip",
+            Utf8UnixPath::new("main.tex"),
+            &Target::Page { page: 2 },
+            false,
+        )
+        .unwrap_err();
         assert!(err.contains("out of range"), "{err}");
         let line0 = Target::Line {
             tex_rel: "main.tex".into(),
             line: 0,
         };
-        assert!(snippet(cx, "snip", "main.tex", &line0, false).is_err());
+        assert!(snippet(cx, "snip", Utf8UnixPath::new("main.tex"), &line0, false).is_err());
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains(&*root.to_string_lossy()), "{json}");
         assert!(!json.contains("png"), "{json}");

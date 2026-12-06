@@ -10,6 +10,7 @@ use maleficium_core::widget_approval::{
     WidgetAutoApproveParams, WidgetReview, WidgetRevokeParams,
 };
 use tauri::State;
+use typed_path::Utf8UnixPath;
 
 fn log(event: maleficium_events::BusEvent) {
     let _ = maleficium_core::eventlog::append(std::slice::from_ref(&event));
@@ -88,7 +89,12 @@ pub fn runtime_review(
     cx: State<'_, Core>,
     params: RuntimeReviewParams,
 ) -> Result<WidgetReview, String> {
-    widget_approval::review_runtime(&cx, &params.root_id, &params.main_rel, &params.runtime)
+    widget_approval::review_runtime(
+        &cx,
+        &params.root_id,
+        Utf8UnixPath::new(&params.main_rel),
+        &params.runtime,
+    )
 }
 
 /// Copy the user's library copy of a runtime into the project as

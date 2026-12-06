@@ -161,10 +161,8 @@ pub fn path_url(path: &Path) -> Result<String, String> {
 }
 
 /// The folder of the project-relative `main_rel` (empty at the root).
-pub fn main_dir(main_rel: &str) -> &Utf8UnixPath {
-    Utf8UnixPath::new(main_rel)
-        .parent()
-        .unwrap_or(Utf8UnixPath::new(""))
+pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
+    main_rel.parent().unwrap_or(Utf8UnixPath::new(""))
 }
 
 /// App-scoped trash home for one root: the same dir the app's undo reads

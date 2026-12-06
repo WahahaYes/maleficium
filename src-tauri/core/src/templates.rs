@@ -3,6 +3,7 @@
 //! saving or importing a template writes only under app data.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
 
@@ -301,12 +302,13 @@ fn interactive_package() -> Result<&'static [u8], String> {
 /// Writes the bundled `maleficium-interactive.sty` beside `main_rel` in
 /// project `root_id` and returns its root-relative path. Refused when a file
 /// of that name is already there: the project's own copy is never replaced.
-pub fn add_interactive_package(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
-    let rel = match main_rel.rsplit_once('/') {
-        Some((dir, _)) => format!("{dir}/{INTERACTIVE_PACKAGE}"),
-        None => INTERACTIVE_PACKAGE.to_string(),
-    };
-    let abs = crate::fs::resolve_write(cx, root_id, &rel)?;
+pub fn add_interactive_package(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<String, String> {
+    let rel = crate::fs::main_dir(main_rel).join(INTERACTIVE_PACKAGE);
+    let abs = crate::fs::resolve_write(cx, root_id, rel.as_str())?;
     let bytes = interactive_package()?;
     let mut f = match std::fs::OpenOptions::new()
         .write(true)
@@ -321,7 +323,7 @@ pub fn add_interactive_package(cx: &Core, root_id: &str, main_rel: &str) -> Resu
     };
     std::io::Write::write_all(&mut f, bytes).map_err(|e| format!("could not add {rel}: {e}"))?;
     crate::watch::mark_written(cx, &abs, bytes);
-    Ok(rel)
+    Ok(rel.into_string())
 }
 
 #[cfg(test)]
@@ -517,26 +519,26 @@ mod tests {
         let (canon, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
 
         assert_eq!(
-            add_interactive_package(cx, &id, "paper/main.tex").unwrap(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap(),
             "paper/maleficium-interactive.sty"
         );
         let added = std::fs::read(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap();
         assert_eq!(added, interactive_package().unwrap());
         assert_eq!(
-            add_interactive_package(cx, &id, "main.tex").unwrap(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
             INTERACTIVE_PACKAGE
         );
 
         std::fs::write(canon.join("paper").join(INTERACTIVE_PACKAGE), "% mine").unwrap();
         assert_eq!(
-            add_interactive_package(cx, &id, "paper/main.tex").unwrap_err(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err(),
             "paper/maleficium-interactive.sty already exists; it is left as it is"
         );
         assert_eq!(
             std::fs::read_to_string(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap(),
             "% mine"
         );
-        assert!(add_interactive_package(cx, &id, "../main.tex").is_err());
+        assert!(add_interactive_package(cx, &id, Utf8UnixPath::new("../main.tex")).is_err());
     }
 
     #[test]

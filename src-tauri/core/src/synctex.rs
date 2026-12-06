@@ -4,6 +4,7 @@
 //! are derived here, and results cross back as root-relative paths.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ struct Query {
 }
 
 /// Resolve the main file inside the root and require its compiled output.
-fn query_for(cx: &Core, root_id: &str, main_rel: &str) -> Result<Query, String> {
+fn query_for(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Query, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let out = super::outputs_of(cx, root_id, main_rel)?;
     if !out.outdir.join(&out.pdf_name).is_file() {
@@ -141,7 +142,7 @@ fn parse_inverse(text: &str, root: &Path, main_dir: &Path) -> InverseHit {
 fn forward_text(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
 ) -> Result<String, String> {
@@ -165,7 +166,7 @@ fn forward_text(
 pub fn forward(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
 ) -> Result<ForwardHit, String> {
@@ -177,7 +178,7 @@ pub fn forward(
 pub(crate) fn forward_boxes(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex_rel: &str,
     line: u32,
 ) -> Result<Vec<LineBox>, String> {
@@ -195,7 +196,7 @@ pub(crate) fn forward_boxes(
 pub fn inverse(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     page: u32,
     x: f32,
     y: f32,
@@ -233,11 +234,13 @@ mod tests {
         let (id, root) = grant_tmp(cx, "query");
         std::fs::write(root.join("main.tex"), "x").unwrap();
         for bad in crate::test_scratch::escapes() {
-            assert!(query_for(cx, &id, bad).is_err(), "{bad}");
+            assert!(query_for(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
         }
-        assert!(query_for(cx, &id, "missing.tex").is_err());
-        assert!(query_for(cx, "unknown-root", "main.tex").is_err());
-        let err = query_for(cx, &id, "main.tex").err().unwrap();
+        assert!(query_for(cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
+        assert!(query_for(cx, "unknown-root", Utf8UnixPath::new("main.tex")).is_err());
+        let err = query_for(cx, &id, Utf8UnixPath::new("main.tex"))
+            .err()
+            .unwrap();
         assert!(err.contains("no compiled output"), "{}", err);
     }
 

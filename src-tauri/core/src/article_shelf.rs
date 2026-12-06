@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use ts_rs::TS;
+use typed_path::Utf8UnixPath;
 
 /// A shelved article: the token its page is served under, and the heading
 /// anchors the editor-to-article sync scrolls to.
@@ -72,7 +73,7 @@ impl Shelf {
 
 /// Exports `main_rel`'s article ([`crate::bundle::article_bundle`]) and
 /// shelves it, replacing the project's previous page.
-pub fn serve(cx: &Core, root_id: &str, main_rel: &str) -> Result<ArticleServed, String> {
+pub fn serve(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<ArticleServed, String> {
     let view = crate::bundle::article_bundle(cx, root_id, main_rel)?;
     Ok(ArticleServed {
         token: cx.articles().put(root_id, view.html),
@@ -123,7 +124,12 @@ mod tests {
 
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
-        let e = serve(&Core::default(), "no-such-root", "main.tex").unwrap_err();
+        let e = serve(
+            &Core::default(),
+            "no-such-root",
+            Utf8UnixPath::new("main.tex"),
+        )
+        .unwrap_err();
         assert!(!e.is_empty() && !e.contains('/'), "{e}");
     }
 }

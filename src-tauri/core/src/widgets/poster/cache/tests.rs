@@ -29,7 +29,7 @@ fn project(cx: &Core, name: &str) -> (String, PathBuf) {
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("cache-{name}");
     crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -41,7 +41,7 @@ fn project(cx: &Core, name: &str) -> (String, PathBuf) {
 }
 
 fn set_sidecar(cx: &Core, id: &str, f: impl Fn(String) -> String) {
-    let o = crate::outputs::outputs_of(cx, id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
     let p = o.outdir.join("main.mfw");
     let s = std::fs::read_to_string(&p).unwrap();
     std::fs::write(&p, f(s)).unwrap();
@@ -84,13 +84,17 @@ fn with_fake(cx: &Core) -> Arc<Fake> {
 
 fn run_before(cx: &Core, id: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    before_compile(cx, id, "main.tex", &mut |l| lines.push(l));
+    before_compile(cx, id, Utf8UnixPath::new("main.tex"), &mut |l| {
+        lines.push(l)
+    });
     lines
 }
 
 fn run_after(cx: &Core, id: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    after_compile(cx, id, "main.tex", &mut |l| lines.push(l));
+    after_compile(cx, id, Utf8UnixPath::new("main.tex"), &mut |l| {
+        lines.push(l)
+    });
     lines
 }
 
@@ -191,9 +195,9 @@ fn a_widgets_key_follows_its_source_bytes_and_options() {
     let cx = &Core::default();
     let (id, root) = project(cx, "key");
     let key = |cx: &Core| {
-        let l = widgets(cx, &id, "main.tex").unwrap();
+        let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let w = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
-        poster_key(cx, &id, "main.tex", w, &Theme::house()).unwrap()
+        poster_key(cx, &id, Utf8UnixPath::new("main.tex"), w, &Theme::house()).unwrap()
     };
     let a = key(cx);
     assert_eq!(a, key(cx));
@@ -452,8 +456,14 @@ fn before_compile_reports_how_many_posters_it_rendered() {
     let (id, _root) = project(cx, "count");
     with_fake(cx);
     let mut say = |_: String| {};
-    assert_eq!(before_compile(cx, &id, "main.tex", &mut say), 2);
-    assert_eq!(before_compile(cx, &id, "main.tex", &mut say), 0);
+    assert_eq!(
+        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
+        2
+    );
+    assert_eq!(
+        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
+        0
+    );
 }
 
 #[test]
@@ -466,7 +476,10 @@ fn a_failed_render_does_not_ask_for_another_compile() {
     });
     cx.set_poster_renderer(f);
     let mut say = |_: String| {};
-    assert_eq!(before_compile(cx, &id, "main.tex", &mut say), 0);
+    assert_eq!(
+        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
+        0
+    );
 }
 
 #[test]
@@ -475,7 +488,7 @@ fn nothing_is_written_without_a_compile_or_without_auto_posters() {
     let (id, root) = project(cx, "quiet");
     let fake = with_fake(cx);
     // Every widget gives its own poster.
-    let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), REAL_SIDECAR).unwrap();
     run_before(cx, &id);
     run_after(cx, &id);
@@ -535,18 +548,43 @@ fn an_edited_widget_keeps_no_stale_entry_and_after_compile_collects() {
 fn cached_poster_names_the_file_only_once_it_exists() {
     let cx = &Core::default();
     let (id, _root) = project(cx, "cached");
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let demo = l.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    assert!(cached_poster(cx, &id, "main.tex", mesh, &Theme::house()).is_none());
+    assert!(
+        cached_poster(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            mesh,
+            &Theme::house()
+        )
+        .is_none()
+    );
     with_fake(cx);
     run_before(cx, &id);
-    let p = cached_poster(cx, &id, "main.tex", mesh, &Theme::house()).unwrap();
+    let p = cached_poster(
+        cx,
+        &id,
+        Utf8UnixPath::new("main.tex"),
+        mesh,
+        &Theme::house(),
+    )
+    .unwrap();
     assert!(p.ends_with(format!(
         "{CACHE_DIR}/{POSTERS_DIR}/{}.png",
-        poster_key(cx, &id, "main.tex", mesh, &Theme::house()).unwrap()
+        poster_key(cx, &id, Utf8UnixPath::new("main.tex"), mesh, &Theme::house()).unwrap()
     )));
-    assert!(cached_poster(cx, &id, "main.tex", demo, &Theme::house()).is_none());
+    assert!(
+        cached_poster(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            demo,
+            &Theme::house()
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -631,11 +669,13 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     cx.set_poster_renderer(r.clone());
     let before = |cx: &Core| {
         let mut lines = Vec::new();
-        before_compile_at(&base, cx, &id, "main.tex", &mut |l| lines.push(l));
+        before_compile_at(&base, cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
+            lines.push(l)
+        });
         lines
     };
     let demo_w = || {
-        widgets(cx, &id, "main.tex")
+        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
             .unwrap()
             .widgets
             .into_iter()
@@ -685,7 +725,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert!(!r.ran.lock().unwrap().contains(&"fig-demo".to_string()));
     assert!(!marker.exists(), "the unapproved probe ran");
-    let needed = approvals_needed_at(&base, cx, &id, "main.tex");
+    let needed = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(
@@ -693,7 +733,17 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
     assert!(!mapped());
-    assert!(cached_poster_at(&base, cx, &id, "main.tex", &demo_w(), &Theme::house()).is_none());
+    assert!(
+        cached_poster_at(
+            &base,
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            &demo_w(),
+            &Theme::house()
+        )
+        .is_none()
+    );
 
     // Approved: it renders into the cache and is mapped.
     approve();
@@ -706,10 +756,18 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert!(marker.exists() && mapped());
     assert!(
-        approvals_needed_at(&base, cx, &id, "main.tex").is_empty(),
+        approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex")).is_empty(),
         "an approved widget asks nothing"
     );
-    let png = cached_poster_at(&base, cx, &id, "main.tex", &demo_w(), &Theme::house()).unwrap();
+    let png = cached_poster_at(
+        &base,
+        cx,
+        &id,
+        Utf8UnixPath::new("main.tex"),
+        &demo_w(),
+        &Theme::house(),
+    )
+    .unwrap();
     assert!(png.is_file());
 
     // Edited: its old poster stays on disk but is never used for it.
@@ -725,15 +783,27 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert_eq!(r.ran.lock().unwrap().len(), n, "nothing more ran");
     assert_eq!(
-        approvals_needed_at(&base, cx, &id, "main.tex")[0].cause,
+        approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"))[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
     assert!(!marker.exists());
     assert!(png.is_file(), "the old poster is still there");
     assert!(!mapped(), "a cache hit never stands in for the approval");
-    assert!(cached_poster_at(&base, cx, &id, "main.tex", &demo_w(), &Theme::house()).is_none());
+    assert!(
+        cached_poster_at(
+            &base,
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            &demo_w(),
+            &Theme::house()
+        )
+        .is_none()
+    );
     let mut lines = Vec::new();
-    after_compile_at(&base, cx, &id, "main.tex", &mut |l| lines.push(l));
+    after_compile_at(&base, cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
+        lines.push(l)
+    });
     assert!(!mapped(), "{lines:?}");
 
     // Edited back to the approved bytes: the same key again, mapped again
@@ -771,7 +841,7 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
     let (id, root) = project(cx, "html-explicit");
     let base = crate::test_scratch::dir("cache-html-explicit-appdata");
     let _ = std::fs::remove_dir_all(&base);
-    let needed = approvals_needed_at(&base, cx, &id, "main.tex");
+    let needed = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(needed[0].path, "widgets/demo");
@@ -790,9 +860,9 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
         },
     )
     .unwrap();
-    assert!(approvals_needed_at(&base, cx, &id, "main.tex").is_empty());
+    assert!(approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex")).is_empty());
     std::fs::write(root.join("widgets/demo/index.html"), "<p>edited</p>").unwrap();
-    let again = approvals_needed_at(&base, cx, &id, "main.tex");
+    let again = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(
         again[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
@@ -805,12 +875,18 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
 fn an_html_widget_has_no_runtime_key() {
     let cx = &Core::default();
     let (id, _root) = project(cx, "htmlkey");
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let demo = l.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
     assert!(
-        poster_key(cx, &id, "main.tex", demo, &Theme::house())
-            .unwrap_err()
-            .contains("approval digest")
+        poster_key(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            demo,
+            &Theme::house()
+        )
+        .unwrap_err()
+        .contains("approval digest")
     );
     let a = html_key(demo, "widgets/demo", &"a".repeat(64), &Theme::house());
     assert_ne!(
@@ -828,13 +904,20 @@ fn an_html_widget_has_no_runtime_key() {
 fn a_widgets_key_follows_the_papers_theme() {
     let cx = &Core::default();
     let (id, _root) = project(cx, "themekey");
-    let l = widgets(cx, &id, "main.tex").unwrap();
+    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let cream = include_str!("../../../../testdata/theme/cream-times.mfw");
     let cream = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
     assert_ne!(
-        poster_key(cx, &id, "main.tex", mesh, &Theme::house()).unwrap(),
-        poster_key(cx, &id, "main.tex", mesh, &cream).unwrap(),
+        poster_key(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            mesh,
+            &Theme::house()
+        )
+        .unwrap(),
+        poster_key(cx, &id, Utf8UnixPath::new("main.tex"), mesh, &cream).unwrap(),
         "a new page colour renders new posters"
     );
 }
@@ -851,7 +934,7 @@ const GRID_KEY: &str = "0,1,2,3,4,5\n1,2,3,4,5,4\n2,3,4,5,4,3\n3,4,5,4,3,2\n4,5,
 fn custom_setup(name: &str) -> (Core, String, PathBuf, PathBuf) {
     let cx = Core::default();
     let (id, root) = project(&cx, name);
-    let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     let chart = "widget|fig-chart|chart|chart@1|||house||spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
     assert!(side.contains(chart), "the fixture sidecar changed shape");
@@ -925,7 +1008,7 @@ fn custom_revoke(c: &(Core, String, PathBuf, PathBuf)) {
 }
 
 fn custom_widget(c: &(Core, String, PathBuf, PathBuf)) -> Widget {
-    widgets(&c.0, &c.1, "main.tex")
+    widgets(&c.0, &c.1, Utf8UnixPath::new("main.tex"))
         .unwrap()
         .widgets
         .into_iter()
@@ -934,7 +1017,14 @@ fn custom_widget(c: &(Core, String, PathBuf, PathBuf)) -> Widget {
 }
 
 fn custom_key(c: &(Core, String, PathBuf, PathBuf), theme: &Theme) -> Option<(String, String)> {
-    custom_key_now_at(&c.3, &c.0, &c.1, "main.tex", &custom_widget(c), theme)
+    custom_key_now_at(
+        &c.3,
+        &c.0,
+        &c.1,
+        Utf8UnixPath::new("main.tex"),
+        &custom_widget(c),
+        theme,
+    )
 }
 
 #[test]
@@ -953,7 +1043,7 @@ fn a_custom_widget_is_keyed_only_while_its_runtime_is_approved() {
 #[test]
 fn a_custom_widget_with_its_own_poster_has_no_key() {
     let c = custom_setup("custom-key-explicit");
-    let o = crate::outputs::outputs_of(&c.0, &c.1, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&c.0, &c.1, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     std::fs::write(
         o.outdir.join("main.mfw"),
@@ -989,7 +1079,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     assert_ne!(custom_key(&c, &cream).unwrap().0, k0, "theme");
     // New bound options name a poster that does not exist yet (the runtime
     // is untouched, so this stays approved).
-    let o = crate::outputs::outputs_of(&c.0, &c.1, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&c.0, &c.1, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     std::fs::write(
         o.outdir.join("main.mfw"),
@@ -1027,7 +1117,15 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     let manifest = snap.manifest.clone().unwrap();
     let mut other = custom_widget(&c);
     other.runtime = Some("other@1".into());
-    let (kr, _) =
-        custom_material(&c.0, &c.1, "main.tex", &other, &house, &snap, &manifest).unwrap();
+    let (kr, _) = custom_material(
+        &c.0,
+        &c.1,
+        Utf8UnixPath::new("main.tex"),
+        &other,
+        &house,
+        &snap,
+        &manifest,
+    )
+    .unwrap();
     assert_ne!(kr, k1, "ref");
 }
