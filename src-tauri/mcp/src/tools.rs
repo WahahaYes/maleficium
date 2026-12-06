@@ -944,7 +944,7 @@ impl Maleficium {
                     request_id: r.id,
                     pid: r.pid,
                     project: r.project,
-                    file: r.file,
+                    file: r.file.map(|f| f.into_string()),
                     outcome: outcome.to_string(),
                     hint,
                 })))

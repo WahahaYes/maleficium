@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 /// The folder of presence files, under the app-data dir.
 pub const DIR: &str = "maleficium-instances";
@@ -216,8 +217,9 @@ pub struct OpenRequest {
     pub project: String,
     /// A file to bring to the front, relative to the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub file: Option<String>,
+    #[schemars(with = "Option<String>")]
+    #[ts(as = "Option<String>", optional)]
+    pub file: Option<Utf8UnixPathBuf>,
     pub created_ms: u64,
     /// The user's answer; absent while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -320,12 +322,7 @@ pub(crate) fn request_open_at(
             if !abs.starts_with(&canon) || !abs.is_file() {
                 return Err(format!("file `{f}` is not a file in the project"));
             }
-            Some(
-                abs.strip_prefix(&canon)
-                    .unwrap_or(p)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            )
+            Some(crate::fs::rel_to(&canon, &abs).map_err(|e| format!("file `{f}`: {e}"))?)
         }
     };
     if read_request(base, target.pid, now).is_some_and(|r| r.outcome.is_none()) {
@@ -336,7 +333,7 @@ pub(crate) fn request_open_at(
     let r = OpenRequest {
         id: format!("{:x}{:04x}", now, std::process::id() & 0xffff),
         pid: target.pid,
-        project: canon.to_string_lossy().to_string(),
+        project: crate::fs::path_text(&canon)?.to_string(),
         file,
         created_ms: now,
         outcome: None,
@@ -400,6 +397,7 @@ pub(crate) fn requests_at(base: &Path, now: u64) -> Vec<OpenRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use typed_path::Utf8UnixPath;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = crate::test_scratch::dir(name);
@@ -551,7 +549,10 @@ mod tests {
         );
 
         let r = request_open_at(&base, &data, now, None, &p, Some("./ch/intro.tex")).unwrap();
-        assert_eq!(r.file.as_deref(), Some("ch/intro.tex"));
+        assert_eq!(
+            r.file.as_deref().map(Utf8UnixPath::as_str),
+            Some("ch/intro.tex")
+        );
         assert_eq!(pending_at(&base, now).as_ref(), Some(&r));
         assert!(
             request_open_at(&base, &data, now, None, &p, None)

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use ts_rs::TS;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
@@ -79,35 +80,30 @@ pub(crate) fn source_files(root: &Path) -> Result<Vec<String>, String> {
     walk_sources(root, false)
 }
 
-/// Joins path components with `/`.
-fn rel_str(p: &Path) -> String {
-    p.components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// The poster cache files of one `.maleficium` folder: its README, the
 /// posters and the maps (what the package reads), never links.
-fn cache_files(root: &Path, rel: &Path, out: &mut Vec<String>) {
+fn cache_files(root: &Path, rel: &Utf8UnixPath, out: &mut Vec<String>) {
     use crate::widgets::poster::cache::POSTERS_DIR;
-    let dir = root.join(rel);
+    let dir = root.join(rel.as_str());
     if std::fs::symlink_metadata(dir.join("README.md")).is_ok_and(|m| m.file_type().is_file()) {
-        out.push(rel_str(&rel.join("README.md")));
+        out.push(rel.join("README.md").into_string());
     }
     let posters = rel.join(POSTERS_DIR);
-    if !std::fs::symlink_metadata(root.join(&posters)).is_ok_and(|m| m.file_type().is_dir()) {
+    let posters_dir = root.join(posters.as_str());
+    if !std::fs::symlink_metadata(&posters_dir).is_ok_and(|m| m.file_type().is_dir()) {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(root.join(&posters)) else {
+    let Ok(entries) = std::fs::read_dir(&posters_dir) else {
         return;
     };
     for e in entries.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
+        let Some(name) = e.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
         if e.file_type().is_ok_and(|t| t.is_file())
             && (name.ends_with(".png") || name.ends_with(".map"))
         {
-            out.push(rel_str(&posters.join(&name)));
+            out.push(posters.join(&name).into_string());
         }
     }
 }
@@ -116,16 +112,17 @@ fn cache_files(root: &Path, rel: &Path, out: &mut Vec<String>) {
 /// paper exported with it compiles with its posters without the app.
 pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    let mut stack = vec![PathBuf::new()];
+    let mut stack = vec![Utf8UnixPathBuf::new()];
     while let Some(rel) = stack.pop() {
-        let dir = root.join(&rel);
+        let dir = root.join(rel.as_str());
         let entries =
             std::fs::read_dir(&dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
+            let name = entry.file_name();
+            let name = crate::fs::path_text(Path::new(&name))?;
             let Ok(ft) = entry.file_type() else { continue };
-            let child = rel.join(&name);
-            if super::is_hidden_name(&name) {
+            let child = rel.join(name);
+            if super::is_hidden_name(name) {
                 if with_cache && ft.is_dir() && name == crate::widgets::poster::cache::CACHE_DIR {
                     cache_files(root, &child, &mut out);
                 }
@@ -134,7 +131,7 @@ pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>,
             if ft.is_dir() {
                 stack.push(child);
             } else if ft.is_file() {
-                out.push(rel_str(&child));
+                out.push(child.into_string());
             }
         }
     }

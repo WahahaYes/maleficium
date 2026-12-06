@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The committed manifest schema (JSON Schema 2020-12); the bundle spec
 /// points here.
@@ -182,7 +183,7 @@ struct Asset {
     bytes: u64,
     mime: String,
     ext: String,
-    source: Option<String>,
+    source: Option<Utf8UnixPathBuf>,
     url: Option<String>,
     data: Bytes,
 }
@@ -210,7 +211,7 @@ impl Asset {
         o.insert("bytes".into(), self.bytes.into());
         o.insert("mime".into(), self.mime.clone().into());
         if let Some(s) = &self.source {
-            o.insert("source".into(), s.clone().into());
+            o.insert("source".into(), s.as_str().into());
         }
         Value::Object(o)
     }
@@ -560,21 +561,18 @@ fn local_file(
     cx: &Core,
     root_id: &str,
     root: &Path,
-    main_dir_rel: &Path,
+    main_dir_rel: &Utf8UnixPath,
     widget: &str,
     rel: &str,
-) -> Result<(PathBuf, String), String> {
+) -> Result<(PathBuf, Utf8UnixPathBuf), String> {
     let joined = main_dir_rel.join(rel);
-    let canon = crate::fs::resolve_in(cx, root_id, &joined.to_string_lossy())
+    let canon = crate::fs::resolve_in(cx, root_id, joined.as_str())
         .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
     if !canon.is_file() {
         return Err(format!("widget {widget}: {rel} is not a file"));
     }
-    let source = canon
-        .strip_prefix(root)
-        .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
-        .to_string_lossy()
-        .replace('\\', "/");
+    let source =
+        crate::fs::rel_to(root, &canon).map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
     Ok((canon, source))
 }
 
@@ -645,7 +643,7 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
     };
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
-    let main_dir_rel = Path::new(main_rel).parent().unwrap_or(Path::new(""));
+    let main_dir_rel = crate::fs::main_dir(main_rel);
     let remote = option(w, "remote").filter(|u| !custom && !u.is_empty());
     let remote_role = m
         .sources
@@ -701,7 +699,7 @@ struct Plan<'a> {
     root_id: &'a str,
     main_rel: &'a str,
     root: PathBuf,
-    main_dir_rel: PathBuf,
+    main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
     opts: &'a BundleOptions<'a>,
     /// The paper's theme: posters are keyed by it.
@@ -909,12 +907,12 @@ impl Plan<'_> {
             .push(id.to_string());
     }
 
-    fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, String), String> {
+    fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, Utf8UnixPathBuf), String> {
         local_file(
             self.cx,
             self.root_id,
             &self.root,
-            &self.main_dir_rel,
+            self.main_dir_rel,
             widget,
             rel,
         )
@@ -2406,10 +2404,7 @@ fn export_inner(
         root_id,
         main_rel,
         root: root.clone(),
-        main_dir_rel: Path::new(main_rel)
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default(),
+        main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
         opts,
         theme: &theme,
@@ -2450,7 +2445,7 @@ fn export_inner(
         .collect();
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
-        match crate::reader_style::load(cx, root_id, &plan.main_dir_rel, style) {
+        match crate::reader_style::load(cx, root_id, plan.main_dir_rel, style) {
             Ok(css) => {
                 // Its tokens are already in `theme` (widgets::read); say
                 // which declarations the widgets do not get.
@@ -2471,7 +2466,7 @@ fn export_inner(
         .strip_suffix(".tex")
         .unwrap_or(&o.main_file)
         .to_string();
-    let tex = std::fs::read_to_string(root.join(&plan.main_dir_rel).join(&o.main_file))
+    let tex = std::fs::read_to_string(o.dir.join(&o.main_file))
         .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
     let meta = paper_meta(&tex, &stem, &mut plan.warnings);
 

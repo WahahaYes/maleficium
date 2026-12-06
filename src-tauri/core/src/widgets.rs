@@ -805,19 +805,19 @@ pub(crate) fn declared_origins(
 fn bundle_csp(
     cx: &Core,
     root_id: &str,
-    main_dir_rel: &std::path::Path,
+    main_dir_rel: &typed_path::Utf8UnixPath,
     id: &str,
     bundle: &str,
 ) -> Result<Option<WidgetCsp>, String> {
     let dir_rel = main_dir_rel.join(bundle);
-    let dir = crate::fs::resolve_in(cx, root_id, &dir_rel.to_string_lossy())
+    let dir = crate::fs::resolve_in(cx, root_id, dir_rel.as_str())
         .map_err(|e| format!("widget {id}: bundle folder {bundle}: {e}"))?;
     let manifest = dir.join(BUNDLE_MANIFEST);
     if std::fs::symlink_metadata(&manifest).is_err() {
         return Ok(None);
     }
     let rel = dir_rel.join(BUNDLE_MANIFEST);
-    let path = crate::fs::resolve_in(cx, root_id, &rel.to_string_lossy())
+    let path = crate::fs::resolve_in(cx, root_id, rel.as_str())
         .map_err(|e| format!("widget {id}: {BUNDLE_MANIFEST}: {e}"))?;
     use std::io::Read as _;
     let cant = |e: std::io::Error| format!("widget {id}: cannot read {BUNDLE_MANIFEST}: {e}");
@@ -999,16 +999,13 @@ pub fn read(
         Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
     };
 
-    let main_dir_rel = std::path::Path::new(main_rel)
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default();
+    let main_dir_rel = crate::fs::main_dir(main_rel);
     let mut out = Vec::new();
     let mut theme = sidecar.theme.unwrap_or_else(crate::theme::Theme::house);
     // The reader stylesheet's tokens reach the widgets and their posters as
     // they reach the page; one the page refuses changes nothing here either.
     if let Some(style) = theme.style.clone()
-        && let Ok(css) = crate::reader_style::load(cx, root_id, &main_dir_rel, &style)
+        && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
     {
         theme = theme.restyled(&crate::reader_style::tokens(&css));
     }
@@ -1019,7 +1016,7 @@ pub fn read(
                     let file = bundle_csp(
                         cx,
                         root_id,
-                        &main_dir_rel,
+                        main_dir_rel,
                         &r.id,
                         s.path.trim_end_matches('/'),
                     )?;

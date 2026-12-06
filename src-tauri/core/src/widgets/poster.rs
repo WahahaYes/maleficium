@@ -279,13 +279,10 @@ fn read_sources(
         .kind
         .builtin()
         .ok_or_else(|| format!("widget {id}: only a built-in's sources are read here"))?;
-    let main_dir = Path::new(main_rel)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+    let main_dir = crate::fs::main_dir(main_rel);
     let mut out = Vec::new();
     for (key, s) in crate::runtimes::bind(w, &b.manifest)?.sources {
-        let path = crate::fs::resolve_in(cx, root_id, &main_dir.join(&s.path).to_string_lossy())
+        let path = crate::fs::resolve_in(cx, root_id, main_dir.join(&s.path).as_str())
             .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
@@ -603,19 +600,12 @@ fn custom_job(
         Some(WidgetApprovalStatus::Approved(_)) => {
             let bound =
                 crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
-            let main_dir = Path::new(&req.main_rel)
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default();
+            let main_dir = crate::fs::main_dir(&req.main_rel);
             let mut sources = Vec::new();
             let mut meta = Map::new();
             for (role, s) in &bound.sources {
-                let path = crate::fs::resolve_in(
-                    cx,
-                    &req.root_id,
-                    &main_dir.join(&s.path).to_string_lossy(),
-                )
-                .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
+                let path = crate::fs::resolve_in(cx, &req.root_id, main_dir.join(&s.path).as_str())
+                    .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
                 crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;

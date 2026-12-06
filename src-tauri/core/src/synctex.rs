@@ -125,13 +125,9 @@ fn rel_in_root(root: &Path, main_dir: &Path, input: &str) -> Option<String> {
         main_dir.join(p)
     };
     let canon = dunce::canonicalize(&abs).ok()?;
-    let rel = canon.strip_prefix(root).ok()?;
-    Some(
-        rel.components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
-    )
+    crate::fs::rel_to(root, &canon)
+        .ok()
+        .map(|r| r.into_string())
 }
 
 fn parse_inverse(text: &str, root: &Path, main_dir: &Path) -> InverseHit {

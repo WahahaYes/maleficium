@@ -102,13 +102,10 @@ impl WidgetTarget {
             .iter()
             .find(|s| s.role == "bundle")
             .ok_or_else(|| format!("widget {}: an html widget records no bundle", w.id))?;
-        let dir = Path::new(main_rel)
-            .parent()
-            .unwrap_or(Path::new(""))
-            .join(bundle.path.trim_end_matches('/'));
+        let dir = crate::fs::main_dir(main_rel).join(bundle.path.trim_end_matches('/'));
         Ok(Some(Self {
             id: w.id.clone(),
-            path: dir.to_string_lossy().replace('\\', "/"),
+            path: dir.into_string(),
             option_origins: crate::widgets::option_origins(&w.options),
         }))
     }
@@ -513,23 +510,11 @@ fn walk(
 
 /// The canonical folder relative to the canonical root, `/`-separated.
 fn rel_key(root: &Path, dir: &Path) -> Result<String, String> {
-    let rel = dir
-        .strip_prefix(root)
-        .map_err(|_| "the widget folder is outside the project".to_string())?;
-    let mut parts = Vec::new();
-    for c in rel.components() {
-        match c {
-            std::path::Component::Normal(s) => parts.push(
-                s.to_str()
-                    .ok_or_else(|| "the widget folder's path is not UTF-8".to_string())?,
-            ),
-            _ => return Err("the widget folder's path is not plain".to_string()),
-        }
-    }
-    Ok(if parts.is_empty() {
+    let rel = crate::fs::rel_to(root, dir)?;
+    Ok(if rel.as_str().is_empty() {
         ".".to_string()
     } else {
-        parts.join("/")
+        rel.into_string()
     })
 }
 

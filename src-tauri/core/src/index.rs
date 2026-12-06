@@ -57,12 +57,8 @@ fn live_of(cx: &Core, root_id: &str) -> Arc<Mutex<Live>> {
 }
 
 fn rel_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = abs.strip_prefix(root).ok()?;
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let rel = crate::fs::rel_to(root, abs).ok()?;
+    (!rel.as_str().is_empty()).then(|| rel.into_string())
 }
 
 /// True when any segment of `rel` is a name listings hide.

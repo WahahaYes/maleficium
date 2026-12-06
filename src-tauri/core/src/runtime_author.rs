@@ -285,11 +285,7 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
             if meta.is_dir() {
                 stack.push(p);
             } else if meta.is_file() {
-                let rel = p
-                    .strip_prefix(dir)
-                    .map_err(|_| format!("{} left its folder", p.display()))?
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let rel = crate::fs::rel_to(dir, &p)?.into_string();
                 total += meta.len();
                 if total > MAX_PACKAGE_BYTES {
                     return Err("the package is larger than 64 MiB".to_string());

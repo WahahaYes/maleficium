@@ -117,13 +117,7 @@ fn files_under(dir: &Path) -> Vec<String> {
             if e.file_type().unwrap().is_dir() {
                 walk(base, &e.path(), out);
             } else {
-                out.push(
-                    e.path()
-                        .strip_prefix(base)
-                        .unwrap()
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                );
+                out.push(crate::fs::rel_to(base, &e.path()).unwrap().into_string());
             }
         }
     }

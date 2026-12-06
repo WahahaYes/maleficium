@@ -10,7 +10,6 @@
 use crate::Core;
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use maleficium_index::ProjectIndex;
 pub use maleficium_index::graph::GraphEdge;
@@ -128,16 +127,6 @@ pub struct Diagnostics {
     pub compiled: bool,
 }
 
-/// Root-relative `/`-string of a path already inside `root`.
-fn rel_of(root: &Path, abs: &Path) -> String {
-    abs.strip_prefix(root)
-        .unwrap_or(abs)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// The canonical root-relative path of an existing main file.
 fn main_of(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
     let root = super::fs::session_root(cx, root_id)?;
@@ -145,7 +134,7 @@ fn main_of(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
     if !abs.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    Ok(rel_of(&root, &abs))
+    Ok(super::fs::rel_to(&root, &abs)?.into_string())
 }
 
 /// Symbols of every reachable TeX file, in graph order.
@@ -172,7 +161,7 @@ fn cap<T>(v: &mut Vec<T>) -> usize {
 pub fn outline_of(cx: &Core, root_id: &str, rel: &str) -> Result<OutlineDoc, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let abs = super::fs::resolve_in(cx, root_id, rel)?;
-    let rel = rel_of(&root, &abs);
+    let rel = super::fs::rel_to(&root, &abs)?.into_string();
     super::index::with(cx, root_id, |l| {
         let f = l
             .index
@@ -423,7 +412,7 @@ pub fn diagnostics(
 ) -> Result<Diagnostics, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
-    let main = rel_of(&root, &o.dir.join(&o.main_file));
+    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?.into_string();
     if !super::log_file(&o.outdir, &o.main_file).is_file() {
         return Ok(Diagnostics {
             source: "disk".into(),

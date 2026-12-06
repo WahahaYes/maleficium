@@ -260,17 +260,14 @@ fn custom_material(
 ) -> Result<(String, String), String> {
     let reference = w.runtime.clone().unwrap_or_default();
     let bound = crate::runtimes::bind(w, manifest)?;
-    let main_dir = Path::new(main_rel)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+    let main_dir = crate::fs::main_dir(main_rel);
     let mut sources: Vec<KeySource> = vec![(
         "runtime".to_string(),
         reference.clone(),
         snap.digest.as_bytes().to_vec(),
     )];
     for (role, s) in &bound.sources {
-        let path = crate::fs::resolve_in(cx, root_id, &main_dir.join(&s.path).to_string_lossy())
+        let path = crate::fs::resolve_in(cx, root_id, main_dir.join(&s.path).as_str())
             .map_err(|e| format!("widget {}: {}: {e}", w.id, s.path))?;
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("widget {}: cannot read {}: {e}", w.id, s.path))?;
