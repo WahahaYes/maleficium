@@ -40,6 +40,9 @@ inputs:
   rust-save:
     description: Whether rust-cache may save (pass 'true' only where main seeds the cache)
     default: 'false'
+  rust-targets:
+    description: Extra targets for the app's toolchain, comma-separated (empty for the host only)
+    default: ''
 runs:
   using: composite
   steps:
@@ -105,6 +108,7 @@ runs:
       with:
         toolchain: ${{ steps.pins.outputs.channel }}
         components: ${{ steps.pins.outputs.components }}
+        targets: ${{ inputs.rust-targets }}
     - name: Engine toolchain (src-tauri/engine/rust-toolchain.toml)
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
