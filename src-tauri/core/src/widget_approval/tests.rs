@@ -234,7 +234,7 @@ fn a_widget_path_outside_the_project_is_refused() {
     for path in bad {
         let t = WidgetTarget {
             id: "fig-demo".into(),
-            path: path.clone(),
+            path: Utf8UnixPathBuf::from(path.as_str()),
             option_origins: Default::default(),
         };
         assert!(check_at(&p.base, &p.cx, &p.id, &t).is_err(), "{path:?}");

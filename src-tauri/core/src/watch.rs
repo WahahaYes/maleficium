@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_events::WatchChange;
 use notify::event::{ModifyKind, RenameMode};
@@ -35,7 +36,8 @@ use crate::Core;
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchEvent {
-    pub rel: String,
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub change: WatchChange,
 }
 
@@ -370,7 +372,10 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
         if rel.split('/').any(crate::is_hidden_name) {
             continue;
         }
-        queue.push_back(WatchEvent { rel, change });
+        queue.push_back(WatchEvent {
+            rel: Utf8UnixPathBuf::from(rel),
+            change,
+        });
         while queue.len() > MAX_QUEUED {
             queue.pop_front();
         }
@@ -515,7 +520,8 @@ mod tests {
         }
         assert!(got.iter().any(|e| e.rel == "seen.tex"), "{got:?}");
         assert!(
-            !got.iter().any(|e| e.rel.starts_with(".maleficium")),
+            !got.iter()
+                .any(|e| e.rel.as_str().starts_with(".maleficium")),
             "cache write queued in {got:?}"
         );
         stop(cx, &id).unwrap();

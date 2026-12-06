@@ -9,7 +9,7 @@
 //! `html` widget is its bundle's `widget.json`, read from inside the project.
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub mod params;
 pub mod poster;
@@ -147,7 +147,9 @@ pub struct WidgetRect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct WidgetSource {
     pub role: String,
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
 }
 
 /// A runtime option as the document gave it (`height` in pt, `pdfrows`,
@@ -567,9 +569,12 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
                 .map(|(role, path)| match unhooked {
                     Some(b) if role == crate::runtimes::PRIMARY => WidgetSource {
                         role: b.manifest.primary_role().to_string(),
-                        path,
+                        path: Utf8UnixPathBuf::from(path),
                     },
-                    _ => WidgetSource { role, path },
+                    _ => WidgetSource {
+                        role,
+                        path: Utf8UnixPathBuf::from(path),
+                    },
                 })
                 .collect(),
             options: pairs(f[9], "option", id)?
@@ -1021,7 +1026,7 @@ pub fn read(
                         root_id,
                         main_dir_rel,
                         &r.id,
-                        s.path.trim_end_matches('/'),
+                        s.path.as_str().trim_end_matches('/'),
                     )?;
                     let all = declared_origins(
                         &r.id,
@@ -1111,7 +1116,7 @@ pub fn event(
             EventKind::Error,
             format!("widgets of {main_rel} unavailable"),
             AppEvent::WidgetsFailed {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 error: e.chars().take(300).collect(),
             },
         ),

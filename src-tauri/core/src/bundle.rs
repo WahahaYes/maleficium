@@ -661,7 +661,7 @@ pub fn check_widget(
     }
     let declared = option(w, "sha256").filter(|s| !s.is_empty());
     for (key, s) in &bound.sources {
-        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, &s.path)?;
+        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, s.path.as_str())?;
         if custom {
             let bytes = std::fs::metadata(&canon)
                 .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
@@ -1275,11 +1275,11 @@ fn plan_runtime(
     let mut remote_local: Option<&str> = None;
     for (key, s) in &bound.sources {
         if remote.is_some() && remote_role == Some(s.role.as_str()) {
-            remote_local = Some(&s.path);
+            remote_local = Some(s.path.as_str());
             continue;
         }
         let asset = format!("{id}-{key}");
-        p.add_local(asset.clone(), &id, &s.path, inline_opt)?;
+        p.add_local(asset.clone(), &id, s.path.as_str(), inline_opt)?;
         // A package's caps hold its sources; a built-in is trusted.
         if builtin.is_none() {
             let bytes = p.assets.get(&asset).map_or(0, |a| a.bytes);
@@ -2956,7 +2956,7 @@ pub fn event(
                 b.path
             ),
             AppEvent::BundleExported {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 profile,
                 path: b.path.clone(),
                 bytes: b.bytes,
@@ -2968,7 +2968,7 @@ pub fn event(
             EventKind::Error,
             format!("bundle export of {main_rel} refused"),
             AppEvent::BundleFailed {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 profile,
                 error: e.chars().take(300).collect(),
             },

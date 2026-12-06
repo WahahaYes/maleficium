@@ -4,7 +4,7 @@
 //! are derived here, and results cross back as root-relative paths.
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,9 @@ pub struct ForwardHit {
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InverseHit {
-    pub rel_path: Option<String>,
+    #[schemars(with = "Option<String>")]
+    #[ts(as = "Option<String>")]
+    pub rel_path: Option<Utf8UnixPathBuf>,
     pub line: Option<u32>,
 }
 
@@ -133,7 +135,8 @@ fn rel_in_root(root: &Path, main_dir: &Path, input: &str) -> Option<String> {
 
 fn parse_inverse(text: &str, root: &Path, main_dir: &Path) -> InverseHit {
     InverseHit {
-        rel_path: field(text, "Input").and_then(|i| rel_in_root(root, main_dir, i)),
+        rel_path: (field(text, "Input").and_then(|i| rel_in_root(root, main_dir, i)))
+            .map(Utf8UnixPathBuf::from),
         line: field(text, "Line").and_then(|v| v.parse::<u32>().ok()),
     }
 }
@@ -286,7 +289,7 @@ mod tests {
             }
         );
         let rel = parse_inverse("Input:./ch/a.tex\nLine:2", &root, &root);
-        assert_eq!(rel.rel_path.as_deref(), Some("ch/a.tex"));
+        assert_eq!(rel.rel_path.as_deref(), Some(Utf8UnixPath::new("ch/a.tex")));
         let outside = parse_inverse("Input:/etc/hostname\nLine:1", &root, &root);
         assert_eq!(
             outside,

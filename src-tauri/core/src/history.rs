@@ -7,7 +7,7 @@
 //! project's history dir serializes writers across processes.
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -351,7 +351,7 @@ impl Store {
                     .unwrap_or_default(),
             };
             members.push(BatchFile {
-                rel: rel.clone(),
+                rel: Utf8UnixPathBuf::from(rel.as_str()),
                 rev,
             });
         }
@@ -503,8 +503,8 @@ pub fn restore_batch(cx: &Core, root_id: &str, batch: &str) -> Result<Vec<BatchF
     }
     let mut done = Vec::new();
     for f in files {
-        let abs = super::resolve_read(cx, root_id, &f.rel)?;
-        if let Some(bytes) = restore_to(&store, &f.rel, &f.rev, &abs) {
+        let abs = super::resolve_read(cx, root_id, f.rel.as_str())?;
+        if let Some(bytes) = restore_to(&store, f.rel.as_str(), &f.rev, &abs) {
             super::watch::mark_written(cx, &abs, &bytes);
             done.push(f);
         }
@@ -728,9 +728,9 @@ mod tests {
         );
         assert_eq!(s.list("b.tex")[0].batch.as_deref(), Some(id.as_str()));
         for f in &members {
-            let abs = dir.join(&f.rel);
+            let abs = dir.join(f.rel.as_str());
             std::fs::write(&abs, b"replaced").unwrap();
-            restore_to(&s, &f.rel, &f.rev, &abs).unwrap();
+            restore_to(&s, f.rel.as_str(), &f.rev, &abs).unwrap();
         }
         assert_eq!(std::fs::read(dir.join("a.tex")).unwrap(), b"a0");
         assert_eq!(std::fs::read(dir.join("b.tex")).unwrap(), b"b0");

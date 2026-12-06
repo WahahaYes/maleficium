@@ -1328,7 +1328,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     let ExportWriteOut::Exported(zip) = zip.0 else {
         panic!("zip returns what it wrote");
     };
-    assert!(zip.files.contains(&"main.tex".to_string()));
+    assert!(zip.files.iter().any(|f| f.as_str() == "main.tex"));
     assert!(std::path::Path::new(&zip_dest).is_file());
 
     let stamp = m
@@ -1391,7 +1391,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     };
     assert!(
         std::path::Path::new(&created.root)
-            .join(&created.main)
+            .join(created.main.as_str())
             .is_file()
     );
 
@@ -2387,7 +2387,7 @@ fn scaffold_validates_per_action() {
     };
     assert!(
         std::path::Path::new(&created.root)
-            .join(&created.main)
+            .join(created.main.as_str())
             .is_file()
     );
     let err = create(Some("welcome"), Some(&parent), Some("p1"))
@@ -2408,7 +2408,7 @@ fn scaffold_validates_per_action() {
         }))
     };
     let (canon, root_id) = core::grant_project(&m.cx, &created.root).unwrap();
-    let err = add(Some(&root_id), Some(&created.main))
+    let err = add(Some(&root_id), Some(created.main.as_str()))
         .err()
         .expect("the welcome project already has the package");
     assert!(err.contains("already exists"), "{err}");
@@ -2417,7 +2417,7 @@ fn scaffold_validates_per_action() {
         .err()
         .expect("add without a main file fails");
     assert!(err.contains("main_rel"), "{err}");
-    let added = add(Some(&root_id), Some(&created.main))
+    let added = add(Some(&root_id), Some(created.main.as_str()))
         .expect("an add adds")
         .0;
     let ScaffoldOut::Added(added) = added else {

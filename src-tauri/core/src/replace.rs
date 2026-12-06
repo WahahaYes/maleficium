@@ -153,7 +153,7 @@ pub fn apply(
 /// Undo a replace: every file of the batch back on disk as it was before.
 pub fn undo(cx: &Core, root_id: &str, batch: &str) -> Result<Vec<BatchFile>, String> {
     let done = super::history::restore_batch(cx, root_id, batch)?;
-    let rels: Vec<String> = done.iter().map(|f| f.rel.clone()).collect();
+    let rels: Vec<_> = done.iter().map(|f| f.rel.clone()).collect();
     super::index::touch(cx, root_id, &rels)?;
     Ok(done)
 }

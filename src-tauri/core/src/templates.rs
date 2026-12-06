@@ -3,7 +3,7 @@
 //! saving or importing a template writes only under app data.
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,9 @@ pub struct TemplateInfo {
     pub description: String,
     pub category: String,
     /// Root-relative main file.
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
     /// Saved or imported by the user (under app data), not bundled.
     #[serde(default)]
     pub user: bool,
@@ -48,7 +50,9 @@ pub struct Created {
     /// Absolute path of the new project folder.
     pub root: String,
     /// Root-relative main file.
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
 }
 
 /// Where the user's own templates live, under an app-data base.
@@ -228,7 +232,7 @@ pub fn welcome() -> Result<Created, String> {
 fn welcome_in(base: &Path) -> Result<Created, String> {
     let dir = welcome_dir(base);
     let (info, files) = load(base, WELCOME)?;
-    if !dir.join(&info.main).is_file() {
+    if !dir.join(info.main.as_str()).is_file() {
         write_into(&dir, &files)?;
     }
     Ok(Created {
@@ -244,7 +248,7 @@ fn store_template(base: &Path, src: &Path, info: TemplateInfo) -> Result<Templat
         return Err(format!("a template named {} already exists", info.id));
     }
     let sources = super::export::source_files(src)?;
-    if !sources.contains(&info.main) {
+    if !sources.iter().any(|s| s == info.main.as_str()) {
         return Err(format!("{} is not a file of this project", info.main));
     }
     let mut files = Vec::with_capacity(sources.len() + 1);
@@ -366,7 +370,7 @@ mod tests {
             assert!(!t.name.is_empty() && !t.description.is_empty() && !t.category.is_empty());
             let (_, files) = load(&tmp("load"), &t.id).unwrap();
             assert!(
-                files.iter().any(|(r, _)| *r == t.main),
+                files.iter().any(|(r, _)| r.as_str() == t.main.as_str()),
                 "{} lacks its main",
                 t.id
             );
@@ -546,7 +550,7 @@ mod tests {
         let base = tmp("welcome");
         let c = welcome_in(&base).unwrap();
         assert!(PathBuf::from(&c.root).starts_with(&base));
-        let main = PathBuf::from(&c.root).join(&c.main);
+        let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
         assert_eq!(welcome_in(&base).unwrap(), c);
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "edited");

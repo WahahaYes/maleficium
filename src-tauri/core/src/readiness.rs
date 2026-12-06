@@ -3,6 +3,7 @@
 //! project's dependencies, and read back as the state the badge shows.
 
 use std::path::{Path, PathBuf};
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_events::{OfflineReadiness, OfflineState};
 use maleficium_structure::{ExternalNeeds, MissingDependency, MissingReason};
@@ -17,7 +18,7 @@ pub struct Record {
     /// The pinned digest the record was made against.
     pub digest: String,
     /// Root-relative main file of the last compile.
-    pub main: String,
+    pub main: Utf8UnixPathBuf,
     /// The last compile succeeded from the cache alone.
     pub offline_ok: bool,
     /// Content revision of the document the last offline success compiled.

@@ -214,7 +214,7 @@ pub fn poster_key(
         .ok_or_else(|| format!("widget {}: no {runtime} runtime in this build", w.id))?;
     let sources: Vec<KeySource> = read_sources(cx, root_id, main_rel, w)?
         .into_iter()
-        .map(|(k, s, b)| (k, s.path.clone(), b))
+        .map(|(k, s, b)| (k, s.path.to_string(), b))
         .collect();
     Ok(digest(
         kind,
@@ -272,7 +272,7 @@ fn custom_material(
             .map_err(|e| format!("widget {}: {}: {e}", w.id, s.path))?;
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("widget {}: cannot read {}: {e}", w.id, s.path))?;
-        sources.push((role.clone(), s.path.clone(), bytes));
+        sources.push((role.clone(), s.path.to_string(), bytes));
     }
     let options: Vec<(String, String)> = bound
         .options
@@ -319,7 +319,10 @@ fn keyed(
     Ok(match checked.status {
         WidgetApprovalStatus::Approved(_) => {
             let d = checked.snapshot.digest;
-            Keyed::Key(html_key(w, &checked.snapshot.path, &d, theme), Some(d))
+            Keyed::Key(
+                html_key(w, checked.snapshot.path.as_str(), &d, theme),
+                Some(d),
+            )
         }
         WidgetApprovalStatus::ApprovalRequired(r) => Keyed::Approval(Box::new(r)),
     })
@@ -851,7 +854,7 @@ fn before_compile_inner(
             .iter()
             .map(|w| PosterRequest {
                 root_id: root_id.to_string(),
-                main_rel: main_rel.to_string(),
+                main_rel: main_rel.to_owned(),
                 widget_id: w.widget.id.clone(),
                 out_path: w.png.to_string_lossy().into_owned(),
                 timeout_ms: w.digest.as_ref().map(|_| {

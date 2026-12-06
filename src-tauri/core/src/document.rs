@@ -18,7 +18,7 @@
 //! widgets (their kind).
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -109,7 +109,9 @@ pub struct WidgetRef {
 pub struct DocumentStructure {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
     pub sections: Vec<Section>,
     pub theorems: Vec<Theorem>,
     pub equations: Vec<Equation>,
@@ -426,7 +428,7 @@ pub fn document_structure(
             ("document", rel.as_str()),
             ("article", html.as_str()),
         ]),
-        main: rel,
+        main: Utf8UnixPathBuf::from(rel),
         sections: p.sections,
         theorems: p.theorems,
         equations: p.equations,

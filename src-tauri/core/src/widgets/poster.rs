@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The time limit when a request gives none, and the bounds of one it gives.
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
@@ -90,7 +90,9 @@ const TEST_HANG_HOST: &str = include_str!("../../testdata/runtimes/hang-host.htm
 pub struct PosterRequest {
     pub root_id: String,
     /// The compiled main file, relative to the root.
-    pub main_rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main_rel: Utf8UnixPathBuf,
     pub widget_id: String,
     /// Absolute path of the PNG to write; its folder must exist.
     pub out_path: String,

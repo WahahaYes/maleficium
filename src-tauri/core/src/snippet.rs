@@ -31,7 +31,8 @@ pub struct Region {
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceExcerpt {
-    pub rel: String,
+    #[schemars(with = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
     /// Lines `first_line`.. of `rel`, the target line among them.
     pub first_line: u32,
@@ -50,7 +51,8 @@ pub struct ImageInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Snippet {
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     /// The page shown, 1-based, and how many the pdf has.
     pub page: u32,
     pub pages: u32,
@@ -168,7 +170,7 @@ pub fn snippet(
     }
 
     Ok(Snippet {
-        main: main_rel.to_string(),
+        main: main_rel.to_owned(),
         page,
         pages,
         region,
@@ -185,7 +187,8 @@ pub fn snippet(
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Rendered {
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     pub page: u32,
     pub pages: u32,
     pub region: Option<Region>,
@@ -229,7 +232,7 @@ pub fn render_page(
     }))
     .map_err(|_| format!("the renderer failed on page {}", page))??;
     Ok(Rendered {
-        main: main_rel.to_string(),
+        main: main_rel.to_owned(),
         page,
         pages,
         region,
@@ -348,7 +351,7 @@ fn excerpt(rel: &str, text: &str, line: u32) -> SourceExcerpt {
         excerpt.truncate(cut);
     }
     SourceExcerpt {
-        rel: rel.to_string(),
+        rel: Utf8UnixPathBuf::from(rel),
         line,
         first_line,
         excerpt,

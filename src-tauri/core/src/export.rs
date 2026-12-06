@@ -19,7 +19,9 @@ pub struct Exported {
     pub path: String,
     pub bytes: u64,
     /// Root-relative paths packed (zip only; empty for a pdf).
-    pub files: Vec<String>,
+    #[schemars(with = "Vec<String>")]
+    #[ts(as = "Vec<String>")]
+    pub files: Vec<Utf8UnixPathBuf>,
 }
 
 /// An absolute destination whose directory exists, outside the root. The
@@ -157,7 +159,7 @@ pub fn export_zip(cx: &Core, root_id: &str, dest: &str) -> Result<Exported, Stri
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
         bytes: zip.len() as u64,
-        files,
+        files: files.into_iter().map(Utf8UnixPathBuf::from).collect(),
     })
 }
 
