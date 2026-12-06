@@ -281,7 +281,7 @@ pub fn overlay(
 ) -> Result<(), String> {
     crate::guard::reject_empty_nul(rel.as_str())?;
     // Components, not a `/` split: on Windows `a\..\..` climbs too.
-    let escapes = Path::new(rel)
+    let escapes = Path::new(rel.as_str())
         .components()
         .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
     if escapes {

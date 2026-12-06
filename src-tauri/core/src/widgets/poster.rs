@@ -362,11 +362,11 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
     let mut sources = Vec::new();
     let mut meta = Map::new();
     for (key, s, bytes) in read_sources(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel), w)? {
-        let name = Path::new(&s.path)
+        let name = Path::new(s.path.as_str())
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| key.clone());
-        let ext = Path::new(&s.path)
+        let ext = Path::new(s.path.as_str())
             .extension()
             .map(|e| e.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -612,11 +612,11 @@ fn custom_job(
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
                 crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
-                let name = Path::new(&s.path)
+                let name = Path::new(s.path.as_str())
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| role.clone());
-                let ext = Path::new(&s.path)
+                let ext = Path::new(s.path.as_str())
                     .extension()
                     .map(|e| e.to_string_lossy().into_owned())
                     .unwrap_or_default();
