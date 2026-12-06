@@ -237,6 +237,7 @@ impl Store {
     fn sweep(&self, index: &Index, touched: &HashSet<String>) {
         let live = live_hashes(index);
         for h in touched.difference(&live) {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves an unreferenced blob that no revision reads
             let _ = std::fs::remove_file(self.blob_path(h));
         }
     }

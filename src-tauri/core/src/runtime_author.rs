@@ -473,6 +473,7 @@ pub(crate) fn install_from(
         crate::fs::rename_path(cx, root_id, &staging, &rel)
     };
     if let Err(e) = write() {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the hidden staging folder, which the next install of this runtime clears first
         let _ = crate::fs::remove_path(cx, root_id, &staging, true);
         return Err(format!("installing {reference} failed: {e}"));
     }

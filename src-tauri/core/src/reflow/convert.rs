@@ -73,7 +73,9 @@ pub fn cancel(cx: &Core) -> Result<String, String> {
     let mut killed = 0;
     for (_, slot) in slots {
         if let Some(mut c) = slot.lock().unwrap().take() {
+            // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
             let _ = c.kill();
+            // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the conversion reads as cancelled regardless
             let _ = c.wait();
             killed += 1;
         }
@@ -87,6 +89,7 @@ pub fn cancel(cx: &Core) -> Result<String, String> {
 
 /// The exit hook: kill and reap every running conversion.
 pub fn shutdown(cx: &Core) {
+    // necro-allow rust/swallowed-error: cancel's only error is that no conversion is running, which leaves nothing to shut down
     let _ = cancel(cx);
 }
 
@@ -186,7 +189,9 @@ fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(),
             Ok(None) if std::time::Instant::now() < deadline => {}
             _ => {
                 let mut c = guard.take().expect("checked above");
+                // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
                 let _ = c.kill();
+                // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the conversion reads as timed out regardless
                 let _ = c.wait();
                 break JobStatus::TimedOut;
             }

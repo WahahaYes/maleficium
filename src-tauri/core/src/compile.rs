@@ -243,8 +243,10 @@ pub fn settle(
         main: main_rel,
         revision,
     };
-    if let Some(r) = readiness::next(readiness::load(&root), outcome) {
-        let _ = readiness::store(&root, &r);
+    if let Some(r) = readiness::next(readiness::load(&root), outcome)
+        && let Err(e) = readiness::store(&root, &r)
+    {
+        eprintln!("readiness record not kept: {e}");
     }
 }
 
@@ -427,6 +429,7 @@ pub fn cancel_current(cx: &Core) -> Result<String, String> {
 pub fn shutdown(cx: &Core) {
     let ids: Vec<String> = cx.jobs().live.lock().unwrap().keys().cloned().collect();
     for id in ids {
+        // necro-allow rust/swallowed-error: cancel refuses only a job that finished or left the registry, which has no child left to kill
         let _ = cancel(cx, &id);
     }
     *cx.jobs().current.lock().unwrap() = None;
@@ -541,8 +544,11 @@ pub fn run(
                 if c.status == JobStatus::Success {
                     posters::after_compile(cx, &root_id, &rel, &mut |text| on_line(&status(text)));
                     // No window hears this run: the log carries the request.
-                    let _ =
-                        crate::eventlog::append(&approval_events(cx, &root_id, &rel, Actor::Agent));
+                    if let Err(e) =
+                        crate::eventlog::append(&approval_events(cx, &root_id, &rel, Actor::Agent))
+                    {
+                        eprintln!("approval request not logged: {e}");
+                    }
                 }
                 // The record keeps the whole stream: every run and status line.
                 let (lines, progress) = cx
@@ -582,6 +588,7 @@ pub fn run(
             job.lines = record.lines.clone();
             job.done.store(true, Ordering::SeqCst);
             if let Some(tx) = job.done_tx.take() {
+                // necro-allow rust/swallowed-error: the receiver lives in this same job entry, held here under the lock, so the send cannot fail
                 let _ = tx.send(record);
             }
         }
@@ -608,7 +615,7 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
                 return Ok(record);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
-                let _ = job.done_rx.insert(rx);
+                job.done_rx = Some(rx);
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 let record = JobRecord {
@@ -649,7 +656,9 @@ pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
     }
     job.cancelled.store(true, Ordering::SeqCst);
     if let Some(mut c) = job.child.lock().unwrap().take() {
+        // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
         let _ = c.kill();
+        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the job reads as cancelled regardless
         let _ = c.wait();
     }
     Ok(String::from("cancelled"))

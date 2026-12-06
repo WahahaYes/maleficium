@@ -114,7 +114,9 @@ pub(crate) fn heartbeat_at(base: &Path) {
     let Ok(mut cur) = CURRENT.lock() else { return };
     if let Some(p) = cur.as_mut() {
         p.updated_ms = now_ms();
-        let _ = write(base, p);
+        if let Err(e) = write(base, p) {
+            eprintln!("presence heartbeat not written: {e}");
+        }
     }
 }
 
@@ -127,6 +129,7 @@ pub(crate) fn withdraw_at(base: &Path) {
     if let Ok(mut cur) = CURRENT.lock() {
         *cur = None;
     }
+    // necro-allow rust/swallowed-error: best-effort cleanup; a leftover file stops being refreshed, reads as stale and the next reader removes it
     let _ = std::fs::remove_file(file_of(base, std::process::id()));
 }
 
@@ -172,6 +175,7 @@ pub(crate) fn list_at(base: &Path, now: u64) -> Vec<Presence> {
             continue;
         };
         if now.saturating_sub(p.updated_ms) > STALE_MS {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a stale file that stays is skipped here and retried on the next read
             let _ = std::fs::remove_file(&path);
             continue;
         }
@@ -237,6 +241,7 @@ fn read_request(base: &Path, pid: u32, now: u64) -> Option<OpenRequest> {
     let path = request_file(base, pid);
     let r: OpenRequest = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
     if now.saturating_sub(r.created_ms) > REQUEST_STALE_MS {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a stale request that stays is ignored here and retried on the next read
         let _ = std::fs::remove_file(&path);
         return None;
     }

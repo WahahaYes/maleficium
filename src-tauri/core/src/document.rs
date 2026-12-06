@@ -375,7 +375,10 @@ impl Scratch {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("maleficium-document-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
+        }
         std::fs::create_dir_all(dir.join("convert"))
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
@@ -388,6 +391,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this run's scratch folder in the temp dir
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }

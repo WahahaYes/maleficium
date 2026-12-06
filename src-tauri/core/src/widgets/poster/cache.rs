@@ -591,6 +591,7 @@ fn write_map(c: &Cache, job: &str, main_file: &str, entries: &[MapEntry]) -> Res
     std::fs::write(&tmp, &text)
         .and_then(|_| std::fs::rename(&tmp, &path))
         .map_err(|e| {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a leftover .part file is removed by the next cache sweep
             let _ = std::fs::remove_file(&tmp);
             format!("cannot write {}: {e}", path.display())
         })
@@ -634,6 +635,7 @@ pub fn collect(
             continue;
         }
         if name.ends_with(".part") {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a .part file that stays is retried on the next sweep
             let _ = std::fs::remove_file(e.path());
         } else if let Some(other) = name.strip_suffix(&format!(".{MAP_EXT}")) {
             if other == job {
@@ -643,6 +645,7 @@ pub fn collect(
                 let text = std::fs::read_to_string(e.path()).unwrap_or_default();
                 used.extend(parse_map(&text).into_iter().map(|m| m.key));
             } else {
+                // necro-allow rust/swallowed-error: best-effort cleanup; an orphaned map that stays is retried on the next sweep
                 let _ = std::fs::remove_file(e.path());
             }
         } else if let Some(key) = name.strip_suffix(".png").filter(|k| is_key(k)) {
@@ -1210,6 +1213,7 @@ fn run_lines(
         input.push('\n');
     }
     if let Some(mut stdin) = child.stdin.take() {
+        // necro-allow rust/swallowed-error: a failed write means the renderer already exited; the requests it never read come back below as unanswered
         let _ = stdin.write_all(input.as_bytes());
     }
     let stdout = child
@@ -1261,7 +1265,9 @@ fn run_lines(
     // A cancel takes the child from the slot and reaps it; otherwise it is
     // still parked here.
     if let Some(mut parked) = slot.lock().unwrap().take() {
+        // necro-allow rust/swallowed-error: kill fails only when the child already exited; the wait below reaps it either way
         let _ = parked.kill();
+        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
         let _ = parked.wait();
     }
     let unanswered = if stopped || cancelled.load(Ordering::SeqCst) {

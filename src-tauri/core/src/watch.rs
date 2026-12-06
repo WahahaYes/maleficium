@@ -19,7 +19,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use maleficium_events::WatchChange;
@@ -104,16 +104,16 @@ fn sig_of(path: &Path) -> Sig {
 pub fn mark_written(cx: &Core, abs: &Path, bytes: &[u8]) {
     own_of(cx)
         .lock()
-        .map(|mut o| o.insert(key_of(abs), Sig::File(hex(bytes))))
-        .ok();
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key_of(abs), Sig::File(hex(bytes)));
 }
 
 /// We removed `abs`.
 pub fn mark_removed(cx: &Core, abs: &Path) {
     own_of(cx)
         .lock()
-        .map(|mut o| o.insert(key_of(abs), Sig::Absent))
-        .ok();
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key_of(abs), Sig::Absent);
 }
 
 /// An own change we did not write byte by byte: record what `abs` holds now.
@@ -121,8 +121,8 @@ pub fn mark_settled(cx: &Core, abs: &Path) {
     let sig = sig_of(abs);
     own_of(cx)
         .lock()
-        .map(|mut o| o.insert(key_of(abs), sig))
-        .ok();
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(key_of(abs), sig);
 }
 
 fn own_of(cx: &Core) -> &Mutex<HashMap<String, Sig>> {
@@ -218,7 +218,9 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
         })?;
     // The watcher keeps the index current from here on, so reads skip the
     // stat walk until it stops.
-    let _ = super::index::set_watched(cx, root_id, true);
+    if let Err(e) = super::index::set_watched(cx, root_id, true) {
+        eprintln!("index for {root_id} not marked watched, reads keep walking: {e}");
+    }
     Ok(())
 }
 
@@ -244,8 +246,7 @@ pub fn stop(cx: &Core, root_id: &str) -> Result<(), String> {
             stop.store(true, Ordering::Relaxed);
         }
     }
-    let _ = super::index::set_watched(cx, root_id, false);
-    Ok(())
+    super::index::set_watched(cx, root_id, false)
 }
 
 fn run_loop(
@@ -350,7 +351,9 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
         .iter()
         .map(|rel| root.join(rel).to_string_lossy().into_owned())
         .collect();
-    let _ = super::index::touch(cx, root_id, &abs);
+    if let Err(e) = super::index::touch(cx, root_id, &abs) {
+        eprintln!("index for {root_id} missed {} changes: {e}", abs.len());
+    }
     let mut queued = match cx.queues().0.lock() {
         Ok(q) => q,
         Err(_) => return,
