@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use typed_path::Utf8UnixPathBuf;
+
 /// Every file under `dir`, relative, sorted.
 fn files(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir.join(rel))
@@ -73,7 +75,11 @@ fn embed_templates() {
         let mut rels: Vec<(String, PathBuf)> = list
             .into_iter()
             .map(|rel| {
-                let s = rel.to_string_lossy().replace('\\', "/");
+                let s = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Utf8UnixPathBuf>()
+                    .into_string();
                 (s, dir.join(&rel))
             })
             .collect();
