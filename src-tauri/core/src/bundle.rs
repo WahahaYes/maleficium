@@ -1866,7 +1866,10 @@ impl Scratch {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = outdir.join(format!("reader-export-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)
+                .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
+        }
         std::fs::create_dir_all(dir.join("convert"))
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
@@ -1875,6 +1878,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this export's scratch folder in the output folder
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -2159,6 +2163,17 @@ fn staging_name(out: &Path) -> PathBuf {
     out.with_file_name(format!(".{name}.mfw-partial-{}", std::process::id()))
 }
 
+/// Removes whatever sits at `stage`, folder or file; nothing there is fine.
+fn clear_stage(stage: &Path) -> Result<(), String> {
+    let removed = match std::fs::symlink_metadata(stage) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(stage),
+        Ok(_) => std::fs::remove_file(stage),
+    };
+    removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
+}
+
 /// Exports a paper bundle with no network and no approvals: the call the
 /// automation surface makes.
 pub fn export_bundle(
@@ -2234,6 +2249,7 @@ pub(crate) fn preview_bundle_in(
         Gate::Preview,
     );
     if r.is_err() {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial preview, which the next preview clears first
         let _ = std::fs::remove_dir_all(&dir);
     }
     r
@@ -2294,6 +2310,7 @@ pub(crate) fn article_bundle_in(
         Gate::Article(approvals),
     );
     if r.is_err() {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial article, which the next run clears first
         let _ = std::fs::remove_dir_all(&dir);
         r?;
         unreachable!("a failed article run returns above");
@@ -2710,8 +2727,7 @@ fn export_inner(
 
     // Writing starts only now: every read, hash and check above has passed.
     let stage = staging_name(&out);
-    let _ = std::fs::remove_dir_all(&stage);
-    let _ = std::fs::remove_file(&stage);
+    clear_stage(&stage)?;
     let mut total = 0u64;
     let manifest_text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
 
@@ -2891,8 +2907,8 @@ fn export_inner(
         Ok(())
     })();
     if let Err(e) = written {
-        let _ = std::fs::remove_dir_all(&stage);
-        let _ = std::fs::remove_file(&stage);
+        // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
+        let _ = clear_stage(&stage);
         return Err(e);
     }
 
@@ -2921,8 +2937,8 @@ fn export_inner(
             .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
     })();
     if let Err(e) = moved {
-        let _ = std::fs::remove_dir_all(&stage);
-        let _ = std::fs::remove_file(&stage);
+        // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
+        let _ = clear_stage(&stage);
         return Err(e);
     }
 

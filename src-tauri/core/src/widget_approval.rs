@@ -742,6 +742,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::rename(&tmp, path)
     })();
     if result.is_err() {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves a hidden temp file in the store folder that nothing reads
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(|e| format!("approval store unwritable: {e}"))
@@ -762,6 +763,7 @@ fn save(base: &Path, root: &Path, store: &Store) -> Result<(), String> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !keep.contains(&name) {
+                // necro-allow rust/swallowed-error: best-effort cleanup; an unreferenced blob that stays is pruned again on the next save
                 let _ = std::fs::remove_file(e.path());
             }
         }

@@ -13,7 +13,9 @@ use tauri::State;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 fn log(event: maleficium_events::BusEvent) {
-    let _ = maleficium_core::eventlog::append(std::slice::from_ref(&event));
+    if let Err(e) = maleficium_core::eventlog::append(std::slice::from_ref(&event)) {
+        eprintln!("approval event not logged: {e}");
+    }
 }
 
 /// Approve one widget at the digest shown for review; refused if its folder

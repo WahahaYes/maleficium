@@ -45,7 +45,9 @@ fn log_path(o: &MainOutputs) -> PathBuf {
 /// Keep a finished run's console output as the engine log. Best effort: a
 /// failed write only costs the log, never the compile result.
 pub fn write_engine_log(log: &Path, lines: &[String]) {
-    let _ = std::fs::write(log, lines.join("\n"));
+    if let Err(e) = std::fs::write(log, lines.join("\n")) {
+        eprintln!("engine log not kept at {}: {e}", log.display());
+    }
 }
 
 /// TeX's transcript of the last compile, empty when it left none.

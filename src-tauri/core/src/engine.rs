@@ -202,7 +202,14 @@ pub fn compile(
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
     // last compile's warnings standing.
-    let _ = std::fs::remove_file(super::tex_log_file(&out.outdir, &out.main_file));
+    let tex_log = super::tex_log_file(&out.outdir, &out.main_file);
+    let cleared = std::fs::remove_file(&tex_log).or_else(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    });
+    if let Err(e) = cleared {
+        eprintln!("cannot clear the last TeX log {}: {e}", tex_log.display());
+    }
     compile_with(&cache, networked, on_line, &mut |mode, emit| {
         run(out, &cache, mode, slot, timeout_secs, &mut *emit)
     })
@@ -352,7 +359,9 @@ fn run(
         .spawn()
         .map_err(|e| format!("bundled tectonic spawn failed: {}", e))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
         let _ = child.kill();
+        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the spawn error below is what matters
         let _ = child.wait();
         return Err(String::from(
             "bundled tectonic spawn failed: sidecar pipes unavailable",
@@ -393,7 +402,9 @@ fn run(
         lines.push(line);
     }
     for r in readers {
-        let _ = r.join();
+        if r.join().is_err() {
+            eprintln!("an engine output reader panicked: its remaining lines are lost");
+        }
     }
 
     let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();

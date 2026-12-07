@@ -900,6 +900,7 @@ fn write_png(
     std::fs::write(&tmp, png)
         .and_then(|_| std::fs::rename(&tmp, &job.out))
         .map_err(|e| {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves a .png.part beside the poster that nothing reads
             let _ = std::fs::remove_file(&tmp);
             format!("widget {id}: cannot write {}: {e}", job.out.display())
         })?;

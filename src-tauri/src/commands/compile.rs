@@ -24,6 +24,7 @@ struct WindowSink {
 
 impl EventSink for WindowSink {
     fn push(&mut self, line: &CompileLine) {
+        // necro-allow rust/swallowed-error: the window may close mid-compile; the line stays in the job record that poll returns
         let _ = self.app.emit("compile-line", line.clone());
     }
 }

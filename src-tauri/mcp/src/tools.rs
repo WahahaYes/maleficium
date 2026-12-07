@@ -72,7 +72,9 @@ impl Maleficium {
 
     fn tool<T>(&self, name: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let r = f();
-        let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));
+        if let Err(e) = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r))) {
+            eprintln!("{name} call not logged: {e}");
+        }
         r
     }
 
@@ -145,7 +147,9 @@ impl Maleficium {
         f: impl std::future::Future<Output = Result<T, String>>,
     ) -> Result<T, String> {
         let r = f.await;
-        let _ = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r)));
+        if let Err(e) = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r))) {
+            eprintln!("{name} call not logged: {e}");
+        }
         r
     }
 }
@@ -622,11 +626,13 @@ impl Maleficium {
                     );
                 }
                 let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
-                let _ = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
+                if let Err(e) = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
                     &p.main_rel,
                     &r,
                     maleficium_events::Actor::Agent,
-                )));
+                ))) {
+                    eprintln!("widget list not logged: {e}");
+                }
                 Ok(Json(WidgetOut::Listed(r?)))
             }
             WidgetAction::Status => {
@@ -649,7 +655,9 @@ impl Maleficium {
                         )
                     })
                     .collect();
-                let _ = core::eventlog::append(&changed);
+                if let Err(e) = core::eventlog::append(&changed) {
+                    eprintln!("widget status changes not logged: {e}");
+                }
                 Ok(Json(WidgetOut::Status(Box::new(s))))
             }
             WidgetAction::Check => {
@@ -696,8 +704,9 @@ impl Maleficium {
                     &p.root_id,
                     &status,
                     maleficium_events::Actor::Agent,
-                ) {
-                    let _ = core::eventlog::append(std::slice::from_ref(&e));
+                ) && let Err(err) = core::eventlog::append(std::slice::from_ref(&e))
+                {
+                    eprintln!("widget digest change not logged: {err}");
                 }
                 Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
                     status,
