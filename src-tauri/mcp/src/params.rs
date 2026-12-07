@@ -73,6 +73,11 @@ pub(crate) struct FileParams {
     pub(crate) action: FileAction,
     /// Required iff action is read; the level to list iff action is list
     /// (defaults to the root).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) rel: Option<Utf8UnixPathBuf>,
 }
@@ -129,6 +134,11 @@ pub(crate) struct FileMutateParams {
     pub(crate) root_id: String,
     pub(crate) action: FileMutateAction,
     /// Required iff action is delete.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) rel: Option<Utf8UnixPathBuf>,
     /// Iff action is delete: the absolute path from the refused first call.
@@ -217,11 +227,21 @@ pub(crate) struct StructureParams {
     pub(crate) action: StructureAction,
     /// Required iff action is outline, or for the at-position spelling of
     /// definition (with `line` and `col`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is file_graph, labels_refs, citations or
     /// document_structure; optional for definition (inputs resolve from its
     /// directory, else from the root).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is definition, with `key`: the reference kind (label,
@@ -326,6 +346,11 @@ pub(crate) struct PaperParams {
     /// Iff action is start: the main file; absent resolves the same main
     /// file the app would. Required iff action is diagnostics, prechecks,
     /// output or log.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is start: fetch everything online first, then prove it
@@ -434,6 +459,11 @@ pub(crate) struct ExportReadParams {
     pub(crate) root_id: String,
     pub(crate) action: ExportReadAction,
     /// Required iff action is stamp or status.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
 }
@@ -509,6 +539,11 @@ pub(crate) struct ScaffoldParams {
     pub(crate) root_id: Option<String>,
     /// The main file the package goes beside. Required iff action is
     /// add_interactive_package.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
 }
@@ -569,6 +604,7 @@ impl<'de> Deserialize<'de> for WidgetAction {
 pub(crate) struct WidgetParams {
     pub(crate) root_id: String,
     pub(crate) action: WidgetAction,
+    #[serde(deserialize_with = "core::fs::de::rel")]
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
     /// Required iff action is check: the widget id, as `list` lists it.
@@ -738,6 +774,11 @@ pub(crate) struct PresenceParams {
     /// The project folder, absolute. Required iff action is request_open.
     pub(crate) project: Option<String>,
     /// Iff action is request_open: a file in it to show.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) file: Option<Utf8UnixPathBuf>,
     /// Iff action is request_open: the window to ask (from windows);
@@ -924,6 +965,11 @@ pub(crate) struct ExportWriteParams {
     pub(crate) root_id: String,
     pub(crate) action: ExportWriteAction,
     /// Required iff action is pdf, bundle, preview or open.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is pdf, zip or bundle: the absolute path outside
@@ -1007,9 +1053,15 @@ impl<'de> Deserialize<'de> for SyncViewAction {
 pub(crate) struct SyncViewParams {
     pub(crate) root_id: String,
     pub(crate) action: SyncViewAction,
+    #[serde(deserialize_with = "core::fs::de::rel")]
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
     /// Iff action is forward, or the line target of snippet: with `line`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) tex_rel: Option<Utf8UnixPathBuf>,
     /// Iff action is forward, or the line target of snippet: with `tex_rel`.
@@ -1088,6 +1140,7 @@ impl<'de> Deserialize<'de> for SyncRenderAction {
 pub(crate) struct SyncRenderParams {
     pub(crate) root_id: String,
     pub(crate) action: SyncRenderAction,
+    #[serde(deserialize_with = "core::fs::de::rel")]
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
     /// The page to render (1-based).
@@ -1185,6 +1238,11 @@ pub(crate) struct SearchParams {
     pub(crate) case_sensitive: Option<bool>,
     pub(crate) whole_word: Option<bool>,
     /// Files reachable from this main file rank first (search only).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Hit cap. Defaults: 1000 (search), 50 (find_files).
@@ -1226,6 +1284,11 @@ pub(crate) struct ReplaceParams {
     pub(crate) regex: Option<bool>,
     pub(crate) case_sensitive: Option<bool>,
     pub(crate) whole_word: Option<bool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "core::fs::de::rel_opt"
+    )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff apply. The token from `preview`.

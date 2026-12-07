@@ -165,6 +165,51 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
     main_rel.parent().unwrap_or(Utf8UnixPath::new(""))
 }
 
+/// Refuses a `\` in a project-relative input when `windows`: there it
+/// would read as a separator, and project paths use `/` on every OS.
+pub fn check_separators(rel: &str, windows: bool) -> Result<(), String> {
+    if windows && rel.contains('\\') {
+        return Err(format!("project paths use '/' separators: {rel}"));
+    }
+    Ok(())
+}
+
+/// A caller's project-relative path, checked by [`check_separators`] for
+/// this OS.
+pub fn project_path(rel: &str) -> Result<&Utf8UnixPath, String> {
+    check_separators(rel, cfg!(windows))?;
+    Ok(Utf8UnixPath::new(rel))
+}
+
+/// `deserialize_with` for project-relative inputs: each value passes
+/// [`project_path`]. `rel_opt` needs `default` beside it; on a JsonSchema
+/// input also `skip_serializing_if = "Option::is_none"`, which keeps the
+/// schema free of a `default`.
+pub mod de {
+    use serde::{Deserialize, Deserializer};
+    use typed_path::Utf8UnixPathBuf;
+
+    fn checked<E: serde::de::Error>(s: String) -> Result<Utf8UnixPathBuf, E> {
+        super::project_path(&s).map_err(E::custom)?;
+        Ok(Utf8UnixPathBuf::from(s))
+    }
+
+    pub fn rel<'de, D: Deserializer<'de>>(d: D) -> Result<Utf8UnixPathBuf, D::Error> {
+        checked(String::deserialize(d)?)
+    }
+
+    pub fn rel_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Utf8UnixPathBuf>, D::Error> {
+        Option::<String>::deserialize(d)?.map(checked).transpose()
+    }
+
+    pub fn rel_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Utf8UnixPathBuf>, D::Error> {
+        Vec::<String>::deserialize(d)?
+            .into_iter()
+            .map(checked)
+            .collect()
+    }
+}
+
 /// App-scoped trash home for one root: the same dir the app's undo reads
 /// (`appTrashDir(appDataDir(), root)` in `src/lib/paths.ts`).
 fn trash_home(root: &Path) -> PathBuf {
@@ -529,6 +574,33 @@ pub fn stat_path(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Option<FileS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backslash_in_a_project_path_is_refused_only_on_windows() {
+        assert_eq!(
+            check_separators("ch\\main.tex", true),
+            Err("project paths use '/' separators: ch\\main.tex".to_string())
+        );
+        assert_eq!(check_separators("ch/main.tex", true), Ok(()));
+        assert_eq!(check_separators("ch\\main.tex", false), Ok(()));
+    }
+
+    /// The api params take a project path through the check: refused with
+    /// a `\` on Windows, kept as one name elsewhere.
+    #[test]
+    fn api_params_check_project_paths() {
+        let parsed = serde_json::from_str::<crate::api::FileReadParams>(
+            r#"{"rootId":"x","rel":"ch\\main.tex"}"#,
+        );
+        if cfg!(windows) {
+            let e = parsed.unwrap_err().to_string();
+            assert!(e.contains("project paths use '/' separators"), "{e}");
+        } else {
+            assert_eq!(parsed.unwrap().rel.as_str(), "ch\\main.tex");
+        }
+        let absent = serde_json::from_str::<crate::api::PresenceSetParams>("{}").unwrap();
+        assert!(absent.main_rel.is_none() && absent.active_rel.is_none());
+    }
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("fs-{}", name));

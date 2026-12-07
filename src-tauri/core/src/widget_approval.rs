@@ -315,6 +315,7 @@ pub struct WidgetReview {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetApproveParams {
     pub root_id: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
     pub widget: String,
@@ -328,6 +329,7 @@ pub struct WidgetApproveParams {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetRevokeParams {
     pub root_id: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
     #[ts(as = "String")]
     pub path: Utf8UnixPathBuf,
 }
@@ -337,6 +339,7 @@ pub struct WidgetRevokeParams {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDecisionParams {
     pub root_id: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
     /// `<name>@<major>`.

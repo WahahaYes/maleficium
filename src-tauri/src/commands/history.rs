@@ -5,7 +5,6 @@
 use maleficium_core::Core;
 use tauri::State;
 use tauri::ipc::Response;
-use typed_path::Utf8UnixPathBuf;
 
 use maleficium_core::history;
 
@@ -14,10 +13,11 @@ use maleficium_core::history;
 pub fn history_get(
     cx: State<'_, Core>,
     root_id: String,
-    rel: Utf8UnixPathBuf,
+    rel: String,
     rev: String,
 ) -> Result<Response, String> {
-    history::get(&cx, &root_id, &rel, &rev)
+    let rel = maleficium_core::fs::project_path(&rel)?;
+    history::get(&cx, &root_id, rel, &rev)
         .map(Response::new)
         .ok_or_else(|| "revision unavailable".to_string())
 }
@@ -27,10 +27,11 @@ pub fn history_get(
 pub fn history_restore(
     cx: State<'_, Core>,
     root_id: String,
-    rel: Utf8UnixPathBuf,
+    rel: String,
     rev: String,
 ) -> Result<Response, String> {
-    history::restore(&cx, &root_id, &rel, &rev)
+    let rel = maleficium_core::fs::project_path(&rel)?;
+    history::restore(&cx, &root_id, rel, &rev)
         .map(Response::new)
         .ok_or_else(|| "revision unavailable".to_string())
 }

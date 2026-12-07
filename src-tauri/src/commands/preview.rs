@@ -7,15 +7,16 @@ use maleficium_core::Core;
 use maleficium_core::article_shelf::{self, ArticleServed};
 use maleficium_core::bundle::{self, BundleExported};
 use tauri::State;
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+use typed_path::Utf8UnixPath;
 
 #[tauri::command]
 pub fn preview_in_browser(
     cx: State<'_, Core>,
     root_id: String,
-    main_rel: Utf8UnixPathBuf,
+    main_rel: String,
 ) -> Result<BundleExported, String> {
-    let exported = bundle::preview_bundle(&cx, &root_id, &main_rel)?;
+    let main_rel = maleficium_core::fs::project_path(&main_rel)?;
+    let exported = bundle::preview_bundle(&cx, &root_id, main_rel)?;
     open::that_detached(&exported.path)
         .map_err(|e| format!("cannot open {} in the browser: {e}", exported.path))?;
     Ok(exported)
@@ -29,9 +30,9 @@ pub fn preview_in_browser(
 pub fn article_bundle(
     cx: State<'_, Core>,
     root_id: String,
-    main_rel: Utf8UnixPathBuf,
+    main_rel: String,
 ) -> Result<ArticleServed, String> {
-    article_view(&cx, &root_id, &main_rel)
+    article_view(&cx, &root_id, maleficium_core::fs::project_path(&main_rel)?)
 }
 
 fn article_view(

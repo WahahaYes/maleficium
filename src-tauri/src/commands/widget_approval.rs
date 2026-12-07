@@ -54,6 +54,7 @@ pub fn widget_auto_approve(
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeReviewParams {
     pub root_id: String,
+    #[serde(deserialize_with = "maleficium_core::fs::de::rel")]
     pub main_rel: Utf8UnixPathBuf,
     /// `<name>@<major>`.
     pub runtime: String,
