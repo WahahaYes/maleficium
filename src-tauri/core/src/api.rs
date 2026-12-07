@@ -22,6 +22,7 @@ use maleficium_index::search::{FileMatch, Query, Ranked, SearchResult};
 use maleficium_structure::{Diagnostic, Outline};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::bundle::BundleExported;
 use crate::eventlog::RotateReport;
@@ -47,11 +48,11 @@ pub struct ProjectGrant {
 }
 
 macro_rules! params {
-    ($($name:ident { $($field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
+    ($($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
         $(#[derive(Debug, Clone, Serialize, Deserialize, TS)]
         #[serde(rename_all = "camelCase")]
         pub struct $name {
-            $(pub $field: $ty),*
+            $($(#[$attr])* pub $field: $ty),*
         })*
     };
 }
@@ -59,32 +60,32 @@ macro_rules! params {
 params! {
     GrantProjectParams { root: String },
     GrantUntitledParams {},
-    CompileDiagnosticsParams { root_id: String, main_rel: String },
+    CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OfflineReadinessParams { root_id: String },
-    PrecompileChecksParams { root_id: String, main_rel: String },
-    OutputStampParams { root_id: String, main_rel: String },
-    OutputPdfParams { root_id: String, main_rel: String },
-    ExportPdfParams { root_id: String, main_rel: String, dest: String },
+    PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    ExportPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
     ExportZipParams { root_id: String, dest: String },
-    OutputsFreshParams { root_id: String, main_rel: String },
-    CleanOutputsParams { root_id: String, main_rel: String },
+    OutputsFreshParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    CleanOutputsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     TemplatesListParams {},
     TemplateInstantiateParams { template: String, parent: String, name: String },
     TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
     TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
-    PackageAddInteractiveParams { root_id: String, main_rel: String },
-    WidgetsParams { root_id: String, main_rel: String },
-    WidgetsStatusParams { root_id: String, main_rel: String },
-    WidgetReviewParams { root_id: String, main_rel: String, widget: String },
-    ExportBundleParams { root_id: String, main_rel: String, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
+    PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetsStatusParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    WidgetReviewParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, widget: String },
+    ExportBundleParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
     ExportCancelParams {},
-    ForwardSyncParams { root_id: String, main_rel: String, tex_rel: String, line: u32 },
-    InverseSyncParams { root_id: String, main_rel: String, page: u32, x: f32, y: f32 },
+    ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
+    InverseSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
     StructureOutlineParams { text: String },
     StructureDiagnosticsParams { log: String, root: String, base: String },
-    HistoryRecordParams { root_id: String, rel: String, text: String },
-    HistoryListParams { root_id: String, rel: String },
+    HistoryRecordParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
+    HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
     HistoryBatchFilesParams { root_id: String, batch: String },
     IndexOpenParams { root_id: String },
@@ -93,29 +94,29 @@ params! {
     WatchStartParams { root_id: String },
     WatchPollParams { root_id: String },
     WatchStopParams { root_id: String },
-    IndexOverlayParams { root_id: String, rel: String, text: Option<String> },
-    IndexSearchParams { root_id: String, query: Query, main_rel: Option<String>, max: Option<usize> },
+    IndexOverlayParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: Option<String> },
+    IndexSearchParams { root_id: String, query: Query, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, max: Option<usize> },
     IndexFindFilesParams { root_id: String, query: String, max: Option<usize> },
-    IndexReplacePreviewParams { root_id: String, query: Query, replacement: String, main_rel: Option<String> },
-    IndexReplaceApplyParams { root_id: String, token: String, keep_open: Vec<String> },
+    IndexReplacePreviewParams { root_id: String, query: Query, replacement: String, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
+    IndexReplaceApplyParams { root_id: String, token: String, #[serde(deserialize_with = "crate::fs::de::rel_vec")] #[ts(as = "Vec<String>")] keep_open: Vec<Utf8UnixPathBuf> },
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
-    IndexDefinitionAtParams { root_id: String, line: String, col: u32, main_rel: Option<String> },
+    IndexDefinitionAtParams { root_id: String, line: String, col: u32, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
     IndexMacrosParams { root_id: String },
-    PresenceSetParams { root_id: Option<String>, main_rel: Option<String>, active_rel: Option<String> },
+    PresenceSetParams { root_id: Option<String>, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] active_rel: Option<Utf8UnixPathBuf> },
     PresencePendingParams {},
     PresenceAnswerParams { id: String, outcome: OpenOutcome },
     MainResolveParams { root_id: String, opened_abs: Option<String> },
-    MainSetAssociationParams { root_id: String, rel: String },
-    FileReadParams { root_id: String, rel: String },
-    FileReadBytesParams { root_id: String, rel: String },
-    FileWriteParams { root_id: String, rel: String, text: String },
-    FileSaveParams { root_id: String, rel: String, text: String, base: Option<String> },
-    FileListParams { root_id: String, rel: String },
-    FileRenameParams { root_id: String, old_rel: String, new_rel: String },
-    FileMkdirParams { root_id: String, rel: String },
-    FileRemoveParams { root_id: String, rel: String, recursive: bool },
-    FileStatParams { root_id: String, rel: String },
-    FileTrashParams { root_id: String, rel: String, confirm: String },
+    MainSetAssociationParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileReadParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileReadBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileWriteParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
+    FileSaveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String, base: Option<String> },
+    FileListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileRenameParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] old_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] new_rel: Utf8UnixPathBuf },
+    FileMkdirParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileRemoveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, recursive: bool },
+    FileStatParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
+    FileTrashParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, confirm: String },
     FileUndoTrashParams { root_id: String, trash_path: String },
     EventAppendParams { events: Vec<BusEvent> },
     EventRotateParams {},

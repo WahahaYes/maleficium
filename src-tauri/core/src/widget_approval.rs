@@ -34,6 +34,7 @@
 use crate::Core;
 use crate::runtimes::RuntimeManifest;
 use crate::widgets::{Widget, WidgetCsp, WidgetType};
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub use maleficium_events::RuntimeDecision;
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope, WidgetApprovalCause};
@@ -85,7 +86,8 @@ pub enum ApprovedVia {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetTarget {
     pub id: String,
-    pub path: String,
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
     #[serde(default)]
     pub option_origins: WidgetCsp,
 }
@@ -93,7 +95,7 @@ pub struct WidgetTarget {
 impl WidgetTarget {
     /// The approval target of a listed widget of `main_rel`, or `None` for a
     /// first-party runtime widget, which needs no approval.
-    pub fn of(main_rel: &str, w: &Widget) -> Result<Option<Self>, String> {
+    pub fn of(main_rel: &Utf8UnixPath, w: &Widget) -> Result<Option<Self>, String> {
         if w.kind != WidgetType::Html {
             return Ok(None);
         }
@@ -102,13 +104,10 @@ impl WidgetTarget {
             .iter()
             .find(|s| s.role == "bundle")
             .ok_or_else(|| format!("widget {}: an html widget records no bundle", w.id))?;
-        let dir = Path::new(main_rel)
-            .parent()
-            .unwrap_or(Path::new(""))
-            .join(bundle.path.trim_end_matches('/'));
+        let dir = crate::fs::main_dir(main_rel).join(bundle.path.as_str().trim_end_matches('/'));
         Ok(Some(Self {
             id: w.id.clone(),
-            path: dir.to_string_lossy().replace('\\', "/"),
+            path: dir,
             option_origins: crate::widgets::option_origins(&w.options),
         }))
     }
@@ -122,7 +121,7 @@ pub struct WidgetSnapshot {
     pub dir: PathBuf,
     /// The canonical folder relative to the root, `/`-separated (`.` for the
     /// root itself): the approval key.
-    pub path: String,
+    pub path: Utf8UnixPathBuf,
     /// Every regular file, by `/`-separated path relative to the folder.
     pub files: BTreeMap<String, Vec<u8>>,
     /// The origins the folder's `widget.json` declares, sorted, deduped.
@@ -136,7 +135,9 @@ pub struct WidgetSnapshot {
 pub struct WidgetApproved {
     pub kind: ApprovalKind,
     pub widget: String,
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
     pub digest: String,
     pub via: ApprovedVia,
     pub declared_origins: WidgetCsp,
@@ -188,7 +189,9 @@ pub struct RuntimeInfo {
 pub struct ApprovalRequired {
     pub kind: ApprovalKind,
     pub widget: String,
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
     pub digest: String,
     pub cause: WidgetApprovalCause,
     pub declared_origins: WidgetCsp,
@@ -242,7 +245,9 @@ pub struct Checked {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetUnavailable {
     pub widget: String,
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
     pub error: String,
 }
 
@@ -310,7 +315,9 @@ pub struct WidgetReview {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetApproveParams {
     pub root_id: String,
-    pub main_rel: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
+    #[ts(as = "String")]
+    pub main_rel: Utf8UnixPathBuf,
     pub widget: String,
     /// The digest shown for review: approval is refused if the folder no
     /// longer hashes to it.
@@ -322,7 +329,9 @@ pub struct WidgetApproveParams {
 #[serde(rename_all = "camelCase")]
 pub struct WidgetRevokeParams {
     pub root_id: String,
-    pub path: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
 }
 
 /// The user's decision on one custom runtime at the digest they reviewed.
@@ -330,7 +339,9 @@ pub struct WidgetRevokeParams {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeDecisionParams {
     pub root_id: String,
-    pub main_rel: String,
+    #[serde(deserialize_with = "crate::fs::de::rel")]
+    #[ts(as = "String")]
+    pub main_rel: Utf8UnixPathBuf,
     /// `<name>@<major>`.
     pub runtime: String,
     /// The digest shown for review: the decision is refused if the package
@@ -513,23 +524,11 @@ fn walk(
 
 /// The canonical folder relative to the canonical root, `/`-separated.
 fn rel_key(root: &Path, dir: &Path) -> Result<String, String> {
-    let rel = dir
-        .strip_prefix(root)
-        .map_err(|_| "the widget folder is outside the project".to_string())?;
-    let mut parts = Vec::new();
-    for c in rel.components() {
-        match c {
-            std::path::Component::Normal(s) => parts.push(
-                s.to_str()
-                    .ok_or_else(|| "the widget folder's path is not UTF-8".to_string())?,
-            ),
-            _ => return Err("the widget folder's path is not plain".to_string()),
-        }
-    }
-    Ok(if parts.is_empty() {
+    let rel = crate::fs::rel_to(root, dir)?;
+    Ok(if rel.as_str().is_empty() {
         ".".to_string()
     } else {
-        parts.join("/")
+        rel.into_string()
     })
 }
 
@@ -539,7 +538,7 @@ fn rel_key(root: &Path, dir: &Path) -> Result<String, String> {
 pub fn snapshot(cx: &Core, root_id: &str, target: &WidgetTarget) -> Result<WidgetSnapshot, String> {
     let id = &target.id;
     let root = crate::fs::session_root(cx, root_id)?;
-    let dir = crate::fs::resolve_in(cx, root_id, &target.path)
+    let dir = crate::fs::resolve_in(cx, root_id, target.path.as_str())
         .map_err(|e| format!("widget {id}: folder {}: {e}", target.path))?;
     if !dir.is_dir() {
         return Err(format!("widget {id}: {} is not a folder", target.path));
@@ -569,7 +568,7 @@ pub fn snapshot(cx: &Core, root_id: &str, target: &WidgetTarget) -> Result<Widge
     let digest = digest(&files, &origins);
     Ok(WidgetSnapshot {
         dir,
-        path,
+        path: Utf8UnixPathBuf::from(path),
         files,
         origins,
         digest,
@@ -893,7 +892,7 @@ fn judge(store: &Store, id: &str, snap: &WidgetSnapshot) -> WidgetApprovalStatus
     };
     let need =
         |cause, rec| WidgetApprovalStatus::ApprovalRequired(required(id, snap, cause, rec, auto));
-    match store.widgets.get(&snap.path) {
+    match store.widgets.get(snap.path.as_str()) {
         None if auto && snap.origins.is_empty() => approved(ApprovedVia::Auto, None),
         None => need(WidgetApprovalCause::NeverApproved, None),
         Some(r) if r.revoked => need(WidgetApprovalCause::Revoked, Some(r)),
@@ -936,7 +935,11 @@ pub(crate) fn check_at(
 }
 
 /// Every html widget of `main_rel`'s last compile with its approval state.
-pub fn widgets_status(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetsStatus, String> {
+pub fn widgets_status(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<WidgetsStatus, String> {
     status_at(&store_base(), cx, root_id, main_rel)
 }
 
@@ -944,7 +947,7 @@ pub(crate) fn status_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<WidgetsStatus, String> {
     let root = crate::fs::session_root(cx, root_id)?;
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -982,7 +985,7 @@ pub(crate) fn status_at(
         }
     }
     for (reference, widgets) in runtime_users(&list.widgets) {
-        let path = format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR);
+        let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
         let unavailable = |error: String| WidgetUnavailable {
             widget: widgets[0].clone(),
             path: path.clone(),
@@ -1010,7 +1013,7 @@ pub(crate) fn status_at(
 fn target_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetTarget, String> {
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -1027,7 +1030,7 @@ fn target_in(
 pub fn review(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetReview, String> {
     review_at(&store_base(), cx, root_id, main_rel, widget)
@@ -1043,7 +1046,7 @@ pub(crate) fn review_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetReview, String> {
     let root = crate::fs::session_root(cx, root_id)?;
@@ -1053,7 +1056,7 @@ pub(crate) fn review_at(
     let status = judge(&store, &target.id, &snap);
     let approved: BTreeMap<String, String> = store
         .widgets
-        .get(&snap.path)
+        .get(snap.path.as_str())
         .map(|r| r.files.clone())
         .unwrap_or_default();
     Ok(WidgetReview {
@@ -1111,7 +1114,7 @@ pub(crate) fn approve_at(
     p: &WidgetApproveParams,
 ) -> Result<WidgetApprovalStatus, String> {
     let root = crate::fs::session_root(cx, &p.root_id)?;
-    let target = target_in(cx, &p.root_id, &p.main_rel, &p.widget)?;
+    let target = target_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.widget)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let snap = snapshot(cx, &p.root_id, &target)?;
     if snap.digest != p.digest {
@@ -1124,7 +1127,7 @@ pub(crate) fn approve_at(
     let (mut store, _) = load(base, &root);
     let files = put_blobs(base, &root, &snap.files)?;
     store.widgets.insert(
-        snap.path.clone(),
+        snap.path.to_string(),
         Record {
             widget: target.id.clone(),
             digest: snap.digest.clone(),
@@ -1151,9 +1154,9 @@ pub(crate) fn revoke_at(base: &Path, cx: &Core, p: &WidgetRevokeParams) -> Resul
     let (mut store, _) = load(base, &root);
     // The canonical key when the folder exists; a stored key as written
     // when the folder is gone.
-    let key = match crate::fs::resolve_in(cx, &p.root_id, &p.path) {
+    let key = match crate::fs::resolve_in(cx, &p.root_id, p.path.as_str()) {
         Ok(dir) => rel_key(&root, &dir)?,
-        Err(_) if store.widgets.contains_key(&p.path) => p.path.clone(),
+        Err(_) if store.widgets.contains_key(p.path.as_str()) => p.path.to_string(),
         Err(e) => return Err(e),
     };
     let rec = store.widgets.entry(key.clone()).or_insert_with(|| Record {
@@ -1198,7 +1201,7 @@ pub struct RuntimeSnapshot {
     /// The canonical folder.
     pub dir: PathBuf,
     /// `runtimes/<ref>`, root-relative: the approval path.
-    pub path: String,
+    pub path: Utf8UnixPathBuf,
     pub files: BTreeMap<String, Vec<u8>>,
     pub digest: String,
     /// The checked manifest; `None` when the package is invalid.
@@ -1228,13 +1231,13 @@ pub fn snapshot_runtime(
     reference: &str,
 ) -> Result<RuntimeSnapshot, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let path = format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR);
+    let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
     if !crate::runtimes::valid_ref(reference) {
         return Err(format!(
             "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
         ));
     }
-    let lexical = root.join(&path);
+    let lexical = root.join(path.as_str());
     if std::fs::symlink_metadata(&lexical).is_err()
         || std::fs::symlink_metadata(lexical.join(crate::runtimes::MANIFEST)).is_err()
     {
@@ -1249,7 +1252,7 @@ pub fn snapshot_runtime(
         invalid: Some(format!("runtime {reference}: {e}")),
         warnings: Vec::new(),
     };
-    let dir = match crate::fs::resolve_in(cx, root_id, &path) {
+    let dir = match crate::fs::resolve_in(cx, root_id, path.as_str()) {
         Ok(d) => d,
         Err(e) => return Ok(invalid(lexical, e)),
     };
@@ -1301,7 +1304,7 @@ pub fn snapshot_runtime(
     };
     Ok(RuntimeSnapshot {
         dir,
-        path,
+        path: Utf8UnixPathBuf::from(path),
         files,
         digest,
         manifest,
@@ -1482,7 +1485,7 @@ fn runtime_users(list: &[Widget]) -> BTreeMap<String, Vec<String>> {
 fn runtime_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<Vec<String>, String> {
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
@@ -1524,7 +1527,7 @@ pub(crate) fn decide_runtime_at(
 ) -> Result<WidgetApprovalStatus, String> {
     let r = &p.runtime;
     let root = crate::fs::session_root(cx, &p.root_id)?;
-    let widgets = runtime_in(cx, &p.root_id, &p.main_rel, r)?;
+    let widgets = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let snap = match snapshot_runtime(cx, &p.root_id, r) {
         Ok(s) => s,
@@ -1564,7 +1567,7 @@ pub(crate) fn decide_runtime_at(
 pub fn review_runtime(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<WidgetReview, String> {
     review_runtime_at(&store_base(), cx, root_id, main_rel, reference)
@@ -1574,7 +1577,7 @@ pub(crate) fn review_runtime_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<WidgetReview, String> {
     let root = crate::fs::session_root(cx, root_id)?;
@@ -1633,7 +1636,7 @@ pub fn revoked_event(root_id: &str, path: &str) -> BusEvent {
         format!("revoked widget approval for {path}"),
         AppEvent::WidgetRevoked {
             root_id: root_id.to_string(),
-            path: path.to_string(),
+            path: Utf8UnixPathBuf::from(path),
         },
     )
 }

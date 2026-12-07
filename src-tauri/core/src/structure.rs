@@ -8,9 +8,9 @@
 //! over the text it read.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use maleficium_index::ProjectIndex;
 pub use maleficium_index::graph::GraphEdge;
@@ -36,7 +36,8 @@ fn source_of(doc: &Document, index: &ProjectIndex) -> String {
 pub struct OutlineDoc {
     pub source: String,
     pub revision: String,
-    pub rel: String,
+    #[schemars(with = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub entries: Vec<ms::OutlineEntry>,
     pub truncated: usize,
 }
@@ -44,7 +45,8 @@ pub struct OutlineDoc {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphFile {
-    pub rel: String,
+    #[schemars(with = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub exists: bool,
 }
 
@@ -53,7 +55,8 @@ pub struct GraphFile {
 pub struct FileGraph {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     pub files: Vec<GraphFile>,
     pub edges: Vec<GraphEdge>,
     pub truncated: usize,
@@ -63,7 +66,8 @@ pub struct FileGraph {
 #[serde(rename_all = "camelCase")]
 pub struct LabelDef {
     pub key: String,
-    pub rel: String,
+    #[schemars(with = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
     /// Another definition of the same key exists in the document.
     pub duplicate: bool,
@@ -73,7 +77,8 @@ pub struct LabelDef {
 #[serde(rename_all = "camelCase")]
 pub struct KeyUse {
     pub key: String,
-    pub rel: String,
+    #[schemars(with = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub resolved: bool,
 }
@@ -83,7 +88,8 @@ pub struct KeyUse {
 pub struct LabelsRefs {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     pub labels: Vec<LabelDef>,
     pub refs: Vec<KeyUse>,
     pub truncated: usize,
@@ -95,7 +101,8 @@ pub struct BibFile {
     /// The resource as written (`.bib` added for `\bibliography`).
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rel: Option<String>,
+    #[schemars(with = "Option<String>")]
+    pub rel: Option<Utf8UnixPathBuf>,
     pub exists: bool,
     pub external: bool,
     pub entries: usize,
@@ -106,7 +113,8 @@ pub struct BibFile {
 pub struct Citations {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     pub bib_files: Vec<BibFile>,
     pub cites: Vec<KeyUse>,
     pub truncated: usize,
@@ -117,7 +125,8 @@ pub struct Citations {
 pub struct Diagnostics {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    pub main: Utf8UnixPathBuf,
     pub diagnostics: Vec<ms::Diagnostic>,
     pub truncated: usize,
     /// The dependency the last compile lacked, and why.
@@ -128,24 +137,14 @@ pub struct Diagnostics {
     pub compiled: bool,
 }
 
-/// Root-relative `/`-string of a path already inside `root`.
-fn rel_of(root: &Path, abs: &Path) -> String {
-    abs.strip_prefix(root)
-        .unwrap_or(abs)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// The canonical root-relative path of an existing main file.
-fn main_of(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
+fn main_of(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Utf8UnixPathBuf, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, main_rel)?;
+    let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    Ok(rel_of(&root, &abs))
+    super::fs::rel_to(&root, &abs)
 }
 
 /// Symbols of every reachable TeX file, in graph order.
@@ -169,14 +168,14 @@ fn cap<T>(v: &mut Vec<T>) -> usize {
 }
 
 /// Outline of one file.
-pub fn outline_of(cx: &Core, root_id: &str, rel: &str) -> Result<OutlineDoc, String> {
+pub fn outline_of(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, rel)?;
-    let rel = rel_of(&root, &abs);
+    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
+    let rel = super::fs::rel_to(&root, &abs)?;
     super::index::with(cx, root_id, |l| {
         let f = l
             .index
-            .get(&rel)
+            .get(rel.as_str())
             .ok_or_else(|| format!("not a file: {}", rel))?;
         let text = f.text.ok_or_else(|| format!("no text for {}", rel))?;
         let o = ms::outline(text);
@@ -196,17 +195,17 @@ pub fn outline_of(cx: &Core, root_id: &str, rel: &str) -> Result<OutlineDoc, Str
 }
 
 /// Files and input edges reachable from a main file.
-pub fn file_graph(cx: &Core, root_id: &str, main_rel: &str) -> Result<FileGraph, String> {
+pub fn file_graph(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<FileGraph, String> {
     let main = main_of(cx, root_id, main_rel)?;
     super::index::with(cx, root_id, |l| {
         let ix = &l.index;
-        let doc = Document::walk(ix, &main);
+        let doc = Document::walk(ix, main.as_str());
         let mut edges = doc.edges.clone();
         let mut files: Vec<GraphFile> = doc
             .files
             .iter()
             .map(|rel| GraphFile {
-                rel: rel.clone(),
+                rel: Utf8UnixPathBuf::from(rel.as_str()),
                 exists: ix.get(rel).is_some(),
             })
             .collect();
@@ -214,7 +213,7 @@ pub fn file_graph(cx: &Core, root_id: &str, main_rel: &str) -> Result<FileGraph,
         FileGraph {
             source: source_of(&doc, ix),
             revision: doc.revision(ix, &[]),
-            main: doc.main.clone(),
+            main: Utf8UnixPathBuf::from(doc.main.as_str()),
             files,
             edges,
             truncated,
@@ -223,17 +222,21 @@ pub fn file_graph(cx: &Core, root_id: &str, main_rel: &str) -> Result<FileGraph,
 }
 
 /// Label definitions and reference uses across the document.
-pub fn labels_refs(cx: &Core, root_id: &str, main_rel: &str) -> Result<LabelsRefs, String> {
+pub fn labels_refs(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<LabelsRefs, String> {
     let main = main_of(cx, root_id, main_rel)?;
     super::index::with(cx, root_id, |l| {
         let ix = &l.index;
-        let doc = Document::walk(ix, &main);
+        let doc = Document::walk(ix, main.as_str());
         let mut labels = Vec::new();
         let mut refs = Vec::new();
         for (rel, s) in doc_symbols(&doc, ix) {
             labels.extend(s.labels.iter().map(|k| LabelDef {
                 key: k.key.clone(),
-                rel: rel.to_string(),
+                rel: Utf8UnixPathBuf::from(rel),
                 line: k.line,
                 duplicate: false,
             }));
@@ -254,7 +257,7 @@ pub fn labels_refs(cx: &Core, root_id: &str, main_rel: &str) -> Result<LabelsRef
             .map(|(k, rel)| KeyUse {
                 resolved: defined.contains(k.key.as_str()),
                 key: k.key.clone(),
-                rel: rel.to_string(),
+                rel: Utf8UnixPathBuf::from(rel),
                 line: k.line,
             })
             .collect();
@@ -265,7 +268,7 @@ pub fn labels_refs(cx: &Core, root_id: &str, main_rel: &str) -> Result<LabelsRef
         LabelsRefs {
             source: source_of(&doc, ix),
             revision: doc.revision(ix, &[]),
-            main: doc.main.clone(),
+            main: Utf8UnixPathBuf::from(doc.main.as_str()),
             labels,
             refs,
             truncated,
@@ -274,11 +277,11 @@ pub fn labels_refs(cx: &Core, root_id: &str, main_rel: &str) -> Result<LabelsRef
 }
 
 /// Citation uses across the document, checked against its bibliographies.
-pub fn citations(cx: &Core, root_id: &str, main_rel: &str) -> Result<Citations, String> {
+pub fn citations(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Citations, String> {
     let main = main_of(cx, root_id, main_rel)?;
     super::index::with(cx, root_id, |l| {
         let ix = &l.index;
-        let doc = Document::walk(ix, &main);
+        let doc = Document::walk(ix, main.as_str());
         let mut cites = Vec::new();
         let mut targets: Vec<String> = Vec::new();
         for (rel, s) in doc_symbols(&doc, ix) {
@@ -308,7 +311,7 @@ pub fn citations(cx: &Core, root_id: &str, main_rel: &str) -> Result<Citations, 
                     target,
                     external: rel.is_none(),
                     exists: f.is_some(),
-                    rel,
+                    rel: rel.map(Utf8UnixPathBuf::from),
                     entries: n,
                 }
             })
@@ -318,7 +321,7 @@ pub fn citations(cx: &Core, root_id: &str, main_rel: &str) -> Result<Citations, 
             .map(|(k, rel)| KeyUse {
                 resolved: keys.contains(k.key.as_str()),
                 key: k.key.clone(),
-                rel: rel.to_string(),
+                rel: Utf8UnixPathBuf::from(rel),
                 line: k.line,
             })
             .collect();
@@ -326,7 +329,7 @@ pub fn citations(cx: &Core, root_id: &str, main_rel: &str) -> Result<Citations, 
         Citations {
             source: source_of(&doc, ix),
             revision: doc.revision(ix, &bib_texts),
-            main: doc.main.clone(),
+            main: Utf8UnixPathBuf::from(doc.main.as_str()),
             bib_files,
             cites,
             truncated,
@@ -339,7 +342,9 @@ pub fn citations(cx: &Core, root_id: &str, main_rel: &str) -> Result<Citations, 
 pub struct Precheck {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
     pub findings: Vec<ms::Finding>,
     /// Packages were checked against the cached bundle index (false until
     /// the first compile has cached it).
@@ -369,12 +374,16 @@ fn font_families() -> Option<HashSet<String>> {
 /// Dependency checks over the whole document before compiling: every
 /// package or class neither the project nor the bundle provides, biblatex
 /// needing biber, shell escape, and fontspec fonts this machine lacks.
-pub fn precompile_checks(cx: &Core, root_id: &str, main_rel: &str) -> Result<Precheck, String> {
+pub fn precompile_checks(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<Precheck, String> {
     let main = main_of(cx, root_id, main_rel)?;
     let bundle = super::engine::bundle_files(&super::engine::cache_dir());
     super::index::with(cx, root_id, |l| {
         let ix = &l.index;
-        let doc = Document::walk(ix, &main);
+        let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
             .map(|(r, s)| (r.to_string(), s))
             .collect();
@@ -402,7 +411,7 @@ pub fn precompile_checks(cx: &Core, root_id: &str, main_rel: &str) -> Result<Pre
         Precheck {
             source: source_of(&doc, ix),
             revision: doc.revision(ix, &[]),
-            main: doc.main.clone(),
+            main: Utf8UnixPathBuf::from(doc.main.as_str()),
             findings,
             bundle_checked: bundle.is_some(),
             fonts_checked: !wants_fonts || families.is_some(),
@@ -418,12 +427,12 @@ pub fn precompile_checks(cx: &Core, root_id: &str, main_rel: &str) -> Result<Pre
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     max: usize,
 ) -> Result<Diagnostics, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
-    let main = rel_of(&root, &o.dir.join(&o.main_file));
+    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?;
     if !super::log_file(&o.outdir, &o.main_file).is_file() {
         return Ok(Diagnostics {
             source: "disk".into(),
@@ -490,7 +499,7 @@ fn widget_line(tex: &str, id: &str) -> u32 {
 fn tex_log_warnings(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     tex: &str,
 ) -> Result<Vec<ms::Diagnostic>, String> {
     let warnings = ms::tex_warnings(tex);
@@ -527,7 +536,7 @@ fn tex_log_warnings(
             places
         };
         out.extend(places.into_iter().map(|(rel, line)| ms::Diagnostic {
-            path: Some(rel),
+            path: Some(Utf8UnixPathBuf::from(rel)),
             line,
             message: w.message.clone(),
             severity: ms::Severity::Warning,
@@ -597,7 +606,7 @@ mod tests {
     fn graph_walks_inputs_from_the_main_dir() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "graph");
-        let g = file_graph(cx, &id, "paper/main.tex").unwrap();
+        let g = file_graph(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         assert_eq!(g.source, "disk");
         assert_eq!(g.main, "paper/main.tex");
         let files: Vec<(&str, bool)> = g.files.iter().map(|f| (f.rel.as_str(), f.exists)).collect();
@@ -630,7 +639,7 @@ mod tests {
     fn labels_refs_resolve_across_files() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "labels");
-        let lr = labels_refs(cx, &id, "paper/main.tex").unwrap();
+        let lr = labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         let dup: Vec<(&str, &str, bool)> = lr
             .labels
             .iter()
@@ -656,9 +665,12 @@ mod tests {
     fn citations_check_the_bibliography() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "cites");
-        let c = citations(cx, &id, "paper/main.tex").unwrap();
+        let c = citations(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         assert_eq!(c.bib_files.len(), 1);
-        assert_eq!(c.bib_files[0].rel.as_deref(), Some("paper/refs.bib"));
+        assert_eq!(
+            c.bib_files[0].rel.as_deref(),
+            Some(Utf8UnixPath::new("paper/refs.bib"))
+        );
         assert_eq!(c.bib_files[0].entries, 2);
         let cites: Vec<(&str, &str, bool)> = c
             .cites
@@ -679,10 +691,22 @@ mod tests {
     fn revision_tracks_content() {
         let cx = &Core::default();
         let (id, root) = sample(cx, "rev");
-        let a = labels_refs(cx, &id, "paper/main.tex").unwrap().revision;
-        assert_eq!(a, labels_refs(cx, &id, "paper/main.tex").unwrap().revision);
+        let a = labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+            .unwrap()
+            .revision;
+        assert_eq!(
+            a,
+            labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+                .unwrap()
+                .revision
+        );
         std::fs::write(root.join("paper/chapters/b.tex"), "changed\n").unwrap();
-        assert_ne!(a, labels_refs(cx, &id, "paper/main.tex").unwrap().revision);
+        assert_ne!(
+            a,
+            labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+                .unwrap()
+                .revision
+        );
     }
 
     #[test]
@@ -690,17 +714,19 @@ mod tests {
         let cx = &Core::default();
         let (id, _) = sample(cx, "overlay");
         assert_eq!(
-            labels_refs(cx, &id, "paper/main.tex").unwrap().source,
+            labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+                .unwrap()
+                .source,
             "disk"
         );
         super::super::index::overlay(
             cx,
             &id,
-            "paper/chapters/b.tex",
+            Utf8UnixPath::new("paper/chapters/b.tex"),
             Some("\\label{fresh}".into()),
         )
         .unwrap();
-        let lr = labels_refs(cx, &id, "paper/main.tex").unwrap();
+        let lr = labels_refs(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         assert_eq!(lr.source, "buffer");
         assert!(lr.labels.iter().any(|l| l.key == "fresh"));
     }
@@ -709,19 +735,19 @@ mod tests {
     fn outline_and_escapes() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "outline");
-        let o = outline_of(cx, &id, "paper/chapters/a.tex").unwrap();
+        let o = outline_of(cx, &id, Utf8UnixPath::new("paper/chapters/a.tex")).unwrap();
         assert_eq!(o.rel, "paper/chapters/a.tex");
         assert_eq!(o.entries[0].title, "A");
-        assert!(outline_of(cx, &id, "../x.tex").is_err());
-        assert!(file_graph(cx, &id, "paper").is_err());
-        assert!(file_graph(cx, "nope", "paper/main.tex").is_err());
+        assert!(outline_of(cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
+        assert!(file_graph(cx, &id, Utf8UnixPath::new("paper")).is_err());
+        assert!(file_graph(cx, "nope", Utf8UnixPath::new("paper/main.tex")).is_err());
     }
 
     #[test]
     fn diagnostics_place_tex_log_warnings_on_their_uses() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "texwarn");
-        let o = super::super::outputs_of(cx, &id, "paper/main.tex").unwrap();
+        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(
             super::super::log_file(&o.outdir, &o.main_file),
@@ -735,12 +761,18 @@ mod tests {
              LaTeX Warning: Label `sec:intro' multiply defined.\n",
         )
         .unwrap();
-        let d = diagnostics(cx, &id, "paper/main.tex", 100).unwrap();
+        let d = diagnostics(cx, &id, Utf8UnixPath::new("paper/main.tex"), 100).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         let got: Vec<(Option<&str>, u32, ms::Severity)> = d
             .diagnostics
             .iter()
-            .map(|x| (x.path.as_deref(), x.line, x.severity))
+            .map(|x| {
+                (
+                    x.path.as_deref().map(Utf8UnixPath::as_str),
+                    x.line,
+                    x.severity,
+                )
+            })
             .collect();
         let w = ms::Severity::Warning;
         assert_eq!(
@@ -759,7 +791,7 @@ mod tests {
     fn diagnostics_skip_a_run_the_compile_retried() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "retried");
-        let o = super::super::outputs_of(cx, &id, "paper/main.tex").unwrap();
+        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(
             super::super::log_file(&o.outdir, &o.main_file),
@@ -770,7 +802,7 @@ mod tests {
              note: Writing `main.pdf`",
         )
         .unwrap();
-        let d = diagnostics(cx, &id, "paper/main.tex", 100).unwrap();
+        let d = diagnostics(cx, &id, Utf8UnixPath::new("paper/main.tex"), 100).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
         assert_eq!(d.missing, None);
@@ -780,19 +812,25 @@ mod tests {
     fn diagnostics_rebase_the_engine_log() {
         let cx = &Core::default();
         let (id, root) = sample(cx, "diag");
-        let o = super::super::outputs_of(cx, &id, "paper/main.tex").unwrap();
+        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         let log = format!(
             "error: main.tex:3: Undefined control sequence\n{}/paper/chapters/a.tex:1: x\n/usr/share/x.tex:2: y\n",
             root.to_string_lossy()
         );
         std::fs::write(super::super::log_file(&o.outdir, &o.main_file), log).unwrap();
-        let d = diagnostics(cx, &id, "paper/main.tex", 2).unwrap();
+        let d = diagnostics(cx, &id, Utf8UnixPath::new("paper/main.tex"), 2).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         let got: Vec<(Option<&str>, u32, bool)> = d
             .diagnostics
             .iter()
-            .map(|x| (x.path.as_deref(), x.line, x.external))
+            .map(|x| {
+                (
+                    x.path.as_deref().map(Utf8UnixPath::as_str),
+                    x.line,
+                    x.external,
+                )
+            })
             .collect();
         assert_eq!(
             got,
@@ -809,9 +847,9 @@ mod tests {
     fn diagnostics_before_any_compile_reports_not_compiled() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "never");
-        let o = super::super::outputs_of(cx, &id, "paper/main.tex").unwrap();
+        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
-        let d = diagnostics(cx, &id, "paper/main.tex", 100).unwrap();
+        let d = diagnostics(cx, &id, Utf8UnixPath::new("paper/main.tex"), 100).unwrap();
         assert!(!d.compiled);
         assert!(d.diagnostics.is_empty());
         assert_eq!(d.truncated, 0);

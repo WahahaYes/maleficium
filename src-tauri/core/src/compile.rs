@@ -2,6 +2,7 @@
 //! a worker thread and is polled or cancelled by id.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use std::collections::HashMap;
 use std::process::Child;
@@ -223,7 +224,7 @@ fn cancelled_compile() -> engine::Compiled {
 pub fn settle(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     out: &super::MainOutputs,
     c: &engine::Compiled,
 ) {
@@ -240,7 +241,7 @@ pub fn settle(
         missing: &c.missing,
         cached_only: c.cached_only,
         needs: maleficium_structure::external_needs(&lines),
-        main: main_rel,
+        main: main_rel.as_str(),
         revision,
     };
     if let Some(r) = readiness::next(readiness::load(&root), outcome) {
@@ -265,13 +266,7 @@ pub fn report(
     };
     Ok(match c.status {
         JobStatus::Success => CompileReport {
-            // URLs use forward slashes on every OS.
-            pdf_url: Some(
-                out.outdir
-                    .join(&out.pdf_name)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            ),
+            pdf_url: Some(crate::fs::path_url(&out.outdir.join(&out.pdf_name))?),
             failure: None,
             missing: c.missing.clone(),
             message: String::new(),
@@ -294,7 +289,12 @@ pub fn report(
 
 /// One `widget.approval-required` event per html widget the finished
 /// compile found waiting for the user.
-fn approval_events(cx: &Core, root_id: &str, main_rel: &str, actor: Actor) -> Vec<BusEvent> {
+fn approval_events(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    actor: Actor,
+) -> Vec<BusEvent> {
     posters::approvals_needed(cx, root_id, main_rel)
         .iter()
         .map(|r| crate::widget_approval::approval_required_event(root_id, r, actor))
@@ -309,7 +309,7 @@ fn approval_events(cx: &Core, root_id: &str, main_rel: &str, actor: Actor) -> Ve
 pub fn run_blocking(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     networked: bool,
     sink: &mut dyn EventSink,
 ) -> Result<CompileReport, String> {
@@ -485,11 +485,11 @@ pub fn offline_readiness(cx: &Core, root_id: &str) -> Result<OfflineReadiness, S
 pub fn run(
     cx: &Core,
     root_id: &str,
-    rel: &str,
+    rel: &Utf8UnixPath,
     networked: bool,
     timeout_secs: u64,
 ) -> Result<String, String> {
-    let abs = super::fs::resolve_in(cx, root_id, rel)?;
+    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {}", rel));
     }
@@ -519,7 +519,7 @@ pub fn run(
         );
 
     let job_id = id.clone();
-    let (root_id, rel) = (root_id.to_string(), rel.to_string());
+    let (root_id, rel) = (root_id.to_string(), rel.to_owned());
     let cx = cx.clone();
     std::thread::spawn(move || {
         let cx = &cx;
@@ -917,7 +917,10 @@ mod tests {
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
         for bad in crate::test_scratch::escapes() {
-            assert!(run(cx, "job-escape", bad, false, 5).is_err(), "{bad}");
+            assert!(
+                run(cx, "job-escape", Utf8UnixPath::new(bad), false, 5).is_err(),
+                "{bad}"
+            );
         }
     }
 
@@ -979,7 +982,7 @@ mod tests {
         let cx = &Core::default();
         let mut lines = 0;
         let mut sink = |_: &maleficium_events::CompileLine| lines += 1;
-        assert!(run_blocking(cx, "nope", "main.tex", false, &mut sink).is_err());
+        assert!(run_blocking(cx, "nope", Utf8UnixPath::new("main.tex"), false, &mut sink).is_err());
         assert_eq!(lines, 0);
     }
 
@@ -1018,7 +1021,7 @@ mod tests {
         let root = dunce::canonicalize(&dir).unwrap();
         let id = format!("cancel-{name}");
         crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-        let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+        let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), POSTER_PDF).unwrap();
@@ -1111,7 +1114,7 @@ mod tests {
         let poster = Arc::new(poster);
         cx.set_poster_renderer(poster.clone());
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, "main.tex", false, 60).unwrap();
+        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), false, 60).unwrap();
         entered
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the worker reached its poster phase");

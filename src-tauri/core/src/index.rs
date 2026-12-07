@@ -4,6 +4,7 @@
 //! laid over it by the app. Lives in memory; nothing is written anywhere.
 
 use crate::Core;
+use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
@@ -61,12 +62,8 @@ fn live_of(cx: &Core, root_id: &str) -> Arc<Mutex<Live>> {
 }
 
 fn rel_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = abs.strip_prefix(root).ok()?;
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let rel = crate::fs::rel_to(root, abs).ok()?;
+    (!rel.as_str().is_empty()).then(|| rel.into_string())
 }
 
 /// True when any segment of `rel` is a name listings hide.
@@ -252,12 +249,12 @@ pub fn set_watched(cx: &Core, root_id: &str, watched: bool) -> Result<(), String
 }
 
 /// Apply a batch of changed paths (absolute or root-relative).
-pub fn touch(cx: &Core, root_id: &str, paths: &[String]) -> Result<(), String> {
+pub fn touch<S: AsRef<str>>(cx: &Core, root_id: &str, paths: &[S]) -> Result<(), String> {
     let root = super::fs::session_root(cx, root_id)?;
     let rels: Vec<String> = paths
         .iter()
         .filter_map(|p| {
-            let p = Path::new(p);
+            let p = Path::new(p.as_ref());
             if p.is_absolute() {
                 rel_of(&root, p)
             } else {
@@ -276,10 +273,15 @@ pub fn touch(cx: &Core, root_id: &str, paths: &[String]) -> Result<(), String> {
 }
 
 /// Lay an unsaved buffer over `rel`, or lift it (`None`).
-pub fn overlay(cx: &Core, root_id: &str, rel: &str, text: Option<String>) -> Result<(), String> {
-    crate::guard::reject_empty_nul(rel)?;
+pub fn overlay(
+    cx: &Core,
+    root_id: &str,
+    rel: &Utf8UnixPath,
+    text: Option<String>,
+) -> Result<(), String> {
+    crate::guard::reject_empty_nul(rel.as_str())?;
     // Components, not a `/` split: on Windows `a\..\..` climbs too.
-    let escapes = Path::new(rel)
+    let escapes = Path::new(rel.as_str())
         .components()
         .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
     if escapes {
@@ -289,7 +291,7 @@ pub fn overlay(cx: &Core, root_id: &str, rel: &str, text: Option<String>) -> Res
     live.lock()
         .map_err(|_| "index lock poisoned".to_string())?
         .index
-        .set_overlay(rel, text);
+        .set_overlay(rel.as_str(), text);
     Ok(())
 }
 
@@ -392,13 +394,16 @@ mod tests {
     fn overlays_are_confined_to_the_root() {
         let cx = &Core::default();
         let (id, _) = project(cx, "overlay", &[("a.tex", "disk")]);
-        overlay(cx, &id, "a.tex", Some("buf".into())).unwrap();
+        overlay(cx, &id, Utf8UnixPath::new("a.tex"), Some("buf".into())).unwrap();
         with(cx, &id, |l| {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
         })
         .unwrap();
         for bad in crate::test_scratch::escapes() {
-            assert!(overlay(cx, &id, bad, Some("y".into())).is_err(), "{bad}");
+            assert!(
+                overlay(cx, &id, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
+                "{bad}"
+            );
         }
     }
 

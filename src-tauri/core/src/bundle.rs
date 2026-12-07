@@ -42,6 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The committed manifest schema (JSON Schema 2020-12); the bundle spec
 /// points here.
@@ -183,7 +184,7 @@ struct Asset {
     bytes: u64,
     mime: String,
     ext: String,
-    source: Option<String>,
+    source: Option<Utf8UnixPathBuf>,
     url: Option<String>,
     data: Bytes,
 }
@@ -211,7 +212,7 @@ impl Asset {
         o.insert("bytes".into(), self.bytes.into());
         o.insert("mime".into(), self.mime.clone().into());
         if let Some(s) = &self.source {
-            o.insert("source".into(), s.clone().into());
+            o.insert("source".into(), s.as_str().into());
         }
         Value::Object(o)
     }
@@ -246,7 +247,7 @@ pub(crate) fn sha_of(bytes: &[u8]) -> String {
 /// order; then the profile and main file, which change the output too.
 pub(crate) fn source_digest(
     root: &Path,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     profile: BundleProfile,
 ) -> Result<String, String> {
     let mut h = Sha256::new();
@@ -559,21 +560,18 @@ fn local_file(
     cx: &Core,
     root_id: &str,
     root: &Path,
-    main_dir_rel: &Path,
+    main_dir_rel: &Utf8UnixPath,
     widget: &str,
     rel: &str,
-) -> Result<(PathBuf, String), String> {
+) -> Result<(PathBuf, Utf8UnixPathBuf), String> {
     let joined = main_dir_rel.join(rel);
-    let canon = crate::fs::resolve_in(cx, root_id, &joined.to_string_lossy())
+    let canon = crate::fs::resolve_in(cx, root_id, joined.as_str())
         .map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
     if !canon.is_file() {
         return Err(format!("widget {widget}: {rel} is not a file"));
     }
-    let source = canon
-        .strip_prefix(root)
-        .map_err(|_| format!("widget {widget}: {rel} is outside the project"))?
-        .to_string_lossy()
-        .replace('\\', "/");
+    let source =
+        crate::fs::rel_to(root, &canon).map_err(|e| format!("widget {widget}: {rel}: {e}"))?;
     Ok((canon, source))
 }
 
@@ -624,7 +622,12 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 /// cap for a custom runtime, and a built-in's `remote=` an https url whose
 /// declared `sha256=` its local copy matches. Html widgets and widgets
 /// without a runtime pass.
-pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Result<(), String> {
+pub fn check_widget(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    w: &Widget,
+) -> Result<(), String> {
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
     };
@@ -644,7 +647,7 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
     };
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
-    let main_dir_rel = Path::new(main_rel).parent().unwrap_or(Path::new(""));
+    let main_dir_rel = crate::fs::main_dir(main_rel);
     let remote = option(w, "remote").filter(|u| !custom && !u.is_empty());
     let remote_role = m
         .sources
@@ -658,7 +661,7 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
     }
     let declared = option(w, "sha256").filter(|s| !s.is_empty());
     for (key, s) in &bound.sources {
-        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, &s.path)?;
+        let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, s.path.as_str())?;
         if custom {
             let bytes = std::fs::metadata(&canon)
                 .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
@@ -679,7 +682,7 @@ pub fn check_widget(cx: &Core, root_id: &str, main_rel: &str, w: &Widget) -> Res
 /// refusal with its widget's id, in document order. Nothing when the
 /// document has not compiled or its widget list fails (that failure is
 /// reported where the list is read).
-pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, String)> {
+pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Vec<(String, String)> {
     let Ok(list) = crate::widgets::widgets(cx, root_id, main_rel) else {
         return Vec::new();
     };
@@ -698,9 +701,9 @@ pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &str) -> Vec<(String, 
 struct Plan<'a> {
     cx: &'a Core,
     root_id: &'a str,
-    main_rel: &'a str,
+    main_rel: &'a Utf8UnixPath,
     root: PathBuf,
-    main_dir_rel: PathBuf,
+    main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
     opts: &'a BundleOptions<'a>,
     /// The paper's theme: posters are keyed by it.
@@ -908,12 +911,12 @@ impl Plan<'_> {
             .push(id.to_string());
     }
 
-    fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, String), String> {
+    fn local(&self, widget: &str, rel: &str) -> Result<(PathBuf, Utf8UnixPathBuf), String> {
         local_file(
             self.cx,
             self.root_id,
             &self.root,
-            &self.main_dir_rel,
+            self.main_dir_rel,
             widget,
             rel,
         )
@@ -1272,11 +1275,11 @@ fn plan_runtime(
     let mut remote_local: Option<&str> = None;
     for (key, s) in &bound.sources {
         if remote.is_some() && remote_role == Some(s.role.as_str()) {
-            remote_local = Some(&s.path);
+            remote_local = Some(s.path.as_str());
             continue;
         }
         let asset = format!("{id}-{key}");
-        p.add_local(asset.clone(), &id, &s.path, inline_opt)?;
+        p.add_local(asset.clone(), &id, s.path.as_str(), inline_opt)?;
         // A package's caps hold its sources; a built-in is trusted.
         if builtin.is_none() {
             let bytes = p.assets.get(&asset).map_or(0, |a| a.bytes);
@@ -2161,7 +2164,7 @@ fn staging_name(out: &Path) -> PathBuf {
 pub fn export_bundle(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     size_cap_bytes: Option<u64>,
@@ -2183,7 +2186,11 @@ pub fn export_bundle(
 /// written as `index.html` into a scratch folder under the OS app-data dir
 /// (never in the project). One folder per project, replaced on the next run,
 /// so only the latest preview is kept. The caller decides whether to open it.
-pub fn preview_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<BundleExported, String> {
+pub fn preview_bundle(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<BundleExported, String> {
     preview_bundle_in(
         cx,
         root_id,
@@ -2196,7 +2203,7 @@ pub fn preview_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<Bundle
 pub(crate) fn preview_bundle_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     base: &Path,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
@@ -2238,7 +2245,11 @@ pub(crate) fn preview_bundle_in(
 /// them). One folder per project, replaced on the next run. Unlike the
 /// browser preview, the approval gate applies: custom runtimes are judged
 /// and unapproved html widgets are held back to their posters.
-pub fn article_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<ArticleView, String> {
+pub fn article_bundle(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<ArticleView, String> {
     article_bundle_in(
         cx,
         root_id,
@@ -2253,7 +2264,7 @@ pub fn article_bundle(cx: &Core, root_id: &str, main_rel: &str) -> Result<Articl
 pub(crate) fn article_bundle_in(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     base: &Path,
     approvals: &Path,
 ) -> Result<ArticleView, String> {
@@ -2316,7 +2327,7 @@ fn preview_dir(base: &Path, root: &Path) -> PathBuf {
 pub fn export_bundle_with(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     opts: &BundleOptions,
@@ -2340,7 +2351,7 @@ pub(crate) fn export_bundle_at(
     base: &Path,
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
@@ -2358,7 +2369,7 @@ pub(crate) fn export_bundle_at(
 fn export_inner(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
     opts: &BundleOptions,
@@ -2406,10 +2417,7 @@ fn export_inner(
         root_id,
         main_rel,
         root: root.clone(),
-        main_dir_rel: Path::new(main_rel)
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default(),
+        main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
         opts,
         theme: &theme,
@@ -2450,7 +2458,7 @@ fn export_inner(
         .collect();
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
-        match crate::reader_style::load(cx, root_id, &plan.main_dir_rel, style) {
+        match crate::reader_style::load(cx, root_id, plan.main_dir_rel, style) {
             Ok(css) => {
                 // Its tokens are already in `theme` (widgets::read); say
                 // which declarations the widgets do not get.
@@ -2471,7 +2479,7 @@ fn export_inner(
         .strip_suffix(".tex")
         .unwrap_or(&o.main_file)
         .to_string();
-    let tex = std::fs::read_to_string(root.join(&plan.main_dir_rel).join(&o.main_file))
+    let tex = std::fs::read_to_string(o.dir.join(&o.main_file))
         .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
     let meta = paper_meta(&tex, &stem, &mut plan.warnings);
 
@@ -2523,7 +2531,7 @@ fn export_inner(
     // (figures, widget mounts, contents, sanitizing). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir)?;
-    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel)?;
+    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
         .map(Path::to_path_buf)
@@ -2931,7 +2939,7 @@ fn export_inner(
 
 /// The bus event for one export call, shared by the adapters that log it.
 pub fn event(
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     profile: BundleProfile,
     r: &Result<BundleExported, String>,
     actor: maleficium_events::Actor,
@@ -2950,7 +2958,7 @@ pub fn event(
                 b.path
             ),
             AppEvent::BundleExported {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 profile,
                 path: b.path.clone(),
                 bytes: b.bytes,
@@ -2963,7 +2971,7 @@ pub fn event(
             EventKind::Error,
             format!("bundle export of {main_rel} refused"),
             AppEvent::BundleFailed {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 profile,
                 error: e.chars().take(300).collect(),
             },

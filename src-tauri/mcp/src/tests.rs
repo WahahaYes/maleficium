@@ -1,6 +1,7 @@
 //! Tests for the MCP tools: schemas, hints, descriptions and per-tool cases.
 
 use rmcp::handler::server::wrapper::Parameters;
+use typed_path::Utf8UnixPath;
 
 use maleficium_core as core;
 
@@ -918,7 +919,7 @@ fn widget_check_action_returns_approval_required_as_a_normal_result() {
     std::fs::write(dir.join("widgets/demo/index.html"), "<p>demo</p>").unwrap();
     let root = dunce::canonicalize(&dir).unwrap();
     core::grant_root(&m.cx, "ap", &root.to_string_lossy()).unwrap();
-    let o = core::outputs::outputs_of(&m.cx, "ap", "main.tex").unwrap();
+    let o = core::outputs::outputs_of(&m.cx, "ap", Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(
         o.outdir.join(&o.pdf_name),
@@ -1092,12 +1093,18 @@ fn synctex_adapters_reject_identically() {
     ];
     for (root_id, main_rel, tex_rel) in cases {
         let main_rel = main_rel.to_string();
-        let desktop = core::forward(cx, root_id, &main_rel, tex_rel, 1);
+        let desktop = core::forward(
+            cx,
+            root_id,
+            Utf8UnixPath::new(&main_rel),
+            Utf8UnixPath::new(tex_rel),
+            1,
+        );
         let base = SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Forward,
-            main_rel: main_rel.clone(),
-            tex_rel: Some(tex_rel.to_string()),
+            main_rel: main_rel.clone().into(),
+            tex_rel: Some(tex_rel.into()),
             line: Some(1),
             label: None,
             page: None,
@@ -1111,11 +1118,11 @@ fn synctex_adapters_reject_identically() {
             .unwrap_or_else(|| panic!("accepted: {:?}", (root_id, &main_rel)));
         assert_eq!(mcp.err(), Some(err));
 
-        let desktop = core::inverse(cx, root_id, &main_rel, 1, 0.0, 0.0);
+        let desktop = core::inverse(cx, root_id, Utf8UnixPath::new(&main_rel), 1, 0.0, 0.0);
         let mcp = m.sync_view(Parameters(SyncViewParams {
             root_id: root_id.to_string(),
             action: SyncViewAction::Inverse,
-            main_rel: main_rel.clone(),
+            main_rel: main_rel.clone().into(),
             tex_rel: None,
             line: None,
             label: None,
@@ -1321,7 +1328,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     let ExportWriteOut::Exported(zip) = zip.0 else {
         panic!("zip returns what it wrote");
     };
-    assert!(zip.files.contains(&"main.tex".to_string()));
+    assert!(zip.files.iter().any(|f| f.as_str() == "main.tex"));
     assert!(std::path::Path::new(&zip_dest).is_file());
 
     let stamp = m
@@ -1384,7 +1391,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     };
     assert!(
         std::path::Path::new(&created.root)
-            .join(&created.main)
+            .join(created.main.as_str())
             .is_file()
     );
 
@@ -1564,7 +1571,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     let ReplaceOut::Applied(done) = applied.0 else {
         panic!("apply must return what it wrote");
     };
-    assert!(done.written.contains(&"main.tex".to_string()));
+    assert!(done.written.iter().any(|w| w.as_str() == "main.tex"));
     assert!(
         std::fs::read_to_string(canon.join("main.tex"))
             .unwrap()
@@ -2380,7 +2387,7 @@ fn scaffold_validates_per_action() {
     };
     assert!(
         std::path::Path::new(&created.root)
-            .join(&created.main)
+            .join(created.main.as_str())
             .is_file()
     );
     let err = create(Some("welcome"), Some(&parent), Some("p1"))
@@ -2401,7 +2408,7 @@ fn scaffold_validates_per_action() {
         }))
     };
     let (canon, root_id) = core::grant_project(&m.cx, &created.root).unwrap();
-    let err = add(Some(&root_id), Some(&created.main))
+    let err = add(Some(&root_id), Some(created.main.as_str()))
         .err()
         .expect("the welcome project already has the package");
     assert!(err.contains("already exists"), "{err}");
@@ -2410,7 +2417,7 @@ fn scaffold_validates_per_action() {
         .err()
         .expect("add without a main file fails");
     assert!(err.contains("main_rel"), "{err}");
-    let added = add(Some(&root_id), Some(&created.main))
+    let added = add(Some(&root_id), Some(created.main.as_str()))
         .expect("an add adds")
         .0;
     let ScaffoldOut::Added(added) = added else {
@@ -2677,7 +2684,7 @@ fn replace_token_flow() {
     let ReplaceOut::Applied(done) = m.replace(Parameters(apply)).unwrap().0 else {
         panic!("apply returns what it wrote");
     };
-    assert!(done.written.contains(&"main.tex".to_string()));
+    assert!(done.written.iter().any(|w| w.as_str() == "main.tex"));
     assert!(
         std::fs::read_to_string(root.join("main.tex"))
             .unwrap()

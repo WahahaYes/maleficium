@@ -5,6 +5,7 @@
 
 use serde::Serialize;
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::search::{Query, compile, hit_parts, line_starts, matches, ordered};
 use crate::{ProjectIndex, Source};
@@ -25,7 +26,9 @@ pub struct ReplaceHunk {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceFile {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub source: Source,
     /// Revision of the text the plan was made from.
     pub revision: String,
@@ -50,7 +53,9 @@ pub struct ReplacePreview {
 /// Text a caller applies itself (an open editor buffer).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 pub struct BufferEdit {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub text: String,
 }
 
@@ -61,7 +66,9 @@ pub struct ReplaceApplied {
     /// History batch holding every file's prior content: undo restores it.
     pub batch: String,
     /// Files written on disk.
-    pub written: Vec<String>,
+    #[schemars(with = "Vec<String>")]
+    #[ts(as = "Vec<String>")]
+    pub written: Vec<Utf8UnixPathBuf>,
     /// New text for files the caller keeps open, not written here.
     pub edits: Vec<BufferEdit>,
     pub replacements: u32,
@@ -150,7 +157,7 @@ pub fn plan(
         after.push_str(&text[last..]);
         out.push(Planned {
             file: ReplaceFile {
-                rel: rel.to_string(),
+                rel: Utf8UnixPathBuf::from(rel),
                 source: f.source,
                 revision: f.revision.to_string(),
                 // A display count: saturates.

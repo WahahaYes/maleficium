@@ -3,6 +3,7 @@
 //! saving or importing a template writes only under app data.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +27,9 @@ pub struct TemplateInfo {
     pub description: String,
     pub category: String,
     /// Root-relative main file.
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
     /// Saved or imported by the user (under app data), not bundled.
     #[serde(default)]
     pub user: bool,
@@ -47,7 +50,9 @@ pub struct Created {
     /// Absolute path of the new project folder.
     pub root: String,
     /// Root-relative main file.
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
 }
 
 /// Where the user's own templates live, under an app-data base.
@@ -227,7 +232,7 @@ pub fn welcome() -> Result<Created, String> {
 fn welcome_in(base: &Path) -> Result<Created, String> {
     let dir = welcome_dir(base);
     let (info, files) = load(base, WELCOME)?;
-    if !dir.join(&info.main).is_file() {
+    if !dir.join(info.main.as_str()).is_file() {
         write_into(&dir, &files)?;
     }
     Ok(Created {
@@ -243,7 +248,7 @@ fn store_template(base: &Path, src: &Path, info: TemplateInfo) -> Result<Templat
         return Err(format!("a template named {} already exists", info.id));
     }
     let sources = super::export::source_files(src)?;
-    if !sources.contains(&info.main) {
+    if !sources.iter().any(|s| s == info.main.as_str()) {
         return Err(format!("{} is not a file of this project", info.main));
     }
     let mut files = Vec::with_capacity(sources.len() + 1);
@@ -301,12 +306,13 @@ fn interactive_package() -> Result<&'static [u8], String> {
 /// Writes the bundled `maleficium-interactive.sty` beside `main_rel` in
 /// project `root_id` and returns its root-relative path. Refused when a file
 /// of that name is already there: the project's own copy is never replaced.
-pub fn add_interactive_package(cx: &Core, root_id: &str, main_rel: &str) -> Result<String, String> {
-    let rel = match main_rel.rsplit_once('/') {
-        Some((dir, _)) => format!("{dir}/{INTERACTIVE_PACKAGE}"),
-        None => INTERACTIVE_PACKAGE.to_string(),
-    };
-    let abs = crate::fs::resolve_write(cx, root_id, &rel)?;
+pub fn add_interactive_package(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<String, String> {
+    let rel = crate::fs::main_dir(main_rel).join(INTERACTIVE_PACKAGE);
+    let abs = crate::fs::resolve_write(cx, root_id, rel.as_str())?;
     let bytes = interactive_package()?;
     let mut f = match std::fs::OpenOptions::new()
         .write(true)
@@ -321,7 +327,7 @@ pub fn add_interactive_package(cx: &Core, root_id: &str, main_rel: &str) -> Resu
     };
     std::io::Write::write_all(&mut f, bytes).map_err(|e| format!("could not add {rel}: {e}"))?;
     crate::watch::mark_written(cx, &abs, bytes);
-    Ok(rel)
+    Ok(rel.into_string())
 }
 
 #[cfg(test)]
@@ -364,7 +370,7 @@ mod tests {
             assert!(!t.name.is_empty() && !t.description.is_empty() && !t.category.is_empty());
             let (_, files) = load(&tmp("load"), &t.id).unwrap();
             assert!(
-                files.iter().any(|(r, _)| *r == t.main),
+                files.iter().any(|(r, _)| r.as_str() == t.main.as_str()),
                 "{} lacks its main",
                 t.id
             );
@@ -517,26 +523,26 @@ mod tests {
         let (canon, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
 
         assert_eq!(
-            add_interactive_package(cx, &id, "paper/main.tex").unwrap(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap(),
             "paper/maleficium-interactive.sty"
         );
         let added = std::fs::read(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap();
         assert_eq!(added, interactive_package().unwrap());
         assert_eq!(
-            add_interactive_package(cx, &id, "main.tex").unwrap(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
             INTERACTIVE_PACKAGE
         );
 
         std::fs::write(canon.join("paper").join(INTERACTIVE_PACKAGE), "% mine").unwrap();
         assert_eq!(
-            add_interactive_package(cx, &id, "paper/main.tex").unwrap_err(),
+            add_interactive_package(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err(),
             "paper/maleficium-interactive.sty already exists; it is left as it is"
         );
         assert_eq!(
             std::fs::read_to_string(canon.join("paper").join(INTERACTIVE_PACKAGE)).unwrap(),
             "% mine"
         );
-        assert!(add_interactive_package(cx, &id, "../main.tex").is_err());
+        assert!(add_interactive_package(cx, &id, Utf8UnixPath::new("../main.tex")).is_err());
     }
 
     #[test]
@@ -544,7 +550,7 @@ mod tests {
         let base = tmp("welcome");
         let c = welcome_in(&base).unwrap();
         assert!(PathBuf::from(&c.root).starts_with(&base));
-        let main = PathBuf::from(&c.root).join(&c.main);
+        let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
         assert_eq!(welcome_in(&base).unwrap(), c);
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "edited");

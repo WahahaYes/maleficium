@@ -7,6 +7,7 @@
 //! project's history dir serializes writers across processes.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -351,7 +352,7 @@ impl Store {
                     .unwrap_or_default(),
             };
             members.push(BatchFile {
-                rel: rel.clone(),
+                rel: Utf8UnixPathBuf::from(rel.as_str()),
                 rev,
             });
         }
@@ -443,9 +444,9 @@ fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
     Ok(Store::for_root(&super::session_root(cx, root_id)?))
 }
 
-pub fn record(cx: &Core, root_id: &str, rel: &str, bytes: &[u8]) -> RecordOutcome {
+pub fn record(cx: &Core, root_id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> RecordOutcome {
     match store_of(cx, root_id) {
-        Ok(s) => s.record(rel, bytes),
+        Ok(s) => s.record(rel.as_str(), bytes),
         Err(_) => skipped(RevisionSkipReason::Unavailable),
     }
 }
@@ -454,12 +455,12 @@ pub fn record(cx: &Core, root_id: &str, rel: &str, bytes: &[u8]) -> RecordOutcom
 pub fn record_over(
     cx: &Core,
     root_id: &str,
-    rel: &str,
+    rel: &Utf8UnixPath,
     prior: Option<&[u8]>,
     bytes: &[u8],
 ) -> RecordOutcome {
     match store_of(cx, root_id) {
-        Ok(s) => s.record_over(rel, prior, bytes),
+        Ok(s) => s.record_over(rel.as_str(), prior, bytes),
         Err(_) => skipped(RevisionSkipReason::Unavailable),
     }
 }
@@ -472,20 +473,20 @@ pub fn record_batch(
     store_of(cx, root_id)?.record_batch(files)
 }
 
-pub fn list(cx: &Core, root_id: &str, rel: &str) -> Vec<Revision> {
+pub fn list(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Vec<Revision> {
     store_of(cx, root_id)
-        .map(|s| s.list(rel))
+        .map(|s| s.list(rel.as_str()))
         .unwrap_or_default()
 }
 
-pub fn get(cx: &Core, root_id: &str, rel: &str, rev: &str) -> Option<Vec<u8>> {
-    store_of(cx, root_id).ok()?.get(rel, rev)
+pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Vec<u8>> {
+    store_of(cx, root_id).ok()?.get(rel.as_str(), rev)
 }
 
-pub fn restore(cx: &Core, root_id: &str, rel: &str, rev: &str) -> Option<Vec<u8>> {
+pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Vec<u8>> {
     let store = store_of(cx, root_id).ok()?;
-    let abs = super::resolve_read(cx, root_id, rel).ok()?;
-    let bytes = restore_to(&store, rel, rev, &abs)?;
+    let abs = super::resolve_read(cx, root_id, rel.as_str()).ok()?;
+    let bytes = restore_to(&store, rel.as_str(), rev, &abs)?;
     super::watch::mark_written(cx, &abs, &bytes);
     Some(bytes)
 }
@@ -506,8 +507,8 @@ pub fn restore_batch(cx: &Core, root_id: &str, batch: &str) -> Result<Vec<BatchF
     }
     let mut done = Vec::new();
     for f in files {
-        let abs = super::resolve_read(cx, root_id, &f.rel)?;
-        if let Some(bytes) = restore_to(&store, &f.rel, &f.rev, &abs) {
+        let abs = super::resolve_read(cx, root_id, f.rel.as_str())?;
+        if let Some(bytes) = restore_to(&store, f.rel.as_str(), &f.rev, &abs) {
             super::watch::mark_written(cx, &abs, &bytes);
             done.push(f);
         }
@@ -731,9 +732,9 @@ mod tests {
         );
         assert_eq!(s.list("b.tex")[0].batch.as_deref(), Some(id.as_str()));
         for f in &members {
-            let abs = dir.join(&f.rel);
+            let abs = dir.join(f.rel.as_str());
             std::fs::write(&abs, b"replaced").unwrap();
-            restore_to(&s, &f.rel, &f.rev, &abs).unwrap();
+            restore_to(&s, f.rel.as_str(), &f.rev, &abs).unwrap();
         }
         assert_eq!(std::fs::read(dir.join("a.tex")).unwrap(), b"a0");
         assert_eq!(std::fs::read(dir.join("b.tex")).unwrap(), b"b0");

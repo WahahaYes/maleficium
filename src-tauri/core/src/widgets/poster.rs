@@ -44,6 +44,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The time limit when a request gives none, and the bounds of one it gives.
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
@@ -89,7 +90,9 @@ const TEST_HANG_HOST: &str = include_str!("../../testdata/runtimes/hang-host.htm
 pub struct PosterRequest {
     pub root_id: String,
     /// The compiled main file, relative to the root.
-    pub main_rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main_rel: Utf8UnixPathBuf,
     pub widget_id: String,
     /// Absolute path of the PNG to write; its folder must exist.
     pub out_path: String,
@@ -215,7 +218,7 @@ pub fn renders_poster(w: &Widget) -> bool {
 /// only killing the process recovers from that. False when the request
 /// does not name a widget of the last compile.
 pub fn needs_process(cx: &Core, req: &PosterRequest) -> bool {
-    read(cx, &req.root_id, &req.main_rel).is_ok_and(|(list, _)| {
+    read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel)).is_ok_and(|(list, _)| {
         list.widgets
             .iter()
             .any(|w| w.id == req.widget_id && poster_moment(w).is_some())
@@ -272,7 +275,7 @@ type SourceRead = (String, WidgetSource, Vec<u8>);
 fn read_sources(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     w: &Widget,
 ) -> Result<Vec<SourceRead>, String> {
     let id = &w.id;
@@ -280,13 +283,10 @@ fn read_sources(
         .kind
         .builtin()
         .ok_or_else(|| format!("widget {id}: only a built-in's sources are read here"))?;
-    let main_dir = Path::new(main_rel)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+    let main_dir = crate::fs::main_dir(main_rel);
     let mut out = Vec::new();
     for (key, s) in crate::runtimes::bind(w, &b.manifest)?.sources {
-        let path = crate::fs::resolve_in(cx, root_id, &main_dir.join(&s.path).to_string_lossy())
+        let path = crate::fs::resolve_in(cx, root_id, main_dir.join(&s.path).as_str())
             .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
         let bytes = std::fs::read(&path)
             .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
@@ -311,7 +311,7 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
     );
-    let (list, theme) = read(cx, &req.root_id, &req.main_rel)?;
+    let (list, theme) = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?;
     let w = list
         .widgets
         .iter()
@@ -362,12 +362,12 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
 
     let mut sources = Vec::new();
     let mut meta = Map::new();
-    for (key, s, bytes) in read_sources(cx, &req.root_id, &req.main_rel, w)? {
-        let name = Path::new(&s.path)
+    for (key, s, bytes) in read_sources(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel), w)? {
+        let name = Path::new(s.path.as_str())
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| key.clone());
-        let ext = Path::new(&s.path)
+        let ext = Path::new(s.path.as_str())
             .extension()
             .map(|e| e.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -513,7 +513,7 @@ fn html_job(
     timeout: Duration,
 ) -> Result<Prepared, String> {
     let id = &w.id;
-    let target = WidgetTarget::of(&req.main_rel, w)?
+    let target = WidgetTarget::of(Utf8UnixPath::new(&req.main_rel), w)?
         .ok_or_else(|| format!("widget {id}: an html widget has no bundle folder"))?;
     let checked = widget_approval::check_at(base, cx, &req.root_id, &target)?;
     if let Some(want) = &req.digest
@@ -570,7 +570,7 @@ fn custom_job(
     if reference.is_empty() {
         return Err(format!("widget {id}: a custom widget records no runtime"));
     }
-    let list = read(cx, &req.root_id, &req.main_rel)?.0;
+    let list = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?.0;
     let users: Vec<String> = list
         .widgets
         .iter()
@@ -604,27 +604,20 @@ fn custom_job(
         Some(WidgetApprovalStatus::Approved(_)) => {
             let bound =
                 crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
-            let main_dir = Path::new(&req.main_rel)
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default();
+            let main_dir = crate::fs::main_dir(Utf8UnixPath::new(&req.main_rel));
             let mut sources = Vec::new();
             let mut meta = Map::new();
             for (role, s) in &bound.sources {
-                let path = crate::fs::resolve_in(
-                    cx,
-                    &req.root_id,
-                    &main_dir.join(&s.path).to_string_lossy(),
-                )
-                .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
+                let path = crate::fs::resolve_in(cx, &req.root_id, main_dir.join(&s.path).as_str())
+                    .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
                 crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
-                let name = Path::new(&s.path)
+                let name = Path::new(s.path.as_str())
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| role.clone());
-                let ext = Path::new(&s.path)
+                let ext = Path::new(s.path.as_str())
                     .extension()
                     .map(|e| e.to_string_lossy().into_owned())
                     .unwrap_or_default();

@@ -2293,6 +2293,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
+ "typed-path",
  "webkit2gtk",
 ]
 
@@ -2318,6 +2319,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "ts-rs",
+ "typed-path",
 ]
 
 [[package]]
@@ -2329,6 +2331,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "typed-path",
 ]
 
 [[package]]
@@ -2341,6 +2344,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ts-rs",
+ "typed-path",
 ]
 
 [[package]]
@@ -2360,6 +2364,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "typed-path",
 ]
 
 [[package]]
@@ -4654,6 +4659,9 @@ name = "typed-path"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "typeid"

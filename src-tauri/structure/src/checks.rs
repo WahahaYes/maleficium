@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use typed_path::Utf8UnixPathBuf;
 
 use crate::symbols::Symbols;
 
@@ -29,7 +30,9 @@ pub struct Finding {
     /// The package, class, tool or font the document asks for.
     pub name: String,
     /// Root-relative file and 1-based line of the request.
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
     pub line: u32,
     /// A change that removes the need, when one exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,7 +86,7 @@ pub fn precompile_checks(files: &[(String, &Symbols)], env: &CheckEnv) -> Vec<Fi
     let at = |kind, name: &str, path: &str, line, suggestion: Option<&str>| Finding {
         kind,
         name: name.to_string(),
-        path: path.to_string(),
+        path: Utf8UnixPathBuf::from(path),
         line,
         suggestion: suggestion.map(str::to_string),
     };

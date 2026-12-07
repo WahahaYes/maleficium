@@ -10,6 +10,7 @@ use maleficium_structure::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::{Config, TS};
+use typed_path::Utf8UnixPathBuf;
 
 /// Who caused an event: a person at the app, an agent acting through the
 /// automation surface, or the app itself (watchers, timers, warm-open).
@@ -316,7 +317,9 @@ pub struct RecordOutcome {
 /// One file of a replace batch and the revision holding its prior content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct BatchFile {
-    pub rel: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub rev: String,
 }
 
@@ -609,7 +612,9 @@ pub enum AppEvent {
     /// bytes it holds and how many warnings the export raised.
     #[serde(rename = "bundle.exported")]
     BundleExported {
-        main: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
         profile: BundleProfile,
         path: String,
         bytes: u64,
@@ -620,7 +625,9 @@ pub enum AppEvent {
     /// destination.
     #[serde(rename = "bundle.failed")]
     BundleFailed {
-        main: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
         profile: BundleProfile,
         error: String,
     },
@@ -677,7 +684,9 @@ pub enum AppEvent {
 
     #[serde(rename = "revision.record")]
     RevisionRecord {
-        rel: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        rel: Utf8UnixPathBuf,
         revisions: u32,
         stored: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -692,7 +701,9 @@ pub enum AppEvent {
     },
     #[serde(rename = "revision.restore")]
     RevisionRestore {
-        rel: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        rel: Utf8UnixPathBuf,
         rev: String,
         chars: u64,
     },
@@ -720,7 +731,12 @@ pub enum AppEvent {
     #[serde(rename = "replace.failed")]
     ReplaceFailed { error: String },
     #[serde(rename = "revision.restore-unavailable")]
-    RevisionRestoreUnavailable { rel: String, rev: String },
+    RevisionRestoreUnavailable {
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        rel: Utf8UnixPathBuf,
+        rev: String,
+    },
 
     #[serde(rename = "outline.parse")]
     OutlineParse { entries: u32, ms: u64 },
@@ -739,24 +755,38 @@ pub enum AppEvent {
     /// The widget list could not be produced (never compiled, a stale or
     /// malformed sidecar, a bad bundle manifest).
     #[serde(rename = "widgets.failed")]
-    WidgetsFailed { main: String, error: String },
+    WidgetsFailed {
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
+        error: String,
+    },
     /// The user approved an html widget folder at this content digest.
     #[serde(rename = "widget.approved")]
     WidgetApproved {
         root_id: String,
-        path: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        path: Utf8UnixPathBuf,
         widget: String,
         digest: String,
     },
     /// The user revoked an html widget folder's approval.
     #[serde(rename = "widget.revoked")]
-    WidgetRevoked { root_id: String, path: String },
+    WidgetRevoked {
+        root_id: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        path: Utf8UnixPathBuf,
+    },
     /// An approved html widget folder no longer matches its approved digest.
     /// `autoApproved`: the project's auto-approval covers the change.
     #[serde(rename = "widget.digest-changed")]
     WidgetDigestChanged {
         root_id: String,
-        path: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        path: Utf8UnixPathBuf,
         widget: String,
         approved_digest: String,
         digest: String,
@@ -770,7 +800,9 @@ pub enum AppEvent {
     #[serde(rename = "widget.approval-required")]
     WidgetApprovalRequired {
         root_id: String,
-        path: String,
+        #[schemars(with = "String")]
+        #[ts(as = "String")]
+        path: Utf8UnixPathBuf,
         widget: String,
         digest: String,
         cause: WidgetApprovalCause,

@@ -3,6 +3,7 @@
 //! source and revision of each file it read.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use maleficium_index::ProjectMacro;
 use maleficium_index::definition::{self, Lookup, RefAt};
@@ -18,10 +19,12 @@ pub fn search(
     cx: &Core,
     root_id: &str,
     q: &Query,
-    main_rel: Option<&str>,
+    main_rel: Option<&Utf8UnixPath>,
     max: usize,
 ) -> Result<SearchResult, String> {
-    super::index::with(cx, root_id, |l| search::search(&l.index, q, main_rel, max))?
+    super::index::with(cx, root_id, |l| {
+        search::search(&l.index, q, main_rel.map(Utf8UnixPath::as_str), max)
+    })?
 }
 
 /// The best files for a finder query.
@@ -41,13 +44,17 @@ pub fn definition_at(
     root_id: &str,
     line: &str,
     col: u32,
-    main_rel: Option<&str>,
+    main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
     let Some(r) = definition::ref_at(line, col) else {
         return Ok(None);
     };
     super::index::with(cx, root_id, |l| {
-        Some(definition::lookup(&l.index, &r, main_rel))
+        Some(definition::lookup(
+            &l.index,
+            &r,
+            main_rel.map(Utf8UnixPath::as_str),
+        ))
     })
 }
 
@@ -62,7 +69,7 @@ pub fn definition(
     cx: &Core,
     root_id: &str,
     target: DefinitionTarget,
-    main_rel: Option<&str>,
+    main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
     super::index::with(cx, root_id, |l| {
         let r = match target {
@@ -70,7 +77,7 @@ pub fn definition(
             DefinitionTarget::At { rel, line, col } => {
                 let f = l
                     .index
-                    .get(&rel)
+                    .get(rel.as_str())
                     .ok_or_else(|| format!("not an indexed file: {}", rel))?;
                 let text = f.text.ok_or_else(|| format!("no text for {}", rel))?;
                 let line_text = text
@@ -80,14 +87,18 @@ pub fn definition(
                 definition::ref_at(line_text, col)
             }
         };
-        Ok(r.map(|r| definition::lookup(&l.index, &r, main_rel)))
+        Ok(r.map(|r| definition::lookup(&l.index, &r, main_rel.map(Utf8UnixPath::as_str))))
     })?
 }
 
 /// What `definition` looks up.
 pub enum DefinitionTarget {
     Ref(RefAt),
-    At { rel: String, line: u32, col: u32 },
+    At {
+        rel: Utf8UnixPathBuf,
+        line: u32,
+        col: u32,
+    },
 }
 
 #[cfg(test)]
@@ -109,7 +120,14 @@ mod tests {
             pattern: "needle".into(),
             ..Default::default()
         };
-        let r = search(cx, "search-t", &q, Some("main.tex"), MAX_HITS).unwrap();
+        let r = search(
+            cx,
+            "search-t",
+            &q,
+            Some(Utf8UnixPath::new("main.tex")),
+            MAX_HITS,
+        )
+        .unwrap();
         let files: Vec<&str> = r.files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(files, ["main.tex", "ch/a.tex"]);
         assert_eq!(
@@ -117,9 +135,15 @@ mod tests {
             "ch/a.tex"
         );
         assert!(search(cx, "nope", &q, None, 10).is_err());
-        let d = definition_at(cx, "search-t", "see \\input{ch/a}", 8, Some("main.tex"))
-            .unwrap()
-            .unwrap();
+        let d = definition_at(
+            cx,
+            "search-t",
+            "see \\input{ch/a}",
+            8,
+            Some(Utf8UnixPath::new("main.tex")),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(d.definitions[0].rel, "ch/a.tex");
         assert!(
             definition_at(cx, "search-t", "plain words", 3, None)
@@ -132,7 +156,7 @@ mod tests {
             col: 3,
         };
         assert_eq!(
-            definition(cx, "search-t", at, Some("main.tex"))
+            definition(cx, "search-t", at, Some(Utf8UnixPath::new("main.tex")))
                 .unwrap()
                 .unwrap()
                 .definitions[0]

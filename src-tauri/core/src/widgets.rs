@@ -9,6 +9,7 @@
 //! `html` widget is its bundle's `widget.json`, read from inside the project.
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub mod params;
 pub mod poster;
@@ -146,7 +147,9 @@ pub struct WidgetRect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct WidgetSource {
     pub role: String,
-    pub path: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub path: Utf8UnixPathBuf,
 }
 
 /// A runtime option as the document gave it (`height` in pt, `pdfrows`,
@@ -566,9 +569,12 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
                 .map(|(role, path)| match unhooked {
                     Some(b) if role == crate::runtimes::PRIMARY => WidgetSource {
                         role: b.manifest.primary_role().to_string(),
-                        path,
+                        path: Utf8UnixPathBuf::from(path),
                     },
-                    _ => WidgetSource { role, path },
+                    _ => WidgetSource {
+                        role,
+                        path: Utf8UnixPathBuf::from(path),
+                    },
                 })
                 .collect(),
             options: pairs(f[9], "option", id)?
@@ -807,19 +813,19 @@ pub(crate) fn declared_origins(
 fn bundle_csp(
     cx: &Core,
     root_id: &str,
-    main_dir_rel: &std::path::Path,
+    main_dir_rel: &typed_path::Utf8UnixPath,
     id: &str,
     bundle: &str,
 ) -> Result<Option<WidgetCsp>, String> {
     let dir_rel = main_dir_rel.join(bundle);
-    let dir = crate::fs::resolve_in(cx, root_id, &dir_rel.to_string_lossy())
+    let dir = crate::fs::resolve_in(cx, root_id, dir_rel.as_str())
         .map_err(|e| format!("widget {id}: bundle folder {bundle}: {e}"))?;
     let manifest = dir.join(BUNDLE_MANIFEST);
     if std::fs::symlink_metadata(&manifest).is_err() {
         return Ok(None);
     }
     let rel = dir_rel.join(BUNDLE_MANIFEST);
-    let path = crate::fs::resolve_in(cx, root_id, &rel.to_string_lossy())
+    let path = crate::fs::resolve_in(cx, root_id, rel.as_str())
         .map_err(|e| format!("widget {id}: {BUNDLE_MANIFEST}: {e}"))?;
     use std::io::Read as _;
     let cant = |e: std::io::Error| format!("widget {id}: cannot read {BUNDLE_MANIFEST}: {e}");
@@ -923,7 +929,7 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
 /// PDF carries widgets its sidecar does not (or the reverse), and when a
 /// widget's bundle manifest is invalid. A compile of a document without
 /// widgets leaves neither sidecar nor annotations and lists nothing.
-pub fn widgets(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, String> {
+pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     read(cx, root_id, main_rel).map(|(list, _)| list)
 }
 
@@ -931,7 +937,7 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, S
 /// named by the role its installed runtime declares (with what it extends),
 /// not the sidecar's `primary`. A runtime that is missing or does not
 /// parse keeps `primary`.
-pub fn listed(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, String> {
+pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     let mut list = widgets(cx, root_id, main_rel)?;
     let mut roles: BTreeMap<String, Option<String>> = BTreeMap::new();
     for w in list
@@ -969,7 +975,7 @@ pub fn listed(cx: &Core, root_id: &str, main_rel: &str) -> Result<WidgetList, St
 pub fn read(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<(WidgetList, crate::theme::Theme), String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     let pdf_path = o.outdir.join(&o.pdf_name);
@@ -1001,16 +1007,13 @@ pub fn read(
         Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
     };
 
-    let main_dir_rel = std::path::Path::new(main_rel)
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default();
+    let main_dir_rel = crate::fs::main_dir(main_rel);
     let mut out = Vec::new();
     let mut theme = sidecar.theme.unwrap_or_else(crate::theme::Theme::house);
     // The reader stylesheet's tokens reach the widgets and their posters as
     // they reach the page; one the page refuses changes nothing here either.
     if let Some(style) = theme.style.clone()
-        && let Ok(css) = crate::reader_style::load(cx, root_id, &main_dir_rel, &style)
+        && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
     {
         theme = theme.restyled(&crate::reader_style::tokens(&css));
     }
@@ -1021,9 +1024,9 @@ pub fn read(
                     let file = bundle_csp(
                         cx,
                         root_id,
-                        &main_dir_rel,
+                        main_dir_rel,
                         &r.id,
-                        s.path.trim_end_matches('/'),
+                        s.path.as_str().trim_end_matches('/'),
                     )?;
                     let all = declared_origins(
                         &r.id,
@@ -1072,7 +1075,7 @@ pub fn read(
 pub(crate) fn sidecar_guards(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<BTreeMap<String, String>, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     let path = sidecar_file(&o);
@@ -1095,7 +1098,7 @@ fn guards_of(text: &str) -> BTreeMap<String, String> {
 
 /// The bus event for one `widgets` call, shared by the adapters that log it.
 pub fn event(
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
     r: &Result<WidgetList, String>,
     actor: maleficium_events::Actor,
 ) -> maleficium_events::BusEvent {
@@ -1114,7 +1117,7 @@ pub fn event(
             EventKind::Error,
             format!("widgets of {main_rel} unavailable"),
             AppEvent::WidgetsFailed {
-                main: main_rel.to_string(),
+                main: main_rel.to_owned(),
                 error: e.chars().take(300).collect(),
             },
         ),

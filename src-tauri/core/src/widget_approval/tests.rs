@@ -36,7 +36,13 @@ impl Project {
         check_at(&self.base, &self.cx, &self.id, &self.target()).unwrap()
     }
     fn status(&self) -> WidgetsStatus {
-        status_at(&self.base, &self.cx, &self.id, "main.tex").unwrap()
+        status_at(
+            &self.base,
+            &self.cx,
+            &self.id,
+            Utf8UnixPath::new("main.tex"),
+        )
+        .unwrap()
     }
     fn approve(&self) -> WidgetApprovalStatus {
         let digest = self.check().snapshot.digest;
@@ -90,7 +96,7 @@ fn project(name: &str) -> Project {
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("approval-{name}");
     crate::fs::grant_root(&cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -228,7 +234,7 @@ fn a_widget_path_outside_the_project_is_refused() {
     for path in bad {
         let t = WidgetTarget {
             id: "fig-demo".into(),
-            path: path.clone(),
+            path: Utf8UnixPathBuf::from(path.as_str()),
             option_origins: Default::default(),
         };
         assert!(check_at(&p.base, &p.cx, &p.id, &t).is_err(), "{path:?}");
@@ -570,7 +576,7 @@ fn a_moved_or_cloned_project_carries_no_approvals() {
         WidgetApprovalCause::NeverApproved
     );
     assert!(
-        !status_at(&p.base, &q.cx, &q.id, "main.tex")
+        !status_at(&p.base, &q.cx, &q.id, Utf8UnixPath::new("main.tex"))
             .unwrap()
             .auto_approve
     );
@@ -582,7 +588,7 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
     p.approve();
     p.auto(true);
     let cx = p.restarted();
-    let s = status_at(&p.base, &cx, &p.id, "main.tex").unwrap();
+    let s = status_at(&p.base, &cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(s.auto_approve && s.pending == 0 && s.store_error.is_none());
     assert_eq!(approved(&s.widgets[0]).via, ApprovedVia::User);
 
@@ -609,7 +615,7 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
         &unknown_field,
     ] {
         std::fs::write(&file, bad).unwrap();
-        let s = status_at(&p.base, &cx, &p.id, "main.tex").unwrap();
+        let s = status_at(&p.base, &cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
         assert!(!s.auto_approve, "{bad:?}");
         assert_eq!(s.pending, 1, "{bad:?}");
         assert!(s.store_error.is_some(), "{bad:?}");
@@ -637,7 +643,14 @@ fn review_lists_each_file_against_the_approved_content() {
     p.write("app.js", "two()");
     p.write("new.css", "p{}");
     std::fs::remove_file(p.demo().join("logo.bin")).unwrap();
-    let r = review_at(&p.base, &p.cx, &p.id, "main.tex", "fig-demo").unwrap();
+    let r = review_at(
+        &p.base,
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        "fig-demo",
+    )
+    .unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval
@@ -664,7 +677,14 @@ fn review_lists_each_file_against_the_approved_content() {
     let sha = crate::bundle::sha_of(b"two()");
     std::fs::write(blobs.join(&sha), "tampered").unwrap();
     p.write("app.js", "three()");
-    let r = review_at(&p.base, &p.cx, &p.id, "main.tex", "fig-demo").unwrap();
+    let r = review_at(
+        &p.base,
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        "fig-demo",
+    )
+    .unwrap();
     let app = r.files.iter().find(|f| f.path == "app.js").unwrap();
     assert_eq!(app.change, FileChange::Modified);
     assert_eq!(app.before, None);
@@ -733,21 +753,24 @@ fn digest_changes_and_user_actions_become_typed_events() {
 fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
     let cx = Core::default();
     let p = project("target");
-    let list = crate::widgets::widgets(&p.cx, &p.id, "main.tex").unwrap();
+    let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let demo = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
     assert_eq!(
-        WidgetTarget::of("main.tex", demo).unwrap(),
+        WidgetTarget::of(Utf8UnixPath::new("main.tex"), demo).unwrap(),
         Some(p.target())
     );
     assert_eq!(
-        WidgetTarget::of("paper/main.tex", demo)
+        WidgetTarget::of(Utf8UnixPath::new("paper/main.tex"), demo)
             .unwrap()
             .unwrap()
             .path,
         "paper/widgets/demo"
     );
     let mesh = list.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
-    assert_eq!(WidgetTarget::of("main.tex", mesh).unwrap(), None);
+    assert_eq!(
+        WidgetTarget::of(Utf8UnixPath::new("main.tex"), mesh).unwrap(),
+        None
+    );
     drop(cx);
 }
 
@@ -1418,7 +1441,7 @@ fn review_runtime_diffs_against_the_last_decision() {
     p.rt_approve();
     p.rt_write("index.html", b"<!doctype html><p>new</p>");
     p.rt_write("extra.js", b"var x;");
-    let r = review_runtime_at(&p.base, &p.cx, &p.id, "main.tex", RT).unwrap();
+    let r = review_runtime_at(&p.base, &p.cx, &p.id, Utf8UnixPath::new("main.tex"), RT).unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval

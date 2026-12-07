@@ -1197,7 +1197,7 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         };
         if spec.primary && Some(i) != main {
             match main.map(|j| &w.sources[j]) {
-                Some(first) if first.path == s.path => continue,
+                Some(first) if first.path.as_str() == s.path.as_str() => continue,
                 Some(_) => {
                     return Err(fail(format!(
                         "source role `{role}` is given twice: the main argument fills it, so leave it out of sources="
@@ -1216,7 +1216,7 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         if *n > 1 && !spec.repeat {
             return Err(fail(format!("source role `{role}` is given twice")));
         }
-        let ext = extension(&s.path).unwrap_or_default();
+        let ext = extension(s.path.as_str()).unwrap_or_default();
         if !spec.extensions.contains(&ext) {
             return Err(fail(format!(
                 "source {role}: `{}` has extension `.{ext}`; runtime {r} accepts {}",

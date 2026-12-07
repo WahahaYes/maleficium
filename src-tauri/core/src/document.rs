@@ -18,9 +18,10 @@
 //! widgets (their kind).
 
 use crate::Core;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use ts_rs::TS;
 
 /// Rows per list; the rest are counted in `truncated`.
@@ -108,7 +109,9 @@ pub struct WidgetRef {
 pub struct DocumentStructure {
     pub source: String,
     pub revision: String,
-    pub main: String,
+    #[schemars(with = "String")]
+    #[ts(as = "String")]
+    pub main: Utf8UnixPathBuf,
     pub sections: Vec<Section>,
     pub theorems: Vec<Theorem>,
     pub equations: Vec<Equation>,
@@ -363,16 +366,6 @@ pub fn parse(html: &str) -> Parts {
     out
 }
 
-/// Root-relative `/`-string of a path already inside `root`.
-fn rel_of(root: &Path, abs: &Path) -> String {
-    abs.strip_prefix(root)
-        .unwrap_or(abs)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// Keep the first `MAX_ROWS`; return how many were dropped.
 fn cap<T>(v: &mut Vec<T>) -> usize {
     let over = v.len().saturating_sub(MAX_ROWS);
@@ -413,14 +406,14 @@ impl Drop for Scratch {
 pub fn document_structure(
     cx: &Core,
     root_id: &str,
-    main_rel: &str,
+    main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, main_rel)?;
+    let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {main_rel}"));
     }
-    let rel = rel_of(&root, &abs);
+    let rel = super::fs::rel_to(&root, &abs)?.into_string();
     let scratch = Scratch::new()?;
     let conversion =
         super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.convert_dir());
@@ -443,7 +436,7 @@ pub fn document_structure(
             ("document", rel.as_str()),
             ("article", html.as_str()),
         ]),
-        main: rel,
+        main: Utf8UnixPathBuf::from(rel),
         sections: p.sections,
         theorems: p.theorems,
         equations: p.equations,
@@ -457,6 +450,7 @@ pub fn document_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// A latexml-shaped conversion of e2e/fixtures/interactive (see
     /// reflow/article): two sections, four figures, one citation, one
@@ -618,7 +612,7 @@ mod tests {
     #[test]
     fn the_call_converts_then_parses() {
         let (cx, id) = project("ok", Ok(CONVERTED.to_string()));
-        let d = document_structure(&cx, &id, "main.tex").unwrap();
+        let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         assert_eq!(d.source, "disk");
         assert_eq!(d.main, "main.tex");
         assert_eq!(d.sections.len(), 2);
@@ -627,7 +621,9 @@ mod tests {
         assert_eq!(d.truncated, 0);
         assert_eq!(
             d.revision,
-            document_structure(&cx, &id, "main.tex").unwrap().revision
+            document_structure(&cx, &id, Utf8UnixPath::new("main.tex"))
+                .unwrap()
+                .revision
         );
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"main\":\"main.tex\""), "{json}");
@@ -636,15 +632,15 @@ mod tests {
     #[test]
     fn a_conversion_without_html_is_an_error() {
         let (cx, id) = project("fail", Err("the converter failed".to_string()));
-        let err = document_structure(&cx, &id, "main.tex").unwrap_err();
+        let err = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(err.contains("could not be converted"), "{err}");
     }
 
     #[test]
     fn roots_and_paths_are_confined() {
         let (cx, id) = project("confined", Ok(CONVERTED.to_string()));
-        assert!(document_structure(&cx, "nope", "main.tex").is_err());
-        assert!(document_structure(&cx, &id, "../x.tex").is_err());
-        assert!(document_structure(&cx, &id, "missing.tex").is_err());
+        assert!(document_structure(&cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
+        assert!(document_structure(&cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
+        assert!(document_structure(&cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
     }
 }

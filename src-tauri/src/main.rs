@@ -125,13 +125,17 @@ fn export_cli(
         .map_err(|e| anyhow::anyhow!("failed to grant project root: {}", e))?;
 
     // Resolve main file if not provided (but we require --main per design)
-    let main_rel = main_rel.to_string_lossy().to_string();
+    let main_rel = maleficium_core::fs::project_path(
+        main_rel
+            .to_str()
+            .ok_or_else(|| usage_error("--main is not a UTF-8 path"))?,
+    )
+    .map_err(|e| usage_error(&e))?;
 
     // Compile the document
     eprintln!("compiling {}", main_rel);
-    let job_id =
-        maleficium_core::compile::run(&cx, root_id, &main_rel, false, COMPILE_TIMEOUT_SECS)
-            .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?;
+    let job_id = maleficium_core::compile::run(&cx, root_id, main_rel, false, COMPILE_TIMEOUT_SECS)
+        .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?;
 
     loop {
         let record = maleficium_core::compile::poll(&cx, &job_id, 50)
@@ -180,7 +184,7 @@ fn export_cli(
     let result = maleficium_core::bundle::export_bundle(
         &cx,
         root_id,
-        &main_rel,
+        main_rel,
         &out_dir.to_string_lossy(),
         profile,
         None, // size_cap_bytes: use default

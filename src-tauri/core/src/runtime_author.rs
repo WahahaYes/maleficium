@@ -16,6 +16,7 @@ use crate::Core;
 use crate::runtimes::{self, RuntimeManifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// The user library of runtime drafts, under the app-data dir.
 pub const LIBRARY_DIR: &str = "maleficium-runtimes";
@@ -285,11 +286,7 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
             if meta.is_dir() {
                 stack.push(p);
             } else if meta.is_file() {
-                let rel = p
-                    .strip_prefix(dir)
-                    .map_err(|_| format!("{} left its folder", p.display()))?
-                    .to_string_lossy()
-                    .replace('\\', "/");
+                let rel = crate::fs::rel_to(dir, &p)?.into_string();
                 total += meta.len();
                 if total > MAX_PACKAGE_BYTES {
                     return Err("the package is larger than 64 MiB".to_string());
@@ -373,7 +370,7 @@ impl InstallOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installed {
     pub reference: String,
-    pub rel: String,
+    pub rel: Utf8UnixPathBuf,
     pub files: usize,
     pub outcome: InstallOutcome,
 }
@@ -419,9 +416,10 @@ pub(crate) fn install_from(
             v.errors.join("; ")
         ));
     }
-    let rel = format!("{}/{reference}", runtimes::RUNTIMES_DIR);
+    let runtimes_dir = Utf8UnixPath::new(runtimes::RUNTIMES_DIR);
+    let rel = runtimes_dir.join(reference);
     let root = crate::fs::session_root(cx, root_id)?;
-    let existing = root.join(&rel);
+    let existing = root.join(rel.as_str());
     let mut outcome = InstallOutcome::Installed;
     if existing.exists() {
         if read_package(&existing).is_ok_and(|have| have == files) {
@@ -441,31 +439,25 @@ pub(crate) fn install_from(
     }
     // Written beside the target, then swapped in, so the project never
     // holds a half-copied runtime.
-    let staging = format!("{}/.{reference}.installing", runtimes::RUNTIMES_DIR);
+    let staging = runtimes_dir.join(format!(".{reference}.installing"));
     let write = || -> Result<(), String> {
-        crate::fs::make_dir(cx, root_id, runtimes::RUNTIMES_DIR)?;
-        if root.join(&staging).exists() {
+        crate::fs::make_dir(cx, root_id, runtimes_dir)?;
+        if root.join(staging.as_str()).exists() {
             crate::fs::remove_path(cx, root_id, &staging, true)?;
         }
         crate::fs::make_dir(cx, root_id, &staging)?;
-        let mut made: BTreeSet<String> = BTreeSet::new();
+        let mut made: BTreeSet<Utf8UnixPathBuf> = BTreeSet::new();
         for (path, bytes) in &files {
+            let path = Utf8UnixPath::new(path);
             // Each folder level in turn: a confined mkdir needs its parent.
             let mut dir = staging.clone();
-            for part in path
-                .split('/')
-                .rev()
-                .skip(1)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-            {
-                dir = format!("{dir}/{part}");
+            for part in path.parent().into_iter().flat_map(Utf8UnixPath::components) {
+                dir.push(part);
                 if made.insert(dir.clone()) {
                     crate::fs::make_dir(cx, root_id, &dir)?;
                 }
             }
-            crate::fs::write_bytes(cx, root_id, &format!("{staging}/{path}"), bytes)?;
+            crate::fs::write_bytes(cx, root_id, &staging.join(path), bytes)?;
         }
         if outcome == InstallOutcome::Replaced {
             crate::fs::remove_path(cx, root_id, &rel, true)?;

@@ -5,6 +5,7 @@ use rmcp::{
     handler::server::wrapper::{Json, Parameters},
     tool, tool_router,
 };
+use typed_path::Utf8UnixPath;
 
 use maleficium_core as core;
 
@@ -53,7 +54,7 @@ impl Maleficium {
     /// already ran, so a dropped log write is noted here and never fails
     /// the tool.
     fn log_bundle_event(
-        main_rel: &str,
+        main_rel: &Utf8UnixPath,
         profile: maleficium_events::BundleProfile,
         r: &Result<core::bundle::BundleExported, String>,
     ) {
@@ -208,14 +209,17 @@ impl Maleficium {
                 Ok(Json(FileOut::Text(TextOut { text })))
             }
             FileAction::List => {
-                let entries =
-                    core::list_dir(&self.cx, &p.root_id, p.rel.as_deref().unwrap_or("."))?
-                        .into_iter()
-                        .map(|e| EntryOut {
-                            name: e.name,
-                            entry_type: e.entry_type,
-                        })
-                        .collect();
+                let entries = core::list_dir(
+                    &self.cx,
+                    &p.root_id,
+                    p.rel.as_deref().unwrap_or(Utf8UnixPath::new(".")),
+                )?
+                .into_iter()
+                .map(|e| EntryOut {
+                    name: e.name,
+                    entry_type: e.entry_type,
+                })
+                .collect();
                 Ok(Json(FileOut::Listing(ListOut { entries })))
             }
         })
@@ -267,11 +271,8 @@ impl Maleficium {
                                 .main
                                 .ok_or_else(|| format!("no main file resolved for root {root_id}"))?;
                             let root = core::session_root(&self.cx, root_id)?;
-                            std::path::Path::new(&abs)
-                                .strip_prefix(&root)
-                                .map_err(|_| format!("resolved main file is outside the project: {abs}"))?
-                                .to_string_lossy()
-                                .to_string()
+                            core::fs::rel_to(&root, std::path::Path::new(&abs))
+                                .map_err(|e| format!("resolved main file: {e}"))?
                         }
                     };
                     let job_id = core::run_job(
@@ -671,29 +672,24 @@ impl Maleficium {
                             .filter(|u| u.runtime.as_ref() == Some(r))
                             .map(|u| u.id.clone())
                             .collect();
-                        let checked = core::widget_approval::check_runtime(
-                            &self.cx,
-                            &p.root_id,
-                            r,
-                            &users,
-                        )?;
-                        checked.status.ok_or_else(|| {
-                            checked.snapshot.invalid.clone().unwrap_or_default()
-                        })?
+                        let checked =
+                            core::widget_approval::check_runtime(&self.cx, &p.root_id, r, &users)?;
+                        checked
+                            .status
+                            .ok_or_else(|| checked.snapshot.invalid.clone().unwrap_or_default())?
                     }
                     _ => {
-                        let target = core::widget_approval::WidgetTarget::of(&p.main_rel, w)?
-                            .ok_or_else(|| {
-                                format!(
-                                    "widget {widget} runs a first-party runtime: it needs no approval"
-                                )
-                            })?;
-                        core::widget_approval::check_widget_approval(
-                            &self.cx,
-                            &p.root_id,
-                            &target,
+                        let target = core::widget_approval::WidgetTarget::of(
+                            &p.main_rel,
+                            w,
                         )?
-                        .status
+                        .ok_or_else(|| {
+                            format!(
+                                "widget {widget} runs a first-party runtime: it needs no approval"
+                            )
+                        })?;
+                        core::widget_approval::check_widget_approval(&self.cx, &p.root_id, &target)?
+                            .status
                     }
                 };
                 if let Some(e) = core::widget_approval::digest_changed_event(
@@ -703,7 +699,9 @@ impl Maleficium {
                 ) {
                     let _ = core::eventlog::append(std::slice::from_ref(&e));
                 }
-                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut { status }))))
+                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
+                    status,
+                }))))
             }
         })
     }
@@ -1540,7 +1538,7 @@ impl Maleficium {
                         &self.cx,
                         &p.root_id,
                         target,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                     )?,
                 })))
             }
@@ -1582,7 +1580,7 @@ impl Maleficium {
                         &self.cx,
                         &p.root_id,
                         &q,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                         p.max.unwrap_or(core::search::MAX_HITS),
                     )?)))
                 }
@@ -1660,7 +1658,7 @@ impl Maleficium {
                         &p.root_id,
                         &q,
                         &replacement,
-                        p.main_rel.as_deref(),
+                        p.main_rel.as_deref().map(Utf8UnixPath::new),
                     )?)))
                 }
                 ReplaceAction::Apply => {

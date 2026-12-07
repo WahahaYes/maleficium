@@ -29,7 +29,7 @@ fn project(cx: &Core, name: &str, mesh_opts: &str) -> (String, PathBuf, PathBuf)
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("poster-{name}");
     crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -102,7 +102,7 @@ fn a_model_job_carries_its_camera_size_sources_theme_and_policy() {
 fn a_model_without_size_gets_one_from_its_box_and_a_chart_gets_scale_2() {
     let cx = &Core::default();
     let (id, _root, out) = project(cx, "defaults", "height=170.71652pt");
-    let w = widgets(cx, &id, "main.tex").unwrap();
+    let w = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = w.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let job = job_of(cx, &req(&id, "fig-mesh", &out));
     let want = (
@@ -153,7 +153,7 @@ fn table_and_video_widgets_are_never_rendered() {
 
 /// `from` replaced by `to` in the sidecar (fig-clip's recorded options).
 fn edit_sidecar(cx: &Core, id: &str, from: &str, to: &str) {
-    let o = crate::outputs::outputs_of(cx, id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     assert!(side.contains(from));
     std::fs::write(o.outdir.join("main.mfw"), side.replace(from, to)).unwrap();
@@ -166,7 +166,7 @@ fn a_video_with_a_moment_renders_that_frame_in_the_poster_subprocess() {
     let r = req(&id, "fig-clip", &out);
     assert!(!needs_process(cx, &r), "no at=: nothing to seek");
     edit_sidecar(cx, &id, "remote=,sha256=|", "remote=,sha256=,at=1.50|");
-    let list = widgets(cx, &id, "main.tex").unwrap();
+    let list = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let clip = list.widgets.iter().find(|w| w.id == "fig-clip").unwrap();
     assert_eq!(poster_moment(clip), Some(1.5));
     assert!(renders_poster(clip));
@@ -187,7 +187,7 @@ fn a_video_with_a_moment_renders_that_frame_in_the_poster_subprocess() {
     let e = prepare(cx, &req(&id, "fig-clip", &out));
     assert!(e.is_ok(), "{e:?}");
     edit_sidecar(cx, &id, "at=1.50", "at=soon");
-    let e = widgets(cx, &id, "main.tex").unwrap_err();
+    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("at= is a time in seconds"), "{e}");
 }
 
@@ -264,7 +264,7 @@ fn bad_output_paths_and_timeouts_are_handled() {
 fn only_shipped_runtimes_render_and_the_hang_runtime_is_debug_only() {
     let cx = &Core::default();
     let (id, _root, out) = project(cx, "runtimes", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     std::fs::write(
         o.outdir.join("main.mfw"),
@@ -389,7 +389,7 @@ fn an_explicit_poster_wins_over_a_cached_one_and_a_placeholder_comes_last() {
 fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
     let cx = &Core::default();
     let (id, _root, out) = project(cx, "themed", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let cream = include_str!("../../../testdata/theme/cream-times.mfw");
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     let themed = format!("{side}{}", cream.strip_prefix("mfw 1\n").unwrap());
@@ -434,7 +434,7 @@ impl Html {
         let cx = Core::default();
         let (id, root, out) = project(&cx, name, "height=170.71652pt");
         // No poster= of its own: the auto-poster is the only picture.
-        let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
         std::fs::write(
             o.outdir.join("main.mfw"),
@@ -807,7 +807,7 @@ impl CustomRt {
     fn new(name: &str, heat: &str) -> Self {
         let cx = Core::default();
         let (id, root, out) = project(&cx, name, "height=170.71652pt");
-        let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
         let chart = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
         assert!(side.contains(chart), "the fixture sidecar changed shape");
@@ -926,7 +926,7 @@ fn a_revoked_runtime_proposes_nothing() {
 fn a_missing_runtime_is_an_error_not_a_proposal() {
     let cx = Core::default();
     let (id, _root, out) = project(&cx, "custom-missing", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(&cx, &id, "main.tex").unwrap();
+    let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     std::fs::write(
         o.outdir.join("main.mfw"),

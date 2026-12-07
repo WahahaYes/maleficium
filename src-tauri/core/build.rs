@@ -2,6 +2,8 @@ use std::error::Error;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use typed_path::Utf8UnixPathBuf;
+
 type BuildResult<T = ()> = Result<T, Box<dyn Error>>;
 
 /// `$<name>` as a path.
@@ -88,7 +90,11 @@ fn embed_templates() -> BuildResult {
         let mut rels: Vec<(String, PathBuf)> = list
             .into_iter()
             .map(|rel| {
-                let s = rel.to_string_lossy().replace('\\', "/");
+                let s = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Utf8UnixPathBuf>()
+                    .into_string();
                 (s, dir.join(&rel))
             })
             .collect();

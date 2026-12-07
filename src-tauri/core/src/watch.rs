@@ -17,10 +17,11 @@
 //! the backstop: a missed event costs freshness, never correctness.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+use typed_path::Utf8UnixPathBuf;
 
 use maleficium_events::WatchChange;
 use notify::event::{ModifyKind, RenameMode};
@@ -35,7 +36,8 @@ use crate::Core;
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchEvent {
-    pub rel: String,
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
     pub change: WatchChange,
 }
 
@@ -68,13 +70,18 @@ const DEBOUNCE_MS: u64 = 250;
 /// the next read still converges the index, so nothing is lost but latency).
 const MAX_QUEUED: usize = 2000;
 
-/// Map key for an absolute path: separators normalized (a rename target the
-/// OS reports with `/` must match the `\`-joined mark on Windows).
+/// Map key for an absolute path: rebuilt from its components, so a rename
+/// target the OS reports with `/` matches the `\`-joined mark on Windows
+/// (where case is folded too).
 fn key_of(abs: &Path) -> String {
-    let s = abs.to_string_lossy().into_owned();
+    let s = abs
+        .components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned();
     #[cfg(windows)]
     {
-        s.replace('\\', "/").to_lowercase()
+        s.to_lowercase()
     }
     #[cfg(not(windows))]
     {
@@ -280,12 +287,8 @@ fn run_loop(
 
 /// Root-relative `/`-path for an absolute path under `root`, else `None`.
 fn rel_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = abs.strip_prefix(root).ok()?;
-    let parts: Vec<String> = rel
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("/"))
+    let rel = crate::fs::rel_to(root, abs).ok()?;
+    (!rel.as_str().is_empty()).then(|| rel.into_string())
 }
 
 fn change_of(kind: &EventKind) -> Option<WatchChange> {
@@ -369,7 +372,10 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
         if rel.split('/').any(crate::is_hidden_name) {
             continue;
         }
-        queue.push_back(WatchEvent { rel, change });
+        queue.push_back(WatchEvent {
+            rel: Utf8UnixPathBuf::from(rel),
+            change,
+        });
         while queue.len() > MAX_QUEUED {
             queue.pop_front();
         }
@@ -380,6 +386,7 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use typed_path::Utf8UnixPath;
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("watch-{}", name));
@@ -465,7 +472,7 @@ mod tests {
     fn save_marks_its_own_write() {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "save-marks");
-        super::super::save(cx, &id, "a.tex", b"hello", None).unwrap();
+        super::super::save(cx, &id, Utf8UnixPath::new("a.tex"), b"hello", None).unwrap();
         let root = super::super::session_root(cx, &id).unwrap();
         assert!(is_echo(cx, &root.join("a.tex")));
         std::fs::write(root.join("a.tex"), "theirs").unwrap();
@@ -513,7 +520,8 @@ mod tests {
         }
         assert!(got.iter().any(|e| e.rel == "seen.tex"), "{got:?}");
         assert!(
-            !got.iter().any(|e| e.rel.starts_with(".maleficium")),
+            !got.iter()
+                .any(|e| e.rel.as_str().starts_with(".maleficium")),
             "cache write queued in {got:?}"
         );
         stop(cx, &id).unwrap();
@@ -526,7 +534,7 @@ mod tests {
         start_with_mode(cx, &id, Mode::Recommended).unwrap();
         // Let the watcher thread build its watch before the save lands.
         std::thread::sleep(Duration::from_millis(500));
-        super::super::save(cx, &id, "b.tex", b"mine", None).unwrap();
+        super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine", None).unwrap();
         // Drain for longer than the batch window: an echo would arrive here.
         std::thread::sleep(Duration::from_millis(1200));
         let got = poll(cx, &id).unwrap();

@@ -1,6 +1,7 @@
 use super::*;
 use crate::widgets::{WidgetOption, WidgetRect, WidgetType};
 use serde_json::json;
+use typed_path::Utf8UnixPathBuf;
 
 fn good() -> Value {
     json!({
@@ -1232,7 +1233,7 @@ fn widget(sources: &[(&str, &str)], options: &[(&str, &str)]) -> Widget {
             .iter()
             .map(|(r, p)| WidgetSource {
                 role: r.to_string(),
-                path: p.to_string(),
+                path: Utf8UnixPathBuf::from(p),
             })
             .collect(),
         options: options

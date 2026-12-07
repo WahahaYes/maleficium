@@ -22,6 +22,7 @@ maleficium-structure = { path = "../structure" }
 maleficium-events = { path = "../events" }
 maleficium-index = { path = "../index" }
 open = "5.4.4"
+typed-path = { version = "0.13.0", features = ["serde"] }
 
 [dev-dependencies]
 dunce = "1.0.5"
