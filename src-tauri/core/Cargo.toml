@@ -34,7 +34,7 @@ png = "0.18.1"
 hayro = { version = "0.9", default-features = false }
 # The core-owned file watcher (notify thread per session root). No Tauri.
 notify = "9"
-jsonschema = { version = "0.63", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 # The reader's sanitizer and article post-processing parse HTML with
 # html5ever through this DOM (already in the tree via tauri-utils).
 dom_query = { version = "0.30", default-features = false }
