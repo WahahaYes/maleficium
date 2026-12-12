@@ -1101,8 +1101,9 @@ var mfwParams = (function () {
   // Contents: the list is in the page already (the article carries its own
   // `nav.m-contents`, which reads with scripts off, above the text). Here it
   // gains its place and a marker on the section in view. The exporter put it
-  // in the text, before the abstract (top) or after it (left and inline);
-  // left moves beside the text when main has room. It is always open.
+  // in the text, before the abstract (top) or after it (left, margin and
+  // inline); left moves beside the text when main has room, and margin into
+  // the margin left of the centered text. It is always open.
   // Defensive: the exporter omits the nav when paper.reader.contents is off,
   // but a preview reuse may carry one anyway.
   var place = (manifest.paper && manifest.paper.reader && manifest.paper.reader.contents) || 'left';
@@ -1124,6 +1125,7 @@ var mfwParams = (function () {
   });
   if (!items.length) return;
   if (place === 'left') article.classList.add('m-has-contents');
+  if (place === 'margin') document.body.classList.add('m-contents-margin');
   // Beside the text is room in the main element (a host may make it narrower
   // than the window): reader.css's container query makes the article a grid,
   // and the script follows what the stylesheet chose.

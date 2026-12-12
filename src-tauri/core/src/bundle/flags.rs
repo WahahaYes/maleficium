@@ -27,7 +27,7 @@
 
 /// The class token every flag marker carries.
 const FLAG_CLASS: &str = "m-flag";
-/// The value token of a contents marker: `m-flag-contents-left|top|inline|off`.
+/// The value token of a contents marker: `m-flag-contents-left|margin|top|inline|off`.
 const CONTENTS_PREFIX: &str = "m-flag-contents-";
 /// The value token of a pdf-note marker: `m-flag-pdfnote-on|off`.
 const PDFNOTE_PREFIX: &str = "m-flag-pdfnote-";
@@ -40,6 +40,9 @@ pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
     /// abstract otherwise.
     Left,
+    /// Like `Left`, but the text keeps the centre of `<main>` and the list
+    /// hangs in the margin to its left.
+    Margin,
     /// In the text, under the title block and before the abstract.
     Top,
     /// In the text, after the abstract.
@@ -53,6 +56,7 @@ impl Contents {
     pub fn token(self) -> &'static str {
         match self {
             Contents::Left => "left",
+            Contents::Margin => "margin",
             Contents::Top => "top",
             Contents::Inline => "inline",
             Contents::Off => "off",
@@ -62,6 +66,7 @@ impl Contents {
     fn parse(s: &str) -> Option<Contents> {
         match s {
             "left" => Some(Contents::Left),
+            "margin" => Some(Contents::Margin),
             "top" => Some(Contents::Top),
             "inline" => Some(Contents::Inline),
             "off" => Some(Contents::Off),

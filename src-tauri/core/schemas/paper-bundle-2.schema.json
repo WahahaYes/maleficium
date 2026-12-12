@@ -71,9 +71,9 @@
           "required": ["contents", "measure"],
           "properties": {
             "contents": {
-              "enum": ["left", "top", "inline", "off"],
+              "enum": ["left", "margin", "top", "inline", "off"],
               "default": "left",
-              "description": "where the article shows its contents list: left beside the text when main has room and in the text after the abstract otherwise; top in the text before the abstract; inline in the text after the abstract; off omits the nav"
+              "description": "where the article shows its contents list: left beside the text when main has room and in the text after the abstract otherwise; margin the same, with the text centered in main and the list in its left margin; top in the text before the abstract; inline in the text after the abstract; off omits the nav"
             },
             "measure": {
               "enum": ["narrow", "default", "wide", "full"],

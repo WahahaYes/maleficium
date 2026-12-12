@@ -1015,6 +1015,48 @@ body.m-reader {
     max-width: none;
   }
 }
+/* Contents in the margin: the text keeps the centre of main, so it lines up
+   with what a host centres around the paper, and the list hangs in the
+   margin to its left. That takes room for a list on both sides, from 74rem
+   of main; below it the list stays in the text. The reader's own width for
+   main grows to make that room; a host's rule on main still wins. */
+:where(.m-reader.m-contents-margin) main {
+  max-width: min(
+    100%,
+    calc(var(--m-measure) + 2 * (15rem + var(--m-space-5)) + 2 * var(--m-space-3))
+  );
+}
+@container m-main (width >= 74rem) {
+  .m-reader.m-contents-margin :where(main) article {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, var(--m-measure)) minmax(0, 1fr);
+    column-gap: var(--m-space-5);
+    max-width: none;
+  }
+  .m-reader.m-contents-margin :where(main) article > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+  .m-reader.m-contents-margin :where(main) article > .m-contents {
+    grid-column: 1;
+    grid-row: 1 / span 200;
+    justify-self: end;
+    align-self: start;
+    width: fit-content;
+    max-width: 15rem;
+    position: sticky;
+    top: var(--m-space-3);
+    max-height: calc(100vh - 2 * var(--m-space-3));
+    overflow-y: auto;
+    margin: 0;
+    border: 0;
+    padding: 0;
+  }
+  .m-reader.m-contents-margin :where(main) article > .m-contents > ol {
+    columns: auto;
+    max-width: none;
+  }
+}
 
 /* Widgets listed at the end because the join failed */
 .m-reader .m-unplaced {
@@ -1093,7 +1135,8 @@ body.m-reader {
     display: none;
   }
   .m-reader main,
-  .m-reader :where(main) article.m-has-contents {
+  .m-reader :where(main) article.m-has-contents,
+  .m-reader.m-contents-margin :where(main) article {
     display: block;
     max-width: none;
     padding: 0;
