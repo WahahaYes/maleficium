@@ -1573,9 +1573,11 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
         if !obj
             .get("contents")
             .and_then(Value::as_str)
-            .is_some_and(|s| matches!(s, "left" | "top" | "inline" | "off"))
+            .is_some_and(|s| matches!(s, "left" | "margin" | "top" | "inline" | "off"))
         {
-            return Err("paper.reader.contents is not left, top, inline or off".to_string());
+            return Err(
+                "paper.reader.contents is not left, margin, top, inline or off".to_string(),
+            );
         }
         if !obj
             .get("measure")
@@ -2585,7 +2587,7 @@ fn export_inner(
         // `contents: off` omits the nav (not-emit), rather than hiding it.
         contents: match flag_scan.flags.contents {
             flags::Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
-            flags::Contents::Left | flags::Contents::Inline => {
+            flags::Contents::Left | flags::Contents::Margin | flags::Contents::Inline => {
                 reflow::article::ContentsAt::AfterAbstract
             }
             flags::Contents::Off => reflow::article::ContentsAt::Nowhere,

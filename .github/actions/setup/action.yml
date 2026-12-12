@@ -76,6 +76,23 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+    # Package managers install what the runner image lacks and never upgrade
+    # what it has, on every OS: apt and Homebrew below, and vcpkg's classic
+    # install on Windows already leaves installed ports alone. Homebrew has
+    # no Intel bottles, so an upgrade there rebuilds from source for an hour.
+    - name: Apt installs without upgrading
+      if: runner.os == 'Linux'
+      shell: bash
+      run: echo 'APT::Get::Upgrade "false";' | sudo tee /etc/apt/apt.conf.d/80-no-upgrade
+    - name: Homebrew installs without upgrading
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        {
+          echo HOMEBREW_NO_AUTO_UPDATE=1
+          echo HOMEBREW_NO_INSTALL_UPGRADE=1
+          echo HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+        } >> "$GITHUB_ENV"
     - name: Linux system libraries
       if: inputs.with-system-deps == 'true' && runner.os == 'Linux'
       uses: gerlero/apt-install@c0fa73fe5c4a22deecf6d629565be92a15dd2026 # v1.3.12

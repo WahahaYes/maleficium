@@ -923,7 +923,7 @@ fn the_committed_schema_is_the_one_the_note_describes() {
     );
     assert_eq!(
         s["properties"]["paper"]["properties"]["reader"]["properties"]["contents"]["enum"],
-        json!(["left", "top", "inline", "off"])
+        json!(["left", "margin", "top", "inline", "off"])
     );
 }
 
@@ -1424,12 +1424,12 @@ fn the_reader_block_enforces_its_closed_shapes() {
     assert!(bad(&|m| m["paper"]["reader"] = "wide".into()).contains("not an object"));
     assert!(
         bad(&|m| m["paper"]["reader"]["contents"] = true.into())
-            .contains("not left, top, inline or off"),
+            .contains("not left, margin, top, inline or off"),
         "the boolean of older builds is not a place"
     );
     assert!(
         bad(&|m| m["paper"]["reader"]["contents"] = "on".into())
-            .contains("not left, top, inline or off"),
+            .contains("not left, margin, top, inline or off"),
         "no open place reaches the reader"
     );
     assert!(
