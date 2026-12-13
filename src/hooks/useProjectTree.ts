@@ -289,10 +289,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
   }
 
-  // Restore-on-launch: the most recent project that still resolves, else the welcome tour (opened without
-  // starting the engine download). Runs once, and does nothing once the
-  // user has opened a project; recents are pruned only when every one fails
-  // validation.
+  // Restore-on-launch: the most recent project that still resolves, else
+  // the welcome tour (opened without starting the engine download). Runs
+  // once, and does nothing once the user has opened a project; recents are
+  // pruned only when every one fails validation.
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
