@@ -925,7 +925,7 @@ fn synctex_adapters_reject_identically() {
     let canon = dunce::canonicalize(&dir).unwrap();
     core::grant_root(cx, "sym", &canon.to_string_lossy()).unwrap();
     // A compiled output, so tex_rel validation is reached.
-    let out = core::main_outputs(&canon.join("main.tex")).unwrap();
+    let out = core::main_outputs(&cx.dirs().cache, &canon.join("main.tex")).unwrap();
     std::fs::create_dir_all(&out.outdir).unwrap();
     std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
     let cases: &[(&str, &str, &str)] = &[

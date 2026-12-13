@@ -395,8 +395,8 @@ pub struct MainOutputs {
     pub pdf_name: String,
 }
 
-/// Derive the outputs of a canonical main-file path.
-pub fn main_outputs(main_canon: &Path) -> Result<MainOutputs, String> {
+/// Derive the outputs of a canonical main-file path, under the cache dir.
+pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, String> {
     let dir = main_canon
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -408,7 +408,7 @@ pub fn main_outputs(main_canon: &Path) -> Result<MainOutputs, String> {
         .ok_or_else(|| "no file name".to_string())?;
     let stem = main_file.strip_suffix(".tex").unwrap_or(&main_file);
     Ok(MainOutputs {
-        outdir: out_dir_for(&out_base_dir(), &dir.to_string_lossy()),
+        outdir: out_dir_for(cache, &dir.to_string_lossy()),
         pdf_name: format!("{}.pdf", stem),
         dir,
         main_file,
@@ -502,11 +502,12 @@ mod tests {
 
     #[test]
     fn main_outputs_key_by_directory() {
-        let o = main_outputs(Path::new("/home/u/paper/sub/main.tex")).unwrap();
+        let cache = Path::new("/c");
+        let o = main_outputs(cache, Path::new("/home/u/paper/sub/main.tex")).unwrap();
         assert_eq!(o.dir, PathBuf::from("/home/u/paper/sub"));
         assert_eq!(o.main_file, "main.tex");
         assert_eq!(o.pdf_name, "main.pdf");
-        assert_eq!(o.outdir, out_dir_for(&out_base_dir(), "/home/u/paper/sub"));
-        assert!(main_outputs(Path::new("main.tex")).is_err());
+        assert_eq!(o.outdir, out_dir_for(cache, "/home/u/paper/sub"));
+        assert!(main_outputs(cache, Path::new("main.tex")).is_err());
     }
 }
