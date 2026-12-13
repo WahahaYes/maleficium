@@ -105,11 +105,19 @@ pub fn os_dirs(data_dir: Option<&Path>) -> Dirs {
     dirs
 }
 
-/// A non-empty path from the environment.
+/// A non-empty path from the environment, made absolute.
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var_os(key)
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+        .map(absolute_path)
+}
+
+/// `path` against the current directory: engine spawns change directory
+/// first, so a relative path given by a user would no longer resolve. The
+/// path stays as given when the current directory is unreadable.
+pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
+    let path = path.into();
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 /// The engine binary and the format dumps it is handed.
@@ -465,6 +473,15 @@ mod tests {
                 data: PathBuf::from("/d"),
                 cache: PathBuf::from("/d/cache"),
             }
+        );
+    }
+
+    #[test]
+    fn a_relative_path_is_made_absolute_against_the_current_dir() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            absolute_path("bin/maleficium-engine"),
+            cwd.join("bin/maleficium-engine")
         );
     }
 

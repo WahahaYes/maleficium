@@ -133,7 +133,7 @@ fn dispatch(
             write!(err, "{}", usage(entry))?;
             return Ok(ExitCode::from(2));
         };
-        *slot = Some(PathBuf::from(value));
+        *slot = Some(maleficium_core::absolute_path(value));
     };
     match first.to_string_lossy().as_ref() {
         "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config()))?,
