@@ -35,6 +35,8 @@ pub mod synctex;
 pub mod templates;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod theme;
 pub mod watch;
 pub mod widget_approval;
