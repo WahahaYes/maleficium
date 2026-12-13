@@ -55,7 +55,7 @@ const FORMAT: &str = "maleficium-paper-bundle";
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// What one export is allowed to do beyond reading the project.
+/// Per-export settings: the single-file size cap and the kit.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
     /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
@@ -2146,8 +2146,8 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
-/// Exports a paper bundle with no network and no approvals: the call the
-/// automation surface makes.
+/// Exports a paper bundle with default options; remote assets must have a
+/// local copy.
 pub fn export_bundle(
     cx: &Core,
     root_id: &str,
