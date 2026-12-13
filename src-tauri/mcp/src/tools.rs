@@ -494,7 +494,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Start from a bundled or user template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it. `add_interactive_package` writes the bundled maleficium-interactive.sty beside main_rel in a granted project, the fix when prechecks or a compile report it missing; refused when a file of that name is already there.",
+        description = "Start from a bundled template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it. `add_interactive_package` writes the bundled maleficium-interactive.sty beside main_rel in a granted project, the fix when prechecks or a compile report it missing; refused when a file of that name is already there.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
