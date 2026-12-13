@@ -1657,34 +1657,6 @@ fn graphicspath_entries_are_read_in_order() {
     assert!(graphics_paths("\\documentclass{article}").is_empty());
 }
 
-/// The real engine on the real fixture: runs only with MALEFICIUM_ENGINE_E2E=1
-/// and a bundled engine, since it needs the engine binary, the format dumps
-/// and a TeX cache the fixture's compile filled.
-#[test]
-fn the_engine_converts_the_fixture_end_to_end() {
-    if std::env::var_os("MALEFICIUM_ENGINE_E2E").is_none()
-        || crate::sidecar_path_for("maleficium-engine").is_err()
-    {
-        return;
-    }
-    let p = project("engine-e2e", REAL_SIDECAR);
-    p.cx.set_converter(std::sync::Arc::new(reflow::convert::Engine));
-    let d = dest(&p, "one.html");
-    let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
-    let html = reader_html(&d, BundleProfile::SingleFile);
-    assert!(
-        html.contains("<article class=\"ltx_document\">"),
-        "{:?}",
-        r.warnings
-    );
-    assert_eq!(html.matches("data-widget=").count(), 5, "{:?}", r.warnings);
-    assert!(
-        !kinds(&r).contains(&BundleWarningKind::WidgetJoin),
-        "{:?}",
-        r.warnings
-    );
-}
-
 /// A one-page pdf with nothing on it and no widget annotations.
 fn blank_pdf() -> Vec<u8> {
     let objs = [

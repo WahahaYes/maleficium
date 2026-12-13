@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the bundled engine, maleficium-engine, for this host and put it in
-# src-tauri/binaries/ (untracked) under the Rust triple the app looks it up by
-# (core::sidecar_triple). It is the only sidecar: Tectonic and latexml are
+# src-tauri/binaries/ (untracked) under the Rust triple Tauri's externalBin
+# expects; the bundle puts it beside the app. It is the only sidecar: Tectonic and latexml are
 # linked from source (versions pinned by src-tauri/engine/Cargo.lock) and the
 # SyncTeX parser is vendored (src-tauri/engine/synctex), all on the nightly
 # pinned by src-tauri/engine/rust-toolchain.toml. The build needs a few GB of
