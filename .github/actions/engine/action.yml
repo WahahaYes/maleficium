@@ -23,7 +23,7 @@ runs:
     - name: Format dumps key
       id: dumps-key
       shell: bash
-      run: echo "key=dumps-${{ runner.os }}-$(sh scripts/dumps-key.sh)" >> "$GITHUB_OUTPUT"
+      run: echo "key=$(sh scripts/dumps-key.sh)-${{ runner.os }}" >> "$GITHUB_OUTPUT"
     - name: Format dumps cache
       id: dumps-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
