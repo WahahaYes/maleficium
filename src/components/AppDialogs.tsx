@@ -10,7 +10,6 @@ import ExportProgress from './ExportProgress';
 import ExportReportDialog from './ExportReportDialog';
 import ExternalChangeDialog from './ExternalChangeDialog';
 import HistoryDialog from './HistoryDialog';
-import OpenRequestPrompt from './OpenRequestPrompt';
 import PaletteDialog from './PaletteDialog';
 import PrecheckPanel from './PrecheckPanel';
 import SettingsDialog from './SettingsDialog';
@@ -34,7 +33,6 @@ export default function AppDialogs({
   templates,
   conflicts,
   precheck,
-  openForAgent,
 }: {
   dialogs: Dialogs;
   /** The active file: rename and go-to-line act on it. */
@@ -67,13 +65,11 @@ export default function AppDialogs({
     onJump: (rootPath: string, rel: string, line: number) => void;
     onAddPackage: (target: string) => void;
   };
-  openForAgent: ComponentProps<typeof OpenRequestPrompt>['onOpen'];
 }) {
   const { current, close } = dialogs;
   return (
     <>
       <ShortcutsDialog open={current === 'shortcuts'} onClose={close} />
-      <OpenRequestPrompt onOpen={openForAgent} />
       <SettingsDialog
         open={current === 'settings'}
         onClose={close}
