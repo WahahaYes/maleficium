@@ -7,7 +7,7 @@ import { structure } from '../lib/structure';
 // (parse cap 1000); the view slices to 100 per filter (filter-first,
 // cap-second). `sections` feeds the Selection submenus and article sync;
 // `picks` is the Selection > Pick Sections multi-pick set.
-export function useOutline(tex: string, fileName: string) {
+export function useOutline(tex: string, fileName: string | null) {
   const [entries, setEntries] = useState<OutlineEntry[]>([]);
   const [picks, setPicks] = useState<number[]>([]);
   useEffect(() => {

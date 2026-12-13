@@ -27,7 +27,7 @@ const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
 export function useRevisionHistory() {
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
-  const fileName = useWorkspace((s) => s.active.path);
+  const fileName = useWorkspace((s) => s.active?.path ?? null);
 
   const [revisionCount, setRevisionCount] = useState(0);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -69,7 +69,7 @@ export function useRevisionHistory() {
     [refreshRevisionCount],
   );
   // The counter follows the active file; a file outside the project reads 0.
-  const activeRel = root ? relUnder(root, fileName) : null;
+  const activeRel = root && fileName ? relUnder(root, fileName) : null;
   useEffect(() => {
     if (!projectId || !activeRel) return;
     let live = true;
@@ -82,7 +82,7 @@ export function useRevisionHistory() {
   }, [history, projectId, activeRel]);
 
   const openHistory = useCallback(async () => {
-    const rel = relInProject(fileName);
+    const rel = fileName ? relInProject(fileName) : null;
     const avail = historyAvailability({
       hasProject: root != null,
       relPath: rel,
@@ -111,8 +111,8 @@ export function useRevisionHistory() {
   // state as a revision of its own, so the list is the way back.
   const restoreRevision = useCallback(
     async (rev: string) => {
-      const rel = relInProject(fileName);
-      if (!projectId || !rel) return;
+      const rel = fileName ? relInProject(fileName) : null;
+      if (!projectId || !fileName || !rel) return;
       setRestoringRev(rev);
       try {
         const bytes = await history.restoreRevision(projectId, rel, rev);

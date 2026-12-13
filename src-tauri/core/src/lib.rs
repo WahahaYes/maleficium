@@ -43,9 +43,9 @@ pub use compile::{
     JobRecord, JobStatus, Progress, cancel as cancel_job, poll as poll_job, run as run_job,
 };
 pub use fs::{
-    FileStat, grant_project, grant_root, grant_untitled, list_dir, make_dir, read_bytes, read_text,
-    remove_path, rename_path, resolve_in, resolve_read, resolve_write, save, session_root,
-    stat_path, trash_file, undo_trash, write_bytes,
+    FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, remove_path,
+    rename_path, resolve_in, resolve_read, resolve_write, save, session_root, stat_path,
+    trash_file, undo_trash, write_bytes,
 };
 pub use outputs::{
     OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_pdf, output_stamp,
@@ -209,11 +209,6 @@ pub fn out_base_dir() -> PathBuf {
 /// The OS app-data dir: state the app keeps about projects.
 pub fn data_base_dir() -> PathBuf {
     app_dir(dirs::data_dir())
-}
-
-/// Scratch project for untitled documents: under the OS app-data dir.
-pub fn untitled_dir() -> PathBuf {
-    data_base_dir().join("maleficium-untitled")
 }
 
 /// Triple suffix of the bundled `<name>-<triple>` binaries for this host;
@@ -412,16 +407,6 @@ mod tests {
     fn out_base_dir_resolves_app_cache() {
         let base = out_base_dir();
         assert!(base.ends_with("io.github.wahahayes.maleficium"));
-    }
-
-    #[test]
-    fn untitled_scratch_is_an_app_data_session_root() {
-        let cx = &Core::default();
-        assert!(untitled_dir().ends_with("io.github.wahahayes.maleficium/maleficium-untitled"));
-        let (canon, id) = grant_untitled(cx).unwrap();
-        assert!(canon.is_dir());
-        assert_eq!(session_root(cx, &id).unwrap(), canon);
-        assert!(!canon.starts_with(std::env::temp_dir()) || std::env::var("HOME").is_err());
     }
 
     #[test]

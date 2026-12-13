@@ -27,14 +27,3 @@ export async function grantProjectAccess(root: string): Promise<GrantResult> {
     return { ok: false, path: null, rootId: null, error: String(e) };
   }
 }
-
-/** The backend-owned scratch root untitled documents compile in. */
-export async function grantUntitledAccess(): Promise<GrantResult> {
-  try {
-    const g = await request('grantUntitledAccess', {});
-    bindProjectRoot(g.rootId, g.path);
-    return { ok: true, path: g.path, rootId: g.rootId, error: null };
-  } catch (e) {
-    return { ok: false, path: null, rootId: null, error: String(e) };
-  }
-}

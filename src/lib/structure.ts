@@ -3,15 +3,13 @@
 // One parser for every surface: the Rust `maleficium-structure` crate. The
 // desktop impl reaches it over IPC; a web client compiles the same crate to
 // wasm and runs it in the page (no server round trip). Callers hand over
-// text they already hold (the live buffer, the engine log) and get records
-// back; nothing here touches the fs.
+// text they already hold (the live buffer) and get records back; nothing
+// here touches the fs.
 
-import type { Diagnostic, Outline } from './generated/structure';
+import type { Outline } from './generated/structure';
 
 export interface StructureProvider {
   outline(text: string): Promise<Outline>;
-  /** `root` and `base` (the engine's cwd) only resolve paths in `log`. */
-  diagnostics(log: string, root: string, base: string): Promise<Diagnostic[]>;
 }
 
 let impl: StructureProvider | null = null;
