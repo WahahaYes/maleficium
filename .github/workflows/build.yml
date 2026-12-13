@@ -81,6 +81,7 @@ jobs:
               - 'scripts/engine-key.sh'
               - 'scripts/engine-env.sh'
               - 'scripts/linux-deps.txt'
+              - 'scripts/linux-engine-deps.txt'
               - 'e2e/package-smoke.py'
               - 'src/lib/paths.ts'
               - 'src/lib/fs-provider*'
@@ -139,7 +140,7 @@ jobs:
       # kpathsea crate needs libkpathsea or a kpsewhich at build time. The
       # product ships no TeX distribution, so build without either, as
       # scripts/build-engine.sh does; the package jobs never clippy the
-      # engine, which is why linux-deps.txt needs no TeX in it.
+      # engine, which is why the Linux package lists need no TeX in them.
       KPATHSEA_SKIP_TOOLCHAIN_CHECK: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
