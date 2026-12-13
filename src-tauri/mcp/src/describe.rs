@@ -102,7 +102,7 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
         "export_read" => Some(&["stamp", "status", "cancel"]),
         "export_write" => Some(&["pdf", "zip", "bundle", "preview", "open"]),
         "widget" => Some(&["list", "status", "check"]),
-        "runtime_read" => Some(&["scaffold", "validate", "render"]),
+        "runtime_read" => Some(&["validate"]),
         "paper" => Some(&[
             "start",
             "poll",
@@ -272,17 +272,9 @@ pub(crate) fn action_notes(
             "check needs `main_rel` and `widget` (the id, as list shows it): whether it may run, or approval_required as a normal result. Do not poll it: it only changes when the user acts.",
             json!({"root_id": "agent", "action": "check", "main_rel": "main.tex", "widget": "fig-demo"}),
         ),
-        ("runtime_read", "scaffold") => (
-            "scaffold needs `name` (the draft's name); either `extends` (a built-in: chart@1, model@1 or plotly@1) or `kit` (m-kit modules, comma-separated) is optional: it writes only to the user library, never to a project.",
-            json!({"action": "scaffold", "name": "orbit-view", "kit": "scales,axes,controls"}),
-        ),
         ("runtime_read", "validate") => (
-            "validate needs `reference` (the package ref); with `root_id` the project's installed copy, without it the user library's. Read-only: it never approves or installs.",
-            json!({"action": "validate", "reference": "orbit-view@1"}),
-        ),
-        ("runtime_read", "render") => (
-            "render needs `reference`; `root_id`, `options` (a JSON object string), `size` (WxH) and `dark` are optional. It draws the package's own samples/ headless, unapproved and offline, and returns the PNG as an image: look, edit the draft, render again. A draft that does not validate does not render.",
-            json!({"action": "render", "reference": "orbit-view@1", "options": "{\"caption\":\"Orbit\"}", "size": "480x320"}),
+            "validate needs `reference` (the package ref) and exactly one of `from` (the package folder's absolute path) or `root_id` (the project's installed copy). Read-only: it never approves or installs.",
+            json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"}),
         ),
         ("paper", "start") => (
             "start needs `root_id`; `main_rel` is optional (without it the job compiles the same main file the app would). Returns the job id; poll it.",
@@ -434,13 +426,12 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
         ),
         "runtime_read" => (
             vec![
-                "The non-destructive half of runtime authoring: drafts live in the library, reviewed in the app before anything installs.",
-                "scaffold takes only name and extends or kit (no session root); validate and render take reference, with root_id for a project's installed copy.",
-                "The loop: scaffold, edit the draft's files, validate, render to see it, repeat. render draws the samples/ files, so put data worth seeing there.",
-                "Validate before install (runtime_install copies only a draft that validates, and installing never approves: ask the user to approve it in View > Widgets).",
+                "Write a draft anywhere (start from a sample in describe runtime_read's docs, or extend a built-in), validate it with `from`, fix what it reports, repeat.",
+                "validate a project's installed copy with root_id instead of from.",
+                "Validate before install (runtime_install copies only a package that validates, and installing never approves: ask the user to approve it in View > Widgets).",
             ],
-            vec![json!({"action": "validate", "reference": "orbit-view@1"})],
-            "scaffold returns reference and library path; validate and render by reference, or by reference with root_id for the installed copy. Each render overwrites its PNG. install stays a separate trust-gated tool.".to_string(),
+            vec![json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"})],
+            "Stateless: validate by reference with from or root_id. install stays a separate trust-gated tool.".to_string(),
         ),
         "paper" => (
             vec![

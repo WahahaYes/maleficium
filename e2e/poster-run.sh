@@ -25,8 +25,9 @@
 # is rendered into .maleficium/posters and mapped, an edited one gets an
 # approval_required line and no map entry.
 #
-# Runtime renders over MCP (runtime_read render): kit, extends and sample
-# drafts render headless with no paper; refusals start no renderer.
+# runtime_install over MCP: a draft outside the project validates in place
+# and installs from its folder, asking the user to approve; a folder that
+# fails the scan is refused.
 #
 # Speculative loading: an approved widget with static and scripted
 # preconnect links to a loopback listener renders, and the listener sees no
@@ -486,80 +487,31 @@ check("the project is untouched, explicit posters included",
       after == {k: v for k, v in before.items() if k != "widgets/probe/probe.js"},
       str(set(after.items()) ^ set(before.items()))[:300])
 
-# --- runtime renders over MCP ---------------------------------------------------
-# runtime_read render: an agent's look at a draft, with no paper. A kit draft
-# renders on its own sample in both colour sets (two different PNGs, the
-# image riding as content); a draft extending chart@1 renders the built-in's
-# sample with the kit spliced; a library copy of series@1 renders; a draft
-# that never answers snapshot-request times out saying so; with no display
-# it says it needs a desktop session. A draft that fails the scan, or an option the manifest lacks, is refused before
-# any renderer starts.
-import base64, shutil
-mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders")
-def draw(args):
-    r = mcp.request("tools/call", {"name": "runtime_read", "arguments": {"action": "render", **args}})["result"]
-    imgs = [c for c in (r.get("content") or []) if c.get("type") == "image"]
-    if r.get("isError"):
-        return {"ok": False, "error": "".join(c.get("text", "") for c in r.get("content") or [])}
-    out = r.get("structuredContent") or {}
-    shutil.copy(out["path"], os.path.join(OUT, "render-" + os.path.basename(out["path"])))
-    return {"ok": True, "img": imgs, **out}
-s = call("runtime_read", {"action": "scaffold", "name": "kit-view", "kit": "scales,axes"})
-check("render: a kit draft scaffolds", s["ok"] and s.get("reference") == "kit-view@1", str(s)[:300])
-LIB = os.path.dirname(s.get("path") or "")
-light = draw({"reference": "kit-view@1", "options": json.dumps({"caption": "Rendered"})})
-li = png_info(light["path"]) if light["ok"] else None
-check("render: the kit draft renders a non-blank png", li is not None and li[2] is not None and li[2] > 0.05, str(light)[:300])
-check("...returned as an image block with the file's bytes",
-      light["ok"] and len(light["img"]) == 1 and light["img"][0].get("mimeType") == "image/png"
-      and base64.b64decode(light["img"][0]["data"]) == open(light["path"], "rb").read(), str(light)[:200])
-check("...outside any project", light["ok"] and not light["path"].startswith(ROOT), light.get("path", ""))
-dark = draw({"reference": "kit-view@1", "options": json.dumps({"caption": "Rendered"}), "dark": True})
-di = png_info(dark["path"]) if dark["ok"] else None
-check("render: dark gives another png than light, same options (the caption bar takes the dark accent)", di is not None and li is not None and di[3] != li[3],
-      str((dark.get("error"), li and li[4], di and di[4]))[:300])
-s = call("runtime_read", {"action": "scaffold", "name": "tip-view", "extends": "chart@1"})
-tip = draw({"reference": "tip-view@1", "size": "480x300"}) if s["ok"] else s
-ti = png_info(tip["path"]) if tip["ok"] else None
-check("render: a draft extending chart@1 renders the built-in's sample",
-      ti is not None and ti[2] is not None and ti[2] > 0.05, str(tip)[:300])
-shutil.copytree(os.path.join(os.environ["DEVROOT"], "embed-runtime", "samples", "series@1"), os.path.join(LIB, "series@1"))
-ser = draw({"reference": "series@1"})
-si = png_info(ser["path"]) if ser["ok"] else None
-# A line and a cursor: little ink.
-check("render: a library copy of series@1 (kit controls, a param) renders",
-      si is not None and si[2] is not None and si[2] > 0.005, str((si and si[:3], ser.get("error"))))
-bad = draw({"reference": "kit-view@1", "options": json.dumps({"colour": "red"})})
-check("render: an option the manifest lacks is refused", not bad["ok"] and "no option `colour`" in bad["error"], str(bad)[:300])
-s = call("runtime_read", {"action": "scaffold", "name": "mute-view"})
-if s["ok"]:
-    open(os.path.join(LIB, "mute-view@1", "index.html"), "w").write(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>\n"
-        "addEventListener('message', function (e) {\n"
-        "  if (e.source === parent && e.data && e.data.type === 'init')\n"
-        "    parent.postMessage({ mfw: 1, type: 'status', state: 'loaded' }, '*');\n"
-        "});\n"
-        "parent.postMessage({ mfw: 1, type: 'ready' }, '*');\n"
-        "</script></body></html>\n")
-mute = draw({"reference": "mute-view@1"}) if s["ok"] else s
-check("render: a draft that never answers snapshot-request says so",
-      not mute["ok"] and "never answered `snapshot-request`" in mute.get("error", ""), str(mute)[:400])
-entry = os.path.join(LIB, "kit-view@1", "index.html")
-open(entry, "a").write("<script>fetch('https://example.com/x');</script>\n")
-t0 = time.time()
-bad = draw({"reference": "kit-view@1"})
-check("render: a draft that fails validation is refused, fast",
-      not bad["ok"] and "does not validate" in bad["error"] and time.time() - t0 < 3, str((bad, round(time.time() - t0, 2)))[:300])
-mcp.p.kill()
-# With no display the render says what it needs and what to do instead.
-HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-def no_display_text(text):
-    return all(p in text for p in ("needs a desktop session", "xvfb-run", "validate still checks the runtime",
-                                    "exports live", "ask the user to render or approve it"))
-mcp = McpClient([os.environ["MCP_BIN"]], "runtime-renders-headless", env=HEADLESS)
-nod = draw({"reference": "series@1"})
-check("render: with no display it says it needs a desktop session and what to do instead",
-      not nod["ok"] and no_display_text(nod["error"]), str(nod)[:500])
+# --- runtime_install over MCP -------------------------------------------------
+# A draft in a folder outside the project validates in place and installs from
+# there. Installing never approves, so the result asks the user; a folder that
+# fails the scan is refused and nothing is written.
+import shutil, tempfile
+mcp = McpClient([os.environ["MCP_BIN"]], "runtime-install")
+check("grant project root for install", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
+DRAFTS = tempfile.mkdtemp(prefix="mfw-drafts-")
+SAMPLES = os.path.join(os.environ["DEVROOT"], "embed-runtime", "samples")
+draft = os.path.join(DRAFTS, "series@1")
+shutil.copytree(os.path.join(SAMPLES, "series@1"), draft)
+v = call("runtime_read", {"action": "validate", "reference": "series@1", "from": draft})
+check("install: the draft validates in its own folder", v["ok"] and v.get("valid") is True, str(v)[:300])
+had_runtimes = os.path.isdir(os.path.join(ROOT, "runtimes"))
+i = call("runtime_install", {"root_id": "pp", "from": draft, "reference": "series@1"})
+check("install: runtime_install copies the folder into runtimes/ and asks the user to approve",
+      i["ok"] and i.get("path") == "runtimes/series@1" and i.get("outcome") == "installed"
+      and i.get("ask_user") is True and i.get("approved") is False, str(i)[:300])
+check("...with the draft's files", tree(os.path.join(ROOT, "runtimes", "series@1")) == tree(draft))
+bad = call("runtime_install", {"root_id": "pp", "from": os.path.join(SAMPLES, "bad-cdn@1"), "reference": "bad-cdn@1"})
+check("install: a folder that fails the scan is refused",
+      not bad["ok"] and "does not validate" in bad["error"]
+      and not os.path.exists(os.path.join(ROOT, "runtimes", "bad-cdn@1")), str(bad)[:300])
+shutil.rmtree(os.path.join(ROOT, "runtimes") if not had_runtimes else os.path.join(ROOT, "runtimes", "series@1"))
+shutil.rmtree(DRAFTS)
 mcp.p.kill()
 
 # --- the two-pass compile ------------------------------------------------------

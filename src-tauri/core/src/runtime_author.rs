@@ -1,193 +1,13 @@
-//! Authoring drafts for custom widget runtimes: scaffold a new package
-//! into the user library and validate a package wherever it sits.
-//!
-//! The scaffold writes a caption-overlay-shaped draft (its files are the
-//! documented sample, embedded): `runtime.json`, a classic `index.html`
-//! that loads the built `bridge.js`, `samples/` for the required role,
-//! and `LICENSE`, with the kit modules it is asked for pinned in its
-//! manifest. `--extends <builtin>` writes a draft layered on a
-//! built-in instead ([`crate::runtimes::layer`]): only its `runtime.json`
-//! and `LICENSE`, so every part, sample and field is the built-in's until
-//! the author replaces one, and it validates untouched. Validation runs the
-//! package check and the static scan over a folder. Neither approves
-//! anything: approval stays a user action in the app.
+//! Custom widget runtime authoring: validate a package wherever it sits,
+//! and install one that validates from any folder into a project.
+//! Validation runs the package check and the static scan over a folder.
+//! Neither approves anything: approval stays a user action in the app.
 
 use crate::Core;
 use crate::runtimes::{self, RuntimeManifest};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
-
-/// The user library of runtime drafts, under the app-data dir.
-pub const LIBRARY_DIR: &str = "maleficium-runtimes";
-/// New drafts start at major 1.
-const DRAFT_VERSION: &str = "1.0.0";
-
-const DRAFT_MANIFEST: &str =
-    include_str!("../../../embed-runtime/samples/caption-overlay@1/runtime.json");
-const DRAFT_ENTRY: &str =
-    include_str!("../../../embed-runtime/samples/caption-overlay@1/index.html");
-const DRAFT_SAMPLE: &[u8] =
-    include_bytes!("../../../embed-runtime/samples/caption-overlay@1/samples/photo.svg");
-const DRAFT_LICENSE: &str =
-    include_str!("../../../embed-runtime/samples/caption-overlay@1/LICENSE");
-const BRIDGE_JS: &[u8] = include_bytes!("../../../embed-runtime/built/bridge/bridge.js");
-
-/// The user library dir: every draft sits at `<it>/<name>@1/`.
-pub fn library_dir() -> PathBuf {
-    crate::data_base_dir().join(LIBRARY_DIR)
-}
-
-/// One draft: its `<name>@1` reference and its files by package path.
-pub struct Draft {
-    pub reference: String,
-    pub files: BTreeMap<String, Vec<u8>>,
-}
-
-/// The draft's files for `name`, from the documented sample (on the kit
-/// modules `kit` lists, when any) or layered on the built-in `extends`
-/// names, which brings its own kit. Only the name (and the title) and the
-/// kit are parameterized.
-pub fn draft_files(name: &str, extends: Option<&str>, kit: &[String]) -> Result<Draft, String> {
-    if !runtimes::valid_name(name) {
-        return Err(format!(
-            "`{name}` is not a runtime name: a lowercase letter, 1 to 39 letters, digits or dashes, not a built-in"
-        ));
-    }
-    let reference = format!("{name}@1");
-    let files = match extends {
-        None => plain_files(name, kit)?,
-        Some(base) if !kit.is_empty() => {
-            return Err(format!(
-                "a draft extending {base} runs on {base}'s kit; give kit only to a plain draft"
-            ));
-        }
-        Some(base) => {
-            let files = extending_files(name, base)?;
-            // An unknown or unextendable base is refused here, not at validate.
-            runtimes::layered(&reference, &files)?;
-            files
-        }
-    };
-    Ok(Draft { reference, files })
-}
-
-fn manifest_text(name: &str, kit: &[String]) -> Result<String, String> {
-    let mut v: serde_json::Value = serde_json::from_str(DRAFT_MANIFEST)
-        .map_err(|e| format!("the sample manifest broke: {e}"))?;
-    v["name"] = serde_json::Value::String(name.to_string());
-    v["title"] = serde_json::Value::String(name.to_string());
-    if !kit.is_empty() {
-        v["contract"] = runtimes::COMPOSABLE_CONTRACT.into();
-        v["kit"] = serde_json::json!({
-            "version": format!("{}@{}", runtimes::KIT_NAME, runtimes::KIT_MAJOR),
-            "modules": kit,
-        });
-    }
-    let mut text =
-        serde_json::to_string_pretty(&v).map_err(|e| format!("the sample manifest broke: {e}"))?;
-    text.push('\n');
-    Ok(text)
-}
-
-/// The caption-overlay-shaped draft: the sample's manifest (named, with
-/// the kit pinned), entry (loading the built bridge), sample and licence.
-fn plain_files(name: &str, kit: &[String]) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let mut listed: Vec<String> = Vec::new();
-    for m in kit {
-        if !listed.contains(m) {
-            listed.push(m.clone());
-        }
-    }
-    // An unknown module is refused here, not at validate.
-    crate::kit::KitSet::embedded().resolve(&listed)?;
-    let (head, tail) = DRAFT_ENTRY
-        .split_once("  </body>")
-        .ok_or_else(|| "the sample entry has no </body> (update the scaffold)".to_string())?;
-    let mut entry = String::with_capacity(DRAFT_ENTRY.len() + 64);
-    entry.push_str(head);
-    if !listed.is_empty() {
-        let globals: Vec<String> = listed.iter().map(|m| format!("mkit.{m}")).collect();
-        entry.push_str(&format!(
-            "    <!-- The kit is spliced in ahead of the first script: {} -->\n",
-            globals.join(", ")
-        ));
-    }
-    entry.push_str("    <script src=\"bridge.js\"></script>\n");
-    entry.push_str("  </body>");
-    entry.push_str(tail);
-    Ok(BTreeMap::from([
-        (
-            "runtime.json".to_string(),
-            manifest_text(name, &listed)?.into_bytes(),
-        ),
-        ("index.html".to_string(), entry.into_bytes()),
-        ("bridge.js".to_string(), BRIDGE_JS.to_vec()),
-        ("samples/photo.svg".to_string(), DRAFT_SAMPLE.to_vec()),
-        ("LICENSE".to_string(), DRAFT_LICENSE.as_bytes().to_vec()),
-    ]))
-}
-
-/// A draft extending the built-in `base`: its own identity and `extends`,
-/// and its licence. Everything else is the built-in's, by inheritance.
-fn extending_files(name: &str, base: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let v = serde_json::json!({
-        "contract": runtimes::COMPOSABLE_CONTRACT,
-        "name": name,
-        "version": DRAFT_VERSION,
-        "title": name,
-        "description": format!("{base}, with the parts the author replaces."),
-        "authors": ["Author"],
-        "license": "MIT-0",
-        "extends": base,
-    });
-    let mut text =
-        serde_json::to_string_pretty(&v).map_err(|e| format!("the draft manifest broke: {e}"))?;
-    text.push('\n');
-    Ok(BTreeMap::from([
-        ("runtime.json".to_string(), text.into_bytes()),
-        ("LICENSE".to_string(), DRAFT_LICENSE.as_bytes().to_vec()),
-    ]))
-}
-
-/// Write the draft for `name` into `base/<name>@1/`, refused when that
-/// folder exists and is not empty. Returns the draft dir.
-pub fn scaffold_into(
-    base: &Path,
-    name: &str,
-    extends: Option<&str>,
-    kit: &[String],
-) -> Result<PathBuf, String> {
-    let draft = draft_files(name, extends, kit)?;
-    let dest = base.join(&draft.reference);
-    if dest.exists() {
-        let empty = dest.is_dir()
-            && dest
-                .read_dir()
-                .map(|mut d| d.next().is_none())
-                .unwrap_or(false);
-        if !empty {
-            return Err(format!(
-                "{} already exists and is not empty",
-                dest.display()
-            ));
-        }
-    }
-    for (rel, bytes) in &draft.files {
-        let p = dest.join(rel);
-        if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        }
-        std::fs::write(&p, bytes).map_err(|e| format!("cannot write {rel}: {e}"))?;
-    }
-    Ok(dest)
-}
-
-/// Write the draft for `name` into the user library. See [`scaffold_into`].
-pub fn scaffold(name: &str, extends: Option<&str>, kit: &[String]) -> Result<PathBuf, String> {
-    scaffold_into(&library_dir(), name, extends, kit)
-}
 
 /// A package judged on its files: the manifest when the package check
 /// passed, every check and scan error, and the scan warnings.
@@ -304,11 +124,25 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
     Ok(files)
 }
 
-/// Validate the package folder `dir` as `reference` (never approves).
+/// A package folder is named by its absolute path.
+fn absolute(dir: &Path) -> Result<(), String> {
+    if dir.is_absolute() {
+        Ok(())
+    } else {
+        Err(format!(
+            "a package folder is given by its absolute path, not {}",
+            dir.display()
+        ))
+    }
+}
+
+/// Validate the package folder `dir` (absolute) as `reference` (never
+/// approves).
 pub fn validate_dir(reference: &str, dir: &Path) -> Result<Validation, String> {
     if !runtimes::valid_ref(reference) {
         return Ok(validate_files(reference, &BTreeMap::new()));
     }
+    absolute(dir)?;
     if !dir.is_dir() {
         return Err(format!(
             "no package at {}: nothing to validate",
@@ -319,17 +153,6 @@ pub fn validate_dir(reference: &str, dir: &Path) -> Result<Validation, String> {
     let mut v = validate_files(reference, &files);
     v.path = dir.to_string_lossy().to_string();
     Ok(v)
-}
-
-/// Validate the user library's copy of `reference` (never approves).
-pub fn validate_library(reference: &str) -> Result<Validation, String> {
-    let dir = library_dir().join(reference);
-    if !dir.is_dir() {
-        return Err(format!(
-            "runtime {reference}: not installed in the library (no {LIBRARY_DIR}/{reference}/)"
-        ));
-    }
-    validate_dir(reference, &dir)
 }
 
 /// Validate the project's installed copy of `reference` (never approves).
@@ -375,24 +198,15 @@ pub struct Installed {
     pub outcome: InstallOutcome,
 }
 
-/// Copy the user library's draft of `reference` into the project as
-/// `runtimes/<ref>/`. Only a draft that validates (no errors) installs,
+/// Copy the package folder `from` (absolute) into the project as
+/// `runtimes/<ref>/`. Only a package that validates (no errors) installs,
 /// and a different copy already in the project is replaced only with
 /// `replace`. Installing is copying reviewed files, not approving them:
 /// the runtime runs only once the user approves its digest in the app.
 pub fn install(
     cx: &Core,
     root_id: &str,
-    reference: &str,
-    replace: bool,
-) -> Result<Installed, String> {
-    install_from(cx, root_id, &library_dir(), reference, replace)
-}
-
-pub(crate) fn install_from(
-    cx: &Core,
-    root_id: &str,
-    library: &Path,
+    from: &Path,
     reference: &str,
     replace: bool,
 ) -> Result<Installed, String> {
@@ -402,13 +216,14 @@ pub(crate) fn install_from(
             "`{reference}` is not a runtime reference (<name>@<major>)"
         ));
     }
-    let draft = library.join(reference);
-    if !draft.is_dir() {
+    absolute(from)?;
+    if !from.is_dir() {
         return Err(format!(
-            "runtime {reference}: not in the library (no {LIBRARY_DIR}/{reference}/); scaffold it first"
+            "runtime {reference}: no package folder at {}",
+            from.display()
         ));
     }
-    let files = read_package(&draft)?;
+    let files = read_package(from)?;
     let v = validate_files(reference, &files);
     if !v.valid() {
         return Err(format!(
@@ -432,7 +247,7 @@ pub(crate) fn install_from(
         }
         if !replace {
             return Err(format!(
-                "{rel}/ already holds a different copy of {reference}; pass replace to swap it for the library's"
+                "{rel}/ already holds a different copy of {reference}; pass replace to swap it for the one at from"
             ));
         }
         outcome = InstallOutcome::Replaced;
@@ -548,12 +363,13 @@ pub fn after_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = crate::test_scratch::dir(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir
+        dunce::canonicalize(&dir).unwrap()
     }
 
     fn sample_dir(reference: &str) -> PathBuf {
@@ -562,135 +378,49 @@ mod tests {
             .join(reference)
     }
 
-    #[test]
-    fn a_fresh_draft_passes_the_package_check_with_a_silent_scan() {
-        let base = scratch("author-plain");
-        let dir = scaffold_into(&base, "orbit-view", None, &[]).unwrap();
-        assert_eq!(dir, base.join("orbit-view@1"));
-        let files = read_package(&dir).unwrap();
-        assert_eq!(
-            files.keys().cloned().collect::<Vec<_>>(),
-            [
-                "LICENSE",
-                "bridge.js",
-                "index.html",
-                "runtime.json",
-                "samples/photo.svg"
-            ]
-        );
-        let m = runtimes::check_package("orbit-view@1", &files).unwrap();
-        assert_eq!(m.name, "orbit-view");
-        assert_eq!(m.title, "orbit-view");
-        let report = runtimes::scan::scan(&files, &m.vendored_files(), m.capabilities.wasm);
-        let shown = |fs: &[runtimes::scan::Finding]| {
-            fs.iter()
-                .map(|f| format!("{}:{}: {}", f.file, f.line, f.message))
-                .collect::<Vec<_>>()
-        };
-        assert!(report.errors.is_empty(), "{:?}", shown(&report.errors));
-        assert!(report.warnings.is_empty(), "{:?}", shown(&report.warnings));
-        let v = validate_dir("orbit-view@1", &dir).unwrap();
-        assert!(v.valid());
-        assert!(v.manifest.is_some() && v.errors.is_empty() && v.warnings.is_empty());
-
-        // On the kit: the listed modules pinned once, and still clean.
-        let kit = ["axes", "controls", "axes"].map(String::from);
-        let dir = scaffold_into(&base, "kit-view", None, &kit).unwrap();
-        let v = validate_dir("kit-view@1", &dir).unwrap();
-        assert!(v.valid(), "{:?}", v.errors);
-        assert!(v.warnings.is_empty(), "{:?}", v.warnings);
-        let pinned = v.manifest.unwrap().kit.unwrap();
-        assert_eq!(pinned.version, "m-kit@1");
-        assert_eq!(pinned.modules, ["axes", "controls"]);
-        let entry = std::fs::read_to_string(dir.join("index.html")).unwrap();
-        assert!(entry.contains("mkit.axes, mkit.controls"), "{entry}");
-        let unknown = scaffold_into(&base, "odd-view", None, &["sliders".into()]).unwrap_err();
-        assert!(unknown.contains("sliders"), "{unknown}");
-        let layered = scaffold_into(&base, "odd-view", Some("chart@1"), &kit).unwrap_err();
-        assert!(layered.contains("chart@1's kit"), "{layered}");
-        assert!(!base.join("odd-view@1").exists());
+    fn write_package(dir: &Path, files: &BTreeMap<String, Vec<u8>>) {
+        for (rel, bytes) in files {
+            let p = dir.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
     }
 
-    #[test]
-    fn scaffold_names_follow_the_name_rules() {
-        let base = scratch("author-names");
-        for bad in [
-            "Model",
-            "m-x",
-            "maleficium-x",
-            "x",
-            "x@1",
-            "has space",
-            "UPPER",
-        ] {
-            assert!(scaffold_into(&base, bad, None, &[]).is_err(), "{bad}");
-        }
-        for bad in ["nope@0", "table@1"] {
-            assert!(
-                scaffold_into(&base, "fine-name", Some(bad), &[]).is_err(),
-                "{bad}"
-            );
-        }
-        assert!(scaffold_into(&base, "fine-name", Some("model@1"), &[]).is_ok());
-    }
-
-    #[test]
-    fn scaffold_refuses_a_non_empty_folder() {
-        let base = scratch("author-exists");
-        scaffold_into(&base, "taken", None, &[]).unwrap();
-        let again = scaffold_into(&base, "taken", None, &[]).unwrap_err();
-        assert!(again.contains("not empty"), "{again}");
-    }
-
-    #[test]
-    fn a_draft_extending_model_inherits_its_viewer_and_validates_untouched() {
-        let base = scratch("author-model");
-        let dir = scaffold_into(&base, "spin-view", Some("model@1"), &[]).unwrap();
-        let files = read_package(&dir).unwrap();
-        assert_eq!(
-            files.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["LICENSE", "runtime.json"],
-            "only its identity and licence: the rest is model@1's"
+    /// A draft extending model@1: its identity and licence only.
+    fn spin_view(dir: &Path) {
+        let manifest = serde_json::json!({
+            "contract": runtimes::COMPOSABLE_CONTRACT,
+            "name": "spin-view",
+            "version": "1.0.0",
+            "title": "spin-view",
+            "description": "model@1, with the parts the author replaces.",
+            "authors": ["Author"],
+            "license": "MIT-0",
+            "extends": "model@1",
+        });
+        let licence = std::fs::read(sample_dir("caption-overlay@1").join("LICENSE")).unwrap();
+        write_package(
+            dir,
+            &BTreeMap::from([
+                (
+                    "runtime.json".to_string(),
+                    manifest.to_string().into_bytes(),
+                ),
+                ("LICENSE".to_string(), licence),
+            ]),
         );
-        // Untouched, the draft is approvable: it checks and scans clean as
-        // the layered result.
-        let v = validate_dir("spin-view@1", &dir).unwrap();
-        assert!(v.valid(), "{:?}", v);
-        let m = v.manifest.unwrap();
-        assert_eq!(
-            (m.name.as_str(), m.extends.as_deref()),
-            ("spin-view", Some("model@1"))
-        );
-        assert!(m.capabilities.webgl);
-        assert!(m.primary_role() == "model" && m.sources["model"].required);
-        assert_eq!(m.kit.unwrap().modules, ["scene3d"]);
-        let layered = runtimes::layered("spin-view@1", &files).unwrap().unwrap();
-        let model = crate::builtins::by_ref("model@1").unwrap();
-        for p in ["index.html", "viewer.js", "samples/model.glb"] {
-            assert_eq!(layered[p], model.files[p], "{p} is model@1's");
-        }
-        // A base that cannot be extended, or is no built-in, is refused at
-        // the scaffold, with nothing written.
-        for (from, why) in [
-            ("table@1", "table@1 cannot be a base"),
-            ("nope@1", "`nope@1` is not a built-in runtime"),
-        ] {
-            let e = scaffold_into(&base, "other-view", Some(from), &[]).unwrap_err();
-            assert!(e.contains(why), "{from}: {e}");
-            assert!(!base.join("other-view@1").exists());
-        }
     }
 
     #[test]
     fn validate_reads_a_project_copy_and_flags_a_bad_ref() {
         let cx = &Core::default();
-        let dir = scratch("author-project");
-        let root = dunce::canonicalize(&dir).unwrap();
+        let root = scratch("author-project");
         crate::grant_root(cx, "author", &root.to_string_lossy()).unwrap();
-        scaffold_into(&dir.join("runtimes"), "orbit-view", None, &[]).unwrap();
-        let v = validate_project(cx, "author", "orbit-view@1").unwrap();
+        let sample = read_package(&sample_dir("caption-overlay@1")).unwrap();
+        write_package(&root.join("runtimes/caption-overlay@1"), &sample);
+        let v = validate_project(cx, "author", "caption-overlay@1").unwrap();
         assert!(v.valid(), "{:?}", v.errors);
-        assert!(v.path.ends_with("orbit-view@1"));
+        assert!(v.path.ends_with("caption-overlay@1"));
         let missing = validate_project(cx, "author", "nope@1").unwrap_err();
         assert!(missing.contains("not installed"), "{missing}");
         let bad = validate_project(cx, "author", "Model@1").unwrap();
@@ -698,39 +428,34 @@ mod tests {
     }
 
     #[test]
-    fn install_copies_a_valid_draft_and_replaces_only_when_asked() {
+    fn install_copies_a_valid_folder_and_replaces_only_when_asked() {
         let cx = &Core::default();
-        let library = scratch("install-library");
-        let dir = scratch("install-project");
-        let root = dunce::canonicalize(&dir).unwrap();
+        let from = scratch("install-draft");
+        let root = scratch("install-project");
         crate::grant_root(cx, "inst", &root.to_string_lossy()).unwrap();
-        scaffold_into(&library, "spin-view", Some("model@1"), &[]).unwrap();
+        spin_view(&from);
 
-        let first = install_from(cx, "inst", &library, "spin-view@1", false).unwrap();
+        let first = install(cx, "inst", &from, "spin-view@1", false).unwrap();
         assert_eq!(first.outcome, InstallOutcome::Installed);
         assert_eq!(first.rel, "runtimes/spin-view@1");
         let installed = read_package(&root.join("runtimes/spin-view@1")).unwrap();
-        assert_eq!(
-            installed,
-            read_package(&library.join("spin-view@1")).unwrap()
-        );
+        assert_eq!(installed, read_package(&from).unwrap());
         assert_eq!(first.files, installed.len());
         assert!(validate_project(cx, "inst", "spin-view@1").unwrap().valid());
         assert!(!root.join("runtimes/.spin-view@1.installing").exists());
 
-        let again = install_from(cx, "inst", &library, "spin-view@1", false).unwrap();
+        let again = install(cx, "inst", &from, "spin-view@1", false).unwrap();
         assert_eq!(again.outcome, InstallOutcome::Unchanged);
 
         // The author replaces model@1's viewer: a different copy is in the
         // project.
-        let viewer = library.join("spin-view@1/viewer.js");
         let model = crate::builtins::by_ref("model@1").unwrap();
         let mut text = String::from_utf8(model.files["viewer.js"].clone()).unwrap();
         text.push_str("\n// edited\n");
-        std::fs::write(&viewer, &text).unwrap();
-        let refused = install_from(cx, "inst", &library, "spin-view@1", false).unwrap_err();
+        std::fs::write(from.join("viewer.js"), &text).unwrap();
+        let refused = install(cx, "inst", &from, "spin-view@1", false).unwrap_err();
         assert!(refused.contains("pass replace"), "{refused}");
-        let swapped = install_from(cx, "inst", &library, "spin-view@1", true).unwrap();
+        let swapped = install(cx, "inst", &from, "spin-view@1", true).unwrap();
         assert_eq!(swapped.outcome, InstallOutcome::Replaced);
         assert_eq!(
             std::fs::read_to_string(root.join("runtimes/spin-view@1/viewer.js")).unwrap(),
@@ -739,30 +464,24 @@ mod tests {
     }
 
     #[test]
-    fn install_refuses_an_invalid_draft_a_missing_one_and_a_bad_ref() {
+    fn install_refuses_an_invalid_folder_a_missing_one_and_a_bad_ref() {
         let cx = &Core::default();
-        let library = scratch("install-refuse-library");
-        let dir = scratch("install-refuse-project");
-        let root = dunce::canonicalize(&dir).unwrap();
+        let root = scratch("install-refuse-project");
         crate::grant_root(cx, "refuse", &root.to_string_lossy()).unwrap();
-        let bad = library.join("bad-cdn@1");
-        std::fs::create_dir_all(&bad).unwrap();
-        for (rel, bytes) in read_package(&sample_dir("bad-cdn@1")).unwrap() {
-            let p = bad.join(&rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, bytes).unwrap();
-        }
-        let e = install_from(cx, "refuse", &library, "bad-cdn@1", false).unwrap_err();
+        let bad = sample_dir("bad-cdn@1");
+        let e = install(cx, "refuse", &bad, "bad-cdn@1", false).unwrap_err();
         assert!(
             e.contains("does not validate") && e.contains("url-load"),
             "{e}"
         );
         assert!(!root.join("runtimes/bad-cdn@1").exists());
-        let e = install_from(cx, "refuse", &library, "nope@1", false).unwrap_err();
-        assert!(e.contains("not in the library"), "{e}");
-        let e = install_from(cx, "refuse", &library, "../x@1", false).unwrap_err();
+        let e = install(cx, "refuse", &root.join("gone"), "nope@1", false).unwrap_err();
+        assert!(e.contains("no package folder"), "{e}");
+        let e = install(cx, "refuse", Path::new("rel/x@1"), "x-view@1", false).unwrap_err();
+        assert!(e.contains("absolute path"), "{e}");
+        let e = install(cx, "refuse", &bad, "../x@1", false).unwrap_err();
         assert!(e.contains("not a runtime reference"), "{e}");
-        assert!(install_from(cx, "ungranted", &library, "nope@1", false).is_err());
+        assert!(install(cx, "ungranted", &bad, "bad-cdn@1", false).is_err());
     }
 
     #[test]
@@ -785,7 +504,10 @@ mod tests {
         let src = include_str!("runtime_author.rs");
         let head = src.split("#[cfg(test)]").next().unwrap_or(src);
         for f in ["approve(", "revoke(", "decide_runtime(", "review_runtime("] {
-            assert!(!head.contains(f), "validate must never call {f}");
+            assert!(
+                !head.contains(f),
+                "validate and install must never call {f}"
+            );
         }
     }
 }

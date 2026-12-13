@@ -1147,37 +1147,6 @@ impl PosterRenderer for ProcessRenderer {
     }
 }
 
-impl ProcessRenderer {
-    /// One runtime package rendered with no paper, in the headless
-    /// renderer; the subprocess is granted only the package folder.
-    pub fn render_runtime(
-        &self,
-        req: &super::RuntimeRenderRequest,
-    ) -> Result<super::PosterRendered, String> {
-        if !display_available() {
-            return Err(String::from(NO_DISPLAY));
-        }
-        let line = serde_json::to_string(req).map_err(|e| e.to_string())?;
-        let budget = req.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS) + PROCESS_SLACK_MS;
-        let out = run_lines(
-            &self.exe,
-            Path::new(&req.package),
-            vec![line],
-            budget,
-            &Mutex::new(None),
-            &AtomicBool::new(false),
-        )?;
-        match out.into_iter().next() {
-            Some(Ok(PosterOutcome::Rendered(r))) => Ok(r),
-            Some(Ok(PosterOutcome::ApprovalRequired(_))) => Err(String::from(
-                "the poster renderer asked for an approval a runtime render never needs",
-            )),
-            Some(Err(e)) => Err(e),
-            None => Err(String::from("the poster renderer gave no answer")),
-        }
-    }
-}
-
 fn run_process(
     exe: &Path,
     root: &Path,
