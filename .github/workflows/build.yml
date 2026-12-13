@@ -501,10 +501,9 @@ jobs:
           # this job silently prunes zero entries).
           gh cache list -R "$GITHUB_REPOSITORY" --limit 100 || true
           # Only main and slim-core save caches. Keep this ref's entries this
-          # build restored or saved, and on slim-core every main entry too
-          # (main's own runs prune those); prune everything else: other refs'
-          # entries, and this ref's unused and superseded keys. On main this
-          # is main's entries only, as before slim-core. The run's creation
+          # build restored or saved, and every entry of the other of the two
+          # (its own runs prune those); prune everything else: other refs'
+          # entries, and this ref's unused and superseded keys. The run's creation
           # time, not this attempt's, so a rerun of failed jobs keeps what the
           # first attempt used.
           # If the lookup fails, `since` is empty and only superseded entries go.
@@ -518,7 +517,7 @@ jobs:
                     | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
                   | .[] | select(if .ref == \"$GITHUB_REF\"
                       then .lastAccessedAt < \"$since\" or (.id as \$i | any(\$superseded[]; . == \$i))
-                      else .ref != \"refs/heads/main\" end)
+                      else (.ref != \"refs/heads/main\" and .ref != \"refs/heads/slim-core\") end)
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
               echo "prune $key"
