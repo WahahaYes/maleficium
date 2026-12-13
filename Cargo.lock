@@ -2309,6 +2309,7 @@ dependencies = [
  "sha2",
  "ts-rs",
  "typed-path",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

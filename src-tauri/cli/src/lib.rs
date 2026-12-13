@@ -68,6 +68,7 @@ impl Options {
             engine: EngineCfg {
                 exe: self.engine.or(env.exe),
                 dumps: self.dumps.or(env.dumps),
+                precheck: None,
             },
         }
     }
@@ -249,13 +250,8 @@ mod tests {
             cfg.dirs,
             maleficium_core::Dirs::under(std::path::Path::new("/d"))
         );
-        assert_eq!(
-            cfg.engine,
-            EngineCfg {
-                exe: Some(PathBuf::from("/e")),
-                dumps: Some(PathBuf::from("/u")),
-            }
-        );
+        assert_eq!(cfg.engine.exe, Some(PathBuf::from("/e")));
+        assert_eq!(cfg.engine.dumps, Some(PathBuf::from("/u")));
     }
 
     #[test]

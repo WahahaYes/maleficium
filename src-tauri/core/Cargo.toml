@@ -40,6 +40,18 @@ jsonschema = { version = "0.64", default-features = false }
 # html5ever through this DOM (already in the tree via tauri-utils).
 dom_query = { version = "0.30", default-features = false }
 
+# Tree kill: the child's process group.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+# Tree kill: a kill-on-close job object; CREATE_NO_WINDOW.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [build-dependencies]
 serde_json = "1.0.151"
 typed-path = "0.13.0"
