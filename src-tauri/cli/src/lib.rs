@@ -135,7 +135,19 @@ fn dispatch(
         };
         *slot = Some(maleficium_core::absolute_path(value));
     };
-    match first.to_string_lossy().as_ref() {
+    let mode = first.to_string_lossy();
+    if matches!(mode.as_ref(), "--mcp" | "--version" | "--help")
+        && let Some(extra) = args.peek()
+    {
+        writeln!(
+            err,
+            "error: unexpected argument after {mode}: {}; options go before the mode",
+            extra.to_string_lossy()
+        )?;
+        write!(err, "{}", usage(entry))?;
+        return Ok(ExitCode::from(2));
+    }
+    match mode.as_ref() {
         "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config()))?,
         "export" => export::export_cli(args, options.config())?,
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
@@ -201,6 +213,28 @@ mod tests {
     fn app_option_without_a_value_exits_2() {
         let err = format!("error: --engine requires a value\n{APP_USAGE}");
         assert_eq!(app(&["--engine"]), (ExitCode::from(2), String::new(), err));
+    }
+
+    #[test]
+    fn an_option_after_mcp_exits_2_saying_options_go_first() {
+        let err = format!(
+            "error: unexpected argument after --mcp: --data-dir; options go before the mode\n{APP_USAGE}"
+        );
+        assert_eq!(
+            app(&["--mcp", "--data-dir", "/d"]),
+            (ExitCode::from(2), String::new(), err)
+        );
+    }
+
+    #[test]
+    fn an_argument_after_version_exits_2() {
+        let err = format!(
+            "error: unexpected argument after --version: x; options go before the mode\n{APP_USAGE}"
+        );
+        assert_eq!(
+            app(&["--version", "x"]),
+            (ExitCode::from(2), String::new(), err)
+        );
     }
 
     #[test]
