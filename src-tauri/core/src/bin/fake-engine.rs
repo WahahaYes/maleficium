@@ -12,7 +12,8 @@
 //! `{"write_partial": …}` (the first half of the same bytes); `{"exit": n}`;
 //! `{"sleep_ms": n}`; `{"hang": "pipes-open"}` or `{"hang": "pipes-closed"}`;
 //! `{"spawn_holder": true}` (a grandchild holding stdout and stderr, whose
-//! pid is printed as `holder <pid>`); `{"abort": true}`. For the poster
+//! pid is printed as `holder <pid>`); `{"spam": s}` (`s` on stdout
+//! nonstop until killed); `{"abort": true}`. For the poster
 //! child, `{"png": f}` and `{"error": s}` answer the next request line on
 //! stdin. In `path`, `{outdir}`, `{out}` and `{cwd}` stand for the
 //! `--outdir` and `--out` arguments and the working directory; relative
@@ -156,6 +157,15 @@ fn play(
             let mut o = std::io::stdout().lock();
             writeln!(o, "holder {}", holder.id()).map_err(|e| e.to_string())?;
             o.flush().map_err(|e| e.to_string())
+        }
+        "spam" => {
+            let line = text(arg)?;
+            let end = std::time::Instant::now() + HANG;
+            let mut o = std::io::stdout().lock();
+            while std::time::Instant::now() < end {
+                writeln!(o, "{line}").map_err(|e| e.to_string())?;
+            }
+            Ok(())
         }
         "abort" => std::process::abort(),
         "png" => answer(requests, |req| poster(req, &base.join(text(arg)?))),

@@ -77,19 +77,32 @@ fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
 }
 
 #[test]
-fn a_hang_with_the_pipes_open_times_out_within_the_deadline_and_grace() {
+fn a_hang_with_the_pipes_open_or_nonstop_output_times_out_within_the_deadline_and_grace() {
     let dir = scratch("pipes-open");
-    let spec = spec(
+    let hang = spec(
         &dir,
         Path::new(FAKE),
         r#"[{"out": "started"}, {"hang": "pipes-open"}]"#,
     );
     let deadline = Duration::from_secs(1);
     let start = Instant::now();
-    let (ended, lines) = run(&spec, deadline, &CancelToken::new());
+    let (ended, lines) = run(&hang, deadline, &CancelToken::new());
     assert_eq!(ended, Ended::TimedOut);
     assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
     assert_eq!(lines, vec![(Stream::Stdout, "started".to_string())]);
+
+    // A writer faster than the caller: the checks still run each tick.
+    let dir = scratch("spam");
+    let spam = spec(&dir, Path::new(FAKE), r#"[{"spam": "more"}]"#);
+    let start = Instant::now();
+    let mut seen = 0u64;
+    let ended = proc::run(&spam, deadline, &CancelToken::new(), &mut |_, _| {
+        seen += 1;
+        std::thread::sleep(Duration::from_micros(10));
+    });
+    assert_eq!(ended, Ended::TimedOut);
+    assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
+    assert!(seen > 0);
 }
 
 #[test]
