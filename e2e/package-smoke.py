@@ -17,10 +17,9 @@ The one smoke path for every OS. Only installing is per OS:
            install (no Visual C++ runtime), and run the probes with only
            System32 on PATH and the runner's Visual C++ runtime renamed aside
 Then the same checks everywhere:
-  1. the installed MCP server, as maleficium-mcp and as the app's --mcp,
-     names itself, compiles a page with its bundled engine, and answers a
-     SyncTeX lookup (sidecar lookup, the engine, app dirs, and native paths
-     all work)
+  1. the installed MCP server, the app's --mcp, names itself, compiles a
+     page with its bundled engine, and answers a SyncTeX lookup (sidecar
+     lookup, the engine, app dirs, and native paths all work)
   2. the app's first launch opens the welcome project, read from its own
      event log: the webview ran the UI, IPC reached Rust, project files
      resolved through the fs scope; any error event fails
@@ -401,7 +400,7 @@ def linux(dir):
     apt = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     run(["apt-get", "install", "-y", "-qq", os.path.abspath(deb)], stdout=subprocess.DEVNULL, env=apt)
     files = run(["dpkg", "-L", "maleficium"], capture_output=True, text=True).stdout.splitlines()
-    for want in ["/usr/bin/maleficium", "/usr/bin/maleficium-mcp", "/usr/bin/maleficium-engine"]:
+    for want in ["/usr/bin/maleficium", "/usr/bin/maleficium-engine"]:
         if want not in files:
             fail("package lacks %s" % want)
     if not any(f.endswith("Maleficium.desktop") for f in files):
@@ -431,7 +430,6 @@ def linux(dir):
     appimage_env = dict(env, APPIMAGE_EXTRACT_AND_RUN="1")
 
     def probes():
-        compile_probe(["/usr/bin/maleficium-mcp"], os.path.join(home, "doc"), env)
         compile_probe(["/usr/bin/maleficium", "--mcp"], os.path.join(home, "doc-app"), env)
         compile_probe([os.path.abspath(img), "--mcp"], os.path.join(home, "doc-appimage"), appimage_env)
         launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session], events=events, env=env)
@@ -527,7 +525,7 @@ def macos(dir):
     say("signature ok")
     bin = os.path.join(app, "Contents/MacOS")
     arch = platform.machine()  # arm64 or x86_64, as lipo names them
-    for b in ["maleficium-mcp", "maleficium-engine"]:
+    for b in ["maleficium-engine"]:
         path = os.path.join(bin, b)
         if not os.access(path, os.X_OK):
             fail("bundle lacks %s" % b)
@@ -542,7 +540,6 @@ def macos(dir):
     with macos_hidden_tooling() as env:
 
         def probes():
-            compile_probe([os.path.join(bin, "maleficium-mcp")], os.path.join(t, "doc"), env=env)
             compile_probe([os.path.join(bin, main), "--mcp"], os.path.join(t, "doc-app"), env=env)
             launch("app", [os.path.join(bin, main)], events=events, env=env)
 
@@ -550,7 +547,7 @@ def macos(dir):
 
 
 # DLLs a fresh Windows 10+ has in System32, plus the API sets (api-ms-win-*, which
-# includes the UCRT). This is exactly what the three exes import today (the smoke
+# includes the UCRT). This is exactly what the two exes import today (the smoke
 # logs it); a new import fails here until someone checks it ships with Windows and
 # adds it. Anything else must be a file in the install itself. The Visual C++
 # runtime (msvcp140.dll, vcruntime140.dll, ...) is on CI runners but not on a fresh
@@ -674,7 +671,7 @@ def windows(dir):
     dest = tempfile.mkdtemp(prefix="smoke-")
     # NSIS takes /D= last and unquoted, so pass a raw command line.
     run('"%s" /S /D=%s' % (setup, dest))
-    for b in ["Maleficium.exe", "maleficium-mcp.exe", "maleficium-engine.exe"]:
+    for b in ["Maleficium.exe", "maleficium-engine.exe"]:
         if not os.path.isfile(os.path.join(dest, b)):
             fail("install lacks %s" % b)
     deps = windows_dependencies(dest)
@@ -684,7 +681,6 @@ def windows(dir):
     events = os.path.join(os.environ["APPDATA"], IDENT, "maleficium-log", "events.jsonl")
 
     def probes():
-        compile_probe([os.path.join(dest, "maleficium-mcp.exe")], os.path.join(dest, "..", "smoke-doc"), env=env)
         compile_probe([os.path.join(dest, "Maleficium.exe"), "--mcp"], os.path.join(dest, "..", "smoke-doc-app"), env=env)
         launch("app", [os.path.join(dest, "Maleficium.exe")], events=events, env=env)
 
