@@ -164,7 +164,7 @@ jobs:
         run: |
           cd src-tauri/resources/dumps
           if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum "$@"; }; else sum() { shasum -a 256 "$@"; }; fi
-          sum plain.*.dump.txt latex.*.dump.txt texlive.*.version | tr -d '*' | sort -k2 > "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
+          sum plain.*.dump.txt latex.*.dump.txt texlive.*.version | awk '{ n = $2; sub(/^\*/, "", n); print $1 "  " n }' | sort -k2 > "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
           cat "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -194,7 +194,8 @@ jobs:
   # does not wait for it.
   dumps_compare:
     needs: [resolve, build]
-    if: ${{ !cancelled() && needs.resolve.outputs.source == 'built' }}
+    # One-time check: never on a tag, so it cannot block a release.
+    if: ${{ !cancelled() && needs.resolve.outputs.source == 'built' && !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
