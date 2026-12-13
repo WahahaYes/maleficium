@@ -4,15 +4,16 @@
 # (vcpkg on Windows, prek hooks, playwright, the TeX bundle).
 #  - system libraries: apt on Linux, Homebrew on macOS. The package lists
 #    live in scripts/linux-deps.txt and scripts/macos-brew.txt; the cache
-#    restores and saves on main only, so other refs install the same lists
-#    uncached and can never orphan a package-list key. Jobs needing extra
+#    restores and saves only when save is passed, so other runs install the
+#    same lists uncached and can never orphan a package-list key. Jobs needing extra
 #    packages install them uncached in their own steps (the e2e job does
 #    this), keeping a single shared apt cache key.
 #  - rust: dtolnay installs the pinned channels (read from the two
 #    rust-toolchain.toml files, so the pins stay single-sourced) before
 #    Swatinem/rust-cache, which needs the toolchains in place.
-# Only main saves caches; other refs restore what main seeded, except the
-# system libraries, which other refs install uncached (see below).
+# Caches save only when the caller passes save (build.yml's changes.outputs.save:
+# pushes to main or slim-core); other runs restore what those seeded, except
+# the system libraries, which other runs install uncached (see below).
 name: setup
 description: System libraries, Python, Rust toolchains, npm and the engine
 inputs:
@@ -37,8 +38,11 @@ inputs:
   rust-shared-key:
     description: Name of a rust-cache entry that jobs share (empty for the job's own entry)
     default: ''
+  save:
+    description: Whether the apt, brew, npm and engine caches may save (build.yml's changes.outputs.save)
+    default: 'false'
   rust-save:
-    description: Whether rust-cache may save (pass 'true' only where main seeds the cache)
+    description: Whether rust-cache may save (pass save only where the job seeds the cache, else 'false')
     default: 'false'
   rust-targets:
     description: Extra targets for the app's toolchain, comma-separated (empty for the host only)
@@ -100,8 +104,8 @@ runs:
         packages: ${{ steps.syspkgs.outputs.packages }}
         # Gerlero saves on every miss with no save-if switch, so an ungated
         # PR run resolving drifted package versions would mint a PR-scoped
-        # orphan key. Main restores and saves; other refs install uncached.
-        cache: ${{ github.ref == 'refs/heads/main' }}
+        # orphan key. Saving runs restore and save; others install uncached.
+        cache: ${{ inputs.save }}
         update: 'true'
         upgrade: 'false'
         install-recommends: 'false'
@@ -110,8 +114,8 @@ runs:
       uses: gerlero/brew-install@f21af2da1f07ad75501992d36996ddb7afe0cedb # v1.1.6
       with:
         packages: ${{ steps.syspkgs.outputs.packages }}
-        # Same main-only gate as the apt step above: no save-if upstream.
-        cache: ${{ github.ref == 'refs/heads/main' }}
+        # Same save gate as the apt step above: no save-if upstream.
+        cache: ${{ inputs.save }}
     - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
       if: inputs.with-python == 'true'
       with:
@@ -155,7 +159,11 @@ runs:
         save-if: ${{ inputs.rust-save }}
     - uses: ./.github/actions/npm
       if: inputs.with-npm == 'true'
+      with:
+        save: ${{ inputs.save }}
     - uses: ./.github/actions/engine
       if: inputs.with-engine == 'true'
+      with:
+        save: ${{ inputs.save }}
       env:
         CI_ENGINE_LOGS: ${{ inputs.engine-logs-dir }}
