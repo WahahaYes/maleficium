@@ -449,10 +449,8 @@ jobs:
       - name: TeX bundle key
         id: bundle-key
         run: |
-          d=$(sed -n 's/^pub const BUNDLE_DIGEST: &str = "\([0-9a-f]*\)";/\1/p' src-tauri/core/src/engine.rs)
-          [ -n "$d" ] || { echo "BUNDLE_DIGEST not found in src-tauri/core/src/engine.rs"; exit 1; }
-          t=$(sed -n 's/^tectonic = "=\(.*\)"$/\1/p' src-tauri/engine/Cargo.toml)
-          [ -n "$t" ] || { echo "tectonic pin not found in src-tauri/engine/Cargo.toml"; exit 1; }
+          d=$(sh scripts/pins.sh bundle.digest)
+          t=$(sh scripts/pins.sh tectonic)
           echo "digest=$d" >> "$GITHUB_OUTPUT"
           echo "tectonic=$t" >> "$GITHUB_OUTPUT"
       - name: TeX bundle cache

@@ -248,7 +248,34 @@ fn embed_kit() -> BuildResult {
     Ok(())
 }
 
+/// Passes `pins.toml`'s `[bundle]` url and digest to `env!` as
+/// `MFW_BUNDLE_URL` and `MFW_BUNDLE_DIGEST`.
+fn embed_pins() -> BuildResult {
+    let path = env_path("CARGO_MANIFEST_DIR")?.join("../../pins.toml");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut section = "";
+    let mut found = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+        } else if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            if section == "bundle" && matches!(key, "url" | "digest") {
+                let value = value.trim().trim_matches('"');
+                println!("cargo:rustc-env=MFW_BUNDLE_{}={value}", key.to_uppercase());
+                found.push(key);
+            }
+        }
+    }
+    match ["url", "digest"].into_iter().find(|k| !found.contains(k)) {
+        Some(k) => Err(format!("{}: no [bundle] {k}", path.display()).into()),
+        None => Ok(()),
+    }
+}
+
 fn main() -> BuildResult {
+    embed_pins()?;
     embed_templates()?;
     embed_builtins()?;
     embed_kit().map_err(|e| format!("kit: {e}"))?;

@@ -13,9 +13,8 @@ use maleficium_structure::{
 
 use super::{JobOutcome, JobStatus, MainOutputs};
 
-/// The bundle every compile resolves against: an immutable direct URL, never
-/// the relay redirect, so an upstream rotation cannot move it.
-pub const BUNDLE_URL: &str = "https://data1b.fullyjustified.net/tlextras-2022.0r0.tar";
+/// The bundle every compile resolves against, pinned in `pins.toml`.
+pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
 
 /// The bundle URL compiles use: `BUNDLE_URL`, except that a debug build
 /// honours `MALEFICIUM_DEV_BUNDLE_URL`, a local mirror of the same bytes for
@@ -33,8 +32,8 @@ pub fn bundle_url() -> String {
     BUNDLE_URL.to_string()
 }
 
-/// SHA-256 digest `BUNDLE_URL` must resolve to.
-pub const BUNDLE_DIGEST: &str = "6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c";
+/// SHA-256 digest `BUNDLE_URL` must resolve to, pinned in `pins.toml`.
+pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 
 /// The engine's cache for the pinned bundle: app-owned, beside the output
 /// shards, one directory per digest so its size can be reported and cleared.
