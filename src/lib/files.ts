@@ -96,16 +96,6 @@ export function sortTreeEntries<T extends { name: string; type: string }>(entrie
 }
 
 export async function openProject(): Promise<string | null> {
-  // Preset hook: `?project=/abs/dir` (or `#project=…`) preselects the root
-  // without a dialog. No param → dialog.
-  try {
-    const q = new URLSearchParams(window.location.search);
-    const h = window.location.hash.match(/project=([^&]+)/);
-    const preset = q.get('project') ?? (h ? decodeURIComponent(h[1]) : null);
-    if (preset) return preset;
-  } catch {
-    /* fall through to dialog */
-  }
   const path = await dialog().openDirectory({ recursive: true });
   return path ?? null;
 }
