@@ -10,14 +10,17 @@
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
-# Unsigned apart from macOS ad-hoc signing. Runs on pull requests;
-# release.yml calls it and attaches the package artifacts.
+# Unsigned apart from macOS ad-hoc signing. Runs on pull requests, on pushes
+# to main and to slim-core (the rewrite's integration branch, dropped again
+# when it merges) and by hand; release.yml calls it and attaches the package
+# artifacts.
 name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, slim-core]
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       skip_tests:
