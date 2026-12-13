@@ -48,7 +48,7 @@ case "$LTO" in
 esac
 echo "package: $LTO LTO"
 
-BUNDLE="$ROOT/src-tauri/target/release/bundle"
+BUNDLE="$ROOT/target/release/bundle"
 # A reused target dir still holds packages from earlier versions.
 rm -rf "$BUNDLE"
 # linuxdeploy and appimagetool are AppImages; hosts and containers without

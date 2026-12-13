@@ -11,14 +11,14 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
 FIXTURE="$DEVROOT/e2e/fixtures/interactive"
 SCRATCH="$(mktemp -d /tmp/maleficium-approval-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
 fail() { echo "FAIL: $1"; exit 1; }
 
-cargo build -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" --bin maleficium-mcp \
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp \
   || fail "cannot build maleficium-mcp"
 [ -x "$BIN" ] || fail "sidecar missing after build: $BIN"
 

@@ -57,8 +57,8 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `sh scripts/build-engine.sh` (engine release build; tens of minutes) |
 | `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | dump step of `build-engine.sh` (~3 min, ~11 MB bundle download) |
 | `node_modules/` | cache | ~760 MB | `npm ci` (~15 s warm) |
-| `src-tauri/target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
-| `/var/tmp/maleficium-harness-target` (`HARNESS_TARGET_DIR`) | cache | grows like `src-tauri/target` | harness rebuilds |
+| `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
+| `/var/tmp/maleficium-harness-target` (`HARNESS_TARGET_DIR`) | cache | grows like `target/` | harness rebuilds |
 | `embed-runtime/built/` | result (committed) | 4 MB | `npm run build:runtimes` |
 | `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 5 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |

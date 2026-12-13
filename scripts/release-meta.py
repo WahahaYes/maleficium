@@ -38,9 +38,9 @@ def check(ver):
     bad = []
     if json.loads((ROOT / "package.json").read_text())["version"] != ver:
         bad.append("package.json")
-    cargo = (ROOT / "src-tauri/Cargo.toml").read_text()
+    cargo = (ROOT / "Cargo.toml").read_text()
     if not re.search(r'^version = "%s"$' % re.escape(ver), cargo, re.M):
-        bad.append("src-tauri/Cargo.toml")
+        bad.append("Cargo.toml")
     if json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["version"] != ver:
         bad.append("src-tauri/tauri.conf.json")
     for f in bad:
