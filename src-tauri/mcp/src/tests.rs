@@ -567,119 +567,55 @@ fn export_write_validates_per_action_and_refuses_inside_project_dest() {
 }
 
 /// Grouped `runtime_read` stays on its side of the approval boundary:
-/// the scaffold writes only to the user library, the validator only
-/// reads, and the install (a separate, trust-gated tool) only copies a
-/// validated draft into a granted project. None takes a parameter that
-/// approves or allows, and an unknown action names the valid list with
-/// a did-you-mean hint.
+/// the validator only reads, from any folder or a project's installed
+/// copy, and the install (a separate, trust-gated tool) only copies a
+/// folder that validates into a granted project. None takes a parameter
+/// that approves or allows, and an unknown action names the valid list
+/// with a did-you-mean hint.
 #[test]
-fn runtime_read_stays_library_scoped_and_cannot_approve() {
+fn runtime_read_cannot_approve() {
     let tools = Maleficium::tool_router().list_all();
-    let t = tools
-        .iter()
-        .find(|t| t.name == "runtime_read")
-        .expect("runtime_read");
-    let a = t.annotations.as_ref().expect("annotations");
-    assert_eq!(a.read_only_hint, Some(false));
+    let props = |name: &str| {
+        let t = tools.iter().find(|t| t.name == name).expect(name);
+        let schema = serde_json::to_value(&*t.input_schema).unwrap();
+        assert_eq!(schema["additionalProperties"], false, "{name}");
+        let mut props: Vec<String> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        props.sort();
+        (t.annotations.clone().expect("annotations"), props)
+    };
+    let (a, read) = props("runtime_read");
+    assert_eq!(a.read_only_hint, Some(true));
     assert_eq!(a.destructive_hint, Some(false));
-    assert_eq!(a.idempotent_hint, Some(false));
+    assert_eq!(a.idempotent_hint, Some(true));
     assert_eq!(a.open_world_hint, Some(false));
-    assert!(t.output_schema.is_some());
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    let mut props: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    props.sort();
-    assert_eq!(
-        props,
-        [
-            "action",
-            "dark",
-            "extends",
-            "kit",
-            "name",
-            "options",
-            "reference",
-            "root_id",
-            "size"
-        ]
-    );
-    assert_eq!(schema["additionalProperties"], false);
-
-    let t = tools
-        .iter()
-        .find(|t| t.name == "runtime_install")
-        .expect("runtime_install");
-    let a = t.annotations.as_ref().expect("annotations");
+    assert_eq!(read, ["action", "from", "reference", "root_id"]);
+    let (a, install) = props("runtime_install");
     assert_eq!(a.read_only_hint, Some(false));
     assert_eq!(a.destructive_hint, Some(true), "replace swaps a copy out");
     assert_eq!(a.idempotent_hint, Some(true));
     assert_eq!(a.open_world_hint, Some(false));
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    let mut props: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    props.sort();
-    assert_eq!(props, ["reference", "replace", "root_id"]);
-    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(install, ["from", "reference", "replace", "root_id"]);
 
-    assert!(
-        serde_json::from_value::<RuntimeReadParams>(
-            serde_json::json!({"action": "scaffold", "name": "orbit-view", "extends": "model@1"})
-        )
-        .is_ok()
-    );
-    assert!(
-        serde_json::from_value::<RuntimeReadParams>(
-            serde_json::json!({"action": "validate", "reference": "orbit-view@1"})
-        )
-        .is_ok()
-    );
     for extra in ["approve", "allow", "decide", "digest", "revoke", "mode"] {
-        let mut v = serde_json::json!({"action": "scaffold", "name": "orbit-view"});
+        let mut v =
+            serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "/x"});
         v[extra] = serde_json::json!(true);
         assert!(
             serde_json::from_value::<RuntimeReadParams>(v).is_err(),
             "{extra}"
         );
-        let mut v = serde_json::json!({"action": "validate", "reference": "orbit-view@1"});
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<RuntimeReadParams>(v).is_err(),
-            "{extra}"
-        );
-        let mut v = serde_json::json!({"root_id": "r", "reference": "orbit-view@1"});
+        let mut v = serde_json::json!({"root_id": "r", "from": "/x", "reference": "orbit-view@1"});
         v[extra] = serde_json::json!(true);
         assert!(
             serde_json::from_value::<RuntimeInstallParams>(v).is_err(),
             "{extra}"
         );
     }
-    let m = Maleficium::default();
-    assert!(
-        m.runtime_read(Parameters(
-            serde_json::from_value(serde_json::json!({"action": "scaffold", "name": "nope!"}))
-                .unwrap()
-        ))
-        .is_err()
-    );
-    // An ungranted project: nothing to install into.
-    assert!(
-        m.runtime_install(Parameters(
-            serde_json::from_value(
-                serde_json::json!({"root_id": "nope", "reference": "orbit-view@1"})
-            )
-            .unwrap()
-        ))
-        .is_err()
-    );
-
     let err = serde_json::from_value::<RuntimeReadParams>(serde_json::json!({
         "action": "validat", "reference": "orbit-view@1",
     }))
@@ -689,57 +625,48 @@ fn runtime_read_stays_library_scoped_and_cannot_approve() {
         "{err}"
     );
 
-    // Per-action extras die in the handler, on an ungranted root or the
-    // library: nothing is touched to learn the fields do not belong.
-    let err = m
-        .runtime_read(Parameters(RuntimeReadParams {
-            action: RuntimeReadAction::Scaffold,
-            name: None,
-            extends: None,
-            reference: Some("orbit-view@1".into()),
-            root_id: None,
-            kit: None,
-            options: None,
-            size: None,
-            dark: None,
-        }))
-        .expect_err("scaffold rejects a reference");
-    assert!(err.contains("scaffold takes only"), "{err}");
-    let err = m
-        .runtime_read(Parameters(RuntimeReadParams {
-            action: RuntimeReadAction::Validate,
-            name: Some("orbit-view".into()),
-            extends: None,
-            reference: Some("orbit-view@1".into()),
-            root_id: None,
-            kit: None,
-            options: None,
-            size: None,
-            dark: None,
-        }))
-        .expect_err("validate rejects a name");
-    assert!(err.contains("validate takes only"), "{err}");
-
-    // render reads a package and draws it; it scaffolds nothing, and
-    // scaffold and validate take none of its drawing fields.
-    let call = |v: serde_json::Value| {
+    // validate takes exactly one place to read, and from is absolute.
+    let m = Maleficium::default();
+    let read = |v: serde_json::Value| {
         m.runtime_read(Parameters(serde_json::from_value(v).unwrap()))
-            .expect_err("refused")
+            .map(|o| o.0)
     };
-    let err =
-        call(serde_json::json!({"action": "render", "reference": "orbit-view@1", "name": "x"}));
-    assert!(err.contains("render takes"), "{err}");
-    let err = call(serde_json::json!({"action": "render"}));
-    assert!(err.contains("render requires `reference`"), "{err}");
-    let err =
-        call(serde_json::json!({"action": "render", "reference": "nope@1", "root_id": "nope"}));
-    assert!(!err.is_empty());
-    let err =
-        call(serde_json::json!({"action": "scaffold", "name": "orbit-view", "size": "10x10"}));
-    assert!(err.contains("scaffold takes only"), "{err}");
-    let err =
-        call(serde_json::json!({"action": "validate", "reference": "orbit-view@1", "dark": true}));
-    assert!(err.contains("validate takes only"), "{err}");
+    for v in [
+        serde_json::json!({"action": "validate", "reference": "orbit-view@1"}),
+        serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "/x", "root_id": "r"}),
+    ] {
+        let err = read(v).expect_err("refused");
+        assert!(err.contains("exactly one of"), "{err}");
+    }
+    let err = read(
+        serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "rel/dir"}),
+    )
+    .expect_err("a relative from is refused");
+    assert!(err.contains("absolute path"), "{err}");
+
+    // A folder anywhere validates in place; the scan's refusals come back
+    // as a normal result.
+    let samples =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples");
+    let from = |r: &str| samples.join(r).to_string_lossy().into_owned();
+    let ok = read(serde_json::json!({"action": "validate", "reference": "caption-overlay@1", "from": from("caption-overlay@1")}))
+        .unwrap();
+    assert!(ok.valid, "{:?}", ok.errors);
+    let bad =
+        read(serde_json::json!({"action": "validate", "reference": "bad-cdn@1", "from": from("bad-cdn@1")}))
+            .unwrap();
+    assert!(!bad.valid && bad.errors.iter().any(|e| e.contains("url-load")));
+
+    // An ungranted project: nothing to install into.
+    assert!(
+        m.runtime_install(Parameters(
+            serde_json::from_value(serde_json::json!({
+                "root_id": "nope", "from": from("caption-overlay@1"), "reference": "caption-overlay@1",
+            }))
+            .unwrap()
+        ))
+        .is_err()
+    );
 }
 
 /// The presence tool reads windows but can prompt the user, so it is
@@ -1657,51 +1584,18 @@ fn every_registered_tool_has_a_case_and_runs() {
         .is_err()
     );
 
-    // The runtime read: the scaffold refuses a bad name
-    // before touching the library, and the validator fails closed on
-    // an ungranted root or a missing library copy. Neither writes to
-    // a project, and neither can approve.
-    let read = |p: RuntimeReadParams| m.runtime_read(Parameters(p));
-    let scaffold = |name: Option<&str>| RuntimeReadParams {
-        action: RuntimeReadAction::Scaffold,
-        name: name.map(Into::into),
-        extends: None,
-        reference: None,
-        root_id: None,
-        kit: None,
-        options: None,
-        size: None,
-        dark: None,
+    // The runtime read fails closed on an ungranted root and on a
+    // missing folder. It writes nothing, and cannot approve.
+    let read = |root_id: Option<&str>, from: Option<&str>| {
+        m.runtime_read(Parameters(RuntimeReadParams {
+            action: RuntimeReadAction::Validate,
+            reference: "orbit-view@1".into(),
+            from: from.map(Into::into),
+            root_id: root_id.map(Into::into),
+        }))
     };
-    assert!(read(scaffold(Some("Model"))).is_err());
-    assert!(
-        read(RuntimeReadParams {
-            action: RuntimeReadAction::Validate,
-            name: None,
-            extends: None,
-            reference: Some("orbit-view@1".into()),
-            root_id: Some("nope".into()),
-            kit: None,
-            options: None,
-            size: None,
-            dark: None,
-        })
-        .is_err()
-    );
-    assert!(
-        read(RuntimeReadParams {
-            action: RuntimeReadAction::Validate,
-            name: None,
-            extends: None,
-            reference: Some("nope@1".into()),
-            root_id: None,
-            kit: None,
-            options: None,
-            size: None,
-            dark: None,
-        })
-        .is_err()
-    );
+    assert!(read(Some("nope"), None).is_err());
+    assert!(read(None, Some("/maleficium-cov/gone/orbit-view@1")).is_err());
 
     let covered = [
         "session",
