@@ -96,7 +96,6 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
         "sync_view" => Some(&["forward", "inverse", "snippet"]),
         "sync_render" => Some(&["render"]),
         "scaffold" => Some(&["list", "create", "add_interactive_package"]),
-        "presence" => Some(&["windows", "request_open"]),
         "search" => Some(&["search", "find_files"]),
         "replace" => Some(&["preview", "apply", "undo"]),
         "export_read" => Some(&["stamp", "status", "cancel"]),
@@ -198,14 +197,6 @@ pub(crate) fn action_notes(
         ("scaffold", "add_interactive_package") => (
             "add_interactive_package needs `root_id` and `main_rel`: it writes the bundled maleficium-interactive.sty beside the main file. Refused when that file is already there.",
             json!({"root_id": "agent", "action": "add_interactive_package", "main_rel": "main.tex"}),
-        ),
-        ("presence", "windows") => (
-            "windows takes nothing: every open window with its project, files and root_id, most recently active first.",
-            json!({"action": "windows"}),
-        ),
-        ("presence", "request_open") => (
-            "request_open needs `project` (absolute); `file`, `pid` and `wait_ms` are optional. Nothing opens until the user clicks Open.",
-            json!({"action": "request_open", "project": "/abs/proj", "wait_ms": 0}),
         ),
         ("search", "search") => (
             "search needs `pattern` (regex when `regex` is true); hits reachable from `main_rel` rank first. Cap with `max`.",
@@ -322,10 +313,7 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
     use serde_json::json;
     let (hints, examples, token_flow) = match cluster {
         "session" => (
-            vec![
-                "Call it first: every other tool needs the root_id it registers.",
-                "Grant the folder presence shows as open so the user sees your edits.",
-            ],
+            vec!["Call it first: every other tool needs the root_id it registers."],
             vec![json!({"root_id": "agent", "action": "grant", "root": "/abs/proj"})],
             "No tokens or batches: grant registers the root_id, info echoes its path. Re-granting a root_id moves it.".to_string(),
         ),
@@ -377,14 +365,6 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
             ],
             vec![json!({"action": "create", "template": "article", "parent_dir": "/abs/work", "name": "paper"})],
             "create returns root and main; session-grant the root to work in it. list carries no state.".to_string(),
-        ),
-        "presence" => (
-            vec![
-                "Call windows at the start of a session to meet the user where they are.",
-                "Never resend a dismissed ask; a waiting ask stays up until the user answers.",
-            ],
-            vec![json!({"action": "windows"})],
-            "windows tells you which project is open; session-grant its folder. request_open outcomes: opened (work there), dismissed (do not resend), waiting (tell the user the prompt is up; ask windows again later).".to_string(),
         ),
         "search" => (
             vec![

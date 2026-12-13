@@ -16,7 +16,6 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 
   Uninstalling keeps both, so your history survives a reinstall. To remove everything, delete them after uninstalling. Deleting the cache is always safe: the TeX support files download again on the next online compile.
 
-- While the app runs it keeps one small file in app data, `maleficium-instances/<process id>.json`, naming its open project folder, main file, and the file in front. It is removed on exit and ignored once the app stops updating it. The MCP server reads it so an agent can join the project you have open.
 - There is no telemetry and no auto-updater. The app never reports usage, contents, or diagnostics anywhere.
 
 ## Network
