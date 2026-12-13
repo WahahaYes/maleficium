@@ -15,7 +15,7 @@ trap 'rm -rf "$SCRATCH"' EXIT
 cp -r "$DEVROOT/e2e/fixtures/simple" "$SCRATCH/proj"
 BEFORE="$(cd "$SCRATCH/proj" && find . -type f | sort)"
 export MCP_BIN="$BIN" MCP_ROOT="$SCRATCH/proj" E2E_DIR="$DEVROOT/e2e"
-# App data (history, readiness) is per run.
+# App data (history) is per run.
 export XDG_DATA_HOME="$SCRATCH/data" XDG_CACHE_HOME="$SCRATCH/cache"
 
 python3 - <<'EOF'

@@ -2,7 +2,7 @@
 // with its status, phase and downloads, log tail, what it lacked, and a
 // cancel button. One self-contained page, no framework. It only reads
 // through the `paper` tool a text-only host sees too (poll, cancel,
-// diagnostics, readiness), so both get the same facts.
+// diagnostics), so both get the same facts.
 import {
   App,
   applyDocumentTheme,
@@ -36,10 +36,6 @@ interface Diagnostic {
   message: string;
   severity: 'error' | 'warning';
 }
-interface Readiness {
-  state: string;
-  needs: string[];
-}
 
 const POLL_MS = 1000;
 const TAIL_LINES = 40;
@@ -72,12 +68,6 @@ const MISSING_TEXT: Record<string, string> = {
   'system-font': 'is a system font that is not installed',
   'external-tool': 'is a program the engine runs, and it is not installed',
   'shell-escape-required': 'needs shell escape, which compiles never enable',
-};
-const READINESS_TEXT: Record<string, string> = {
-  'needs-network': 'Offline: needs network for',
-  'needs-tool': 'Offline: needs an installed tool:',
-  'needs-font': 'Offline: needs an installed font:',
-  blocked: 'Offline: blocked',
 };
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -140,7 +130,7 @@ function phaseText(p: Progress | undefined): string {
   return parts.join(' · ');
 }
 
-function finding(text: string, kind: 'error' | 'warning' | 'ok', at?: string): HTMLLIElement {
+function finding(text: string, kind: 'error' | 'warning', at?: string): HTMLLIElement {
   const li = document.createElement('li');
   li.className = kind;
   if (at) {
@@ -181,8 +171,7 @@ function showPoll(p: Poll): void {
   findings.hidden = !items.length;
 }
 
-// Once a run settles: the source lines it failed on, and whether the
-// project now compiles offline.
+// Once a run settles: the source lines it failed on.
 async function settle(p: Poll): Promise<void> {
   if (!rootId || !job) return;
   const extra: HTMLLIElement[] = [];
@@ -203,20 +192,6 @@ async function settle(p: Poll): Promise<void> {
       }
     } catch {
       /* the log already says why it failed */
-    }
-  }
-  if (p.status !== 'cancelled') {
-    try {
-      const r = await app.callServerTool({
-        name: 'paper',
-        arguments: { action: 'readiness', root_id: rootId },
-      });
-      const o = r.structuredContent as Readiness | undefined;
-      if (o && o.state === 'ready') extra.push(finding('Compiles offline', 'ok'));
-      else if (o && READINESS_TEXT[o.state])
-        extra.push(finding(`${READINESS_TEXT[o.state]} ${o.needs.join(', ')}`.trim(), 'warning'));
-    } catch {
-      /* readiness is a bonus */
     }
   }
   if (extra.length) {

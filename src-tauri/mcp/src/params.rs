@@ -295,7 +295,6 @@ pub(crate) enum PaperAction {
     Cancel,
     Diagnostics,
     Prechecks,
-    Readiness,
     Output,
     Log,
 }
@@ -309,7 +308,6 @@ impl<'de> Deserialize<'de> for PaperAction {
             "cancel" => Ok(Self::Cancel),
             "diagnostics" => Ok(Self::Diagnostics),
             "prechecks" => Ok(Self::Prechecks),
-            "readiness" => Ok(Self::Readiness),
             "output" => Ok(Self::Output),
             "log" => Ok(Self::Log),
             other => Err(serde::de::Error::custom(unknown_action(
@@ -320,7 +318,6 @@ impl<'de> Deserialize<'de> for PaperAction {
                     "cancel",
                     "diagnostics",
                     "prechecks",
-                    "readiness",
                     "output",
                     "log",
                 ],
@@ -330,16 +327,14 @@ impl<'de> Deserialize<'de> for PaperAction {
 }
 
 /// Unknown fields are refused: a paper call names an action and the fields
-/// that action needs. `start` compiles (optionally fetching first), `poll`
-/// and `cancel` name a job, the readings name a project and main file, and
-/// `readiness` names only a project. `log` tails the engine log shard for
-/// the main file's dir.
+/// that action needs. `start` compiles, `poll` and `cancel` name a job, and
+/// the readings name a project and main file. `log` tails the engine log
+/// shard for the main file's dir.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PaperParams {
     pub(crate) action: PaperAction,
-    /// Required iff action is start, diagnostics, prechecks, readiness or
-    /// output.
+    /// Required iff action is start, diagnostics, prechecks or output.
     pub(crate) root_id: Option<String>,
     /// Required iff action is poll or cancel: the job id from `start`.
     pub(crate) job_id: Option<String>,
@@ -353,9 +348,6 @@ pub(crate) struct PaperParams {
     )]
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
-    /// Iff action is start: fetch everything online first, then prove it
-    /// compiles from the cache alone (the app's Make Available Offline).
-    pub(crate) networked: Option<bool>,
     /// Iff action is poll: how many lines back to report (default 50).
     pub(crate) tail_lines: Option<usize>,
     /// Iff action is poll: wait up to this long (ms, at most 60000) for a
@@ -394,8 +386,8 @@ pub(crate) struct CompilePollOut {
 /// file, `poll` the job's status and lines so far, `cancel` what stopped,
 /// `diagnostics` the last compile's errors and warnings (compiled:false with
 /// empty diagnostics before any compile), `prechecks` the
-/// blockers before compiling, `readiness` the offline state, `output` the
-/// compiled pdf's stamp (or null), `log` the engine log tail.
+/// blockers before compiling, `output` the compiled pdf's stamp (or null),
+/// `log` the engine log tail.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum PaperOut {
@@ -404,7 +396,6 @@ pub(crate) enum PaperOut {
     Cancelled(CancelOut),
     Diagnostics(core::structure::Diagnostics),
     Prechecks(core::structure::Precheck),
-    Readiness(maleficium_events::OfflineReadiness),
     Stamped(OutputStampOut),
     Logged(TextOut),
 }
@@ -418,7 +409,7 @@ impl schemars::JsonSchema for PaperOut {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "object",
-            "description": "Per-action result, verbatim: `start` returns the job id and main file, `poll` the job's status and lines, `cancel` what stopped, `diagnostics` the last compile's errors, `prechecks` the blockers, `readiness` the offline state, `output` the pdf stamp or null, `log` the engine log tail.",
+            "description": "Per-action result, verbatim: `start` returns the job id and main file, `poll` the job's status and lines, `cancel` what stopped, `diagnostics` the last compile's errors, `prechecks` the blockers, `output` the pdf stamp or null, `log` the engine log tail.",
         })
     }
 }

@@ -83,9 +83,9 @@ def call(name, args):
 g = call("session", {"root_id": "pg", "action": "grant", "root": ROOT})
 check("grant project root", g["ok"] and g["path"] == ROOT, str(g))
 
-# subcaption is not in the warm cache on a fresh machine; networked lets the
-# first run fetch it, later runs are offline.
-r = call("paper", {"action": "start", "root_id": "pg", "main_rel": "main.tex", "networked": True})
+# subcaption is not in the warm cache on a fresh machine; the first run's
+# online retry fetches it, later runs are offline.
+r = call("paper", {"action": "start", "root_id": "pg", "main_rel": "main.tex"})
 job = r.get("job_id") or ""
 check("compile starts", r["ok"] and bool(job), str(r))
 rec = {"status": "running"}

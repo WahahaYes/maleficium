@@ -109,7 +109,6 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
             "cancel",
             "diagnostics",
             "prechecks",
-            "readiness",
             "output",
             "log",
         ]),
@@ -304,10 +303,6 @@ pub(crate) fn action_notes(
             "prechecks needs only `main_rel`: the blockers before compiling (missing packages, biber, shell-escape, fonts).",
             json!({"root_id": "agent", "action": "prechecks", "main_rel": "main.tex"}),
         ),
-        ("paper", "readiness") => (
-            "readiness takes only `root_id`: whether the project compiles offline (ready, needs-network, needs-tool, needs-font, blocked or unverified).",
-            json!({"root_id": "agent", "action": "readiness"}),
-        ),
         ("paper", "output") => (
             "output needs only `main_rel`: the compiled pdf's stamp, or null before any compile; it changes whenever anyone recompiles.",
             json!({"root_id": "agent", "action": "output", "main_rel": "main.tex"}),
@@ -446,10 +441,10 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
             vec![
                 "One cluster for the whole compile loop: start a job, poll or cancel it, then read the last run back without compiling.",
                 "start returns job_id and main_rel; poll by job_id (wait_ms up to 60000) until the status leaves running; cancel by job_id.",
-                "The readings map the old tools one-to-one: diagnostics reads the last compile's errors, prechecks the blockers, readiness the offline state, output the pdf stamp, log the engine log tail.",
+                "The readings map the old tools one-to-one: diagnostics reads the last compile's errors, prechecks the blockers, output the pdf stamp, log the engine log tail.",
             ],
             vec![json!({"root_id": "agent", "action": "start", "main_rel": "main.tex"})],
-            "start returns a job_id to poll or cancel. poll waits up to wait_ms for a running job; the readings (diagnostics, prechecks, readiness, output, log) are stateless.".to_string(),
+            "start returns a job_id to poll or cancel. poll waits up to wait_ms for a running job; the readings (diagnostics, prechecks, output, log) are stateless.".to_string(),
         ),
         _ => (
             vec!["Single-purpose tool: its description and schema are the whole contract."],

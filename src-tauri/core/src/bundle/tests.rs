@@ -1746,7 +1746,6 @@ fn dry_run_exports_a_real_paper() {
         &cx,
         "dry-run",
         Utf8UnixPath::new(parts[1]),
-        false,
         &mut |l: &maleficium_events::CompileLine| eprintln!("compile: {}", l.text),
     );
     let o = crate::outputs::outputs_of(&cx, "dry-run", Utf8UnixPath::new(parts[1])).unwrap();
