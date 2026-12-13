@@ -6,6 +6,7 @@
 use crate::Core;
 use crate::runtimes::{self, RuntimeManifest};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -107,14 +108,19 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
                 stack.push(p);
             } else if meta.is_file() {
                 let rel = crate::fs::rel_to(dir, &p)?.into_string();
-                total += meta.len();
+                // Read through the cap, not the stat: a file may grow between.
+                let mut bytes = Vec::new();
+                std::fs::File::open(&p)
+                    .and_then(|f| {
+                        f.take(MAX_PACKAGE_BYTES - total + 1)
+                            .read_to_end(&mut bytes)
+                    })
+                    .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+                total += bytes.len() as u64;
                 if total > MAX_PACKAGE_BYTES {
                     return Err("the package is larger than 64 MiB".to_string());
                 }
-                files.insert(
-                    rel,
-                    std::fs::read(&p).map_err(|e| format!("cannot read {}: {e}", p.display()))?,
-                );
+                files.insert(rel, bytes);
                 if files.len() > MAX_PACKAGE_FILES {
                     return Err("the package holds more than 4096 files".to_string());
                 }
