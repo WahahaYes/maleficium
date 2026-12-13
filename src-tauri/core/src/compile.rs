@@ -13,11 +13,9 @@ use maleficium_structure::{
     CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason,
 };
 
-use maleficium_events::{
-    Actor, BusEvent, CompileFailure, CompileLine, CompileReport, OfflineReadiness,
-};
+use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine, CompileReport};
 
-use super::{engine, readiness};
+use super::engine;
 use crate::widgets::poster::cache as posters;
 
 /// One compile timeout for every adapter: the desktop streaming run and the
@@ -214,41 +212,12 @@ fn cancelled_compile() -> engine::Compiled {
         status: JobStatus::Cancelled,
         lines: Vec::new(),
         missing: None,
-        cached_only: false,
     }
 }
 
-/// Keep what one compile showed: its engine log, and what it says about
-/// the project's offline readiness. Best effort: a failed write only costs
-/// the record, never the compile result.
-pub fn settle(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    out: &super::MainOutputs,
-    c: &engine::Compiled,
-) {
-    let lines = c.texts();
-    super::write_engine_log(&super::log_file(&out.outdir, &out.main_file), &lines);
-    let Ok(root) = super::fs::session_root(cx, root_id) else {
-        return;
-    };
-    let revision = super::structure::file_graph(cx, root_id, main_rel)
-        .ok()
-        .map(|g| g.revision);
-    let outcome = readiness::Outcome {
-        status: &c.status,
-        missing: &c.missing,
-        cached_only: c.cached_only,
-        needs: maleficium_structure::external_needs(&lines),
-        main: main_rel.as_str(),
-        revision,
-    };
-    if let Some(r) = readiness::next(readiness::load(&root), outcome)
-        && let Err(e) = readiness::store(&root, &r)
-    {
-        eprintln!("readiness record not kept: {e}");
-    }
+/// Keep the engine log one compile wrote.
+pub fn settle(out: &super::MainOutputs, c: &engine::Compiled) {
+    super::write_engine_log(&super::log_file(&out.outdir, &out.main_file), &c.texts());
 }
 
 /// The app-facing report for a finished engine run: the mapping the Tauri
@@ -306,13 +275,12 @@ fn approval_events(
 /// A foreground compile for adapters that stream lines themselves: resolves
 /// the main file, registers the run in the job registry (so
 /// `cancel_current` and `shutdown` reach its child), forwards every line to
-/// `sink`, settles the engine log and readiness, and reports. Callers await
+/// `sink`, settles the engine log, and reports. Callers await
 /// this off the UI thread; a compile can take minutes on a cold cache.
 pub fn run_blocking(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    networked: bool,
     sink: &mut dyn EventSink,
 ) -> Result<CompileReport, String> {
     // The main file resolves inside the session root; the engine runs in its
@@ -367,7 +335,7 @@ pub fn run_blocking(
     let mut c = if off() {
         Ok(cancelled_compile())
     } else {
-        engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, networked, &mut |l| {
+        engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, &mut |l| {
             sink.push(l);
         })
     };
@@ -386,7 +354,7 @@ pub fn run_blocking(
         ) > 0
         && !off()
     {
-        c = engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, networked, &mut |l| {
+        c = engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, &mut |l| {
             sink.push(l);
         });
     }
@@ -424,7 +392,7 @@ pub fn run_blocking(
             });
         }
     };
-    settle(cx, root_id, main_rel, &out, &c);
+    settle(&out, &c);
     let mut approvals = Vec::new();
     if c.status == JobStatus::Success {
         posters::after_compile(cx, root_id, main_rel, &mut |text| sink.push(&status(text)));
@@ -471,25 +439,12 @@ pub fn shutdown(cx: &Core) {
         .unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// A project's offline readiness from its record, the engine cache, and
-/// this machine's tools and fonts.
-pub fn offline_readiness(cx: &Core, root_id: &str) -> Result<OfflineReadiness, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    Ok(readiness::assess(
-        readiness::load(&root).as_ref(),
-        &engine::check_digest(&engine::cache_dir()),
-        &readiness::on_path,
-        &|f| std::path::Path::new(f).exists(),
-    ))
-}
-
 /// Start a compile job: resolves paths, then runs the engine on a worker
 /// thread. Returns the job id immediately; poll for the record.
 pub fn run(
     cx: &Core,
     root_id: &str,
     rel: &Utf8UnixPath,
-    networked: bool,
     timeout_secs: u64,
 ) -> Result<String, String> {
     let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
@@ -554,7 +509,7 @@ pub fn run(
         let mut compiled = if off() {
             Ok(cancelled_compile())
         } else {
-            engine::compile(&out, &child, timeout_secs, networked, &mut on_line)
+            engine::compile(&out, &child, timeout_secs, &mut on_line)
         };
         // A widget new in this compile has no poster yet: render what its
         // widget list now asks for and compile again, so the pdf shows them.
@@ -571,7 +526,7 @@ pub fn run(
             ) > 0
             && !off()
         {
-            compiled = engine::compile(&out, &child, timeout_secs, networked, &mut on_line);
+            compiled = engine::compile(&out, &child, timeout_secs, &mut on_line);
         }
         if off() {
             compiled = Ok(cancelled_compile());
@@ -586,7 +541,7 @@ pub fn run(
                 progress: Progress::default(),
             },
             Ok(c) => {
-                settle(cx, &root_id, &rel, &out, &c);
+                settle(&out, &c);
                 if c.status == JobStatus::Success {
                     posters::after_compile(cx, &root_id, &rel, &mut |text| on_line(&status(text)));
                     // No window hears this run: the log carries the request.
@@ -742,7 +697,6 @@ mod tests {
                 signal: None,
             }],
             missing,
-            cached_only: false,
         }
     }
 
@@ -927,7 +881,7 @@ mod tests {
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
         for bad in crate::test_scratch::escapes() {
             assert!(
-                run(cx, "job-escape", Utf8UnixPath::new(bad), false, 5).is_err(),
+                run(cx, "job-escape", Utf8UnixPath::new(bad), 5).is_err(),
                 "{bad}"
             );
         }
@@ -947,7 +901,6 @@ mod tests {
             status,
             lines: Vec::new(),
             missing: None,
-            cached_only: false,
         }
     }
 
@@ -991,7 +944,7 @@ mod tests {
         let cx = &Core::default();
         let mut lines = 0;
         let mut sink = |_: &maleficium_events::CompileLine| lines += 1;
-        assert!(run_blocking(cx, "nope", Utf8UnixPath::new("main.tex"), false, &mut sink).is_err());
+        assert!(run_blocking(cx, "nope", Utf8UnixPath::new("main.tex"), &mut sink).is_err());
         assert_eq!(lines, 0);
     }
 
@@ -1123,7 +1076,7 @@ mod tests {
         let poster = Arc::new(poster);
         cx.set_poster_renderer(poster.clone());
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), false, 60).unwrap();
+        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
         entered
             .recv_timeout(std::time::Duration::from_secs(30))
             .expect("the worker reached its poster phase");

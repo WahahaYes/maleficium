@@ -74,7 +74,7 @@ pub(crate) fn export_cli(
 
     // Compile the document
     eprintln!("compiling {}", main_rel);
-    let job_id = maleficium_core::compile::run(&cx, root_id, main_rel, false, COMPILE_TIMEOUT_SECS)
+    let job_id = maleficium_core::compile::run(&cx, root_id, main_rel, COMPILE_TIMEOUT_SECS)
         .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?;
 
     loop {

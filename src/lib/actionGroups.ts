@@ -66,7 +66,6 @@ export interface ActionGroups {
   compile: {
     compile: Run;
     handleCompileFile: (path: string) => unknown;
-    makeOffline: Run;
     openPrecheck: Run;
     autoCompile: boolean;
     setAutoCompile: (on: boolean) => void;

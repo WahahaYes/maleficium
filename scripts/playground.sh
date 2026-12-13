@@ -13,8 +13,8 @@
 #                     of maleficium-interactive.sty, as a project made from a
 #                     template does. The first compile
 #                     fetches `subcaption` from the TeX bundle, so allow the
-#                     network once (Make available offline); later ones are
-#                     offline. File > Preview in Browser shows the widgets.
+#                     network once; later ones are offline. File > Preview
+#                     in Browser shows the widgets.
 #   <dir>/<template>  one project per built-in template, made the way the
 #                     app makes one (the template's files minus template.json)
 # <dir> defaults to playground/ in the repo root, which git ignores.
