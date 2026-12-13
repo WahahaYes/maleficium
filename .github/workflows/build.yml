@@ -276,6 +276,21 @@ jobs:
           }
           & "$root\vcpkg" install --triplet x64-windows-static `
             --x-manifest-root=src-tauri/engine "--x-install-root=$root\installed"
+      # A fallback restore brings archives for ABIs this run no longer uses
+      # (an older image or manifest). vcpkg does not touch an archive it
+      # restores from, so mtimes cannot tell; keep only the archives named
+      # <abi>.zip for an Abi: recorded in the installed tree's status.
+      - name: Windows vcpkg binary cache prune
+        if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $db = "$env:VCPKG_INSTALLATION_ROOT\installed\vcpkg"
+          $abis = @(Get-ChildItem "$db\status", "$db\updates" -File -Recurse -ErrorAction SilentlyContinue |
+            Select-String -Pattern '^Abi: (\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          if ($abis.Count -eq 0) { throw "no Abi: entries under $db" }
+          Get-ChildItem "${{ steps.vcpkg.outputs.bin }}" -Filter *.zip -File -Recurse |
+            Where-Object { $abis -notcontains $_.BaseName } |
+            ForEach-Object { "prune $($_.Name)"; Remove-Item $_.FullName }
       - name: Windows vcpkg binary cache save
         if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
