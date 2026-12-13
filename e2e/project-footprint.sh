@@ -124,7 +124,7 @@ pass "revision index + blobs land in app-data shard, porcelain clean"
 HISTSRC="$DEVROOT/src-tauri/core/src/history.rs"
 [ -f "$HISTSRC" ] || fail "history store missing: $HISTSRC"
 grep -q '"maleficium-history"' "$HISTSRC" || fail "history store does not use the app-local derivation"
-grep -q "data_base_dir()" "$HISTSRC" || fail "history store does not root itself in app-data"
+grep -q "dirs.data" "$HISTSRC" || fail "history store does not root itself in app-data"
 pass "history store derives its home from app-data only"
 
 # --- event log home ---------------------------------------------------------

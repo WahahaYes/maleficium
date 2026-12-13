@@ -116,8 +116,8 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Where one app-data JSON map of root id → associated rel lives.
-fn assoc_path() -> PathBuf {
-    crate::data_base_dir()
+fn assoc_path(dirs: &crate::Dirs) -> PathBuf {
+    dirs.data
         .join("maleficium-mainfile")
         .join("associations.json")
 }
@@ -150,7 +150,7 @@ fn store_assocs(path: &Path, map: &HashMap<String, String>) -> Result<(), String
 /// The explicit association for one root (a rel, as stored), or `None`.
 pub fn association(cx: &Core, root_id: &str) -> Result<Option<String>, String> {
     super::fs::session_root(cx, root_id)?;
-    Ok(load_assocs(&assoc_path()).remove(root_id))
+    Ok(load_assocs(&assoc_path(cx.dirs())).remove(root_id))
 }
 
 /// Persist the explicit association ("Set as Main File") for one root.
@@ -159,7 +159,7 @@ pub fn set_association(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<(
     if rel.as_str().trim().is_empty() {
         return Err(String::from("empty main-file association"));
     }
-    let path = assoc_path();
+    let path = assoc_path(cx.dirs());
     let mut map = load_assocs(&path);
     map.insert(root_id.to_string(), rel.to_string());
     store_assocs(&path, &map)
@@ -174,7 +174,7 @@ pub fn resolve(
     opened_abs: Option<&str>,
 ) -> Result<MainResolution, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let assoc = load_assocs(&assoc_path()).remove(root_id);
+    let assoc = load_assocs(&assoc_path(cx.dirs())).remove(root_id);
     Ok(resolve_with(&root, assoc.as_deref(), opened_abs))
 }
 
