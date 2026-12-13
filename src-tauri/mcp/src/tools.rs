@@ -489,7 +489,7 @@ impl Maleficium {
                     "create requires `name`: the new project's folder name".to_string()
                 })?;
                 Ok(Json(ScaffoldOut::Created(core::templates::instantiate(
-                    template, parent_dir, name,
+                    &self.cx, template, parent_dir, name,
                 )?)))
             }
             ScaffoldAction::AddInteractivePackage => {

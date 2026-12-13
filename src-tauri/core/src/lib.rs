@@ -187,6 +187,17 @@ impl Default for Core {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl Core {
+    /// A test's core on its own `dirs`, the engine from the environment.
+    pub fn with_dirs(dirs: Dirs) -> Self {
+        Self::new(CoreConfig {
+            dirs,
+            engine: EngineCfg::from_env(),
+        })
+    }
+}
+
 struct State {
     config: CoreConfig,
     sessions: fs::Sessions,

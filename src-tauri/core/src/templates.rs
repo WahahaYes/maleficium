@@ -141,7 +141,7 @@ fn write_into(dest: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
 }
 
 /// Make `parent/name` from a template.
-pub fn instantiate(template: &str, parent: &str, name: &str) -> Result<Created, String> {
+pub fn instantiate(cx: &Core, template: &str, parent: &str, name: &str) -> Result<Created, String> {
     valid_folder(name)?;
     let parent = Path::new(parent);
     if !parent.is_absolute() {
@@ -157,7 +157,7 @@ pub fn instantiate(template: &str, parent: &str, name: &str) -> Result<Created, 
     }
     let (info, files) = load(template)?;
     let dest = parent.join(name);
-    crate::widget_approval::refuse_store_overlap(&dest, &crate::widget_approval::store_base())?;
+    crate::widget_approval::refuse_store_overlap(cx.dirs(), &dest)?;
     write_into(&dest, &files)?;
     Ok(Created {
         root: dest.to_string_lossy().to_string(),
@@ -264,23 +264,24 @@ mod tests {
 
     #[test]
     fn instantiate_writes_a_fresh_folder_and_refuses_a_used_one() {
+        let cx = &Core::default();
         let parent = tmp("inst");
-        let c = instantiate("report", &parent.to_string_lossy(), "thesis").unwrap();
+        let c = instantiate(cx, "report", &parent.to_string_lossy(), "thesis").unwrap();
         assert_eq!(c.main, "main.tex");
         let root = PathBuf::from(&c.root);
         assert!(root.join("chapters/introduction.tex").is_file());
         assert!(!root.join(MANIFEST).exists());
-        let again = instantiate("report", &parent.to_string_lossy(), "thesis").unwrap_err();
+        let again = instantiate(cx, "report", &parent.to_string_lossy(), "thesis").unwrap_err();
         assert!(again.contains("not empty"), "{again}");
         for bad in ["", ".hidden", "a/b", "..", "x\0y"] {
             assert!(
-                instantiate("article", &parent.to_string_lossy(), bad).is_err(),
+                instantiate(cx, "article", &parent.to_string_lossy(), bad).is_err(),
                 "{bad:?}"
             );
         }
         let cwd = std::env::current_dir().unwrap();
         for rel in ["relative", "", ".", "..", "~/talks", "./x"] {
-            let err = instantiate("beamer", rel, "stray-beamer").unwrap_err();
+            let err = instantiate(cx, "beamer", rel, "stray-beamer").unwrap_err();
             assert!(
                 err.contains("absolute") || err.contains("unreachable"),
                 "{rel:?}: {err}"
@@ -290,12 +291,12 @@ mod tests {
         std::fs::write(parent.join("file"), "x").unwrap();
         let not_dir = parent.join("file").to_string_lossy().to_string();
         assert!(
-            instantiate("article", &not_dir, "p")
+            instantiate(cx, "article", &not_dir, "p")
                 .unwrap_err()
                 .contains("not a folder")
         );
-        assert!(instantiate("no-such", &parent.to_string_lossy(), "p").is_err());
-        assert!(instantiate("../etc", &parent.to_string_lossy(), "p").is_err());
+        assert!(instantiate(cx, "no-such", &parent.to_string_lossy(), "p").is_err());
+        assert!(instantiate(cx, "../etc", &parent.to_string_lossy(), "p").is_err());
     }
 
     /// The shared style files reach every template that loads them: each
@@ -330,6 +331,7 @@ mod tests {
     /// file, and a project made from it holds it at the root.
     #[test]
     fn every_bundled_template_creates_a_project_holding_the_interactive_package() {
+        let cx = &Core::default();
         let canon = std::fs::read(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../embed-runtime/tex/maleficium-interactive.sty"),
@@ -342,7 +344,7 @@ mod tests {
         assert!(TEMPLATES.len() >= 10);
         for (id, _) in TEMPLATES {
             let out = tmp(&format!("interactive-{id}"));
-            let c = instantiate(id, &out.to_string_lossy(), "proj").unwrap();
+            let c = instantiate(cx, id, &out.to_string_lossy(), "proj").unwrap();
             let have = std::fs::read(PathBuf::from(&c.root).join(INTERACTIVE_PACKAGE))
                 .unwrap_or_else(|_| panic!("{id}: {INTERACTIVE_PACKAGE} not in the new project"));
             assert_eq!(have, canon, "{id}: package differs from interactive/");

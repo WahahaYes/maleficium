@@ -300,11 +300,6 @@ fn read_sources(
 /// a custom widget's runtime decision is checked the same way, and only an
 /// approved runtime is rendered.
 pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
-    prepare_at(&widget_approval::store_base(), cx, req)
-}
-
-/// [`prepare`] against the approval store at `base`.
-pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
     let out = out_path(&req.out_path)?;
     let timeout = Duration::from_millis(
         req.timeout_ms
@@ -324,8 +319,8 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
         })?;
     let id = &w.id;
     match w.kind {
-        WidgetType::Html => return html_job(base, cx, req, w, &theme, out, timeout),
-        WidgetType::Custom => return custom_job(base, cx, req, w, &theme, out, timeout),
+        WidgetType::Html => return html_job(cx, req, w, &theme, out, timeout),
+        WidgetType::Custom => return custom_job(cx, req, w, &theme, out, timeout),
         WidgetType::Builtin(b) => match b.manifest.poster {
             PosterStrategy::Render => {}
             PosterStrategy::Crop => {
@@ -504,7 +499,6 @@ pub const HTML_RUNTIME: &str = "html";
 /// large, outside the project) fails; an unapproved one comes back as
 /// approval_required.
 fn html_job(
-    base: &Path,
     cx: &Core,
     req: &PosterRequest,
     w: &Widget,
@@ -515,7 +509,7 @@ fn html_job(
     let id = &w.id;
     let target = WidgetTarget::of(Utf8UnixPath::new(&req.main_rel), w)?
         .ok_or_else(|| format!("widget {id}: an html widget has no bundle folder"))?;
-    let checked = widget_approval::check_at(base, cx, &req.root_id, &target)?;
+    let checked = widget_approval::check_widget_approval(cx, &req.root_id, &target)?;
     if let Some(want) = &req.digest
         && *want != checked.snapshot.digest
     {
@@ -557,7 +551,6 @@ fn html_job(
 /// exactly as the export folds them, so the bytes that run are the bytes
 /// that were approved; the runtime then renders them once per colour mode.
 fn custom_job(
-    base: &Path,
     cx: &Core,
     req: &PosterRequest,
     w: &Widget,
@@ -579,7 +572,7 @@ fn custom_job(
         })
         .map(|v| v.id.clone())
         .collect();
-    let checked = widget_approval::check_runtime_at(base, cx, &req.root_id, &reference, &users)
+    let checked = widget_approval::check_runtime(cx, &req.root_id, &reference, &users)
         .map_err(|e| format!("widget {id}: {e}"))?;
     let snap = &checked.snapshot;
     let manifest = snap.manifest.as_ref().ok_or_else(|| {
@@ -692,19 +685,9 @@ fn custom_job(
 pub fn run(
     cx: &Core,
     req: &PosterRequest,
-    exec: impl FnMut(std::sync::Arc<PosterJob>) -> Result<String, String>,
-) -> Result<PosterOutcome, String> {
-    run_at(&widget_approval::store_base(), cx, req, exec)
-}
-
-/// [`run`] against the approval store at `base`.
-pub(crate) fn run_at(
-    base: &Path,
-    cx: &Core,
-    req: &PosterRequest,
     mut exec: impl FnMut(std::sync::Arc<PosterJob>) -> Result<String, String>,
 ) -> Result<PosterOutcome, String> {
-    match prepare_at(base, cx, req)? {
+    match prepare(cx, req)? {
         Prepared::ApprovalRequired(r) => Ok(PosterOutcome::ApprovalRequired(r)),
         Prepared::Job(job) => {
             let job = std::sync::Arc::new(job);

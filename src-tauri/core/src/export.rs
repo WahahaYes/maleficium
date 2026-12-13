@@ -26,7 +26,7 @@ pub struct Exported {
 
 /// An absolute destination whose directory exists, outside the root. The
 /// destination itself may not exist yet, so its parent is canonicalized.
-pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
+pub(crate) fn destination(dirs: &crate::Dirs, root: &Path, dest: &str) -> Result<PathBuf, String> {
     let d = Path::new(dest);
     if !d.is_absolute() {
         return Err(format!("export destination must be absolute: {dest}"));
@@ -50,7 +50,7 @@ pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
             "export destination is inside the project: choose a folder outside it",
         ));
     }
-    crate::widget_approval::refuse_store_overlap(&out, &crate::widget_approval::store_base())?;
+    crate::widget_approval::refuse_store_overlap(dirs, &out)?;
     Ok(out)
 }
 
@@ -67,7 +67,7 @@ pub fn export_pdf(
     if !pdf.is_file() {
         return Err(format!("no compiled pdf for {main_rel}: compile first"));
     }
-    let out = destination(&root, dest)?;
+    let out = destination(cx.dirs(), &root, dest)?;
     let bytes = std::fs::copy(&pdf, &out).map_err(|e| format!("export failed: {e}"))?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
@@ -139,7 +139,7 @@ pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>,
 /// included.
 pub fn export_zip(cx: &Core, root_id: &str, dest: &str) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let out = destination(&root, dest)?;
+    let out = destination(cx.dirs(), &root, dest)?;
     let files = walk_sources(&root, true)?;
     let mut entries = Vec::with_capacity(files.len());
     for rel in &files {

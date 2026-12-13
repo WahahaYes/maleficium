@@ -711,7 +711,7 @@ struct Plan<'a> {
     assets: BTreeMap<String, Asset>,
     warnings: Vec<BundleWarning>,
     /// Whether custom runtimes are judged (export) or not (preview).
-    gate: Gate<'a>,
+    gate: Gate,
     /// The widgets using each custom runtime, in document order.
     users: BTreeMap<String, Vec<String>>,
     /// Each custom runtime read and judged once per export.
@@ -742,15 +742,15 @@ struct Plan<'a> {
     gated: BTreeSet<String>,
 }
 
-/// Whether an export judges custom runtimes against the approval store at
-/// this base, runs them unjudged (the browser preview, as html widgets), or
-/// renders the in-app article (judged runtimes, plus html widgets held back
-/// for approval).
+/// Whether an export judges custom runtimes against the approval store,
+/// runs them unjudged (the browser preview, as html widgets), or renders
+/// the in-app article (judged runtimes, plus html widgets held back for
+/// approval).
 #[derive(Clone, Copy)]
-enum Gate<'a> {
-    Approvals(&'a Path),
+enum Gate {
+    Approvals,
     Preview,
-    Article(&'a Path),
+    Article,
 }
 
 /// Why a custom widget exports as its poster.
@@ -836,8 +836,8 @@ impl Plan<'_> {
         }
         let users = self.users.get(r).cloned().unwrap_or_default();
         let checked = match self.gate {
-            Gate::Approvals(base) | Gate::Article(base) => {
-                crate::widget_approval::check_runtime_at(base, self.cx, self.root_id, r, &users)
+            Gate::Approvals | Gate::Article => {
+                crate::widget_approval::check_runtime(self.cx, self.root_id, r, &users)
                     .map(|c| (c.snapshot, c.status))
             }
             Gate::Preview => crate::widget_approval::snapshot_runtime(self.cx, self.root_id, r)
@@ -873,7 +873,7 @@ impl Plan<'_> {
                         // what an export ships: the reader's sandbox holds a
                         // live widget either way, as it does an html widget. A
                         // revoked runtime stays a poster, the author's own no.
-                        (Gate::Approvals(_), _) => None,
+                        (Gate::Approvals, _) => None,
                         (_, _) => Some(Fallback::Unapproved),
                     };
                     RuntimeUse::Valid(Box::new(ValidRuntime {
@@ -1149,14 +1149,13 @@ fn licence_block(
 /// poster was rendered for an older state (often a changed runtime
 /// digest). The export keeps the placeholder and says so; it never refuses.
 fn stale_custom_poster(p: &Plan, w: &Widget) -> Option<String> {
-    use crate::widgets::poster::cache::{custom_key_now_at, map_key_for};
-    let base = match p.gate {
-        Gate::Approvals(base) | Gate::Article(base) => base,
-        Gate::Preview => return None,
-    };
+    use crate::widgets::poster::cache::{custom_key_now, map_key_for};
+    if matches!(p.gate, Gate::Preview) {
+        return None;
+    }
     let r = w.runtime.as_deref().unwrap_or("");
     let mapped = map_key_for(p.cx, p.root_id, p.main_rel, &w.id)?;
-    let (now, _) = custom_key_now_at(base, p.cx, p.root_id, p.main_rel, w, p.theme)?;
+    let (now, _) = custom_key_now(p.cx, p.root_id, p.main_rel, w, p.theme)?;
     (mapped != now).then(|| {
         format!(
             "widget {}: its poster was rendered for an older state of runtime {r}; it shows a placeholder until the next compile renders it.",
@@ -1366,20 +1365,10 @@ fn plan_widget(
 
     // The poster is what the pdf shows: the document's own, else the
     // cached auto-poster, else (a table's typeset rows, a placeholder)
-    // cropped from the pdf. The cache is read against the same approval
-    // store the export judges runtimes by, so an isolated store (tests,
-    // the article) sees its own posters.
+    // cropped from the pdf.
     let poster_key = format!("{id}-poster");
-    let cached = match p.gate {
-        Gate::Approvals(base) | Gate::Article(base) => {
-            crate::widgets::poster::cache::cached_poster_at(
-                base, p.cx, p.root_id, p.main_rel, w, p.theme,
-            )
-        }
-        Gate::Preview => {
-            crate::widgets::poster::cache::cached_poster(p.cx, p.root_id, p.main_rel, w, p.theme)
-        }
-    };
+    let cached =
+        crate::widgets::poster::cache::cached_poster(p.cx, p.root_id, p.main_rel, w, p.theme);
     let source = crate::widgets::poster::poster_source(w, cached.as_deref());
     match source {
         PosterSource::Explicit(rel) if !crops_its_poster(w) => {
@@ -1444,9 +1433,11 @@ fn plan_widget(
         // figure keeps its poster with an approval affordance, and the folded
         // document is left out. Exports and the browser preview run it.
         let held_back = match p.gate {
-            Gate::Article(base) => crate::widget_approval::check_at(base, p.cx, p.root_id, &target)
-                .map(|c| !c.status.is_approved())
-                .unwrap_or(true),
+            Gate::Article => {
+                crate::widget_approval::check_widget_approval(p.cx, p.root_id, &target)
+                    .map(|c| !c.status.is_approved())
+                    .unwrap_or(true)
+            }
             _ => false,
         };
         if held_back {
@@ -2108,8 +2099,13 @@ fn is_earlier_bundle(dir: &Path) -> bool {
 }
 
 /// What an export may do at `dest` before anything is written.
-fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<PathBuf, String> {
-    let out = crate::export::destination(root, dest)?;
+fn check_destination(
+    dirs: &crate::Dirs,
+    root: &Path,
+    dest: &str,
+    profile: BundleProfile,
+) -> Result<PathBuf, String> {
+    let out = crate::export::destination(dirs, root, dest)?;
     if root.starts_with(&out) {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
@@ -2200,31 +2196,16 @@ pub fn export_bundle(
 }
 
 /// The browser preview: the single-file bundle of `main_rel`'s last compile,
-/// written as `index.html` into a scratch folder under the OS app-data dir
-/// (never in the project). One folder per project, replaced on the next run,
-/// so only the latest preview is kept. The caller decides whether to open it.
+/// written as `index.html` into a scratch folder under the data dir (never
+/// in the project). One folder per project, replaced on the next run, so
+/// only the latest preview is kept. The caller decides whether to open it.
 pub fn preview_bundle(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<BundleExported, String> {
-    preview_bundle_in(
-        cx,
-        root_id,
-        main_rel,
-        &crate::data_base_dir().join("bundle-previews"),
-    )
-}
-
-/// `preview_bundle` with the scratch base chosen by the caller.
-pub(crate) fn preview_bundle_in(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    base: &Path,
-) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(base, &root);
+    let dir = preview_dir(&cx.dirs().data.join("bundle-previews"), &root);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
             "the preview folder {} overlaps the project: refusing to write there",
@@ -2258,36 +2239,18 @@ pub(crate) fn preview_bundle_in(
 }
 
 /// The in-app article: the single-file bundle of `main_rel`'s last compile,
-/// written as `index.html` into a scratch folder under the OS app-data dir
-/// (never in the project, beside the browser previews but separate from
-/// them). One folder per project, replaced on the next run. Unlike the
-/// browser preview, the approval gate applies: custom runtimes are judged
-/// and unapproved html widgets are held back to their posters.
+/// written as `index.html` into a scratch folder under the data dir (never
+/// in the project, beside the browser previews but separate from them).
+/// One folder per project, replaced on the next run. Unlike the browser
+/// preview, the approval gate applies: custom runtimes are judged and
+/// unapproved html widgets are held back to their posters.
 pub fn article_bundle(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<ArticleView, String> {
-    article_bundle_in(
-        cx,
-        root_id,
-        main_rel,
-        &crate::data_base_dir().join("article-previews"),
-        &crate::widget_approval::store_base(),
-    )
-}
-
-/// `article_bundle` with the scratch base and the approval store chosen by
-/// the caller.
-pub(crate) fn article_bundle_in(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    base: &Path,
-    approvals: &Path,
-) -> Result<ArticleView, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(base, &root);
+    let dir = preview_dir(&cx.dirs().data.join("article-previews"), &root);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
             "the article folder {} overlaps the project: refusing to write there",
@@ -2309,7 +2272,7 @@ pub(crate) fn article_bundle_in(
         &dest.to_string_lossy(),
         BundleProfile::SingleFile,
         &BundleOptions::default(),
-        Gate::Article(approvals),
+        Gate::Article,
     );
     if r.is_err() {
         // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial article, which the next run clears first
@@ -2351,38 +2314,7 @@ pub fn export_bundle_with(
     profile: BundleProfile,
     opts: &BundleOptions,
 ) -> Result<BundleExported, String> {
-    let base = crate::widget_approval::store_base();
-    export_inner(
-        cx,
-        root_id,
-        main_rel,
-        dest,
-        profile,
-        opts,
-        Gate::Approvals(&base),
-    )
-}
-
-/// [`export_bundle`] judging custom runtimes against the approval store at
-/// `base` (tests stand in for app data).
-#[cfg(test)]
-pub(crate) fn export_bundle_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    dest: &str,
-    profile: BundleProfile,
-) -> Result<BundleExported, String> {
-    export_inner(
-        cx,
-        root_id,
-        main_rel,
-        dest,
-        profile,
-        &BundleOptions::default(),
-        Gate::Approvals(base),
-    )
+    export_inner(cx, root_id, main_rel, dest, profile, opts, Gate::Approvals)
 }
 
 fn export_inner(
@@ -2395,7 +2327,7 @@ fn export_inner(
     gate: Gate,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let out = check_destination(&root, dest, profile)?;
+    let out = check_destination(cx.dirs(), &root, dest, profile)?;
 
     // The typed widget list is the join of sidecar and pdf; it also fails when
     // the main file was never compiled.

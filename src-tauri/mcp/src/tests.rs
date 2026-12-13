@@ -741,15 +741,10 @@ fn no_tool_can_approve_revoke_or_change_auto_approval() {
     let src = include_str!("lib.rs");
     for f in [
         "approve",
-        "approve_at",
         "revoke",
-        "revoke_at",
         "set_auto_approve",
-        "set_auto_at",
         "decide_runtime",
-        "decide_runtime_at",
         "review_runtime",
-        "review_runtime_at",
     ] {
         let call = format!("widget_approval::{f}(");
         assert!(!src.contains(&call), "the MCP crate calls {call}");

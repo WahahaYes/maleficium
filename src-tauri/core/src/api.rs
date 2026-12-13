@@ -241,8 +241,8 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
     Ok(crate::templates::list())
 }
 
-fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
-    crate::templates::instantiate(&p.template, &p.parent, &p.name)
+fn template_instantiate(cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
+    crate::templates::instantiate(cx, &p.template, &p.parent, &p.name)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {

@@ -70,10 +70,18 @@ struct Project {
     out: PathBuf,
 }
 
-/// The fixture project granted as a root, compiled (pdf and sidecar in its
-/// outdir), plus an empty scratch folder outside it to export into.
+/// The fixture project granted as a root on its own dirs, compiled (pdf and
+/// sidecar in its outdir), plus an empty scratch folder outside it to
+/// export into.
 fn project(name: &str, sidecar: &str) -> Project {
-    let cx = Core::default();
+    let dirs = crate::test_scratch::dir(&format!("bundle-{name}-dirs"));
+    let _ = std::fs::remove_dir_all(&dirs);
+    project_on(name, sidecar, crate::Dirs::under(&dirs))
+}
+
+/// [`project`] on the given dirs.
+fn project_on(name: &str, sidecar: &str, dirs: crate::Dirs) -> Project {
+    let cx = Core::with_dirs(dirs);
     let dir = crate::test_scratch::dir(&format!("bundle-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let root_dir = dir.join("proj");
@@ -1021,10 +1029,10 @@ fn the_events_name_the_profile_and_the_outcome() {
 #[test]
 fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("preview", REAL_SIDECAR);
-    let base = p.out.join("previews");
+    let base = p.cx.dirs().data.join("bundle-previews");
     let before = files_under(&p.root);
 
-    let r = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let r = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let html = PathBuf::from(&r.path);
     assert_eq!(html.file_name().unwrap(), "index.html");
     assert!(html.is_file());
@@ -1040,32 +1048,30 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     // A stray file in the project's scratch folder is gone after the next run.
     let dir = html.parent().unwrap().to_path_buf();
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    let again = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let again = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert_eq!(again.path, r.path, "same folder per project");
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 #[test]
-fn a_preview_base_that_overlaps_the_project_is_refused() {
+fn a_data_dir_inside_the_project_gets_no_preview() {
     let p = project("preview-inside", REAL_SIDECAR);
-    let r = preview_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &p.root.join("previews"),
-    );
-    assert!(r.unwrap_err().contains("overlaps the project"));
-    assert!(!p.root.join("previews").exists());
+    let inside = Core::with_dirs(crate::Dirs::under(&p.root.join("appdata")));
+    let e = crate::fs::grant_root(&inside, &p.id, &p.root.to_string_lossy()).unwrap_err();
+    assert!(e.contains("widget approvals"), "{e}");
+    assert!(preview_bundle(&inside, &p.id, Utf8UnixPath::new("main.tex")).is_err());
+    assert!(!p.root.join("appdata").exists());
 }
 
 #[test]
 fn previews_of_different_projects_do_not_share_a_folder() {
     let a = project("preview-a", REAL_SIDECAR);
-    let b = project("preview-b", REAL_SIDECAR);
-    let base = a.out.join("previews");
-    let ra = preview_bundle_in(&a.cx, &a.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
-    let rb = preview_bundle_in(&b.cx, &b.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let b = project_on("preview-b", REAL_SIDECAR, a.cx.dirs().clone());
+    let base = a.cx.dirs().data.join("bundle-previews");
+    let ra = preview_bundle(&a.cx, &a.id, Utf8UnixPath::new("main.tex")).unwrap();
+    let rb = preview_bundle(&b.cx, &b.id, Utf8UnixPath::new("main.tex")).unwrap();
+    assert!(PathBuf::from(&rb.path).starts_with(&base));
     assert_ne!(ra.path, rb.path);
     assert!(PathBuf::from(&ra.path).is_file(), "b did not clear a");
 }
@@ -1073,8 +1079,8 @@ fn previews_of_different_projects_do_not_share_a_folder() {
 #[test]
 fn a_failed_preview_leaves_no_stale_folder() {
     let p = project("preview-fail", REAL_SIDECAR);
-    let base = p.out.join("previews");
-    let r = preview_bundle_in(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"), &base);
+    let base = p.cx.dirs().data.join("bundle-previews");
+    let r = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"));
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);
 }
@@ -1847,8 +1853,6 @@ const GRID: &str = "0,1,2,3,4,5\n1,2,3,4,5,4\n2,3,4,5,4,3\n3,4,5,4,3,2\n4,5,4,3,
 
 struct Custom {
     p: Project,
-    /// The approval store home (stands in for app data).
-    base: PathBuf,
 }
 
 fn copy_sample(r: &str, to: &Path) {
@@ -1875,25 +1879,22 @@ fn custom_project(name: &str, heat: &str) -> Custom {
             .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
-    Custom { p, base }
+    Custom { p }
 }
 
 impl Custom {
     fn export(&self, d: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-        export_bundle_at(
-            &self.base,
+        export_bundle(
             &self.p.cx,
             &self.p.id,
             Utf8UnixPath::new("main.tex"),
             d,
             profile,
+            None,
         )
     }
     fn check(&self) -> crate::widget_approval::RuntimeChecked {
-        crate::widget_approval::check_runtime_at(
-            &self.base,
+        crate::widget_approval::check_runtime(
             &self.p.cx,
             &self.p.id,
             "heatmap@1",
@@ -1903,8 +1904,7 @@ impl Custom {
     }
     fn decide(&self, decision: crate::widget_approval::RuntimeDecision) {
         let digest = self.check().snapshot.digest;
-        crate::widget_approval::decide_runtime_at(
-            &self.base,
+        crate::widget_approval::decide_runtime(
             &self.p.cx,
             &crate::widget_approval::RuntimeDecisionParams {
                 root_id: self.p.id.clone(),
@@ -2022,18 +2022,16 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
 /// fig-demo runs the WASM-declaring sample (installed).
 const WASM_LINE: &str = "widget|fig-demo|custom|wasm-sum@1|||house|figures/demo.png|primary=data/grid.csv|height=227.62204pt|A WASM sum";
 
-/// Approve one runtime in an isolated store, as the user would.
-fn allow_runtime(base: &Path, p: &Project, runtime: &str, users: &[&str]) {
-    let checked = crate::widget_approval::check_runtime_at(
-        base,
+/// Approve one runtime in the project's store, as the user would.
+fn allow_runtime(p: &Project, runtime: &str, users: &[&str]) {
+    let checked = crate::widget_approval::check_runtime(
         &p.cx,
         &p.id,
         runtime,
         &users.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
     )
     .unwrap();
-    crate::widget_approval::decide_runtime_at(
-        base,
+    crate::widget_approval::decide_runtime(
         &p.cx,
         &crate::widget_approval::RuntimeDecisionParams {
             root_id: p.id.clone(),
@@ -2062,18 +2060,16 @@ fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
             .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir("bundle-rt-wasm-appdata");
-    let _ = std::fs::remove_dir_all(&base);
-    allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
-    allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
+    allow_runtime(&p, "heatmap@1", &["fig-chart"]);
+    allow_runtime(&p, "wasm-sum@1", &["fig-demo"]);
     let d = dest(&p, "paper");
-    export_bundle_at(
-        &base,
+    export_bundle(
         &p.cx,
         &p.id,
         Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::Folder,
+        None,
     )
     .unwrap();
     let folder = PathBuf::from(&d);
@@ -2338,9 +2334,8 @@ fn a_single_file_export_carries_only_live_documents() {
 #[test]
 fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     let c = custom_project("rt-preview", HEAT_LINE);
-    let base = c.p.out.join("previews");
     // No decision at all: the export gates it, the preview does not.
-    let r = preview_bundle_in(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let r = preview_bundle(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
@@ -2349,7 +2344,7 @@ fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     // Invalid stays invalid in the preview too.
     let mf = c.rt().join("runtime.json");
     std::fs::write(&mf, "{").unwrap();
-    let r = preview_bundle_in(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex"), &base).unwrap();
+    let r = preview_bundle(&c.p.cx, &c.p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
@@ -2542,18 +2537,16 @@ fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
             .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir("bundle-rt-wasm-proof-appdata");
-    let _ = std::fs::remove_dir_all(&base);
-    allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
-    allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
+    allow_runtime(&p, "heatmap@1", &["fig-chart"]);
+    allow_runtime(&p, "wasm-sum@1", &["fig-demo"]);
     let d = dest(&p, "proof.html");
-    let r = export_bundle_at(
-        &base,
+    let r = export_bundle(
         &p.cx,
         &p.id,
         Utf8UnixPath::new("main.tex"),
         &d,
         BundleProfile::SingleFile,
+        None,
     )
     .unwrap();
     assert!(runtime_warnings(&r).is_empty(), "{:?}", r.warnings);
@@ -2625,7 +2618,7 @@ fn synthetic_kit() -> crate::kit::KitSet {
 
 /// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip: three
 /// kit declarations of the four stored modules, `axes` shared.
-fn kit_project(name: &str) -> (Project, PathBuf) {
+fn kit_project(name: &str) -> Project {
     let sidecar = REAL_SIDECAR
         .replace(CHART_LINE, HEAT_LINE)
         .replace(DEMO_LINE, WASM_LINE);
@@ -2650,16 +2643,13 @@ fn kit_project(name: &str) -> (Project, PathBuf) {
             .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
-    allow_runtime(&base, &p, "heatmap@1", &["fig-chart"]);
-    allow_runtime(&base, &p, "wasm-sum@1", &["fig-demo"]);
-    (p, base)
+    allow_runtime(&p, "heatmap@1", &["fig-chart"]);
+    allow_runtime(&p, "wasm-sum@1", &["fig-demo"]);
+    p
 }
 
 fn export_with_kit(
     p: &Project,
-    base: &Path,
     kit: &crate::kit::KitSet,
     name: &str,
     profile: BundleProfile,
@@ -2671,9 +2661,9 @@ fn export_with_kit(
         ..BundleOptions::default()
     };
     let gate = if article {
-        Gate::Article(base)
+        Gate::Article
     } else {
-        Gate::Approvals(base)
+        Gate::Approvals
     };
     let r = export_inner(
         &p.cx,
@@ -2690,7 +2680,7 @@ fn export_with_kit(
 
 #[test]
 fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
-    let (p, base) = kit_project("kit-delivery");
+    let p = kit_project("kit-delivery");
     let kit = synthetic_kit();
     let source = |n: &str| kit.get(n).unwrap().source.clone();
     let chart = json!(["controls", "scales", "axes"]);
@@ -2719,7 +2709,7 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
 
     // Single file: the modules sit once in one island, never in a widget's
     // own document.
-    let (d, _) = export_with_kit(&p, &base, &kit, "k.html", BundleProfile::SingleFile, false);
+    let (d, _) = export_with_kit(&p, &kit, "k.html", BundleProfile::SingleFile, false);
     let html = std::fs::read_to_string(&d).unwrap();
     check(&island_json(&html, "mfw-manifest"), false);
     let island = island_json(&html, "mfw-kit");
@@ -2739,7 +2729,7 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         assert!(!docs[id].as_str().unwrap().contains("this.mkit"), "{id}");
     }
     // The in-app article is the same single file.
-    let (a, _) = export_with_kit(&p, &base, &kit, "a.html", BundleProfile::SingleFile, true);
+    let (a, _) = export_with_kit(&p, &kit, "a.html", BundleProfile::SingleFile, true);
     assert_eq!(
         island_json(&std::fs::read_to_string(&a).unwrap(), "mfw-kit"),
         island
@@ -2750,20 +2740,20 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         let to = PathBuf::from(to);
         std::fs::create_dir_all(&to).unwrap();
         std::fs::copy(&d, to.join("kit-single.html")).unwrap();
-        let (f, _) = export_with_kit(&p, &base, &kit, "kp", BundleProfile::Folder, false);
+        let (f, _) = export_with_kit(&p, &kit, "kp", BundleProfile::Folder, false);
         copy_dir(Path::new(&f), &to.join("kit-folder"));
         // The same paper over the kit this build embeds, the real modules.
         let real = crate::kit::KitSet::embedded();
-        let (s, _) = export_with_kit(&p, &base, real, "kr.html", BundleProfile::SingleFile, false);
+        let (s, _) = export_with_kit(&p, real, "kr.html", BundleProfile::SingleFile, false);
         std::fs::copy(&s, to.join("kit-real-single.html")).unwrap();
-        let (f, _) = export_with_kit(&p, &base, real, "krp", BundleProfile::Folder, false);
+        let (f, _) = export_with_kit(&p, real, "krp", BundleProfile::Folder, false);
         copy_dir(Path::new(&f), &to.join("kit-real-folder"));
     }
 
     // Folder and hosted: one file per module, fetched by path; the reader
     // srcdocs a kit widget, so its policy carries media and the token.
     for (name, profile) in [("kf", BundleProfile::Folder), ("kh", BundleProfile::Hosted)] {
-        let (d, _) = export_with_kit(&p, &base, &kit, name, profile, false);
+        let (d, _) = export_with_kit(&p, &kit, name, profile, false);
         let root = Path::new(&d);
         let m = manifest_of(root);
         check(&m, true);
@@ -2810,14 +2800,7 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     // A module the kit lacks leaves its widget a poster, with the reason.
     // (The built-ins keep theirs: a built-in never falls back to its poster.)
     let empty = synthetic_kit_of(&BUILTIN_KIT);
-    let (d, r) = export_with_kit(
-        &p,
-        &base,
-        &empty,
-        "empty.html",
-        BundleProfile::SingleFile,
-        false,
-    );
+    let (d, r) = export_with_kit(&p, &empty, "empty.html", BundleProfile::SingleFile, false);
     let why: Vec<_> = runtime_warnings(&r).into_iter().collect();
     assert_eq!(why.len(), 2, "{why:?}");
     assert!(
@@ -2849,7 +2832,7 @@ const CURSOR_SPEC: &str = r##"{"$schema":"https://vega.github.io/schema/vega-lit
 /// place) with `before` ahead of them and `binds` after (sidecar lines),
 /// series@1 installed and approved. When `before` declares the paper param
 /// `cursor`, the article's text shows it.
-fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> (Project, PathBuf) {
+fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> Project {
     let sidecar = REAL_SIDECAR
         .replacen("mfw 1\n", &format!("mfw 1\n{before}"), 1)
         .replace(CHART_LINE, chart)
@@ -2869,22 +2852,20 @@ fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> (Projec
         );
     }
     converts_to(&p, Ok(html), &[]);
-    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
     let users: &[&str] = if chart.contains("series@1") {
         &["fig-chart", "fig-demo"]
     } else {
         &["fig-demo"]
     };
-    allow_runtime(&base, &p, "series@1", users);
-    (p, base)
+    allow_runtime(&p, "series@1", users);
+    p
 }
 
 #[test]
 fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     const BOTH: &str = "bind|fig-demo|at|cursor\nbind|fig-chart|at|cursor\n";
     let real = crate::kit::KitSet::embedded();
-    let (p, base) = params_project("params-export", "", CURSOR_CHART_LINE, BOTH);
+    let p = params_project("params-export", "", CURSOR_CHART_LINE, BOTH);
     let check = |m: &Value| {
         validate_manifest(m).unwrap();
         assert_eq!(
@@ -2905,17 +2886,17 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
             json!({"at": "cursor"})
         );
     };
-    let (d, _) = export_with_kit(&p, &base, real, "p.html", BundleProfile::SingleFile, false);
+    let (d, _) = export_with_kit(&p, real, "p.html", BundleProfile::SingleFile, false);
     let single = std::fs::read_to_string(&d).unwrap();
     check(&island_json(&single, "mfw-manifest"));
-    let (f, _) = export_with_kit(&p, &base, real, "pf", BundleProfile::Folder, false);
+    let (f, _) = export_with_kit(&p, real, "pf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
 
     // A widget may take over a param the paper declares, so the text shows
     // it too: the paper's default, range and places, the widget's type and
     // ownership.
     const TAKE: &str = "docparam|cursor|2|0|4|1|0|2\n";
-    let (p, base) = params_project("params-take", TAKE, CURSOR_CHART_LINE, BOTH);
+    let p = params_project("params-take", TAKE, CURSOR_CHART_LINE, BOTH);
     let check = |m: &Value| {
         validate_manifest(m).unwrap();
         assert_eq!(
@@ -2930,14 +2911,14 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
             json!({"at": "cursor"})
         );
     };
-    let (d, _) = export_with_kit(&p, &base, real, "t.html", BundleProfile::SingleFile, false);
+    let (d, _) = export_with_kit(&p, real, "t.html", BundleProfile::SingleFile, false);
     let single = std::fs::read_to_string(&d).unwrap();
     check(&island_json(&single, "mfw-manifest"));
     assert!(
         single.contains("<span class=\"ltx_text m-docparam m-docparam-cursor\">2</span>"),
         "the text shows the paper's default"
     );
-    let (f, _) = export_with_kit(&p, &base, real, "tf", BundleProfile::Folder, false);
+    let (f, _) = export_with_kit(&p, real, "tf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
         crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
@@ -2954,8 +2935,8 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     }
 
     // An unbound runtime param stays the widget's own.
-    let (p, base) = params_project("params-private", "", CURSOR_CHART_LINE, "");
-    let (d, _) = export_with_kit(&p, &base, real, "q.html", BundleProfile::SingleFile, false);
+    let p = params_project("params-private", "", CURSOR_CHART_LINE, "");
+    let (d, _) = export_with_kit(&p, real, "q.html", BundleProfile::SingleFile, false);
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
     assert!(m.get("params").is_none(), "{}", m["params"]);
     assert!(widget_json(&m, "fig-demo").get("params").is_none());
@@ -2990,7 +2971,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
             "widget fig-chart: binds `nobody`, which neither the paper declares nor a widget exports",
         ),
     ] {
-        let (p, base) = params_project(name, before, CURSOR_CHART_LINE, binds);
+        let p = params_project(name, before, CURSOR_CHART_LINE, binds);
         let d = dest(&p, "x.html");
         let e = export_inner(
             &p.cx,
@@ -3002,7 +2983,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
                 kit: Some(real),
                 ..BundleOptions::default()
             },
-            Gate::Approvals(&base),
+            Gate::Approvals,
         )
         .unwrap_err();
         assert!(e.contains(why), "{name}: {e}");
@@ -3022,7 +3003,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
             )
         );
     }
-    let (p, base) = params_project("params-twice", "", two, BOTH);
+    let p = params_project("params-twice", "", two, BOTH);
     let d = dest(&p, "x.html");
     let e = export_inner(
         &p.cx,
@@ -3034,7 +3015,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
             kit: Some(real),
             ..BundleOptions::default()
         },
-        Gate::Approvals(&base),
+        Gate::Approvals,
     )
     .unwrap_err();
     assert!(
@@ -3049,14 +3030,14 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     // An owner left to its poster (here its runtime is not installed)
     // exports nothing: its follower keeps its default, with a warning, and
     // binds nothing.
-    let (p, base) = params_project("params-poster", "", CURSOR_CHART_LINE, BOTH);
+    let p = params_project("params-poster", "", CURSOR_CHART_LINE, BOTH);
     std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
     // Compiling, a runtime not installed may own what it binds: no error.
     assert_eq!(
         crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
-    let (d, r) = export_with_kit(&p, &base, real, "r.html", BundleProfile::SingleFile, false);
+    let (d, r) = export_with_kit(&p, real, "r.html", BundleProfile::SingleFile, false);
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
     assert!(m.get("params").is_none(), "{}", m["params"]);
     assert!(widget_json(&m, "fig-chart").get("params").is_none());
@@ -3071,7 +3052,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
 }
 
 /// Exports `p` single-file with the embedded kit, or the refusal.
-fn export_refusal(p: &Project, base: &Path) -> String {
+fn export_refusal(p: &Project) -> String {
     let d = dest(p, "x.html");
     export_inner(
         &p.cx,
@@ -3083,7 +3064,7 @@ fn export_refusal(p: &Project, base: &Path) -> String {
             kit: Some(crate::kit::KitSet::embedded()),
             ..BundleOptions::default()
         },
-        Gate::Approvals(base),
+        Gate::Approvals,
     )
     .unwrap_err()
 }
@@ -3101,7 +3082,7 @@ const BRUSH_SPEC: &str = r##"{"$schema":"https://vega.github.io/schema/vega-lite
 fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
     const BOTH: &str = "bind|fig-demo|span|window\nbind|fig-chart|brush|window\n";
     let real = crate::kit::KitSet::embedded();
-    let (p, base) = params_project("sel-export", "", CURSOR_CHART_LINE, BOTH);
+    let p = params_project("sel-export", "", CURSOR_CHART_LINE, BOTH);
     std::fs::write(p.root.join("charts/cursor.vl.json"), BRUSH_SPEC).unwrap();
     let check = |m: &Value| {
         validate_manifest(m).unwrap();
@@ -3117,12 +3098,12 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
         );
         assert!(widget_json(m, "fig-chart").get("params").is_none());
     };
-    let (d, _) = export_with_kit(&p, &base, real, "s.html", BundleProfile::SingleFile, false);
+    let (d, _) = export_with_kit(&p, real, "s.html", BundleProfile::SingleFile, false);
     check(&island_json(
         &std::fs::read_to_string(&d).unwrap(),
         "mfw-manifest",
     ));
-    let (f, _) = export_with_kit(&p, &base, real, "sf", BundleProfile::Folder, false);
+    let (f, _) = export_with_kit(&p, real, "sf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
         crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
@@ -3171,8 +3152,8 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
             "fig-chart",
         ),
     ] {
-        let (p, base) = params_project(name, before, CURSOR_CHART_LINE, binds);
-        let e = export_refusal(&p, &base);
+        let p = params_project(name, before, CURSOR_CHART_LINE, binds);
+        let e = export_refusal(&p);
         assert!(e.contains(why), "{name}: {e}");
         let (said_id, said) =
             crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex"))
@@ -3189,10 +3170,8 @@ fn author_html_reads_the_params_it_binds() {
         + "bind|fig-demo|level|gain\n";
     let p = project("html-binds", &sidecar);
     converts_to(&p, Ok(clean_conversion()), &[]);
-    let base = crate::test_scratch::dir("bundle-html-binds-appdata");
-    let _ = std::fs::remove_dir_all(&base);
     let real = crate::kit::KitSet::embedded();
-    let (d, _) = export_with_kit(&p, &base, real, "h.html", BundleProfile::SingleFile, false);
+    let (d, _) = export_with_kit(&p, real, "h.html", BundleProfile::SingleFile, false);
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
     validate_manifest(&m).unwrap();
     assert_eq!(
@@ -3211,7 +3190,7 @@ fn author_html_reads_the_params_it_binds() {
         &(REAL_SIDECAR.to_string() + "bind|fig-demo|level|nobody\n"),
     );
     converts_to(&p, Ok(clean_conversion()), &[]);
-    let e = export_refusal(&p, &base);
+    let e = export_refusal(&p);
     assert!(
         e.contains(
             "widget fig-demo: binds `nobody`, which neither the paper declares nor a widget exports"
@@ -3232,14 +3211,12 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
         Ok(clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir("bundle-extends-chart-appdata");
-    let _ = std::fs::remove_dir_all(&base);
-    allow_runtime(&base, &p, "chart-tip@1", &["fig-chart"]);
+    allow_runtime(&p, "chart-tip@1", &["fig-chart"]);
     let kit = crate::kit::KitSet::embedded();
     let chart = crate::builtins::by_ref("chart@1").unwrap();
     let part = |f: &str| String::from_utf8(chart.files[f].clone()).unwrap();
     let own = std::fs::read_to_string(p.root.join("runtimes/chart-tip@1/tooltip.js")).unwrap();
-    let (d, r) = export_with_kit(&p, &base, kit, "x.html", BundleProfile::SingleFile, false);
+    let (d, r) = export_with_kit(&p, kit, "x.html", BundleProfile::SingleFile, false);
     assert!(
         runtime_warnings(&r).is_empty(),
         "{:?}",
@@ -3333,26 +3310,17 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
 
 // ---- in-app article ---------------------------------------------------------
 
-/// A fresh approval store home (stands in for app data): cleared, so the
-/// html widget starts unapproved.
-fn fresh_approvals(name: &str) -> PathBuf {
-    let base = crate::test_scratch::dir(&format!("bundle-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
-    base
-}
-
-fn approve_demo(p: &Project, approvals: &Path) {
+fn approve_demo(p: &Project) {
     let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
     let target = crate::widget_approval::WidgetTarget::of(Utf8UnixPath::new("main.tex"), w)
         .unwrap()
         .unwrap();
-    let digest = crate::widget_approval::check_at(approvals, &p.cx, &p.id, &target)
+    let digest = crate::widget_approval::check_widget_approval(&p.cx, &p.id, &target)
         .unwrap()
         .snapshot
         .digest;
-    crate::widget_approval::approve_at(
-        approvals,
+    crate::widget_approval::approve(
         &p.cx,
         &crate::widget_approval::WidgetApproveParams {
             root_id: p.id.clone(),
@@ -3372,17 +3340,8 @@ fn demo_figure(html: &str) -> &str {
 #[test]
 fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     let p = project("article-gate", REAL_SIDECAR);
-    let base = p.out.join("articles");
-    let approvals = fresh_approvals("article-gate");
 
-    let view = article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &base,
-        &approvals,
-    )
-    .unwrap();
+    let view = article_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let demo = demo_figure(&view.html);
     assert!(demo.contains("data-approval=\"required\""), "{demo}");
     assert!(demo.contains("class=\"poster\""), "the poster stays");
@@ -3402,15 +3361,8 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
         "sync still lists the headings"
     );
 
-    approve_demo(&p, &approvals);
-    let view = article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &base,
-        &approvals,
-    )
-    .unwrap();
+    approve_demo(&p);
+    let view = article_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(
         !demo_figure(&view.html).contains("data-approval"),
         "an approved widget runs"
@@ -3418,13 +3370,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     assert!(island_json(&view.html, "mfw-widgets")["fig-demo"].is_string());
 
     // The browser preview never holds html widgets back.
-    let r = preview_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &p.out.join("previews"),
-    )
-    .unwrap();
+    let r = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));
     assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
@@ -3433,18 +3379,10 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
 #[test]
 fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("article-outside", REAL_SIDECAR);
-    let base = p.out.join("articles");
-    let approvals = fresh_approvals("article-outside");
+    let base = p.cx.dirs().data.join("article-previews");
     let before = files_under(&p.root);
 
-    article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &base,
-        &approvals,
-    )
-    .unwrap();
+    article_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let dir = preview_dir(&base, &p.root);
     assert!(dir.join("index.html").is_file());
     assert!(!dir.starts_with(&p.root), "never inside the project");
@@ -3452,45 +3390,26 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
 
     // A stray file in the article folder is gone after the next run.
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &base,
-        &approvals,
-    )
-    .unwrap();
+    article_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 #[test]
-fn an_article_base_that_overlaps_the_project_is_refused() {
+fn a_data_dir_inside_the_project_gets_no_article() {
     let p = project("article-inside", REAL_SIDECAR);
-    let approvals = fresh_approvals("article-inside");
-    let r = article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &p.root.join("articles"),
-        &approvals,
-    );
-    assert!(r.unwrap_err().contains("overlaps the project"));
-    assert!(!p.root.join("articles").exists());
+    let inside = Core::with_dirs(crate::Dirs::under(&p.root.join("appdata")));
+    let e = crate::fs::grant_root(&inside, &p.id, &p.root.to_string_lossy()).unwrap_err();
+    assert!(e.contains("widget approvals"), "{e}");
+    assert!(article_bundle(&inside, &p.id, Utf8UnixPath::new("main.tex")).is_err());
+    assert!(!p.root.join("appdata").exists());
 }
 
 #[test]
 fn a_failed_article_leaves_no_stale_folder() {
     let p = project("article-fail", REAL_SIDECAR);
-    let base = p.out.join("articles");
-    let approvals = fresh_approvals("article-fail");
-    let r = article_bundle_in(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("nothere.tex"),
-        &base,
-        &approvals,
-    );
+    let base = p.cx.dirs().data.join("article-previews");
+    let r = article_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"));
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);
 }
@@ -3527,7 +3446,6 @@ fn pair_png(top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
 /// A poster renderer that lands an approved custom runtime's proposal: the
 /// light snapshot on the first run, the dark one on the second.
 struct Proposer {
-    base: PathBuf,
     light: Vec<u8>,
     dark: Vec<u8>,
 }
@@ -3540,7 +3458,7 @@ impl crate::widgets::poster::cache::PosterRenderer for Proposer {
     ) -> Vec<Result<crate::widgets::poster::PosterOutcome, String>> {
         reqs.iter()
             .map(|r| {
-                crate::widgets::poster::run_at(&self.base, cx, r, |job| {
+                crate::widgets::poster::run(cx, r, |job| {
                     use base64::Engine;
                     let bytes = if job.dark_init.is_some() {
                         &self.light
@@ -3561,13 +3479,11 @@ impl crate::widgets::poster::cache::PosterRenderer for Proposer {
 /// installed. Returns the lines it said.
 fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
     c.p.cx.set_poster_renderer(std::sync::Arc::new(Proposer {
-        base: c.base.clone(),
         light: light.to_vec(),
         dark: dark.to_vec(),
     }));
     let mut lines = Vec::new();
-    crate::widgets::poster::cache::before_compile_at(
-        &c.base,
+    crate::widgets::poster::cache::before_compile(
         &c.p.cx,
         &c.p.id,
         Utf8UnixPath::new("main.tex"),
@@ -3684,9 +3600,7 @@ fn a_scan_failed_runtime_is_poster_only_with_red_warnings() {
             .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
         &[],
     );
-    let base = crate::test_scratch::dir("bundle-rt-badcdn-appdata");
-    let _ = std::fs::remove_dir_all(&base);
-    let c = Custom { p, base };
+    let c = Custom { p };
     let d = dest(&c.p, "paper");
     let r = c.export(&d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
