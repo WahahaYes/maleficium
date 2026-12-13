@@ -12,7 +12,6 @@ use maleficium_core as core;
 use crate::Maleficium;
 use crate::describe::*;
 use crate::params::*;
-use crate::views::*;
 
 pub(crate) fn path_string(p: std::path::PathBuf) -> String {
     p.to_string_lossy().to_string()
@@ -168,9 +167,12 @@ impl Maleficium {
 
     #[tool(
         description = "Compile main_rel and read back everything about the run, in one place. `start` begins a job (defaulting to the app's main file when main_rel is absent) and returns its job id; `poll` waits for or reports the running job's lines so far; `cancel` stops a running job. `diagnostics`, `prechecks`, `output` and `log` read the last run's errors, pre-compile blockers, pdf stamp and engine log tail without compiling. `diagnostics` before any compile returns compiled:false with empty diagnostics; run `start` then `poll` first.",
-        meta = ui_meta(Some(COMPILE_VIEW_URI), &["model", "app"])
-    ,
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn paper(
         &self,
@@ -924,10 +926,8 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Look at the compiled PDF through SyncTeX or a rendered region: how the output shows a source position. `forward` maps a source line (tex_rel with line) to its PDF page; `inverse` maps a PDF position (page with x and y) to its source line; `snippet` returns the page and region where a source line, label or page landed, with its source lines (and a PNG when with_image is true). Needs a compiled main_rel; stale is true when sources changed after the compile.",
+        description = "Map between source and the compiled PDF through SyncTeX. `forward` maps a source line (tex_rel with line) to its PDF page; `inverse` maps a PDF position (page with x and y) to its source line. Needs a compiled main_rel.",
         output_schema = rmcp::handler::server::common::schema_for_output::<SyncViewOut>(),
-        meta = ui_meta(Some(SNIPPET_VIEW_URI), &["model", "app"])
-    ,
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     pub(crate) fn sync_view(
@@ -935,7 +935,6 @@ impl Maleficium {
         Parameters(p): Parameters<SyncViewParams>,
     ) -> Result<rmcp::model::CallToolResult, String> {
         self.tool("sync_view", || {
-            use base64::Engine as _;
             let value = match p.action {
                 SyncViewAction::Forward => {
                     let tex_rel = p.tex_rel.as_deref().ok_or_else(|| {
@@ -946,11 +945,9 @@ impl Maleficium {
                     })?;
                     p.reject(
                         &[
-                            ("label", p.label.is_some()),
                             ("page", p.page.is_some()),
                             ("x", p.x.is_some()),
                             ("y", p.y.is_some()),
-                            ("with_image", p.with_image.is_some()),
                         ],
                         "forward",
                     )?;
@@ -968,12 +965,7 @@ impl Maleficium {
                         "inverse requires `page`: the 1-based PDF page to map back".to_string()
                     })?;
                     p.reject(
-                        &[
-                            ("tex_rel", p.tex_rel.is_some()),
-                            ("line", p.line.is_some()),
-                            ("label", p.label.is_some()),
-                            ("with_image", p.with_image.is_some()),
-                        ],
+                        &[("tex_rel", p.tex_rel.is_some()), ("line", p.line.is_some())],
                         "inverse",
                     )?;
                     let hit = core::inverse(
@@ -986,62 +978,8 @@ impl Maleficium {
                     )?;
                     serde_json::to_value(&hit).map_err(|e| e.to_string())?
                 }
-                SyncViewAction::Snippet => {
-                    p.reject(&[("x", p.x.is_some()), ("y", p.y.is_some())], "snippet")?;
-                    let target = p.target()?;
-                    let s = core::snippet::snippet(
-                        &self.cx,
-                        &p.root_id,
-                        &p.main_rel,
-                        &target,
-                        p.with_image.unwrap_or(false),
-                    )?;
-                    let value = serde_json::to_value(&s).map_err(|e| e.to_string())?;
-                    if let Some(png) = &s.png {
-                        let data = base64::engine::general_purpose::STANDARD.encode(png);
-                        let mut result = rmcp::model::CallToolResult::structured(value);
-                        result
-                            .content
-                            .insert(0, rmcp::model::ContentBlock::image(data, "image/png"));
-                        return Ok(result);
-                    }
-                    value
-                }
             };
             Ok(rmcp::model::CallToolResult::structured(value))
-        })
-    }
-
-    #[tool(
-        description = "Re-render a page of main_rel's compiled PDF, or a band of it, as a PNG at another scale: the View's own refresh. `render` returns the PNG for page (or its region band); scale defaults to 2 and clamps to 0.5..3. App-only: the model reads page images through sync_view's snippet instead.",
-        output_schema = rmcp::handler::server::common::schema_for_output::<SyncRenderOut>(),
-        meta = ui_meta(Some(SNIPPET_VIEW_URI), &["app"])
-    ,
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
-    )]
-    pub(crate) fn sync_render(
-        &self,
-        Parameters(p): Parameters<SyncRenderParams>,
-    ) -> Result<rmcp::model::CallToolResult, String> {
-        self.tool("sync_render", || match p.action {
-            SyncRenderAction::Render => {
-                use base64::Engine as _;
-                let r = core::snippet::render_page(
-                    &self.cx,
-                    &p.root_id,
-                    &p.main_rel,
-                    narrow_u32(p.page, "page")?,
-                    p.region,
-                    p.scale,
-                )?;
-                let value = serde_json::to_value(&r).map_err(|e| e.to_string())?;
-                let mut result = rmcp::model::CallToolResult::structured(value);
-                let data = base64::engine::general_purpose::STANDARD.encode(&r.png);
-                result
-                    .content
-                    .insert(0, rmcp::model::ContentBlock::image(data, "image/png"));
-                Ok(result)
-            }
         })
     }
 

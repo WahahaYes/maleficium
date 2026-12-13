@@ -28,7 +28,6 @@ pub mod replace;
 pub mod runtime_author;
 pub mod runtimes;
 pub mod search;
-pub mod snippet;
 pub mod structure;
 pub mod synctex;
 pub mod templates;

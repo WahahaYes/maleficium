@@ -9,7 +9,6 @@ use crate::Maleficium;
 use crate::describe::*;
 use crate::params::*;
 use crate::tools::*;
-use crate::views::*;
 
 /// The adapter over a test core (scratch dirs).
 impl Default for Maleficium {
@@ -74,49 +73,6 @@ fn server_names_itself_with_the_app_version() {
     let info = rmcp::ServerHandler::get_info(&Maleficium::default()).server_info;
     assert_eq!(info.name, "maleficium");
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-}
-
-/// The MCP tools add nothing to core's confinement: every escape core
-/// refuses (and so the desktop command, a direct forward), the tool
-/// refuses with the same error.
-#[test]
-fn the_ui_extension_is_advertised_beside_resources() {
-    let caps = rmcp::ServerHandler::get_info(&Maleficium::default()).capabilities;
-    assert!(caps.resources.is_some() && caps.tools.is_some());
-    let ext = caps.extensions.expect("extensions");
-    assert!(ext.contains_key(UI_EXTENSION), "{ext:?}");
-}
-
-/// Only the sync tools and paper name a View; the re-render
-/// tool is hidden from the model, and paper's own readings
-/// (poll, cancel, diagnostics, prechecks, output, log) stay plain
-/// actions so text-only hosts see them as before.
-#[test]
-fn only_the_view_tools_carry_ui_meta() {
-    let tools = Maleficium::tool_router().list_all();
-    let ui = |t: &rmcp::model::Tool| {
-        t.meta
-            .as_ref()
-            .and_then(|m| m.get("ui").cloned())
-            .map(|v| v.to_string())
-    };
-    let mut with: Vec<_> = tools
-        .iter()
-        .filter(|t| ui(t).is_some())
-        .map(|t| t.name.to_string())
-        .collect();
-    with.sort();
-    assert_eq!(with, ["paper", "sync_render", "sync_view"]);
-    let get = |n: &str| ui(tools.iter().find(|t| t.name == n).unwrap()).unwrap();
-    assert!(get("sync_view").contains(SNIPPET_VIEW_URI) && get("sync_view").contains("model"));
-    assert_eq!(
-        get("sync_render"),
-        format!(r#"{{"resourceUri":"{SNIPPET_VIEW_URI}","visibility":["app"]}}"#)
-    );
-    assert_eq!(
-        get("paper"),
-        format!(r#"{{"resourceUri":"{COMPILE_VIEW_URI}","visibility":["model","app"]}}"#)
-    );
 }
 
 /// Grouped `widget` folds the three views of one reading: `list` the
@@ -818,49 +774,6 @@ fn widget_check_action_returns_approval_required_as_a_normal_result() {
     let _ = std::fs::remove_dir_all(&o.outdir);
 }
 
-/// Every embedded View is a whole html page that loads nothing from
-/// the network (the default Apps CSP would block it anyway).
-#[test]
-fn every_view_is_a_self_contained_page() {
-    assert_eq!(VIEWS.len(), 2);
-    for (uri, html) in VIEWS {
-        let html = html.trim_start().to_ascii_lowercase();
-        assert!(html.starts_with("<!doctype html>"), "{uri}");
-        assert!(
-            html.len() > 10_000,
-            "{uri}: the built View is missing or a stub"
-        );
-        for external in ["src=\"http", "href=\"http", "@import", "<link "] {
-            assert!(!html.contains(external), "{uri}: {external}");
-        }
-    }
-}
-
-/// Each View is served at its versioned URI as an MCP App page with a
-/// border and no csp; anything else under ui:// is not found.
-#[test]
-fn views_are_served_at_their_uris_and_nothing_else() {
-    for (uri, html) in VIEWS {
-        let served = serde_json::to_value(view_resource(uri).unwrap()).unwrap();
-        assert_eq!(served["uri"], *uri);
-        assert_eq!(served["mimeType"], UI_MIME);
-        assert_eq!(served["text"], *html);
-        assert_eq!(
-            served["_meta"],
-            serde_json::json!({ "ui": { "prefersBorder": true } })
-        );
-    }
-    assert!(COMPILE_VIEW_URI.ends_with("/v1"));
-    for unknown in [
-        "ui://maleficium/compile/v2",
-        "ui://maleficium/compile",
-        "ui://maleficium/nope/v1",
-        "file:///etc/passwd",
-    ] {
-        assert!(view_resource(unknown).is_err(), "{unknown}");
-    }
-}
-
 /// The dashboard's poll reports the phase and downloads it renders.
 #[test]
 fn progress_follows_phase_and_fetch_signals() {
@@ -880,34 +793,6 @@ fn progress_follows_phase_and_fetch_signals() {
     let json = serde_json::to_value(&p).unwrap();
     assert_eq!(json["phase"], "tex");
     assert!(json.get("detail").is_none(), "{json}");
-}
-
-#[test]
-fn sync_view_takes_exactly_one_target() {
-    let p = |tex_rel: Option<&str>, line, label: Option<&str>, page| SyncViewParams {
-        root_id: "r".into(),
-        action: SyncViewAction::Snippet,
-        main_rel: "main.tex".into(),
-        tex_rel: tex_rel.map(Into::into),
-        line,
-        label: label.map(Into::into),
-        page,
-        x: None,
-        y: None,
-        with_image: None,
-    };
-    assert!(p(Some("a.tex"), Some(3), None, None).target().is_ok());
-    assert!(p(None, None, Some("fig:x"), None).target().is_ok());
-    assert!(p(None, None, None, Some(2)).target().is_ok());
-    for bad in [
-        p(None, None, None, None),
-        p(Some("a.tex"), None, None, None),
-        p(None, Some(3), None, None),
-        p(Some("a.tex"), Some(3), Some("fig:x"), None),
-        p(None, None, Some("fig:x"), Some(1)),
-    ] {
-        assert!(bad.target().is_err(), "{bad:?}");
-    }
 }
 
 #[test]
@@ -955,11 +840,9 @@ fn synctex_adapters_reject_identically() {
             main_rel: main_rel.clone().into(),
             tex_rel: Some(tex_rel.into()),
             line: Some(1),
-            label: None,
             page: None,
             x: None,
             y: None,
-            with_image: None,
         };
         let mcp = m.sync_view(Parameters(base));
         let err = desktop
@@ -974,11 +857,9 @@ fn synctex_adapters_reject_identically() {
             main_rel: main_rel.clone().into(),
             tex_rel: None,
             line: None,
-            label: None,
             page: Some(1),
             x: None,
             y: None,
-            with_image: None,
         }));
         assert_eq!(mcp.as_ref().err(), desktop.as_ref().err());
         assert_eq!(
@@ -1247,18 +1128,16 @@ fn every_registered_tool_has_a_case_and_runs() {
             main_rel: "main.tex".into(),
             tex_rel: None,
             line: None,
-            label: None,
             page: None,
             x: None,
             y: None,
-            with_image: None,
         };
         match action {
             SyncViewAction::Forward => {
                 p.tex_rel = Some("main.tex".into());
                 p.line = Some(1);
             }
-            SyncViewAction::Inverse | SyncViewAction::Snippet => {
+            SyncViewAction::Inverse => {
                 p.page = Some(1);
             }
         }
@@ -1267,19 +1146,6 @@ fn every_registered_tool_has_a_case_and_runs() {
     // Never compiled: every view action fails like the core's.
     assert!(view(SyncViewAction::Forward).is_err());
     assert!(view(SyncViewAction::Inverse).is_err());
-    assert!(view(SyncViewAction::Snippet).is_err());
-
-    assert!(
-        m.sync_render(Parameters(SyncRenderParams {
-            root_id: "cov".into(),
-            action: SyncRenderAction::Render,
-            main_rel: "main.tex".into(),
-            page: 1,
-            region: None,
-            scale: None,
-        }))
-        .is_err()
-    );
 
     std::fs::write(dir.join("victim.txt"), "bye").unwrap();
     let unconfirmed = m.file_mutate(Parameters(FileMutateParams {
@@ -1528,7 +1394,6 @@ fn every_registered_tool_has_a_case_and_runs() {
         "export_write",
         "scaffold",
         "sync_view",
-        "sync_render",
         "structure",
         "search",
         "replace",
@@ -1950,8 +1815,7 @@ fn structure_validates_per_action() {
 /// Grouped `sync_view` validates per action: each view action names
 /// the target it needs and rejects the rest, before touching the
 /// project. An unknown action names the valid list with a did-you-mean
-/// hint. Every action only reads, so the tool stays honestly read-only
-/// and keeps the snippet View for the model.
+/// hint. Every action only reads, so the tool stays honestly read-only.
 #[test]
 fn sync_view_validates_per_action() {
     let tools = Maleficium::tool_router().list_all();
@@ -1976,16 +1840,7 @@ fn sync_view_validates_per_action() {
     assert_eq!(
         props,
         [
-            "action",
-            "label",
-            "line",
-            "main_rel",
-            "page",
-            "root_id",
-            "tex_rel",
-            "with_image",
-            "x",
-            "y"
+            "action", "line", "main_rel", "page", "root_id", "tex_rel", "x", "y"
         ]
     );
     assert_eq!(schema["additionalProperties"], false);
@@ -1997,11 +1852,9 @@ fn sync_view_validates_per_action() {
         main_rel: "main.tex".into(),
         tex_rel: None,
         line: None,
-        label: None,
         page: None,
         x: None,
         y: None,
-        with_image: None,
     };
     let call = |p: SyncViewParams| m.sync_view(Parameters(p));
 
@@ -2016,11 +1869,11 @@ fn sync_view_validates_per_action() {
     };
     assert!(err.contains("line"), "{err}");
     p.line = Some(10);
-    p.label = Some("fig:x".into());
+    p.page = Some(1);
     let Err(err) = call(p) else {
-        panic!("forward rejects a label");
+        panic!("forward rejects a page");
     };
-    assert!(err.contains("forward takes no `label`"), "{err}");
+    assert!(err.contains("forward takes no `page`"), "{err}");
 
     let mut p = base(SyncViewAction::Inverse);
     let Err(err) = call(p.clone()) else {
@@ -2034,14 +1887,6 @@ fn sync_view_validates_per_action() {
     };
     assert!(err.contains("inverse takes no `tex_rel`"), "{err}");
 
-    let mut p = base(SyncViewAction::Snippet);
-    p.page = Some(1);
-    p.x = Some(3.0);
-    let Err(err) = call(p) else {
-        panic!("snippet rejects a position");
-    };
-    assert!(err.contains("snippet takes no `x`"), "{err}");
-
     let err = serde_json::from_value::<SyncViewParams>(serde_json::json!({
         "root_id": "r", "action": "foward", "main_rel": "m.tex", "tex_rel": "a.tex", "line": 1,
     }))
@@ -2049,51 +1894,7 @@ fn sync_view_validates_per_action() {
     assert!(err.to_string().contains("did you mean `forward`?"), "{err}");
     assert!(
         serde_json::from_value::<SyncViewParams>(serde_json::json!({
-            "root_id": "r", "action": "snippet", "main_rel": "m.tex", "page": 1, "approve": true,
-        }))
-        .is_err()
-    );
-}
-
-/// `sync_render` keeps the re-render's contract across the split: it
-/// names the snippet View, stays hidden from the model, and renders the
-/// named page (or its region band) at the named scale. Per-action there
-/// is only `render`; anything else names it with a did-you-mean hint.
-#[test]
-fn sync_render_keeps_the_app_only_rerender() {
-    let tools = Maleficium::tool_router().list_all();
-    let t = tools
-        .iter()
-        .find(|t| t.name == "sync_render")
-        .expect("sync_render");
-    let a = t.annotations.as_ref().expect("annotations");
-    assert_eq!(a.read_only_hint, Some(true));
-    assert_eq!(a.destructive_hint, Some(false));
-    assert_eq!(a.idempotent_hint, Some(true));
-    assert_eq!(a.open_world_hint, Some(false));
-    assert!(t.output_schema.is_some());
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    let mut props: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    props.sort();
-    assert_eq!(
-        props,
-        ["action", "main_rel", "page", "region", "root_id", "scale"]
-    );
-    assert_eq!(schema["additionalProperties"], false);
-
-    let err = serde_json::from_value::<SyncRenderParams>(serde_json::json!({
-        "root_id": "r", "action": "rendr", "main_rel": "m.tex", "page": 1,
-    }))
-    .expect_err("a near-miss action fails");
-    assert!(err.to_string().contains("did you mean `render`?"), "{err}");
-    assert!(
-        serde_json::from_value::<SyncRenderParams>(serde_json::json!({
-            "root_id": "r", "action": "render", "main_rel": "m.tex", "page": 1, "wait_ms": 3,
+            "root_id": "r", "action": "inverse", "main_rel": "m.tex", "page": 1, "approve": true,
         }))
         .is_err()
     );
@@ -2392,9 +2193,9 @@ fn describe_reports_every_cluster_and_action() {
     );
 
     // The coverage case exercises describe beside the other tools.
-    let out = describe("sync_view", Some("snippet")).unwrap().0;
+    let out = describe("sync_view", Some("inverse")).unwrap().0;
     assert_eq!(out.cluster, "sync_view");
-    assert!(out.hints.iter().any(|h| h.contains("with_image")));
+    assert!(out.hints.iter().any(|h| h.contains("page")));
 }
 
 /// Grouped `search` validates per action: `search` needs `pattern`,
@@ -2802,11 +2603,11 @@ fn paper_validates_per_action() {
 /// Grouped tools stay under the token budget: every registered tool
 /// costs under 1000 tokens of input schema plus description (chars/4),
 /// so a later noun tool that creeps over fails here instead of in a
-/// rescan. The count is pinned at 16 tools.
+/// rescan. The count is pinned at 15 tools.
 #[test]
 fn grouped_tools_stay_under_token_budget() {
     let tools = Maleficium::tool_router().list_all();
-    assert_eq!(tools.len(), 16, "the server registers 16 tools");
+    assert_eq!(tools.len(), 15, "the server registers 15 tools");
     for t in &tools {
         let schema = serde_json::to_value(&*t.input_schema).unwrap().to_string();
         let desc = t.description.as_deref().unwrap_or("");
