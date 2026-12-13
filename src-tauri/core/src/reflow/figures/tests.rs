@@ -132,7 +132,7 @@ fn extensionless_references_resolve_like_latex() {
 #[test]
 fn an_extensionless_pdf_is_found_and_rasterized() {
     let (root, _) = project("noext-pdf");
-    write(&root, "plot.pdf", &crate::snippet::tests::tiny_pdf());
+    write(&root, "plot.pdf", &crate::raster::tests::tiny_pdf());
     let e = single(&img("plot"), &root, &Options::default());
     assert!(e.warnings.is_empty(), "{:?}", e.warnings);
     assert!(src_of(&e.html).starts_with("data:image/png;base64,"));
@@ -182,7 +182,7 @@ fn a_hostile_graphicspath_entry_is_dropped_with_a_warning() {
 #[test]
 fn pdf_figures_become_a_capped_png() {
     let (root, _) = project("pdf");
-    write(&root, "plot.pdf", &crate::snippet::tests::tiny_pdf());
+    write(&root, "plot.pdf", &crate::raster::tests::tiny_pdf());
     let e = single(&img("plot.pdf"), &root, &Options::default());
     assert!(e.warnings.is_empty(), "{:?}", e.warnings);
     let src = src_of(&e.html);
@@ -442,7 +442,7 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     write(&root, "a.png", PNG);
     write(&root, "copy/a-again.png", PNG);
     write(&root, "b.jpg", JPG);
-    write(&root, "p.pdf", &crate::snippet::tests::tiny_pdf());
+    write(&root, "p.pdf", &crate::raster::tests::tiny_pdf());
     let html = format!(
         "{}{}{}{}{}",
         img("a.png"),

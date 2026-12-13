@@ -26,7 +26,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Widget, WidgetRect, WidgetType};
+use crate::widgets::{Widget, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -1012,57 +1012,6 @@ fn json_number_or_string(v: &str) -> Value {
     }
 }
 
-/// The rendered region of a page, as a PNG: what a table's typeset rows look
-/// like in the pdf of record.
-fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result<Vec<u8>, String> {
-    use hayro::vello_cpu::Pixmap;
-    use hayro::vello_cpu::color::palette::css::WHITE;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let p = &pdf.pages()[page as usize - 1];
-        let (_, page_h) = p.render_dimensions();
-        // necro-allow rust/lossy-cast: f64 to f32 only rounds; hayro takes an f32 scale, and an out-of-range width is inf, scale 0, refused below
-        let width_pt = ((r.x1 - r.x0) as f32).max(1.0);
-        let scale = 2.0f32.min(1600.0 / width_pt);
-        let pixmap = hayro::PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: WHITE,
-        };
-        let full = hayro::render(
-            p,
-            &hayro::RenderCache::new(),
-            &hayro::hayro_interpret::InterpreterSettings::default(),
-            &hayro::RenderSettings::default(),
-            &pixmap,
-        );
-        let (w, h) = (full.width() as usize, full.height() as usize);
-        let scale_px = f64::from(scale);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let floor_px = |v: f64, hi: usize| ((v * scale_px).max(0.0) as usize).min(hi);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let ceil_px = |v: f64, hi: usize| ((v * scale_px).ceil().max(0.0) as usize).min(hi);
-        let page_h = f64::from(page_h);
-        let (x0, x1) = (floor_px(r.x0, w), ceil_px(r.x1, w));
-        let (y0, y1) = (floor_px(page_h - r.y1, h), ceil_px(page_h - r.y0, h));
-        if x1 <= x0 || y1 <= y0 {
-            return Err(format!("the widget's rect lies outside page {page}"));
-        }
-        let raw = full.data_as_u8_slice();
-        let mut buf = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-        for row in y0..y1 {
-            buf.extend_from_slice(&raw[row * w * 4 + x0 * 4..row * w * 4 + x1 * 4]);
-        }
-        let w16 = u16::try_from(x1 - x0)
-            .map_err(|_| format!("the widget crop on page {page} is too wide to encode"))?;
-        let h16 = u16::try_from(y1 - y0)
-            .map_err(|_| format!("the widget crop on page {page} is too tall to encode"))?;
-        Pixmap::from_parts(buf, w16, h16, hayro::vello_cpu::PixelMetadata::default())
-            .into_png()
-            .map_err(|e| format!("cannot encode the table crop: {e}"))
-    }))
-    .map_err(|_| format!("the renderer failed on page {page}"))?
-}
-
 /// The options a runtime receives: everything but the export-only keys,
 /// digits as numbers.
 pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
@@ -1368,7 +1317,8 @@ fn plan_widget(
             {
                 p.warn(BundleWarningKind::RuntimeDigestChanged, msg);
             }
-            let png = crop_png(pdf, w.page, &w.rect).map_err(|e| format!("widget {id}: {e}"))?;
+            let png = crate::raster::crop_png(pdf, w.page, &w.rect)
+                .map_err(|e| format!("widget {id}: {e}"))?;
             p.add_mem(poster_key.clone(), "png", png, inline_opt)?;
         }
     }

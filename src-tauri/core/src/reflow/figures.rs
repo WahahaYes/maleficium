@@ -275,7 +275,7 @@ impl Run<'_> {
         let (bytes, kind) = match sniff(&bytes) {
             Kind::Raster(k) => (bytes, k),
             Kind::Pdf => {
-                let png = crate::snippet::pdf_first_page_png(bytes, PDF_DPI, PDF_MAX_PX)
+                let png = crate::raster::pdf_first_page_png(bytes, PDF_DPI, PDF_MAX_PX)
                     .map_err(FigureReason::Failed)?;
                 (png, RasterKind::Png)
             }
