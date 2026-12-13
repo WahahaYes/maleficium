@@ -1,0 +1,85 @@
+# Windows only: the engine's C libraries from vcpkg, statically linked
+# (tectonic's TECTONIC_DEP_BACKEND=vcpkg; latexml's libxml2 and libxslt find
+# the same triplet through VCPKGRS_TRIPLET). The triplet links the C runtime
+# statically too, matching the engine's +crt-static
+# (src-tauri/engine/.cargo/config.toml), so no VC++ runtime is needed.
+# src-tauri/engine/vcpkg.json lists the ports and pins their versions with its
+# builtin-baseline. They install into the image's own tree
+# (C:\vcpkg\installed): the vcpkg crate those build scripts use only reads
+# $VCPKG_ROOT/installed, and libxml's runs `vcpkg list libxml2` there for the
+# version. Built packages go to vcpkg's binary cache, kept by actions/cache, so
+# a warm run unpacks ICU instead of building it. The key follows the manifest
+# (ports and baseline) and the runner image, whose compiler and CMake are part
+# of each package's ABI; a new image restores the last cache and rebuilds only
+# what changed. Run before the engine build, on a Windows runner.
+name: vcpkg
+description: Install the engine's Windows libraries from vcpkg, behind a binary cache
+inputs:
+  save:
+    description: Whether the binary cache may save (pushes to main or slim-core)
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: vcpkg environment
+      id: vcpkg
+      shell: pwsh
+      run: |
+        $bin = "$env:RUNNER_TEMP\vcpkg-bin"
+        New-Item -ItemType Directory -Force -Path $bin | Out-Null
+        "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+        "VCPKGRS_TRIPLET=x64-windows-static" >> $env:GITHUB_ENV
+        "TECTONIC_DEP_BACKEND=vcpkg" >> $env:GITHUB_ENV
+        "VCPKG_BINARY_SOURCES=clear;files,$bin,readwrite" >> $env:GITHUB_ENV
+        "bin=$bin" >> $env:GITHUB_OUTPUT
+        "key=vcpkg-bin-x64-windows-static-${{ hashFiles('src-tauri/engine/vcpkg.json') }}-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+    - name: vcpkg binary cache
+      id: vcpkg-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.vcpkg.outputs.bin }}
+        key: ${{ steps.vcpkg.outputs.key }}
+        restore-keys: |
+          vcpkg-bin-x64-windows-static-${{ hashFiles('src-tauri/engine/vcpkg.json') }}-
+          vcpkg-bin-x64-windows-static-
+    # Images ship different vcpkg checkouts. One older than the baseline lacks
+    # both the commit (for baseline.json) and the version entries vcpkg reads
+    # from its working tree, so it is moved to the baseline and re-bootstrapped
+    # for that commit's tool. A newer one already has both.
+    - name: vcpkg install
+      shell: pwsh
+      run: |
+        $root = $env:VCPKG_INSTALLATION_ROOT
+        $baseline = (Get-Content src-tauri/engine/vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+        git -C $root cat-file -e "$baseline^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+          git -C $root fetch --depth=1 origin $baseline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $root checkout --detach $baseline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$root\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+        & "$root\vcpkg" install --triplet x64-windows-static `
+          --x-manifest-root=src-tauri/engine "--x-install-root=$root\installed"
+    # A fallback restore brings archives for ABIs this run no longer uses (an
+    # older image or manifest). vcpkg does not touch an archive it restores
+    # from, so mtimes cannot tell; keep only the archives named <abi>.zip for
+    # an Abi: recorded in the installed tree's status.
+    - name: vcpkg binary cache prune
+      if: inputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $db = "$env:VCPKG_INSTALLATION_ROOT\installed\vcpkg"
+        $abis = @(Get-ChildItem "$db\status", "$db\updates" -File -Recurse -ErrorAction SilentlyContinue |
+          Select-String -Pattern '^Abi: (\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+        if ($abis.Count -eq 0) { throw "no Abi: entries under $db" }
+        Get-ChildItem "${{ steps.vcpkg.outputs.bin }}" -Filter *.zip -File -Recurse |
+          Where-Object { $abis -notcontains $_.BaseName } |
+          ForEach-Object { "prune $($_.Name)"; Remove-Item $_.FullName }
+    - name: vcpkg binary cache save
+      if: inputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.vcpkg.outputs.bin }}
+        key: ${{ steps.vcpkg.outputs.key }}
