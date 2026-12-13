@@ -8,7 +8,7 @@ Each harness is a script or folder in this directory. Shared helpers sit beside 
 
 Each script's header comment or docstring says what it proves, what it needs, and how to run it. Read it before running the script. Shell harnesses take no arguments. They print `ok:` or `FAIL:` per check and exit non-zero when a check misses.
 
-Most harnesses drive the `maleficium-mcp` sidecar over stdio and build it first. Those that compile through the engine need `sh scripts/build-engine.sh` to have run.
+Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `sh scripts/build-engine.sh` to have run.
 
 ## Display
 

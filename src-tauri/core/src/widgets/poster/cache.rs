@@ -1076,7 +1076,7 @@ pub struct ProcessRenderer {
 
 impl ProcessRenderer {
     /// The app binary: this program when it is the app (`maleficium --mcp`),
-    /// else `maleficium` beside it (the MCP sidecar's install layout).
+    /// else `maleficium` beside it (`maleficium-cli` in a cargo target dir).
     pub fn find() -> Option<Self> {
         let exe = std::env::current_exe().ok()?;
         let name = if cfg!(windows) {
