@@ -1,8 +1,8 @@
 #!/bin/sh
 # package.sh — build this host's release packages into one directory.
 #
-# The one build path: CI runs it on every OS, the Dockerfile runs it inside
-# Ubuntu 24.04, and release.sh build --host runs it on a release-ready host.
+# The one build path: CI runs it on every OS, and release.sh build runs it on
+# a release-ready host.
 #   Linux:   .deb + AppImage (the AppImage repacked without libwayland)
 #   macOS:   .dmg (ad-hoc signed; the host's own architecture)
 #   Windows: NSIS setup .exe (run from Git Bash or MSYS2)
@@ -52,7 +52,7 @@ BUNDLE="$ROOT/src-tauri/target/release/bundle"
 # A reused target dir still holds packages from earlier versions.
 rm -rf "$BUNDLE"
 # linuxdeploy and appimagetool are AppImages; hosts and containers without
-# FUSE (CI runners, Docker) must extract and run them instead of mounting.
+# FUSE (CI runners, containers) must extract and run them instead of mounting.
 export APPIMAGE_EXTRACT_AND_RUN=1
 # The AppImage packs with a pinned linuxdeploy plugin, not the one Tauri would
 # fetch from a moving release (scripts/appimage-plugin.sh).

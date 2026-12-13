@@ -15,12 +15,12 @@
 #       Rerunning resumes: an open PR is updated, a merged release is tagged,
 #       a pushed tag is watched. --no-push stops after the commit and keeps
 #       the worktree for inspection.
-#   release.sh build [--host] [--out DIR]
-#       Build this checkout's Linux packages locally (Docker, or this host
-#       with --host) to smoke before a release. Publishes nothing.
+#   release.sh build [--out DIR]
+#       Build this checkout's Linux packages on this host to smoke before a
+#       release. Publishes nothing.
 #
-# POSIX sh. Needs git, python3, npm, cargo and gh; build needs docker (or a
-# release-ready host with --host).
+# POSIX sh. Needs git, python3, npm, cargo and gh; build needs a
+# release-ready host.
 set -eu
 unset CDPATH
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -236,21 +236,15 @@ cmd_release() {
 }
 
 cmd_build() {
-    HOST=0; OUT="$ROOT/../maleficium-release"
+    OUT="$ROOT/../maleficium-release"
     while [ $# -gt 0 ]; do
         case "$1" in
-            --host) HOST=1; shift ;;
             --out) OUT="${2:-}"; shift 2 || usage ;;
             *) usage ;;
         esac
     done
     mkdir -p "$OUT"
-    if [ "$HOST" = 1 ]; then
-        sh "$ROOT/scripts/package.sh" --out "$OUT"
-    else
-        need docker
-        docker build --output "type=local,dest=$OUT" "$ROOT"
-    fi
+    sh "$ROOT/scripts/package.sh" --out "$OUT"
     say "packages in $OUT; smoke them with python3 e2e/package-smoke.py $OUT"
 }
 
