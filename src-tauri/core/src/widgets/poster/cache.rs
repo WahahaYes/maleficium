@@ -1064,12 +1064,13 @@ impl PosterRenderer for ProcessRenderer {
             Ok(r) => r,
             Err(e) => return all(e),
         };
-        run_process(&self.exe, &root, reqs, slot, cancelled).unwrap_or_else(all)
+        run_process(&self.exe, cx.dirs(), &root, reqs, slot, cancelled).unwrap_or_else(all)
     }
 }
 
 fn run_process(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     reqs: &[PosterRequest],
     slot: &Mutex<Option<Child>>,
@@ -1084,13 +1085,16 @@ fn run_process(
         .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
         .sum::<u64>()
         + PROCESS_SLACK_MS;
-    run_lines(exe, root, lines, budget, slot, cancelled)
+    run_lines(exe, dirs, root, lines, budget, slot, cancelled)
 }
 
 /// Runs the headless renderer over `root` with one request per line, and
-/// reads one outcome per line within `budget` ms.
+/// reads one outcome per line within `budget` ms. The child gets `dirs`
+/// through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the same approvals
+/// and compile outputs as this process.
 fn run_lines(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     lines: Vec<String>,
     budget: u64,
@@ -1102,6 +1106,8 @@ fn run_lines(
     let mut child = crate::quiet_command(exe)
         .arg("--render-posters")
         .arg(root)
+        .env("MFW_DATA_DIR", &dirs.data)
+        .env("MFW_CACHE_DIR", &dirs.cache)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
