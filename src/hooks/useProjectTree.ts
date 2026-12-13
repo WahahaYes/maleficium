@@ -92,7 +92,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       void checkExternal(batch.filter((ev) => ev.kind !== 'delete').map((ev) => ev.path));
       for (const ev of batch) {
         if (cancelled) return;
-        if (ev.path === workspace.get().active.path && ev.kind === 'delete') {
+        if (ev.path === workspace.get().active?.path && ev.kind === 'delete') {
           workspace.setStatus('deleted on disk: ' + ev.path);
           emit({
             scope: 'fs',
@@ -231,9 +231,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       message: m ? 'main file ' + m : 'no main file found in ' + canon,
       event: { action: 'main.resolved', root: canon, mainFile: m },
     });
-    // Open the main file on project select — the editor must never sit on
-    // stale untitled content while the tree shows a project. No main →
-    // keep the current editor as-is.
+    // Open the main file on project select. No main → no document open:
+    // the editor shows its empty pane.
     if (m) await handleSelect(m);
     // Compile on open, once the editor is populated, so the preview and
     // the article are current. `compile: false` (the first-launch tour)

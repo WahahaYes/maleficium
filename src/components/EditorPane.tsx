@@ -9,7 +9,8 @@ import BufferTabs from './BufferTabs';
 import EditorViewport from './EditorViewport';
 
 // The editor column: file caption + main-file chip, buffer tabs, the editor
-// (or a placeholder for a large or binary file).
+// (or a placeholder for a large or binary file). With no document open it
+// shows a one-line hint instead.
 export default function EditorPane({
   fileLabel,
   dirty,
@@ -24,8 +25,10 @@ export default function EditorPane({
   previewFile,
   viewport,
   fileName,
+  noDocumentHint,
 }: {
-  fileName: string;
+  /** The document showing; null when none is open. */
+  fileName: string | null;
   fileLabel: string;
   dirty: boolean;
   mainLabel: string;
@@ -34,10 +37,11 @@ export default function EditorPane({
   mainCandidates: string[];
   onPickMain: (path: string) => void;
   labelOf: (path: string) => string;
-  tabs: ComponentProps<typeof BufferTabs>;
+  tabs: Omit<ComponentProps<typeof BufferTabs>, 'active'>;
   largeFile: string | null;
   previewFile: string | null;
   viewport: ComponentProps<typeof EditorViewport>;
+  noDocumentHint: string;
 }) {
   // Anchor for the main-file tie-break menu.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -46,15 +50,17 @@ export default function EditorPane({
       sx={{ p: 2, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1, minWidth: 0 }}>
-        <Typography
-          variant="caption"
-          noWrap
-          sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
-          title={fileName}
-        >
-          {fileLabel}
-          {dirty ? ' ●' : ''}
-        </Typography>
+        {fileName ? (
+          <Typography
+            variant="caption"
+            noWrap
+            sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+            title={fileName}
+          >
+            {fileLabel}
+            {dirty ? ' ●' : ''}
+          </Typography>
+        ) : null}
         <Chip
           size="small"
           label={`main: ${mainLabel}`}
@@ -86,8 +92,12 @@ export default function EditorPane({
           </Menu>
         ) : null}
       </Box>
-      <BufferTabs {...tabs} />
-      {largeFile ? (
+      {fileName ? <BufferTabs {...tabs} active={fileName} /> : null}
+      {!fileName ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          {noDocumentHint}
+        </Typography>
+      ) : largeFile ? (
         <Typography variant="body2" sx={{ mt: 1 }}>
           Large file — not loaded into the editor ({largeFile}). Open externally to edit.
         </Typography>

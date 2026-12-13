@@ -176,7 +176,9 @@ export const COMMANDS = [
     label: 'Close File',
     chord: { key: 'w', mod: true },
     enabled: (ctx) => ctx.dirty || ctx.hasProject,
-    run: (g) => g.files.closeBuffer(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.files.closeBuffer(g.active.path);
+    },
   },
   {
     id: 'file.set-main',
@@ -184,7 +186,9 @@ export const COMMANDS = [
     group: 'file',
     label: 'Set as Main File',
     enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.setMain(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.files.setMain(g.active.path);
+    },
   },
   {
     id: 'file.reload',
@@ -324,7 +328,9 @@ export const COMMANDS = [
     group: 'file',
     label: 'Delete',
     enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.handleDelete(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.files.handleDelete(g.active.path);
+    },
   },
   {
     id: 'selection.select-all',
@@ -599,7 +605,9 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Compile This File',
     enabled: (ctx) => !ctx.compiling && ctx.isProjectFile,
-    run: (g) => g.compile.handleCompileFile(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.compile.handleCompileFile(g.active.path);
+    },
   },
   {
     id: 'tools.cancel',

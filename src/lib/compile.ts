@@ -198,7 +198,7 @@ export async function compileDiagnostics(
   try {
     return await request('compileDiagnostics', { rootId, mainRel });
   } catch {
-    // No log kept for this main file yet; callers fall back to the run's own output.
+    // No log kept for this main file yet: no diagnostics to show.
     return null;
   }
 }
