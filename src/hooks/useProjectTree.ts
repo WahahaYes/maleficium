@@ -291,8 +291,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
 
   // Restore-on-launch: the `?project=` preset wins, else the most recent
   // project that still resolves, else the welcome tour (opened without
-  // starting the engine download). Runs once; recents are pruned only when
-  // every one fails validation.
+  // starting the engine download). Runs once, and does nothing once the
+  // user has opened a project; recents are pruned only when every one fails
+  // validation.
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
@@ -318,6 +319,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
           return null;
         }
       });
+      // A project the user opened while the recents were checked wins.
+      if (workspace.get().project) return;
       if (target !== 'welcome') {
         await openRoot(target.open);
         return;
