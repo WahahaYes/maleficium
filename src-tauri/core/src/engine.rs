@@ -13,9 +13,8 @@ use maleficium_structure::{
 
 use super::{JobOutcome, JobStatus, MainOutputs};
 
-/// The bundle every compile resolves against: an immutable direct URL, never
-/// the relay redirect, so an upstream rotation cannot move it.
-pub const BUNDLE_URL: &str = "https://data1b.fullyjustified.net/tlextras-2022.0r0.tar";
+/// The bundle every compile resolves against, pinned in `pins.toml`.
+pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
 
 /// The bundle URL compiles use: `BUNDLE_URL`, except that a debug build
 /// honours `MALEFICIUM_DEV_BUNDLE_URL`, a local mirror of the same bytes for
@@ -33,8 +32,8 @@ pub fn bundle_url() -> String {
     BUNDLE_URL.to_string()
 }
 
-/// SHA-256 digest `BUNDLE_URL` must resolve to.
-pub const BUNDLE_DIGEST: &str = "6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c";
+/// SHA-256 digest `BUNDLE_URL` must resolve to, pinned in `pins.toml`.
+pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 
 /// The engine's cache for the pinned bundle: app-owned, beside the output
 /// shards, one directory per digest so its size can be reported and cleared.
@@ -158,8 +157,6 @@ pub struct Compiled {
     pub status: JobStatus,
     pub lines: Vec<CompileLine>,
     pub missing: Option<MissingDependency>,
-    /// The last run used only cached files.
-    pub cached_only: bool,
 }
 
 impl Compiled {
@@ -188,13 +185,11 @@ type RunOne<'a> = dyn for<'e> FnMut(
 /// nothing resolved, compile online at once; otherwise compile from the
 /// cache alone and fetch what it lacks with one online rerun. A file the
 /// bundle does not carry stops without fetching. An online attempt the
-/// engine blames on the network reads as offline. `networked` compiles
-/// online first, then proves the result from the cache alone.
+/// engine blames on the network reads as offline.
 pub fn compile(
     out: &MainOutputs,
     slot: &Mutex<Option<Child>>,
     timeout_secs: u64,
-    networked: bool,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<Compiled, String> {
     let cache = cache_dir();
@@ -210,26 +205,25 @@ pub fn compile(
     if let Err(e) = cleared {
         eprintln!("cannot clear the last TeX log {}: {e}", tex_log.display());
     }
-    compile_with(&cache, networked, on_line, &mut |mode, emit| {
+    compile_with(&cache, on_line, &mut |mode, emit| {
         run(out, &cache, mode, slot, timeout_secs, &mut *emit)
     })
 }
 
-/// The status lines that start another engine run within one compile. They
-/// stay in the compile's lines, so a reader of the kept log can tell the
+/// The status line that starts another engine run within one compile. It
+/// stays in the compile's lines, so a reader of the kept log can tell the
 /// runs apart.
 const TRY_ONLINE: &str = "trying online:";
-const VERIFY_OFFLINE: &str = "verifying offline:";
 
 /// The part of a kept engine log that the compile's last engine run wrote:
-/// earlier runs (a cached-only miss retried online, an online run before its
-/// offline check) were superseded, and their errors are not the document's.
+/// an earlier cached-only miss retried online was superseded, and its errors
+/// are not the document's.
 pub fn last_attempt(log: &str) -> &str {
     let mut start = 0;
     let mut at = 0;
     for line in log.split_inclusive('\n') {
         at += line.len();
-        if line.starts_with(TRY_ONLINE) || line.starts_with(VERIFY_OFFLINE) {
+        if line.starts_with(TRY_ONLINE) {
             start = at;
         }
     }
@@ -253,19 +247,12 @@ fn attempt_line(text: String) -> CompileLine {
 /// last run decides the outcome.
 fn compile_with(
     cache: &Path,
-    networked: bool,
     on_line: &mut dyn FnMut(&CompileLine),
     run_one: &mut RunOne<'_>,
 ) -> Result<Compiled, String> {
     let mut mode = CacheMode::CachedOnly;
-    let mut verify = networked;
     let mut every_line: Vec<CompileLine> = Vec::new();
-    if verify {
-        on_line(&status_line(String::from(
-            "making available offline: fetching everything this document needs",
-        )));
-        mode = CacheMode::Online;
-    } else if check_digest(cache) == DigestCheck::Unresolved {
+    if check_digest(cache) == DigestCheck::Unresolved {
         on_line(&CompileLine {
             signal: Some(LineSignal::Phase {
                 phase: CompilePhase::FirstCompile,
@@ -276,7 +263,6 @@ fn compile_with(
         mode = CacheMode::Online;
     }
     loop {
-        let automatic = !verify && mode == CacheMode::Online;
         let (status, lines) = run_one(mode, on_line)?;
         every_line.extend(lines.iter().cloned());
         let in_bundle = |f: &str| bundle_files(cache).is_none_or(|names| names.contains(f));
@@ -292,14 +278,6 @@ fn compile_with(
             missing.as_ref().map(|m| m.reason),
             Some(MissingReason::NotCached | MissingReason::CacheEmpty)
         );
-        if verify && mode == CacheMode::Online && status == JobStatus::Success {
-            let line = status_line(format!("{VERIFY_OFFLINE} compiling from cached files only"));
-            on_line(&line);
-            every_line.push(line);
-            verify = false;
-            mode = CacheMode::CachedOnly;
-            continue;
-        }
         if mode == CacheMode::CachedOnly && refetch {
             let what = missing
                 .as_ref()
@@ -317,7 +295,7 @@ fn compile_with(
                 MissingReason::BundleUnreachable | MissingReason::FetchFailed
             )
         });
-        if automatic && unreachable {
+        if mode == CacheMode::Online && unreachable {
             on_line(&status_line(String::from(
                 "offline: the online attempt failed",
             )));
@@ -339,7 +317,6 @@ fn compile_with(
             status,
             lines: every_line,
             missing,
-            cached_only: mode == CacheMode::CachedOnly,
         });
     }
 }
@@ -470,7 +447,6 @@ mod tests {
             status: JobStatus::Failed,
             lines: vec![line],
             missing: None,
-            cached_only: false,
         };
         let text = crate::compile::failure_text(&c);
         assert!(text.contains("the engine exited with code 3"), "{text}");
@@ -617,14 +593,12 @@ mod tests {
 
     fn flow(
         cache: &Path,
-        networked: bool,
         runs: Vec<(JobStatus, Vec<CompileLine>)>,
     ) -> (Vec<CacheMode>, Vec<CompileLine>, Compiled) {
         let seen = Mutex::new(Vec::new());
         let mut emitted = Vec::new();
         let c = compile_with(
             cache,
-            networked,
             &mut |l| emitted.push(l.clone()),
             &mut scripted(runs, &seen),
         )
@@ -657,7 +631,6 @@ mod tests {
         let cache = resolved_cache("refetch");
         let (modes, emitted, c) = flow(
             &cache,
-            false,
             vec![
                 (JobStatus::Failed, cached_only_miss("booktabs.sty")),
                 (JobStatus::Failed, no_transit_attempt("booktabs.sty")),
@@ -689,18 +662,13 @@ mod tests {
                 reason: MissingReason::NotCached,
             })
         );
-        assert!(!c.cached_only);
     }
 
     #[test]
     fn an_empty_cache_is_tried_online_then_read_as_cache_empty() {
         let cache = scratch_cache("empty");
         assert_eq!(check_digest(&cache), DigestCheck::Unresolved);
-        let (modes, emitted, c) = flow(
-            &cache,
-            false,
-            vec![(JobStatus::Failed, unreachable_bundle())],
-        );
+        let (modes, emitted, c) = flow(&cache, vec![(JobStatus::Failed, unreachable_bundle())]);
         assert_eq!(modes, vec![CacheMode::Online]);
         let texts: Vec<&str> = emitted.iter().map(|l| l.text.as_str()).collect();
         assert!(
@@ -723,7 +691,6 @@ mod tests {
         let cache = resolved_cache("recover");
         let (modes, _, c) = flow(
             &cache,
-            false,
             vec![
                 (JobStatus::Failed, cached_only_miss("booktabs.sty")),
                 (
@@ -735,7 +702,6 @@ mod tests {
         assert_eq!(modes, vec![CacheMode::CachedOnly, CacheMode::Online]);
         assert_eq!(c.status, JobStatus::Success);
         assert_eq!(c.missing, None);
-        assert!(!c.cached_only);
         // The kept lines mark the retry, so the log's last run is the online
         // one alone: the superseded miss is not the document's error.
         let kept = c.texts().join("\n");
@@ -744,31 +710,10 @@ mod tests {
 
     #[test]
     fn last_attempt_is_the_log_after_the_last_rerun() {
-        let log = "error: a\ntrying online: fetching x\nerror: b\nverifying offline: y\nnote: c";
+        let log =
+            "error: a\ntrying online: fetching x\nerror: b\ntrying online: fetching y\nnote: c";
         assert_eq!(last_attempt(log), "note: c");
         assert_eq!(last_attempt("note: one run"), "note: one run");
         assert_eq!(last_attempt("error: a\ntrying online: fetching x"), "");
-    }
-
-    #[test]
-    fn an_explicit_networked_run_keeps_the_engines_verdict() {
-        let cache = scratch_cache("explicit");
-        let (modes, emitted, c) = flow(
-            &cache,
-            true,
-            vec![(JobStatus::Failed, unreachable_bundle())],
-        );
-        assert_eq!(modes, vec![CacheMode::Online]);
-        assert!(
-            !emitted.iter().any(|l| l.text.starts_with("offline:")),
-            "no fallback: the run was asked to be online"
-        );
-        assert_eq!(
-            c.missing,
-            Some(MissingDependency {
-                file: None,
-                reason: MissingReason::BundleUnreachable,
-            })
-        );
     }
 }

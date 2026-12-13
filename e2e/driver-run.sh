@@ -1,5 +1,5 @@
 #!/bin/bash
-# Driver-driven run over the stdio sidecar. Spawns `maleficium-mcp`, scripts
+# Driver-driven run over stdio MCP. Spawns `maleficium-cli --mcp`, scripts
 # grant -> compile -> poll -> synctex -> delete -> undo over JSON-RPC against
 # a scratch copy of e2e/fixtures/simple/, then asserts porcelain discipline +
 # artifact homes.
@@ -16,7 +16,7 @@ set -euo pipefail
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Honor a shared target dir (e.g. worktree runs reuse the main checkout's
 # build cache via CARGO_TARGET_DIR): the binary lives where cargo put it.
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"
 FIXTURE="$DEVROOT/e2e/fixtures/simple"
 SCRATCH="$(mktemp -d /tmp/maleficium-driver-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -25,11 +25,11 @@ fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "ok: $1"; }
 
 # Build what this checkout says, never trust a leftover binary: a pinned
-# worktree run otherwise drives whatever mcp the target dir last held.
+# worktree run otherwise drives whatever server the target dir last held.
 # A no-op when fresh.
-cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp \
-  || fail "cannot build maleficium-mcp"
-[ -x "$BIN" ] || fail "sidecar missing after build: $BIN"
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium-cli \
+  || fail "cannot build maleficium-cli"
+[ -x "$BIN" ] || fail "maleficium-cli missing after build: $BIN"
 
 if [ -n "${MCP_ROOT_OVERRIDE:-}" ]; then
   # Drive a caller-owned tree in place (e.g. pre-warming the engine
@@ -56,11 +56,9 @@ export DEVROOT
 # output shards: keep it in OS tmp, reused across runs so only the first run
 # pays the cold bundle download.
 export XDG_CACHE_HOME="${DRIVER_CACHE:-${TMPDIR:-/tmp}/maleficium-driver-cache-$(id -u)}"
-# App data (trash, readiness records) is per run: the scratch dir holds it.
+# App data (trash) is per run: the scratch dir holds it.
 export XDG_DATA_HOME="$SCRATCH/data"
-ENGINE_RS="$DEVROOT/src-tauri/core/src/engine.rs"
-BUNDLE_DIGEST="$(sed -n 's/^pub const BUNDLE_DIGEST: &str = "\([0-9a-f]*\)";/\1/p' "$ENGINE_RS")"
-[ -n "$BUNDLE_DIGEST" ] || fail "pinned bundle digest not found in $ENGINE_RS"
+BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
 export ENGINE_CACHE="$XDG_CACHE_HOME/io.github.wahahayes.maleficium/maleficium-tectonic/$BUNDLE_DIGEST"
 export BUNDLE_DIGEST
 # A cold cache means the first compile downloads the bundle's support files
@@ -182,7 +180,7 @@ def flat(result):
     ok, r = result
     return {"ok": True, **r} if ok else {"ok": False, "error": r}
 
-mcp = McpClient([BIN], "driver")
+mcp = McpClient([BIN, "--mcp"], "driver")
 p = mcp.p
 def call(name, args):
     return flat(mcp.tool(name, args))
@@ -402,9 +400,9 @@ else:
     check("cold compile resolves the bundle online first", first_lines[:1] == ["first compile: downloading TeX support files"] and "note: using only cached resource files" not in first_lines and any(l.startswith("note: downloading ") for l in first_lines), str(first_lines[:3]))
 
 def session(env, offline):
-    # A second sidecar with its own cache home; offline ones run in a fresh
+    # A second server with its own cache home; offline ones run in a fresh
     # network namespace (no routes, so the engine cannot fetch).
-    argv = (["unshare", "-rn"] if offline else []) + [BIN]
+    argv = (["unshare", "-rn"] if offline else []) + [BIN, "--mcp"]
     client = McpClient(argv, "driver", env=env)
     q = client.p
     def tool(name, args):
@@ -445,14 +443,10 @@ else:
     check("offline session grants the project", granted)
     r = compile_doc("main.tex")
     check("true-offline recompile succeeds from the cache", r.get("status") == "success" and bool(r.get("pdf_url")), str(r)[:300])
-    rd = tool("paper", {"action": "readiness", "root_id": "off"})
-    check("an offline recompile makes the project ready offline", rd.get("state") == "ready" and rd.get("needs") == [], str(rd))
     r = compile_doc("pkg.tex")
     check("offline: an uncached bundle package is not-cached", r.get("status") == "failed" and r.get("missing") == {"file": pick + ".sty", "reason": "not-cached"}, str(r.get("missing")) + " " + str(r.get("log"))[:200])
     d = tool("paper", {"action": "diagnostics", "root_id": "off", "main_rel": "pkg.tex"})
     check("diagnostics report the missing dependency", d.get("missing") == {"file": pick + ".sty", "reason": "not-cached"}, str(d)[:300])
-    rd = tool("paper", {"action": "readiness", "root_id": "off"})
-    check("readiness names what needs network", rd.get("state") == "needs-network" and rd.get("needs") == [pick + ".sty"], str(rd))
     r = compile_doc("nib.tex")
     check("offline: a package outside the bundle is not-in-bundle", r.get("status") == "failed" and r.get("missing") == {"file": "nonexistentpkgxyz.sty", "reason": "not-in-bundle"}, str(r.get("missing")))
     q.kill()
@@ -464,19 +458,6 @@ else:
     r = compile_doc("pkg.tex")
     lines = r.get("lines") or []
     check("online: a cache miss is fetched by one online rerun", r.get("status") == "success" and "note: using only cached resource files" in lines and ("note: downloading " + pick + ".sty") in lines, str(r)[:300])
-    rd = tool("paper", {"action": "readiness", "root_id": "off"})
-    check("an online success leaves readiness unverified", rd.get("state") == "unverified", str(rd))
-    j = tool("paper", {"action": "start", "root_id": "off", "main_rel": "pkg.tex", "networked": True}).get("job_id") or ""
-    r = {"status": "running"}
-    for _ in range(60):
-        time.sleep(1)
-        r = tool("paper", {"action": "poll", "job_id": j, "tail_lines": 400})
-        if r.get("status") != "running":
-            break
-    lines = r.get("lines") or []
-    check("make available offline: one networked compile, then a cached-only proof", r.get("status") == "success" and lines.index("verifying offline: compiling from cached files only") < max(i for i, l in enumerate(lines) if l == "note: using only cached resource files"), str(lines[:4]))
-    rd = tool("paper", {"action": "readiness", "root_id": "off"})
-    check("make available offline leaves the project ready offline", rd.get("state") == "ready", str(rd))
     q.kill()
 
     q, tool, compile_doc, granted = session(env, offline=True)

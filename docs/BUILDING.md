@@ -4,14 +4,6 @@ Release targets are Linux x86_64 (`.deb` and AppImage), macOS aarch64 and x86_64
 
 Every route ends in the same script, `scripts/package.sh`, which builds this host's packages into `out/`. Toolchain pins live in `rust-toolchain.toml` and `.nvmrc`.
 
-## Docker (reproducible Linux)
-
-```sh
-docker build --output type=local,dest=../maleficium-release .
-```
-
-This runs `package.sh` on Ubuntu 24.04 and writes the `.deb` and `.AppImage` into `../maleficium-release/`. Ubuntu 24.04 is the oldest base the packages support, because the bundled Tectonic needs glibc 2.39. Later builds reuse the dependency layers and a Cargo cache.
-
 ## On the host
 
 ### Toolchain
@@ -22,7 +14,7 @@ This runs `package.sh` on Ubuntu 24.04 and writes the `.deb` and `.AppImage` int
 
 ### Linux
 
-On Ubuntu 24.04 or newer, or Debian 13 or newer, install the packages CI and the Dockerfile use:
+On Ubuntu 24.04 or newer, or Debian 13 or newer, install the packages CI uses:
 
 ```sh
 xargs -a scripts/linux-deps.txt sudo apt-get install -y --no-install-recommends
@@ -32,7 +24,7 @@ The engine links ICU, freetype, fontconfig, graphite2, libpng, libxml2 and libxs
 
 On Fedora or Arch, install the [Tauri 2 Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), plus git, python3, graphite2 and a static zlib (Fedora: `zlib-ng-compat-static`).
 
-A host build links against the host's glibc. For packages meant for other machines, use Docker or CI.
+A host build links against the host's glibc. For packages meant for other machines, use CI: it builds on Ubuntu 24.04, the oldest base the packages support, because the bundled Tectonic needs glibc 2.39.
 
 ### macOS
 
@@ -40,7 +32,7 @@ Install Xcode Command Line Tools (`xcode-select --install`) and git, plus the en
 
 ### Windows
 
-Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports are listed in `scripts/vcpkg-ports.txt`; the triplet and environment variables are wired in `.github/workflows/build.yml`.
+Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/workflows/build.yml`.
 
 ### Build
 
@@ -52,7 +44,7 @@ sh scripts/package.sh             # packages land in out/
 
 `build-engine.sh` builds `maleficium-engine` into `src-tauri/binaries/` and smoke-tests it. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar.
 
-`build-engine.sh` then generates latexml's format dumps into `src-tauri/resources/dumps/`, which the app bundles as resources. The dumps come from the TeX bundle pinned in `src-tauri/core/src/engine.rs`, so the first run needs the network for a couple of minutes. They are valid for one latexml version and one bundle pin. `scripts/dumps-key.sh` names that pair, and an unchanged pair is not regenerated.
+`build-engine.sh` then generates latexml's format dumps into `src-tauri/resources/dumps/`, which the app bundles as resources. The dumps come from the TeX bundle pinned in `pins.toml`, so the first run needs the network for a couple of minutes. They are valid for one latexml version and one bundle pin. `scripts/dumps-key.sh` names that pair, and an unchanged pair is not regenerated.
 
 `package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
 
@@ -86,7 +78,7 @@ npm run check                     # lint, format, types, vitest, cargo fmt/clipp
 python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 ```
 
-`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks the first launch. On Linux it needs Docker. See [e2e/README.md](../e2e/README.md).
+`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks the first launch. On Linux it installs them in a fresh container. See [e2e/README.md](../e2e/README.md).
 
 ## CI
 
@@ -123,4 +115,4 @@ Options and behavior:
 - Rerunning resumes where a run stopped. On a failed check it prints the failing steps and says whether to rerun or fix.
 - It refuses a version number written into app source or docs (`scripts/release-meta.py stale`, also run in CI). The app reads its version from `package.json` at build time.
 
-`sh scripts/release.sh build [--host] [--out DIR]` builds this checkout's Linux packages, in Docker or with `--host` on this machine, to smoke with `e2e/package-smoke.py` before a release. It publishes nothing.
+`sh scripts/release.sh build [--out DIR]` builds this checkout's Linux packages on this machine, to smoke with `e2e/package-smoke.py` before a release. It publishes nothing.

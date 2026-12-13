@@ -1,5 +1,5 @@
 #!/bin/bash
-# Widget approval run over the stdio sidecar. Spawns `maleficium-mcp`,
+# Widget approval run over stdio MCP. Spawns `maleficium-cli --mcp`,
 # compiles a scratch copy of e2e/fixtures/interactive/, then checks the
 # approval boundary end to end: widget status and check report the
 # html widget as approval_required (a normal result, never an error) with
@@ -11,16 +11,16 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"
 FIXTURE="$DEVROOT/e2e/fixtures/interactive"
 SCRATCH="$(mktemp -d /tmp/maleficium-approval-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
 fail() { echo "FAIL: $1"; exit 1; }
 
-cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp \
-  || fail "cannot build maleficium-mcp"
-[ -x "$BIN" ] || fail "sidecar missing after build: $BIN"
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium-cli \
+  || fail "cannot build maleficium-cli"
+[ -x "$BIN" ] || fail "maleficium-cli missing after build: $BIN"
 
 cp -r "$FIXTURE" "$SCRATCH/proj"
 cp "$DEVROOT/embed-runtime/tex/maleficium-interactive.sty" "$SCRATCH/proj/"
@@ -35,9 +35,7 @@ export MCP_BIN="$BIN" MCP_ROOT="$ROOT" DEVROOT SCRATCH
 export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
 # The app data dir (approval store, event log) is this run's own.
 export XDG_DATA_HOME="$SCRATCH/data"
-ENGINE_RS="$DEVROOT/src-tauri/core/src/engine.rs"
-BUNDLE_DIGEST="$(sed -n 's/^pub const BUNDLE_DIGEST: &str = "\([0-9a-f]*\)";/\1/p' "$ENGINE_RS")"
-[ -n "$BUNDLE_DIGEST" ] || fail "pinned bundle digest not found in $ENGINE_RS"
+BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
 if [ -f "$XDG_CACHE_HOME/io.github.wahahayes.maleficium/maleficium-tectonic/$BUNDLE_DIGEST/bundles/data/$BUNDLE_DIGEST.index" ]; then
   export POLL_ROUNDS=40
 else
@@ -59,7 +57,7 @@ def check(name, cond, detail=""):
 sys.path.insert(0, os.path.join(os.environ["DEVROOT"], "e2e"))
 from mcp_client import McpClient
 
-mcp = McpClient([BIN], "approval")
+mcp = McpClient([BIN, "--mcp"], "approval")
 
 def raw(name, args):
     """The whole tools/call response: result (with isError) or a protocol error."""

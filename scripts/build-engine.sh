@@ -7,7 +7,7 @@
 # pinned by src-tauri/engine/rust-toolchain.toml. The build needs a few GB of
 # RAM: cap it with CARGO_BUILD_JOBS on a small machine.
 # Then the latexml format dumps (`maleficium-engine dump`, from the bundle pinned
-# in src-tauri/core/src/engine.rs) into src-tauri/resources/dumps/, which the
+# in pins.toml) into src-tauri/resources/dumps/, which the
 # app bundles as resources; they are stamped with scripts/dumps-key.sh so an
 # unchanged pin is not regenerated (CI caches that directory). Generating them
 # needs the network (about 11 MB of bundle files, a couple of minutes).
@@ -188,7 +188,7 @@ fetching() {
     done
 }
 dumps_key=$(sh "$ROOT/scripts/dumps-key.sh") || die "cannot read the dump key"
-bundle_url=$(sh "$ROOT/scripts/dumps-key.sh" url) || die "cannot read the bundle pin"
+bundle_url=$(sh "$ROOT/scripts/pins.sh" bundle.url) || die "cannot read the bundle pin"
 if [ "$(cat "$DUMPS/.stamp" 2>/dev/null)" = "$dumps_key" ] && ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1; then
     say "dumps up to date ($dumps_key)"
 else

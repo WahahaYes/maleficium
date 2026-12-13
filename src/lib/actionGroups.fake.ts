@@ -49,7 +49,6 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
     compile: {
       compile: vi.fn(),
       handleCompileFile: vi.fn(),
-      makeOffline: vi.fn(),
       openPrecheck: vi.fn(),
       autoCompile: true,
       setAutoCompile: vi.fn(),

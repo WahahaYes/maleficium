@@ -25,9 +25,9 @@ without a network. With \textbf{Tools $\rightarrow$ Auto-Compile on Save}
 on, every save recompiles.
 
 \section{Work offline}
-The badge in the status bar says whether a project compiles offline.
-\textbf{Tools $\rightarrow$ Make Available Offline} fetches everything a
-document needs while you still have a connection.
+The first compile fetches what it needs; later ones work offline. When a
+document starts using a package the cache lacks, the next compile fetches
+it once, then works offline again.
 
 \section{Jump between source and PDF}
 Click the PDF to jump to the line that made it, or press

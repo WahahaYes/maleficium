@@ -63,8 +63,8 @@ async fn run_stdio() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The stdio server until the client hangs up: `maleficium-mcp` and
-/// `maleficium --mcp` both land here.
+/// The stdio server until the client hangs up: `maleficium --mcp` and
+/// `maleficium-cli --mcp` both land here.
 pub fn serve_stdio() -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

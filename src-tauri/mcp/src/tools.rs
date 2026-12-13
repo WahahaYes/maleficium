@@ -167,7 +167,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Compile main_rel and read back everything about the run, in one place. `start` begins a job (defaulting to the app's main file when main_rel is absent) and returns its job id; `poll` waits for or reports the running job's lines so far; `cancel` stops a running job. `diagnostics`, `prechecks`, `readiness`, `output` and `log` read the last run's errors, pre-compile blockers, offline state, pdf stamp and engine log tail without compiling. `diagnostics` before any compile returns compiled:false with empty diagnostics; run `start` then `poll` first.",
+        description = "Compile main_rel and read back everything about the run, in one place. `start` begins a job (defaulting to the app's main file when main_rel is absent) and returns its job id; `poll` waits for or reports the running job's lines so far; `cancel` stops a running job. `diagnostics`, `prechecks`, `output` and `log` read the last run's errors, pre-compile blockers, pdf stamp and engine log tail without compiling. `diagnostics` before any compile returns compiled:false with empty diagnostics; run `start` then `poll` first.",
         meta = ui_meta(Some(COMPILE_VIEW_URI), &["model", "app"])
     ,
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
@@ -220,7 +220,6 @@ impl Maleficium {
                         &self.cx,
                         root_id,
                         &rel,
-                        p.networked.unwrap_or(false),
                         core::compile::COMPILE_TIMEOUT_SECS,
                     )?;
                     Ok(Json(PaperOut::Started(CompileRunOut {
@@ -232,7 +231,6 @@ impl Maleficium {
                     for (name, set) in [
                         ("root_id", p.root_id.is_some()),
                         ("main_rel", p.main_rel.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("max", p.max.is_some()),
                     ] {
                         if set {
@@ -269,7 +267,6 @@ impl Maleficium {
                     for (name, set) in [
                         ("root_id", p.root_id.is_some()),
                         ("main_rel", p.main_rel.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("tail_lines", p.tail_lines.is_some()),
                         ("wait_ms", p.wait_ms.is_some()),
                         ("max", p.max.is_some()),
@@ -289,7 +286,6 @@ impl Maleficium {
                 PaperAction::Diagnostics => {
                     for (name, set) in [
                         ("job_id", p.job_id.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("tail_lines", p.tail_lines.is_some()),
                         ("wait_ms", p.wait_ms.is_some()),
                     ] {
@@ -316,7 +312,6 @@ impl Maleficium {
                 PaperAction::Prechecks => {
                     for (name, set) in [
                         ("job_id", p.job_id.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("tail_lines", p.tail_lines.is_some()),
                         ("wait_ms", p.wait_ms.is_some()),
                         ("max", p.max.is_some()),
@@ -337,32 +332,9 @@ impl Maleficium {
                         core::structure::precompile_checks(&self.cx, root_id, main_rel)?,
                     )))
                 }
-                PaperAction::Readiness => {
-                    for (name, set) in [
-                        ("job_id", p.job_id.is_some()),
-                        ("main_rel", p.main_rel.is_some()),
-                        ("networked", p.networked.is_some()),
-                        ("tail_lines", p.tail_lines.is_some()),
-                        ("wait_ms", p.wait_ms.is_some()),
-                        ("max", p.max.is_some()),
-                    ] {
-                        if set {
-                            return Err(format!(
-                                "readiness takes only `root_id`; remove `{name}`"
-                            ));
-                        }
-                    }
-                    let root_id = p.root_id.as_deref().ok_or_else(|| {
-                        "readiness requires `root_id`: the granted project to assess".to_string()
-                    })?;
-                    Ok(Json(PaperOut::Readiness(core::compile::offline_readiness(
-                        &self.cx, root_id,
-                    )?)))
-                }
                 PaperAction::Output => {
                     for (name, set) in [
                         ("job_id", p.job_id.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("tail_lines", p.tail_lines.is_some()),
                         ("wait_ms", p.wait_ms.is_some()),
                         ("max", p.max.is_some()),
@@ -387,7 +359,6 @@ impl Maleficium {
                 PaperAction::Log => {
                     for (name, set) in [
                         ("job_id", p.job_id.is_some()),
-                        ("networked", p.networked.is_some()),
                         ("tail_lines", p.tail_lines.is_some()),
                         ("wait_ms", p.wait_ms.is_some()),
                     ] {

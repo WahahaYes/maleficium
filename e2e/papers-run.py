@@ -13,14 +13,14 @@ the run is a ratchet:
   - an expected fail that passes is progress: the run also fails, so the
     expectation gets flipped to "pass" and the gain is locked in.
 
-Each paper is copied to a scratch dir and compiled over the MCP sidecar, the
+Each paper is copied to a scratch dir and compiled over MCP (`--mcp`), the
 same path an agent takes. The engine cache persists across runs (PAPERS_CACHE,
 default /var/tmp/maleficium-papers-cache-<uid>), so only the first run
 downloads TeX support files. Needs network on a cold cache.
 
 Usage:
   python3 e2e/papers-run.py [--bin PATH] [--paper NAME ...] [--json OUT]
-Without --bin it builds and uses the maleficium-mcp sidecar.
+Without --bin it builds and uses maleficium-cli.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -37,12 +37,12 @@ def say(msg):
     print("papers: " + msg, flush=True)
 
 
-def build_sidecar():
+def build_cli():
     target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
     env = dict(os.environ, PATH=os.path.expanduser("~/.cargo/bin") + os.pathsep + os.environ.get("PATH", ""))
     subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(ROOT, "Cargo.toml"),
-                    "-p", "maleficium", "--bin", "maleficium-mcp"], check=True, env=env)
-    return os.path.join(target, "debug", "maleficium-mcp" + (".exe" if os.name == "nt" else ""))
+                    "-p", "mfw-cli", "--bin", "maleficium-cli"], check=True, env=env)
+    return os.path.join(target, "debug", "maleficium-cli" + (".exe" if os.name == "nt" else ""))
 
 
 def load_papers(names):
@@ -135,7 +135,7 @@ def print_diagnostics(r):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--bin", help="MCP server to drive (default: build maleficium-mcp)")
+    ap.add_argument("--bin", help="maleficium binary to drive with --mcp (default: build maleficium-cli)")
     ap.add_argument("--paper", action="append", default=[], help="only this paper (repeatable)")
     ap.add_argument("--json", help="also write the results, every diagnostic included, here")
     ap.add_argument("--brief", action="store_true", help="scoreboard only, without each paper's diagnostics")
@@ -144,9 +144,7 @@ def main():
     papers = load_papers(a.paper)
     if not papers:
         sys.exit("papers: no fixture.json under %s or %s" % (VENDORED, EXAMPLES))
-    argv = [os.path.abspath(a.bin)] if a.bin else [build_sidecar()]
-    if a.bin and os.path.basename(a.bin).startswith("maleficium") and not a.bin.endswith("-mcp"):
-        argv.append("--mcp")
+    argv = [os.path.abspath(a.bin) if a.bin else build_cli(), "--mcp"]
     uid = os.getuid() if hasattr(os, "getuid") else 0
     cache = os.environ.get("PAPERS_CACHE", "/var/tmp/maleficium-papers-cache-%d" % uid)
     os.makedirs(cache, exist_ok=True)

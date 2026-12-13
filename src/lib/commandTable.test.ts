@@ -169,7 +169,6 @@ describe('command table', () => {
       ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, ['/p/a.tex']],
       ['tools.cancel', () => cancelCompile, []],
       ['tools.auto-compile', ({ g }) => g.compile.setAutoCompile, [false]],
-      ['tools.make-offline', ({ g }) => g.compile.makeOffline, []],
       ['tools.precheck-warnings', ({ g }) => g.compile.openPrecheck, []],
       ['tools.forward-sync', ({ g }) => g.compile.forwardSync, []],
       ['help.shortcuts', ({ g }) => g.dialogs.show, ['shortcuts']],

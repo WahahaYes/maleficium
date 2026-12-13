@@ -16,10 +16,6 @@ import {
   compileDiagnostics,
   missingLine,
   precompileChecks,
-  offlineBadge,
-  offlineReadiness,
-  readinessLine,
-  type OfflineBadge,
   outputsFresh,
   type CompileResult,
 } from '../lib/compile';
@@ -62,13 +58,11 @@ export interface UseCompileRunnerDeps {
 export function useCompileRunner(deps: UseCompileRunnerDeps) {
   const { mainFile, setMainFileState, mainDir, workdirHint, scratch, setLogCollapsed } = deps;
 
-  const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const [compilePhase, setCompilePhase] = useState<CompilePhase>('idle');
   const [compileTimer, setCompileTimer] = useState(0);
   const [compileStart, setCompileStart] = useState<number | null>(null);
-  const [offline, setOffline] = useState<OfflineBadge | null>(null);
   /** The latest successful run's line and pdf, for the status tooltip. */
   const [compiled, setCompiled] = useState<CompiledOutput | null>(null);
   const [progress, setProgress] = useState(IDLE_PROGRESS);
@@ -82,36 +76,6 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     emit(e);
     setProgress((p) => foldProgress(p, e.event));
   };
-
-  /** Read the project's offline readiness onto the bus and the badge. */
-  const refreshReadiness = (p: SessionRoot): Promise<void> =>
-    offlineReadiness(p.rootId).then(
-      (r) => {
-        const badge = offlineBadge(r);
-        setOffline(badge);
-        const line = readinessLine(r);
-        emit({
-          scope: 'compile',
-          kind: line.kind,
-          actor: 'system',
-          message: line.message,
-          event: { action: 'offline.readiness', root: p.path, state: r.state, needs: r.needs },
-        });
-      },
-      (e: unknown) => {
-        setOffline(null);
-        emit({
-          scope: 'compile',
-          kind: 'warn',
-          actor: 'system',
-          message: 'offline readiness unavailable: ' + errorText(e),
-          event: { action: 'offline.readiness-failed', root: p.path, error: errorText(e) },
-        });
-      },
-    );
-  useEffect(() => {
-    if (root && projectId) void refreshReadiness({ rootId: projectId, path: root });
-  }, [root, projectId]);
 
   useEffect(() => {
     const h = () => {
@@ -174,7 +138,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
   const phaseRef = useRef<CompilePhase>('idle');
   async function runCompile(
     target: string | null,
-    opts?: { skipPersist?: boolean; root?: SessionRoot; networked?: boolean; popup?: boolean },
+    opts?: { skipPersist?: boolean; root?: SessionRoot; popup?: boolean },
   ): Promise<boolean> {
     if (phaseRef.current === 'compiling') return false;
     phaseRef.current = 'compiling';
@@ -320,7 +284,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       }
     }
     const r: CompileResult = src
-      ? await compileTex(src.rootId, src.mainRel, opts?.networked === true)
+      ? await compileTex(src.rootId, src.mainRel)
       : {
           ok: false,
           pdfUrl: null,
@@ -408,9 +372,6 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       message: `main-thread max frame ${maxGap}ms during compile`,
       event: { action: 'compile.frame-probe', maxFrameMs: maxGap },
     });
-    if (src && src.rootId === project?.rootId) {
-      await refreshReadiness({ rootId: src.rootId, path: src.rootPath });
-    }
     return true;
   }
 
@@ -556,12 +517,6 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     }
   };
 
-  /** One networked compile of the main file, proven offline right after. */
-  async function makeOffline() {
-    const fileName = workspace.get().active.path;
-    await runCompile(mainFile ?? (hasDir(fileName) ? fileName : null), { networked: true });
-  }
-
   // Background compile after an open. Without fresh cached output it skips
   // (a cold build waits for the user's Ctrl+R) unless `cold` is set: a
   // project just created or opened by name. It pops no pre-compile warnings
@@ -623,13 +578,10 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     compile,
     compilePhase,
     compileTimer,
-    // Readiness is a project's: with none open there is no badge.
-    offline: root && projectId ? offline : null,
     compiled,
     progress: progressLabel(progress),
     autoCompile,
     setAutoCompile,
-    makeOffline,
     warmCompile,
     handleCompileFile,
     precheck,

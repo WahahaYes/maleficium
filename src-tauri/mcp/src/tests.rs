@@ -80,7 +80,7 @@ fn the_ui_extension_is_advertised_beside_resources() {
 
 /// Only the sync tools and paper name a View; the re-render
 /// tool is hidden from the model, and paper's own readings
-/// (poll, cancel, diagnostics, prechecks, readiness, output, log) stay plain
+/// (poll, cancel, diagnostics, prechecks, output, log) stay plain
 /// actions so text-only hosts see them as before.
 #[test]
 fn only_the_view_tools_carry_ui_meta() {
@@ -1174,7 +1174,6 @@ fn every_registered_tool_has_a_case_and_runs() {
         root_id: None,
         job_id: None,
         main_rel: None,
-        networked: None,
         tail_lines: None,
         wait_ms: None,
         max: None,
@@ -1192,10 +1191,6 @@ fn every_registered_tool_has_a_case_and_runs() {
     let mut cancel = base(PaperAction::Cancel);
     cancel.job_id = Some("nope".into());
     assert_eq!(paper(cancel).err(), Some("unknown job: nope".to_string()));
-
-    let mut readiness = base(PaperAction::Readiness);
-    readiness.root_id = Some("cov".into());
-    assert!(paper(readiness).is_ok());
 
     let mut output = base(PaperAction::Output);
     output.root_id = Some("cov".into());
@@ -2773,7 +2768,6 @@ fn paper_validates_per_action() {
             "job_id",
             "main_rel",
             "max",
-            "networked",
             "root_id",
             "tail_lines",
             "wait_ms"
@@ -2804,7 +2798,6 @@ fn paper_validates_per_action() {
         root_id: None,
         job_id: None,
         main_rel: None,
-        networked: None,
         tail_lines: None,
         wait_ms: None,
         max: None,
@@ -2852,14 +2845,6 @@ fn paper_validates_per_action() {
     let err = paper(prechecks).err().expect("prechecks rejects a max");
     assert!(err.contains("prechecks takes only"), "{err}");
 
-    let mut readiness = base(PaperAction::Readiness);
-    readiness.root_id = Some("r".into());
-    readiness.main_rel = Some("m.tex".into());
-    let err = paper(readiness)
-        .err()
-        .expect("readiness rejects a main file");
-    assert!(err.contains("readiness takes only"), "{err}");
-
     let mut output = base(PaperAction::Output);
     output.main_rel = Some("m.tex".into());
     let err = paper(output).err().expect("output without a root fails");
@@ -2888,7 +2873,7 @@ fn paper_validates_per_action() {
     .expect_err("an unknown action fails");
     assert!(
         err.to_string()
-            .contains("[start, poll, cancel, diagnostics, prechecks, readiness, output, log]"),
+            .contains("[start, poll, cancel, diagnostics, prechecks, output, log]"),
         "{err}"
     );
 }

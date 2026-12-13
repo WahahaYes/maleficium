@@ -1,5 +1,5 @@
 #!/bin/bash
-# Headless CLI export test: runs `maleficium export` without a display,
+# Headless CLI export test: runs `maleficium-cli export` without a display,
 # compiling a small fixture and checking the bundle has index.html,
 # manifest.json, paper.pdf (folder profile) or a single index.html
 # (single-file profile). Exit codes: 0 success, 1 compile failure,
@@ -7,7 +7,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"
 FIXTURE="$DEVROOT/e2e/fixtures/simple"
 SCRATCH="$(mktemp -d /tmp/maleficium-cli-export-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -15,9 +15,8 @@ trap 'rm -rf "$SCRATCH"' EXIT
 fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "ok: $1"; }
 
-# Build the main binary (not maleficium-mcp)
-cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium \
-  || fail "cannot build maleficium"
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium-cli \
+  || fail "cannot build maleficium-cli"
 [ -x "$BIN" ] || fail "binary missing after build: $BIN"
 
 # Prepare a clean project copy (the fixture has no maleficium-interactive.sty)
@@ -117,8 +116,8 @@ pass "--version prints the version"
 
 # Test 10: --help exits 0 and names every mode
 out=$(env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --help) || fail "--help should exit 0"
-for mode in --mcp --render-posters export --version --help; do
-    grep -q -- "maleficium $mode" <<<"$out" || fail "--help does not name $mode"
+for mode in --mcp export --version --help; do
+    grep -q -- "maleficium-cli $mode" <<<"$out" || fail "--help does not name $mode"
 done
 pass "--help names every mode"
 
@@ -129,7 +128,7 @@ else
     code=$?
     [ "$code" -eq 2 ] || fail "--bogus exit code should be 2, got $code"
     grep -q -- "--bogus" "$SCRATCH/bogus.err" || fail "--bogus error does not name the argument"
-    grep -q "^usage: maleficium" "$SCRATCH/bogus.err" || fail "--bogus does not print the usage on stderr"
+    grep -q "^usage: maleficium-cli" "$SCRATCH/bogus.err" || fail "--bogus does not print the usage on stderr"
     [ ! -s "$SCRATCH/bogus.out" ] || fail "--bogus wrote to stdout"
     pass "--bogus exits 2 with the usage on stderr"
 fi

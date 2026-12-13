@@ -2273,8 +2273,8 @@ dependencies = [
  "maleficium-core",
  "maleficium-events",
  "maleficium-index",
- "maleficium-mcp",
  "maleficium-structure",
+ "mfw-cli",
  "open",
  "serde",
  "serde_json",
@@ -2392,6 +2392,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mfw-cli"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "maleficium-core",
+ "maleficium-mcp",
+ "serde_json",
 ]
 
 [[package]]

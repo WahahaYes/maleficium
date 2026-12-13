@@ -1,6 +1,6 @@
 #!/bin/bash
-# Auto-poster run. Compiles e2e/fixtures/interactive/posters.tex over the
-# stdio sidecar, then drives the app's headless renderer
+# Auto-poster run. Compiles e2e/fixtures/interactive/posters.tex over
+# stdio MCP (`maleficium-cli --mcp`), then drives the app's headless renderer
 # (`maleficium --render-posters <root>`, one JSON request per stdin line)
 # under its own Xvfb: one fixture model from two cameras (pos/target/up and
 # a matrix) gives two distinct non-blank PNGs of the requested size; a chart
@@ -53,8 +53,8 @@ trap cleanup EXIT
 fail() { echo "FAIL: $1"; exit 1; }
 
 command -v Xvfb >/dev/null || fail "Xvfb is required"
-cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp --bin maleficium \
-  || fail "cannot build the app and sidecar"
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
+  || fail "cannot build maleficium-cli and the app"
 
 cp -r "$FIXTURE" "$SCRATCH/proj"
 cp "$DEVROOT/embed-runtime/tex/maleficium-interactive.sty" "$SCRATCH/proj/"
@@ -87,7 +87,7 @@ read -r -t 20 _ XVFB_PID <&3 || fail "Xvfb did not start"
 read -r -t 20 DISPNUM <&3 || fail "Xvfb gave no display"
 export DISPLAY=":$DISPNUM"
 
-export MCP_BIN="$TARGET/maleficium-mcp" APP_BIN="$TARGET/maleficium"
+export MCP_BIN="$TARGET/maleficium-cli" APP_BIN="$TARGET/maleficium"
 export ROOT="$SCRATCH/proj" OUT="$SCRATCH/out" DEVROOT
 # Reuse the warm engine cache: the first cold download is minutes.
 export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
@@ -152,7 +152,7 @@ def tree(root):
             out[os.path.relpath(p, root)] = hashlib.sha256(open(p, "rb").read()).hexdigest()
     return out
 
-mcp = McpClient([os.environ["MCP_BIN"]], "posters")
+mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters")
 def call(name, args):
     ok, r = mcp.tool(name, args)
     return {"ok": True, **r} if ok else {"ok": False, "error": r}
@@ -492,7 +492,7 @@ check("the project is untouched, explicit posters included",
 # there. Installing never approves, so the result asks the user; a folder that
 # fails the scan is refused and nothing is written.
 import shutil, tempfile
-mcp = McpClient([os.environ["MCP_BIN"]], "runtime-install")
+mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "runtime-install")
 check("grant project root for install", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 DRAFTS = tempfile.mkdtemp(prefix="mfw-drafts-")
 SAMPLES = os.path.join(os.environ["DEVROOT"], "embed-runtime", "samples")
@@ -515,9 +515,9 @@ shutil.rmtree(DRAFTS)
 mcp.p.kill()
 
 # --- the two-pass compile ------------------------------------------------------
-# The sidecar renders missing auto-posters through the app binary beside it;
+# maleficium-cli renders missing auto-posters through the app binary beside it;
 # the probe is approved at its current (edited) digest.
-mcp = McpClient([os.environ["MCP_BIN"]], "posters-compile")
+mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile")
 check("grant project root again", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 def compile_lines():
     r = call("paper", {"action": "start", "root_id": "pp", "main_rel": "posters.tex"})
@@ -557,7 +557,7 @@ text = open(tex).read().replace(
     "\\interactiveruntime[runtime=video@1, height=2cm, id=vid-auto, at=3.35, alt={An auto-poster}]{media/frames.mp4}\n\n\\interactiveruntime[runtime=table@1", 1)
 open(tex, "w").write(text)
 shown = mcp
-mcp = McpClient([os.environ["MCP_BIN"]], "posters-compile-headless", env=HEADLESS)
+mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile-headless", env=HEADLESS)
 check("grant project root, no display", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 rec = compile_lines()
 lines = rec.get("lines") or []

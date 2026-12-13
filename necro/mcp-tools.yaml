@@ -94,7 +94,7 @@ rules:
     files: '^src-tauri/mcp/src/(tools|params)\.rs$'
     message: an approval word in a tool, parameter or action name
     why: >-
-      no tool is named for approval and no tool takes a parameter for it (twin no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs checks tool names, param names, widget params and the core Request enum at src-tauri/core/src/api.rs:717). The regroup names (search, replace, export_read, export_write, widget, runtime_read, paper with actions search|find_files, preview|apply|undo, stamp|status|cancel, pdf|zip|bundle|preview|open, list|status|check, validate, start|poll|cancel|diagnostics|prechecks|readiness|output|log) contain none of approv|revok|auto|mode|trust|allow; keep it that way.
+      no tool is named for approval and no tool takes a parameter for it (twin no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs checks tool names, param names, widget params and the core Request enum at src-tauri/core/src/api.rs:717). The regroup names (search, replace, export_read, export_write, widget, runtime_read, paper with actions search|find_files, preview|apply|undo, stamp|status|cancel, pdf|zip|bundle|preview|open, list|status|check, validate, start|poll|cancel|diagnostics|prechecks|output|log) contain none of approv|revok|auto|mode|trust|allow; keep it that way.
     fix: >-
       rename the tool, parameter or action so it says what it does, not what it permits.
 
@@ -158,7 +158,7 @@ rules:
     files: '^src-tauri/mcp/src/tools\.rs$'
     message: a View attached to a tool outside the allowlist
     why: >-
-      only sync_view, sync_render and paper name a View: the model reads pages through sync_view's snippet action, and the app-only re-render lives on sync_render (twin only_the_view_tools_carry_ui_meta at src-tauri/mcp/src/tests.rs, moved by the regroup). The dashboard's own readings (poll, cancel, diagnostics, prechecks, readiness, output) stay plain paper actions, so text-only hosts see them as before; the dashboard View sources in src/mcp-views go stale on a regroup until rebuilt (snippet_render already predates its tool the same way).
+      only sync_view, sync_render and paper name a View: the model reads pages through sync_view's snippet action, and the app-only re-render lives on sync_render (twin only_the_view_tools_carry_ui_meta at src-tauri/mcp/src/tests.rs, moved by the regroup). The dashboard's own readings (poll, cancel, diagnostics, prechecks, output) stay plain paper actions, so text-only hosts see them as before; the dashboard View sources in src/mcp-views go stale on a regroup until rebuilt (snippet_render already predates its tool the same way).
     fix: >-
       drop the meta = ui_meta line, or move the pin deliberately with the twin when a new View lands.
 
@@ -209,7 +209,7 @@ rules:
       for t in sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src))):
           if t.endswith("_schema"):
               print(f"{p}:1: per-noun `{t}` tool: fold it into the noun tool as an action")
-      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status", "Cancel"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "WidgetAction": ["List", "Status", "Check"], "RuntimeReadAction": ["Validate"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Readiness", "Output", "Log"]}
+      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status", "Cancel"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "WidgetAction": ["List", "Status", "Check"], "RuntimeReadAction": ["Validate"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Output", "Log"]}
       for enum, want in want_actions.items():
           m = re.search(r"enum %s \{(.*?)\n\}" % enum, psrc, re.S)
           got = re.findall(r"^    ([A-Z]\w*),?\s*$", m.group(1), re.M)
