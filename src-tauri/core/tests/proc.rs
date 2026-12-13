@@ -91,14 +91,17 @@ fn a_hang_with_the_pipes_open_or_nonstop_output_times_out_within_the_deadline_an
     assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
     assert_eq!(lines, vec![(Stream::Stdout, "started".to_string())]);
 
-    // A writer faster than the caller: the checks still run each tick.
+    // A writer faster than the caller: the checks still run each tick. The
+    // longer deadline lets a cold fake start writing before it passes.
     let dir = scratch("spam");
     let spam = spec(&dir, Path::new(FAKE), r#"[{"spam": "more"}]"#);
+    let deadline = Duration::from_secs(3);
     let start = Instant::now();
     let mut seen = 0u64;
     let ended = proc::run(&spam, deadline, &CancelToken::new(), &mut |_, _| {
         seen += 1;
-        std::thread::sleep(Duration::from_micros(10));
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_micros(10) {}
     });
     assert_eq!(ended, Ended::TimedOut);
     assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
