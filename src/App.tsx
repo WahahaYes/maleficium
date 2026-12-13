@@ -4,7 +4,6 @@ import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
 import LogStream, { type ProblemRef } from './components/LogStream';
 import { baseName, joinPath, relUnder } from './lib/paths';
-import { useDevCamera } from './hooks/useDevCamera';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
 import PreviewPane from './components/PreviewPane';
@@ -377,13 +376,6 @@ export default function App({
   /** Run a command from the table against this render's state (menus, chords, buttons). */
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
-  useDevCamera((m) => {
-    if (m.op === 'open') {
-      if (root) void handleSelect(joinPath(root, m.rel));
-    } else if (m.op === 'line') viewportRef.current?.goToLine(m.line);
-    else if (m.op === 'page') setPageNumber(m.page);
-    else runMenuCommand(m.id);
-  });
 
   const articleSync = useArticleSync({
     mainFile,
