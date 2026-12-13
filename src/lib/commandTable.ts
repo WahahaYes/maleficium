@@ -630,14 +630,6 @@ export const COMMANDS = [
     run: (g) => g.compile.setAutoCompile(!g.compile.autoCompile),
   },
   {
-    id: 'tools.make-offline',
-    section: 'tools',
-    group: 'project',
-    label: 'Make Available Offline',
-    enabled: (ctx) => !ctx.compiling && ctx.hasProject,
-    run: (g) => g.compile.makeOffline(),
-  },
-  {
     id: 'tools.precheck-warnings',
     section: 'tools',
     group: 'project',

@@ -140,8 +140,6 @@ patterns! {
     FONT_MISSING = r#"^error: .*Package fontspec Error: The font "([^"]+)" cannot be found"#;
     /// A package demanding `-shell-escape`: (1) the package.
     SHELL_ESCAPE = r"^error: .*Package (\S+) Error: You must invoke LaTeX with the -shell-escape flag";
-    /// An access to an absolute path: (1) the path.
-    ABSOLUTE_PATH = r"^warning: accessing absolute path `([^`]+)`";
     /// The engine running an external tool: (1) the tool.
     EXTERNAL_TOOL = r"^note: Running external tool (\S+)";
     /// A TeX rerun: (1) the reason.

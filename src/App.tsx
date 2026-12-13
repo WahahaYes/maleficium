@@ -178,12 +178,10 @@ export default function App({
     compile,
     compilePhase,
     compileTimer,
-    offline,
     compiled,
     progress,
     autoCompile,
     setAutoCompile,
-    makeOffline,
     warmCompile,
     handleCompileFile,
     precheck,
@@ -353,7 +351,6 @@ export default function App({
     compile: {
       compile,
       handleCompileFile,
-      makeOffline,
       openPrecheck,
       autoCompile,
       setAutoCompile,
@@ -550,7 +547,6 @@ export default function App({
         timer={compileTimer}
         message={compilePhase === 'compiling' ? (progress ?? log) : log}
         messageTitle={compilePhase === 'compiling' ? undefined : compileLogTitle(log, compiled)}
-        offline={compilePhase === 'compiling' ? null : offline}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}
         approvals={widgetApproval.awaiting.count}

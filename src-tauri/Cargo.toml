@@ -8,7 +8,6 @@ repository = "https://github.com/WahahaYes/maleficium"
 homepage = "https://github.com/WahahaYes/maleficium"
 edition = "2024"
 rust-version.workspace = true
-default-run = "maleficium"
 
 [lib]
 # Distinct from the bin name: on Windows a shared name collides
@@ -28,7 +27,7 @@ anyhow = "1.0.104"
 dunce = "1.0.5"
 typed-path = { version = "0.13.0", features = ["serde"] }
 maleficium-core = { path = "core" }
-maleficium-mcp = { path = "mcp" }
+mfw-cli = { path = "cli" }
 maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }

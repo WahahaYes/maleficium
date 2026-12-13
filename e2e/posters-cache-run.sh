@@ -1,8 +1,8 @@
 #!/bin/bash
 # Poster cache run. A fresh project (the interactive fixture plus auto.tex,
-# whose model and chart give no poster=) compiles over the stdio sidecar,
-# which renders auto-posters through the app's headless renderer (the
-# `maleficium` binary beside it) under a private Xvfb:
+# whose model and chart give no poster=) compiles over stdio MCP
+# (`maleficium-cli --mcp`), which renders auto-posters through the app's
+# headless renderer (the `maleficium` binary beside it) under a private Xvfb:
 #   1. the first compile has no widget list before the engine runs, so it
 #      renders both posters after it, into .maleficium/posters/, and
 #      compiles again: the pdf it returns embeds them (pdfimages), never
@@ -15,7 +15,7 @@
 #      find_files never list the cache, the watcher never queues it (core
 #      test), and a hand-edited README survives;
 #   6. export_write zip carries posters, map and README; the unzipped paper
-#      compiles with its posters through a sidecar with no app beside it
+#      compiles with its posters through a maleficium-cli with no app beside it
 #      and no display, leaving .maleficium as it was; the bundle export
 #      takes the cached posters.
 # Needs Xvfb and pdfimages (poppler-utils).
@@ -36,8 +36,8 @@ fail() { echo "FAIL: $1"; exit 1; }
 
 command -v Xvfb >/dev/null || fail "Xvfb is required"
 command -v pdfimages >/dev/null || fail "pdfimages (poppler-utils) is required"
-cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp --bin maleficium \
-  || fail "cannot build the app and sidecar"
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
+  || fail "cannot build maleficium-cli and the app"
 
 # The watcher half runs as a core test: no MCP tool drives the watcher.
 timeout 600 cargo test -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium-core --lib \
@@ -60,15 +60,15 @@ cat > "$SCRATCH/proj/auto.tex" <<'TEX'
 TEX
 (cd "$SCRATCH/proj" && git init -q && git add -A && git -c user.email=e2e@local -c user.name=e2e commit -qm fixture)
 mkdir -p "$SCRATCH/lonely" "$SCRATCH/unzipped"
-# A sidecar with no app beside it: the "no Maleficium" compile.
-cp "$TARGET/maleficium-mcp" "$SCRATCH/lonely/"
+# A maleficium-cli with no app beside it: the "no Maleficium" compile.
+cp "$TARGET/maleficium-cli" "$SCRATCH/lonely/"
 
 exec 3< <(Xvfb -displayfd 1 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null & echo "pid $!")
 read -r -t 20 _ XVFB_PID <&3 || fail "Xvfb did not start"
 read -r -t 20 DISPNUM <&3 || fail "Xvfb gave no display"
 export DISPLAY=":$DISPNUM"
 
-export MCP_BIN="$TARGET/maleficium-mcp" LONELY_BIN="$SCRATCH/lonely/maleficium-mcp"
+export MCP_BIN="$TARGET/maleficium-cli" LONELY_BIN="$SCRATCH/lonely/maleficium-cli"
 export ROOT="$SCRATCH/proj" UNZIPPED="$SCRATCH/unzipped" SCRATCH DEVROOT
 export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
 export XDG_DATA_HOME="$SCRATCH/data"
@@ -88,7 +88,7 @@ sys.path.insert(0, os.path.join(os.environ["DEVROOT"], "e2e"))
 from mcp_client import McpClient
 
 def client(binary, name, env=None):
-    mcp = McpClient([binary], name, env=env)
+    mcp = McpClient([binary, "--mcp"], name, env=env)
     def call(tool, args):
         ok, r = mcp.tool(tool, args)
         return {"ok": True, **r} if ok else {"ok": False, "error": r}

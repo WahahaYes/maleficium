@@ -6,14 +6,12 @@
 #   relay:   the relay's default bundle still redirects to the pinned URL,
 #            and no newer bundle format is published;
 #   engine:  the latest Tectonic release is the sidecar version fetched.
-# Pins are read from the source that uses them. Exits 1 when anything moved
+# Pins are read with scripts/pins.sh. Exits 1 when anything moved
 # (after reporting every check), 2 when a check could not run.
 # POSIX sh; needs curl, gzip.
 set -eu
 unset CDPATH
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-ENGINE_RS="$ROOT/src-tauri/core/src/engine.rs"
-ENGINE_CARGO="$ROOT/src-tauri/engine/Cargo.toml"
 RELAY=https://relay.fullyjustified.net
 RELAY_FORMAT=33
 RELEASES=https://api.github.com/repos/tectonic-typesetting/tectonic/releases/latest
@@ -22,12 +20,10 @@ die() { echo "check-upstream: $1" >&2; exit 2; }
 command -v curl >/dev/null 2>&1 || die "missing tool: curl"
 command -v gzip >/dev/null 2>&1 || die "missing tool: gzip"
 
-pin() { sed -n "s/^pub const $1: &str = \"\\(.*\\)\";/\\1/p" "$ENGINE_RS"; }
-BUNDLE_URL=$(pin BUNDLE_URL)
-BUNDLE_DIGEST=$(pin BUNDLE_DIGEST)
-TECTONIC_VERSION=$(sed -n 's/^tectonic = "=\(.*\)"$/\1/p' "$ENGINE_CARGO")
-[ -n "$BUNDLE_URL" ] && [ -n "$BUNDLE_DIGEST" ] || die "bundle pins not found in $ENGINE_RS"
-[ -n "$TECTONIC_VERSION" ] || die "tectonic pin not found in $ENGINE_CARGO"
+pin() { sh "$ROOT/scripts/pins.sh" "$1" || exit 2; }
+BUNDLE_URL=$(pin bundle.url)
+BUNDLE_DIGEST=$(pin bundle.digest)
+TECTONIC_VERSION=$(pin tectonic)
 
 fetch() { curl -fsS --max-time 60 "$@"; }
 moved=0

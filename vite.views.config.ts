@@ -1,5 +1,5 @@
 // Builds one MCP App View into a self-contained html file under
-// src-tauri/mcp/views/, which maleficium-mcp embeds with include_str!. The
+// src-tauri/mcp/views/, which the mcp crate embeds with include_str!. The
 // mode (or VIEW) names the View: `vite build --config vite.views.config.ts
 // --mode compile`. The output is committed so cargo builds need no node:
 // rerun `npm run build:views` (every View) after editing one; the mcp

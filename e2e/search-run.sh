@@ -1,21 +1,21 @@
 #!/bin/bash
-# Search driver over the stdio sidecar: spawns `maleficium-mcp` and scripts
+# Search driver over stdio MCP: spawns `maleficium-cli --mcp` and scripts
 # the project-index tools (search, find_files, the structure tools that read
 # the index) over JSON-RPC against a scratch copy of e2e/fixtures/simple/.
 # No compile, no network. Writes nothing outside OS tmp.
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"
 SCRATCH="$(mktemp -d /tmp/maleficium-search-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
-[ -x "$BIN" ] || { echo "FAIL: sidecar missing: build with cargo build -p maleficium --bin maleficium-mcp"; exit 1; }
+[ -x "$BIN" ] || { echo "FAIL: maleficium-cli missing: build with cargo build -p mfw-cli --bin maleficium-cli"; exit 1; }
 
 cp -r "$DEVROOT/e2e/fixtures/simple" "$SCRATCH/proj"
 BEFORE="$(cd "$SCRATCH/proj" && find . -type f | sort)"
 export MCP_BIN="$BIN" MCP_ROOT="$SCRATCH/proj" E2E_DIR="$DEVROOT/e2e"
-# App data (history, readiness) is per run.
+# App data (history) is per run.
 export XDG_DATA_HOME="$SCRATCH/data" XDG_CACHE_HOME="$SCRATCH/cache"
 
 python3 - <<'EOF'
@@ -30,7 +30,7 @@ def check(name, cond, detail=""):
 sys.path.insert(0, os.environ["E2E_DIR"])
 from mcp_client import McpClient
 
-mcp = McpClient([BIN], "search-driver")
+mcp = McpClient([BIN, "--mcp"], "search-driver")
 def call(name, args):
     ok, r = mcp.tool(name, args)
     return {"ok": True, **r} if ok else {"ok": False, "error": r}

@@ -5,13 +5,7 @@ import {
   subscribeCompileLines,
 } from './compile.tauri';
 import { request } from './core-request.tauri';
-import type {
-  BusEvent,
-  CompileFailure,
-  CompileLine,
-  EventKind,
-  OfflineReadiness,
-} from './generated/events';
+import type { BusEvent, CompileFailure, CompileLine, EventKind } from './generated/events';
 import type { Diagnostic, Finding, MissingDependency } from './generated/structure';
 import type { BundleExported, Exported } from './generated/api';
 import type { BundleProfile } from './generated/events';
@@ -42,17 +36,9 @@ export function onCompileLine(cb: (line: CompileLine) => void): Promise<() => vo
   return subscribeCompileLines(cb);
 }
 
-/**
- * `networked` fetches everything online first, then proves the document
- * compiles from the cache alone (Make Available Offline).
- */
-export async function compileTex(
-  rootId: string,
-  mainRel: string,
-  networked = false,
-): Promise<CompileResult> {
+export async function compileTex(rootId: string, mainRel: string): Promise<CompileResult> {
   try {
-    const r = await runCompileTex(rootId, mainRel, networked);
+    const r = await runCompileTex(rootId, mainRel);
     return {
       ok: r.pdfUrl != null,
       pdfUrl: r.pdfUrl,
@@ -107,7 +93,7 @@ export function describeMissing(m: MissingDependency): string {
     case 'cache-empty':
       return 'the first compile needs network: no TeX support files are cached yet';
     case 'bundle-changed':
-      return 'the TeX bundle changed upstream: this PDF may not match your sources — compile online, then make available offline again';
+      return 'the TeX bundle changed upstream: this PDF may not match your sources';
     case 'system-font':
       return `font "${f}" is not installed on this machine`;
     case 'external-tool':
@@ -119,14 +105,6 @@ export function describeMissing(m: MissingDependency): string {
   }
 }
 
-/** The needs marker the badge shows when the bundle digest drifted. */
-const BUNDLE_CHANGED_NEEDS = 'TeX bundle changed';
-
-/** Whether a readiness record shows a bundle digest drift. */
-export function bundleDrifted(r: OfflineReadiness): boolean {
-  return r.missing?.reason === 'bundle-changed' || r.needs.includes(BUNDLE_CHANGED_NEEDS);
-}
-
 /** The log line for a compile's missing dependency, or null when it lacked none. */
 export function missingLine(
   m: MissingDependency | null,
@@ -136,15 +114,6 @@ export function missingLine(
   return {
     kind: m.reason === 'bundle-changed' || !ok ? 'error' : 'warn',
     message: describeMissing(m),
-  };
-}
-
-/** The log line for a readiness refresh, reusing the badge label. */
-export function readinessLine(r: OfflineReadiness): { kind: EventKind; message: string } {
-  const badge = offlineBadge(r);
-  return {
-    kind: r.state === 'ready' ? 'success' : bundleDrifted(r) ? 'error' : 'info',
-    message: 'offline: ' + badge.label,
   };
 }
 
@@ -272,64 +241,6 @@ export async function cleanOutputs(rootId: string, mainRel: string): Promise<Cle
     return { ok: true, removed, error: null };
   } catch (e) {
     return { ok: false, removed: 0, error: String(e) };
-  }
-}
-
-/** The project's offline readiness; rejects when the root is not granted. */
-export async function offlineReadiness(rootId: string): Promise<OfflineReadiness> {
-  return await request('offlineReadiness', { rootId });
-}
-
-export type OfflineBadge = {
-  label: string;
-  title: string;
-  tone: 'success' | 'warning' | 'error' | 'neutral';
-};
-
-/** The status-bar badge for a readiness state. */
-export function offlineBadge(r: OfflineReadiness): OfflineBadge {
-  const needs = r.needs.join(', ');
-  const why = r.missing ? describeMissing(r.missing) : '';
-  switch (r.state) {
-    case 'ready':
-      return {
-        label: 'Ready offline',
-        title: 'The last compile used only cached TeX files: this project compiles without network',
-        tone: 'success',
-      };
-    case 'needs-network':
-      return {
-        label: `Needs network for: ${needs}`,
-        title: why || 'Tools → Make Available Offline fetches what this project needs',
-        tone: 'warning',
-      };
-    case 'needs-tool':
-      return {
-        label: `Needs ${needs}`,
-        title: why || `${needs} is not installed`,
-        tone: 'warning',
-      };
-    case 'needs-font':
-      return {
-        label: `Needs font: ${needs}`,
-        title: why || `${needs} is not installed`,
-        tone: 'warning',
-      };
-    case 'blocked':
-      return { label: `Can't compile: ${needs}`, title: why, tone: 'error' };
-    case 'unverified':
-      if (bundleDrifted(r)) {
-        return {
-          label: 'TeX bundle changed: PDF may not match sources',
-          title: why || 'The TeX bundle changed upstream: this PDF may not match your sources',
-          tone: 'error',
-        };
-      }
-      return {
-        label: needs ? `Offline unverified: ${needs}` : 'Offline unverified',
-        title: 'Compile, or use Tools → Make Available Offline, to check this project offline',
-        tone: 'neutral',
-      };
   }
 }
 

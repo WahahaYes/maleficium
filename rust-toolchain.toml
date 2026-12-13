@@ -1,4 +1,4 @@
-# The one Rust pin: rustup reads it everywhere (dev, CI on every OS, Docker).
+# The one Rust pin: rustup reads it everywhere (dev, CI on every OS).
 [toolchain]
 channel = "1.100.0"
 profile = "minimal"

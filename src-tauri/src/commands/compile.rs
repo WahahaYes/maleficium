@@ -37,17 +37,10 @@ pub fn compile_tex(
     app: AppHandle,
     root_id: String,
     main_rel: String,
-    networked: Option<bool>,
 ) -> Result<CompileReport, String> {
     let main_rel = maleficium_core::fs::project_path(&main_rel)?;
     let mut sink = WindowSink { app };
-    maleficium_core::compile::run_blocking(
-        &cx,
-        &root_id,
-        main_rel,
-        networked.unwrap_or(false),
-        &mut sink,
-    )
+    maleficium_core::compile::run_blocking(&cx, &root_id, main_rel, &mut sink)
 }
 
 #[tauri::command]
