@@ -28,7 +28,7 @@ Preview in Browser and exported paper bundles open in a browser, outside the app
 
 - It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
 - It works only inside the project folders its agent grants for the session, and refuses paths that escape them. It also reads which project and files your open app windows hold (the file above). It can ask a window to open a project folder, but nothing opens unless you click Open.
-- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and installing a validated widget runtime as `runtimes/<name>@<major>/`. A compile it runs writes the same `.maleficium/` poster cache the app does. Its other writes go outside your projects: new projects from templates, exports to a destination outside the project, and runtime drafts in the app's runtime library.
+- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and installing a validated widget runtime as `runtimes/<name>@<major>/`. A compile it runs writes the same `.maleficium/` poster cache the app does. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project. To validate or install a widget runtime it reads the draft from an absolute folder the agent names; installing copies it into the project's `runtimes/`.
 - It cannot approve a widget for you.
 - Every tool call is appended to the same event log, marked as the agent's, so the log shows what the agent did.
 

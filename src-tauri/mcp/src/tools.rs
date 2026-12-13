@@ -78,69 +78,6 @@ impl Maleficium {
         r
     }
 
-    /// A render action's request: the package folder (the library draft,
-    /// or the project's installed copy with `root_id`), its options, and a
-    /// PNG path in the app's scratch folder that each render of this
-    /// reference and colour set overwrites.
-    fn runtime_render_request(
-        &self,
-        p: &RuntimeReadParams,
-        reference: &str,
-    ) -> Result<core::widgets::poster::RuntimeRenderRequest, String> {
-        if !core::runtimes::valid_ref(reference) {
-            return Err(format!(
-                "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
-            ));
-        }
-        let package = match &p.root_id {
-            Some(root_id) => {
-                let dir = core::session_root(&self.cx, root_id)?
-                    .join(core::runtimes::RUNTIMES_DIR)
-                    .join(reference);
-                if !dir.is_dir() {
-                    return Err(core::widget_approval::not_installed(reference));
-                }
-                dir
-            }
-            None => {
-                let dir = core::runtime_author::library_dir().join(reference);
-                if !dir.is_dir() {
-                    return Err(format!(
-                        "runtime {reference}: not in the library (scaffold it first)"
-                    ));
-                }
-                dir
-            }
-        };
-        let options = match p.options.as_deref() {
-            None => serde_json::Map::new(),
-            Some(text) => serde_json::from_str(text).map_err(|e| {
-                format!(
-                    "options is a JSON object of option values, e.g. {{\"caption\":\"Orbit\"}}: {e}"
-                )
-            })?,
-        };
-        let (width, height) = match p.size.as_deref() {
-            Some(s) => core::widgets::params::size(s)?,
-            None => core::widgets::poster::RENDER_DEFAULT_SIZE,
-        };
-        let dark = p.dark.unwrap_or(false);
-        let dir = core::data_base_dir().join("runtime-renders");
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let set = if dark { "dark" } else { "light" };
-        Ok(core::widgets::poster::RuntimeRenderRequest {
-            reference: reference.to_string(),
-            package: path_string(package),
-            options,
-            width,
-            height,
-            dark,
-            out_path: path_string(dir.join(format!("{reference}-{set}.png"))),
-            timeout_ms: None,
-        })
-    }
-
     async fn tool_async<T>(
         &self,
         name: &str,
@@ -687,142 +624,44 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "The non-destructive half of custom widget runtime authoring: drafts live in the user library, never in a project. `scaffold` starts a draft from scratch (optionally on kit modules) or extends a built-in; `validate` checks a package's manifest, entry, vendored files and static scan; `render` draws it on its own samples to a PNG you can see, headless and offline, in the library or a project's installed copy. Nothing here approves or installs: the user reviews and approves the draft in the app (View > Widgets), and only a draft that validates installs or renders.",
-        output_schema = rmcp::handler::server::common::schema_for_output::<RuntimeReadOut>(),
+        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest, entry, vendored files and static scan, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes, installs or approves: runtime_install copies a package that validates, and the user reviews and approves it in the app (View > Widgets).",
         annotations(
-            read_only_hint = false,
+            read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = false,
+            idempotent_hint = true,
             open_world_hint = false
         )
     )]
     pub(crate) fn runtime_read(
         &self,
         Parameters(p): Parameters<RuntimeReadParams>,
-    ) -> Result<rmcp::model::CallToolResult, String> {
+    ) -> Result<Json<RuntimeValidateOut>, String> {
         self.tool("runtime_read", || {
-            let structured = |out: RuntimeReadOut| {
-                serde_json::to_value(&out)
-                    .map(rmcp::model::CallToolResult::structured)
-                    .map_err(|e| e.to_string())
+            let reference = p.reference.as_str();
+            let v = match p.action {
+                RuntimeReadAction::Validate => match (&p.from, &p.root_id) {
+                    (Some(from), None) => {
+                        core::runtime_author::validate_dir(reference, std::path::Path::new(from))?
+                    }
+                    (None, Some(root_id)) => {
+                        core::runtime_author::validate_project(&self.cx, root_id, reference)?
+                    }
+                    _ => {
+                        return Err("validate takes exactly one of `from` (a package folder) or `root_id` (the project's installed copy)".to_string());
+                    }
+                },
             };
-            let render_only = [
-                ("options", p.options.is_some()),
-                ("size", p.size.is_some()),
-                ("dark", p.dark.is_some()),
-            ];
-            match p.action {
-                RuntimeReadAction::Scaffold => {
-                    for (name, set) in [
-                        ("reference", p.reference.is_some()),
-                        ("root_id", p.root_id.is_some()),
-                    ]
-                    .into_iter()
-                    .chain(render_only)
-                    {
-                        if set {
-                            return Err(format!(
-                                "scaffold takes only `name` with `extends` or `kit`; remove `{name}` (use action `validate` or `render` to check a package)"
-                            ));
-                        }
-                    }
-                    let name = p.name.as_deref().ok_or_else(|| {
-                        "scaffold requires `name`: the new draft's name".to_string()
-                    })?;
-                    let kit: Vec<String> = p
-                        .kit
-                        .as_deref()
-                        .unwrap_or("")
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|m| !m.is_empty())
-                        .map(String::from)
-                        .collect();
-                    let dir = core::runtime_author::scaffold(name, p.extends.as_deref(), &kit)?;
-                    let reference = dir
-                        .file_name()
-                        .map(|f| f.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    structured(RuntimeReadOut::Scaffolded(RuntimeScaffoldOut {
-                        reference,
-                        path: path_string(dir),
-                    }))
-                }
-                RuntimeReadAction::Validate => {
-                    for (name, set) in [
-                        ("name", p.name.is_some()),
-                        ("extends", p.extends.is_some()),
-                        ("kit", p.kit.is_some()),
-                    ]
-                    .into_iter()
-                    .chain(render_only)
-                    {
-                        if set {
-                            return Err(format!(
-                                "validate takes only `reference` and `root_id`; remove `{name}` (use action `scaffold` to start a draft, `render` to draw one)"
-                            ));
-                        }
-                    }
-                    let reference = p.reference.as_deref().ok_or_else(|| {
-                        "validate requires `reference`: the package ref".to_string()
-                    })?;
-                    let v = match &p.root_id {
-                        Some(root_id) => {
-                            core::runtime_author::validate_project(&self.cx, root_id, reference)?
-                        }
-                        None => core::runtime_author::validate_library(reference)?,
-                    };
-                    let valid = v.valid();
-                    structured(RuntimeReadOut::Validated(RuntimeValidateOut {
-                        reference: v.reference,
-                        path: v.path,
-                        valid,
-                        errors: v.errors,
-                        warnings: v.warnings,
-                        manifest: v
-                            .manifest
-                            .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
-                    }))
-                }
-                RuntimeReadAction::Render => {
-                    use base64::Engine as _;
-                    for (name, set) in [
-                        ("name", p.name.is_some()),
-                        ("extends", p.extends.is_some()),
-                        ("kit", p.kit.is_some()),
-                    ] {
-                        if set {
-                            return Err(format!(
-                                "render takes `reference` with `root_id`, `options`, `size` and `dark`; remove `{name}` (use action `scaffold` to start a draft)"
-                            ));
-                        }
-                    }
-                    let reference = p.reference.as_deref().ok_or_else(|| {
-                        "render requires `reference`: the package ref".to_string()
-                    })?;
-                    let req = self.runtime_render_request(&p, reference)?;
-                    // Refused here when it would refuse there: no renderer
-                    // starts for a draft that does not validate or bind.
-                    core::widgets::poster::prepare_runtime(&req)?;
-                    let renderer = core::widgets::poster::cache::ProcessRenderer::find()
-                        .ok_or("no Maleficium app beside this server to render with")?;
-                    let r = renderer.render_runtime(&req)?;
-                    let png = std::fs::read(&r.path)
-                        .map_err(|e| format!("cannot read the render back: {e}"))?;
-                    let mut result = structured(RuntimeReadOut::Rendered(RuntimeRenderOut {
-                        reference: reference.to_string(),
-                        path: r.path,
-                        width: r.width,
-                        height: r.height,
-                        dark: req.dark,
-                    }))?;
-                    let data = base64::engine::general_purpose::STANDARD.encode(png);
-                    result
-                        .content
-                        .insert(0, rmcp::model::ContentBlock::image(data, "image/png"));
-                    Ok(result)
-                }
-            }
+            let valid = v.valid();
+            Ok(Json(RuntimeValidateOut {
+                reference: v.reference,
+                path: v.path,
+                valid,
+                errors: v.errors,
+                warnings: v.warnings,
+                manifest: v
+                    .manifest
+                    .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
+            }))
         })
     }
 
@@ -902,7 +741,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Install a custom widget runtime from the user library into a project: copies maleficium-runtimes/<ref>/ to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a draft that validates installs (run runtime_validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged. Installing never approves. When the result has ask_user true, ask the user to approve the runtime in the app (View > Widgets) as its hint says: auto-approval covers only an update to a runtime the user already allowed, never a first install.",
+        description = "Install a custom widget runtime into a project: copies the package folder `from` (absolute) to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a package that validates installs (check it with runtime_read validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged. Installing never approves. When the result has ask_user true, ask the user to approve the runtime in the app (View > Widgets) as its hint says: auto-approval covers only an update to a runtime the user already allowed, never a first install.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -918,6 +757,7 @@ impl Maleficium {
             let done = core::runtime_author::install(
                 &self.cx,
                 &p.root_id,
+                std::path::Path::new(&p.from),
                 &p.reference,
                 p.replace.unwrap_or(false),
             )?;

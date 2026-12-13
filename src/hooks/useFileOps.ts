@@ -8,13 +8,11 @@ import { emit, emitFailure } from '../lib/events';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { cleanOutputs } from '../lib/compile';
-import { sourceFor, type SessionRoot } from '../lib/preview-bus';
+import { sourceFor } from '../lib/preview-bus';
 import type { FileHistory } from '../lib/file-history';
-import { hasDir } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 
 export interface UseFileOpsDeps {
-  scratch: SessionRoot | null;
   mainFile: string | null;
   trash: FileHistory;
   reloadTree: (r: string, deep?: boolean) => Promise<void>;
@@ -22,7 +20,7 @@ export interface UseFileOpsDeps {
 }
 
 export function useFileOps(deps: UseFileOpsDeps) {
-  const { scratch, mainFile, trash, reloadTree, handleSelect } = deps;
+  const { mainFile, trash, reloadTree, handleSelect } = deps;
 
   async function handleCreate(dirPath: string, name: string) {
     try {
@@ -96,9 +94,9 @@ export function useFileOps(deps: UseFileOpsDeps) {
 
   async function handleClean() {
     const { project: open, active } = workspace.get();
-    const target = mainFile ?? (hasDir(active.path) ? active.path : null);
+    const target = mainFile ?? active?.path ?? null;
     const project = open ? [{ rootId: open.rootId, path: open.root }] : [];
-    const src = target ? sourceFor(target, scratch ? [...project, scratch] : project) : null;
+    const src = target ? sourceFor(target, project) : null;
     if (!src) {
       emit({
         scope: 'compile',

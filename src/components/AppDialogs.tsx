@@ -37,7 +37,8 @@ export default function AppDialogs({
   dialogs: Dialogs;
   /** The active file: rename and go-to-line act on it. */
   file: {
-    path: string;
+    /** Null when no document is open. */
+    path: string | null;
     rel: string | null;
     line: number;
     rename: (name: string) => void;
@@ -79,8 +80,8 @@ export default function AppDialogs({
       />
       <RenameDialog
         open={current === 'rename'}
-        title={baseName(file.path) || file.path}
-        initial={baseName(file.path)}
+        title={file.path ? baseName(file.path) || file.path : ''}
+        initial={file.path ? baseName(file.path) : ''}
         onClose={close}
         onRename={file.rename}
       />

@@ -62,14 +62,13 @@ function memoryFs(files: Map<string, string>): FsProvider {
 const noDialog = { openDirectory: async () => null, saveFile: async () => null };
 
 /** An open project with main.tex showing, over the app workspace. */
-function harness(over: Partial<UseFileOpsDeps> = {}, project = true) {
+function harness(over: Partial<UseFileOpsDeps> = {}) {
   for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
-  workspace.setProject(project ? { root: '/p', rootId: 'p1' } : null);
+  workspace.setProject({ root: '/p', rootId: 'p1' });
   workspace.openBuffer('/p/main.tex', 'main');
   const state = { selected: [] as string[], reloads: 0 };
   const trash = new FileHistory();
   const deps = (): UseFileOpsDeps => ({
-    scratch: null,
     mainFile: '/p/main.tex',
     trash,
     reloadTree: async () => {
@@ -183,7 +182,7 @@ describe('useFileOps create and rename', () => {
     expect(files.get('/p/paper.tex')).toBe('main');
     expect(workspace.get().buffers.get('/p/paper.tex')).toBe(buf);
     expect(workspace.get().buffers.has('/p/main.tex')).toBe(false);
-    expect(workspace.get().active.path).toBe('/p/paper.tex');
+    expect(workspace.get().active?.path).toBe('/p/paper.tex');
     expect(actions()).toEqual(['file.rename']);
   });
 
@@ -209,21 +208,12 @@ describe('useFileOps clean', () => {
     expect(data(0)).toEqual({ action: 'compile.clean', target: 'main.tex', removed: 3 });
   });
 
-  it('cleans an untitled document through the scratch root', async () => {
+  it('says so when there is nothing to clean', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'cleanOutputs', result: 0 });
-    const { ops } = harness(
-      {
-        mainFile: '/data/untitled/untitled.tex',
-        scratch: { rootId: 's1', path: '/data/untitled' },
-      },
-      false,
-    );
+    const { ops } = harness();
 
     await ops().handleClean();
 
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
-      req: { op: 'cleanOutputs', params: { rootId: 's1', mainRel: 'untitled.tex' } },
-    });
     expect(transport().snapshot()[0].message).toBe('Clean: already clean');
   });
 

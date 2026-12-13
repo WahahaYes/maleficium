@@ -4,7 +4,6 @@ import {
   baseName,
   dialogStart,
   dirName,
-  hasDir,
   isAbsolutePath,
   joinPath,
   relUnder,
@@ -50,11 +49,6 @@ describe('native path forms', () => {
     expect(baseName('/home/u/a\\b.tex')).toBe('a\\b.tex');
     expect(baseName('untitled.tex')).toBe('untitled.tex');
     expect(dirName('untitled.tex')).toBe('');
-  });
-  it('tells a located file from a bare untitled name', () => {
-    expect(hasDir('/p/a.tex')).toBe(true);
-    expect(hasDir('C:\\p\\a.tex')).toBe(true);
-    expect(hasDir('untitled.tex')).toBe(false);
   });
   it('joins in the base path form, converting rels on Windows', () => {
     expect(joinPath('/home/u/p', 'sub/a.tex')).toBe('/home/u/p/sub/a.tex');

@@ -10,7 +10,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { emit, emitFailure, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { grantProjectAccess } from '../lib/projectAccess';
-import { getRecentProjects, pruneRecentProjects, touchRecentProject } from '../lib/recentProjects';
+import {
+  getRecentProjects,
+  launchTarget,
+  pruneRecentProjects,
+  touchRecentProject,
+} from '../lib/recentProjects';
 import { watchBackend, type WatchChangeEvent } from '../lib/watch-backend';
 import { projectIndex } from '../lib/project-index';
 import { fs } from '../lib/fs-provider';
@@ -92,7 +97,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       void checkExternal(batch.filter((ev) => ev.kind !== 'delete').map((ev) => ev.path));
       for (const ev of batch) {
         if (cancelled) return;
-        if (ev.path === workspace.get().active.path && ev.kind === 'delete') {
+        if (ev.path === workspace.get().active?.path && ev.kind === 'delete') {
           workspace.setStatus('deleted on disk: ' + ev.path);
           emit({
             scope: 'fs',
@@ -231,9 +236,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       message: m ? 'main file ' + m : 'no main file found in ' + canon,
       event: { action: 'main.resolved', root: canon, mainFile: m },
     });
-    // Open the main file on project select — the editor must never sit on
-    // stale untitled content while the tree shows a project. No main →
-    // keep the current editor as-is.
+    // Open the main file on project select. No main → no document open:
+    // the editor shows its empty pane.
     if (m) await handleSelect(m);
     // Compile on open, once the editor is populated, so the preview and
     // the article are current. `compile: false` (the first-launch tour)
@@ -286,9 +290,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   }
 
   // Restore-on-launch: the `?project=` preset wins, else the most recent
-  // project that still resolves; a first run (no recents at all) opens the
-  // welcome tour.
-  // Runs once; only roots that all fail validation are pruned.
+  // project that still resolves, else the welcome tour (opened without
+  // starting the engine download). Runs once, and does nothing once the
+  // user has opened a project; recents are pruned only when every one fails
+  // validation.
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
@@ -302,30 +307,28 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         /* non-browser — fall through to recents */
       }
       const recents = getRecentProjects();
-      if (recents.length === 0) {
-        // First launch: show the tour without starting the engine download.
-        await openWelcome(false);
+      const target = await launchTarget(recents, async (r) => {
+        // Grant first: the validation stat resolves through the core file
+        // service once the grant binds the root. Moved, deleted, or no
+        // longer grantable roots are stale.
+        const grant = await grantProjectAccess(r);
+        if (!grant.ok || !grant.path) return null;
+        try {
+          return (await fs().stat(grant.path)) === null ? null : grant.path;
+        } catch {
+          return null;
+        }
+      });
+      // A project the user opened while the recents were checked wins.
+      if (workspace.get().project) return;
+      if (target !== 'welcome') {
+        await openRoot(target.open);
         return;
       }
-      const stale: string[] = [];
-      for (const r of recents) {
-        try {
-          // Grant first: the validation stat below resolves through the
-          // core file service once the grant binds the root. Unreachable
-          // entries land in `stale` here.
-          const grant = await grantProjectAccess(r);
-          if (!grant.ok || !grant.path) throw new Error(grant.error ?? 'grant failed');
-          if ((await fs().stat(grant.path)) === null) throw new Error('root unreachable');
-          await openRoot(grant.path);
-          return;
-        } catch {
-          // Moved, deleted, or no longer grantable: pruned below.
-          stale.push(r);
-        }
+      if (recents.length > 0) {
+        setRecentProjects(pruneRecentProjects((kept) => !recents.includes(kept)));
       }
-      if (stale.length > 0 && stale.length === recents.length) {
-        setRecentProjects(pruneRecentProjects((kept) => !stale.includes(kept)));
-      }
+      await openWelcome(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

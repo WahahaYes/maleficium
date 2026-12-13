@@ -630,101 +630,37 @@ impl schemars::JsonSchema for WidgetOut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RuntimeReadAction {
-    Scaffold,
     Validate,
-    Render,
 }
 
 impl<'de> Deserialize<'de> for RuntimeReadAction {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         match s.as_str() {
-            "scaffold" => Ok(Self::Scaffold),
             "validate" => Ok(Self::Validate),
-            "render" => Ok(Self::Render),
             other => Err(serde::de::Error::custom(unknown_action(
                 other,
-                &["scaffold", "validate", "render"],
+                &["validate"],
             ))),
         }
     }
 }
 
-/// Unknown fields are refused: a runtime read names an action and the draft
-/// or package it needs, nothing that could approve or install.
-/// `scaffold` takes a name and an optional `extends` or `kit`, never a
-/// session root: drafts are global. `validate` and `render` take the
-/// package ref, and with it the project's installed copy, without it the
-/// library's; `render` adds the options, size and colour set to draw with.
+/// Unknown fields are refused: a runtime read names an action and the
+/// package it checks, nothing that could approve or install. `validate`
+/// takes the package ref and exactly one of `from` (any folder) or
+/// `root_id` (the project's installed copy).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RuntimeReadParams {
     pub(crate) action: RuntimeReadAction,
-    /// Required iff action is scaffold: the new draft's name (`<name>` of
-    /// `<name>@1`).
-    pub(crate) name: Option<String>,
-    /// Iff action is scaffold: a built-in to layer the draft on (`chart@1`,
-    /// `model@1`, `plotly@1`): the draft inherits all of it and replaces
-    /// the files it adds.
-    pub(crate) extends: Option<String>,
-    /// Iff action is scaffold, without extends: m-kit modules to pin,
-    /// comma-separated (`scales,axes,controls`).
-    pub(crate) kit: Option<String>,
-    /// Required iff action is validate or render: the package ref
-    /// (`<name>@<major>`).
-    pub(crate) reference: Option<String>,
-    /// Iff action is validate or render: with it, the project's installed
-    /// copy; without it, the user library's.
+    /// The package ref (`<name>@<major>`).
+    pub(crate) reference: String,
+    /// The package folder's absolute path. Give this or `root_id`.
+    pub(crate) from: Option<String>,
+    /// The project whose installed `runtimes/<ref>/` to check. Give this
+    /// or `from`.
     pub(crate) root_id: Option<String>,
-    /// Iff action is render: option values as a JSON object
-    /// (`{"caption":"Orbit"}`), bound as the paper binds them.
-    pub(crate) options: Option<String>,
-    /// Iff action is render: the frame, `WxH` CSS pixels (default 640x400).
-    pub(crate) size: Option<String>,
-    /// Iff action is render: draw in the dark colour set.
-    pub(crate) dark: Option<bool>,
-}
-
-/// The `runtime_read` result for one action, verbatim: `scaffold` the new
-/// draft's reference and path, `validate` the package's errors and
-/// warnings, `render` the written PNG (also returned as an image).
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum RuntimeReadOut {
-    Scaffolded(RuntimeScaffoldOut),
-    Validated(RuntimeValidateOut),
-    Rendered(RuntimeRenderOut),
-}
-
-// An untagged union has no object schema of its own; name the object shape
-// explicitly so `opencode mcp list` keeps accepting the server.
-impl schemars::JsonSchema for RuntimeReadOut {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "RuntimeReadOut".into()
-    }
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "description": "Per-action result, verbatim: `scaffold` returns the draft's reference and path, `validate` returns its errors and warnings, `render` the PNG's path and size (the image itself rides as content).",
-        })
-    }
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct RuntimeScaffoldOut {
-    pub(crate) reference: String,
-    /// Absolute path of the draft folder in the user library.
-    pub(crate) path: String,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct RuntimeRenderOut {
-    pub(crate) reference: String,
-    /// Absolute path of the PNG, in the app's scratch folder.
-    pub(crate) path: String,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) dark: bool,
 }
 
 // Flatten keeps the wire shape (`status` at top level) as an object schema.
@@ -762,14 +698,16 @@ pub(crate) struct DescribeOut {
     pub(crate) docs: Option<String>,
 }
 
-/// Unknown fields are refused: the install copies one validated draft,
-/// and nothing it takes could approve or revoke.
+/// Unknown fields are refused: the install copies one validated package
+/// folder, and nothing it takes could approve or revoke.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RuntimeInstallParams {
     /// The project to install into.
     pub(crate) root_id: String,
-    /// The library draft's ref (`<name>@<major>`).
+    /// The package folder's absolute path.
+    pub(crate) from: String,
+    /// The package ref (`<name>@<major>`) it installs as.
     pub(crate) reference: String,
     /// Swap out a different copy already at `runtimes/<ref>/`.
     pub(crate) replace: Option<bool>,
