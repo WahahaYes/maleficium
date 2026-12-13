@@ -1,6 +1,6 @@
 // Generated from src-tauri/index (maleficium-index). Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace
+//   MALEFICIUM_WRITE_TS=1 cargo test
 
 export type Source = "disk" | "buffer";
 
