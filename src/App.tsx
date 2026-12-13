@@ -287,6 +287,7 @@ export default function App({
   });
   const menuCtx: MenuContext = {
     hasProject: root != null,
+    hasDocument: fileName != null,
     isProjectFile: isProjectFile(fileName),
     dirty: fileName != null && !!buffers.get(fileName)?.dirty,
     compiling: compilePhase === 'compiling',

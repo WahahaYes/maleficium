@@ -32,6 +32,8 @@ import type { Density } from './theme';
 
 export interface MenuContext {
   hasProject: boolean;
+  /** A document is open (text, preview or large-file placeholder). */
+  hasDocument: boolean;
   /** Active file lives inside the project (enables Set-main/Rename/Delete). */
   isProjectFile: boolean;
   dirty: boolean;

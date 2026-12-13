@@ -175,7 +175,7 @@ export const COMMANDS = [
     group: 'file',
     label: 'Close File',
     chord: { key: 'w', mod: true },
-    enabled: (ctx) => ctx.dirty || ctx.hasProject,
+    enabled: (ctx) => ctx.hasDocument,
     run: (g) => {
       if (g.active.path) return g.files.closeBuffer(g.active.path);
     },
