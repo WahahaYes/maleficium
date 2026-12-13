@@ -876,7 +876,7 @@ pub fn typescript() -> String {
     let mut out = String::from(
         "// Generated from src-tauri/events (maleficium-events). Do not edit:\n\
          // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace\n\n\
+         //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type {\n  CheckKind,\n  CompilePhase,\n  FetchOutcome,\n  LineSignal,\n  MissingDependency,\n  MissingReason,\n  Severity,\n} from './structure';\n",
     );
     for d in decls {
@@ -903,7 +903,7 @@ mod tests {
         let have = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(
             have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace",
+            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
             path.display()
         );
     }

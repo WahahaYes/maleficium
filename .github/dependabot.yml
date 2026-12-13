@@ -15,7 +15,7 @@ updates:
         exclude-patterns: ['plotly.js', 'three', 'vega', 'vega-interpreter', 'vega-lite']
         update-types: ['minor', 'patch']
   - package-ecosystem: 'cargo'
-    directory: '/src-tauri'
+    directory: '/'
     schedule:
       interval: 'weekly'
       day: 'monday'

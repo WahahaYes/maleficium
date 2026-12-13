@@ -646,7 +646,7 @@ pub fn typescript() -> String {
     let mut out = String::from(
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace\n\n\
+         //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type { BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
          import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { Diagnostic, Finding, Outline } from './structure';\n",
@@ -681,7 +681,7 @@ mod tests {
         let have = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(
             have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace",
+            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
             path.display()
         );
     }

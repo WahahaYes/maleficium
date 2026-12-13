@@ -63,12 +63,9 @@ explain_failed() {
 
 # Step 1: the release branch and PR. Sets PR and HEAD_SHA.
 open_pr() {
-    # The commit hooks run prettier from ./node_modules and, when a commit
-    # touches Rust manifests, clippy, which needs the engine sidecar; the
-    # scratch worktree borrows both from this checkout.
+    # The commit hooks run prettier from ./node_modules; the scratch worktree
+    # borrows it from this checkout.
     [ -d "$ROOT/node_modules" ] || die "no node_modules in $ROOT; run npm ci first"
-    ls "$ROOT"/src-tauri/binaries/maleficium-engine-* >/dev/null 2>&1 \
-        || die "no engine in $ROOT/src-tauri/binaries; run sh scripts/build-engine.sh first"
     [ -z "$NOTES_FILE" ] || NOTES_FILE=$(cd -- "$(dirname -- "$NOTES_FILE")" && pwd -P)/$(basename -- "$NOTES_FILE")
     [ -z "$NOTES_FILE" ] || [ -s "$NOTES_FILE" ] || die "notes file $NOTES_FILE is missing or empty"
     BRANCH="release-$VER"
@@ -92,10 +89,6 @@ open_pr() {
         git -C "$ROOT" worktree add --quiet --detach "$WT" origin/main
     fi
     ln -s "$ROOT/node_modules" "$WT/node_modules"
-    mkdir -p "$WT/src-tauri/binaries"
-    for b in "$ROOT"/src-tauri/binaries/*; do
-        ln -s "$b" "$WT/src-tauri/binaries/"
-    done
     # This script's own release-meta.py, run against the worktree.
     meta() { RELEASE_ROOT="$WT" python3 "$ROOT/scripts/release-meta.py" "$@"; }
 
@@ -103,24 +96,21 @@ open_pr() {
     # unrelated inline arrays. cargo metadata re-syncs Cargo.lock without a
     # build or the sidecars.
     (cd "$WT" && npm version --no-git-tag-version --allow-same-version "$VER" >/dev/null)
-    sed -i.bak '0,/^version = "[^"]*"/s//version = "'"$VER"'"/' "$WT/src-tauri/Cargo.toml"
+    sed -i.bak '0,/^version = "[^"]*"/s//version = "'"$VER"'"/' "$WT/Cargo.toml"
     sed -i.bak '0,/"version": "[^"]*"/s//"version": "'"$VER"'"/' "$WT/src-tauri/tauri.conf.json"
-    rm -f "$WT/src-tauri/Cargo.toml.bak" "$WT/src-tauri/tauri.conf.json.bak"
-    cargo metadata --manifest-path "$WT/src-tauri/Cargo.toml" --format-version 1 --offline >/dev/null 2>&1 \
-        || cargo metadata --manifest-path "$WT/src-tauri/Cargo.toml" --format-version 1 >/dev/null
+    rm -f "$WT/Cargo.toml.bak" "$WT/src-tauri/tauri.conf.json.bak"
+    cargo metadata --manifest-path "$WT/Cargo.toml" --format-version 1 --offline >/dev/null 2>&1 \
+        || cargo metadata --manifest-path "$WT/Cargo.toml" --format-version 1 >/dev/null
     meta check "$VER" || die "manifests not bumped to $VER"
     meta changelog "$VER" "$(date +%Y-%m-%d)" ${NOTES_FILE:+"$NOTES_FILE"} \
         || die "no CHANGELOG notes for $VER"
     meta stale \
         || die "a version is hardcoded outside the manifests; read it from the build instead"
 
-    git -C "$WT" add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
+    git -C "$WT" add package.json package-lock.json Cargo.toml Cargo.lock \
         src-tauri/tauri.conf.json CHANGELOG.md
-    # The hooks' clippy builds in this checkout's warm target, not a cold one
-    # in the scratch worktree.
     git -C "$WT" diff --cached --quiet \
-        || CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}" \
-            git -C "$WT" commit --quiet -m "release $VER"
+        || git -C "$WT" commit --quiet -m "release $VER"
     HEAD_SHA=$(git -C "$WT" rev-parse HEAD)
     if [ "$PUSH" = 0 ]; then
         KEEP=1

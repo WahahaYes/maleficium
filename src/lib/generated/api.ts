@@ -1,6 +1,6 @@
 // Generated from src-tauri/core (maleficium-core). Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace
+//   MALEFICIUM_WRITE_TS=1 cargo test
 
 import type { BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
 import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';

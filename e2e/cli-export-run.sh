@@ -7,7 +7,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug/maleficium"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium"
 FIXTURE="$DEVROOT/e2e/fixtures/simple"
 SCRATCH="$(mktemp -d /tmp/maleficium-cli-export-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -16,7 +16,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "ok: $1"; }
 
 # Build the main binary (not maleficium-mcp)
-cargo build -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" --bin maleficium \
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium \
   || fail "cannot build maleficium"
 [ -x "$BIN" ] || fail "binary missing after build: $BIN"
 
@@ -111,7 +111,7 @@ fi
 
 # Test 9: --version prints the version and exits 0
 out=$(env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --version) || fail "--version should exit 0"
-version=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' "$DEVROOT/src-tauri/Cargo.toml")
+version=$(sed -n '/^\[workspace.package\]/,/^version/s/^version = "\(.*\)"/\1/p' "$DEVROOT/Cargo.toml")
 [ "$out" = "maleficium $version" ] || fail "--version printed '$out', expected 'maleficium $version'"
 pass "--version prints the version"
 
