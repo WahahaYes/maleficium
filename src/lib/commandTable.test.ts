@@ -14,6 +14,7 @@ import { pruneRecentProjects } from './recentProjects';
 
 const ctx: MenuContext = {
   hasProject: true,
+  hasDocument: true,
   isProjectFile: true,
   dirty: false,
   compiling: false,

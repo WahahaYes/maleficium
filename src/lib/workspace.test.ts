@@ -1,52 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_BUFFERS } from './buffers';
-import {
-  activeBuffer,
-  activeText,
-  createWorkspace,
-  relInProject,
-  UNTITLED,
-  UNTITLED_TEXT,
-} from './workspace';
+import { activeBuffer, activeText, createWorkspace, relInProject } from './workspace';
 
 const A = '/p/a.tex';
 const B = '/p/b.tex';
 
 describe('workspace', () => {
-  it('starts on the untitled document, which is a buffer like any other', () => {
+  it('starts with no document open, and edits go nowhere', () => {
     const ws = createWorkspace();
-    expect(ws.get().active).toEqual({ path: UNTITLED, kind: 'text' });
-    expect([...ws.get().buffers.keys()]).toEqual([UNTITLED]);
-    expect(activeText(ws.get())).toBe(UNTITLED_TEXT);
-    ws.edit('typed');
-    expect(activeText(ws.get())).toBe('typed');
-    expect(activeBuffer(ws.get())?.dirty).toBe(true);
-  });
-
-  it('keeps the untitled document only while it is showing', () => {
-    const ws = createWorkspace();
-    ws.edit('typed');
-    ws.openBuffer(A, 'a');
-    expect([...ws.get().buffers.keys()]).toEqual([A]);
-    expect(ws.get().active).toEqual({ path: A, kind: 'text' });
-    // Closing the last file brings back a fresh one, not the earlier text.
-    ws.drop(A);
-    expect(ws.get().active).toEqual({ path: UNTITLED, kind: 'text' });
-    expect(activeText(ws.get())).toBe(UNTITLED_TEXT);
-    expect(activeBuffer(ws.get())?.dirty).toBe(false);
-    // A preview replaces it too, and closing the preview returns to it.
-    ws.activate('/p/fig.png', 'preview');
+    expect(ws.get().active).toBeNull();
     expect(ws.get().buffers.size).toBe(0);
     expect(activeText(ws.get())).toBe('');
-    ws.drop('/p/fig.png');
-    expect(ws.get().active).toEqual({ path: UNTITLED, kind: 'text' });
+    const before = ws.get();
+    ws.edit('typed');
+    expect(ws.get()).toBe(before);
   });
 
-  it('closing the untitled document resets it', () => {
+  it('closing the last document leaves none open', () => {
     const ws = createWorkspace();
-    ws.edit('typed');
-    ws.drop(UNTITLED);
-    expect(activeText(ws.get())).toBe(UNTITLED_TEXT);
+    ws.openBuffer(A, 'a');
+    ws.drop(A);
+    expect(ws.get().active).toBeNull();
+    expect(ws.get().buffers.size).toBe(0);
+    expect(activeBuffer(ws.get())).toBeUndefined();
+    // A preview has no buffer: closing it leaves none open too.
+    ws.activate('/p/fig.png', 'preview');
+    ws.drop('/p/fig.png');
+    expect(ws.get().active).toBeNull();
   });
 
   it('opening a path twice keeps its buffer and unsaved edits', () => {
@@ -65,10 +45,10 @@ describe('workspace', () => {
     ws.openBuffer(B, 'b');
     ws.openBuffer('/p/c.tex', 'c');
     ws.drop('/p/c.tex');
-    expect(ws.get().active.path).toBe(B);
+    expect(ws.get().active?.path).toBe(B);
     // Closing a file that is not showing leaves the view alone.
     ws.drop(A);
-    expect(ws.get().active.path).toBe(B);
+    expect(ws.get().active?.path).toBe(B);
     expect([...ws.get().buffers.keys()]).toEqual([B]);
   });
 
@@ -81,7 +61,7 @@ describe('workspace', () => {
     expect(open.length).toBe(MAX_BUFFERS);
     expect(open).toContain('/p/dirty.tex');
     expect(open).toContain(`/p/${MAX_BUFFERS + 2}.tex`);
-    expect(ws.get().active.path).toBe(`/p/${MAX_BUFFERS + 2}.tex`);
+    expect(ws.get().active?.path).toBe(`/p/${MAX_BUFFERS + 2}.tex`);
   });
 
   it('an edit applies to the showing text only', () => {
@@ -123,7 +103,7 @@ describe('workspace', () => {
     ws.rename(B, '/p/c.tex');
     expect(ws.get().active).toEqual({ path: '/p/c.tex', kind: 'text' });
     ws.rename(A, '/p/d.tex');
-    expect(ws.get().active.path).toBe('/p/c.tex');
+    expect(ws.get().active?.path).toBe('/p/c.tex');
     expect(ws.get().buffers.get('/p/d.tex')).toMatchObject({ value: 'a2', dirty: true });
     // A previewed file has no buffer; its view still follows the rename.
     ws.activate('/p/fig.png', 'preview');

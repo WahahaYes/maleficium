@@ -31,7 +31,7 @@ export function useGlobalKeymap(actions: KeymapActions) {
         const keys = [...buffers.keys()];
         if (keys.length > 1) {
           e.preventDefault();
-          const i = keys.indexOf(active.path);
+          const i = active ? keys.indexOf(active.path) : -1;
           const n = e.shiftKey ? (i - 1 + keys.length) % keys.length : (i + 1) % keys.length;
           a.select(keys[n]);
         }

@@ -8,7 +8,6 @@ import {
   inverse_sync,
   relTo,
   syncAvailable,
-  texPathFor,
   shouldTurnPage,
   isCrossFileHit,
 } from './synctex';
@@ -21,15 +20,6 @@ describe('syncAvailable', () => {
   });
   it('is off while compiling — the gz is being rewritten', () => {
     expect(syncAvailable('/out/main.pdf', true)).toBe(false);
-  });
-});
-
-describe('texPathFor', () => {
-  it('passes an absolute path through', () => {
-    expect(texPathFor('/proj/ch/a.tex', '/proj')).toBe('/proj/ch/a.tex');
-  });
-  it('resolves a bare name against the workdir', () => {
-    expect(texPathFor('main.tex', '/proj')).toBe('/proj/main.tex');
   });
 });
 

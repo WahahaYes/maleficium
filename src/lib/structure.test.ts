@@ -5,7 +5,7 @@ import { setStructure, structure } from './structure';
 import { desktopStructure } from './structure.tauri';
 
 describe('structure seam', () => {
-  it('desktop impl forwards text to the Rust commands', async () => {
+  it('desktop impl forwards text to the Rust command', async () => {
     setStructure(desktopStructure);
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'structureOutline',
@@ -14,18 +14,6 @@ describe('structure seam', () => {
     await structure().outline('\\section{A}');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: { op: 'structureOutline', params: { text: '\\section{A}' } },
-    });
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'structureDiagnostics', result: [] });
-    await structure().diagnostics('log', '/r', '/r/sub');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
-      req: {
-        op: 'structureDiagnostics',
-        params: {
-          log: 'log',
-          root: '/r',
-          base: '/r/sub',
-        },
-      },
     });
   });
 });

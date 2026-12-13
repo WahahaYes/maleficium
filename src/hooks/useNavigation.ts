@@ -45,7 +45,7 @@ export function useNavigation({
   /** Open `abs` (unless active) and select line:col+len there. */
   const revealAt = useCallback(
     async (abs: string, line: number, col = 0, len = 0) => {
-      if (abs !== workspace.get().active.path) await select(abs);
+      if (abs !== workspace.get().active?.path) await select(abs);
       setReveal({ path: abs, line, col, len, key: Date.now() });
     },
     [select],

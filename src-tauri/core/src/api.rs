@@ -59,7 +59,6 @@ macro_rules! params {
 
 params! {
     GrantProjectParams { root: String },
-    GrantUntitledParams {},
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -82,7 +81,6 @@ params! {
     ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
     InverseSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
     StructureOutlineParams { text: String },
-    StructureDiagnosticsParams { log: String, root: String, base: String },
     HistoryRecordParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
     HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
@@ -150,7 +148,6 @@ macro_rules! operations {
 
 operations! {
     GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
-    GrantUntitledAccess via grant_untitled_access(GrantUntitledParams) -> ProjectGrant,
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
@@ -173,7 +170,6 @@ operations! {
     ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
     InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
     StructureOutline via structure_outline(StructureOutlineParams) -> Outline,
-    StructureDiagnostics via structure_diagnostics(StructureDiagnosticsParams) -> Vec<Diagnostic>,
     HistoryRecord via history_record(HistoryRecordParams) -> RecordOutcome,
     HistoryList via history_list(HistoryListParams) -> Vec<Revision>,
     HistoryRetention via history_retention(HistoryRetentionParams) -> RetentionInfo,
@@ -214,14 +210,6 @@ operations! {
 
 fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant, String> {
     let (canon, root_id) = crate::grant_project(cx, &p.root)?;
-    Ok(ProjectGrant {
-        path: canon.to_string_lossy().to_string(),
-        root_id,
-    })
-}
-
-fn grant_untitled_access(cx: &Core, _p: GrantUntitledParams) -> Result<ProjectGrant, String> {
-    let (canon, root_id) = crate::grant_untitled(cx)?;
     Ok(ProjectGrant {
         path: canon.to_string_lossy().to_string(),
         root_id,
@@ -328,13 +316,6 @@ fn inverse_sync(cx: &Core, p: InverseSyncParams) -> Result<InverseHit, String> {
 
 fn structure_outline(_cx: &Core, p: StructureOutlineParams) -> Result<Outline, String> {
     Ok(maleficium_structure::outline(&p.text))
-}
-
-fn structure_diagnostics(
-    _cx: &Core,
-    p: StructureDiagnosticsParams,
-) -> Result<Vec<Diagnostic>, String> {
-    Ok(maleficium_structure::diagnostics(&p.log, &p.root, &p.base))
 }
 
 fn history_record(cx: &Core, p: HistoryRecordParams) -> Result<RecordOutcome, String> {
@@ -543,7 +524,6 @@ pub fn typescript() -> String {
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         GrantProjectParams::decl(&cfg),
-        GrantUntitledParams::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
@@ -599,7 +579,6 @@ pub fn typescript() -> String {
         ForwardSyncParams::decl(&cfg),
         InverseSyncParams::decl(&cfg),
         StructureOutlineParams::decl(&cfg),
-        StructureDiagnosticsParams::decl(&cfg),
         HistoryRecordParams::decl(&cfg),
         HistoryListParams::decl(&cfg),
         HistoryRetentionParams::decl(&cfg),

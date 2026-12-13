@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   getRecentProjects,
+  launchTarget,
   touchRecentProject,
   pruneRecentProjects,
   MAX_RECENT_PROJECTS,
@@ -61,5 +62,27 @@ describe('recent projects store', () => {
   it('survives corrupt storage', () => {
     store['maleficium.recentProjects.v1'] = '{nope';
     expect(getRecentProjects()).toEqual([]);
+  });
+});
+
+describe('launch target', () => {
+  /** A resolver where only `live` roots resolve, to their canonical form. */
+  const resolver = (live: string[]) => async (root: string) =>
+    live.includes(root) ? root + '/canon' : null;
+
+  it('opens the welcome project with no recents', async () => {
+    expect(await launchTarget([], resolver([]))).toBe('welcome');
+  });
+  it('opens the welcome project when every recent is stale', async () => {
+    expect(await launchTarget(['/gone', '/moved'], resolver([]))).toBe('welcome');
+  });
+  it('opens the first recent that resolves, at its resolved path', async () => {
+    const tried: string[] = [];
+    const resolves = async (root: string) => {
+      tried.push(root);
+      return resolver(['/b', '/c'])(root);
+    };
+    expect(await launchTarget(['/a', '/b', '/c'], resolves)).toEqual({ open: '/b/canon' });
+    expect(tried).toEqual(['/a', '/b']);
   });
 });

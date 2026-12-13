@@ -791,8 +791,8 @@ fn no_session_root_may_reach_the_approval_store() {
         assert!(e.contains("widget approvals"), "{}: {e}", root.display());
     }
     // A sibling of the store, and an unrelated project, are fine.
-    std::fs::create_dir_all(data.join("maleficium-untitled")).unwrap();
-    assert!(refuse_store_overlap(&data.join("maleficium-untitled"), &base).is_ok());
+    std::fs::create_dir_all(data.join("sibling")).unwrap();
+    assert!(refuse_store_overlap(&data.join("sibling"), &base).is_ok());
     let p = project("guard-elsewhere");
     assert!(refuse_store_overlap(&p.root, &base).is_ok());
     // A store base that does not exist yet still resolves through its

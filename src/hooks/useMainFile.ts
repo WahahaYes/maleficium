@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { emit } from '../lib/events';
-import { hasDir } from '../lib/paths';
 import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
 import { workspace } from '../lib/workspace';
 
@@ -31,7 +30,7 @@ export function useMainFile() {
   /** Make the open file the main file. */
   async function setMainToOpenFile(fileName: string) {
     const { project } = workspace.get();
-    if (!project || !hasDir(fileName)) return;
+    if (!project) return;
     await setMainFile(project.rootId, project.root, fileName);
     const m = await resolveMain(project.root, project.rootId, fileName);
     workspace.setStatus('main file: ' + (m ?? '(none)'));
