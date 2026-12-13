@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 /// What a job that hit [`Ended::Updated`] tells the user.
@@ -19,6 +19,9 @@ pub const UPDATED: &str = "Maleficium was updated while running: restart it";
 const POLL: Duration = Duration::from_millis(50);
 /// How long readers may keep draining once the child is gone.
 const READER_GRACE: Duration = Duration::from_secs(2);
+/// Lines queued between the readers and the caller; a full queue blocks
+/// the readers, and so the child's writes.
+const QUEUE: usize = 1024;
 
 /// Run before a spawn: the file that changed since start, if any.
 pub type Precheck = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -116,44 +119,59 @@ pub fn run(
             let _ = stdin.write_all(&bytes);
         });
     }
-    let ended = loop {
-        match lines.recv_timeout(POLL) {
-            Ok((stream, line)) => {
-                on_line(stream, &line);
-                // Drain what is queued before the next check.
-                while let Ok((s, l)) = lines.try_recv() {
-                    on_line(s, &l);
-                }
+    let mut open = true;
+    let killed = loop {
+        // Deliver lines until this tick ends, then check.
+        let tick = Instant::now() + POLL;
+        loop {
+            let left = tick.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
             }
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+            if !open {
+                std::thread::sleep(left);
+                break;
+            }
+            match lines.recv_timeout(left) {
+                Ok((stream, line)) => on_line(stream, &line),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => open = false,
+            }
         }
-        match child.try_wait() {
-            Ok(Some(status)) => break Ended::Exited(status),
-            Ok(None) => {}
+        match tree.exited(&mut child) {
+            Ok(true) => break None,
+            Ok(false) => {}
             Err(e) => {
                 tree.kill(&mut child);
-                break Ended::SpawnFailed(format!(
+                break Some(Ended::SpawnFailed(format!(
                     "cannot wait for {}: {e}",
                     spec.program.display()
-                ));
+                )));
             }
         }
         if cancel.is_cancelled() {
             tree.kill(&mut child);
-            break Ended::Cancelled;
+            break Some(Ended::Cancelled);
         }
         if start.elapsed() >= deadline {
             tree.kill(&mut child);
-            break Ended::TimedOut;
+            break Some(Ended::TimedOut);
         }
     };
-    if !drain(&lines, on_line) {
-        // A process left in the tree holds the pipes after the child
-        // exited: end it, and give the readers one more grace.
-        tree.kill(&mut child);
+    if let Some(ended) = killed {
+        // Readers still open after the grace are left behind.
         drain(&lines, on_line);
+        return ended;
     }
-    ended
+    if !drain(&lines, on_line) {
+        // Something left in the tree holds the pipes after the child
+        // exited. The child is not reaped yet, so the group is still ours.
+        tree.kill_group();
+    }
+    match child.wait() {
+        Ok(status) => Ended::Exited(status),
+        Err(e) => Ended::SpawnFailed(format!("cannot wait for {}: {e}", spec.program.display())),
+    }
 }
 
 /// Deliver lines until both readers finish or the grace runs out; whether
@@ -173,7 +191,7 @@ fn drain(lines: &Receiver<(Stream, String)>, on_line: &mut dyn FnMut(Stream, &st
 /// One reader thread per pipe, both feeding the returned channel, which
 /// disconnects when both pipes close.
 fn readers(child: &mut Child) -> Receiver<(Stream, String)> {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
     if let Some(out) = child.stdout.take() {
         read_lines(out, Stream::Stdout, tx.clone());
     }
@@ -183,7 +201,7 @@ fn readers(child: &mut Child) -> Receiver<(Stream, String)> {
     rx
 }
 
-fn read_lines(pipe: impl Read + Send + 'static, stream: Stream, tx: Sender<(Stream, String)>) {
+fn read_lines(pipe: impl Read + Send + 'static, stream: Stream, tx: SyncSender<(Stream, String)>) {
     std::thread::spawn(move || {
         let mut pipe = BufReader::new(pipe);
         let mut buf = Vec::new();
@@ -237,12 +255,49 @@ impl Tree {
         Ok((child, Tree { pgid }))
     }
 
-    /// Kill every process in the group, then reap the child.
-    fn kill(&self, child: &mut Child) {
+    /// Whether the child has exited, leaving it unreaped so its process
+    /// group id cannot be reused before [`kill_group`](Self::kill_group).
+    fn exited(&self, child: &mut Child) -> std::io::Result<bool> {
+        // SAFETY: all-zero bytes are a valid siginfo_t.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes only into `info`; WNOWAIT leaves the child
+        // waitable for `Child::wait`.
+        let r = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                libc::id_t::from(child.id()),
+                &raw mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if r == -1 {
+            let e = std::io::Error::last_os_error();
+            return if e.kind() == std::io::ErrorKind::Interrupted {
+                Ok(false)
+            } else {
+                Err(e)
+            };
+        }
+        // With WNOHANG and nothing to report, si_pid stays zero.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        // SAFETY: si_pid is set for the SIGCHLD info waitid fills in.
+        let pid = unsafe { info.si_pid() };
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let pid = info.si_pid;
+        Ok(pid != 0)
+    }
+
+    /// Kill every process in the group.
+    fn kill_group(&self) {
         // SAFETY: a plain syscall; a negative pid names our child's group.
         unsafe {
             libc::kill(-self.pgid, libc::SIGKILL);
         }
+    }
+
+    /// Kill every process in the group, then reap the child.
+    fn kill(&self, child: &mut Child) {
+        self.kill_group();
         // necro-allow rust/swallowed-error: reaping our own killed child fails only if it was already reaped, which leaves nothing to do
         let _ = child.wait();
     }
@@ -300,6 +355,7 @@ impl Tree {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", program.display()))?;
+        // A process the child starts before this assignment escapes the job.
         // SAFETY: both handles are live: the job is ours, the process
         // handle belongs to `child`.
         if unsafe { AssignProcessToJobObject(job, child.as_raw_handle()) } == 0 {
@@ -313,12 +369,22 @@ impl Tree {
         Ok((child, tree))
     }
 
-    /// Terminate every process in the job, then reap the child.
-    fn kill(&self, child: &mut Child) {
+    /// Whether the child has exited.
+    fn exited(&self, child: &mut Child) -> std::io::Result<bool> {
+        child.try_wait().map(|s| s.is_some())
+    }
+
+    /// Terminate every process in the job.
+    fn kill_group(&self) {
         // SAFETY: the job handle is live until drop.
         unsafe {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.job, 1);
         }
+    }
+
+    /// Terminate every process in the job, then reap the child.
+    fn kill(&self, child: &mut Child) {
+        self.kill_group();
         // Fails only if already reaped, which leaves nothing to do.
         let _ = child.wait();
     }
