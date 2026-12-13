@@ -457,12 +457,12 @@ fn file_undo_trash(cx: &Core, p: FileUndoTrashParams) -> Result<String, String> 
     crate::fs::undo_trash(cx, &p.root_id, &p.trash_path)
 }
 
-fn event_append(_cx: &Core, p: EventAppendParams) -> Result<(), String> {
-    crate::eventlog::append(&p.events)
+fn event_append(cx: &Core, p: EventAppendParams) -> Result<(), String> {
+    crate::eventlog::append(cx, &p.events)
 }
 
-fn event_rotate(_cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String> {
-    crate::eventlog::rotate()
+fn event_rotate(cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String> {
+    crate::eventlog::rotate(cx)
 }
 
 /// The generated TypeScript module for the operation contract

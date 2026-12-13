@@ -573,9 +573,10 @@ pub fn run(
                 if c.status == JobStatus::Success {
                     posters::after_compile(cx, &root_id, &rel, &mut |text| on_line(&status(text)));
                     // No window hears this run: the log carries the request.
-                    if let Err(e) =
-                        crate::eventlog::append(&approval_events(cx, &root_id, &rel, Actor::Agent))
-                    {
+                    if let Err(e) = crate::eventlog::append(
+                        cx,
+                        &approval_events(cx, &root_id, &rel, Actor::Agent),
+                    ) {
                         eprintln!("approval request not logged: {e}");
                     }
                 }

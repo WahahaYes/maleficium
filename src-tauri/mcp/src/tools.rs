@@ -54,16 +54,20 @@ impl Maleficium {
     /// already ran, so a dropped log write is noted here and never fails
     /// the tool.
     fn log_bundle_event(
+        &self,
         main_rel: &Utf8UnixPath,
         profile: maleficium_events::BundleProfile,
         r: &Result<core::bundle::BundleExported, String>,
     ) {
-        if core::eventlog::append(std::slice::from_ref(&core::bundle::event(
-            main_rel,
-            profile,
-            r,
-            maleficium_events::Actor::Agent,
-        )))
+        if core::eventlog::append(
+            &self.cx,
+            std::slice::from_ref(&core::bundle::event(
+                main_rel,
+                profile,
+                r,
+                maleficium_events::Actor::Agent,
+            )),
+        )
         .is_err()
         {
             // Nothing to fall back to: the log line is lost, the export stands.
@@ -72,7 +76,8 @@ impl Maleficium {
 
     fn tool<T>(&self, name: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let r = f();
-        if let Err(e) = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r))) {
+        if let Err(e) = core::eventlog::append(&self.cx, std::slice::from_ref(&mcp_event(name, &r)))
+        {
             eprintln!("{name} call not logged: {e}");
         }
         r
@@ -84,7 +89,8 @@ impl Maleficium {
         f: impl std::future::Future<Output = Result<T, String>>,
     ) -> Result<T, String> {
         let r = f.await;
-        if let Err(e) = core::eventlog::append(std::slice::from_ref(&mcp_event(name, &r))) {
+        if let Err(e) = core::eventlog::append(&self.cx, std::slice::from_ref(&mcp_event(name, &r)))
+        {
             eprintln!("{name} call not logged: {e}");
         }
         r
@@ -534,11 +540,14 @@ impl Maleficium {
                     );
                 }
                 let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
-                if let Err(e) = core::eventlog::append(std::slice::from_ref(&core::widgets::event(
-                    &p.main_rel,
-                    &r,
-                    maleficium_events::Actor::Agent,
-                ))) {
+                if let Err(e) = core::eventlog::append(
+                    &self.cx,
+                    std::slice::from_ref(&core::widgets::event(
+                        &p.main_rel,
+                        &r,
+                        maleficium_events::Actor::Agent,
+                    )),
+                ) {
                     eprintln!("widget list not logged: {e}");
                 }
                 Ok(Json(WidgetOut::Listed(r?)))
@@ -563,7 +572,7 @@ impl Maleficium {
                         )
                     })
                     .collect();
-                if let Err(e) = core::eventlog::append(&changed) {
+                if let Err(e) = core::eventlog::append(&self.cx, &changed) {
                     eprintln!("widget status changes not logged: {e}");
                 }
                 Ok(Json(WidgetOut::Status(Box::new(s))))
@@ -612,7 +621,7 @@ impl Maleficium {
                     &p.root_id,
                     &status,
                     maleficium_events::Actor::Agent,
-                ) && let Err(err) = core::eventlog::append(std::slice::from_ref(&e))
+                ) && let Err(err) = core::eventlog::append(&self.cx, std::slice::from_ref(&e))
                 {
                     eprintln!("widget digest change not logged: {err}");
                 }
@@ -859,7 +868,7 @@ impl Maleficium {
                     profile,
                     p.size_cap_bytes,
                 );
-                Self::log_bundle_event(main_rel, profile, &r);
+                self.log_bundle_event(main_rel, profile, &r);
                 Ok(Json(ExportWriteOut::Bundle(r?)))
             }
             ExportWriteAction::Preview => {
@@ -879,7 +888,7 @@ impl Maleficium {
                     }
                 }
                 let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
-                Self::log_bundle_event(
+                self.log_bundle_event(
                     main_rel,
                     core::bundle::BundleProfile::SingleFile,
                     &r,
@@ -910,7 +919,7 @@ impl Maleficium {
                     }
                 }
                 let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
-                Self::log_bundle_event(
+                self.log_bundle_event(
                     main_rel,
                     core::bundle::BundleProfile::SingleFile,
                     &r,
