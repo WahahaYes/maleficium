@@ -2274,7 +2274,6 @@ dependencies = [
  "maleficium-core",
  "maleficium-events",
  "maleficium-index",
- "maleficium-mcp",
  "maleficium-structure",
  "mfw-cli",
  "open",
