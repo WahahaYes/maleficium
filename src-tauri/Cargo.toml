@@ -29,6 +29,7 @@ dunce = "1.0.5"
 typed-path = { version = "0.13.0", features = ["serde"] }
 maleficium-core = { path = "core" }
 maleficium-mcp = { path = "mcp" }
+mfw-cli = { path = "cli" }
 maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }

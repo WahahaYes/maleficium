@@ -1,0 +1,22 @@
+[package]
+name = "mfw-cli"
+version.workspace = true
+license = "AGPL-3.0-only"
+edition = "2024"
+rust-version.workspace = true
+description = "Command-line modes shared by maleficium and maleficium-cli: --mcp, export, --version, --help"
+authors = ["Ethan Wilson"]
+repository = "https://github.com/WahahaYes/maleficium"
+
+[lib]
+name = "mfw_cli"
+
+[[bin]]
+name = "maleficium-cli"
+path = "src/bin/maleficium-cli.rs"
+
+[dependencies]
+maleficium-core = { path = "../core" }
+maleficium-mcp = { path = "../mcp" }
+anyhow = "1.0.104"
+serde_json = "1.0.151"
