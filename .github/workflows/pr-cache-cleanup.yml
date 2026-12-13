@@ -1,5 +1,6 @@
 # Delete a pull request's caches when it closes. build.yml saves large caches
-# only from main, so this is a backstop for anything a PR run still wrote.
+# only from main and slim-core, so this is a backstop for anything a PR run
+# still wrote.
 name: pr-cache-cleanup
 
 on:

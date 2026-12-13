@@ -45,6 +45,10 @@ jobs:
       e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
       fixtures_files: ${{ steps.filter.outputs.fixtures_files }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      # Whether this run may save caches: every cache save in this workflow
+      # and its actions reads it. Only main and slim-core seed caches; other
+      # refs restore what those saved.
+      save: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
@@ -118,6 +122,7 @@ jobs:
   # npm run check), as the first and cheapest gate: the other jobs wait for
   # it. Formatters rewrite files, so a hook that changes anything fails here.
   precommit:
+    needs: [changes]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -144,7 +149,8 @@ jobs:
       # before prek runs. fast_check needs neither.
       - uses: ./.github/actions/setup
         with:
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
       # A version written into the app or docs goes stale at the next bump.
       - name: No hardcoded versions
         run: uv run --no-project scripts/release-meta.py stale
@@ -161,7 +167,7 @@ jobs:
           SKIP: gitleaks,cargo-clippy
         run: prek run --all-files --show-diff-on-failure
       - name: Prek cache save
-        if: github.ref == 'refs/heads/main' && steps.prek-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.save == 'true' && steps.prek-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/prek
@@ -244,7 +250,7 @@ jobs:
           $ports = Get-Content scripts/vcpkg-ports.txt | Where-Object { $_ } | ForEach-Object { "${_}:$t" }
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install @ports
       - name: Windows vcpkg cache save
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_ROOT }}\installed
@@ -253,14 +259,15 @@ jobs:
       # step. The engine links ICU, freetype, graphite2, libpng and
       # fontconfig from their static .a files, so nothing from Homebrew
       # ships. The rust cache stays keyed on the LTO mode: thin and full
-      # rebuild every dependency, so they cannot share a cache. Only main
-      # saves, so tag builds (full LTO) always build cold.
+      # rebuild every dependency, so they cannot share a cache. Only pushes
+      # to main or slim-core save, so tag builds (full LTO) always build cold.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
           engine-logs-dir: ${{ runner.temp }}/engine-logs
           rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
 
       # The same on every OS from here.
       - name: Package
@@ -308,13 +315,14 @@ jobs:
       # npm, and Rust with the Windows target for the clippy step below. No
       # system libraries or engine: neither the cross check nor vitest links
       # anything. The rust cache is this job's own entry (its artifacts are
-      # for the Windows target, which no other job builds), seeded by main.
+      # for the Windows target, which no other job builds), seeded by saving runs.
       - uses: ./.github/actions/setup
         with:
           with-system-deps: 'false'
           with-engine: 'false'
           rust-targets: x86_64-pc-windows-gnu
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
       - name: Unit tests
         run: npx vitest run --coverage
       # The platform-neutral crates, linted as Windows code on every PR, so
@@ -358,6 +366,7 @@ jobs:
         with:
           with-python: 'true'
           with-npm: 'false'
+          save: ${{ needs.changes.outputs.save }}
           rust-shared-key: lto-thin-package
           rust-save: 'false'
       - name: Changed vendored papers and examples
@@ -414,6 +423,7 @@ jobs:
         with:
           with-python: 'true'
           python-packages: 'jsonschema'
+          save: ${{ needs.changes.outputs.save }}
           # The Linux package job's entry, restore-only: its platform checks
           # build the same debug dependencies, so e2e needs no entry of its own.
           rust-shared-key: lto-thin-package
@@ -459,7 +469,7 @@ jobs:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
         run: sh scripts/ci-e2e.sh
       - name: TeX bundle cache save
-        if: github.ref == 'refs/heads/main' && steps.tex-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.save == 'true' && steps.tex-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
