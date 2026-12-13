@@ -24,6 +24,9 @@ dist-ssr
 *.sln
 *.sw?
 
+# Cargo build output
+/target/
+
 # The engine sidecar: built by scripts/build-engine.sh, never tracked
 src-tauri/binaries/
 

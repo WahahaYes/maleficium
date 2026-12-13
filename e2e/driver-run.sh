@@ -16,7 +16,7 @@ set -euo pipefail
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Honor a shared target dir (e.g. worktree runs reuse the main checkout's
 # build cache via CARGO_TARGET_DIR): the binary lives where cargo put it.
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
 FIXTURE="$DEVROOT/e2e/fixtures/simple"
 SCRATCH="$(mktemp -d /tmp/maleficium-driver-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -27,7 +27,7 @@ pass() { echo "ok: $1"; }
 # Build what this checkout says, never trust a leftover binary: a pinned
 # worktree run otherwise drives whatever mcp the target dir last held.
 # A no-op when fresh.
-cargo build -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" --bin maleficium-mcp \
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp \
   || fail "cannot build maleficium-mcp"
 [ -x "$BIN" ] || fail "sidecar missing after build: $BIN"
 

@@ -59,6 +59,8 @@ jobs:
             src:
               - 'src/**'
               - 'src-tauri/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - 'embed-runtime/**'
               - 'scripts/**'
               - 'e2e/**/*.py'
@@ -70,6 +72,8 @@ jobs:
             # the install smoke, the toolchain pins, and the TS path layer.
             platform:
               - 'src-tauri/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - 'scripts/package.sh'
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
@@ -92,6 +96,8 @@ jobs:
             e2e:
               - 'src/**'
               - 'src-tauri/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
               - 'embed-runtime/**'
               - 'scripts/**'
               - 'e2e/**'
