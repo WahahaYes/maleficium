@@ -487,7 +487,7 @@ jobs:
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
     needs: [precommit, package, fast_check, e2e, fixture_papers]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
       contents: read
@@ -500,21 +500,25 @@ jobs:
           # (gh shells out to git; without -R the list comes back empty and
           # this job silently prunes zero entries).
           gh cache list -R "$GITHUB_REPOSITORY" --limit 100 || true
-          # Only main saves caches, so keep main's entries this build restored
-          # or saved and prune everything else: other refs' entries, and main's
-          # superseded keys. The run's creation time, not this attempt's, so a
-          # rerun of failed jobs keeps what the first attempt used.
+          # Only main and slim-core save caches. Keep this ref's entries this
+          # build restored or saved, and on slim-core every main entry too
+          # (main's own runs prune those); prune everything else: other refs'
+          # entries, and this ref's unused and superseded keys. On main this
+          # is main's entries only, as before slim-core. The run's creation
+          # time, not this attempt's, so a rerun of failed jobs keeps what the
+          # first attempt used.
           # If the lookup fails, `since` is empty and only superseded entries go.
           # A lockfile change restores the old entry as a fallback before
-          # saving a new one, so both count as used: of the entries keyed on a
-          # lockfile hash (rust, npm), keep only the newest of each key minus
-          # that hash.
+          # saving a new one, so both count as used: of this ref's entries
+          # keyed on a lockfile hash (rust, npm), keep only the newest of each
+          # key minus that hash.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
           gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
-            --jq "([.[] | select(.ref == \"refs/heads/main\" and (.key | test(\"^(v0-rust-|npm-)\")))]
+            --jq "([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\")))]
                     | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
-                  | .[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\"
-                      or (.id as \$i | any(\$superseded[]; . == \$i)))
+                  | .[] | select(if .ref == \"$GITHUB_REF\"
+                      then .lastAccessedAt < \"$since\" or (.id as \$i | any(\$superseded[]; . == \$i))
+                      else .ref != \"refs/heads/main\" end)
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
               echo "prune $key"
