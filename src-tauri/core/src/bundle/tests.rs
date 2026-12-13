@@ -1,5 +1,4 @@
 use super::*;
-use std::cell::Cell;
 
 /// A real compile of e2e/fixtures/interactive: pdf and sidecar, with the
 /// fixture's own source files copied beside them.
@@ -527,111 +526,21 @@ fn remote_only_sidecar() -> String {
     )
 }
 
-struct Counting<'a> {
-    calls: &'a Cell<u32>,
-    body: &'static [u8],
-}
-
-impl Fetcher for Counting<'_> {
-    fn fetch(&self, _url: &str) -> Result<Vec<u8>, String> {
-        self.calls.set(self.calls.get() + 1);
-        Ok(self.body.to_vec())
-    }
-}
-
 #[test]
-fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
+fn a_remote_asset_with_no_local_copy_is_refused() {
     let sidecar = remote_only_sidecar();
     assert_ne!(sidecar, REAL_SIDECAR, "the fixture line changed");
     let p = project("remote", &sidecar);
     let d = dest(&p, "paper");
-    let calls = Cell::new(0);
-    let fetcher = Counting {
-        calls: &calls,
-        body: b"video bytes",
-    };
-
-    // The plain call (what MCP makes) cannot fetch: refused, nothing written.
+    // Hashing it would need a download, and the export never fetches:
+    // refused, nothing written.
     let e = export(&p, &d, BundleProfile::Folder).unwrap_err();
     assert!(
         e.contains("fig-clip") && e.contains("https://media.example.org/clip.mp4"),
         "{e}"
     );
-    assert!(e.contains("approve"), "{e}");
+    assert!(e.contains("local copy"), "{e}");
     assert!(!PathBuf::from(&d).exists());
-
-    // An approval for another url, or a fetcher without any approval, does
-    // not help either; the fetcher is never called.
-    let other = ["https://other.example.org/x.mp4".to_string()];
-    for approved in [&other[..], &[]] {
-        let o = BundleOptions {
-            size_cap_bytes: None,
-            approved_fetch: approved,
-            fetcher: Some(&fetcher),
-            ..BundleOptions::default()
-        };
-        let e = export_bundle_with(
-            &p.cx,
-            &p.id,
-            Utf8UnixPath::new("main.tex"),
-            &d,
-            BundleProfile::Folder,
-            &o,
-        )
-        .unwrap_err();
-        assert!(e.contains("approve"), "{e}");
-    }
-    assert_eq!(calls.get(), 0, "nothing is downloaded without approval");
-
-    // Approved for exactly that url: fetched once, hashed, and kept remote.
-    let yes = ["https://media.example.org/clip.mp4".to_string()];
-    let o = BundleOptions {
-        size_cap_bytes: None,
-        approved_fetch: &yes,
-        fetcher: Some(&fetcher),
-        ..BundleOptions::default()
-    };
-    export_bundle_with(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &d,
-        BundleProfile::Folder,
-        &o,
-    )
-    .unwrap();
-    assert_eq!(calls.get(), 1);
-    let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
-    let a = &m["assets"]["fig-clip-video"];
-    assert_eq!(a["mode"], "remote");
-    assert_eq!(a["url"], "https://media.example.org/clip.mp4");
-    assert_eq!(a["sha256"], sha_of(b"video bytes"));
-    assert!(a.get("path").is_none());
-    assert!(
-        !files_under(Path::new(&d))
-            .iter()
-            .any(|f| f.contains(&sha_of(b"video bytes"))),
-        "a remote asset is not stored"
-    );
-
-    // Approved, but no downloader in this build: an error that says so.
-    let o = BundleOptions {
-        size_cap_bytes: None,
-        approved_fetch: &yes,
-        fetcher: None,
-        ..BundleOptions::default()
-    };
-    let e = export_bundle_with(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &dest(&p, "again"),
-        BundleProfile::Folder,
-        &o,
-    )
-    .unwrap_err();
-    assert!(e.contains("no downloader"), "{e}");
 }
 
 #[test]
