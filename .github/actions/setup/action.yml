@@ -81,9 +81,9 @@ runs:
       shell: bash
       run: echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
     # Package managers install what the runner image lacks and never upgrade
-    # what it has, on every OS: apt and Homebrew below, and vcpkg's classic
-    # install on Windows already leaves installed ports alone. Homebrew has
-    # no Intel bottles, so an upgrade there rebuilds from source for an hour.
+    # what it has: apt and Homebrew below (Windows pins its vcpkg ports in
+    # src-tauri/engine/vcpkg.json instead). Homebrew has no Intel bottles, so
+    # an upgrade there rebuilds from source for an hour.
     - name: Apt installs without upgrading
       if: runner.os == 'Linux'
       shell: bash

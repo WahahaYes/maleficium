@@ -40,7 +40,7 @@ Install Xcode Command Line Tools (`xcode-select --install`) and git, plus the en
 
 ### Windows
 
-Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports are listed in `scripts/vcpkg-ports.txt`; the triplet and environment variables are wired in `.github/workflows/build.yml`.
+Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/workflows/build.yml`.
 
 ### Build
 
