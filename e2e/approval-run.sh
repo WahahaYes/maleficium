@@ -35,9 +35,7 @@ export MCP_BIN="$BIN" MCP_ROOT="$ROOT" DEVROOT SCRATCH
 export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
 # The app data dir (approval store, event log) is this run's own.
 export XDG_DATA_HOME="$SCRATCH/data"
-ENGINE_RS="$DEVROOT/src-tauri/core/src/engine.rs"
-BUNDLE_DIGEST="$(sed -n 's/^pub const BUNDLE_DIGEST: &str = "\([0-9a-f]*\)";/\1/p' "$ENGINE_RS")"
-[ -n "$BUNDLE_DIGEST" ] || fail "pinned bundle digest not found in $ENGINE_RS"
+BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
 if [ -f "$XDG_CACHE_HOME/io.github.wahahayes.maleficium/maleficium-tectonic/$BUNDLE_DIGEST/bundles/data/$BUNDLE_DIGEST.index" ]; then
   export POLL_ROUNDS=40
 else

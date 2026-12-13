@@ -1,0 +1,9 @@
+# Inputs pinned outside any lockfile, read by src-tauri/core/build.rs and
+# scripts/pins.sh.
+
+# The TeX bundle every compile resolves against: an immutable direct URL,
+# never the relay redirect, so an upstream rotation cannot move it, and the
+# SHA-256 digest it must resolve to.
+[bundle]
+url = "https://data1b.fullyjustified.net/tlextras-2022.0r0.tar"
+digest = "6ffe055852f8faf66c0acbe1a7fb27f87b869a90bad1204f3bf4d9683f597c7c"
