@@ -53,9 +53,9 @@ ENGINE="src-tauri/binaries/maleficium-engine-$TRIPLE"
 [ -x "$ENGINE" ] || die "no engine at $ENGINE: run scripts/build-engine.sh"
 ls src-tauri/resources/dumps/latex.*.dump.txt >/dev/null 2>&1 \
     || die "no format dumps in src-tauri/resources/dumps: run scripts/build-engine.sh"
-say "building the app and sidecar"
-cargo build -q -p maleficium --bin maleficium-mcp --bin maleficium \
-    || die "cannot build the app and sidecar"
+say "building maleficium-cli and the app"
+cargo build -q -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
+    || die "cannot build maleficium-cli and the app"
 COPY="${CARGO_TARGET_DIR:-$ROOT/target}/debug/maleficium-engine"
 if [ -e "$COPY" ]; then
     cmp -s "$COPY" "$ENGINE" || die "$COPY differs from $ENGINE: touch $ENGINE and rebuild"

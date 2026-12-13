@@ -1,12 +1,12 @@
 # MCP server
 
-Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`; Linux packages also install it as `maleficium-mcp`. It runs only when your agent starts it. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
+Maleficium includes a local [MCP](https://modelcontextprotocol.io) server that speaks over stdio. It is the app binary with `--mcp`. It runs only when your agent starts it. [PRIVACY.md](../PRIVACY.md) covers what it reads, writes, and sends.
 
 ## The command
 
 | Install  | Command                                                                       |
 | -------- | ----------------------------------------------------------------------------- |
-| `.deb`   | `/usr/bin/maleficium --mcp` (or `/usr/bin/maleficium-mcp`)                    |
+| `.deb`   | `/usr/bin/maleficium --mcp`                                                   |
 | AppImage | `/path/to/Maleficium_<version>_amd64.AppImage --mcp`                          |
 | macOS    | `/Applications/Maleficium.app/Contents/MacOS/maleficium --mcp`                |
 | Windows  | `%LOCALAPPDATA%\Maleficium\Maleficium.exe --mcp` (the default install folder) |
