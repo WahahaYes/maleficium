@@ -17,13 +17,6 @@ import {
 } from './buffers';
 import { relUnder } from './paths';
 
-/** The untitled document's path: a bare name, so it has no folder. */
-export const UNTITLED = 'hello.tex';
-
-/** The untitled document's text when it is created. */
-export const UNTITLED_TEXT =
-  '\\documentclass{article}\n\\begin{document}\nHello Maleficium\n\\end{document}\n';
-
 export interface Project {
   root: string;
   rootId: string;
@@ -34,51 +27,26 @@ export type ViewKind = 'text' | 'preview' | 'large';
 
 export interface WorkspaceState {
   project: Project | null;
-  /**
-   * Every open document by path. The untitled document is the buffer under
-   * `UNTITLED`, and is in the map exactly while it is the active document.
-   */
+  /** Every open document by path. */
   buffers: Map<string, BufferState>;
-  active: { path: string; kind: ViewKind };
+  /** The document showing; null when none is open. */
+  active: { path: string; kind: ViewKind } | null;
   /** The status line. */
   status: string;
 }
 
-function untitledBuffer(): BufferState {
-  return { value: UNTITLED_TEXT, dirty: false, disk: UNTITLED_TEXT, version: 0 };
-}
-
-/** Keep the untitled buffer in the map exactly while it is the active document. */
-function settle(s: WorkspaceState): WorkspaceState {
-  if (s.active.path !== UNTITLED) {
-    if (!s.buffers.has(UNTITLED)) return s;
-    const buffers = new Map(s.buffers);
-    buffers.delete(UNTITLED);
-    return { ...s, buffers };
-  }
-  if (s.buffers.has(UNTITLED) && s.active.kind === 'text') return s;
-  const buffers = new Map(s.buffers);
-  if (!buffers.has(UNTITLED)) buffers.set(UNTITLED, untitledBuffer());
-  return { ...s, buffers, active: { path: UNTITLED, kind: 'text' } };
-}
-
 export function initialWorkspace(): WorkspaceState {
-  return settle({
-    project: null,
-    buffers: new Map(),
-    active: { path: UNTITLED, kind: 'text' },
-    status: 'ready',
-  });
+  return { project: null, buffers: new Map(), active: null, status: 'ready' };
 }
 
-/** The active document's text; empty for a preview or a large-file placeholder. */
+/** The active document's text; empty for a preview, a large-file placeholder or no document. */
 export function activeText(s: WorkspaceState): string {
   return activeBuffer(s)?.value ?? '';
 }
 
-/** The active document's buffer; none for a preview or a large-file placeholder. */
+/** The active document's buffer; none for a preview, a large-file placeholder or no document. */
 export function activeBuffer(s: WorkspaceState): BufferState | undefined {
-  return s.active.kind === 'text' ? s.buffers.get(s.active.path) : undefined;
+  return s.active?.kind === 'text' ? s.buffers.get(s.active.path) : undefined;
 }
 
 /** Project-relative path of a file inside the open project, else null. */
@@ -103,11 +71,11 @@ export const transitions = {
 
   /** Show a kept buffer, a preview, or a large-file placeholder. */
   activate: (s: WorkspaceState, path: string, kind: ViewKind = 'text'): WorkspaceState =>
-    s.active.path === path && s.active.kind === kind ? s : { ...s, active: { path, kind } },
+    s.active?.path === path && s.active.kind === kind ? s : { ...s, active: { path, kind } },
 
   /** Edit the active document. */
   edit: (s: WorkspaceState, text: string): WorkspaceState =>
-    s.active.kind === 'text' ? withBuffers(s, updateBuffer(s.buffers, s.active.path, text)) : s,
+    s.active?.kind === 'text' ? withBuffers(s, updateBuffer(s.buffers, s.active.path, text)) : s,
 
   /** Replace a document's text as an edit: it becomes unsaved. */
   setText: (s: WorkspaceState, path: string, text: string): WorkspaceState =>
@@ -127,20 +95,20 @@ export const transitions = {
   /** Move a document to a new path, and the view with it when it is showing. */
   rename: (s: WorkspaceState, from: string, to: string): WorkspaceState => {
     const buffers = renameBuffer(s.buffers, from, to);
-    const active = s.active.path === from ? { ...s.active, path: to } : s.active;
+    const active = s.active?.path === from ? { ...s.active, path: to } : s.active;
     return buffers === s.buffers && active === s.active ? s : { ...s, buffers, active };
   },
 
   /**
    * Close a document. When it was showing, the most recently opened of the
-   * rest shows instead, or a fresh untitled document when none is left.
+   * rest shows instead, or nothing when none is left.
    */
   drop: (s: WorkspaceState, path: string): WorkspaceState => {
     const buffers = dropBuffer(s.buffers, path);
-    if (s.active.path !== path) return withBuffers(s, buffers);
+    if (s.active?.path !== path) return withBuffers(s, buffers);
     const rest = [...buffers.keys()];
-    const next = rest.length > 0 ? rest[rest.length - 1] : UNTITLED;
-    return { ...s, buffers, active: { path: next, kind: 'text' } };
+    if (rest.length === 0) return { ...s, buffers, active: null };
+    return { ...s, buffers, active: { path: rest[rest.length - 1], kind: 'text' } };
   },
 
   setStatus: (s: WorkspaceState, status: string): WorkspaceState =>
@@ -161,12 +129,11 @@ export type Workspace = Actions & {
 
 /** A workspace of its own: the app has one (`workspace`), each test makes one. */
 export function createWorkspace(initial: Partial<WorkspaceState> = {}): Workspace {
-  let state = settle({ ...initialWorkspace(), ...initial });
+  let state: WorkspaceState = { ...initialWorkspace(), ...initial };
   const listeners = new Set<() => void>();
   const apply = (next: WorkspaceState) => {
-    const settled = settle(next);
-    if (settled === state) return;
-    state = settled;
+    if (next === state) return;
+    state = next;
     listeners.forEach((listener) => listener());
   };
   return {

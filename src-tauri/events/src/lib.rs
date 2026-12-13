@@ -46,7 +46,6 @@ pub enum EventKind {
 #[serde(rename_all = "lowercase")]
 pub enum SaveMode {
     Manual,
-    Untitled,
     Auto,
 }
 
@@ -69,6 +68,7 @@ pub enum CompileBlockedReason {
     LargePlaceholder,
     NonTextSelection,
     NotATexFile,
+    NoDocument,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -437,11 +437,6 @@ pub enum AppEvent {
     CompileRefused {
         reason: CompileRefusedReason,
         target: String,
-    },
-    #[serde(rename = "compile.persist-failed")]
-    CompilePersistFailed {
-        target: Option<String>,
-        error: String,
     },
     /// A dependency problem found before compiling; `path` is root-relative.
     #[serde(rename = "compile.precheck")]

@@ -53,3 +53,21 @@ export function pruneRecentProjects(keep: (root: string) => boolean): string[] {
   store().set(KEY, JSON.stringify(next));
   return next;
 }
+
+/** What launch opens: the first recent that resolves, else the Welcome project. */
+export type LaunchTarget = { open: string } | 'welcome';
+
+/**
+ * The launch choice over most-recent-first `recents`. `resolves` grants and
+ * checks one root, returning its canonical path or null when it is stale.
+ */
+export async function launchTarget(
+  recents: readonly string[],
+  resolves: (root: string) => Promise<string | null>,
+): Promise<LaunchTarget> {
+  for (const root of recents) {
+    const open = await resolves(root);
+    if (open) return { open };
+  }
+  return 'welcome';
+}

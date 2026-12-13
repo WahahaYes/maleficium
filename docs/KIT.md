@@ -162,4 +162,4 @@ The kit has no animation module: a widget animates with what the browser gives i
 
 - Animate `transform` and `opacity`. Animating size, position, shadows or filters makes the browser lay out or repaint each frame, in every frame on the page.
 - Under `prefers-reduced-motion: reduce`, drop large movement and loops, and keep short fades and motion that carries meaning. A widget's frame sees the reader's setting.
-- Report `loaded` once the view has settled. A `render` poster and `runtime_read` `render` take their picture when `loaded` arrives, so a widget that animates in must finish first, or draw its final state at once when reduced motion is on.
+- Report `loaded` once the view has settled. A poster render takes its picture when `loaded` arrives, so a widget that animates in must finish first, or draw its final state at once when reduced motion is on.

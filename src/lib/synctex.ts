@@ -1,5 +1,5 @@
 import { request } from './core-request.tauri';
-import { hasDir, joinPath, relUnder } from './paths';
+import { relUnder } from './paths';
 
 /**
  * SyncTeX via the bundled sidecar, addressed by session root and
@@ -71,11 +71,6 @@ export function syncAvailable(pdfUrl: string | null, compiling: boolean): boolea
   return pdfUrl != null && pdfUrl !== '' && !compiling;
 }
 
-/** Absolute source path for a query: bare names resolve against the workdir. */
-export function texPathFor(file: string, workdirHint: string): string {
-  return hasDir(file) ? file : joinPath(workdirHint, file);
-}
-
 /**
  * Whether a forward hit should move the preview. Preamble and untagged
  * lines resolve to a rect on the current page: arriving without moving is
@@ -90,6 +85,6 @@ export function shouldTurnPage(target: number | null, current: number): target i
  * SyncTeX names the owning file in multi-file projects; a null or matching
  * name means reveal the line in the current buffer.
  */
-export function isCrossFileHit(hitFile: string | null, openFile: string): hitFile is string {
+export function isCrossFileHit(hitFile: string | null, openFile: string | null): hitFile is string {
   return hitFile != null && hitFile !== '' && hitFile !== openFile;
 }

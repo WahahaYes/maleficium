@@ -84,7 +84,7 @@ export function dialog(): DialogProvider {
 // for the session, so roots are never unbound.
 const projectRoots = new Map<string, string>();
 
-/** Register a granted root after `grantProjectAccess` / `grantUntitledAccess`. */
+/** Register a granted root after `grantProjectAccess`. */
 export function bindProjectRoot(rootId: string, root: string): void {
   projectRoots.set(root, rootId);
 }

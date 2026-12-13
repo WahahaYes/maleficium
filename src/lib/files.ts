@@ -173,8 +173,7 @@ export async function loadTex(path: string): Promise<string> {
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
  * seen. Returns the revision outcome for the caller's event log. Paths
- * outside any open project are refused: dialog destinations go through
- * `saveTexToDisk` instead.
+ * outside any open project are refused.
  */
 export async function saveTex(
   path: string,
@@ -190,28 +189,4 @@ export async function saveTex(
     text: content,
     base: expected ?? null,
   });
-}
-
-/** False when the user cancelled the dialog; a browser download counts as saved. */
-export async function saveTexToDisk(name: string, content: string): Promise<boolean> {
-  let path: string | null;
-  try {
-    path = await dialog().saveFile({
-      defaultPath: name,
-      filters: [{ name: 'LaTeX', extensions: ['tex'] }],
-    });
-  } catch {
-    // No native save dialog (plain browser): hand the text over as a download.
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    return true;
-  }
-  if (!path) return false;
-  await fs().writeText(path, content);
-  return true;
 }

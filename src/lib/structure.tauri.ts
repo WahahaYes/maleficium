@@ -6,5 +6,4 @@ import type { StructureProvider } from './structure';
 
 export const desktopStructure: StructureProvider = {
   outline: (text) => request('structureOutline', { text }),
-  diagnostics: (log, root, base) => request('structureDiagnostics', { log, root, base }),
 };

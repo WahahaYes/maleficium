@@ -1,19 +1,18 @@
 //! The licence boundary: everything Maleficium copies into an exported paper
 //! or a user's project comes from `embed-runtime/` (MIT-0), never from the
-//! AGPL app. This pins the Rust side: what the exporter and the runtime
-//! scaffold embed, and that no Rust code writes a script or style of its own.
+//! AGPL app. This pins the Rust side: what the exporter embeds, and that no
+//! Rust code writes a script or style of its own.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
 
-/// Every module that writes a bundle or scaffolds files into a project.
+/// Every module that writes a bundle or embeds what one carries.
 const OUTPUT_MODULES: &[&str] = &[
     "src/builtins.rs",
     "src/bundle.rs",
     "src/bundle/flags.rs",
     "src/bundle/fold.rs",
     "src/bundle/reader.rs",
-    "src/runtime_author.rs",
 ];
 
 /// Embedded but never copied out, from the repo root: read by the app itself.
@@ -79,7 +78,7 @@ fn every_module_that_writes_output_is_listed() {
 }
 
 #[test]
-fn what_the_exporter_and_scaffold_embed_comes_from_embed_runtime() {
+fn what_the_exporter_embeds_comes_from_embed_runtime() {
     let include = Regex::new(r#"include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)"#).unwrap();
     let root = embed_runtime();
     let mut seen = 0;

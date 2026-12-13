@@ -4,6 +4,7 @@ import { buildMenus, type MenuContext } from './commands';
 
 const baseCtx: MenuContext = {
   hasProject: true,
+  hasDocument: true,
   isProjectFile: true,
   dirty: false,
   compiling: false,
@@ -224,6 +225,7 @@ describe('command registry', () => {
     expect(find({ ...baseCtx, compiling: true }, 'tools.compile').enabled).toBe(false);
     expect(find({ ...baseCtx, compiling: true }, 'tools.cancel').enabled).toBe(true);
     expect(find({ ...baseCtx, hasProject: false }, 'file.new-file').enabled).toBe(false);
+    expect(find({ ...baseCtx, hasDocument: false }, 'file.close-file').enabled).toBe(false);
     expect(find({ ...baseCtx, canUndoDelete: false }, 'edit.undo-delete').enabled).toBe(false);
     expect(find({ ...baseCtx, reloadPending: true }, 'file.reload').visible).toBe(true);
     expect(find(baseCtx, 'file.reload').visible).toBe(false);
