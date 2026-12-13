@@ -16,7 +16,7 @@ import PrecheckPanel from './PrecheckPanel';
 import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, GoToLineDialog, RenameDialog } from './SimpleDialogs';
-import TemplateDialogs from './TemplateDialogs';
+import TemplateGallery from './TemplateGallery';
 import WidgetsPanel from './WidgetsPanel';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
@@ -56,7 +56,7 @@ export default function AppDialogs({
   history: ReturnType<typeof useRevisionHistory>;
   exporter: ReturnType<typeof useExport>;
   widgets: ReturnType<typeof useWidgetApproval>;
-  templates: Omit<ComponentProps<typeof TemplateDialogs>, 'mode' | 'onClose'>;
+  templates: Omit<ComponentProps<typeof TemplateGallery>, 'open' | 'onClose'>;
   /** Files changed on disk under unsaved edits, project-relative labels. */
   conflicts: { labels: string[]; resolve: (choice: 'reload' | 'keep') => void };
   precheck: {
@@ -115,9 +115,9 @@ export default function AppDialogs({
       />
       <ExportProgress run={exporter.run} onCancel={() => void exporter.cancelExport()} />
       <ExportReportDialog report={exporter.bundleReport} onClose={exporter.closeBundleReport} />
-      <TemplateDialogs
-        mode={dialogs.templateMode}
-        onClose={() => dialogs.template(null)}
+      <TemplateGallery
+        open={dialogs.templateOpen}
+        onClose={() => dialogs.template(false)}
         {...templates}
       />
       <WidgetsPanel

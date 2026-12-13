@@ -580,11 +580,7 @@ export default function App({
         history={history}
         exporter={exporter}
         widgets={widgetApproval}
-        templates={{
-          project: root && projectId ? { rootId: projectId, path: root } : null,
-          mainRel: mainFile ? relInProject(mainFile) : null,
-          openRoot: (r, main) => openRoot(r, { main }),
-        }}
+        templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
           labels: conflicts.map((c) => relInProject(c) ?? c),
           resolve: (c) => void resolveExternal(c),
