@@ -15,7 +15,12 @@ pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(maleficium_core::Core::default())
+        // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
+        // to them.
+        .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
+            dirs: maleficium_core::app_dirs(),
+            engine: maleficium_core::EngineCfg::from_env(),
+        }))
         .manage(poster::Renders::default())
         .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
@@ -29,16 +34,6 @@ pub fn run() -> tauri::Result<()> {
             let renderer = commands::poster::AppRenderer(app.handle().clone());
             app.state::<maleficium_core::Core>()
                 .set_poster_renderer(std::sync::Arc::new(renderer));
-            // What this window has open, kept fresh for the MCP server's
-            // read view (the frontend publishes it; this keeps it alive).
-            std::thread::spawn(|| {
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(
-                        maleficium_core::presence::HEARTBEAT_MS,
-                    ));
-                    maleficium_core::presence::heartbeat();
-                }
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -58,12 +53,11 @@ pub fn run() -> tauri::Result<()> {
         ])
         .build(context())?
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                maleficium_core::presence::withdraw();
-                if let Some(cx) = app.try_state::<maleficium_core::Core>() {
-                    maleficium_core::compile::shutdown(&cx);
-                    maleficium_core::reflow::convert::shutdown(&cx);
-                }
+            if let tauri::RunEvent::Exit = event
+                && let Some(cx) = app.try_state::<maleficium_core::Core>()
+            {
+                maleficium_core::compile::shutdown(&cx);
+                maleficium_core::reflow::convert::shutdown(&cx);
             }
         });
     Ok(())
@@ -81,7 +75,7 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
     use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest};
     use std::io::{BufRead, Write};
     const ROOT_ID: &str = "project";
-    let cx = maleficium_core::Core::default();
+    let cx = maleficium_core::Core::new(maleficium_core::CoreConfig::from_env());
     maleficium_core::fs::grant_root(&cx, ROOT_ID, root).map_err(anyhow::Error::msg)?;
     let mut ctx = context();
     // No editor window: every window here is a poster render.

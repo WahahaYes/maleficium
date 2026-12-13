@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # engine-env.sh -- the environment the engine resolves its system libraries in.
-# Sourced by build-engine.sh, which builds in it, and engine-key.sh, which names
-# the libraries a build would link; sharing it keeps the two resolving alike.
+# Sourced by build-engine.sh, which builds in it; scripts/engine-key.sh hashes
+# this file, so a change here changes the engine key.
 # Set here, not in the CI workflow: a later setup step overwrites that env.
 # POSIX sh.
 

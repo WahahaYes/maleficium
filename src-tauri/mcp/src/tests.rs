@@ -11,6 +11,15 @@ use crate::params::*;
 use crate::tools::*;
 use crate::views::*;
 
+/// The adapter over a test core (scratch dirs).
+impl Default for Maleficium {
+    fn default() -> Self {
+        Self {
+            cx: core::Core::default(),
+        }
+    }
+}
+
 /// A latexml-shaped conversion (see core's reflow/article): the fixed
 /// HTML the document cases convert instead of running the engine.
 const CONVERTED: &str = include_str!("../../core/src/reflow/fixtures/interactive-converted.frag");
@@ -667,93 +676,6 @@ fn runtime_read_cannot_approve() {
         ))
         .is_err()
     );
-}
-
-/// The presence tool reads windows but can prompt the user, so it is
-/// honestly non-idempotent and non-read-only. Its parameters refuse
-/// unknown fields, `windows` takes nothing, and `request_open` names a
-/// folder, a file, a window and a wait. (Not called here: a live app on
-/// this machine would show the prompt.)
-#[test]
-fn presence_windows_reads_and_request_open_only_asks() {
-    let tools = Maleficium::tool_router().list_all();
-    let t = tools
-        .iter()
-        .find(|t| t.name == "presence")
-        .expect("presence");
-    let a = t.annotations.as_ref().expect("annotations");
-    assert_eq!(a.read_only_hint, Some(false));
-    assert_eq!(a.destructive_hint, Some(false));
-    assert_eq!(a.idempotent_hint, Some(false));
-    assert_eq!(a.open_world_hint, Some(false));
-    assert!(t.output_schema.is_some());
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    let mut props: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    props.sort();
-    assert_eq!(props, ["action", "file", "pid", "project", "wait_ms"]);
-    assert_eq!(schema["additionalProperties"], false);
-    assert!(
-        serde_json::from_value::<PresenceParams>(
-            serde_json::json!({"action": "windows", "open": true})
-        )
-        .is_err()
-    );
-    for extra in ["force", "focus", "skip_prompt", "open"] {
-        let mut v = serde_json::json!({"action": "request_open", "project": "/p"});
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<PresenceParams>(v).is_err(),
-            "{extra}"
-        );
-    }
-    let out = Maleficium::default()
-        .presence(Parameters(PresenceParams {
-            action: PresenceAction::Windows,
-            project: None,
-            file: None,
-            pid: None,
-            wait_ms: None,
-        }))
-        .unwrap();
-    let PresenceOut::Windows(out) = out.0 else {
-        panic!("windows returns its windows");
-    };
-    assert!(!out.hint.is_empty());
-
-    let m = Maleficium::default();
-    let err = m
-        .presence(Parameters(PresenceParams {
-            action: PresenceAction::Windows,
-            project: Some("/p".into()),
-            file: None,
-            pid: None,
-            wait_ms: None,
-        }))
-        .err()
-        .expect("windows rejects a project");
-    assert!(err.contains("takes no `project`"), "{err}");
-    let err = m
-        .presence(Parameters(PresenceParams {
-            action: PresenceAction::RequestOpen,
-            project: None,
-            file: None,
-            pid: None,
-            wait_ms: None,
-        }))
-        .err()
-        .expect("request_open without a project fails");
-    assert!(err.contains("project"), "{err}");
-
-    let err = serde_json::from_value::<PresenceParams>(serde_json::json!({
-        "action": "windowz",
-    }))
-    .expect_err("a near-miss action fails");
-    assert!(err.to_string().contains("did you mean `windows`?"), "{err}");
 }
 
 /// The approval boundary: no tool approves, revokes or switches
@@ -1613,7 +1535,6 @@ fn every_registered_tool_has_a_case_and_runs() {
         "widget",
         "runtime_read",
         "runtime_install",
-        "presence",
         "describe",
     ];
     for t in Maleficium::tool_router().list_all() {
@@ -2652,7 +2573,7 @@ fn replace_token_flow() {
 }
 
 /// The grouped tools refuse unknown fields at the schema and at the
-/// action: serde rejects extras (mirroring `app_request_open`), the
+/// action: serde rejects extras, the
 /// schemas carry `additionalProperties: false`, and the property lists
 /// stay flat objects. Handler checks catch per-action extras the
 /// schema cannot see, before touching the project.
@@ -2881,12 +2802,11 @@ fn paper_validates_per_action() {
 /// Grouped tools stay under the token budget: every registered tool
 /// costs under 1000 tokens of input schema plus description (chars/4),
 /// so a later noun tool that creeps over fails here instead of in a
-/// rescan. The count lands the phase at 17 tools: 27 minus the 13
-/// folded, plus the 3 grouped nouns.
+/// rescan. The count is pinned at 16 tools.
 #[test]
 fn grouped_tools_stay_under_token_budget() {
     let tools = Maleficium::tool_router().list_all();
-    assert_eq!(tools.len(), 17, "the phase lands at 17 tools");
+    assert_eq!(tools.len(), 16, "the server registers 16 tools");
     for t in &tools {
         let schema = serde_json::to_value(&*t.input_schema).unwrap().to_string();
         let desc = t.description.as_deref().unwrap_or("");

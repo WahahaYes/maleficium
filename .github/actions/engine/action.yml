@@ -2,10 +2,10 @@
 # behind two caches. Saved only when the caller passes save; other runs restore.
 #  - dumps: one latexml version and one bundle pin (scripts/dumps-key.sh); the
 #    dumps need the network (about two minutes) when missing.
-#  - engine: its sources and the system libraries it links, by package version
-#    (scripts/engine-key.sh), so a runner image that changes none of them still
-#    hits; build-engine.sh skips its build when the restored binary is stamped
-#    with the current key. The key step prints the library list it covers.
+#  - engine: the tracked files that pin it and the runner labels
+#    (scripts/engine-key.sh), so a runner image rollout still hits;
+#    build-engine.sh skips its build when the restored binary is stamped with
+#    the current key.
 #  - bundle files: build-engine.sh's dump and smoke steps run on every job and
 #    fetch the pinned bundle's files (about 18 MB, most of a minute) into
 #    TECTONIC_CACHE_DIR; keyed with the dumps, since both follow the bundle pin.
@@ -23,7 +23,7 @@ runs:
     - name: Format dumps key
       id: dumps-key
       shell: bash
-      run: echo "key=dumps-${{ runner.os }}-$(sh scripts/dumps-key.sh)" >> "$GITHUB_OUTPUT"
+      run: echo "key=$(sh scripts/dumps-key.sh)-${{ runner.os }}" >> "$GITHUB_OUTPUT"
     - name: Format dumps cache
       id: dumps-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -34,8 +34,9 @@ runs:
       id: engine-key
       shell: bash
       run: |
-        sh scripts/engine-key.sh --libs
-        echo "key=$(sh scripts/engine-key.sh)" >> "$GITHUB_OUTPUT"
+        key=$(sh scripts/engine-key.sh)
+        echo "engine key: $key"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
     - name: Engine cache
       id: engine-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -21,7 +21,6 @@ pub mod liveeq;
 pub mod mainfile;
 pub mod outputs;
 pub mod param_owners;
-pub mod presence;
 pub mod reader_style;
 pub mod reflow;
 pub mod replace;
@@ -53,14 +52,143 @@ pub use outputs::{
 };
 pub use synctex::{ForwardHit, InverseHit, forward, inverse};
 
+/// Where a session keeps its state (`data`) and its rebuildable outputs
+/// (`cache`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    pub data: PathBuf,
+    pub cache: PathBuf,
+}
+
+impl Dirs {
+    /// `--data-dir D`: the data in `D`, the cache in `D/cache`.
+    pub fn under(dir: &Path) -> Self {
+        Self {
+            data: dir.to_path_buf(),
+            cache: dir.join("cache"),
+        }
+    }
+
+    /// This test process's own dirs, removed when it exits.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scratch() -> Self {
+        let dir = test_scratch::dir("dirs");
+        Self {
+            data: dir.join("data"),
+            cache: dir.join("cache"),
+        }
+    }
+}
+
+/// The OS app dirs, the ones Tauri's `appDataDir()`/`appCacheDir()` name.
+pub fn app_dirs() -> Dirs {
+    Dirs {
+        data: data_base_dir(),
+        cache: out_base_dir(),
+    }
+}
+
+/// `data_dir` (`--data-dir`), else `MFW_DATA_DIR`, as [`Dirs::under`]; else
+/// [`app_dirs`]. `MFW_CACHE_DIR` then replaces the cache alone.
+pub fn os_dirs(data_dir: Option<&Path>) -> Dirs {
+    let mut dirs = match data_dir
+        .map(Path::to_path_buf)
+        .or_else(|| env_path("MFW_DATA_DIR"))
+    {
+        Some(d) => Dirs::under(&d),
+        None => app_dirs(),
+    };
+    if let Some(cache) = env_path("MFW_CACHE_DIR") {
+        dirs.cache = cache;
+    }
+    dirs
+}
+
+/// A non-empty path from the environment, made absolute.
+fn env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(absolute_path)
+}
+
+/// `path` against the current directory: engine spawns change directory
+/// first, so a relative path given by a user would no longer resolve. The
+/// path stays as given when the current directory is unreadable.
+pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
+    let path = path.into();
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// The engine binary and the format dumps it is handed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EngineCfg {
+    pub exe: Option<PathBuf>,
+    pub dumps: Option<PathBuf>,
+}
+
+impl EngineCfg {
+    /// `MFW_ENGINE`, else the engine beside this executable (where the
+    /// bundler and tauri-build put it); `MFW_DUMPS`, else the dev tree's
+    /// dumps in a debug build.
+    pub fn from_env() -> Self {
+        Self {
+            exe: env_path("MFW_ENGINE").or_else(engine_beside_exe),
+            dumps: env_path("MFW_DUMPS").or_else(reflow::convert::dev_dumps),
+        }
+    }
+
+    /// The engine binary, or an error saying how to name one.
+    pub fn require_exe(&self) -> Result<&Path, String> {
+        self.exe.as_deref().ok_or_else(|| {
+            String::from(
+                "no engine beside this executable: set MFW_ENGINE to its path (--mcp and export also take --engine)",
+            )
+        })
+    }
+}
+
+fn engine_beside_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let name = format!("maleficium-engine{}", std::env::consts::EXE_SUFFIX);
+    Some(exe.parent()?.join(name)).filter(|p| p.is_file())
+}
+
+/// What a [`Core`] is built from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreConfig {
+    pub dirs: Dirs,
+    pub engine: EngineCfg,
+}
+
+impl CoreConfig {
+    /// [`os_dirs`] and [`EngineCfg::from_env`].
+    pub fn from_env() -> Self {
+        Self {
+            dirs: os_dirs(None),
+            engine: EngineCfg::from_env(),
+        }
+    }
+}
+
 /// Session state one adapter owns: granted roots, compile jobs, live
 /// indexes, and held replace plans. Clones share the same state, so a
 /// worker thread can carry one. Each test builds its own.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Core(Arc<State>);
 
-#[derive(Default)]
+/// Tests' core: scratch dirs, the engine from the environment.
+#[cfg(any(test, feature = "test-support"))]
+impl Default for Core {
+    fn default() -> Self {
+        Self::new(CoreConfig {
+            dirs: Dirs::scratch(),
+            engine: EngineCfg::from_env(),
+        })
+    }
+}
+
 struct State {
+    config: CoreConfig,
     sessions: fs::Sessions,
     articles: article_shelf::Shelf,
     jobs: compile::Jobs,
@@ -75,6 +203,28 @@ struct State {
 }
 
 impl Core {
+    pub fn new(config: CoreConfig) -> Self {
+        Self(Arc::new(State {
+            config,
+            sessions: Default::default(),
+            articles: Default::default(),
+            jobs: Default::default(),
+            indexes: Default::default(),
+            plans: Default::default(),
+            watchers: Default::default(),
+            queues: Default::default(),
+            owns: Default::default(),
+            poster_renderer: Default::default(),
+            converts: Default::default(),
+            converter: Default::default(),
+        }))
+    }
+    pub fn dirs(&self) -> &Dirs {
+        &self.0.config.dirs
+    }
+    pub fn engine(&self) -> &EngineCfg {
+        &self.0.config.engine
+    }
     pub(crate) fn sessions(&self) -> &fs::Sessions {
         &self.0.sessions
     }
@@ -211,19 +361,6 @@ pub fn data_base_dir() -> PathBuf {
     app_dir(dirs::data_dir())
 }
 
-/// Triple suffix of the bundled `<name>-<triple>` binaries for this host;
-/// `None` where no engine is bundled.
-pub fn sidecar_triple() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
-        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
-        ("macos", "aarch64") => Some("aarch64-apple-darwin"),
-        ("macos", "x86_64") => Some("x86_64-apple-darwin"),
-        ("windows", "x86_64") => Some("x86_64-pc-windows-msvc"),
-        _ => None,
-    }
-}
-
 /// A child process that opens no console window on Windows: the release app
 /// has no console of its own, so each spawn would otherwise flash one.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
@@ -239,41 +376,6 @@ pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comm
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
-}
-
-/// Locate a bundled sidecar binary by name: next to the app, where the
-/// bundler installs it without the triple suffix, else as
-/// `binaries/<name>-<triple>` in the dev tree. Errors say whether this
-/// platform has no engine at all or the binary was never fetched.
-pub fn sidecar_path_for(name: &str) -> Result<PathBuf, String> {
-    let triple = sidecar_triple().ok_or_else(|| {
-        format!(
-            "no bundled {} for {}/{}",
-            name,
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        )
-    })?;
-    let exe = std::env::current_exe().ok();
-    let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../binaries");
-    find_sidecar(exe.as_deref().and_then(Path::parent), &dev, name, triple).ok_or_else(|| {
-        format!(
-            "bundled {} sidecar missing ({}-{}): run scripts/build-engine.sh",
-            name, name, triple
-        )
-    })
-}
-
-fn find_sidecar(
-    app_dir: Option<&Path>,
-    dev_dir: &Path,
-    name: &str,
-    triple: &str,
-) -> Option<PathBuf> {
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let bundled = app_dir.map(|d| d.join(format!("{name}{ext}")));
-    let dev = dev_dir.join(format!("{name}-{triple}{ext}"));
-    bundled.into_iter().chain([dev]).find(|p| p.is_file())
 }
 
 /// Entry kind for directory listings.
@@ -352,48 +454,37 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_triple_names_this_host() {
-        // CI and dev hosts are all bundled platforms.
-        assert!(sidecar_triple().is_some_and(|t| !t.is_empty()));
+    fn a_test_core_keeps_its_dirs_in_the_test_scratch() {
+        let dirs = Core::default().dirs().clone();
+        assert_eq!(dirs, Dirs::scratch());
+        assert!(dirs.data.starts_with(std::env::temp_dir()));
+        assert_ne!(dirs.data, dirs.cache);
     }
 
     #[test]
-    fn sidecar_found_next_to_app_without_triple() {
-        let app = crate::test_scratch::dir("sidecar-app");
-        std::fs::create_dir_all(&app).unwrap();
-        let dev = crate::test_scratch::dir("sidecar-dev");
-        std::fs::create_dir_all(&dev).unwrap();
-        let ext = if cfg!(windows) { ".exe" } else { "" };
-        let installed = app.join(format!("maleficium-engine{ext}"));
-        std::fs::write(&installed, b"").unwrap();
-        std::fs::write(dev.join(format!("maleficium-engine-t{ext}")), b"").unwrap();
-        let found = find_sidecar(Some(&app), &dev, "maleficium-engine", "t");
-        assert_eq!(found, Some(installed));
-    }
-
-    #[test]
-    fn sidecar_falls_back_to_dev_tree() {
-        let app = crate::test_scratch::dir("sidecar-app-empty");
-        std::fs::create_dir_all(&app).unwrap();
-        let dev = crate::test_scratch::dir("sidecar-dev-only");
-        std::fs::create_dir_all(&dev).unwrap();
-        let ext = if cfg!(windows) { ".exe" } else { "" };
-        let built = dev.join(format!("maleficium-engine-t{ext}"));
-        std::fs::write(&built, b"").unwrap();
+    fn a_data_dir_holds_the_cache() {
         assert_eq!(
-            find_sidecar(Some(&app), &dev, "maleficium-engine", "t"),
-            Some(built)
-        );
-        assert_eq!(
-            find_sidecar(Some(&app), &dev, "maleficium-other", "t"),
-            None
+            Dirs::under(Path::new("/d")),
+            Dirs {
+                data: PathBuf::from("/d"),
+                cache: PathBuf::from("/d/cache"),
+            }
         );
     }
 
     #[test]
-    fn missing_sidecar_names_the_fix() {
-        let err = sidecar_path_for("no-such-sidecar").unwrap_err();
-        assert!(err.contains("build-engine.sh"), "{err}");
+    fn a_relative_path_is_made_absolute_against_the_current_dir() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            absolute_path("bin/maleficium-engine"),
+            cwd.join("bin/maleficium-engine")
+        );
+    }
+
+    #[test]
+    fn no_engine_names_mfw_engine() {
+        let err = EngineCfg::default().require_exe().unwrap_err();
+        assert!(err.contains("MFW_ENGINE"), "{err}");
     }
 
     #[test]

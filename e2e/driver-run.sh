@@ -348,7 +348,7 @@ check("export into the project is refused", not ei["ok"] and "inside the project
 
 # ---- templates: every bundled template (and the welcome tour) compiles ----
 tl = call("scaffold", {"action": "list"})
-tids = [t["id"] for t in tl.get("templates") or [] if not t.get("user")]
+tids = [t["id"] for t in tl.get("templates") or []]
 check("templates list the bundled set, not the welcome tour", tl["ok"] and set(["article", "report", "book", "letter", "beamer", "assignment", "cv", "resume", "journal"]) <= set(tids) and "welcome" not in tids, str(tids))
 tp = os.path.join(scratch, "from-templates")
 os.makedirs(tp, exist_ok=True)

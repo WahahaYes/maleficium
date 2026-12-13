@@ -83,7 +83,7 @@ export interface ActionGroups {
   dialogs: {
     show: (d: AppDialog) => void;
     palette: (prefix: '' | '>') => void;
-    template: (mode: 'gallery' | 'save' | 'import') => void;
+    template: (open: boolean) => void;
     widgets: Run;
   };
 }

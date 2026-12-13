@@ -21,7 +21,7 @@ use views::{UI_EXTENSION, view_resource};
 mod tests;
 
 /// The MCP adapter: one `Core` for the life of the stdio session.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Maleficium {
     pub(crate) cx: core::Core,
 }
@@ -57,17 +57,17 @@ impl rmcp::ServerHandler for Maleficium {
     }
 }
 
-async fn run_stdio() -> anyhow::Result<()> {
-    let service = Maleficium::default().serve(stdio()).await?;
+async fn run_stdio(cx: core::Core) -> anyhow::Result<()> {
+    let service = Maleficium { cx }.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }
 
-/// The stdio server until the client hangs up: `maleficium --mcp` and
-/// `maleficium-cli --mcp` both land here.
-pub fn serve_stdio() -> anyhow::Result<()> {
+/// The stdio server on `cx` until the client hangs up: `maleficium --mcp`
+/// and `maleficium-cli --mcp` both land here.
+pub fn serve_stdio(cx: core::Core) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
-        .block_on(run_stdio())
+        .block_on(run_stdio(cx))
 }

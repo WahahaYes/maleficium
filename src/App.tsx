@@ -11,7 +11,6 @@ import SideColumn from './components/SideColumn';
 import WorkArea from './components/WorkArea';
 import { mainFileTip } from './lib/mainFileTip';
 import { paletteCommands } from './lib/palette';
-import { publishPresence } from './lib/presence';
 import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
 import { useExternalChanges } from './hooks/useExternalChanges';
@@ -118,14 +117,6 @@ export default function App({
     setMainToPath,
     pickMain,
   } = useMainFile();
-  // What this window has open, for the MCP server's read view of the app.
-  useEffect(() => {
-    publishPresence(
-      projectId,
-      mainFile ? relInProject(mainFile) : null,
-      projectId ? relInProject(fileName) : null,
-    );
-  }, [projectId, root, mainFile, fileName]);
   const handleSelect = useFileSelection({
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
@@ -203,15 +194,6 @@ export default function App({
     });
   const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
 
-  // An agent's ask the user accepted: the File > Open path (or the open
-  // project already), then the named file.
-  const openForAgent = useCallback(
-    async (project: string, file: string | null) => {
-      if (workspace.get().project?.root !== project) await openRoot(project);
-      if (file) await handleSelect(joinPath(project, file));
-    },
-    [openRoot, handleSelect],
-  );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
     mainFile,
     trash,
@@ -572,11 +554,7 @@ export default function App({
         history={history}
         exporter={exporter}
         widgets={widgetApproval}
-        templates={{
-          project: root && projectId ? { rootId: projectId, path: root } : null,
-          mainRel: mainFile ? relInProject(mainFile) : null,
-          openRoot: (r, main) => openRoot(r, { main }),
-        }}
+        templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
           labels: conflicts.map((c) => relInProject(c) ?? c),
           resolve: (c) => void resolveExternal(c),
@@ -589,7 +567,6 @@ export default function App({
           onJump: nav.openFinding,
           onAddPackage: (target) => void addPackage(target),
         }}
-        openForAgent={openForAgent}
       />
     </Box>
   );

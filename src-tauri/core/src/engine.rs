@@ -11,7 +11,7 @@ use maleficium_structure::{
     self as ms, CompilePhase, LineSignal, MissingDependency, MissingReason,
 };
 
-use super::{JobOutcome, JobStatus, MainOutputs};
+use super::{EngineCfg, JobOutcome, JobStatus, MainOutputs};
 
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
@@ -119,8 +119,8 @@ pub enum CacheMode {
 }
 
 /// The engine's command line for one main file.
-fn command(out: &MainOutputs, cache: &Path, mode: CacheMode) -> Result<Command, String> {
-    let mut cmd = super::quiet_command(super::sidecar_path_for("maleficium-engine")?);
+fn command(out: &MainOutputs, cache: &Path, mode: CacheMode, exe: &Path) -> Command {
+    let mut cmd = super::quiet_command(exe);
     cmd.args(["compile", &out.main_file, "--outdir"])
         .arg(&out.outdir)
         .args(["--synctex", "--keep-logs", "-b", BUNDLE_URL]);
@@ -131,7 +131,7 @@ fn command(out: &MainOutputs, cache: &Path, mode: CacheMode) -> Result<Command, 
         .current_dir(&out.dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    Ok(cmd)
+    cmd
 }
 
 /// How a compile ended: the last engine run's status, every run's lines,
@@ -172,10 +172,12 @@ type RunOne<'a> = dyn for<'e> FnMut(
 /// engine blames on the network reads as offline.
 pub fn compile(
     out: &MainOutputs,
+    engine: &EngineCfg,
     slot: &Mutex<Option<Child>>,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<Compiled, String> {
+    let exe = engine.require_exe()?;
     let cache = cache_dir();
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
@@ -190,7 +192,7 @@ pub fn compile(
         eprintln!("cannot clear the last TeX log {}: {e}", tex_log.display());
     }
     compile_with(&cache, on_line, &mut |mode, emit| {
-        run(out, &cache, mode, slot, timeout_secs, &mut *emit)
+        run(out, exe, &cache, mode, slot, timeout_secs, &mut *emit)
     })
 }
 
@@ -309,15 +311,16 @@ fn compile_with(
 /// to `on_line` as it arrives, then wait up to `timeout_secs`.
 fn run(
     out: &MainOutputs,
+    exe: &Path,
     cache: &Path,
     mode: CacheMode,
     slot: &Mutex<Option<Child>>,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<(JobStatus, Vec<CompileLine>), String> {
-    let mut child = command(out, cache, mode)?
+    let mut child = command(out, cache, mode, exe)
         .spawn()
-        .map_err(|e| format!("bundled tectonic spawn failed: {}", e))?;
+        .map_err(|e| format!("the engine {} did not start: {e}", exe.display()))?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
         let _ = child.kill();
@@ -494,7 +497,8 @@ mod tests {
         let out = super::super::main_outputs(Path::new("/home/u/paper/main.tex")).unwrap();
         let cache = Path::new("/c");
         for (mode, cached_only) in [(CacheMode::CachedOnly, true), (CacheMode::Online, false)] {
-            let cmd = command(&out, cache, mode).unwrap();
+            let cmd = command(&out, cache, mode, Path::new("/e/maleficium-engine"));
+            assert_eq!(cmd.get_program(), "/e/maleficium-engine");
             let args: Vec<String> = cmd
                 .get_args()
                 .map(|a| a.to_string_lossy().to_string())
