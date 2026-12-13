@@ -774,7 +774,7 @@ fn widget_check_action_returns_approval_required_as_a_normal_result() {
     let _ = std::fs::remove_dir_all(&o.outdir);
 }
 
-/// The dashboard's poll reports the phase and downloads it renders.
+/// `paper` poll reports the phase and downloads.
 #[test]
 fn progress_follows_phase_and_fetch_signals() {
     use maleficium_structure::{CompilePhase, line_signal};
