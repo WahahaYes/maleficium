@@ -164,9 +164,8 @@ pub fn run(
         return ended;
     }
     if !drain(&lines, on_line) {
-        // Something left in the tree holds the pipes after the child
-        // exited. The child is not reaped yet, so the group is still ours.
-        tree.kill_group();
+        // Something left in the tree holds the pipes after the child exited.
+        tree.kill_after_exit();
     }
     match child.wait() {
         Ok(status) => Ended::Exited(status),
@@ -260,7 +259,8 @@ impl Tree {
     }
 
     /// Whether the child has exited, leaving it unreaped so its process
-    /// group id cannot be reused before [`kill_group`](Self::kill_group).
+    /// group id cannot be reused before [`kill_after_exit`](Self::kill_after_exit).
+    #[cfg(target_os = "linux")]
     fn exited(&self, child: &mut Child) -> std::io::Result<bool> {
         // SAFETY: all-zero bytes are a valid siginfo_t.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -283,12 +283,23 @@ impl Tree {
             };
         }
         // With WNOHANG and nothing to report, si_pid stays zero.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
         // SAFETY: si_pid is set for the SIGCHLD info waitid fills in.
-        let pid = unsafe { info.si_pid() };
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let pid = info.si_pid;
-        Ok(pid != 0)
+        Ok(unsafe { info.si_pid() } != 0)
+    }
+
+    /// Whether the child has exited (and is reaped).
+    #[cfg(not(target_os = "linux"))]
+    fn exited(&self, child: &mut Child) -> std::io::Result<bool> {
+        child.try_wait().map(|s| s.is_some())
+    }
+
+    /// After a normal exit, end what is left in the group.
+    fn kill_after_exit(&self) {
+        // Only Linux keeps the child unreaped (waitid WNOWAIT; Darwin's is
+        // untrusted): elsewhere the group id may be reused, so detach.
+        if cfg!(target_os = "linux") {
+            self.kill_group();
+        }
     }
 
     /// Kill every process in the group.
@@ -376,6 +387,11 @@ impl Tree {
     /// Whether the child has exited.
     fn exited(&self, child: &mut Child) -> std::io::Result<bool> {
         child.try_wait().map(|s| s.is_some())
+    }
+
+    /// After a normal exit, end what is left in the job.
+    fn kill_after_exit(&self) {
+        self.kill_group();
     }
 
     /// Terminate every process in the job.
