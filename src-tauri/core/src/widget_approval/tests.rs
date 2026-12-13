@@ -534,7 +534,7 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
         WidgetApprovalCause::NeverApproved
     );
 
-    // Once approved, the store sits under the app data base, never the root.
+    // Once approved, the store sits under the data dir, never the root.
     p.approve();
     let stored = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
     assert!(stored.is_file());
