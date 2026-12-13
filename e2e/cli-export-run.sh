@@ -29,8 +29,8 @@ git -c user.email=driver@local -c user.name=driver commit -qm "fixture"
 ROOT="$SCRATCH/proj"
 
 # Use the warm engine cache
-export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
-export XDG_DATA_HOME="$SCRATCH/data"
+export MFW_CACHE_DIR="${DRIVER_CACHE:-$HOME/.cache}/io.github.wahahayes.maleficium"
+export MFW_DATA_DIR="$SCRATCH/data"
 
 # Unset DISPLAY and WAYLAND_DISPLAY to ensure headless operation
 unset DISPLAY
