@@ -2,6 +2,7 @@
 
 pub(crate) fn export_cli(
     mut args: std::iter::Peekable<std::slice::Iter<'_, std::ffi::OsString>>,
+    config: maleficium_core::CoreConfig,
 ) -> anyhow::Result<()> {
     use maleficium_core::{Core, bundle::BundleProfile, compile::COMPILE_TIMEOUT_SECS};
     use std::path::PathBuf;
@@ -57,7 +58,7 @@ pub(crate) fn export_cli(
     let out_dir = std::path::absolute(out_dir)?.into_os_string();
     let out_dir = &out_dir;
 
-    let cx = Core::default();
+    let cx = Core::new(config);
     let root_id = "cli-export";
 
     // Grant the project root

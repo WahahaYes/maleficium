@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use maleficium_core::{Core, CoreConfig};
+
 mod export;
 
 /// Which binary called [`run`]: it picks the usage text.
@@ -70,8 +72,8 @@ fn dispatch(
         return Ok(ExitCode::from(2));
     };
     match first.to_string_lossy().as_ref() {
-        "--mcp" => maleficium_mcp::serve_stdio()?,
-        "export" => export::export_cli(args)?,
+        "--mcp" => maleficium_mcp::serve_stdio(Core::new(CoreConfig::from_env()))?,
+        "export" => export::export_cli(args, CoreConfig::from_env())?,
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,
         other => {
