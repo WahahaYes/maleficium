@@ -188,7 +188,7 @@ fetching() {
     done
 }
 dumps_key=$(sh "$ROOT/scripts/dumps-key.sh") || die "cannot read the dump key"
-bundle_url=$(sh "$ROOT/scripts/dumps-key.sh" url) || die "cannot read the bundle pin"
+bundle_url=$(sh "$ROOT/scripts/pins.sh" bundle.url) || die "cannot read the bundle pin"
 if [ "$(cat "$DUMPS/.stamp" 2>/dev/null)" = "$dumps_key" ] && ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1; then
     say "dumps up to date ($dumps_key)"
 else

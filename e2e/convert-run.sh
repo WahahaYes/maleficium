@@ -23,7 +23,7 @@ pass() { echo "ok: $1"; }
 command -v bwrap >/dev/null || fail "bwrap is required"
 [ -x "$ENGINE" ] || fail "engine missing: $ENGINE (run sh scripts/build-engine.sh)"
 ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1 || fail "no dumps in $DUMPS"
-BUNDLE="$(sh "$DEVROOT/scripts/dumps-key.sh" url)"
+BUNDLE="$(sh "$DEVROOT/scripts/pins.sh" bundle.url)"
 
 mkdir -p "$CACHE" "$SCRATCH/out"
 cp -r "$DEVROOT/e2e/fixtures/simple" "$SCRATCH/simple"
