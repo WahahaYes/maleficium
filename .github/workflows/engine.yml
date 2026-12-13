@@ -6,7 +6,7 @@
 #    key's five assets are there, else built.
 #  - build (source=built): scripts/build-engine.sh on each triple's runner,
 #    which builds, dumps and smokes (compile, synctex, convert); uploads run
-#    artifact engine-<key>-<triple>, and the Linux leg dumps-<dumps key> when
+#    artifact <key>-<triple>, and the Linux leg <dumps key> when
 #    the release lacks them.
 #  - dumps_only (source=release, dumps missing): dumps from the released Linux
 #    engine, no engine build.
@@ -28,7 +28,7 @@ on:
         description: The dumps key (scripts/dumps-key.sh)
         value: ${{ jobs.resolve.outputs.dumps_key }}
       source:
-        description: release (on the engine release) or built (run artifacts engine-<key>-<triple>)
+        description: release (on the engine release) or built (run artifacts <key>-<triple>)
         value: ${{ jobs.resolve.outputs.source }}
 
 permissions:
@@ -74,12 +74,12 @@ jobs:
           fi
           has() { grep -qxF -- "$1" "$RUNNER_TEMP/assets"; }
           source=release
-          for f in "maleficium-engine-$key-x86_64-unknown-linux-gnu" "maleficium-engine-$key-x86_64-pc-windows-msvc.exe" \
-                   "maleficium-engine-$key-aarch64-apple-darwin" "maleficium-engine-$key-x86_64-apple-darwin" "SHA256SUMS-$key"; do
+          for f in "maleficium-$key-x86_64-unknown-linux-gnu" "maleficium-$key-x86_64-pc-windows-msvc.exe" \
+                   "maleficium-$key-aarch64-apple-darwin" "maleficium-$key-x86_64-apple-darwin" "SHA256SUMS-$key"; do
             has "$f" || { echo "missing $f"; source=built; }
           done
           dumps=present
-          for f in "dumps-$dumps_key.tar.gz" "dumps-$dumps_key.tar.gz.sha256"; do
+          for f in "$dumps_key.tar.gz" "$dumps_key.tar.gz.sha256"; do
             has "$f" || { echo "missing $f"; dumps=missing; }
           done
           echo "source=$source dumps=$dumps"
@@ -147,11 +147,11 @@ jobs:
           stamp=$(cat src-tauri/binaries/.engine-stamp)
           [ "$stamp" = "$KEY" ] || { echo "::error::built $stamp, resolved $KEY"; exit 1; }
           mkdir -p "$RUNNER_TEMP/engine-out"
-          cp "src-tauri/binaries/maleficium-engine-$TRIPLE$EXE" "$RUNNER_TEMP/engine-out/maleficium-engine-$KEY-$TRIPLE$EXE"
+          cp "src-tauri/binaries/maleficium-engine-$TRIPLE$EXE" "$RUNNER_TEMP/engine-out/maleficium-$KEY-$TRIPLE$EXE"
           ls -l "$RUNNER_TEMP/engine-out"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: engine-${{ env.KEY }}-${{ matrix.triple }}
+          name: ${{ env.KEY }}-${{ matrix.triple }}
           path: ${{ runner.temp }}/engine-out/*
           if-no-files-found: error
       # One-time check (03 §4.5): every leg dumps for its convert smoke, so
@@ -178,7 +178,7 @@ jobs:
       - if: runner.os == 'Linux' && needs.resolve.outputs.dumps == 'missing'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: dumps-${{ env.DUMPS_KEY }}
+          name: ${{ env.DUMPS_KEY }}
           path: ${{ runner.temp }}/dumps-out/*
           if-no-files-found: error
       - name: Upload engine logs
@@ -246,7 +246,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bin=maleficium-engine-$KEY-x86_64-unknown-linux-gnu
+          bin=maleficium-$KEY-x86_64-unknown-linux-gnu
           mkdir -p "$RUNNER_TEMP/engine"
           cd "$RUNNER_TEMP/engine"
           gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$bin" -p "SHA256SUMS-$KEY"
@@ -261,7 +261,7 @@ jobs:
           sh scripts/pack-dumps.sh "$RUNNER_TEMP/dumps" "$RUNNER_TEMP/dumps-out"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: dumps-${{ env.DUMPS_KEY }}
+          name: ${{ env.DUMPS_KEY }}
           path: ${{ runner.temp }}/dumps-out/*
           if-no-files-found: error
 
@@ -289,13 +289,13 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: dist
-          pattern: engine-${{ needs.resolve.outputs.key }}-*
+          pattern: ${{ needs.resolve.outputs.key }}-*
           merge-multiple: true
       - if: needs.resolve.outputs.dumps == 'missing'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: dist
-          name: dumps-${{ needs.resolve.outputs.dumps_key }}
+          name: ${{ needs.resolve.outputs.dumps_key }}
       # A key already on the release gets its sums re-uploaded, which moves it
       # to the front of the newest-5 order the prune below keeps.
       - name: Upload
@@ -304,11 +304,11 @@ jobs:
           set --
           if [ "$SOURCE" = built ]; then
             for t in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc.exe aarch64-apple-darwin x86_64-apple-darwin; do
-              f=dist/maleficium-engine-$KEY-$t
+              f=dist/maleficium-$KEY-$t
               [ -f "$f" ] || { echo "::error::no $f in the run artifacts"; exit 1; }
               set -- "$@" "$f"
             done
-            (cd dist && sha256sum "maleficium-engine-$KEY-"* > "SHA256SUMS-$KEY")
+            (cd dist && sha256sum "maleficium-$KEY-"* > "SHA256SUMS-$KEY")
             cat "dist/SHA256SUMS-$KEY"
             set -- "$@" "dist/SHA256SUMS-$KEY"
           else
@@ -316,11 +316,11 @@ jobs:
             set -- "$@" "refresh/SHA256SUMS-$KEY"
           fi
           if [ "$DUMPS" = missing ]; then
-            (cd dist && sha256sum -c "dumps-$DUMPS_KEY.tar.gz.sha256")
-            set -- "$@" "dist/dumps-$DUMPS_KEY.tar.gz" "dist/dumps-$DUMPS_KEY.tar.gz.sha256"
+            (cd dist && sha256sum -c "$DUMPS_KEY.tar.gz.sha256")
+            set -- "$@" "dist/$DUMPS_KEY.tar.gz" "dist/$DUMPS_KEY.tar.gz.sha256"
           else
-            gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D refresh -p "dumps-$DUMPS_KEY.tar.gz.sha256"
-            set -- "$@" "refresh/dumps-$DUMPS_KEY.tar.gz.sha256"
+            gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D refresh -p "$DUMPS_KEY.tar.gz.sha256"
+            set -- "$@" "refresh/$DUMPS_KEY.tar.gz.sha256"
           fi
           printf 'upload %s\n' "$@"
           gh release upload "$RELEASE" -R "$GITHUB_REPOSITORY" --clobber "$@"
@@ -334,8 +334,8 @@ jobs:
                 | group_by(.key) | map({at: (map(.createdAt) | max), names: map(.name)})
                 | sort_by(.at) | reverse | .[5:][] | .names[];
               .assets
-              | stale("^(maleficium-engine-|SHA256SUMS-)(?<key>engine-[0-9a-f]{16})(-|$)"),
-                stale("^dumps-(?<key>dumps-.+)\\.tar\\.gz(\\.sha256)?$")' |
+              | stale("^(maleficium-|SHA256SUMS-)(?<key>engine-[0-9a-f]{16})(-|$)"),
+                stale("^(?<key>dumps-.+)\\.tar\\.gz(\\.sha256)?$")' |
             while read -r name; do
               echo "prune $name"
               gh release delete-asset "$RELEASE" -R "$GITHUB_REPOSITORY" "$name" -y
