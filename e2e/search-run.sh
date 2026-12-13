@@ -6,11 +6,11 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug/maleficium-mcp"
+BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-mcp"
 SCRATCH="$(mktemp -d /tmp/maleficium-search-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
 
-[ -x "$BIN" ] || { echo "FAIL: sidecar missing: build with cargo build --manifest-path src-tauri/Cargo.toml --bin maleficium-mcp"; exit 1; }
+[ -x "$BIN" ] || { echo "FAIL: sidecar missing: build with cargo build -p maleficium --bin maleficium-mcp"; exit 1; }
 
 cp -r "$DEVROOT/e2e/fixtures/simple" "$SCRATCH/proj"
 BEFORE="$(cd "$SCRATCH/proj" && find . -type f | sort)"

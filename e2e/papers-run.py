@@ -38,10 +38,10 @@ def say(msg):
 
 
 def build_sidecar():
-    target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "src-tauri", "target"))
+    target = os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
     env = dict(os.environ, PATH=os.path.expanduser("~/.cargo/bin") + os.pathsep + os.environ.get("PATH", ""))
-    subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(ROOT, "src-tauri", "Cargo.toml"),
-                    "--bin", "maleficium-mcp"], check=True, env=env)
+    subprocess.run(["cargo", "build", "-q", "--manifest-path", os.path.join(ROOT, "Cargo.toml"),
+                    "-p", "maleficium", "--bin", "maleficium-mcp"], check=True, env=env)
     return os.path.join(target, "debug", "maleficium-mcp" + (".exe" if os.name == "nt" else ""))
 
 

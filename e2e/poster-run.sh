@@ -37,7 +37,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug"
+TARGET="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug"
 FIXTURE="$DEVROOT/e2e/fixtures/interactive"
 SCRATCH="$(mktemp -d /tmp/maleficium-posters-XXXXXX)"
 XVFB_PID=""
@@ -52,7 +52,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $1"; exit 1; }
 
 command -v Xvfb >/dev/null || fail "Xvfb is required"
-cargo build -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" --bin maleficium-mcp --bin maleficium \
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp --bin maleficium \
   || fail "cannot build the app and sidecar"
 
 cp -r "$FIXTURE" "$SCRATCH/proj"
