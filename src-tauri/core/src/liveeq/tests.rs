@@ -1,51 +1,6 @@
 use super::*;
 use crate::widgets::parse_sidecar;
 
-/// The formula language's shared cases (vitest and e2e/liveeq-run.sh run
-/// the same file): every value's formula is accepted, every reject refused.
-#[test]
-fn formulas_follow_the_shared_cases() {
-    let v: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../embed-runtime/src/expr.vectors.json"
-    ))
-    .unwrap();
-    for c in v["values"].as_array().unwrap() {
-        let src = c["expr"].as_str().unwrap();
-        let names: Vec<&str> = c["vars"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(|k| k.as_str())
-            .collect();
-        assert_eq!(check_formula(src, &names), Ok(()), "{src}");
-    }
-    for c in v["rejects"].as_array().unwrap() {
-        let src = c["expr"].as_str().unwrap();
-        let names: Vec<&str> = c["names"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|n| n.as_str().unwrap())
-            .collect();
-        assert!(check_formula(src, &names).is_err(), "{src} was accepted");
-    }
-}
-
-#[test]
-fn hostile_formulas_are_refused_without_overflowing() {
-    assert!(check_formula(&"1+".repeat(MAX_LENGTH), &[]).is_err());
-    let deep = format!(
-        "{}1{}",
-        "(".repeat(MAX_DEPTH + 1),
-        ")".repeat(MAX_DEPTH + 1)
-    );
-    assert_eq!(
-        check_formula(&deep, &[]),
-        Err("formula is nested too deeply".into())
-    );
-    assert!(check_formula(&format!("{}1", "-".repeat(MAX_DEPTH + 1)), &[]).is_err());
-}
-
 const DECAY: &str = "mfw 1
 docparam|scale|-2|-5|5|0.5|1|-2.0
 paramcontrol|scale
@@ -99,7 +54,7 @@ fn malformed_live_equation_records_are_refused() {
             "does not follow its liveeq",
         ),
         (
-            "liveeq|eq-a|||inline|\nparam|eq-a|exp|1|0|2|1|0|1",
+            "liveeq|eq-a|||inline|\nparam|eq-a|k_1|1|0|2|1|0|1",
             "invalid param name",
         ),
         (
@@ -121,14 +76,6 @@ fn malformed_live_equation_records_are_refused() {
         (
             "liveeq|eq-a|||inline|\nparam|eq-a|k|1|0|2|1|0|1\nresult|eq-a|2|0|1|k",
             "expected 1",
-        ),
-        (
-            "liveeq|eq-a|||inline|\nparam|eq-a|k|1|0|2|1|0|1\nresult|eq-a|1|0|1|1<k<2",
-            "chained",
-        ),
-        (
-            "liveeq|eq-a|||inline|\nparam|eq-a|k|1|0|2|1|0|1\nresult|eq-a|1|0|1|abs(k,1)",
-            "abs takes 1",
         ),
         (
             "liveeq|eq-a|||inline|\nresult|eq-a|1|0|1|1",

@@ -442,7 +442,7 @@
 % any LaTeX setup typesets the static values. l3fp reads more than the
 % language allows (2pi, spaces inside numbers, **, a single =) and an unknown
 % name is a cryptic l3fp error, so \mfw_leq_check:nn refuses those first.
-% Structure l3fp reads anyway (arity, chained comparisons) is the app's check.
+% Structure l3fp reads anyway (arity, chained comparisons) only the reader refuses.
 % The shared cases (embed-runtime/src/expr.vectors.json) run here through
 % e2e/liveeq-vectors.py.
 \str_new:N \l_mfw_leq_err_str
