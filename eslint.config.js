@@ -7,13 +7,7 @@ import eslintConfigPrettier from 'eslint-config-prettier';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  globalIgnores([
-    'dist',
-    'node_modules',
-    'src-tauri/target',
-    'src-tauri/engine/target',
-    'src-tauri/gen',
-  ]),
+  globalIgnores(['dist', 'node_modules', 'target', 'src-tauri/engine/target', 'src-tauri/gen']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
