@@ -457,7 +457,8 @@ jobs:
           fetch-depth: 0
       # The sidecar links system libraries. No npm here: this job only
       # runs papers-run.py. Its debug build restores the Linux package job's
-      # rust cache entry and never saves.
+      # rust cache entry (clippy metadata, so most crates still build cold)
+      # and never saves; 0.8b reshapes this job.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
@@ -520,8 +521,9 @@ jobs:
           with-python: 'true'
           python-packages: 'jsonschema'
           save: ${{ needs.changes.outputs.save }}
-          # The Linux package job's entry, restore-only: its app clippy shares
-          # most dependencies, so e2e needs no entry of its own.
+          # The Linux package job's entry, restore-only. It holds clippy
+          # metadata, not debug builds, so this job's cargo build starts
+          # mostly cold; accepted until 0.10c deletes these harnesses.
           rust-shared-key: lto-thin-package
           rust-save: 'false'
       # The three display/PDF helpers install uncached: routing them through
