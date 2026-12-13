@@ -10,14 +10,6 @@ edition = "2024"
 rust-version.workspace = true
 default-run = "maleficium"
 
-[workspace]
-members = ["core", "mcp", "structure", "events", "index"]
-
-# The app version; the MCP server reports it too.
-[workspace.package]
-version = "0.5.0"
-rust-version = "1.100"
-
 [lib]
 # Distinct from the bin name: on Windows a shared name collides
 # (https://github.com/rust-lang/cargo/issues/8519).
@@ -48,9 +40,3 @@ webkit2gtk = { version = "3.1.0", features = ["v2_40"] }
 
 [dev-dependencies]
 maleficium-core = { path = "core", features = ["test-support"] }
-
-[profile.release]
-codegen-units = 1
-lto = true
-opt-level = 3
-strip = true
