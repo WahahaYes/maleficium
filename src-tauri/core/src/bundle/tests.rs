@@ -411,21 +411,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
 }
 
 #[test]
-fn the_hosted_profile_is_a_folder_marked_hosted() {
-    let p = project("hosted", REAL_SIDECAR);
-    let d = dest(&p, "paper");
-    export(&p, &d, BundleProfile::Hosted).unwrap();
-    let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
-    assert_eq!(m["profile"], "hosted");
-    assert!(
-        PathBuf::from(&d)
-            .join("widgets/fig-mesh/index.html")
-            .is_file()
-    );
-}
-
-#[test]
 fn the_single_file_profile_warns_past_its_cap_and_still_writes() {
     let p = project("cap", REAL_SIDECAR);
     let d = dest(&p, "small.html");
@@ -484,11 +469,7 @@ fn a_destination_inside_the_project_is_refused_and_nothing_is_written() {
                 .to_string(),
         ),
     ] {
-        for profile in [
-            BundleProfile::Folder,
-            BundleProfile::SingleFile,
-            BundleProfile::Hosted,
-        ] {
+        for profile in [BundleProfile::Folder, BundleProfile::SingleFile] {
             let e = export(&p, &d, profile).unwrap_err();
             assert!(e.contains("inside the project"), "{name}/{profile:?}: {e}");
         }
@@ -815,7 +796,7 @@ fn the_committed_schema_is_the_one_the_note_describes() {
     assert_eq!(s["properties"]["formatVersion"]["const"], FORMAT_VERSION);
     assert_eq!(
         s["properties"]["profile"]["enum"],
-        json!(["folder", "single-file", "hosted"])
+        json!(["folder", "single-file"])
     );
     // The widget type is open: html, custom or a built-in runtime's name.
     assert_eq!(
@@ -2697,52 +2678,48 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         copy_dir(Path::new(&f), &to.join("kit-real-folder"));
     }
 
-    // Folder and hosted: one file per module, fetched by path; the reader
-    // srcdocs a kit widget, so its policy carries media and the token.
-    for (name, profile) in [("kf", BundleProfile::Folder), ("kh", BundleProfile::Hosted)] {
-        let (d, _) = export_with_kit(&p, &base, &kit, name, profile, false);
-        let root = Path::new(&d);
-        let m = manifest_of(root);
-        check(&m, true);
-        let files = files_under(root);
-        let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+    // Folder: one file per module, fetched by path; the reader srcdocs a kit
+    // widget, so its policy carries media and the token.
+    let (d, _) = export_with_kit(&p, &base, &kit, "kf", BundleProfile::Folder, false);
+    let root = Path::new(&d);
+    let m = manifest_of(root);
+    check(&m, true);
+    let files = files_under(root);
+    let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+    assert_eq!(
+        stored,
+        [
+            "kit/axes.js",
+            "kit/controls.js",
+            "kit/layout.js",
+            "kit/scales.js",
+            "kit/scene3d.js",
+            "kit/table.js",
+            "kit/tooltip.js"
+        ]
+    );
+    for n in [
+        "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+    ] {
         assert_eq!(
-            stored,
-            [
-                "kit/axes.js",
-                "kit/controls.js",
-                "kit/layout.js",
-                "kit/scales.js",
-                "kit/scene3d.js",
-                "kit/table.js",
-                "kit/tooltip.js"
-            ],
-            "{name}"
+            std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
+            source(n)
         );
-        for n in [
-            "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
-        ] {
-            assert_eq!(
-                std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
-                source(n)
-            );
-            assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
-        }
-        for id in ["fig-chart", "fig-demo"] {
-            let doc =
-                std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
-            assert!(!doc.contains("this.mkit"), "{id}");
-        }
-        let index = std::fs::read_to_string(root.join("index.html")).unwrap();
-        let policy = fold::policy_of(&index);
-        assert!(policy.contains("media-src data: blob:;"), "{policy}");
-        assert!(
-            policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
-            "{policy}"
-        );
-        assert!(policy.contains("frame-src 'self';"), "{policy}");
-        assert!(!index.contains("id=\"mfw-kit\""));
+        assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
     }
+    for id in ["fig-chart", "fig-demo"] {
+        let doc = std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
+        assert!(!doc.contains("this.mkit"), "{id}");
+    }
+    let index = std::fs::read_to_string(root.join("index.html")).unwrap();
+    let policy = fold::policy_of(&index);
+    assert!(policy.contains("media-src data: blob:;"), "{policy}");
+    assert!(
+        policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
+        "{policy}"
+    );
+    assert!(policy.contains("frame-src 'self';"), "{policy}");
+    assert!(!index.contains("id=\"mfw-kit\""));
 
     // A module the kit lacks leaves its widget a poster, with the reason.
     // (The built-ins keep theirs: a built-in never falls back to its poster.)

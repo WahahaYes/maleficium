@@ -58,7 +58,7 @@ export type WidgetApprovalCause = "never_approved" | "changed_since_approval" | 
 
 export type RuntimeDecision = "approved" | "revoked";
 
-export type BundleProfile = "folder" | "single-file" | "hosted";
+export type BundleProfile = "folder" | "single-file";
 
 export type PrecheckPanelVia = "auto" | "request";
 

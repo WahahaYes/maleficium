@@ -62,7 +62,7 @@ impl JobStatus {
 #[derive(Debug, Clone)]
 pub struct JobRecord {
     pub status: JobStatus,
-    /// Locates the pdf: desktop, an absolute path; hosted, an opaque URL.
+    /// Locates the pdf: desktop, an absolute path; a remote client, an opaque URL.
     pub pdf_url: Option<String>,
     pub log: String,
     pub lines: Vec<String>,

@@ -112,7 +112,7 @@ pub struct BundleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
-    /// The folder (folder, hosted) or the file (single-file) written.
+    /// The folder written, or for single-file the file.
     pub path: String,
     pub profile: BundleProfile,
     /// Total bytes written.
@@ -245,7 +245,6 @@ pub(crate) fn source_digest(
     let profile = match profile {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     };
     h.update(format!("profile\0{profile}\nmain\0{main_rel}\n").as_bytes());
     Ok(format!("sha256:{}", hex(&h.finalize())))
@@ -1688,7 +1687,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err("a single-file bundle must inline its pdf".to_string());
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
-        return Err("a folder or hosted bundle keeps its pdf at paper.pdf".to_string());
+        return Err("a folder bundle keeps its pdf at paper.pdf".to_string());
     }
     Ok(())
 }
@@ -2979,7 +2978,6 @@ fn profile_name(p: BundleProfile) -> &'static str {
     match p {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     }
 }
 

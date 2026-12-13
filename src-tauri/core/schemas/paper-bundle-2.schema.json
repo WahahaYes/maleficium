@@ -35,7 +35,7 @@
         }
       }
     },
-    "profile": { "enum": ["folder", "single-file", "hosted"] },
+    "profile": { "enum": ["folder", "single-file"] },
     "sizeCapBytes": { "type": "integer", "minimum": 0 },
     "paper": {
       "type": "object",
@@ -188,7 +188,7 @@
         "path": {
           "type": "string",
           "pattern": "^kit/[a-z][a-z0-9-]*\\.js$",
-          "description": "kit/<name>.js in a folder or hosted bundle; absent in single-file, where the script sits in the page"
+          "description": "kit/<name>.js in a folder bundle; absent in single-file, where the script sits in the page"
         }
       }
     },
