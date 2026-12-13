@@ -180,6 +180,10 @@ fn drain(lines: &Receiver<(Stream, String)>, on_line: &mut dyn FnMut(Stream, &st
     let until = Instant::now() + READER_GRACE;
     loop {
         let left = until.saturating_duration_since(Instant::now());
+        // recv_timeout still hands over a queued line at zero time left.
+        if left.is_zero() {
+            return false;
+        }
         match lines.recv_timeout(left) {
             Ok((s, l)) => on_line(s, &l),
             Err(RecvTimeoutError::Disconnected) => return true,
