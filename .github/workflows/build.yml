@@ -80,7 +80,6 @@ jobs:
               - 'scripts/build-engine.sh'
               - 'scripts/engine-key.sh'
               - 'scripts/engine-env.sh'
-              - 'scripts/vcpkg-ports.txt'
               - 'scripts/linux-deps.txt'
               - 'e2e/package-smoke.py'
               - 'src/lib/paths.ts'
@@ -233,37 +232,80 @@ jobs:
       # find the same triplet through VCPKGRS_TRIPLET). The triplet links the
       # C runtime statically too, matching the engine's +crt-static
       # (src-tauri/engine/.cargo/config.toml), so no VC++ runtime is needed.
-      # The installed tree is cached: a cold vcpkg build of ICU is slow.
+      # src-tauri/engine/vcpkg.json lists the ports and pins their versions
+      # with its builtin-baseline. They install into the image's own tree
+      # (C:\vcpkg\installed): the vcpkg crate those build scripts use only
+      # reads $VCPKG_ROOT/installed, and libxml's runs `vcpkg list libxml2`
+      # there for the version. Built packages go to vcpkg's binary cache,
+      # kept by actions/cache, so a warm run unpacks ICU instead of building
+      # it. The key follows the manifest (ports and baseline) and the runner
+      # image, whose compiler and CMake are part of each package's ABI; a new
+      # image restores the last cache and rebuilds only what changed.
       - name: Windows engine libraries (vcpkg)
+        id: vcpkg
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          VCPKG_TRIPLET: x64-windows-static
         run: |
+          $bin = "$env:RUNNER_TEMP\vcpkg-bin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
           "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKG_TRIPLET" >> $env:GITHUB_ENV
+          "VCPKGRS_TRIPLET=x64-windows-static" >> $env:GITHUB_ENV
           "TECTONIC_DEP_BACKEND=vcpkg" >> $env:GITHUB_ENV
-      - name: Windows vcpkg cache
+          "VCPKG_BINARY_SOURCES=clear;files,$bin,readwrite" >> $env:GITHUB_ENV
+          "bin=$bin" >> $env:GITHUB_OUTPUT
+          "key=vcpkg-bin-x64-windows-static-${{ hashFiles('src-tauri/engine/vcpkg.json') }}-$env:ImageVersion" >> $env:GITHUB_OUTPUT
+      - name: Windows vcpkg binary cache
         id: vcpkg-cache
         if: runner.os == 'Windows'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.VCPKG_ROOT }}\installed
-          key: vcpkg-x64-windows-static-engine-v3-${{ hashFiles('scripts/vcpkg-ports.txt') }}
-          restore-keys: vcpkg-x64-windows-static-engine-v3-
+          path: ${{ steps.vcpkg.outputs.bin }}
+          key: ${{ steps.vcpkg.outputs.key }}
+          restore-keys: |
+            vcpkg-bin-x64-windows-static-${{ hashFiles('src-tauri/engine/vcpkg.json') }}-
+            vcpkg-bin-x64-windows-static-
+      # Images ship different vcpkg checkouts. One older than the baseline
+      # lacks both the commit (for baseline.json) and the version entries
+      # vcpkg reads from its working tree, so it is moved to the baseline and
+      # re-bootstrapped for that commit's tool. A newer one already has both.
       - name: Windows vcpkg install
-        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $t = "x64-windows-static"
-          $ports = Get-Content scripts/vcpkg-ports.txt | Where-Object { $_ } | ForEach-Object { "${_}:$t" }
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install @ports
-      - name: Windows vcpkg cache save
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          $baseline = (Get-Content src-tauri/engine/vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git -C $root cat-file -e "$baseline^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git -C $root fetch --depth=1 origin $baseline
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C $root checkout --detach $baseline
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$root\bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & "$root\vcpkg" install --triplet x64-windows-static `
+            --x-manifest-root=src-tauri/engine "--x-install-root=$root\installed"
+      # A fallback restore brings archives for ABIs this run no longer uses
+      # (an older image or manifest). vcpkg does not touch an archive it
+      # restores from, so mtimes cannot tell; keep only the archives named
+      # <abi>.zip for an Abi: recorded in the installed tree's status.
+      - name: Windows vcpkg binary cache prune
+        if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $db = "$env:VCPKG_INSTALLATION_ROOT\installed\vcpkg"
+          $abis = @(Get-ChildItem "$db\status", "$db\updates" -File -Recurse -ErrorAction SilentlyContinue |
+            Select-String -Pattern '^Abi: (\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+          if ($abis.Count -eq 0) { throw "no Abi: entries under $db" }
+          Get-ChildItem "${{ steps.vcpkg.outputs.bin }}" -Filter *.zip -File -Recurse |
+            Where-Object { $abis -notcontains $_.BaseName } |
+            ForEach-Object { "prune $($_.Name)"; Remove-Item $_.FullName }
+      - name: Windows vcpkg binary cache save
         if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ env.VCPKG_ROOT }}\installed
-          key: vcpkg-x64-windows-static-engine-v3-${{ hashFiles('scripts/vcpkg-ports.txt') }}
+          path: ${{ steps.vcpkg.outputs.bin }}
+          key: ${{ steps.vcpkg.outputs.key }}
       # Everything else (apt/brew, Python, Rust, npm, the engine) in one
       # step. The engine links ICU, freetype, graphite2, libpng and
       # fontconfig from their static .a files, so nothing from Homebrew
