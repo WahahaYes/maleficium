@@ -141,7 +141,9 @@ impl EngineCfg {
     /// The engine binary, or an error saying how to name one.
     pub fn require_exe(&self) -> Result<&Path, String> {
         self.exe.as_deref().ok_or_else(|| {
-            String::from("no engine: none beside this executable; set MFW_ENGINE or pass --engine")
+            String::from(
+                "no engine beside this executable: set MFW_ENGINE to its path (--mcp and export also take --engine)",
+            )
         })
     }
 }
