@@ -1,7 +1,6 @@
 #!/bin/sh
 # Run a dev loop on the first free dev port pair, so parallel instances
-# (a second checkout, a worktree) never collide. The stills harness pins
-# 1420 itself and does not come through here.
+# (a second checkout, a worktree) never collide.
 #   sh scripts/dev.sh web      — vite only
 #   sh scripts/dev.sh desktop  — tauri dev, devUrl pointed at the same port
 # A pair is P (vite) and P+1 (HMR socket under TAURI_DEV_HOST), P from
