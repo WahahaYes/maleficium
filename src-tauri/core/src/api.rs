@@ -68,8 +68,6 @@ params! {
     CleanOutputsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     TemplatesListParams {},
     TemplateInstantiateParams { template: String, parent: String, name: String },
-    TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
-    TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
     PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -154,8 +152,6 @@ operations! {
     CleanOutputs via clean_outputs(CleanOutputsParams) -> usize,
     TemplatesList via templates_list(TemplatesListParams) -> TemplateList,
     TemplateInstantiate via template_instantiate(TemplateInstantiateParams) -> Created,
-    TemplateSaveProject via template_save_project(TemplateSaveProjectParams) -> TemplateInfo,
-    TemplateImportFolder via template_import_folder(TemplateImportFolderParams) -> TemplateInfo,
     TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
@@ -247,17 +243,6 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
 
 fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
     crate::templates::instantiate(&p.template, &p.parent, &p.name)
-}
-
-fn template_save_project(cx: &Core, p: TemplateSaveProjectParams) -> Result<TemplateInfo, String> {
-    crate::templates::save_project(cx, &p.root_id, p.info)
-}
-
-fn template_import_folder(
-    _cx: &Core,
-    p: TemplateImportFolderParams,
-) -> Result<TemplateInfo, String> {
-    crate::templates::import_folder(&p.dir, p.info)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
@@ -511,8 +496,6 @@ pub fn typescript() -> String {
         CleanOutputsParams::decl(&cfg),
         TemplatesListParams::decl(&cfg),
         TemplateInstantiateParams::decl(&cfg),
-        TemplateSaveProjectParams::decl(&cfg),
-        TemplateImportFolderParams::decl(&cfg),
         TemplateWelcomeParams::decl(&cfg),
         PackageAddInteractiveParams::decl(&cfg),
         WidgetsParams::decl(&cfg),

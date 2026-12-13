@@ -15,7 +15,12 @@ pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(maleficium_core::Core::default())
+        // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
+        // to them.
+        .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
+            dirs: maleficium_core::app_dirs(),
+            engine: maleficium_core::EngineCfg::from_env(),
+        }))
         .manage(poster::Renders::default())
         .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
@@ -70,7 +75,7 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
     use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest};
     use std::io::{BufRead, Write};
     const ROOT_ID: &str = "project";
-    let cx = maleficium_core::Core::default();
+    let cx = maleficium_core::Core::new(maleficium_core::CoreConfig::from_env());
     maleficium_core::fs::grant_root(&cx, ROOT_ID, root).map_err(anyhow::Error::msg)?;
     let mut ctx = context();
     // No editor window: every window here is a poster render.

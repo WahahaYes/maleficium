@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build the bundled engine, maleficium-engine, for this host and put it in
-# src-tauri/binaries/ (untracked) under the Rust triple the app looks it up by
-# (core::sidecar_triple). It is the only sidecar: Tectonic and latexml are
+# src-tauri/binaries/ (untracked) under the Rust triple Tauri's externalBin
+# expects; the bundle puts it beside the app. It is the only sidecar: Tectonic and latexml are
 # linked from source (versions pinned by src-tauri/engine/Cargo.lock) and the
 # SyncTeX parser is vendored (src-tauri/engine/synctex), all on the nightly
 # pinned by src-tauri/engine/rust-toolchain.toml. The build needs a few GB of
@@ -15,8 +15,8 @@
 # (view -> Page:, edit -> Input:/Line:) through the built engine.
 # Idempotent: the cargo build is incremental, and skipped, with the static
 # libraries below, when the installed binary is stamped with the current
-# scripts/engine-key.sh, which names its sources and the system libraries it
-# links (CI restores it from a cache keyed on that).
+# scripts/engine-key.sh, which hashes the tracked files that pin the engine
+# (CI restores it from a cache keyed on that).
 # Needs network, cargo (via rustup), a C and C++ compiler, and libclang headers.
 # CI_ENGINE_LOGS=<dir> keeps each noisy build step's output as <step>.log
 # (default: a temp dir, removed on exit); it still streams to the console

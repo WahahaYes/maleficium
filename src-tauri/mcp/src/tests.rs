@@ -11,6 +11,15 @@ use crate::params::*;
 use crate::tools::*;
 use crate::views::*;
 
+/// The adapter over a test core (scratch dirs).
+impl Default for Maleficium {
+    fn default() -> Self {
+        Self {
+            cx: core::Core::default(),
+        }
+    }
+}
+
 /// A latexml-shaped conversion (see core's reflow/article): the fixed
 /// HTML the document cases convert instead of running the engine.
 const CONVERTED: &str = include_str!("../../core/src/reflow/fixtures/interactive-converted.frag");

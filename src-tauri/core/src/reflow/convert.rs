@@ -109,7 +109,8 @@ impl Converter for Engine {
             errors: Vec::new(),
             log: String::new(),
         };
-        let engine = match crate::sidecar_path_for("maleficium-engine") {
+        let cfg = cx.engine();
+        let engine = match cfg.require_exe() {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
@@ -117,7 +118,7 @@ impl Converter for Engine {
         if let Err(e) = std::fs::create_dir_all(&cache) {
             return failed(format!("engine cache unreachable: {e}"));
         }
-        let mut cmd = command(&engine, main, work, &cache, dev_dumps().as_deref());
+        let mut cmd = command(engine, main, work, &cache, cfg.dumps.as_deref());
         match std::fs::File::create(work.join(STDERR)) {
             Ok(f) => cmd.stderr(f),
             Err(e) => return failed(format!("cannot write in {}: {e}", work.display())),
@@ -156,7 +157,7 @@ fn command(engine: &Path, main: &Path, work: &Path, cache: &Path, dumps: Option<
 
 /// The dev tree's dumps in a debug build, where the engine has no resource
 /// directory to find them in; `None` in a release build.
-fn dev_dumps() -> Option<PathBuf> {
+pub(crate) fn dev_dumps() -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
         return None;
     }
