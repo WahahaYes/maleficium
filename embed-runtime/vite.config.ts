@@ -235,7 +235,7 @@ export default defineConfig(({ mode }) => {
     };
   }
   // The bridge authors copy into their own runtimes: bridge.ts as one
-  // classic script, committed beside the built-ins the scaffold copies it from.
+  // classic script, committed beside the built-ins.
   if (mode === 'bridge') {
     return {
       build: {
