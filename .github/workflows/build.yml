@@ -10,14 +10,17 @@
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
-# Unsigned apart from macOS ad-hoc signing. Runs on pull requests;
-# release.yml calls it and attaches the package artifacts.
+# Unsigned apart from macOS ad-hoc signing. Runs on pull requests, on pushes
+# to main and to slim-core (the rewrite's integration branch, dropped again
+# when it merges) and by hand; release.yml calls it and attaches the package
+# artifacts.
 name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, slim-core]
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       skip_tests:
@@ -42,6 +45,10 @@ jobs:
       e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
       fixtures_files: ${{ steps.filter.outputs.fixtures_files }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      # Whether this run may save caches: every cache save in this workflow
+      # and its actions reads it. Only main and slim-core seed caches; other
+      # refs restore what those saved.
+      save: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: filter
@@ -115,6 +122,7 @@ jobs:
   # npm run check), as the first and cheapest gate: the other jobs wait for
   # it. Formatters rewrite files, so a hook that changes anything fails here.
   precommit:
+    needs: [changes]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -141,7 +149,8 @@ jobs:
       # before prek runs. fast_check needs neither.
       - uses: ./.github/actions/setup
         with:
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
       # A version written into the app or docs goes stale at the next bump.
       - name: No hardcoded versions
         run: uv run --no-project scripts/release-meta.py stale
@@ -158,7 +167,7 @@ jobs:
           SKIP: gitleaks,cargo-clippy
         run: prek run --all-files --show-diff-on-failure
       - name: Prek cache save
-        if: github.ref == 'refs/heads/main' && steps.prek-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.save == 'true' && steps.prek-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/prek
@@ -241,7 +250,7 @@ jobs:
           $ports = Get-Content scripts/vcpkg-ports.txt | Where-Object { $_ } | ForEach-Object { "${_}:$t" }
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install @ports
       - name: Windows vcpkg cache save
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_ROOT }}\installed
@@ -250,14 +259,15 @@ jobs:
       # step. The engine links ICU, freetype, graphite2, libpng and
       # fontconfig from their static .a files, so nothing from Homebrew
       # ships. The rust cache stays keyed on the LTO mode: thin and full
-      # rebuild every dependency, so they cannot share a cache. Only main
-      # saves, so tag builds (full LTO) always build cold.
+      # rebuild every dependency, so they cannot share a cache. Only pushes
+      # to main or slim-core save, so tag builds (full LTO) always build cold.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
           engine-logs-dir: ${{ runner.temp }}/engine-logs
           rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
 
       # The same on every OS from here.
       - name: Package
@@ -305,13 +315,14 @@ jobs:
       # npm, and Rust with the Windows target for the clippy step below. No
       # system libraries or engine: neither the cross check nor vitest links
       # anything. The rust cache is this job's own entry (its artifacts are
-      # for the Windows target, which no other job builds), seeded by main.
+      # for the Windows target, which no other job builds), seeded by saving runs.
       - uses: ./.github/actions/setup
         with:
           with-system-deps: 'false'
           with-engine: 'false'
           rust-targets: x86_64-pc-windows-gnu
-          rust-save: ${{ github.ref == 'refs/heads/main' }}
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
       - name: Unit tests
         run: npx vitest run --coverage
       # The platform-neutral crates, linted as Windows code on every PR, so
@@ -355,6 +366,7 @@ jobs:
         with:
           with-python: 'true'
           with-npm: 'false'
+          save: ${{ needs.changes.outputs.save }}
           rust-shared-key: lto-thin-package
           rust-save: 'false'
       - name: Changed vendored papers and examples
@@ -411,6 +423,7 @@ jobs:
         with:
           with-python: 'true'
           python-packages: 'jsonschema'
+          save: ${{ needs.changes.outputs.save }}
           # The Linux package job's entry, restore-only: its platform checks
           # build the same debug dependencies, so e2e needs no entry of its own.
           rust-shared-key: lto-thin-package
@@ -456,7 +469,7 @@ jobs:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
         run: sh scripts/ci-e2e.sh
       - name: TeX bundle cache save
-        if: github.ref == 'refs/heads/main' && steps.tex-cache.outputs.cache-hit != 'true'
+        if: needs.changes.outputs.save == 'true' && steps.tex-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
@@ -474,7 +487,7 @@ jobs:
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
     needs: [precommit, package, fast_check, e2e, fixture_papers]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
       contents: read
@@ -487,21 +500,24 @@ jobs:
           # (gh shells out to git; without -R the list comes back empty and
           # this job silently prunes zero entries).
           gh cache list -R "$GITHUB_REPOSITORY" --limit 100 || true
-          # Only main saves caches, so keep main's entries this build restored
-          # or saved and prune everything else: other refs' entries, and main's
-          # superseded keys. The run's creation time, not this attempt's, so a
-          # rerun of failed jobs keeps what the first attempt used.
+          # Only main and slim-core save caches. Keep this ref's entries this
+          # build restored or saved, and every entry of the other of the two
+          # (its own runs prune those); prune everything else: other refs'
+          # entries, and this ref's unused and superseded keys. The run's creation
+          # time, not this attempt's, so a rerun of failed jobs keeps what the
+          # first attempt used.
           # If the lookup fails, `since` is empty and only superseded entries go.
           # A lockfile change restores the old entry as a fallback before
-          # saving a new one, so both count as used: of the entries keyed on a
-          # lockfile hash (rust, npm), keep only the newest of each key minus
-          # that hash.
+          # saving a new one, so both count as used: of this ref's entries
+          # keyed on a lockfile hash (rust, npm), keep only the newest of each
+          # key minus that hash.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
           gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
-            --jq "([.[] | select(.ref == \"refs/heads/main\" and (.key | test(\"^(v0-rust-|npm-)\")))]
+            --jq "([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\")))]
                     | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
-                  | .[] | select(.ref != \"refs/heads/main\" or .lastAccessedAt < \"$since\"
-                      or (.id as \$i | any(\$superseded[]; . == \$i)))
+                  | .[] | select(if .ref == \"$GITHUB_REF\"
+                      then .lastAccessedAt < \"$since\" or (.id as \$i | any(\$superseded[]; . == \$i))
+                      else (.ref != \"refs/heads/main\" and .ref != \"refs/heads/slim-core\") end)
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
               echo "prune $key"
