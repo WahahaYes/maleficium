@@ -4,9 +4,10 @@
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use maleficium_core::{Core, CoreConfig};
+use maleficium_core::{Core, CoreConfig, EngineCfg};
 
 mod export;
 
@@ -19,23 +20,68 @@ pub enum Entry {
     Cli,
 }
 
-/// One line per mode; with no arguments the app opens its window.
+/// One line per mode, then the options; with no arguments the app opens
+/// its window.
 const APP_USAGE: &str = "\
 usage: maleficium                          open the editor
-       maleficium --mcp                    serve MCP over stdio
+       maleficium [options] --mcp          serve MCP over stdio
        maleficium --render-posters <root>  render posters over stdin/stdout
-       maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+       maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium --version                print the version
        maleficium --help                   print this help
+options (for --mcp and export; the editor window takes none):
+       --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
+       --engine <path>   run this engine binary
+       --dumps <dir>     hand the engine these format dumps
 ";
 
-/// One line per mode.
+/// One line per mode, then the options.
 const CLI_USAGE: &str = "\
-usage: maleficium-cli --mcp                    serve MCP over stdio
-       maleficium-cli export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
+usage: maleficium-cli [options] --mcp          serve MCP over stdio
+       maleficium-cli [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium-cli --version                print the version
        maleficium-cli --help                   print this help
+options (for --mcp and export):
+       --data-dir <dir>  keep state in <dir> and the cache in <dir>/cache
+       --engine <path>   run this engine binary
+       --dumps <dir>     hand the engine these format dumps
 ";
+
+/// `--data-dir`, `--engine` and `--dumps`, given ahead of the mode.
+#[derive(Debug, Default)]
+struct Options {
+    data_dir: Option<PathBuf>,
+    engine: Option<PathBuf>,
+    dumps: Option<PathBuf>,
+}
+
+impl Options {
+    fn is_empty(&self) -> bool {
+        self.data_dir.is_none() && self.engine.is_none() && self.dumps.is_none()
+    }
+
+    /// The environment's config with these options over it.
+    fn config(self) -> CoreConfig {
+        let env = EngineCfg::from_env();
+        CoreConfig {
+            dirs: maleficium_core::os_dirs(self.data_dir.as_deref()),
+            engine: EngineCfg {
+                exe: self.engine.or(env.exe),
+                dumps: self.dumps.or(env.dumps),
+            },
+        }
+    }
+}
+
+/// The error for options given without `--mcp` or `export`.
+fn no_mode(entry: Entry) -> &'static str {
+    match entry {
+        Entry::App => {
+            "--data-dir, --engine and --dumps go with --mcp or export; the editor window takes none"
+        }
+        Entry::Cli => "--data-dir, --engine and --dumps go with --mcp or export",
+    }
+}
 
 fn usage(entry: Entry) -> &'static str {
     match entry {
@@ -67,13 +113,31 @@ fn dispatch(
     err: &mut impl Write,
 ) -> anyhow::Result<ExitCode> {
     let mut args = args.iter().peekable();
-    let Some(first) = args.next() else {
-        write!(err, "{}", usage(entry))?;
-        return Ok(ExitCode::from(2));
+    let mut options = Options::default();
+    let first = loop {
+        let Some(arg) = args.next() else {
+            if !options.is_empty() {
+                writeln!(err, "error: {}", no_mode(entry))?;
+            }
+            write!(err, "{}", usage(entry))?;
+            return Ok(ExitCode::from(2));
+        };
+        let slot = match arg.to_string_lossy().as_ref() {
+            "--data-dir" => &mut options.data_dir,
+            "--engine" => &mut options.engine,
+            "--dumps" => &mut options.dumps,
+            _ => break arg,
+        };
+        let Some(value) = args.next() else {
+            writeln!(err, "error: {} requires a value", arg.to_string_lossy())?;
+            write!(err, "{}", usage(entry))?;
+            return Ok(ExitCode::from(2));
+        };
+        *slot = Some(PathBuf::from(value));
     };
     match first.to_string_lossy().as_ref() {
-        "--mcp" => maleficium_mcp::serve_stdio(Core::new(CoreConfig::from_env()))?,
-        "export" => export::export_cli(args, CoreConfig::from_env())?,
+        "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config()))?,
+        "export" => export::export_cli(args, options.config())?,
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,
         other => {
@@ -122,6 +186,42 @@ mod tests {
     fn app_unknown_argument_exits_2_with_the_app_usage() {
         let err = format!("error: unknown argument: --bogus\n{APP_USAGE}");
         assert_eq!(app(&["--bogus"]), (ExitCode::from(2), String::new(), err));
+    }
+
+    #[test]
+    fn app_data_dir_without_a_mode_exits_2_saying_the_window_takes_none() {
+        let err = format!("error: {}\n{APP_USAGE}", no_mode(Entry::App));
+        assert_eq!(
+            app(&["--data-dir", "/d"]),
+            (ExitCode::from(2), String::new(), err)
+        );
+    }
+
+    #[test]
+    fn app_option_without_a_value_exits_2() {
+        let err = format!("error: --engine requires a value\n{APP_USAGE}");
+        assert_eq!(app(&["--engine"]), (ExitCode::from(2), String::new(), err));
+    }
+
+    #[test]
+    fn options_name_the_dirs_and_the_engine() {
+        let cfg = Options {
+            data_dir: Some(PathBuf::from("/d")),
+            engine: Some(PathBuf::from("/e")),
+            dumps: Some(PathBuf::from("/u")),
+        }
+        .config();
+        assert_eq!(
+            cfg.dirs,
+            maleficium_core::Dirs::under(std::path::Path::new("/d"))
+        );
+        assert_eq!(
+            cfg.engine,
+            EngineCfg {
+                exe: Some(PathBuf::from("/e")),
+                dumps: Some(PathBuf::from("/u")),
+            }
+        );
     }
 
     #[test]
