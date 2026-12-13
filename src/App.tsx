@@ -362,12 +362,17 @@ export default function App({
   };
   const menuSections = buildMenus(menuCtx, () => actionGroups);
   // The empty editor's hint names the Go to File chord as the menu shows it.
+  // With no project there is no tree to open from: the side column says
+  // what to do instead.
   const goToFile = menuSections
     .flatMap((section) => section.commands)
     .find((c) => c.id === 'file.quick-open')?.accelerator;
-  const noDocumentHint = goToFile
-    ? `Open a file from the file tree, or press ${goToFile} to go to one.`
-    : 'Open a file from the file tree.';
+  const noDocumentHint =
+    root == null
+      ? null
+      : goToFile
+        ? `Open a file from the file tree, or press ${goToFile} to go to one.`
+        : 'Open a file from the file tree.';
   /** Run a command from the table against this render's state (menus, chords, buttons). */
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });

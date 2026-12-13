@@ -10,7 +10,7 @@ import EditorViewport from './EditorViewport';
 
 // The editor column: file caption + main-file chip, buffer tabs, the editor
 // (or a placeholder for a large or binary file). With no document open it
-// shows a one-line hint instead.
+// shows the given one-line hint, if any, instead.
 export default function EditorPane({
   fileLabel,
   dirty,
@@ -41,7 +41,8 @@ export default function EditorPane({
   largeFile: string | null;
   previewFile: string | null;
   viewport: ComponentProps<typeof EditorViewport>;
-  noDocumentHint: string;
+  /** The empty pane's line with no document open; null leaves it blank. */
+  noDocumentHint: string | null;
 }) {
   // Anchor for the main-file tie-break menu.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -94,9 +95,11 @@ export default function EditorPane({
       </Box>
       {fileName ? <BufferTabs {...tabs} active={fileName} /> : null}
       {!fileName ? (
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          {noDocumentHint}
-        </Typography>
+        noDocumentHint ? (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+            {noDocumentHint}
+          </Typography>
+        ) : null
       ) : largeFile ? (
         <Typography variant="body2" sx={{ mt: 1 }}>
           Large file — not loaded into the editor ({largeFile}). Open externally to edit.
