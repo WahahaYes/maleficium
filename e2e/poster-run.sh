@@ -556,6 +556,11 @@ text = open(tex).read().replace(
     "\\interactiveruntime[runtime=table@1",
     "\\interactiveruntime[runtime=video@1, height=2cm, id=vid-auto, at=3.35, alt={An auto-poster}]{media/frames.mp4}\n\n\\interactiveruntime[runtime=table@1", 1)
 open(tex, "w").write(text)
+# With no display the poster renderer says what it needs and what to do instead.
+HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+def no_display_text(text):
+    return all(p in text for p in ("needs a desktop session", "xvfb-run", "validate still checks the runtime",
+                                    "exports live", "ask the user to render or approve it"))
 shown = mcp
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile-headless", env=HEADLESS)
 check("grant project root, no display", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
