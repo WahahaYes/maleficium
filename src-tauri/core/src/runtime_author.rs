@@ -242,8 +242,9 @@ pub fn install(
     let root = crate::fs::session_root(cx, root_id)?;
     let existing = root.join(rel.as_str());
     let mut outcome = InstallOutcome::Installed;
-    if existing.exists() {
-        if read_package(&existing).is_ok_and(|have| have == files) {
+    if let Ok(meta) = std::fs::symlink_metadata(&existing) {
+        // A link is never the installed copy: replace swaps the link out.
+        if !meta.is_symlink() && read_package(&existing).is_ok_and(|have| have == files) {
             return Ok(Installed {
                 reference: reference.to_string(),
                 rel,
@@ -281,7 +282,11 @@ pub fn install(
             crate::fs::write_bytes(cx, root_id, &staging.join(path), bytes)?;
         }
         if outcome == InstallOutcome::Replaced {
-            crate::fs::remove_path(cx, root_id, &rel, true)?;
+            if std::fs::symlink_metadata(&existing).is_ok_and(|m| m.is_symlink()) {
+                remove_link(cx, &root, &existing)?;
+            } else {
+                crate::fs::remove_path(cx, root_id, &rel, true)?;
+            }
         }
         crate::fs::rename_path(cx, root_id, &staging, &rel)
     };
@@ -296,6 +301,27 @@ pub fn install(
         files: files.len(),
         outcome,
     })
+}
+
+/// Remove the link at `link` itself, never what it points to; its folder
+/// must resolve inside the project `root`.
+fn remove_link(cx: &Core, root: &Path, link: &Path) -> Result<(), String> {
+    let inside = link
+        .parent()
+        .and_then(|d| dunce::canonicalize(d).ok())
+        .is_some_and(|d| d.starts_with(root));
+    if !inside {
+        return Err(format!(
+            "forbidden path (outside project): {}",
+            link.display()
+        ));
+    }
+    // A Windows directory link is removed as a folder; neither call follows it.
+    std::fs::remove_file(link)
+        .or_else(|_| std::fs::remove_dir(link))
+        .map_err(|e| format!("remove failed: {e}"))?;
+    crate::watch::mark_removed(cx, link);
+    Ok(())
 }
 
 /// What an agent does after an install, from the runtime's approval state.
@@ -466,6 +492,38 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("runtimes/spin-view@1/viewer.js")).unwrap(),
             text
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_replaces_a_linked_copy_without_touching_its_target() {
+        let cx = &Core::default();
+        let from = scratch("install-link-draft");
+        let root = scratch("install-link-project");
+        crate::grant_root(cx, "link", &root.to_string_lossy()).unwrap();
+        spin_view(&from);
+        // runtimes/spin-view@1 links to another folder of the project
+        // holding the same files.
+        let target = root.join("keep");
+        write_package(&target, &read_package(&from).unwrap());
+        std::fs::create_dir_all(root.join("runtimes")).unwrap();
+        std::os::unix::fs::symlink(&target, root.join("runtimes/spin-view@1")).unwrap();
+
+        let refused = install(cx, "link", &from, "spin-view@1", false).unwrap_err();
+        assert!(refused.contains("pass replace"), "{refused}");
+        let swapped = install(cx, "link", &from, "spin-view@1", true).unwrap();
+        assert_eq!(swapped.outcome, InstallOutcome::Replaced);
+        let installed = root.join("runtimes/spin-view@1");
+        assert!(!std::fs::symlink_metadata(&installed).unwrap().is_symlink());
+        assert_eq!(
+            read_package(&installed).unwrap(),
+            read_package(&from).unwrap()
+        );
+        assert_eq!(
+            read_package(&target).unwrap(),
+            read_package(&from).unwrap(),
+            "the link's target is untouched"
         );
     }
 
