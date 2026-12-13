@@ -255,12 +255,27 @@ jobs:
           restore-keys: |
             vcpkg-bin-x64-windows-static-${{ hashFiles('src-tauri/engine/vcpkg.json') }}-
             vcpkg-bin-x64-windows-static-
+      # Images ship different vcpkg checkouts. One older than the baseline
+      # lacks both the commit (for baseline.json) and the version entries
+      # vcpkg reads from its working tree, so it is moved to the baseline and
+      # re-bootstrapped for that commit's tool. A newer one already has both.
       - name: Windows vcpkg install
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg" install --triplet x64-windows-static `
-            --x-manifest-root=src-tauri/engine "--x-install-root=$env:VCPKG_INSTALLATION_ROOT\installed"
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          $baseline = (Get-Content src-tauri/engine/vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git -C $root cat-file -e "$baseline^{commit}" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git -C $root fetch --depth=1 origin $baseline
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C $root checkout --detach $baseline
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$root\bootstrap-vcpkg.bat" -disableMetrics
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          & "$root\vcpkg" install --triplet x64-windows-static `
+            --x-manifest-root=src-tauri/engine "--x-install-root=$root\installed"
       - name: Windows vcpkg binary cache save
         if: runner.os == 'Windows' && needs.changes.outputs.save == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
