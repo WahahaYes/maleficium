@@ -27,4 +27,4 @@ Every template gets `maleficium-footer.sty`, which draws the "Made with Malefici
 1. Create `<id>/` with a `template.json` and the project files. Copy the fields from an existing template.
 2. If it loads a shared file, add the template's id to that file's line in `shared/overlay.txt`. Never copy a shared file into the template folder; the build refuses it.
 3. Start the main file with the same two-line CC0 header the others use, plus the source if the template is adapted.
-4. Check it compiles offline in the app.
+4. Check it compiles in the app, then again with the network off.
