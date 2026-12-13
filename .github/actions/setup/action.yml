@@ -3,7 +3,8 @@
 # to copy these steps, drifting apart; the job keeps only what is truly its
 # (vcpkg on Windows, prek hooks, playwright, the TeX bundle).
 #  - system libraries: apt on Linux, Homebrew on macOS. The package lists
-#    live in scripts/linux-deps.txt and scripts/macos-brew.txt; the cache
+#    live in scripts/linux-deps.txt and scripts/macos-brew.txt, plus
+#    scripts/linux-engine-deps.txt when the job builds the engine; the cache
 #    restores and saves only when save is passed, so other runs install the
 #    same lists uncached and can never orphan a package-list key. Jobs needing extra
 #    packages install them uncached in their own steps (the e2e job does
@@ -67,9 +68,14 @@ runs:
       id: syspkgs
       if: inputs.with-system-deps == 'true'
       shell: bash
+      env:
+        WITH_ENGINE: ${{ inputs.with-engine }}
       run: |
         if [ "$RUNNER_OS" = Linux ]; then
           pkgs=$(xargs < scripts/linux-deps.txt)
+          if [ "$WITH_ENGINE" = true ]; then
+            pkgs="$pkgs $(xargs < scripts/linux-engine-deps.txt)"
+          fi
         else
           pkgs=$(xargs < scripts/macos-brew.txt)
         fi

@@ -25,14 +25,13 @@ import { foldProgress, IDLE_PROGRESS, progressLabel } from '../lib/compileProgre
 import { INITIAL_AUTO, parseAutoCompile, stepAuto, type AutoInput } from '../lib/autoCompile';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import { transport } from '../lib/event-transport';
-import type { Actor, PrecheckPanelVia } from '../lib/generated/events';
+import type { Actor, CompileBlockedReason, PrecheckPanelVia } from '../lib/generated/events';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
 import { saveTex } from '../lib/files';
-import { structure } from '../lib/structure';
-import { emitPdf, sourceFor, type SessionRoot } from '../lib/preview-bus';
-import { hasDir, joinPath, relUnder } from '../lib/paths';
-import { activeText, workspace } from '../lib/workspace';
+import { emitPdf, sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
+import { relUnder } from '../lib/paths';
+import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 /** The compile lifecycle. `phaseRef` leads this state by a tick. */
@@ -47,16 +46,11 @@ export interface PrecheckFindings {
 
 export interface UseCompileRunnerDeps {
   mainFile: string | null;
-  setMainFileState: (v: string | null) => void;
-  mainDir: string;
-  workdirHint: string;
-  /** The untitled scratch root; null until its grant resolves. */
-  scratch: SessionRoot | null;
   setLogCollapsed: (v: boolean) => void;
 }
 
 export function useCompileRunner(deps: UseCompileRunnerDeps) {
-  const { mainFile, setMainFileState, mainDir, workdirHint, scratch, setLogCollapsed } = deps;
+  const { mainFile, setLogCollapsed } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
@@ -89,46 +83,27 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
   /**
    * The run's problems onto the bus, root-relative to its root: the core's
    * diagnostics (engine errors plus TeX's warnings, as agents see them over
-   * MCP) for a target in a session root, else the run's own output parsed.
+   * MCP).
    */
-  const publishProblems = async (
-    runLog: string,
-    base: string,
-    src: { rootId: string; rootPath: string; mainRel: string } | null,
-    actor: Actor,
-    projectRoot: string | null,
-  ) => {
-    try {
-      const kept = src ? await compileDiagnostics(src.rootId, src.mainRel) : null;
-      const entries =
-        kept ??
-        (await structure().diagnostics(
-          runLog,
-          src?.rootPath ?? (projectRoot || workdirHint),
-          base,
-        ));
-      for (const d of entries.slice(0, 100)) {
-        emit({
-          scope: 'compile',
-          kind: d.external || d.severity === 'warning' ? 'warn' : 'error',
-          actor,
-          message: `${d.path ?? '(outside project)'}:${d.line} ${d.message}`,
-          event: { action: 'compile.problem', rootId: src?.rootId ?? null, ...d },
-        });
-      }
-    } catch {
-      /* parse never blocks the stream */
+  const publishProblems = async (src: PreviewSource | null, actor: Actor) => {
+    if (!src) return;
+    const entries = (await compileDiagnostics(src.rootId, src.mainRel)) ?? [];
+    for (const d of entries.slice(0, 100)) {
+      emit({
+        scope: 'compile',
+        kind: d.external || d.severity === 'warning' ? 'warn' : 'error',
+        actor,
+        message: `${d.path ?? '(outside project)'}:${d.line} ${d.message}`,
+        event: { action: 'compile.problem', rootId: src.rootId, ...d },
+      });
     }
   };
 
-  /** Granted roots a target may sit in: the run's project and scratch. */
-  function sessionRoots(project: SessionRoot | null): SessionRoot[] {
-    return [...(project ? [project] : []), ...(scratch ? [scratch] : [])];
-  }
+  /** What Compile builds: the main file, else the document showing. */
+  const compileTarget = () => mainFile ?? workspace.get().active?.path ?? null;
 
   async function compile(popup = true) {
-    const fileName = workspace.get().active.path;
-    await runCompile(mainFile ?? (hasDir(fileName) ? fileName : null), { popup });
+    await runCompile(compileTarget(), { popup });
   }
 
   // Every compile goes through here. Only warm-open sets `skipPersist` (the
@@ -153,30 +128,29 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     const doc = workspace.get();
     const project: SessionRoot | null =
       opts?.root ?? (doc.project ? { rootId: doc.project.rootId, path: doc.project.root } : null);
-    const { buffers } = doc;
-    const fileName = doc.active.path;
-    const tex = activeText(doc);
-    if (doc.active.kind !== 'text') {
+    const { buffers, active } = doc;
+    const block = (reason: CompileBlockedReason) => {
       emit({
         scope: 'compile',
         kind: 'error',
         actor,
         message: 'compile blocked: open a .tex file first',
-        event: {
-          action: 'compile.blocked',
-          reason: doc.active.kind === 'large' ? 'large-placeholder' : 'non-text-selection',
-        },
+        event: { action: 'compile.blocked', reason },
       });
       finish('failure');
       workspace.setStatus('compile blocked: open a .tex file first');
       return false;
+    };
+    if (active && active.kind !== 'text') {
+      return block(active.kind === 'large' ? 'large-placeholder' : 'non-text-selection');
     }
+    if (!target) return block('no-document');
     emitProgress({
       scope: 'compile',
       kind: 'progress',
       actor,
-      message: 'compiling ' + (target ?? fileName),
-      event: { action: 'compile.start', target: target ?? fileName },
+      message: 'compiling ' + target,
+      event: { action: 'compile.start', target },
     });
     finish('compiling');
     // runCompile runs from handlers only; the compiler treats an unmemoized
@@ -187,68 +161,29 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     setCompileStart(t0);
     setCompileTimer(0);
     workspace.setStatus('compiling...');
-    // Write-then-compile: the engine reads from disk, so persist first.
-    let workdir: string;
     const unlisten = await forwardCompileLines(actor, emitProgress);
-    const stopHeartbeat = startHeartbeat(actor, target ?? fileName, t0);
+    const stopHeartbeat = startHeartbeat(actor, target, t0);
     const stopProbe = startFrameProbe();
-    // Persist before compile: every dirty buffer goes to its own file, so
-    // \input parts compile from disk. A target with no buffer compiles
-    // from disk as-is — the visible editor may show a different file
-    // whose bytes must never land here. Only a relative visible file
-    // (untitled flow) is written to the target; it lives nowhere else.
-    // Warm skips persist entirely (disk is fresh, warm never writes).
-    const skipPersist = opts?.skipPersist === true;
-    try {
-      if (target && hasDir(target)) {
-        if (!skipPersist) {
-          // Persist ALL dirty buffers so \input parts compile from disk.
-          const saved: string[] = [];
-          for (const [p, buf] of buffers) {
-            // The untitled document has no file of its own to save to.
-            if (buf.dirty && hasDir(p)) {
-              try {
-                await saveTex(p, buf.value, buf.disk);
-                saved.push(p);
-              } catch {
-                /* keep dirty, reported at finish */
-              }
-            }
-          }
-          for (const p of saved) workspace.markSaved(p);
-          // A visible file with no buffer is the untitled flow: its text
-          // lives nowhere else, so it goes to the target. Any other
-          // visible file was persisted above to its own path.
-          if (!buffers.has(target) && !hasDir(fileName)) {
-            await saveTex(target, tex);
-          }
+    // Write-then-compile: the engine reads from disk, so every dirty buffer
+    // goes to its own file first and \input parts compile from disk. A
+    // file that fails to save stays dirty. Warm skips this (disk is fresh,
+    // warm never writes).
+    if (opts?.skipPersist !== true) {
+      const saved: string[] = [];
+      for (const [p, buf] of buffers) {
+        if (!buf.dirty) continue;
+        try {
+          await saveTex(p, buf.value, buf.disk);
+          saved.push(p);
+        } catch {
+          /* stays dirty */
         }
-      } else {
-        if (!scratch) throw new Error('scratch root unavailable');
-        workdir = scratch.path;
-        const t2 = joinPath(workdir, fileName);
-        await saveTex(t2, tex);
-        setMainFileState(t2);
       }
-    } catch (e) {
-      finish('failure');
-      setCompileStart(null);
-      stopProbe();
-      emit({
-        scope: 'compile',
-        kind: 'error',
-        actor,
-        message: 'save failed: ' + errorText(e),
-        event: { action: 'compile.persist-failed', target, error: errorText(e) },
-      });
-      stopHeartbeat();
-      detach(unlisten);
-      return false;
+      for (const p of saved) workspace.markSaved(p);
     }
-    const activeTarget = target ?? (hasDir(fileName) ? fileName : joinPath(workdir!, fileName));
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
-    const src = sourceFor(activeTarget, sessionRoots(project));
+    const src = sourceFor(target, project ? [project] : []);
     // Pre-compile checks list every dependency problem at once; the compile
     // itself stops at the first. They inform, never block.
     if (src) {
@@ -260,11 +195,11 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
             kind: 'warn',
             actor,
             message: describeFinding(f),
-            event: { action: 'compile.precheck', target: activeTarget, ...f },
+            event: { action: 'compile.precheck', target, ...f },
           });
         }
         showFindings(
-          { target: activeTarget, rootPath: src.rootPath, findings },
+          { target, rootPath: src.rootPath, findings },
           opts?.popup ?? !opts?.skipPersist,
           actor,
         );
@@ -277,7 +212,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           message: 'pre-compile checks unavailable: ' + errorText(e),
           event: {
             action: 'compile.precheck-failed',
-            target: activeTarget,
+            target,
             error: errorText(e),
           },
         });
@@ -288,7 +223,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       : {
           ok: false,
           pdfUrl: null,
-          log: 'compile target is outside the project: ' + activeTarget,
+          log: 'compile target is outside the project: ' + target,
           failure: 'engine-error',
           missing: null,
           approvals: [],
@@ -306,7 +241,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         message: line.message,
         event: {
           action: 'compile.missing',
-          target: activeTarget,
+          target,
           file: m.file ?? null,
           reason: m.reason,
         },
@@ -327,13 +262,13 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         event: {
           action: 'compile.finish',
           ok: true,
-          target: activeTarget,
+          target,
           pdfUrl: String(r.pdfUrl),
           ms: elapsedMs(),
         },
       });
       emitPdf({ url: r.pdfUrl, source: src, revision: null });
-      await publishProblems(r.log, mainDir, src, actor, doc.project?.root ?? null);
+      await publishProblems(src, actor);
       emit({
         scope: 'preview',
         kind: 'success',
@@ -355,12 +290,12 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         event: {
           action: 'compile.finish',
           ok: false,
-          target: activeTarget,
+          target,
           reason: spawnFailed ? 'spawn-failed' : (r.failure ?? 'engine-error'),
           ms: elapsedMs(),
         },
       });
-      await publishProblems(r.log, mainDir, src, actor, doc.project?.root ?? null);
+      await publishProblems(src, actor);
     }
     stopHeartbeat();
     detach(unlisten);
@@ -396,12 +331,13 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
       // A main file from before a root switch must never auto-fire: the
       // backend would refuse it as outside the project.
       const { project, buffers, active } = workspace.get();
-      if (mainFile && hasDir(mainFile) && project && relUnder(project.root, mainFile) === null) {
+      if (mainFile && project && relUnder(project.root, mainFile) === null) {
         return;
       }
       const saved = savePathRef.current;
       if (saved && !buffers.has(saved)) return;
-      const target = mainFile ?? active.path;
+      const target = mainFile ?? active?.path;
+      if (!target) return;
       emit({
         scope: 'compile',
         kind: 'info',

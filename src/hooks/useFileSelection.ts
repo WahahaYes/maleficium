@@ -1,7 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { emit, errorText } from '../lib/events';
 import { fs } from '../lib/fs-provider';
-import { hasDir } from '../lib/paths';
 import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveTex } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';
 import { workspace } from '../lib/workspace';
@@ -30,8 +29,8 @@ export function useFileSelection({
   const handleSelect = useCallback(
     async (path: string) => {
       // Persist current buffer before switching (dirty survives switch via map).
-      const leaving = workspace.get().active.path;
-      if (hasDir(leaving) && path !== leaving) {
+      const leaving = workspace.get().active?.path;
+      if (leaving && path !== leaving) {
         const cur = workspace.get().buffers.get(leaving);
         if (cur?.dirty) {
           try {

@@ -3,7 +3,7 @@ import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
 import LogStream, { type ProblemRef } from './components/LogStream';
-import { baseName, dirName, hasDir, joinPath, relUnder } from './lib/paths';
+import { baseName, joinPath, relUnder } from './lib/paths';
 import { useDevCamera } from './hooks/useDevCamera';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
@@ -35,7 +35,6 @@ import { useWidgetApproval } from './hooks/useWidgetApproval';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
 import type { ActionGroups } from './lib/actionGroups';
 import { FileHistory } from './lib/file-history';
-import { grantUntitledAccess } from './lib/projectAccess';
 import { useProjectReplace } from './hooks/useProjectReplace';
 import { useFileSelection } from './hooks/useFileSelection';
 import { useMainFile } from './hooks/useMainFile';
@@ -58,7 +57,7 @@ import { useSynctex } from './hooks/useSynctex';
 const wholeWorkspace = (s: WorkspaceState) => s;
 
 /** Project-relative path of a file inside the open project, else null. */
-const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
+const relInProject = (abs: string | null) => (abs ? relInWorkspace(workspace.get(), abs) : null);
 
 export default function App({
   themeMode = 'dark',
@@ -79,10 +78,10 @@ export default function App({
   // What is open lives in the workspace store; App reads it here for rendering.
   const ws = useWorkspace(wholeWorkspace);
   const { buffers, status: log } = ws;
-  const fileName = ws.active.path;
+  const fileName = ws.active?.path ?? null;
   // Non-text selection (image/video/pdf/binary): rich preview, never the editor.
-  const previewFile = ws.active.kind === 'preview' ? fileName : null;
-  const largeFile = ws.active.kind === 'large' ? fileName : null;
+  const previewFile = ws.active?.kind === 'preview' ? ws.active.path : null;
+  const largeFile = ws.active?.kind === 'large' ? ws.active.path : null;
   const tex = activeText(ws);
   const root = ws.project?.root ?? null;
   const projectId = ws.project?.rootId ?? null;
@@ -114,7 +113,6 @@ export default function App({
     mainFile,
     mainSource,
     mainCandidates,
-    setMainFileState,
     clearMain,
     resolveMain,
     setMainToOpenFile,
@@ -139,15 +137,6 @@ export default function App({
     await setMainToPath(path);
   };
 
-  // Untitled documents resolve against the backend-owned scratch root.
-  const [scratch, setScratch] = useState<{ rootId: string; path: string } | null>(null);
-  useEffect(() => {
-    void grantUntitledAccess().then((g) => {
-      if (g.path && g.rootId) setScratch({ rootId: g.rootId, path: g.path });
-    });
-  }, []);
-  const workdirHint = hasDir(fileName) ? dirName(fileName) : (scratch?.path ?? '');
-  const mainDir = mainFile ? dirName(mainFile) : workdirHint;
   // Repo-relative for display (absolute kept in tooltips); plain language.
   const relOf = (abs: string | null): string | null => {
     if (!abs) return null;
@@ -174,8 +163,7 @@ export default function App({
 
   /** Jump to a root-relative problem location inside a granted root. */
   function handleProblemJump(t: ProblemRef) {
-    const base = t.rootId === projectId ? root : t.rootId === scratch?.rootId ? scratch.path : null;
-    if (base) handleJump(joinPath(base, t.path), t.line);
+    if (root && t.rootId === projectId) handleJump(joinPath(root, t.path), t.line);
   }
 
   function handleJump(absPath: string, line: number) {
@@ -202,14 +190,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompileRunner({
-    mainFile,
-    setMainFileState,
-    mainDir,
-    workdirHint,
-    scratch,
-    setLogCollapsed,
-  });
+  } = useCompileRunner({ mainFile, setLogCollapsed });
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
@@ -233,7 +214,6 @@ export default function App({
     [openRoot, handleSelect],
   );
   const { handleCreate, handleRename, handleDelete, handleClean, handleUndo } = useFileOps({
-    scratch,
     mainFile,
     trash,
     reloadTree,
@@ -264,7 +244,6 @@ export default function App({
     pdfUrl,
     source: previewDoc?.source ?? null,
     compilePhase,
-    workdirHint,
     viewportRef,
   });
   const outline = useOutline(tex, fileName);
@@ -290,10 +269,11 @@ export default function App({
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions. Rename uses the
   // same project-file predicate the registry gates on.
-  const isProjectFile = (p: string) => root != null && hasDir(p) && relUnder(root, p) !== null;
-  const compileTarget = mainFile ?? (hasDir(fileName) ? fileName : null);
+  const isProjectFile = (p: string | null) =>
+    root != null && p != null && relUnder(root, p) !== null;
   const workingLabel = (() => {
-    const t = compileTarget ?? largeFile ?? fileName;
+    const t = mainFile ?? fileName;
+    if (!t) return '';
     const base = baseName(t) || t;
     return relOf(t) === t ? base : `${relOf(t)}`;
   })();
@@ -307,14 +287,15 @@ export default function App({
   });
   const menuCtx: MenuContext = {
     hasProject: root != null,
+    hasDocument: fileName != null,
     isProjectFile: isProjectFile(fileName),
-    dirty: !!buffers.get(fileName)?.dirty,
+    dirty: fileName != null && !!buffers.get(fileName)?.dirty,
     compiling: compilePhase === 'compiling',
     autoCompile,
     precheckCount: precheck?.findings.length ?? 0,
     pdfOpen: pdfUrl != null,
     // The editor is mounted exactly while a text document shows.
-    editorReady: ws.active.kind === 'text',
+    editorReady: ws.active?.kind === 'text',
     view: shell.view,
     preset: shell.preset,
     logCollapsed,
@@ -381,6 +362,18 @@ export default function App({
     dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
   };
   const menuSections = buildMenus(menuCtx, () => actionGroups);
+  // The empty editor's hint names the Go to File chord as the menu shows it.
+  // With no project there is no tree to open from: the side column says
+  // what to do instead.
+  const goToFile = menuSections
+    .flatMap((section) => section.commands)
+    .find((c) => c.id === 'file.quick-open')?.accelerator;
+  const noDocumentHint =
+    root == null
+      ? null
+      : goToFile
+        ? `Open a file from the file tree, or press ${goToFile} to go to one.`
+        : 'Open a file from the file tree.';
   /** Run a command from the table against this render's state (menus, chords, buttons). */
   const runMenuCommand = (id: string) => runCommand(id, menuCtx, actionGroups);
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
@@ -469,8 +462,9 @@ export default function App({
         editor={
           <EditorPane
             fileName={fileName}
-            fileLabel={relOf(fileName) ?? fileName}
-            dirty={!!buffers.get(fileName)?.dirty}
+            fileLabel={relOf(fileName) ?? ''}
+            dirty={menuCtx.dirty}
+            noDocumentHint={noDocumentHint}
             mainLabel={relOf(mainFile) ?? '(none)'}
             mainTip={mainFileTip(mainFile, mainSource)}
             mainFile={mainFile}
@@ -479,7 +473,6 @@ export default function App({
             labelOf={(c) => relOf(c) ?? c}
             tabs={{
               buffers,
-              active: fileName,
               onSelect: (p) => {
                 void handleSelect(p);
               },
@@ -504,7 +497,7 @@ export default function App({
               select: nav.reveal && nav.reveal.path === fileName ? nav.reveal : undefined,
               viewportRef,
               onDoubleClick: forwardSyncLine,
-              filePath: fileName,
+              filePath: fileName ?? undefined,
               prefs,
               definition: nav.definition,
             }}
@@ -553,7 +546,7 @@ export default function App({
         historyCount={trash.size}
         revisionCount={history.revisionCount}
         revisionTitle={`${history.revisionCount} revision${history.revisionCount === 1 ? '' : 's'} of ${
-          relInProject(fileName) ?? fileName
+          relInProject(fileName) ?? fileName ?? ''
         } — click to open History`}
         onOpenHistory={() => void history.openHistory()}
         phase={compilePhase}
@@ -572,7 +565,9 @@ export default function App({
           path: fileName,
           rel: relInProject(fileName),
           line: currentLine,
-          rename: (name) => void handleRename(fileName, name),
+          rename: (name) => {
+            if (fileName) void handleRename(fileName, name);
+          },
           goToLine: (n) => viewportRef.current?.goToLine(n),
         }}
         palette={{
@@ -585,11 +580,7 @@ export default function App({
         history={history}
         exporter={exporter}
         widgets={widgetApproval}
-        templates={{
-          project: root && projectId ? { rootId: projectId, path: root } : null,
-          mainRel: mainFile ? relInProject(mainFile) : null,
-          openRoot: (r, main) => openRoot(r, { main }),
-        }}
+        templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
           labels: conflicts.map((c) => relInProject(c) ?? c),
           resolve: (c) => void resolveExternal(c),

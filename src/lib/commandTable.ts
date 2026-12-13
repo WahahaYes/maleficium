@@ -144,22 +144,7 @@ export const COMMANDS = [
     section: 'file',
     group: 'new',
     label: 'New Project from Template…',
-    run: (g) => g.dialogs.template('gallery'),
-  },
-  {
-    id: 'file.save-as-template',
-    section: 'file',
-    group: 'new',
-    label: 'Save Project as Template…',
-    enabled: hasProject,
-    run: (g) => g.dialogs.template('save'),
-  },
-  {
-    id: 'file.import-template',
-    section: 'file',
-    group: 'new',
-    label: 'Import Folder as Template…',
-    run: (g) => g.dialogs.template('import'),
+    run: (g) => g.dialogs.template(true),
   },
   {
     id: 'file.save',
@@ -175,8 +160,10 @@ export const COMMANDS = [
     group: 'file',
     label: 'Close File',
     chord: { key: 'w', mod: true },
-    enabled: (ctx) => ctx.dirty || ctx.hasProject,
-    run: (g) => g.files.closeBuffer(g.active.path),
+    enabled: (ctx) => ctx.hasDocument,
+    run: (g) => {
+      if (g.active.path) return g.files.closeBuffer(g.active.path);
+    },
   },
   {
     id: 'file.set-main',
@@ -184,7 +171,9 @@ export const COMMANDS = [
     group: 'file',
     label: 'Set as Main File',
     enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.setMain(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.files.setMain(g.active.path);
+    },
   },
   {
     id: 'file.reload',
@@ -324,7 +313,9 @@ export const COMMANDS = [
     group: 'file',
     label: 'Delete',
     enabled: (ctx) => ctx.isProjectFile,
-    run: (g) => g.files.handleDelete(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.files.handleDelete(g.active.path);
+    },
   },
   {
     id: 'selection.select-all',
@@ -599,7 +590,9 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Compile This File',
     enabled: (ctx) => !ctx.compiling && ctx.isProjectFile,
-    run: (g) => g.compile.handleCompileFile(g.active.path),
+    run: (g) => {
+      if (g.active.path) return g.compile.handleCompileFile(g.active.path);
+    },
   },
   {
     id: 'tools.cancel',

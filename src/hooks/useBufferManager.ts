@@ -7,13 +7,12 @@
 import type { BufferState } from '../lib/buffers';
 import { emit, errorText } from '../lib/events';
 import { saveTex } from '../lib/files';
-import { hasDir } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 
 /** Save `path` when it is the showing file and has unsaved edits; false when the save failed. */
 async function persistActive(path: string): Promise<boolean> {
   const { active, buffers } = workspace.get();
-  if (path !== active.path || !hasDir(path)) return true;
+  if (path !== active?.path) return true;
   const cur: BufferState | undefined = buffers.get(path);
   if (!cur?.dirty) return true;
   try {
@@ -65,7 +64,7 @@ export function useBufferManager() {
       kind: 'info',
       actor: 'user',
       message: `closed ${n} other file${n === 1 ? '' : 's'}`,
-      event: { action: 'file.close-many', count: n, kept: workspace.get().active.path },
+      event: { action: 'file.close-many', count: n, kept: workspace.get().active?.path },
     });
   }
 

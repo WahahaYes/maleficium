@@ -76,12 +76,6 @@ pub fn export_pdf(
     })
 }
 
-/// The project's source files, root-relative and sorted: hidden names
-/// (outputs, trash, dot files) and symlinks are left out.
-pub(crate) fn source_files(root: &Path) -> Result<Vec<String>, String> {
-    walk_sources(root, false)
-}
-
 /// The poster cache files of one `.maleficium` folder: its README, the
 /// posters and the maps (what the package reads), never links.
 fn cache_files(root: &Path, rel: &Utf8UnixPath, out: &mut Vec<String>) {

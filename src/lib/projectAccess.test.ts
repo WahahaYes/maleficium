@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { grantProjectAccess, grantUntitledAccess } from './projectAccess';
+import { grantProjectAccess } from './projectAccess';
 import { clearProjectRoots, lookupProjectRoot } from './fs-provider';
 
 beforeEach(() => {
@@ -47,23 +47,6 @@ describe('grantProjectAccess', () => {
     expect(lookupProjectRoot('/home/u/paper/main.tex')).toEqual({
       rootId: '1a2b3c4d',
       rel: 'main.tex',
-    });
-  });
-});
-
-describe('grantUntitledAccess', () => {
-  it('asks the backend for its scratch root, never naming a path', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({
-      op: 'grantUntitledAccess',
-      result: { path: '/data/untitled', rootId: 'aa11bb22' },
-    });
-    expect(await grantUntitledAccess()).toMatchObject({ ok: true, rootId: 'aa11bb22' });
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
-      req: { op: 'grantUntitledAccess', params: {} },
-    });
-    expect(lookupProjectRoot('/data/untitled/a.tex')).toEqual({
-      rootId: 'aa11bb22',
-      rel: 'a.tex',
     });
   });
 });

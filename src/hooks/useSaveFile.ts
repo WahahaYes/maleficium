@@ -1,8 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { emit, errorText } from '../lib/events';
 import { changesDisk } from '../lib/buffers';
-import { hasDir } from '../lib/paths';
-import { saveTex, saveTexToDisk } from '../lib/files';
+import { saveTex } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';
 import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -14,12 +13,13 @@ export function useSaveFile({
 }: {
   noteSavedRevision: (path: string, outcome: RecordOutcome) => Promise<void>;
 }) {
-  const fileName = useWorkspace((s) => s.active.path);
+  const fileName = useWorkspace((s) => s.active?.path ?? null);
   const buffers = useWorkspace((s) => s.buffers);
   const tex = useWorkspace(activeText);
 
   const save = useCallback(async () => {
     const { active, buffers } = workspace.get();
+    if (!active) return;
     const fileName = active.path;
     const tex = activeText(workspace.get());
     if (active.kind === 'large') {
@@ -34,45 +34,25 @@ export function useSaveFile({
       return;
     }
     try {
-      if (hasDir(fileName)) {
-        const cur = buffers.get(fileName);
-        const text = cur?.value ?? tex;
-        const outcome = await saveTex(fileName, text, cur?.disk);
-        workspace.markSaved(fileName);
-        await noteSavedRevision(fileName, outcome);
-        workspace.setStatus('saved ' + fileName);
-        emit({
-          scope: 'fs',
-          kind: 'success',
-          actor: 'user',
-          message: 'saved ' + fileName,
-          event: {
-            action: 'file.save',
-            path: fileName,
-            chars: text.length,
-            mode: 'manual',
-            changed: changesDisk(cur, text),
-          },
-        });
-      } else {
-        // A cancelled dialog saved nothing: the text stays unsaved.
-        if (!(await saveTexToDisk(fileName, tex))) return;
-        workspace.markSaved(fileName);
-        workspace.setStatus('saved ' + fileName);
-        emit({
-          scope: 'fs',
-          kind: 'success',
-          actor: 'user',
-          message: 'saved ' + fileName,
-          event: {
-            action: 'file.save',
-            path: fileName,
-            chars: tex.length,
-            mode: 'untitled',
-            changed: true,
-          },
-        });
-      }
+      const cur = buffers.get(fileName);
+      const text = cur?.value ?? tex;
+      const outcome = await saveTex(fileName, text, cur?.disk);
+      workspace.markSaved(fileName);
+      await noteSavedRevision(fileName, outcome);
+      workspace.setStatus('saved ' + fileName);
+      emit({
+        scope: 'fs',
+        kind: 'success',
+        actor: 'user',
+        message: 'saved ' + fileName,
+        event: {
+          action: 'file.save',
+          path: fileName,
+          chars: text.length,
+          mode: 'manual',
+          changed: changesDisk(cur, text),
+        },
+      });
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:
       // the buffer stays dirty, and the user is told instead of nothing happening.
@@ -93,7 +73,7 @@ export function useSaveFile({
   }, [noteSavedRevision]);
 
   useEffect(() => {
-    if (!hasDir(fileName)) return;
+    if (!fileName) return;
     const t = setTimeout(() => {
       const cur = workspace.get().buffers.get(fileName);
       if (cur?.dirty) {

@@ -59,7 +59,6 @@ macro_rules! params {
 
 params! {
     GrantProjectParams { root: String },
-    GrantUntitledParams {},
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -70,8 +69,6 @@ params! {
     CleanOutputsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     TemplatesListParams {},
     TemplateInstantiateParams { template: String, parent: String, name: String },
-    TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
-    TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
     PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -82,7 +79,6 @@ params! {
     ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
     InverseSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
     StructureOutlineParams { text: String },
-    StructureDiagnosticsParams { log: String, root: String, base: String },
     HistoryRecordParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
     HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
@@ -150,7 +146,6 @@ macro_rules! operations {
 
 operations! {
     GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
-    GrantUntitledAccess via grant_untitled_access(GrantUntitledParams) -> ProjectGrant,
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
@@ -161,8 +156,6 @@ operations! {
     CleanOutputs via clean_outputs(CleanOutputsParams) -> usize,
     TemplatesList via templates_list(TemplatesListParams) -> TemplateList,
     TemplateInstantiate via template_instantiate(TemplateInstantiateParams) -> Created,
-    TemplateSaveProject via template_save_project(TemplateSaveProjectParams) -> TemplateInfo,
-    TemplateImportFolder via template_import_folder(TemplateImportFolderParams) -> TemplateInfo,
     TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
@@ -173,7 +166,6 @@ operations! {
     ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
     InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
     StructureOutline via structure_outline(StructureOutlineParams) -> Outline,
-    StructureDiagnostics via structure_diagnostics(StructureDiagnosticsParams) -> Vec<Diagnostic>,
     HistoryRecord via history_record(HistoryRecordParams) -> RecordOutcome,
     HistoryList via history_list(HistoryListParams) -> Vec<Revision>,
     HistoryRetention via history_retention(HistoryRetentionParams) -> RetentionInfo,
@@ -220,14 +212,6 @@ fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant
     })
 }
 
-fn grant_untitled_access(cx: &Core, _p: GrantUntitledParams) -> Result<ProjectGrant, String> {
-    let (canon, root_id) = crate::grant_untitled(cx)?;
-    Ok(ProjectGrant {
-        path: canon.to_string_lossy().to_string(),
-        root_id,
-    })
-}
-
 fn compile_diagnostics(cx: &Core, p: CompileDiagnosticsParams) -> Result<Vec<Diagnostic>, String> {
     Ok(crate::structure::diagnostics(cx, &p.root_id, &p.main_rel, 100)?.diagnostics)
 }
@@ -266,17 +250,6 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
 
 fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
     crate::templates::instantiate(&p.template, &p.parent, &p.name)
-}
-
-fn template_save_project(cx: &Core, p: TemplateSaveProjectParams) -> Result<TemplateInfo, String> {
-    crate::templates::save_project(cx, &p.root_id, p.info)
-}
-
-fn template_import_folder(
-    _cx: &Core,
-    p: TemplateImportFolderParams,
-) -> Result<TemplateInfo, String> {
-    crate::templates::import_folder(&p.dir, p.info)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
@@ -328,13 +301,6 @@ fn inverse_sync(cx: &Core, p: InverseSyncParams) -> Result<InverseHit, String> {
 
 fn structure_outline(_cx: &Core, p: StructureOutlineParams) -> Result<Outline, String> {
     Ok(maleficium_structure::outline(&p.text))
-}
-
-fn structure_diagnostics(
-    _cx: &Core,
-    p: StructureDiagnosticsParams,
-) -> Result<Vec<Diagnostic>, String> {
-    Ok(maleficium_structure::diagnostics(&p.log, &p.root, &p.base))
 }
 
 fn history_record(cx: &Core, p: HistoryRecordParams) -> Result<RecordOutcome, String> {
@@ -543,7 +509,6 @@ pub fn typescript() -> String {
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         GrantProjectParams::decl(&cfg),
-        GrantUntitledParams::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
@@ -554,8 +519,6 @@ pub fn typescript() -> String {
         CleanOutputsParams::decl(&cfg),
         TemplatesListParams::decl(&cfg),
         TemplateInstantiateParams::decl(&cfg),
-        TemplateSaveProjectParams::decl(&cfg),
-        TemplateImportFolderParams::decl(&cfg),
         TemplateWelcomeParams::decl(&cfg),
         PackageAddInteractiveParams::decl(&cfg),
         WidgetsParams::decl(&cfg),
@@ -599,7 +562,6 @@ pub fn typescript() -> String {
         ForwardSyncParams::decl(&cfg),
         InverseSyncParams::decl(&cfg),
         StructureOutlineParams::decl(&cfg),
-        StructureDiagnosticsParams::decl(&cfg),
         HistoryRecordParams::decl(&cfg),
         HistoryListParams::decl(&cfg),
         HistoryRetentionParams::decl(&cfg),

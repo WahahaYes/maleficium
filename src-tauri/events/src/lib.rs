@@ -46,7 +46,6 @@ pub enum EventKind {
 #[serde(rename_all = "lowercase")]
 pub enum SaveMode {
     Manual,
-    Untitled,
     Auto,
 }
 
@@ -69,6 +68,7 @@ pub enum CompileBlockedReason {
     LargePlaceholder,
     NonTextSelection,
     NotATexFile,
+    NoDocument,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -438,11 +438,6 @@ pub enum AppEvent {
         reason: CompileRefusedReason,
         target: String,
     },
-    #[serde(rename = "compile.persist-failed")]
-    CompilePersistFailed {
-        target: Option<String>,
-        error: String,
-    },
     /// A dependency problem found before compiling; `path` is root-relative.
     #[serde(rename = "compile.precheck")]
     CompilePrecheck {
@@ -550,12 +545,7 @@ pub enum AppEvent {
     TemplateCreate { template: String, root: String },
     #[serde(rename = "template.create-failed")]
     TemplateCreateFailed { template: String, error: String },
-    /// A project or folder was saved as a user template.
-    #[serde(rename = "template.save")]
-    TemplateSave { id: String, name: String },
-    #[serde(rename = "template.save-failed")]
-    TemplateSaveFailed { name: String, error: String },
-    /// The template list could not be read, or some user templates could not.
+    /// The template list could not be read.
     #[serde(rename = "template.list-failed")]
     TemplateListFailed { error: String },
     /// The welcome project opened.

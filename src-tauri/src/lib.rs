@@ -15,7 +15,12 @@ pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(maleficium_core::Core::default())
+        // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
+        // to them.
+        .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
+            dirs: maleficium_core::app_dirs(),
+            engine: maleficium_core::EngineCfg::from_env(),
+        }))
         .manage(poster::Renders::default())
         .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
@@ -54,8 +59,7 @@ pub fn run() -> tauri::Result<()> {
             commands::widget_approval::widget_revoke,
             commands::widget_approval::widget_auto_approve,
             commands::widget_approval::runtime_decide,
-            commands::widget_approval::runtime_review,
-            commands::widget_approval::runtime_install
+            commands::widget_approval::runtime_review
         ])
         .build(context())?
         .run(|app, event| {
@@ -73,17 +77,16 @@ pub fn run() -> tauri::Result<()> {
 /// `maleficium --render-posters <project root>`: renders posters with no
 /// editor window. Reads one JSON request per stdin line (`mainRel`,
 /// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
-/// given root; or a runtime render naming its `package` folder, which the
-/// root is then), writes one JSON result per stdout line (`{"ok":true,
+/// given root), writes one JSON result per stdout line (`{"ok":true,
 /// "result":...}` with the outcome: `status` `rendered` and the written
 /// poster, or `approval_required` for an html widget the user has not
 /// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
 /// at end of input: 0 when every request rendered, 1 otherwise.
 pub fn render_posters(root: &str) -> anyhow::Result<i32> {
-    use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest, RuntimeRenderRequest};
+    use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest};
     use std::io::{BufRead, Write};
     const ROOT_ID: &str = "project";
-    let cx = maleficium_core::Core::default();
+    let cx = maleficium_core::Core::new(maleficium_core::CoreConfig::from_env());
     maleficium_core::fs::grant_root(&cx, ROOT_ID, root).map_err(anyhow::Error::msg)?;
     let mut ctx = context();
     // No editor window: every window here is a poster render.
@@ -106,16 +109,6 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
                     let res = serde_json::from_str::<serde_json::Value>(&line)
                         .map_err(|e| format!("bad request line: {e}"))
                         .and_then(|mut v| {
-                            // A runtime render names its package; a poster, its widget.
-                            if v.get("package").is_some() {
-                                let req = serde_json::from_value::<RuntimeRenderRequest>(v)
-                                    .map_err(|e| format!("bad request: {e}"))?;
-                                return maleficium_core::widgets::poster::run_runtime(
-                                    &req,
-                                    |job| poster::render(&handle, job),
-                                )
-                                .map(PosterOutcome::Rendered);
-                            }
                             v["rootId"] = ROOT_ID.into();
                             let req = serde_json::from_value::<PosterRequest>(v)
                                 .map_err(|e| format!("bad request: {e}"))?;

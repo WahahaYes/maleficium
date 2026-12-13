@@ -23,8 +23,8 @@ interface Viewport {
 type Run = () => unknown;
 
 export interface ActionGroups {
-  /** The active file, and whether it lives inside the open project. */
-  active: { path: string; inProject: boolean; root: string | null };
+  /** The active file (null when none is open), and whether it lives inside the open project. */
+  active: { path: string | null; inProject: boolean; root: string | null };
   /** useShellLayout. */
   shell: {
     setPreset: (p: Exclude<ViewPreset, 'custom'>) => void;
@@ -83,7 +83,7 @@ export interface ActionGroups {
   dialogs: {
     show: (d: AppDialog) => void;
     palette: (prefix: '' | '>') => void;
-    template: (mode: 'gallery' | 'save' | 'import') => void;
+    template: (open: boolean) => void;
     widgets: Run;
   };
 }

@@ -14,6 +14,7 @@ import { pruneRecentProjects } from './recentProjects';
 
 const ctx: MenuContext = {
   hasProject: true,
+  hasDocument: true,
   isProjectFile: true,
   dirty: false,
   compiling: false,
@@ -119,9 +120,7 @@ describe('command table', () => {
       ['file.recent-clear', ({ g }) => g.project.setRecentProjects, [[]]],
       ['file.quick-open', ({ g }) => g.dialogs.palette, ['']],
       ['file.new-file', ({ g }) => g.files.handleCreate, ['/p', 'untitled.tex']],
-      ['file.new-from-template', ({ g }) => g.dialogs.template, ['gallery']],
-      ['file.save-as-template', ({ g }) => g.dialogs.template, ['save']],
-      ['file.import-template', ({ g }) => g.dialogs.template, ['import']],
+      ['file.new-from-template', ({ g }) => g.dialogs.template, [true]],
       ['file.save', ({ g }) => g.files.save, []],
       ['file.close-file', ({ g }) => g.files.closeBuffer, ['/p/a.tex']],
       ['file.set-main', ({ g }) => g.files.setMain, ['/p/a.tex']],
