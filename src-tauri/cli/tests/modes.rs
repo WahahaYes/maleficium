@@ -3,6 +3,12 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long the MCP test waits on the server before it fails.
+const DEADLINE: Duration = Duration::from_secs(30);
 
 fn cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
@@ -101,14 +107,35 @@ fn mcp_serves_over_stdio_until_the_client_hangs_up() {
         r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"modes-test","version":"0"}}}}}}"#
     )
     .expect("initialize sent");
-    let mut reply = String::new();
-    BufReader::new(child.stdout.take().expect("piped stdout"))
-        .read_line(&mut reply)
-        .expect("a reply line");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut line = String::new();
+        let read = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+        let _ = tx.send(read);
+    });
+    let reply = match rx.recv_timeout(DEADLINE) {
+        Ok(read) => read.expect("a reply line"),
+        Err(_) => {
+            let _ = child.kill();
+            panic!("no initialize reply within {DEADLINE:?}");
+        }
+    };
     let reply: serde_json::Value = serde_json::from_str(&reply).expect("the reply is JSON");
     assert_eq!(reply["id"], 1, "{reply}");
     assert!(reply["result"]["serverInfo"].is_object(), "{reply}");
 
     drop(stdin);
-    assert!(child.wait().expect("the server exits").success());
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the server's status") {
+            break status;
+        }
+        if start.elapsed() > DEADLINE {
+            let _ = child.kill();
+            panic!("the server did not exit within {DEADLINE:?} of stdin closing");
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success());
 }
