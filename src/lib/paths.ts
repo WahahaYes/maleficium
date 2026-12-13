@@ -22,11 +22,6 @@ export function isAbsolutePath(p: string): boolean {
   return p.startsWith('/') || WIN_PREFIX.test(p);
 }
 
-/** True when `p` names a location on disk, not a bare untitled name. */
-export function hasDir(p: string): boolean {
-  return /[\\/]/.test(p);
-}
-
 /** Index of the last separator; Windows paths accept both `\` and `/`. */
 function lastSep(p: string): number {
   const slash = p.lastIndexOf('/');

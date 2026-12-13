@@ -26,7 +26,7 @@ pub const MANIFEST: &str = "runtime.json";
 /// The sidecar role the macro's mandatory argument is recorded under; bind
 /// maps it to the runtime's primary role.
 pub const PRIMARY: &str = "primary";
-/// The base contract of a package, and the one a scaffold writes.
+/// The base contract of a package.
 pub const CONTRACT: u64 = 1;
 /// The contract of the built-in runtimes this build embeds
 /// ([`crate::builtins`]): contract 1 plus repeatable and remote roles,

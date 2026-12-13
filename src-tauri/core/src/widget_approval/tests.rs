@@ -791,8 +791,8 @@ fn no_session_root_may_reach_the_approval_store() {
         assert!(e.contains("widget approvals"), "{}: {e}", root.display());
     }
     // A sibling of the store, and an unrelated project, are fine.
-    std::fs::create_dir_all(data.join("maleficium-untitled")).unwrap();
-    assert!(refuse_store_overlap(&data.join("maleficium-untitled"), &base).is_ok());
+    std::fs::create_dir_all(data.join("sibling")).unwrap();
+    assert!(refuse_store_overlap(&data.join("sibling"), &base).is_ok());
     let p = project("guard-elsewhere");
     assert!(refuse_store_overlap(&p.root, &base).is_ok());
     // A store base that does not exist yet still resolves through its
@@ -924,12 +924,12 @@ const RT: &str = "heatmap@1";
 const CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
 const CUSTOM_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
 
-fn copy_tree(from: &Path, to: &Path) {
+fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
         let t = to.join(e.file_name());
         if e.file_type().unwrap().is_dir() {
-            copy_tree(&e.path(), &t);
+            copy_dir(&e.path(), &t);
         } else {
             std::fs::copy(e.path(), &t).unwrap();
         }
@@ -947,7 +947,7 @@ impl Project {
         self.root.join("runtimes").join(RT)
     }
     fn install(&self) {
-        copy_tree(&sample_dir(RT), &self.rt_dir());
+        copy_dir(&sample_dir(RT), &self.rt_dir());
     }
     fn rt_write(&self, rel: &str, bytes: &[u8]) {
         let p = self.rt_dir().join(rel);
@@ -1348,14 +1348,14 @@ fn hostile_packages_are_invalid_and_never_judged() {
     std::fs::remove_file(p.rt_dir().join("vendor-link")).unwrap();
     // The package folder itself a link to another folder of the project.
     let real = p.root.join("elsewhere");
-    copy_tree(&sample_dir(RT), &real);
+    copy_dir(&sample_dir(RT), &real);
     std::fs::remove_dir_all(p.rt_dir()).unwrap();
     std::os::unix::fs::symlink(&real, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("runtimes/heatmap@1 is a link or not a folder"));
     // A link out of the project.
     std::fs::remove_file(p.rt_dir()).unwrap();
     let outside = crate::test_scratch::dir("approval-rt-outside");
-    copy_tree(&sample_dir(RT), &outside);
+    copy_dir(&sample_dir(RT), &outside);
     std::os::unix::fs::symlink(&outside, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("forbidden path (outside project)"));
     std::fs::remove_file(p.rt_dir()).unwrap();
@@ -1428,7 +1428,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
             .replace(",scheme=div", ""),
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
-    copy_tree(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
+    copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
     let c = check_runtime_at(&p.base, &p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();

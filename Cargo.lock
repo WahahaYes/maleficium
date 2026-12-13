@@ -2270,7 +2270,6 @@ name = "maleficium"
 version = "0.5.0"
 dependencies = [
  "anyhow",
- "dunce",
  "maleficium-core",
  "maleficium-events",
  "maleficium-index",
