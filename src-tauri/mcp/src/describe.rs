@@ -239,7 +239,7 @@ pub(crate) fn action_notes(
             json!({"root_id": "agent", "action": "zip", "dest": "/abs/proj.zip"}),
         ),
         ("export_write", "bundle") => (
-            "bundle needs `main_rel`, `dest` and `profile` (folder, single-file or hosted).",
+            "bundle needs `main_rel`, `dest` and `profile` (folder or single-file).",
             json!({"root_id": "agent", "action": "bundle", "main_rel": "main.tex", "dest": "/abs/bundle", "profile": "single-file"}),
         ),
         ("export_write", "preview") => (

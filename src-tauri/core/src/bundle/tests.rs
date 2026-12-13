@@ -1,5 +1,4 @@
 use super::*;
-use std::cell::Cell;
 
 /// A real compile of e2e/fixtures/interactive: pdf and sidecar, with the
 /// fixture's own source files copied beside them.
@@ -420,21 +419,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
 }
 
 #[test]
-fn the_hosted_profile_is_a_folder_marked_hosted() {
-    let p = project("hosted", REAL_SIDECAR);
-    let d = dest(&p, "paper");
-    export(&p, &d, BundleProfile::Hosted).unwrap();
-    let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
-    assert_eq!(m["profile"], "hosted");
-    assert!(
-        PathBuf::from(&d)
-            .join("widgets/fig-mesh/index.html")
-            .is_file()
-    );
-}
-
-#[test]
 fn the_single_file_profile_warns_past_its_cap_and_still_writes() {
     let p = project("cap", REAL_SIDECAR);
     let d = dest(&p, "small.html");
@@ -493,11 +477,7 @@ fn a_destination_inside_the_project_is_refused_and_nothing_is_written() {
                 .to_string(),
         ),
     ] {
-        for profile in [
-            BundleProfile::Folder,
-            BundleProfile::SingleFile,
-            BundleProfile::Hosted,
-        ] {
+        for profile in [BundleProfile::Folder, BundleProfile::SingleFile] {
             let e = export(&p, &d, profile).unwrap_err();
             assert!(e.contains("inside the project"), "{name}/{profile:?}: {e}");
         }
@@ -535,111 +515,21 @@ fn remote_only_sidecar() -> String {
     )
 }
 
-struct Counting<'a> {
-    calls: &'a Cell<u32>,
-    body: &'static [u8],
-}
-
-impl Fetcher for Counting<'_> {
-    fn fetch(&self, _url: &str) -> Result<Vec<u8>, String> {
-        self.calls.set(self.calls.get() + 1);
-        Ok(self.body.to_vec())
-    }
-}
-
 #[test]
-fn a_remote_asset_with_no_local_copy_is_refused_without_approval() {
+fn a_remote_asset_with_no_local_copy_is_refused() {
     let sidecar = remote_only_sidecar();
     assert_ne!(sidecar, REAL_SIDECAR, "the fixture line changed");
     let p = project("remote", &sidecar);
     let d = dest(&p, "paper");
-    let calls = Cell::new(0);
-    let fetcher = Counting {
-        calls: &calls,
-        body: b"video bytes",
-    };
-
-    // The plain call (what MCP makes) cannot fetch: refused, nothing written.
+    // Hashing it would need a download, and the export never fetches:
+    // refused, nothing written.
     let e = export(&p, &d, BundleProfile::Folder).unwrap_err();
     assert!(
         e.contains("fig-clip") && e.contains("https://media.example.org/clip.mp4"),
         "{e}"
     );
-    assert!(e.contains("approve"), "{e}");
+    assert!(e.contains("local copy"), "{e}");
     assert!(!PathBuf::from(&d).exists());
-
-    // An approval for another url, or a fetcher without any approval, does
-    // not help either; the fetcher is never called.
-    let other = ["https://other.example.org/x.mp4".to_string()];
-    for approved in [&other[..], &[]] {
-        let o = BundleOptions {
-            size_cap_bytes: None,
-            approved_fetch: approved,
-            fetcher: Some(&fetcher),
-            ..BundleOptions::default()
-        };
-        let e = export_bundle_with(
-            &p.cx,
-            &p.id,
-            Utf8UnixPath::new("main.tex"),
-            &d,
-            BundleProfile::Folder,
-            &o,
-        )
-        .unwrap_err();
-        assert!(e.contains("approve"), "{e}");
-    }
-    assert_eq!(calls.get(), 0, "nothing is downloaded without approval");
-
-    // Approved for exactly that url: fetched once, hashed, and kept remote.
-    let yes = ["https://media.example.org/clip.mp4".to_string()];
-    let o = BundleOptions {
-        size_cap_bytes: None,
-        approved_fetch: &yes,
-        fetcher: Some(&fetcher),
-        ..BundleOptions::default()
-    };
-    export_bundle_with(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &d,
-        BundleProfile::Folder,
-        &o,
-    )
-    .unwrap();
-    assert_eq!(calls.get(), 1);
-    let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
-    let a = &m["assets"]["fig-clip-video"];
-    assert_eq!(a["mode"], "remote");
-    assert_eq!(a["url"], "https://media.example.org/clip.mp4");
-    assert_eq!(a["sha256"], sha_of(b"video bytes"));
-    assert!(a.get("path").is_none());
-    assert!(
-        !files_under(Path::new(&d))
-            .iter()
-            .any(|f| f.contains(&sha_of(b"video bytes"))),
-        "a remote asset is not stored"
-    );
-
-    // Approved, but no downloader in this build: an error that says so.
-    let o = BundleOptions {
-        size_cap_bytes: None,
-        approved_fetch: &yes,
-        fetcher: None,
-        ..BundleOptions::default()
-    };
-    let e = export_bundle_with(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &dest(&p, "again"),
-        BundleProfile::Folder,
-        &o,
-    )
-    .unwrap_err();
-    assert!(e.contains("no downloader"), "{e}");
 }
 
 #[test]
@@ -914,7 +804,7 @@ fn the_committed_schema_is_the_one_the_note_describes() {
     assert_eq!(s["properties"]["formatVersion"]["const"], FORMAT_VERSION);
     assert_eq!(
         s["properties"]["profile"]["enum"],
-        json!(["folder", "single-file", "hosted"])
+        json!(["folder", "single-file"])
     );
     // The widget type is open: html, custom or a built-in runtime's name.
     assert_eq!(
@@ -2750,52 +2640,48 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         copy_dir(Path::new(&f), &to.join("kit-real-folder"));
     }
 
-    // Folder and hosted: one file per module, fetched by path; the reader
-    // srcdocs a kit widget, so its policy carries media and the token.
-    for (name, profile) in [("kf", BundleProfile::Folder), ("kh", BundleProfile::Hosted)] {
-        let (d, _) = export_with_kit(&p, &kit, name, profile, false);
-        let root = Path::new(&d);
-        let m = manifest_of(root);
-        check(&m, true);
-        let files = files_under(root);
-        let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+    // Folder: one file per module, fetched by path; the reader srcdocs a kit
+    // widget, so its policy carries media and the token.
+    let (d, _) = export_with_kit(&p, &kit, "kf", BundleProfile::Folder, false);
+    let root = Path::new(&d);
+    let m = manifest_of(root);
+    check(&m, true);
+    let files = files_under(root);
+    let stored: Vec<_> = files.iter().filter(|f| f.starts_with("kit/")).collect();
+    assert_eq!(
+        stored,
+        [
+            "kit/axes.js",
+            "kit/controls.js",
+            "kit/layout.js",
+            "kit/scales.js",
+            "kit/scene3d.js",
+            "kit/table.js",
+            "kit/tooltip.js"
+        ]
+    );
+    for n in [
+        "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
+    ] {
         assert_eq!(
-            stored,
-            [
-                "kit/axes.js",
-                "kit/controls.js",
-                "kit/layout.js",
-                "kit/scales.js",
-                "kit/scene3d.js",
-                "kit/table.js",
-                "kit/tooltip.js"
-            ],
-            "{name}"
+            std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
+            source(n)
         );
-        for n in [
-            "controls", "scales", "axes", "tooltip", "table", "scene3d", "layout",
-        ] {
-            assert_eq!(
-                std::fs::read_to_string(root.join(format!("kit/{n}.js"))).unwrap(),
-                source(n)
-            );
-            assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
-        }
-        for id in ["fig-chart", "fig-demo"] {
-            let doc =
-                std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
-            assert!(!doc.contains("this.mkit"), "{id}");
-        }
-        let index = std::fs::read_to_string(root.join("index.html")).unwrap();
-        let policy = fold::policy_of(&index);
-        assert!(policy.contains("media-src data: blob:;"), "{policy}");
-        assert!(
-            policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
-            "{policy}"
-        );
-        assert!(policy.contains("frame-src 'self';"), "{policy}");
-        assert!(!index.contains("id=\"mfw-kit\""));
+        assert_eq!(m["kit"]["modules"][n]["path"], format!("kit/{n}.js"));
     }
+    for id in ["fig-chart", "fig-demo"] {
+        let doc = std::fs::read_to_string(root.join(format!("widgets/{id}/index.html"))).unwrap();
+        assert!(!doc.contains("this.mkit"), "{id}");
+    }
+    let index = std::fs::read_to_string(root.join("index.html")).unwrap();
+    let policy = fold::policy_of(&index);
+    assert!(policy.contains("media-src data: blob:;"), "{policy}");
+    assert!(
+        policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
+        "{policy}"
+    );
+    assert!(policy.contains("frame-src 'self';"), "{policy}");
+    assert!(!index.contains("id=\"mfw-kit\""));
 
     // A module the kit lacks leaves its widget a poster, with the reason.
     // (The built-ins keep theirs: a built-in never falls back to its poster.)

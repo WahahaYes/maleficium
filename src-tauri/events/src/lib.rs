@@ -237,8 +237,6 @@ pub enum BundleProfile {
     Folder,
     /// One html document with everything inlined: email, archives, file://.
     SingleFile,
-    /// A folder for the preprint server, which mirrors remote assets.
-    Hosted,
 }
 
 /// One stored revision as it crosses the seam: opaque id, no hash, no path.

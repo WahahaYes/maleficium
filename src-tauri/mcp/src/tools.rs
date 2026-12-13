@@ -858,7 +858,7 @@ impl Maleficium {
                         .to_string()
                 })?;
                 let profile = p.profile.ok_or_else(|| {
-                    "bundle requires `profile`: folder, single-file or hosted".to_string()
+                    "bundle requires `profile`: folder or single-file".to_string()
                 })?;
                 let r = core::bundle::export_bundle(
                     &self.cx,
