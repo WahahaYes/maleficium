@@ -139,7 +139,7 @@ fn command(engine: &Path, main: &Path, work: &Path, cache: &Path, dumps: Option<
         .arg(work.join(OUT))
         .arg("--log")
         .arg(work.join(LOG))
-        .args(["-b", &crate::engine::bundle_url()])
+        .args(["-b", crate::engine::BUNDLE_URL])
         .arg("--cache")
         .arg(cache)
         .arg("-C");

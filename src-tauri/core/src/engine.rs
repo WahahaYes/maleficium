@@ -16,22 +16,6 @@ use super::{JobOutcome, JobStatus, MainOutputs};
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
 
-/// The bundle URL compiles use: `BUNDLE_URL`, except that a debug build
-/// honours `MALEFICIUM_DEV_BUNDLE_URL`, a local mirror of the same bytes for
-/// offline test runs. The digest pin still
-/// holds: a mirror serving anything else reads as a changed bundle. Release
-/// builds never read the variable.
-pub fn bundle_url() -> String {
-    #[cfg(debug_assertions)]
-    if let Some(url) = std::env::var("MALEFICIUM_DEV_BUNDLE_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-    {
-        return url;
-    }
-    BUNDLE_URL.to_string()
-}
-
 /// SHA-256 digest `BUNDLE_URL` must resolve to, pinned in `pins.toml`.
 pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 
@@ -77,7 +61,7 @@ pub enum DigestCheck {
 }
 
 pub fn check_digest(cache: &Path) -> DigestCheck {
-    match resolved_digest(cache, &bundle_url()) {
+    match resolved_digest(cache, BUNDLE_URL) {
         None => DigestCheck::Unresolved,
         Some(d) if d == BUNDLE_DIGEST => DigestCheck::Pinned,
         Some(d) => DigestCheck::Changed(d),
@@ -139,7 +123,7 @@ fn command(out: &MainOutputs, cache: &Path, mode: CacheMode) -> Result<Command, 
     let mut cmd = super::quiet_command(super::sidecar_path_for("maleficium-engine")?);
     cmd.args(["compile", &out.main_file, "--outdir"])
         .arg(&out.outdir)
-        .args(["--synctex", "--keep-logs", "-b", &bundle_url()]);
+        .args(["--synctex", "--keep-logs", "-b", BUNDLE_URL]);
     if mode == CacheMode::CachedOnly {
         cmd.arg("-C");
     }
@@ -305,8 +289,7 @@ fn compile_with(
             && let DigestCheck::Changed(d) = check_digest(cache)
         {
             on_line(&status_line(format!(
-                "TeX bundle changed: {} now resolves to {d}",
-                bundle_url()
+                "TeX bundle changed: {BUNDLE_URL} now resolves to {d}"
             )));
             missing = Some(MissingDependency {
                 file: None,
