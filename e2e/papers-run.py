@@ -150,6 +150,8 @@ def main():
     os.makedirs(cache, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="maleficium-papers-")
     env = dict(os.environ, XDG_CACHE_HOME=cache, XDG_DATA_HOME=os.path.join(scratch, ".data"))
+    env["MFW_ENGINE"] = os.environ.get("MFW_ENGINE") or subprocess.run(
+        ["sh", os.path.join(ROOT, "scripts", "engine-path.sh")], check=True, capture_output=True, text=True).stdout.strip()
     say("%d papers, engine cache %s" % (len(papers), cache))
 
     mcp = McpClient(argv, "papers-run", env=env)

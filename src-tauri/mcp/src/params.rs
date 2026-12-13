@@ -791,7 +791,7 @@ pub(crate) struct ExportWriteParams {
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is pdf, zip or bundle: the absolute path outside
-    /// the project to write (a new or empty folder for folder and hosted, the
+    /// the project to write (a new or empty folder for folder, the
     /// file to write for pdf, zip and single-file).
     pub(crate) dest: Option<String>,
     /// Required iff action is bundle.

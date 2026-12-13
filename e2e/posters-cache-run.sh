@@ -22,6 +22,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export MFW_ENGINE="${MFW_ENGINE:-$(sh "$DEVROOT/scripts/engine-path.sh")}"
 TARGET="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug"
 FIXTURE="$DEVROOT/e2e/fixtures/interactive"
 SCRATCH="$(mktemp -d /tmp/maleficium-poster-cache-XXXXXX)"

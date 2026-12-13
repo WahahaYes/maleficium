@@ -311,7 +311,7 @@ export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
 export type BundleExported = { 
 /**
- * The folder (folder, hosted) or the file (single-file) written.
+ * The folder written, or for single-file the file.
  */
 path: string, profile: BundleProfile, 
 /**

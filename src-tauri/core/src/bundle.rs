@@ -3,11 +3,8 @@
 //! to a destination outside the project root.
 //!
 //! The export reads project files and the compiled output; it never fetches.
-//! A remote asset with no local copy would need a download to be hashed, and
-//! that download is refused unless the user approved that exact url for this
-//! export. The approval is an argument of [`export_bundle_with`] that only
-//! the app's own user action can set; the automation surface calls
-//! [`export_bundle`], which takes none.
+//! A remote asset with no local copy would need a download to be hashed, so
+//! it is refused.
 //!
 //! Everything is read, hashed and checked before anything is written, and the
 //! bundle is assembled in a sibling staging folder and moved into place, so a
@@ -58,21 +55,11 @@ const FORMAT: &str = "maleficium-paper-bundle";
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// Downloads one url for an approved export. Core has no implementation: the
-/// app does not fetch on its own.
-pub trait Fetcher {
-    fn fetch(&self, url: &str) -> Result<Vec<u8>, String>;
-}
-
-/// What one export is allowed to do beyond reading the project.
+/// Per-export settings: the single-file size cap and the kit.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
     /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
     pub size_cap_bytes: Option<u64>,
-    /// Urls the user approved fetching, for this export only.
-    pub approved_fetch: &'a [String],
-    /// Who fetches an approved url.
-    pub fetcher: Option<&'a dyn Fetcher>,
     /// The kit modules a runtime may list; this build's own when absent.
     pub kit: Option<&'a crate::kit::KitSet>,
 }
@@ -125,7 +112,7 @@ pub struct BundleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
-    /// The folder (folder, hosted) or the file (single-file) written.
+    /// The folder written, or for single-file the file.
     pub path: String,
     pub profile: BundleProfile,
     /// Total bytes written.
@@ -258,7 +245,6 @@ pub(crate) fn source_digest(
     let profile = match profile {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     };
     h.update(format!("profile\0{profile}\nmain\0{main_rel}\n").as_bytes());
     Ok(format!("sha256:{}", hex(&h.finalize())))
@@ -705,7 +691,6 @@ struct Plan<'a> {
     root: PathBuf,
     main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
-    opts: &'a BundleOptions<'a>,
     /// The paper's theme: posters are keyed by it.
     theme: &'a crate::theme::Theme,
     assets: BTreeMap<String, Asset>,
@@ -980,9 +965,8 @@ impl Plan<'_> {
         self.insert(key, a)
     }
 
-    /// A remote asset: hashed from the local copy when there is one. With no
-    /// local copy the hash needs a download, which is refused unless this
-    /// export carries the user's approval for that url.
+    /// A remote asset, hashed from its local copy. With no local copy the
+    /// hash needs a download, and Maleficium does not fetch: refused.
     fn add_remote(
         &mut self,
         key: String,
@@ -996,27 +980,13 @@ impl Plan<'_> {
             return Err(why);
         }
         let ext = safe_ext(url.split(['?', '#']).next().unwrap_or(url));
-        let (sha, bytes, source) = match local {
-            Some(rel) => {
-                let (canon, source) = self.local(widget, rel)?;
-                let (sha, bytes) = hash_file(&canon)?;
-                (sha, bytes, Some(source))
-            }
-            None => {
-                if !self.opts.approved_fetch.iter().any(|u| u == url) {
-                    return Err(format!(
-                        "widget {widget}: remote asset {role} ({url}) has no local copy, so hashing it needs a download. Maleficium does not fetch on its own: the user has to approve downloading that url for this export, and an agent cannot grant it. Put a local copy of the file next to the paper, or approve the download in the app."
-                    ));
-                }
-                let Some(f) = self.opts.fetcher else {
-                    return Err(format!(
-                        "widget {widget}: remote asset {role} ({url}) was approved for download, but this build has no downloader"
-                    ));
-                };
-                let data = f.fetch(url)?;
-                (sha_of(&data), data.len() as u64, None)
-            }
+        let Some(rel) = local else {
+            return Err(format!(
+                "widget {widget}: remote asset {role} ({url}) has no local copy, so hashing it needs a download, and Maleficium does not fetch. Put a local copy of the file next to the paper."
+            ));
         };
+        let (canon, source) = self.local(widget, rel)?;
+        let (sha, bytes) = hash_file(&canon)?;
         if let Some(why) = declared_sha.and_then(|d| sha_refusal(widget, role, d, &sha)) {
             return Err(why);
         }
@@ -1026,7 +996,7 @@ impl Plan<'_> {
             sha,
             bytes,
             ext,
-            source,
+            source: Some(source),
             url: Some(url.to_string()),
             data: Bytes::None,
         };
@@ -1717,7 +1687,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err("a single-file bundle must inline its pdf".to_string());
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
-        return Err("a folder or hosted bundle keeps its pdf at paper.pdf".to_string());
+        return Err("a folder bundle keeps its pdf at paper.pdf".to_string());
     }
     Ok(())
 }
@@ -2176,8 +2146,8 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
-/// Exports a paper bundle with no network and no approvals: the call the
-/// automation surface makes.
+/// Exports a paper bundle with default options; remote assets must have a
+/// local copy.
 pub fn export_bundle(
     cx: &Core,
     root_id: &str,
@@ -2438,7 +2408,6 @@ fn export_inner(
         root: root.clone(),
         main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
-        opts,
         theme: &theme,
         assets: BTreeMap::new(),
         warnings: Vec::new(),
@@ -3009,7 +2978,6 @@ fn profile_name(p: BundleProfile) -> &'static str {
     match p {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     }
 }
 

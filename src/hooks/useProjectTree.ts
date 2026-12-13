@@ -289,23 +289,15 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
   }
 
-  // Restore-on-launch: the `?project=` preset wins, else the most recent
-  // project that still resolves, else the welcome tour (opened without
-  // starting the engine download). Runs once, and does nothing once the
-  // user has opened a project; recents are pruned only when every one fails
-  // validation.
+  // Restore-on-launch: the most recent project that still resolves, else
+  // the welcome tour (opened without starting the engine download). Runs
+  // once, and does nothing once the user has opened a project; recents are
+  // pruned only when every one fails validation.
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
     void (async () => {
-      try {
-        const q = new URLSearchParams(window.location.search);
-        const h = window.location.hash.match(/project=([^&]+)/);
-        if (q.get('project') || h) return; // openProject() preset path owns it
-      } catch {
-        /* non-browser — fall through to recents */
-      }
       const recents = getRecentProjects();
       const target = await launchTarget(recents, async (r) => {
         // Grant first: the validation stat resolves through the core file

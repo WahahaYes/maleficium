@@ -14,6 +14,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export MFW_ENGINE="${MFW_ENGINE:-$(sh "$DEVROOT/scripts/engine-path.sh")}"
 # Honor a shared target dir (e.g. worktree runs reuse the main checkout's
 # build cache via CARGO_TARGET_DIR): the binary lives where cargo put it.
 BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"

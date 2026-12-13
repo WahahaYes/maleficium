@@ -25,9 +25,8 @@ Editor skills are vendored in the hub's `.claude/skills/`; where one disagrees w
 Run these from the repo root:
 
 ```sh
-npm run check            # types, lint, format, vitest, cargo fmt, clippy and test
-npm run build            # the production frontend build
-e2e/project-footprint.sh # the app never writes into a user's project
+npm run check   # types, lint, format, vitest, cargo fmt, clippy and test
+npm run build   # the production frontend build
 ```
 
 A GUI change is not confirmed until someone has clicked through it in the real app on a desktop.
@@ -58,10 +57,6 @@ Maleficium is AGPL-3.0, and contributions are accepted under the same license. T
 ## Templates
 
 Built-in templates live in `src-tauri/templates/` and are CC0. A new one is a folder with a `template.json`, the CC0 header in its main file, and an Origin note if it is adapted from outside work. See [src-tauri/templates/README.md](../src-tauri/templates/README.md) for how to add one.
-
-## README screenshots
-
-The images in `docs/screenshots/` are generated, not hand-taken. After a visible UI change, run `sh scripts/generate-readme-screenshots.sh`: it builds the current commit in a separate worktree, opens `docs/screenshots/demo-project/` in the app under Xvfb, and rewrites the PNGs. Needs Xvfb, xdotool, and ImageMagick.
 
 ## Styling
 

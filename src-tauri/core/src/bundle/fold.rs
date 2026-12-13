@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `capabilities.wasm`: its document alone carries `'wasm-unsafe-eval'`.
 const WIDGET_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'{wasm}{res}; style-src 'unsafe-inline'{res}; img-src data: blob:{res}; media-src data: blob:{res}; font-src data:{res}; connect-src {connect}; {frame}form-action 'none'; base-uri 'none'";
 
-/// The reader page of a folder or hosted bundle. Its `frame-src 'self'` is
-/// what stops a widget navigating its own frame off-site.
+/// The reader page of a folder bundle. Its `frame-src 'self'` is what stops
+/// a widget navigating its own frame off-site.
 pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// The reader page of a single-file bundle. No `frame-src`: it falls back
