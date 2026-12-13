@@ -461,13 +461,7 @@ def state2():
     time.sleep(1)
     shot("02-compiling-done")
     stop_app()
-    check_log("log.open compile.finish offline.readiness preview.external-update preview.pdf-load preview.page-render")
-    # The warm run compiled from the cache alone: the badge must read Ready
-    # offline (02-compiling-done shows it) and the bus must say so.
-    states = [e.get("state") for e in acts(APPLOG.events()) if e.get("action") == "offline.readiness"]
-    if not (states and states[-1] == "ready"):
-        die("no ready-offline readiness after the cached-only recompile (states: %s)" % states)
-    log("offline readiness after the warm recompile: " + states[-1])
+    check_log("log.open compile.finish preview.external-update preview.pdf-load preview.page-render")
 
 
 def state3():

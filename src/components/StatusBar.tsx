@@ -1,5 +1,5 @@
 // StatusBar.tsx — fixed 32px bottom bar (phase + timer + pre-compile warnings
-// + widgets awaiting approval + offline badge + main + restorables).
+// + widgets awaiting approval + main + restorables).
 //
 // Constant height; scalar props only. Each indicator is an icon whose tooltip
 // and aria-label carry its explanation. The revision count opens the History
@@ -16,7 +16,6 @@ import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import type { CompilePhase } from '../hooks/useCompileRunner';
-import type { OfflineBadge } from '../lib/compile';
 import { WIDGETS_PANEL_PATH } from '../lib/widgets.view';
 
 /** Theme palette key a status colour is drawn from. */
@@ -27,13 +26,6 @@ const PHASE_COLOR: Record<CompilePhase, PaletteKey> = {
   compiling: 'warning.main',
   success: 'success.main',
   failure: 'error.main',
-};
-
-const TONE_COLOR: Record<OfflineBadge['tone'], PaletteKey> = {
-  success: 'success.main',
-  warning: 'warning.main',
-  error: 'error.main',
-  neutral: 'text.secondary',
 };
 
 /** A count that opens what it counts: pre-compile warnings, widgets awaiting approval. */
@@ -71,7 +63,6 @@ export default function StatusBar({
   timer,
   message,
   messageTitle,
-  offline,
   warnings,
   onOpenWarnings,
   approvals,
@@ -91,8 +82,6 @@ export default function StatusBar({
   message: string;
   /** Tooltip for the message; defaults to the message itself. */
   messageTitle?: string;
-  /** The project's offline readiness; absent outside a project. */
-  offline: OfflineBadge | null;
   /** Pre-compile findings of the latest run; the chip opens their panel. */
   warnings: number;
   onOpenWarnings: () => void;
@@ -159,28 +148,6 @@ export default function StatusBar({
             <GppMaybeOutlinedIcon fontSize="inherit" aria-hidden />
             {approvals}
           </ButtonBase>
-        </Tooltip>
-      ) : null}
-      {offline ? (
-        <Tooltip title={offline.title}>
-          <Typography
-            variant="caption"
-            noWrap
-            data-testid="offline-badge"
-            sx={{
-              flexShrink: 0,
-              maxWidth: '30%',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              px: 0.75,
-              border: 1,
-              borderRadius: 1,
-              borderColor: 'divider',
-              color: TONE_COLOR[offline.tone],
-            }}
-          >
-            {offline.label}
-          </Typography>
         </Tooltip>
       ) : null}
       {mainFile ? (

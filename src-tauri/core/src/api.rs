@@ -13,7 +13,7 @@
 use crate::Core;
 
 use maleficium_events::{
-    BatchFile, BundleProfile, BusEvent, OfflineReadiness, RecordOutcome, RetentionInfo, Revision,
+    BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision,
 };
 use maleficium_index::ProjectMacro;
 use maleficium_index::definition::Lookup;
@@ -61,7 +61,6 @@ params! {
     GrantProjectParams { root: String },
     GrantUntitledParams {},
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    OfflineReadinessParams { root_id: String },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -153,7 +152,6 @@ operations! {
     GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
     GrantUntitledAccess via grant_untitled_access(GrantUntitledParams) -> ProjectGrant,
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
-    OfflineReadiness via offline_readiness(OfflineReadinessParams) -> OfflineReadiness,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
     OutputPdf via output_pdf(OutputPdfParams) -> Option<String>,
@@ -232,10 +230,6 @@ fn grant_untitled_access(cx: &Core, _p: GrantUntitledParams) -> Result<ProjectGr
 
 fn compile_diagnostics(cx: &Core, p: CompileDiagnosticsParams) -> Result<Vec<Diagnostic>, String> {
     Ok(crate::structure::diagnostics(cx, &p.root_id, &p.main_rel, 100)?.diagnostics)
-}
-
-fn offline_readiness(cx: &Core, p: OfflineReadinessParams) -> Result<OfflineReadiness, String> {
-    crate::compile::offline_readiness(cx, &p.root_id)
 }
 
 fn precompile_checks(cx: &Core, p: PrecompileChecksParams) -> Result<Precheck, String> {
@@ -551,7 +545,6 @@ pub fn typescript() -> String {
         GrantProjectParams::decl(&cfg),
         GrantUntitledParams::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
-        OfflineReadinessParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
         OutputPdfParams::decl(&cfg),
@@ -654,7 +647,7 @@ pub fn typescript() -> String {
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace\n\n\
-         import type { BatchFile, BundleProfile, BusEvent, OfflineReadiness, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
+         import type { BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
          import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { Diagnostic, Finding, Outline } from './structure';\n",
     );

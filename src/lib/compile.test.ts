@@ -5,7 +5,6 @@ import {
   describeFinding,
   describeMissing,
   failureLine,
-  offlineBadge,
   type CompileResult,
 } from './compile';
 import type { MissingReason } from './generated/structure';
@@ -47,31 +46,6 @@ describe('describeMissing', () => {
     expect(describeMissing({ file: 'pygmentize', reason: 'external-tool' })).not.toContain(
       'bibtex',
     );
-  });
-});
-
-describe('offlineBadge', () => {
-  it('reads the three headline states the way the badge shows them', () => {
-    expect(offlineBadge({ state: 'ready', needs: [], missing: null }).label).toBe('Ready offline');
-    expect(
-      offlineBadge({
-        state: 'needs-network',
-        needs: ['booktabs.sty'],
-        missing: { file: 'booktabs.sty', reason: 'not-cached' },
-      }).label,
-    ).toBe('Needs network for: booktabs.sty');
-    const biber = offlineBadge({
-      state: 'needs-tool',
-      needs: ['biber'],
-      missing: { file: 'biber', reason: 'external-tool' },
-    });
-    expect(biber.label).toBe('Needs biber');
-    expect(biber.title).toContain('backend=bibtex');
-  });
-
-  it('tones blocked as an error and unverified as neutral', () => {
-    expect(offlineBadge({ state: 'blocked', needs: ['x.sty'], missing: null }).tone).toBe('error');
-    expect(offlineBadge({ state: 'unverified', needs: [], missing: null }).tone).toBe('neutral');
   });
 });
 

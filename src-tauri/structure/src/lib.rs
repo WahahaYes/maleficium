@@ -23,8 +23,8 @@ pub use diagnostics::{
     Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
 };
 pub use engine::{
-    CompilePhase, ExternalNeeds, FetchOutcome, LineSignal, MissingDependency, MissingReason,
-    external_needs, line_signal, missing_dependency, offline_reading,
+    CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason, line_signal,
+    missing_dependency, offline_reading,
 };
 pub use files::{TEXT_EXTENSIONS, ext_of, is_text_path};
 pub use outline::{MAX_OUTLINE_ENTRIES, Outline, OutlineEntry, OutlineKind, outline};

@@ -241,36 +241,6 @@ pub enum BundleProfile {
     Hosted,
 }
 
-/// Whether a project compiles without network, as far as its last compiles
-/// and this machine show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum OfflineState {
-    /// The last compile succeeded from the cache alone against the pinned
-    /// bundle, and every tool and system file it used is present.
-    Ready,
-    /// A fetch would fix it: `needs` names the files.
-    NeedsNetwork,
-    /// A program the document runs is not installed.
-    NeedsTool,
-    /// A system font the document uses is not installed.
-    NeedsFont,
-    /// Neither network nor installs fix it (outside the bundle, needs
-    /// shell escape, bad bundle).
-    Blocked,
-    /// No compile has shown it yet, or the pinned bundle changed.
-    Unverified,
-}
-
-/// A project's offline readiness: the state, what it needs (files, tools,
-/// fonts, as names), and the dependency its last compile lacked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-pub struct OfflineReadiness {
-    pub state: OfflineState,
-    pub needs: Vec<String>,
-    pub missing: Option<MissingDependency>,
-}
-
 /// One stored revision as it crosses the seam: opaque id, no hash, no path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct Revision {
@@ -514,15 +484,6 @@ pub enum AppEvent {
         file: Option<String>,
         reason: MissingReason,
     },
-    #[serde(rename = "offline.readiness")]
-    OfflineReadiness {
-        root: String,
-        state: OfflineState,
-        needs: Vec<String>,
-    },
-    /// The readiness record could not be read: the badge shows nothing.
-    #[serde(rename = "offline.readiness-failed")]
-    OfflineReadinessFailed { root: String, error: String },
     /// The project index was built: files listed and the time it took.
     #[serde(rename = "index.open")]
     IndexOpen { files: u32, ms: u64 },
@@ -903,8 +864,6 @@ pub fn typescript() -> String {
         WidgetApprovalCause::decl(&cfg),
         RuntimeDecision::decl(&cfg),
         BundleProfile::decl(&cfg),
-        OfflineState::decl(&cfg),
-        OfflineReadiness::decl(&cfg),
         PrecheckPanelVia::decl(&cfg),
         Revision::decl(&cfg),
         RetentionInfo::decl(&cfg),

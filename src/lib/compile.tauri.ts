@@ -10,12 +10,8 @@ import type { BundleExported } from './generated/api';
 import type { CompileLine, CompileReport } from './generated/events';
 
 /** Start one streaming compile; lines arrive on compile-line events. */
-export function runCompileTex(
-  rootId: string,
-  mainRel: string,
-  networked: boolean,
-): Promise<CompileReport> {
-  return invoke<CompileReport>('compile_tex', { rootId, mainRel, networked });
+export function runCompileTex(rootId: string, mainRel: string): Promise<CompileReport> {
+  return invoke<CompileReport>('compile_tex', { rootId, mainRel });
 }
 
 /** Cancel the running compile, if any. */
