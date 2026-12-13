@@ -249,8 +249,8 @@ fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<
     crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
-fn template_welcome(_cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
-    crate::templates::welcome()
+fn template_welcome(cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
+    crate::templates::welcome(cx)
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, String> {

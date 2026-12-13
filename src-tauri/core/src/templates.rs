@@ -49,7 +49,7 @@ pub struct Created {
     pub main: Utf8UnixPathBuf,
 }
 
-/// Where the welcome project is kept, under an app-data base.
+/// Where the welcome project is kept, under a data dir.
 fn welcome_dir(base: &Path) -> PathBuf {
     base.join("maleficium-welcome")
 }
@@ -165,13 +165,10 @@ pub fn instantiate(cx: &Core, template: &str, parent: &str, name: &str) -> Resul
     })
 }
 
-/// The welcome project, written into app data the first time it is asked for.
-pub fn welcome() -> Result<Created, String> {
-    welcome_in(&super::data_base_dir())
-}
-
-fn welcome_in(base: &Path) -> Result<Created, String> {
-    let dir = welcome_dir(base);
+/// The welcome project, written into the data dir the first time it is
+/// asked for.
+pub fn welcome(cx: &Core) -> Result<Created, String> {
+    let dir = welcome_dir(&cx.dirs().data);
     let (info, files) = load(WELCOME)?;
     if !dir.join(info.main.as_str()).is_file() {
         write_into(&dir, &files)?;
@@ -385,12 +382,12 @@ mod tests {
 
     #[test]
     fn welcome_is_written_once_into_app_data() {
-        let base = tmp("welcome");
-        let c = welcome_in(&base).unwrap();
-        assert!(PathBuf::from(&c.root).starts_with(&base));
+        let cx = &Core::default();
+        let c = welcome(cx).unwrap();
+        assert!(PathBuf::from(&c.root).starts_with(&cx.dirs().data));
         let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
-        assert_eq!(welcome_in(&base).unwrap(), c);
+        assert_eq!(welcome(cx).unwrap(), c);
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "edited");
     }
 }

@@ -83,8 +83,8 @@ impl Dirs {
 /// The OS app dirs, the ones Tauri's `appDataDir()`/`appCacheDir()` name.
 pub fn app_dirs() -> Dirs {
     Dirs {
-        data: data_base_dir(),
-        cache: out_base_dir(),
+        data: app_dir(dirs::data_dir()),
+        cache: app_dir(dirs::cache_dir()),
     }
 }
 
@@ -362,16 +362,6 @@ fn app_dir(base: Option<PathBuf>) -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }
 
-/// Base dir for all engine outputs: the OS app-cache dir.
-pub fn out_base_dir() -> PathBuf {
-    app_dir(dirs::cache_dir())
-}
-
-/// The OS app-data dir: state the app keeps about projects.
-pub fn data_base_dir() -> PathBuf {
-    app_dir(dirs::data_dir())
-}
-
 /// A child process that opens no console window on Windows: the release app
 /// has no console of its own, so each spawn would otherwise flash one.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
@@ -506,9 +496,10 @@ mod tests {
     }
 
     #[test]
-    fn out_base_dir_resolves_app_cache() {
-        let base = out_base_dir();
-        assert!(base.ends_with("io.github.wahahayes.maleficium"));
+    fn app_dirs_resolve_the_app_id() {
+        let d = app_dirs();
+        assert!(d.data.ends_with("io.github.wahahayes.maleficium"));
+        assert!(d.cache.ends_with("io.github.wahahayes.maleficium"));
     }
 
     #[test]
