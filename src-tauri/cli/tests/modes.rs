@@ -42,7 +42,12 @@ fn help_prints_every_mode_to_stdout() {
     let out = cli(&["--help"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0));
-    for mode in ["--mcp", "export <project-dir>", "--version", "--help"] {
+    for mode in [
+        "[options] --mcp",
+        "[options] export <project-dir>",
+        "--version",
+        "--help",
+    ] {
         assert!(
             text.contains(&format!("maleficium-cli {mode}")),
             "{mode} missing from:\n{text}"

@@ -52,14 +52,14 @@ fn query_for(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Query,
     })
 }
 
-fn run_sidecar(dir: &Path, args: &[String]) -> Result<String, String> {
-    let bin = super::sidecar_path_for("maleficium-engine")?;
-    let output = super::quiet_command(&bin)
+fn run_sidecar(cx: &Core, dir: &Path, args: &[String]) -> Result<String, String> {
+    let bin = cx.engine().require_exe()?;
+    let output = super::quiet_command(bin)
         .arg("synctex")
         .current_dir(dir)
         .args(args)
         .output()
-        .map_err(|e| format!("synctex sidecar failed: {}", e))?;
+        .map_err(|e| format!("the engine {} did not start: {e}", bin.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     Ok(stdout
         .lines()
@@ -154,6 +154,7 @@ fn forward_text(
     // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     run_sidecar(
+        cx,
         &q.outdir,
         &[
             "view".to_string(),
@@ -207,6 +208,7 @@ pub fn inverse(
     let q = query_for(cx, root_id, main_rel)?;
     // The tool resolves `<pdf>.synctex.gz` relative to CWD.
     let text = run_sidecar(
+        cx,
         &q.outdir,
         &[
             "edit".to_string(),
