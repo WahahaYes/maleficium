@@ -42,7 +42,7 @@ for a in "$@"; do
     esac
 done
 
-TARGETS="$ROOT/src-tauri/target ${HARNESS_TARGET_DIR:-/var/tmp/maleficium-harness-target}"
+TARGETS="$ROOT/target ${HARNESS_TARGET_DIR:-/var/tmp/maleficium-harness-target}"
 
 size() { du -sh "$1" 2>/dev/null | cut -f1; }
 

@@ -43,15 +43,14 @@ repos:
     hooks:
       - id: cargo-fmt
         name: cargo fmt
-        # --all: without it only the app crate is formatted, not the
-        # structure, events and index workspace crates.
-        entry: sh -c 'PATH="$HOME/.cargo/bin:$PATH" exec cargo fmt --all --manifest-path src-tauri/Cargo.toml'
+        # --all: every workspace member, the app crate included.
+        entry: sh -c 'PATH="$HOME/.cargo/bin:$PATH" exec cargo fmt --all'
         language: system
         types: [rust]
         pass_filenames: false
       - id: cargo-clippy
         name: cargo clippy warnings
-        entry: sh -c 'PATH="$HOME/.cargo/bin:$PATH" exec cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings'
+        entry: sh -c 'PATH="$HOME/.cargo/bin:$PATH" exec cargo clippy --all-targets -- -D warnings'
         language: system
         types: [rust]
         pass_filenames: false

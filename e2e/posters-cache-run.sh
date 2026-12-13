@@ -22,7 +22,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TARGET="${CARGO_TARGET_DIR:-$DEVROOT/src-tauri/target}/debug"
+TARGET="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug"
 FIXTURE="$DEVROOT/e2e/fixtures/interactive"
 SCRATCH="$(mktemp -d /tmp/maleficium-poster-cache-XXXXXX)"
 XVFB_PID=""
@@ -36,11 +36,11 @@ fail() { echo "FAIL: $1"; exit 1; }
 
 command -v Xvfb >/dev/null || fail "Xvfb is required"
 command -v pdfimages >/dev/null || fail "pdfimages (poppler-utils) is required"
-cargo build -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" --bin maleficium-mcp --bin maleficium \
+cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium --bin maleficium-mcp --bin maleficium \
   || fail "cannot build the app and sidecar"
 
 # The watcher half runs as a core test: no MCP tool drives the watcher.
-timeout 600 cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib \
+timeout 600 cargo test -q --manifest-path "$DEVROOT/Cargo.toml" -p maleficium-core --lib \
   watch::tests::watcher_never_queues_poster_cache_writes 2>&1 | grep -q "1 passed" \
   || fail "the watcher queues poster cache writes"
 echo "ok: the watcher never queues poster cache writes (core test)"

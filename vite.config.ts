@@ -126,8 +126,8 @@ export default defineConfig(() => ({
       ],
     },
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ['**/src-tauri/**'],
+      // 3. tell Vite to ignore watching `src-tauri` and the cargo `target`
+      ignored: ['**/src-tauri/**', '**/target/**'],
     },
   },
   // Unit tests: pure logic and injected-IO hooks under src/. Node, not a DOM:

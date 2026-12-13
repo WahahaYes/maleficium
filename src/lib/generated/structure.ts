@@ -1,6 +1,6 @@
 // Generated from src-tauri/structure (maleficium-structure). Do not edit:
 // change the Rust types, then run
-//   MALEFICIUM_WRITE_TS=1 cargo test --manifest-path src-tauri/Cargo.toml --workspace
+//   MALEFICIUM_WRITE_TS=1 cargo test
 
 export type OutlineKind = "section" | "label" | "figure" | "table" | "input";
 
