@@ -1,5 +1,4 @@
-//! Live equations: the sidecar records `liveequation` writes, and the app's
-//! check of their formulas.
+//! Live equations: the sidecar records `liveequation` writes.
 //!
 //! The package (`maleficium-interactive.sty`) typesets each equation at its
 //! params' defaults and writes sidecar lines after it; its "live equations:
@@ -7,12 +6,8 @@
 //! PDF typeset, which the exporter puts in the article's MathML (the
 //! converter cannot evaluate a formula).
 //!
-//! The formula language is the reader's (`embed-runtime/src/expr.ts`, which
-//! holds the grammar). The package refuses what `l3fp` would misread, but
-//! not structure `l3fp` reads anyway (arity, chained comparisons): that is
-//! [`check_formula`], so a compile in the app reports every formula the
-//! reader would refuse. The shared cases in `expr.vectors.json` hold the
-//! three to one grammar.
+//! A result's formula is carried as written: the package (`l3fp`) and the
+//! reader (`embed-runtime/src/expr.ts`, which holds the grammar) check it.
 
 #[cfg(test)]
 mod tests;
@@ -124,6 +119,14 @@ impl Param {
             "minimum": self.min, "maximum": self.max, "step": self.step, "places": self.places,
         })
     }
+}
+
+/// An equation param name: letters, then letters or digits; not `pi`.
+pub fn valid_param_name(name: &str) -> bool {
+    let mut b = name.bytes();
+    b.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && b.all(|c| c.is_ascii_alphanumeric())
+        && name != "pi"
 }
 
 /// A document param name: a lowercase letter then up to 23 lowercase
@@ -311,13 +314,6 @@ pub(crate) fn add_record(
                     eq.id, f[2]
                 )));
             }
-            let names: Vec<&str> = eq.params.iter().map(|p| p.name.as_str()).collect();
-            check_formula(f[5], &names).map_err(|e| {
-                at(format!(
-                    "equation {} result {want}: {e} in `{}`",
-                    eq.id, f[5]
-                ))
-            })?;
             let n = u32::try_from(want)
                 .map_err(|_| at(format!("equation {}: too many results", eq.id)))?;
             eq.results.push(LiveResult {
@@ -386,313 +382,4 @@ fn plain_decimal(s: &str) -> Option<f64> {
         && int.bytes().all(|b| b.is_ascii_digit())
         && frac.bytes().all(|b| b.is_ascii_digit());
     ok.then(|| s.parse::<f64>().ok()).flatten()
-}
-
-// -- the formula language ----------------------------------------------------
-
-/// Longest formula, in bytes, and deepest nesting: as the reader's.
-pub const MAX_LENGTH: usize = 1000;
-pub const MAX_DEPTH: usize = 64;
-
-/// Each function's arity: (name, min, max) arguments.
-const FUNCTIONS: &[(&str, usize, usize)] = &[
-    ("abs", 1, 1),
-    ("exp", 1, 1),
-    ("ln", 1, 1),
-    ("sqrt", 1, 1),
-    ("sin", 1, 1),
-    ("cos", 1, 1),
-    ("tan", 1, 1),
-    ("asin", 1, 1),
-    ("acos", 1, 1),
-    ("atan", 1, 2),
-    ("floor", 1, 1),
-    ("ceil", 1, 1),
-    ("trunc", 1, 1),
-    ("sign", 1, 1),
-    ("round", 1, 2),
-    ("min", 1, usize::MAX),
-    ("max", 1, usize::MAX),
-];
-
-fn function(name: &str) -> Option<(usize, usize)> {
-    FUNCTIONS
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .map(|(_, lo, hi)| (*lo, *hi))
-}
-
-/// Letters, then letters or digits; not a function or `pi`.
-pub fn valid_param_name(name: &str) -> bool {
-    let mut b = name.bytes();
-    b.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && b.all(|c| c.is_ascii_alphanumeric())
-        && name != "pi"
-        && function(name).is_none()
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Tok {
-    Num,
-    Name(String),
-    Op(&'static str),
-}
-
-const OPS: &[&str] = &[
-    "<=", ">=", "==", "!=", "&&", "||", "+", "-", "*", "/", "^", "<", ">", "!", "?", ":", "(", ")",
-    ",",
-];
-
-/// Byte length of the number at the start of `s`: `12`, `1.5`, `.5`,
-/// `1e-3`. Zero when none starts there.
-fn number_len(s: &[u8]) -> usize {
-    let digits = |from: usize| s[from..].iter().take_while(|b| b.is_ascii_digit()).count();
-    let mut i = digits(0);
-    if s.get(i) == Some(&b'.') {
-        let frac = digits(i + 1);
-        if i == 0 && frac == 0 {
-            return 0;
-        }
-        i += 1 + frac;
-    }
-    if i == 0 {
-        return 0;
-    }
-    if matches!(s.get(i), Some(b'e' | b'E')) {
-        let sign = usize::from(matches!(s.get(i + 1), Some(b'+' | b'-')));
-        let exp = digits(i + 1 + sign);
-        if exp > 0 {
-            i += 1 + sign + exp;
-        }
-    }
-    i
-}
-
-fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
-    let s = src.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i];
-        if c.is_ascii_whitespace() {
-            i += 1;
-            continue;
-        }
-        let n = number_len(&s[i..]);
-        if n > 0 {
-            out.push((Tok::Num, i));
-            i += n;
-            continue;
-        }
-        if c.is_ascii_alphabetic() {
-            let n = s[i..]
-                .iter()
-                .take_while(|b| b.is_ascii_alphanumeric())
-                .count();
-            out.push((Tok::Name(src[i..i + n].to_string()), i));
-            i += n;
-            continue;
-        }
-        if s[i..].starts_with(b"**") {
-            return Err("use ^ for powers, not **".to_string());
-        }
-        let Some(op) = OPS.iter().find(|o| s[i..].starts_with(o.as_bytes())) else {
-            return Err(if c == b'=' {
-                "use == to compare, not =".to_string()
-            } else {
-                format!(
-                    "unexpected character `{}`",
-                    src[i..].chars().next().unwrap_or('?')
-                )
-            });
-        };
-        out.push((Tok::Op(op), i));
-        i += op.len();
-    }
-    // Two operands side by side: an implicit product, or spaces inside a number.
-    for w in out.windows(2) {
-        let ends = !matches!(w[0].0, Tok::Op(o) if o != ")");
-        let starts = !matches!(w[1].0, Tok::Op(o) if o != "(");
-        let call =
-            matches!(&w[0].0, Tok::Name(n) if function(n).is_some()) && w[1].0 == Tok::Op("(");
-        if ends && starts && !call {
-            return Err("write * between factors; implicit multiplication is not allowed".into());
-        }
-    }
-    Ok(out)
-}
-
-struct Parser<'a> {
-    toks: Vec<(Tok, usize)>,
-    i: usize,
-    depth: usize,
-    names: &'a [&'a str],
-}
-
-impl Parser<'_> {
-    fn peek(&self, op: &str) -> bool {
-        matches!(self.toks.get(self.i), Some((Tok::Op(o), _)) if *o == op)
-    }
-
-    fn take(&mut self, op: &str) -> bool {
-        let hit = self.peek(op);
-        if hit {
-            self.i += 1;
-        }
-        hit
-    }
-
-    fn nest<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, String>) -> Result<T, String> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err("formula is nested too deeply".to_string());
-        }
-        let r = f(self);
-        self.depth -= 1;
-        r
-    }
-
-    fn expr(&mut self) -> Result<(), String> {
-        self.nest(|p| {
-            p.or()?;
-            if p.take("?") {
-                p.expr()?;
-                if !p.take(":") {
-                    return Err("expected `:`".to_string());
-                }
-                p.expr()?;
-            }
-            Ok(())
-        })
-    }
-
-    fn left(
-        &mut self,
-        ops: &[&str],
-        next: fn(&mut Self) -> Result<(), String>,
-    ) -> Result<(), String> {
-        next(self)?;
-        while ops.iter().any(|o| self.take(o)) {
-            next(self)?;
-        }
-        Ok(())
-    }
-
-    fn or(&mut self) -> Result<(), String> {
-        self.left(&["||"], Self::and)
-    }
-
-    fn and(&mut self) -> Result<(), String> {
-        self.left(&["&&"], Self::cmp)
-    }
-
-    fn cmp(&mut self) -> Result<(), String> {
-        const CMPS: [&str; 6] = ["<=", ">=", "==", "!=", "<", ">"];
-        self.add()?;
-        if CMPS.iter().any(|o| self.take(o)) {
-            self.add()?;
-            if CMPS.iter().any(|o| self.peek(o)) {
-                return Err("chained comparisons are not allowed; join them with &&".to_string());
-            }
-        }
-        Ok(())
-    }
-
-    fn add(&mut self) -> Result<(), String> {
-        self.left(&["+", "-"], Self::mul)
-    }
-
-    fn mul(&mut self) -> Result<(), String> {
-        self.left(&["*", "/"], Self::unary)
-    }
-
-    fn unary(&mut self) -> Result<(), String> {
-        self.nest(|p| {
-            if p.take("-") || p.take("+") || p.take("!") {
-                return p.unary();
-            }
-            p.atom()?;
-            if p.take("^") {
-                p.unary()?;
-            }
-            Ok(())
-        })
-    }
-
-    fn atom(&mut self) -> Result<(), String> {
-        let Some((tok, _)) = self.toks.get(self.i).cloned() else {
-            return Err("formula ends too soon".to_string());
-        };
-        self.i += 1;
-        match tok {
-            Tok::Num => Ok(()),
-            Tok::Name(n) => {
-                if let Some((lo, hi)) = function(&n) {
-                    return self.call(&n, lo, hi);
-                }
-                if n == "pi" || self.names.contains(&n.as_str()) {
-                    Ok(())
-                } else {
-                    Err(format!("unknown name `{n}`"))
-                }
-            }
-            Tok::Op("(") => {
-                self.expr()?;
-                if self.take(")") {
-                    Ok(())
-                } else {
-                    Err("expected `)`".to_string())
-                }
-            }
-            Tok::Op(o) => Err(format!("unexpected `{o}`")),
-        }
-    }
-
-    fn call(&mut self, name: &str, lo: usize, hi: usize) -> Result<(), String> {
-        if !self.take("(") {
-            return Err(format!("expected `(` after {name}"));
-        }
-        let mut args = 1;
-        self.expr()?;
-        while self.take(",") {
-            args += 1;
-            self.expr()?;
-        }
-        if !self.take(")") {
-            return Err("expected `)`".to_string());
-        }
-        if args < lo || args > hi {
-            let want = if lo == hi {
-                lo.to_string()
-            } else if hi == usize::MAX {
-                format!("at least {lo}")
-            } else {
-                format!("{lo} or {hi}")
-            };
-            return Err(format!(
-                "{name} takes {want} argument{}",
-                if hi == 1 { "" } else { "s" }
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// Checks `src` against the formula language, with `names` (its equation's
-/// params) and `pi` as its only names.
-pub fn check_formula(src: &str, names: &[&str]) -> Result<(), String> {
-    if src.len() > MAX_LENGTH {
-        return Err("formula is too long".to_string());
-    }
-    let mut p = Parser {
-        toks: tokenize(src)?,
-        i: 0,
-        depth: 0,
-        names,
-    };
-    p.expr()?;
-    if p.i < p.toks.len() {
-        return Err("unexpected input".to_string());
-    }
-    Ok(())
 }
