@@ -431,7 +431,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Start from a bundled or user template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it. `add_interactive_package` writes the bundled maleficium-interactive.sty beside main_rel in a granted project, the fix when prechecks or a compile report it missing; refused when a file of that name is already there.",
+        description = "Start from a bundled template: the way to create a project. `list` shows every template with its main file; `create` builds parent_dir/name from one (refused when that folder exists and is not empty) and returns the new root and main file. Grant the returned root to work in it. `add_interactive_package` writes the bundled maleficium-interactive.sty beside main_rel in a granted project, the fix when prechecks or a compile report it missing; refused when a file of that name is already there.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -662,110 +662,6 @@ impl Maleficium {
                     .manifest
                     .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
             }))
-        })
-    }
-
-    #[tool(
-        description = "See the user's open Maleficium windows, or ask one to open a project: the read-only way to meet them where they are. `windows` lists every window with its project, files and root_id, most recently active first. `request_open` shows the user a prompt naming a project folder; nothing opens until they click Open.",
-        annotations(
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = false,
-            open_world_hint = false
-        )
-    )]
-    pub(crate) fn presence(
-        &self,
-        Parameters(p): Parameters<PresenceParams>,
-    ) -> Result<Json<PresenceOut>, String> {
-        self.tool("presence", || match p.action {
-            PresenceAction::Windows => {
-                for (name, set) in [
-                    ("project", p.project.is_some()),
-                    ("file", p.file.is_some()),
-                    ("pid", p.pid.is_some()),
-                    ("wait_ms", p.wait_ms.is_some()),
-                ] {
-                    if set {
-                        return Err(format!(
-                            "windows takes no `{name}` (pass it under action `request_open`)"
-                        ));
-                    }
-                }
-                let requests = core::presence::requests();
-                let windows: Vec<AppWindow> = core::presence::list()
-                    .into_iter()
-                    .map(|p| AppWindow {
-                        request: requests
-                            .iter()
-                            .find(|r| r.pid == p.pid)
-                            .and_then(|r| serde_json::to_value(r).ok()),
-                        root_id: p
-                            .project
-                            .as_deref()
-                            .and_then(|d| core::presence::granted_as(&self.cx, d)),
-                        pid: p.pid,
-                        project: p.project,
-                        main_rel: p.main_rel,
-                        active_rel: p.active_rel,
-                        updated_ms: p.updated_ms,
-                    })
-                    .collect();
-                let with_project = windows.iter().filter(|w| w.project.is_some()).count();
-                let hint = match (windows.len(), with_project) {
-                    (0, _) => "No Maleficium window is open. Ask the user to open the app and their project, or grant a folder they name.".to_string(),
-                    (_, 0) => "Maleficium is open but holds no project folder. Ask the user which folder to work in, or to open it in the app.".to_string(),
-                    (_, 1) => "Grant the open project's folder (session with action grant and root = project) unless it has a root_id already; work there so the user sees your edits and compiles.".to_string(),
-                    _ => "Several projects are open: ask the user which one to work in before granting it; the first is the most recently active.".to_string(),
-                };
-                Ok(Json(PresenceOut::Windows(AppWindowsOut { windows, hint })))
-            }
-            PresenceAction::RequestOpen => {
-                let project = p.project.as_deref().ok_or_else(|| {
-                    "request_open requires `project`: the absolute folder to ask the window to open"
-                        .to_string()
-                })?;
-                let pid = match p.pid {
-                    Some(pid) => Some(narrow_u32(pid, "pid")?),
-                    None => None,
-                };
-                let r = core::presence::request_open(pid, project, p.file.as_deref())?;
-                let wait = std::time::Duration::from_millis(p.wait_ms.unwrap_or(30_000).min(120_000));
-                let start = std::time::Instant::now();
-                let mut now = r.clone();
-                while now.outcome.is_none() && start.elapsed() < wait {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    match core::presence::request_state(r.pid, &r.id) {
-                        Some(s) => now = s,
-                        None => break,
-                    }
-                }
-                let (outcome, hint) = match now.outcome {
-                    Some(core::presence::OpenOutcome::Opened) => (
-                        "opened",
-                        match core::presence::granted_as(&self.cx, &now.project) {
-                            Some(id) => format!("The user opened it. Work in it as root_id {id}; they see your edits and compiles."),
-                            None => "The user opened it. Grant the folder (session with action grant and root = project) to work in it; they see your edits and compiles.".to_string(),
-                        },
-                    ),
-                    Some(core::presence::OpenOutcome::Dismissed) => (
-                        "dismissed",
-                        "The user dismissed it. Do not ask again unless they say so.".to_string(),
-                    ),
-                    None => (
-                        "waiting",
-                        "The user has not answered: the prompt stays in their window. Tell them it is there; presence with action windows shows their answer later. Do not send it again.".to_string(),
-                    ),
-                };
-                Ok(Json(PresenceOut::Asked(AppRequestOpenOut {
-                    request_id: r.id,
-                    pid: r.pid,
-                    project: r.project,
-                    file: r.file,
-                    outcome: outcome.to_string(),
-                    hint,
-                })))
-            }
         })
     }
 

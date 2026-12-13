@@ -10,13 +10,12 @@ import ExportProgress from './ExportProgress';
 import ExportReportDialog from './ExportReportDialog';
 import ExternalChangeDialog from './ExternalChangeDialog';
 import HistoryDialog from './HistoryDialog';
-import OpenRequestPrompt from './OpenRequestPrompt';
 import PaletteDialog from './PaletteDialog';
 import PrecheckPanel from './PrecheckPanel';
 import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, GoToLineDialog, RenameDialog } from './SimpleDialogs';
-import TemplateDialogs from './TemplateDialogs';
+import TemplateGallery from './TemplateGallery';
 import WidgetsPanel from './WidgetsPanel';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
@@ -34,7 +33,6 @@ export default function AppDialogs({
   templates,
   conflicts,
   precheck,
-  openForAgent,
 }: {
   dialogs: Dialogs;
   /** The active file: rename and go-to-line act on it. */
@@ -56,7 +54,7 @@ export default function AppDialogs({
   history: ReturnType<typeof useRevisionHistory>;
   exporter: ReturnType<typeof useExport>;
   widgets: ReturnType<typeof useWidgetApproval>;
-  templates: Omit<ComponentProps<typeof TemplateDialogs>, 'mode' | 'onClose'>;
+  templates: Omit<ComponentProps<typeof TemplateGallery>, 'open' | 'onClose'>;
   /** Files changed on disk under unsaved edits, project-relative labels. */
   conflicts: { labels: string[]; resolve: (choice: 'reload' | 'keep') => void };
   precheck: {
@@ -67,13 +65,11 @@ export default function AppDialogs({
     onJump: (rootPath: string, rel: string, line: number) => void;
     onAddPackage: (target: string) => void;
   };
-  openForAgent: ComponentProps<typeof OpenRequestPrompt>['onOpen'];
 }) {
   const { current, close } = dialogs;
   return (
     <>
       <ShortcutsDialog open={current === 'shortcuts'} onClose={close} />
-      <OpenRequestPrompt onOpen={openForAgent} />
       <SettingsDialog
         open={current === 'settings'}
         onClose={close}
@@ -115,9 +111,9 @@ export default function AppDialogs({
       />
       <ExportProgress run={exporter.run} onCancel={() => void exporter.cancelExport()} />
       <ExportReportDialog report={exporter.bundleReport} onClose={exporter.closeBundleReport} />
-      <TemplateDialogs
-        mode={dialogs.templateMode}
-        onClose={() => dialogs.template(null)}
+      <TemplateGallery
+        open={dialogs.templateOpen}
+        onClose={() => dialogs.template(false)}
         {...templates}
       />
       <WidgetsPanel

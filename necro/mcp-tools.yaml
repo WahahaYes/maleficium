@@ -6,8 +6,8 @@ rules:
       lines = open(p).readlines()
       ends = [i for i, l in enumerate(lines) if re.match(r"\s*\)\]\s*$", l)]
       starts = [i for i, l in enumerate(lines) if l.lstrip().startswith("#[tool(")]
-      if len(starts) != 17:
-          print(f"{p}:1: router carries {len(starts)} #[tool( blocks, want 17 (the grouped landing)")
+      if len(starts) != 16:
+          print(f"{p}:1: router carries {len(starts)} #[tool( blocks, want 16 (the grouped landing)")
       tools = {}
       for s in starts:
           e = min(x for x in ends if x > s)
@@ -58,15 +58,15 @@ rules:
           only_tool = [t for t in routed if t not in covered]
           only_list = [t for t in covered if t not in routed]
           print(f"{pt}:1: router/list drift: unlisted {only_tool}, unrouted {only_list}")
-      if len(routed) != 17:
-          print(f"{pt}:1: router carries {len(routed)} tools, want 17 (the grouped landing)")
+      if len(routed) != 16:
+          print(f"{pt}:1: router carries {len(routed)} tools, want 16 (the grouped landing)")
       '
     files: '^src-tauri/mcp/src/(tools|tests)\.rs$'
     message: the registered-tool coverage list drifted from the router
     why: >-
-      every_registered_tool_has_a_case_and_runs (src-tauri/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (src-tauri/mcp/src/tests.rs) pins the count at 17 after log_tail folds into paper.
+      every_registered_tool_has_a_case_and_runs (src-tauri/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (src-tauri/mcp/src/tests.rs) pins the count at 16.
     fix: >-
-      register the tool once, add its case beside the others, and keep the count at 17 (or move the pin deliberately with the twins).
+      register the tool once, add its case beside the others, and keep the count at 16 (or move the pin deliberately with the twins).
 
   mcp-no-approval-words:
     command: |-
@@ -112,7 +112,7 @@ rules:
       python3 -c 'import re
       p = "src-tauri/mcp/src/params.rs"
       lines = open(p).readlines()
-      closed = ["DocumentParams", "ExportReadParams", "ExportWriteParams", "RuntimeReadParams", "RuntimeInstallParams", "WidgetParams", "PaperParams", "AppWindowsParams", "AppRequestOpenParams", "SearchParams", "ReplaceParams"]
+      closed = ["ExportReadParams", "ExportWriteParams", "RuntimeReadParams", "RuntimeInstallParams", "WidgetParams", "PaperParams", "SearchParams", "ReplaceParams"]
       for i, l in enumerate(lines):
           m = re.match(r"(?:pub\(crate\) )?struct (\w+)", l)
           if m and m.group(1) in closed:
@@ -128,7 +128,7 @@ rules:
     files: '^src-tauri/mcp/src/params\.rs$'
     message: a twin-closed MCP params struct without deny_unknown_fields
     why: >-
-      the approval-adjacent and grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an approve (or anything like it) is an error, never a silent extra (twins search_and_replace_reject_unknown_fields, widget_validates_per_action, runtime_read_cannot_approve, no_tool_can_approve_revoke_or_change_auto_approval and describe_reports_every_cluster_and_action at src-tauri/mcp/src/tests.rs). These eleven structs are the closed set; other params predate the rule.
+      the approval-adjacent and grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an approve (or anything like it) is an error, never a silent extra (twins search_and_replace_reject_unknown_fields, widget_validates_per_action, runtime_read_cannot_approve, no_tool_can_approve_revoke_or_change_auto_approval and describe_reports_every_cluster_and_action at src-tauri/mcp/src/tests.rs). These eight structs are the closed set; other params predate the rule.
     fix: >-
       restore #[serde(deny_unknown_fields)] above the struct (and keep the per-action handler checks for fields the schema cannot see).
 

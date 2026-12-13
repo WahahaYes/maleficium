@@ -274,11 +274,6 @@ check("a result that outgrows its static value warns",
       "result 1 of eq-decay shows 100.0" in llog, ltex)
 lw = call("widget", {"action": "list", "root_id": "ip", "main_rel": "liveeq.tex"})
 check("the widget list reads live equation records", lw["ok"], str(lw)[:300])
-cr = compile("liveeq-chained.tex")
-check("a formula only the app refuses still compiles", cr.get("status") == "success", str(cr)[:200])
-cw = call("widget", {"action": "list", "root_id": "ip", "main_rel": "liveeq-chained.tex"})
-check("the widget list refuses it, naming why",
-      not cw["ok"] and "chained comparisons are not allowed" in cw.get("error", ""), str(cw)[:300])
 
 pr = compile("plain.tex", rounds=20)
 check("package-free document compiles", pr.get("status") == "success", str(pr)[:200])

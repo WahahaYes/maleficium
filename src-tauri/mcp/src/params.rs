@@ -670,75 +670,6 @@ pub struct WidgetCheckOut {
     pub status: core::widget_approval::WidgetApprovalStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PresenceAction {
-    Windows,
-    RequestOpen,
-}
-
-impl<'de> Deserialize<'de> for PresenceAction {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        match s.as_str() {
-            "windows" => Ok(Self::Windows),
-            "request_open" => Ok(Self::RequestOpen),
-            other => Err(serde::de::Error::custom(unknown_action(
-                other,
-                &["windows", "request_open"],
-            ))),
-        }
-    }
-}
-
-/// Unknown fields are refused: a presence call names an action and the
-/// prompt it needs, nothing that could approve, fetch or write. No session
-/// root: windows are the user's, not the session's.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PresenceParams {
-    pub(crate) action: PresenceAction,
-    /// The project folder, absolute. Required iff action is request_open.
-    pub(crate) project: Option<String>,
-    /// Iff action is request_open: a file in it to show.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "core::fs::de::rel_opt"
-    )]
-    #[schemars(with = "Option<String>")]
-    pub(crate) file: Option<Utf8UnixPathBuf>,
-    /// Iff action is request_open: the window to ask (from windows);
-    /// needed when several are open.
-    pub(crate) pid: Option<u64>,
-    /// Iff action is request_open: how long to wait for the user's answer,
-    /// in ms (default 30000, at most 120000). 0 returns at once.
-    pub(crate) wait_ms: Option<u64>,
-}
-
-/// The `presence` result for one action, verbatim: `windows` the open
-/// windows and what to do, `request_open` the ask and its outcome.
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum PresenceOut {
-    Windows(AppWindowsOut),
-    Asked(AppRequestOpenOut),
-}
-
-// An untagged union has no object schema of its own; name the object shape
-// explicitly so `opencode mcp list` keeps accepting the server.
-impl schemars::JsonSchema for PresenceOut {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "PresenceOut".into()
-    }
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "description": "Per-action result, verbatim: `windows` returns the open windows and what to do, `request_open` returns the ask and its outcome.",
-        })
-    }
-}
-
 /// Unknown fields are refused: an introspection names a tool, nothing more.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -765,48 +696,6 @@ pub(crate) struct DescribeOut {
     /// (docs/INTERACTIVE-PAPERS.md).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) docs: Option<String>,
-}
-
-/// One running Maleficium window and what it holds.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct AppWindow {
-    pub(crate) pid: u32,
-    /// The open project folder (absolute); absent when none is open.
-    pub(crate) project: Option<String>,
-    /// The document's main file, relative to the project.
-    #[schemars(with = "Option<String>")]
-    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
-    /// The file in the user's editor, relative to the project.
-    #[schemars(with = "Option<String>")]
-    pub(crate) active_rel: Option<Utf8UnixPathBuf>,
-    /// The root id this server already granted for the project, if any.
-    pub(crate) root_id: Option<String>,
-    /// The open request this window holds, if any: waiting (no outcome),
-    /// opened or dismissed.
-    pub(crate) request: Option<serde_json::Value>,
-    /// Unix ms of the window's last update (a heartbeat every 30 s).
-    pub(crate) updated_ms: u64,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct AppRequestOpenOut {
-    pub(crate) request_id: String,
-    pub(crate) pid: u32,
-    pub(crate) project: String,
-    #[schemars(with = "Option<String>")]
-    pub(crate) file: Option<Utf8UnixPathBuf>,
-    /// `opened`, `dismissed`, or `waiting` (the user has not answered yet).
-    pub(crate) outcome: String,
-    /// What to do next.
-    pub(crate) hint: String,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct AppWindowsOut {
-    /// Running windows, most recently active first.
-    pub(crate) windows: Vec<AppWindow>,
-    /// What to do with them.
-    pub(crate) hint: String,
 }
 
 /// Unknown fields are refused: the install copies one validated package

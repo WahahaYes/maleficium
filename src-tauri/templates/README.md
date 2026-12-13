@@ -1,8 +1,6 @@
 # Templates
 
-Each folder here is a built-in template: a `template.json` manifest plus the project files it creates. The manifest names the template, its gallery category and its main file. Built-in templates are embedded in the app at build time and appear under **Built-in** in the New Project from Template gallery.
-
-Templates users save or import are kept in the app's data folder, never here, and appear under **Your templates**.
+Each folder here is a built-in template: a `template.json` manifest plus the project files it creates. The manifest names the template, its gallery category and its main file. Built-in templates are embedded in the app at build time and appear in the New Project from Template gallery, grouped by category.
 
 The `welcome` template is the first-run tour. It opens on first launch, when there are no recent projects, and from **Help > Welcome**. The gallery never lists it: `list` in `src-tauri/core/src/templates.rs` skips the `WELCOME` id.
 

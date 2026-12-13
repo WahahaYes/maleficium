@@ -1,5 +1,5 @@
 {
-  "about": "Shared cases for the live-equation formula language. 'values': the formula, its params, the decimal places shown, and the text both the TS interpreter (expr.ts) and the .sty's l3fp path must show (null: undefined). 'rejects': formulas both must refuse; tex=false where only the full parser (TS, and the app's sidecar check) sees it.",
+  "about": "Shared cases for the live-equation formula language. 'values': the formula, its params, the decimal places shown, and the text both the TS interpreter (expr.ts) and the .sty's l3fp path must show (null: undefined). 'rejects': formulas both must refuse; tex=false where only the full parser (TS) sees it.",
   "values": [
     { "expr": "1+2*3", "vars": {}, "places": 0, "out": "7" },
     { "expr": "100*exp(-3*k)", "vars": { "k": 0.5 }, "places": 1, "out": "22.3" },

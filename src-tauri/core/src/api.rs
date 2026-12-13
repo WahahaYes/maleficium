@@ -30,7 +30,6 @@ use crate::export::Exported;
 use crate::fs::FileStat;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::OutputStamp;
-use crate::presence::{OpenOutcome, OpenRequest};
 use crate::structure::Precheck;
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
@@ -69,8 +68,6 @@ params! {
     CleanOutputsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     TemplatesListParams {},
     TemplateInstantiateParams { template: String, parent: String, name: String },
-    TemplateSaveProjectParams { root_id: String, info: TemplateInfo },
-    TemplateImportFolderParams { dir: String, info: TemplateInfo },
     TemplateWelcomeParams {},
     PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -99,9 +96,6 @@ params! {
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
     IndexDefinitionAtParams { root_id: String, line: String, col: u32, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
     IndexMacrosParams { root_id: String },
-    PresenceSetParams { root_id: Option<String>, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] active_rel: Option<Utf8UnixPathBuf> },
-    PresencePendingParams {},
-    PresenceAnswerParams { id: String, outcome: OpenOutcome },
     MainResolveParams { root_id: String, opened_abs: Option<String> },
     MainSetAssociationParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     FileReadParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
@@ -158,8 +152,6 @@ operations! {
     CleanOutputs via clean_outputs(CleanOutputsParams) -> usize,
     TemplatesList via templates_list(TemplatesListParams) -> TemplateList,
     TemplateInstantiate via template_instantiate(TemplateInstantiateParams) -> Created,
-    TemplateSaveProject via template_save_project(TemplateSaveProjectParams) -> TemplateInfo,
-    TemplateImportFolder via template_import_folder(TemplateImportFolderParams) -> TemplateInfo,
     TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
@@ -188,9 +180,6 @@ operations! {
     FuzzyRank via fuzzy_rank(FuzzyRankParams) -> Vec<Ranked>,
     IndexDefinitionAt via index_definition_at(IndexDefinitionAtParams) -> Option<Lookup>,
     IndexMacros via index_macros(IndexMacrosParams) -> Vec<ProjectMacro>,
-    PresenceSet via presence_set(PresenceSetParams) -> (),
-    PresencePending via presence_pending(PresencePendingParams) -> Option<OpenRequest>,
-    PresenceAnswer via presence_answer(PresenceAnswerParams) -> (),
     MainResolve via main_resolve(MainResolveParams) -> MainResolution,
     MainSetAssociation via main_set_association(MainSetAssociationParams) -> (),
     FileRead via file_read(FileReadParams) -> String,
@@ -254,17 +243,6 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
 
 fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
     crate::templates::instantiate(&p.template, &p.parent, &p.name)
-}
-
-fn template_save_project(cx: &Core, p: TemplateSaveProjectParams) -> Result<TemplateInfo, String> {
-    crate::templates::save_project(cx, &p.root_id, p.info)
-}
-
-fn template_import_folder(
-    _cx: &Core,
-    p: TemplateImportFolderParams,
-) -> Result<TemplateInfo, String> {
-    crate::templates::import_folder(&p.dir, p.info)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
@@ -419,22 +397,6 @@ fn index_macros(cx: &Core, p: IndexMacrosParams) -> Result<Vec<ProjectMacro>, St
     crate::search::macros(cx, &p.root_id)
 }
 
-/// What this app has open, for the MCP server's read view.
-fn presence_set(cx: &Core, p: PresenceSetParams) -> Result<(), String> {
-    crate::presence::set(cx, p.root_id.as_deref(), p.main_rel, p.active_rel)
-}
-
-/// An agent's ask that this window open a project, while the user has not
-/// answered it.
-fn presence_pending(_cx: &Core, _p: PresencePendingParams) -> Result<Option<OpenRequest>, String> {
-    Ok(crate::presence::pending())
-}
-
-/// The user's answer to this window's open request.
-fn presence_answer(_cx: &Core, p: PresenceAnswerParams) -> Result<(), String> {
-    crate::presence::answer(&p.id, p.outcome)
-}
-
 fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
     crate::mainfile::resolve(cx, &p.root_id, p.opened_abs.as_deref())
 }
@@ -534,8 +496,6 @@ pub fn typescript() -> String {
         CleanOutputsParams::decl(&cfg),
         TemplatesListParams::decl(&cfg),
         TemplateInstantiateParams::decl(&cfg),
-        TemplateSaveProjectParams::decl(&cfg),
-        TemplateImportFolderParams::decl(&cfg),
         TemplateWelcomeParams::decl(&cfg),
         PackageAddInteractiveParams::decl(&cfg),
         WidgetsParams::decl(&cfg),
@@ -598,11 +558,6 @@ pub fn typescript() -> String {
         FuzzyRankParams::decl(&cfg),
         IndexDefinitionAtParams::decl(&cfg),
         IndexMacrosParams::decl(&cfg),
-        PresenceSetParams::decl(&cfg),
-        PresencePendingParams::decl(&cfg),
-        PresenceAnswerParams::decl(&cfg),
-        OpenOutcome::decl(&cfg),
-        OpenRequest::decl(&cfg),
         MainResolveParams::decl(&cfg),
         MainSetAssociationParams::decl(&cfg),
         FileReadParams::decl(&cfg),

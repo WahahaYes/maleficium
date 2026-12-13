@@ -335,7 +335,7 @@ pub fn run_blocking(
     let mut c = if off() {
         Ok(cancelled_compile())
     } else {
-        engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, &mut |l| {
+        engine::compile(&out, cx.engine(), &child, COMPILE_TIMEOUT_SECS, &mut |l| {
             sink.push(l);
         })
     };
@@ -354,7 +354,7 @@ pub fn run_blocking(
         ) > 0
         && !off()
     {
-        c = engine::compile(&out, &child, COMPILE_TIMEOUT_SECS, &mut |l| {
+        c = engine::compile(&out, cx.engine(), &child, COMPILE_TIMEOUT_SECS, &mut |l| {
             sink.push(l);
         });
     }
@@ -509,7 +509,7 @@ pub fn run(
         let mut compiled = if off() {
             Ok(cancelled_compile())
         } else {
-            engine::compile(&out, &child, timeout_secs, &mut on_line)
+            engine::compile(&out, cx.engine(), &child, timeout_secs, &mut on_line)
         };
         // A widget new in this compile has no poster yet: render what its
         // widget list now asks for and compile again, so the pdf shows them.
@@ -526,7 +526,7 @@ pub fn run(
             ) > 0
             && !off()
         {
-            compiled = engine::compile(&out, &child, timeout_secs, &mut on_line);
+            compiled = engine::compile(&out, cx.engine(), &child, timeout_secs, &mut on_line);
         }
         if off() {
             compiled = Ok(cancelled_compile());

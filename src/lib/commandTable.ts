@@ -144,22 +144,7 @@ export const COMMANDS = [
     section: 'file',
     group: 'new',
     label: 'New Project from Template…',
-    run: (g) => g.dialogs.template('gallery'),
-  },
-  {
-    id: 'file.save-as-template',
-    section: 'file',
-    group: 'new',
-    label: 'Save Project as Template…',
-    enabled: hasProject,
-    run: (g) => g.dialogs.template('save'),
-  },
-  {
-    id: 'file.import-template',
-    section: 'file',
-    group: 'new',
-    label: 'Import Folder as Template…',
-    run: (g) => g.dialogs.template('import'),
+    run: (g) => g.dialogs.template(true),
   },
   {
     id: 'file.save',
