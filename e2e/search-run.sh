@@ -6,6 +6,7 @@
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export MFW_ENGINE="${MFW_ENGINE:-$(sh "$DEVROOT/scripts/engine-path.sh")}"
 BIN="${CARGO_TARGET_DIR:-$DEVROOT/target}/debug/maleficium-cli"
 SCRATCH="$(mktemp -d /tmp/maleficium-search-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT

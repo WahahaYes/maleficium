@@ -3,11 +3,8 @@
 //! to a destination outside the project root.
 //!
 //! The export reads project files and the compiled output; it never fetches.
-//! A remote asset with no local copy would need a download to be hashed, and
-//! that download is refused unless the user approved that exact url for this
-//! export. The approval is an argument of [`export_bundle_with`] that only
-//! the app's own user action can set; the automation surface calls
-//! [`export_bundle`], which takes none.
+//! A remote asset with no local copy would need a download to be hashed, so
+//! it is refused.
 //!
 //! Everything is read, hashed and checked before anything is written, and the
 //! bundle is assembled in a sibling staging folder and moved into place, so a
@@ -29,7 +26,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Widget, WidgetRect, WidgetType};
+use crate::widgets::{Widget, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -58,21 +55,11 @@ const FORMAT: &str = "maleficium-paper-bundle";
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// Downloads one url for an approved export. Core has no implementation: the
-/// app does not fetch on its own.
-pub trait Fetcher {
-    fn fetch(&self, url: &str) -> Result<Vec<u8>, String>;
-}
-
-/// What one export is allowed to do beyond reading the project.
+/// Per-export settings: the single-file size cap and the kit.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
     /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
     pub size_cap_bytes: Option<u64>,
-    /// Urls the user approved fetching, for this export only.
-    pub approved_fetch: &'a [String],
-    /// Who fetches an approved url.
-    pub fetcher: Option<&'a dyn Fetcher>,
     /// The kit modules a runtime may list; this build's own when absent.
     pub kit: Option<&'a crate::kit::KitSet>,
 }
@@ -125,7 +112,7 @@ pub struct BundleWarning {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
-    /// The folder (folder, hosted) or the file (single-file) written.
+    /// The folder written, or for single-file the file.
     pub path: String,
     pub profile: BundleProfile,
     /// Total bytes written.
@@ -258,7 +245,6 @@ pub(crate) fn source_digest(
     let profile = match profile {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     };
     h.update(format!("profile\0{profile}\nmain\0{main_rel}\n").as_bytes());
     Ok(format!("sha256:{}", hex(&h.finalize())))
@@ -705,7 +691,6 @@ struct Plan<'a> {
     root: PathBuf,
     main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
-    opts: &'a BundleOptions<'a>,
     /// The paper's theme: posters are keyed by it.
     theme: &'a crate::theme::Theme,
     assets: BTreeMap<String, Asset>,
@@ -980,9 +965,8 @@ impl Plan<'_> {
         self.insert(key, a)
     }
 
-    /// A remote asset: hashed from the local copy when there is one. With no
-    /// local copy the hash needs a download, which is refused unless this
-    /// export carries the user's approval for that url.
+    /// A remote asset, hashed from its local copy. With no local copy the
+    /// hash needs a download, and Maleficium does not fetch: refused.
     fn add_remote(
         &mut self,
         key: String,
@@ -996,27 +980,13 @@ impl Plan<'_> {
             return Err(why);
         }
         let ext = safe_ext(url.split(['?', '#']).next().unwrap_or(url));
-        let (sha, bytes, source) = match local {
-            Some(rel) => {
-                let (canon, source) = self.local(widget, rel)?;
-                let (sha, bytes) = hash_file(&canon)?;
-                (sha, bytes, Some(source))
-            }
-            None => {
-                if !self.opts.approved_fetch.iter().any(|u| u == url) {
-                    return Err(format!(
-                        "widget {widget}: remote asset {role} ({url}) has no local copy, so hashing it needs a download. Maleficium does not fetch on its own: the user has to approve downloading that url for this export, and an agent cannot grant it. Put a local copy of the file next to the paper, or approve the download in the app."
-                    ));
-                }
-                let Some(f) = self.opts.fetcher else {
-                    return Err(format!(
-                        "widget {widget}: remote asset {role} ({url}) was approved for download, but this build has no downloader"
-                    ));
-                };
-                let data = f.fetch(url)?;
-                (sha_of(&data), data.len() as u64, None)
-            }
+        let Some(rel) = local else {
+            return Err(format!(
+                "widget {widget}: remote asset {role} ({url}) has no local copy, so hashing it needs a download, and Maleficium does not fetch. Put a local copy of the file next to the paper."
+            ));
         };
+        let (canon, source) = self.local(widget, rel)?;
+        let (sha, bytes) = hash_file(&canon)?;
         if let Some(why) = declared_sha.and_then(|d| sha_refusal(widget, role, d, &sha)) {
             return Err(why);
         }
@@ -1026,7 +996,7 @@ impl Plan<'_> {
             sha,
             bytes,
             ext,
-            source,
+            source: Some(source),
             url: Some(url.to_string()),
             data: Bytes::None,
         };
@@ -1040,57 +1010,6 @@ fn json_number_or_string(v: &str) -> Value {
     } else {
         v.into()
     }
-}
-
-/// The rendered region of a page, as a PNG: what a table's typeset rows look
-/// like in the pdf of record.
-fn crop_png(pdf: &hayro::hayro_syntax::Pdf, page: u32, r: &WidgetRect) -> Result<Vec<u8>, String> {
-    use hayro::vello_cpu::Pixmap;
-    use hayro::vello_cpu::color::palette::css::WHITE;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let p = &pdf.pages()[page as usize - 1];
-        let (_, page_h) = p.render_dimensions();
-        // necro-allow rust/lossy-cast: f64 to f32 only rounds; hayro takes an f32 scale, and an out-of-range width is inf, scale 0, refused below
-        let width_pt = ((r.x1 - r.x0) as f32).max(1.0);
-        let scale = 2.0f32.min(1600.0 / width_pt);
-        let pixmap = hayro::PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: WHITE,
-        };
-        let full = hayro::render(
-            p,
-            &hayro::RenderCache::new(),
-            &hayro::hayro_interpret::InterpreterSettings::default(),
-            &hayro::RenderSettings::default(),
-            &pixmap,
-        );
-        let (w, h) = (full.width() as usize, full.height() as usize);
-        let scale_px = f64::from(scale);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let floor_px = |v: f64, hi: usize| ((v * scale_px).max(0.0) as usize).min(hi);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let ceil_px = |v: f64, hi: usize| ((v * scale_px).ceil().max(0.0) as usize).min(hi);
-        let page_h = f64::from(page_h);
-        let (x0, x1) = (floor_px(r.x0, w), ceil_px(r.x1, w));
-        let (y0, y1) = (floor_px(page_h - r.y1, h), ceil_px(page_h - r.y0, h));
-        if x1 <= x0 || y1 <= y0 {
-            return Err(format!("the widget's rect lies outside page {page}"));
-        }
-        let raw = full.data_as_u8_slice();
-        let mut buf = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-        for row in y0..y1 {
-            buf.extend_from_slice(&raw[row * w * 4 + x0 * 4..row * w * 4 + x1 * 4]);
-        }
-        let w16 = u16::try_from(x1 - x0)
-            .map_err(|_| format!("the widget crop on page {page} is too wide to encode"))?;
-        let h16 = u16::try_from(y1 - y0)
-            .map_err(|_| format!("the widget crop on page {page} is too tall to encode"))?;
-        Pixmap::from_parts(buf, w16, h16, hayro::vello_cpu::PixelMetadata::default())
-            .into_png()
-            .map_err(|e| format!("cannot encode the table crop: {e}"))
-    }))
-    .map_err(|_| format!("the renderer failed on page {page}"))?
 }
 
 /// The options a runtime receives: everything but the export-only keys,
@@ -1398,7 +1317,8 @@ fn plan_widget(
             {
                 p.warn(BundleWarningKind::RuntimeDigestChanged, msg);
             }
-            let png = crop_png(pdf, w.page, &w.rect).map_err(|e| format!("widget {id}: {e}"))?;
+            let png = crate::raster::crop_png(pdf, w.page, &w.rect)
+                .map_err(|e| format!("widget {id}: {e}"))?;
             p.add_mem(poster_key.clone(), "png", png, inline_opt)?;
         }
     }
@@ -1717,7 +1637,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err("a single-file bundle must inline its pdf".to_string());
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
-        return Err("a folder or hosted bundle keeps its pdf at paper.pdf".to_string());
+        return Err("a folder bundle keeps its pdf at paper.pdf".to_string());
     }
     Ok(())
 }
@@ -2176,8 +2096,8 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
-/// Exports a paper bundle with no network and no approvals: the call the
-/// automation surface makes.
+/// Exports a paper bundle with default options; remote assets must have a
+/// local copy.
 pub fn export_bundle(
     cx: &Core,
     root_id: &str,
@@ -2438,7 +2358,6 @@ fn export_inner(
         root: root.clone(),
         main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
-        opts,
         theme: &theme,
         assets: BTreeMap::new(),
         warnings: Vec::new(),
@@ -3009,7 +2928,6 @@ fn profile_name(p: BundleProfile) -> &'static str {
     match p {
         BundleProfile::Folder => "folder",
         BundleProfile::SingleFile => "single-file",
-        BundleProfile::Hosted => "hosted",
     }
 }
 

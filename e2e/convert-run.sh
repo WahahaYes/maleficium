@@ -7,11 +7,11 @@
 # article and is counted in the log, and nothing but --out (plus latexml's
 # stylesheets beside it) is written, never beside the source.
 # Needs: bwrap (Linux), the engine (sh scripts/build-engine.sh), network on a
-# cold cache. ENGINE, CONVERT_CACHE override the engine and the bundle cache.
+# cold cache. MFW_ENGINE, CONVERT_CACHE override the engine and the bundle cache.
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ENGINE="${ENGINE:-$DEVROOT/src-tauri/binaries/maleficium-engine-x86_64-unknown-linux-gnu}"
+export MFW_ENGINE="${MFW_ENGINE:-$(sh "$DEVROOT/scripts/engine-path.sh")}"
 DUMPS="$DEVROOT/src-tauri/resources/dumps"
 SCRATCH="$(mktemp -d /tmp/maleficium-convert-XXXXXX)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -21,7 +21,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "ok: $1"; }
 
 command -v bwrap >/dev/null || fail "bwrap is required"
-[ -x "$ENGINE" ] || fail "engine missing: $ENGINE (run sh scripts/build-engine.sh)"
+[ -x "$MFW_ENGINE" ] || fail "engine missing: $MFW_ENGINE (run sh scripts/build-engine.sh)"
 ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1 || fail "no dumps in $DUMPS"
 BUNDLE="$(sh "$DEVROOT/scripts/pins.sh" bundle.url)"
 
@@ -46,7 +46,7 @@ sandbox() {
     --ro-bind /dev/null /usr/bin/latex "$@"
 }
 convert() { # input out log
-  sandbox "$ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS"
+  sandbox "$MFW_ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS"
 }
 count() { grep -o "$2" "$1" | wc -l | tr -d ' '; }
 
@@ -122,7 +122,7 @@ grep -q 'Greetings' "$SCRATCH/out/pkgs.html" || fail "an expl3 local .sty was no
 [ "$(count "$SCRATCH/out/pkgs.html" 'ltx_ERROR')" = 0 ] || fail "local packages left undefined macros"
 pass "local .sty packages (plain and expl3) are loaded raw"
 
-if sandbox "$ENGINE" convert "$SCRATCH/simple/missing.tex" --out "$SCRATCH/out/x.html" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" >/dev/null 2>&1; then
+if sandbox "$MFW_ENGINE" convert "$SCRATCH/simple/missing.tex" --out "$SCRATCH/out/x.html" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" >/dev/null 2>&1; then
   fail "a missing input must fail"
 fi
 pass "a missing input exits non-zero"

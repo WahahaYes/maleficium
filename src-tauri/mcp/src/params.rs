@@ -791,7 +791,7 @@ pub(crate) struct ExportWriteParams {
     #[schemars(with = "Option<String>")]
     pub(crate) main_rel: Option<Utf8UnixPathBuf>,
     /// Required iff action is pdf, zip or bundle: the absolute path outside
-    /// the project to write (a new or empty folder for folder and hosted, the
+    /// the project to write (a new or empty folder for folder, the
     /// file to write for pdf, zip and single-file).
     pub(crate) dest: Option<String>,
     /// Required iff action is bundle.
@@ -846,7 +846,6 @@ pub(crate) struct CancelOut {
 pub(crate) enum SyncViewAction {
     Forward,
     Inverse,
-    Snippet,
 }
 
 impl<'de> Deserialize<'de> for SyncViewAction {
@@ -855,10 +854,9 @@ impl<'de> Deserialize<'de> for SyncViewAction {
         match s.as_str() {
             "forward" => Ok(Self::Forward),
             "inverse" => Ok(Self::Inverse),
-            "snippet" => Ok(Self::Snippet),
             other => Err(serde::de::Error::custom(unknown_action(
                 other,
-                &["forward", "inverse", "snippet"],
+                &["forward", "inverse"],
             ))),
         }
     }
@@ -874,7 +872,7 @@ pub(crate) struct SyncViewParams {
     #[serde(deserialize_with = "core::fs::de::rel")]
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
-    /// Iff action is forward, or the line target of snippet: with `line`.
+    /// Iff action is forward: with `line`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -882,39 +880,17 @@ pub(crate) struct SyncViewParams {
     )]
     #[schemars(with = "Option<String>")]
     pub(crate) tex_rel: Option<Utf8UnixPathBuf>,
-    /// Iff action is forward, or the line target of snippet: with `tex_rel`.
+    /// Iff action is forward: with `tex_rel`.
     pub(crate) line: Option<u64>,
-    /// Or the label target of snippet.
-    pub(crate) label: Option<String>,
-    /// Iff action is inverse, or the page target of snippet.
+    /// Iff action is inverse.
     pub(crate) page: Option<u64>,
     /// Iff action is inverse: the horizontal PDF point (defaults to 0).
     pub(crate) x: Option<f32>,
     /// Iff action is inverse: the vertical PDF point (defaults to 0).
     pub(crate) y: Option<f32>,
-    /// Snippet only: also return the region as a PNG (default false:
-    /// images cost context).
-    pub(crate) with_image: Option<bool>,
 }
 
 impl SyncViewParams {
-    pub(crate) fn target(&self) -> Result<core::snippet::Target, String> {
-        use core::snippet::Target;
-        match (&self.tex_rel, self.line, &self.label, self.page) {
-            (Some(tex_rel), Some(line), None, None) => Ok(Target::Line {
-                tex_rel: tex_rel.clone(),
-                line: narrow_u32(line, "line")?,
-            }),
-            (None, None, Some(label), None) => Ok(Target::Label {
-                label: label.clone(),
-            }),
-            (None, None, None, Some(page)) => Ok(Target::Page {
-                page: narrow_u32(page, "page")?,
-            }),
-            _ => Err("give exactly one target: tex_rel with line, or label, or page".to_string()),
-        }
-    }
-
     /// The per-action extras the schema cannot see die here, before the
     /// project is touched.
     pub(crate) fn reject(&self, names: &[(&str, bool)], action: &str) -> Result<(), String> {
@@ -930,49 +906,9 @@ impl SyncViewParams {
 }
 
 /// Marker for sync_view's per-action record, verbatim: `forward` the
-/// SyncTeX hit, `inverse` the source position, `snippet` the region (plus a
-/// PNG when asked).
+/// SyncTeX hit, `inverse` the source position.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct SyncViewOut {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SyncRenderAction {
-    Render,
-}
-
-impl<'de> Deserialize<'de> for SyncRenderAction {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        match s.as_str() {
-            "render" => Ok(Self::Render),
-            other => Err(serde::de::Error::custom(unknown_action(other, &["render"]))),
-        }
-    }
-}
-
-/// Unknown fields are refused: a re-render names a project and a page,
-/// nothing more.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SyncRenderParams {
-    pub(crate) root_id: String,
-    pub(crate) action: SyncRenderAction,
-    #[serde(deserialize_with = "core::fs::de::rel")]
-    #[schemars(with = "String")]
-    pub(crate) main_rel: Utf8UnixPathBuf,
-    /// The page to render (1-based).
-    pub(crate) page: u64,
-    /// Crop to a full-width band around this region (pdf points from the
-    /// page's top left); omit for the whole page.
-    pub(crate) region: Option<core::snippet::Region>,
-    /// Pixels per point before the size caps (default 2, clamped to 0.5..3).
-    pub(crate) scale: Option<f32>,
-}
-
-/// Marker for sync_render's `render` record: the page re-rendered as a PNG.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct SyncRenderOut {}
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct DeleteOut {

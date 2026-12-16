@@ -7,6 +7,7 @@
 # from scripts/build-engine.sh, python3 with jsonschema, npm ci, Xvfb, and
 # openssl. Linux only. It fetches playwright-core's three browsers if missing.
 #   sh scripts/ci-e2e.sh [suite...]     default: every suite
+# MFW_ENGINE names the engine (default: sh scripts/engine-path.sh).
 # CI_E2E_LOGS=<dir> keeps each suite's output as <suite>.log (default: a temp
 # dir, removed on exit); CI_E2E_TIMEOUT caps each suite in seconds (1800).
 # POSIX sh.
@@ -44,23 +45,16 @@ else
     on_display() { xvfb-run -a "$@"; }
 fi
 
-# The engine the suites compile with is target/debug/maleficium-engine, which
-# cargo's build script (tauri-build) copies from src-tauri/binaries/ when that
-# file changes; the copy wins over binaries/ afterwards. Build first, then
-# check the copy is the engine build-engine.sh installed, not a stale one.
-TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
-ENGINE="src-tauri/binaries/maleficium-engine-$TRIPLE"
-[ -x "$ENGINE" ] || die "no engine at $ENGINE: run scripts/build-engine.sh"
+# The engine the suites compile with: MFW_ENGINE, else the one
+# build-engine.sh installs.
+export MFW_ENGINE="${MFW_ENGINE:-$(sh scripts/engine-path.sh)}"
+[ -x "$MFW_ENGINE" ] || die "no engine at $MFW_ENGINE: run scripts/build-engine.sh"
 ls src-tauri/resources/dumps/latex.*.dump.txt >/dev/null 2>&1 \
     || die "no format dumps in src-tauri/resources/dumps: run scripts/build-engine.sh"
 say "building maleficium-cli and the app"
 cargo build -q -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
     || die "cannot build maleficium-cli and the app"
-COPY="${CARGO_TARGET_DIR:-$ROOT/target}/debug/maleficium-engine"
-if [ -e "$COPY" ]; then
-    cmp -s "$COPY" "$ENGINE" || die "$COPY differs from $ENGINE: touch $ENGINE and rebuild"
-fi
-say "engine: $(sha256sum "$ENGINE" | cut -c1-16)"
+say "engine: $(sha256sum "$MFW_ENGINE" | cut -c1-16)"
 
 # The browser builds the installed playwright-core drives: only the missing
 # ones download, so a playwright-core bump brings its browsers along.
