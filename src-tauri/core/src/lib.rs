@@ -56,55 +56,63 @@ pub use outputs::{
 pub use synctex::{ForwardHit, InverseHit, forward, inverse};
 
 /// Where a session keeps its state (`data`) and its rebuildable outputs
-/// (`cache`).
+/// (`cache`). Both are absolute and resolved through their existing
+/// ancestors, so a path built on one compares equal to the canonical path
+/// of the same place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    pub data: PathBuf,
-    pub cache: PathBuf,
+    data: PathBuf,
+    cache: PathBuf,
 }
 
 impl Dirs {
+    fn new(data: &Path, cache: &Path) -> Self {
+        Self {
+            data: guard::resolved(&absolute_path(data)),
+            cache: guard::resolved(&absolute_path(cache)),
+        }
+    }
+
     /// `--data-dir D`: the data in `D`, the cache in `D/cache`.
     pub fn under(dir: &Path) -> Self {
-        Self {
-            data: dir.to_path_buf(),
-            cache: dir.join("cache"),
-        }
+        Self::new(dir, &dir.join("cache"))
     }
 
     /// This test process's own dirs, removed when it exits.
     #[cfg(any(test, feature = "test-support"))]
     pub fn scratch() -> Self {
         let dir = test_scratch::dir("dirs");
-        Self {
-            data: dir.join("data"),
-            cache: dir.join("cache"),
-        }
+        Self::new(&dir.join("data"), &dir.join("cache"))
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn cache(&self) -> &Path {
+        &self.cache
     }
 }
 
 /// The OS app dirs, the ones Tauri's `appDataDir()`/`appCacheDir()` name.
 pub fn app_dirs() -> Dirs {
-    Dirs {
-        data: app_dir(dirs::data_dir()),
-        cache: app_dir(dirs::cache_dir()),
-    }
+    Dirs::new(&app_dir(dirs::data_dir()), &app_dir(dirs::cache_dir()))
 }
 
 /// `data_dir` (`--data-dir`), else `MFW_DATA_DIR`, as [`Dirs::under`]; else
 /// [`app_dirs`]. `MFW_CACHE_DIR` then replaces the cache alone.
 pub fn os_dirs(data_dir: Option<&Path>) -> Dirs {
-    let mut dirs = match data_dir
+    let dirs = match data_dir
         .map(Path::to_path_buf)
         .or_else(|| env_path("MFW_DATA_DIR"))
     {
         Some(d) => Dirs::under(&d),
         None => app_dirs(),
     };
-    if let Some(cache) = env_path("MFW_CACHE_DIR") {
-        dirs.cache = cache;
+    match env_path("MFW_CACHE_DIR") {
+        Some(cache) => Dirs::new(dirs.data(), &cache),
+        None => dirs,
     }
-    dirs
 }
 
 /// A non-empty path from the environment, made absolute.
@@ -485,19 +493,17 @@ mod tests {
     fn a_test_core_keeps_its_dirs_in_the_test_scratch() {
         let dirs = Core::default().dirs().clone();
         assert_eq!(dirs, Dirs::scratch());
-        assert!(dirs.data.starts_with(std::env::temp_dir()));
-        assert_ne!(dirs.data, dirs.cache);
+        assert!(
+            dirs.data()
+                .starts_with(guard::resolved(&std::env::temp_dir()))
+        );
+        assert_ne!(dirs.data(), dirs.cache());
     }
 
     #[test]
     fn a_data_dir_holds_the_cache() {
-        assert_eq!(
-            Dirs::under(Path::new("/d")),
-            Dirs {
-                data: PathBuf::from("/d"),
-                cache: PathBuf::from("/d/cache"),
-            }
-        );
+        let dirs = Dirs::under(&test_scratch::dir("under"));
+        assert_eq!(dirs.cache(), dirs.data().join("cache"));
     }
 
     #[test]

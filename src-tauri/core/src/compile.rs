@@ -465,7 +465,7 @@ pub fn run(
     if !abs.is_file() {
         return Err(format!("not a file: {}", rel));
     }
-    let out = super::main_outputs(&cx.dirs().cache, &abs)?;
+    let out = super::main_outputs(cx.dirs().cache(), &abs)?;
 
     let id = cx.jobs().next_id();
     let child = Arc::new(Mutex::new(None));

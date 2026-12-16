@@ -2125,7 +2125,7 @@ pub fn preview_bundle(
     main_rel: &Utf8UnixPath,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(&cx.dirs().data.join("bundle-previews"), &root);
+    let dir = preview_dir(&cx.dirs().data().join("bundle-previews"), &root);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
             "the preview folder {} overlaps the project: refusing to write there",
@@ -2170,7 +2170,7 @@ pub fn article_bundle(
     main_rel: &Utf8UnixPath,
 ) -> Result<ArticleView, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(&cx.dirs().data.join("article-previews"), &root);
+    let dir = preview_dir(&cx.dirs().data().join("article-previews"), &root);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
             "the article folder {} overlaps the project: refusing to write there",

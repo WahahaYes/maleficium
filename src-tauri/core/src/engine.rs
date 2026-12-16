@@ -22,7 +22,7 @@ pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 /// The engine's cache for the pinned bundle: app-owned, beside the output
 /// shards, one directory per digest so its size can be reported and cleared.
 pub fn cache_dir(dirs: &Dirs) -> PathBuf {
-    dirs.cache.join("maleficium-tectonic").join(BUNDLE_DIGEST)
+    dirs.cache().join("maleficium-tectonic").join(BUNDLE_DIGEST)
 }
 
 /// The engine's file name for a bundle URL: every byte outside
@@ -460,7 +460,7 @@ mod tests {
     fn cache_is_app_owned_and_keyed_by_digest() {
         let dirs = Dirs::under(Path::new("/d"));
         let c = cache_dir(&dirs);
-        assert!(c.starts_with(&dirs.cache));
+        assert!(c.starts_with(dirs.cache()));
         assert!(c.ends_with(format!("maleficium-tectonic/{BUNDLE_DIGEST}")));
     }
 

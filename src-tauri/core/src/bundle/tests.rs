@@ -919,7 +919,7 @@ fn the_events_name_the_profile_and_the_outcome() {
 #[test]
 fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("preview", REAL_SIDECAR);
-    let base = p.cx.dirs().data.join("bundle-previews");
+    let base = p.cx.dirs().data().join("bundle-previews");
     let before = files_under(&p.root);
 
     let r = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -958,7 +958,7 @@ fn a_data_dir_inside_the_project_gets_no_preview() {
 fn previews_of_different_projects_do_not_share_a_folder() {
     let a = project("preview-a", REAL_SIDECAR);
     let b = project_on("preview-b", REAL_SIDECAR, a.cx.dirs().clone());
-    let base = a.cx.dirs().data.join("bundle-previews");
+    let base = a.cx.dirs().data().join("bundle-previews");
     let ra = preview_bundle(&a.cx, &a.id, Utf8UnixPath::new("main.tex")).unwrap();
     let rb = preview_bundle(&b.cx, &b.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(PathBuf::from(&rb.path).starts_with(&base));
@@ -969,7 +969,7 @@ fn previews_of_different_projects_do_not_share_a_folder() {
 #[test]
 fn a_failed_preview_leaves_no_stale_folder() {
     let p = project("preview-fail", REAL_SIDECAR);
-    let base = p.cx.dirs().data.join("bundle-previews");
+    let base = p.cx.dirs().data().join("bundle-previews");
     let r = preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"));
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);
@@ -3265,7 +3265,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
 #[test]
 fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
     let p = project("article-outside", REAL_SIDECAR);
-    let base = p.cx.dirs().data.join("article-previews");
+    let base = p.cx.dirs().data().join("article-previews");
     let before = files_under(&p.root);
 
     article_bundle(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -3294,7 +3294,7 @@ fn a_data_dir_inside_the_project_gets_no_article() {
 #[test]
 fn a_failed_article_leaves_no_stale_folder() {
     let p = project("article-fail", REAL_SIDECAR);
-    let base = p.cx.dirs().data.join("article-previews");
+    let base = p.cx.dirs().data().join("article-previews");
     let r = article_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex"));
     assert!(r.is_err());
     assert!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0) == 0);

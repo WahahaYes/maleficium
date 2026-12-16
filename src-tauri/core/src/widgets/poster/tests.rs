@@ -507,7 +507,7 @@ impl Html {
 impl Drop for Html {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
-        let _ = std::fs::remove_dir_all(&self.cx.dirs().data);
+        let _ = std::fs::remove_dir_all(self.cx.dirs().data());
     }
 }
 

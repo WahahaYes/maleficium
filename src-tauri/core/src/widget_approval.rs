@@ -632,25 +632,7 @@ impl Store {
 
 /// The approvals home: under the data dir, outside every project.
 fn store_dir(dirs: &Dirs) -> PathBuf {
-    dirs.data.join("maleficium-widgets")
-}
-
-/// `p` with its longest existing prefix canonicalized: where it would land.
-fn resolved(p: &Path) -> PathBuf {
-    let mut rest = Vec::new();
-    let mut cur = p;
-    loop {
-        if let Ok(c) = dunce::canonicalize(cur) {
-            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
-        }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_owned());
-                cur = parent;
-            }
-            _ => return p.to_path_buf(),
-        }
-    }
+    dirs.data().join("maleficium-widgets")
 }
 
 /// Refuse a project root that overlaps the approval store under `dirs`:
@@ -658,7 +640,7 @@ fn resolved(p: &Path) -> PathBuf {
 /// project files (a replace, a restore) rewrite approvals, so no session
 /// root may reach the store.
 pub(crate) fn refuse_store_overlap(dirs: &Dirs, root: &Path) -> Result<(), String> {
-    let store = resolved(&store_dir(dirs));
+    let store = crate::guard::resolved(&store_dir(dirs));
     if root.starts_with(&store) || store.starts_with(root) {
         return Err(format!(
             "forbidden path (holds the app's widget approvals): {}",
@@ -674,7 +656,7 @@ pub(crate) fn refuse_store_overlap(dirs: &Dirs, root: &Path) -> Result<(), Strin
 fn project_dir(base: &Path, root: &Path) -> Result<PathBuf, String> {
     let key = crate::bundle::sha_of(root.as_os_str().as_encoded_bytes());
     let dir = base.join("approvals").join(&key[..32]);
-    if resolved(base).starts_with(root) || dir.starts_with(root) {
+    if crate::guard::resolved(base).starts_with(root) || dir.starts_with(root) {
         return Err(format!(
             "the approval store ({}) is inside the project: approvals are never kept in a project",
             base.display()

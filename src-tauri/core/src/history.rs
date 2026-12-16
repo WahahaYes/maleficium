@@ -179,7 +179,7 @@ impl Store {
     /// The store for a project root: `<data>/maleficium-history/<id>`.
     pub fn for_root(dirs: &crate::Dirs, root: &Path) -> Store {
         Store::at(
-            dirs.data
+            dirs.data()
                 .join("maleficium-history")
                 .join(super::hash_root(&root.to_string_lossy())),
         )

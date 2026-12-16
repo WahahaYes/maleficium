@@ -168,7 +168,7 @@ pub fn instantiate(cx: &Core, template: &str, parent: &str, name: &str) -> Resul
 /// The welcome project, written into the data dir the first time it is
 /// asked for.
 pub fn welcome(cx: &Core) -> Result<Created, String> {
-    let dir = welcome_dir(&cx.dirs().data);
+    let dir = welcome_dir(cx.dirs().data());
     let (info, files) = load(WELCOME)?;
     if !dir.join(info.main.as_str()).is_file() {
         write_into(&dir, &files)?;
@@ -384,7 +384,7 @@ mod tests {
     fn welcome_is_written_once_into_app_data() {
         let cx = &Core::default();
         let c = welcome(cx).unwrap();
-        assert!(PathBuf::from(&c.root).starts_with(&cx.dirs().data));
+        assert!(PathBuf::from(&c.root).starts_with(cx.dirs().data()));
         let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
         assert_eq!(welcome(cx).unwrap(), c);

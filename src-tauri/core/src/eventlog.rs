@@ -36,7 +36,7 @@ pub fn now_ms() -> u64 {
 /// The shared log file: `<data>/maleficium-log/events.jsonl`, the same
 /// path the frontend's `eventLogPath` names under the app dirs.
 pub fn log_path(dirs: &Dirs) -> PathBuf {
-    dirs.data.join("maleficium-log").join("events.jsonl")
+    dirs.data().join("maleficium-log").join("events.jsonl")
 }
 
 fn action_name(event: &AppEvent) -> String {

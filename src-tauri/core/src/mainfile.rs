@@ -117,7 +117,7 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
 
 /// Where one app-data JSON map of root id → associated rel lives.
 fn assoc_path(dirs: &crate::Dirs) -> PathBuf {
-    dirs.data
+    dirs.data()
         .join("maleficium-mainfile")
         .join("associations.json")
 }
