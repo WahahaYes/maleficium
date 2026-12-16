@@ -21,6 +21,7 @@ use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::{Core, EngineCfg};
 
 use std::ffi::OsString;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -144,6 +145,7 @@ fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Co
             {
                 reason = Some(why.trim().to_string());
             }
+            ControlFlow::Continue(())
         },
     );
     reg.live
@@ -154,7 +156,7 @@ fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Co
         Ended::Exited(s) if s.success() => JobStatus::Success,
         Ended::Exited(_) => JobStatus::Failed,
         Ended::TimedOut => JobStatus::TimedOut,
-        Ended::Cancelled => JobStatus::Cancelled,
+        Ended::Cancelled | Ended::Stopped => JobStatus::Cancelled,
         Ended::SpawnFailed(e) => return failed(e),
         Ended::Updated(_) => return failed(String::from(proc::UPDATED)),
     };

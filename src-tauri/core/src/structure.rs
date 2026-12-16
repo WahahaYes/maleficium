@@ -12,6 +12,7 @@ use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 use maleficium_index::ProjectIndex;
@@ -376,6 +377,7 @@ fn font_families() -> Option<HashSet<String>> {
                         .filter(|f| !f.is_empty()),
                 );
             }
+            ControlFlow::Continue(())
         },
     );
     matches!(ended, Ended::Exited(s) if s.success()).then_some(families)

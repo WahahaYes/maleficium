@@ -52,6 +52,7 @@ use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, Widge
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use typed_path::Utf8UnixPath;
@@ -1110,7 +1111,7 @@ fn run_lines(
         cancel,
         &mut |stream, line| {
             if stream != Stream::Stdout || out.len() == n {
-                return;
+                return ControlFlow::Continue(());
             }
             let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
             out.push(if v["ok"] == serde_json::Value::Bool(true) {
@@ -1122,13 +1123,16 @@ fn run_lines(
                     .unwrap_or("the poster renderer failed")
                     .to_string())
             });
+            ControlFlow::Continue(())
         },
     );
     let unanswered = match ended {
         Ended::SpawnFailed(e) => return Err(e),
         Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
         Ended::Cancelled => "compile cancelled",
-        Ended::Exited(_) | Ended::TimedOut => "the poster renderer stopped before answering",
+        Ended::Exited(_) | Ended::TimedOut | Ended::Stopped => {
+            "the poster renderer stopped before answering"
+        }
     };
     out.resize_with(n, || Err(String::from(unanswered)));
     Ok(out)

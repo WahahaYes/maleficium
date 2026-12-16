@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -62,6 +63,8 @@ pub enum Ended {
     TimedOut,
     /// Killed on cancel, or cancelled before it started.
     Cancelled,
+    /// Killed because `on_line` had what it needed and broke.
+    Stopped,
     SpawnFailed(String),
     /// The precheck found this file changed: nothing was spawned.
     Updated(PathBuf),
@@ -92,14 +95,15 @@ impl CancelToken {
 }
 
 /// Run `spec` until it exits, `deadline` passes or `cancel` fires, giving
-/// each output line to `on_line` on this thread. A timeout or cancel kills
-/// the child's whole tree; readers then get [`READER_GRACE`] to drain and
-/// are left behind if something outside the tree still holds the pipes.
+/// each output line to `on_line` on this thread until it breaks. A timeout,
+/// cancel or break kills the child's whole tree; readers then get
+/// [`READER_GRACE`] to drain and are left behind if something outside the
+/// tree still holds the pipes.
 pub fn run(
     spec: &ChildSpec,
     deadline: Duration,
     cancel: &CancelToken,
-    on_line: &mut dyn FnMut(Stream, &str),
+    on_line: &mut dyn FnMut(Stream, &str) -> ControlFlow<()>,
 ) -> Ended {
     if cancel.is_cancelled() {
         return Ended::Cancelled;
@@ -120,6 +124,7 @@ pub fn run(
         });
     }
     let mut open = true;
+    let mut stopped = false;
     let killed = loop {
         // Deliver lines until this tick ends, then check.
         let tick = Instant::now() + POLL;
@@ -133,10 +138,19 @@ pub fn run(
                 break;
             }
             match lines.recv_timeout(left) {
-                Ok((stream, line)) => on_line(stream, &line),
+                Ok((stream, line)) => {
+                    if on_line(stream, &line).is_break() {
+                        stopped = true;
+                        break;
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => open = false,
             }
+        }
+        if stopped {
+            tree.kill(&mut child);
+            break Some(Ended::Stopped);
         }
         match tree.exited(&mut child) {
             Ok(true) => break None,
@@ -159,8 +173,11 @@ pub fn run(
         }
     };
     if let Some(ended) = killed {
-        // Readers still open after the grace are left behind.
-        drain(&lines, on_line);
+        // After a break the caller wants no more lines; otherwise readers
+        // still open after the grace are left behind.
+        if !stopped {
+            drain(&lines, on_line);
+        }
         return ended;
     }
     if !drain(&lines, on_line) {
@@ -173,9 +190,12 @@ pub fn run(
     }
 }
 
-/// Deliver lines until both readers finish or the grace runs out; whether
-/// they finished.
-fn drain(lines: &Receiver<(Stream, String)>, on_line: &mut dyn FnMut(Stream, &str)) -> bool {
+/// Deliver lines until both readers finish, the grace runs out or `on_line`
+/// breaks; whether the readers finished.
+fn drain(
+    lines: &Receiver<(Stream, String)>,
+    on_line: &mut dyn FnMut(Stream, &str) -> ControlFlow<()>,
+) -> bool {
     let until = Instant::now() + READER_GRACE;
     loop {
         let left = until.saturating_duration_since(Instant::now());
@@ -184,7 +204,11 @@ fn drain(lines: &Receiver<(Stream, String)>, on_line: &mut dyn FnMut(Stream, &st
             return false;
         }
         match lines.recv_timeout(left) {
-            Ok((s, l)) => on_line(s, &l),
+            Ok((s, l)) => {
+                if on_line(s, &l).is_break() {
+                    return false;
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => return true,
             Err(RecvTimeoutError::Timeout) => return false,
         }
