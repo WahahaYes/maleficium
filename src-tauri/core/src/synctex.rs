@@ -4,9 +4,11 @@
 //! are derived here, and results cross back as root-relative paths.
 
 use crate::Core;
+use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -52,21 +54,39 @@ fn query_for(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Query,
     })
 }
 
+/// How long one query may run before it is killed.
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The engine's `synctex` subcommand run in `dir`: its last 500 stdout
+/// lines, newest first.
 fn run_sidecar(cx: &Core, dir: &Path, args: &[String]) -> Result<String, String> {
-    let bin = cx.engine().require_exe()?;
-    let output = super::quiet_command(bin)
-        .arg("synctex")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("the engine {} did not start: {e}", bin.display()))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout
-        .lines()
-        .rev()
-        .take(500)
-        .collect::<Vec<_>>()
-        .join("\n"))
+    let engine = cx.engine();
+    let mut spec = ChildSpec::new(engine.require_exe()?, dir);
+    spec.args = std::iter::once("synctex".into())
+        .chain(args.iter().map(Into::into))
+        .collect();
+    spec.precheck = engine.precheck.clone();
+    let mut lines = Vec::new();
+    let ended = proc::run(&spec, TIMEOUT, &CancelToken::new(), &mut |stream, line| {
+        if stream == Stream::Stdout {
+            lines.push(line.to_string());
+        }
+    });
+    match ended {
+        Ended::Exited(_) => Ok(lines
+            .iter()
+            .rev()
+            .take(500)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")),
+        Ended::TimedOut | Ended::Cancelled => Err(format!(
+            "the SyncTeX query took longer than {}s and was stopped",
+            TIMEOUT.as_secs()
+        )),
+        Ended::SpawnFailed(e) => Err(e),
+        Ended::Updated(_) => Err(String::from(proc::UPDATED)),
+    }
 }
 
 /// First `<key>:<value>` line's trimmed value.
