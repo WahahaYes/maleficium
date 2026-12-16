@@ -361,23 +361,6 @@ fn app_dir(base: Option<PathBuf>) -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }
 
-/// A child process that opens no console window on Windows: the release app
-/// has no console of its own, so each spawn would otherwise flash one.
-pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
-    #[cfg_attr(
-        not(windows),
-        expect(unused_mut, reason = "only the Windows branch changes it")
-    )]
-    let mut cmd = std::process::Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
-}
-
 /// Entry kind for directory listings.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
