@@ -2,6 +2,7 @@
 //! open, tree kill, cancel, and the stale-install precheck.
 
 use maleficium_core::proc::{self, CancelToken, ChildSpec, Ended, Identity, Stream};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,7 +41,8 @@ fn run(
 ) -> (Ended, Vec<(Stream, String)>) {
     let mut lines = Vec::new();
     let ended = proc::run(spec, deadline, cancel, &mut |s, l| {
-        lines.push((s, l.to_string()))
+        lines.push((s, l.to_string()));
+        ControlFlow::Continue(())
     });
     (ended, lines)
 }
@@ -102,6 +104,7 @@ fn a_hang_with_the_pipes_open_or_nonstop_output_times_out_within_the_deadline_an
         seen += 1;
         let t = Instant::now();
         while t.elapsed() < Duration::from_micros(10) {}
+        ControlFlow::Continue(())
     });
     assert_eq!(ended, Ended::TimedOut);
     assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
@@ -138,6 +141,43 @@ fn a_timeout_kills_the_grandchild_holding_the_pipes() {
         .expect("the fake names its holder")
         .parse()
         .unwrap();
+    assert_gone(pid);
+}
+
+/// A caller that has what it needs breaks: the run kills the tree at once,
+/// though the child would keep running until the deadline.
+#[test]
+fn a_break_kills_the_tree_and_ends_the_run_as_stopped() {
+    let dir = scratch("break");
+    let spec = spec(
+        &dir,
+        Path::new(FAKE),
+        r#"[{"spawn_holder": true}, {"hang": "pipes-open"}]"#,
+    );
+    let start = Instant::now();
+    let mut holder = None;
+    let ended = proc::run(
+        &spec,
+        Duration::from_secs(60),
+        &CancelToken::new(),
+        &mut |_, l| {
+            holder = l
+                .strip_prefix("holder ")
+                .and_then(|p| p.parse::<u32>().ok());
+            if holder.is_some() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    );
+    assert_eq!(ended, Ended::Stopped);
+    assert!(start.elapsed() < GRACE, "{:?}", start.elapsed());
+    assert_gone(holder.expect("the fake names its holder"));
+}
+
+/// Wait out the grace for `pid` to die.
+fn assert_gone(pid: u32) {
     let gone_by = Instant::now() + GRACE;
     while alive(pid) {
         assert!(

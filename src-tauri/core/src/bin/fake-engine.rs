@@ -16,8 +16,8 @@
 //! pid is printed as `holder <pid>`); `{"spam": s}` (`s` on stdout
 //! nonstop until killed); `{"abort": true}`. For the poster
 //! child, `{"png": f}` and `{"error": s}` answer the next request line on
-//! stdin. In `path`, `{outdir}`, `{out}` and `{cwd}` stand for the
-//! `--outdir` and `--out` arguments and the working directory; relative
+//! stdin. In `path`, `{outdir}`, `{out}`, `{log}` and `{cwd}` stand for the
+//! `--outdir`, `--out` and `--log` arguments and the working directory; relative
 //! `copy` files resolve against the script's folder. A run with no `exit`
 //! step exits 0.
 
@@ -191,7 +191,11 @@ fn flag<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
 fn write(arg: &Value, argv: &[String], base: &Path, partial: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut path = text(&arg["path"])?.replace("{cwd}", &cwd.to_string_lossy());
-    for (name, f) in [("{outdir}", "--outdir"), ("{out}", "--out")] {
+    for (name, f) in [
+        ("{outdir}", "--outdir"),
+        ("{out}", "--out"),
+        ("{log}", "--log"),
+    ] {
         if path.contains(name) {
             let v = flag(argv, f).ok_or_else(|| format!("{name} without {f}"))?;
             path = path.replace(name, v);

@@ -8,9 +8,12 @@
 //! over the text it read.
 
 use crate::Core;
+use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
+use std::time::Duration;
 
 use maleficium_index::ProjectIndex;
 pub use maleficium_index::graph::GraphEdge;
@@ -353,22 +356,31 @@ pub struct Precheck {
     pub fonts_checked: bool,
 }
 
+/// How long `fc-list` may run before it is killed.
+const FC_LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Installed font families, lowercased, from fontconfig; `None` where
-/// fontconfig is absent.
+/// fontconfig is absent, fails or hangs.
 fn font_families() -> Option<HashSet<String>> {
-    let out = super::quiet_command("fc-list")
-        .args([":", "family"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .flat_map(|l| l.split(','))
-            .map(|f| f.trim().to_lowercase())
-            .filter(|f| !f.is_empty())
-            .collect(),
-    )
+    let mut spec = ChildSpec::new("fc-list", std::env::temp_dir());
+    spec.args = vec![":".into(), "family".into()];
+    let mut families = HashSet::new();
+    let ended = proc::run(
+        &spec,
+        FC_LIST_TIMEOUT,
+        &CancelToken::new(),
+        &mut |stream, line| {
+            if stream == Stream::Stdout {
+                families.extend(
+                    line.split(',')
+                        .map(|f| f.trim().to_lowercase())
+                        .filter(|f| !f.is_empty()),
+                );
+            }
+            ControlFlow::Continue(())
+        },
+    );
+    matches!(ended, Ended::Exited(s) if s.success()).then_some(families)
 }
 
 /// Dependency checks over the whole document before compiling: every

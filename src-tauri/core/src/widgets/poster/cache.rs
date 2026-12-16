@@ -46,12 +46,13 @@ use super::{
 };
 use crate::Core;
 use crate::bundle::fold;
-use crate::proc::CancelToken;
+use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::theme::Theme;
 use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use typed_path::Utf8UnixPath;
@@ -1081,10 +1082,10 @@ fn run_process(
     run_lines(exe, dirs, root, lines, budget, cancel)
 }
 
-/// Runs the headless renderer over `root` with one request per line, and
-/// reads one outcome per line within `budget` ms. The child gets `dirs`
-/// through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the same approvals
-/// and compile outputs as this process.
+/// Runs the headless renderer over `root` with one request per line on its
+/// stdin, and reads one outcome per stdout line within `budget` ms. The
+/// child gets `dirs` through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the
+/// same approvals and compile outputs as this process.
 fn run_lines(
     exe: &Path,
     dirs: &crate::Dirs,
@@ -1093,81 +1094,53 @@ fn run_lines(
     budget: u64,
     cancel: &CancelToken,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
-    use std::io::{BufRead, Write};
-    use std::process::Stdio;
-    let mut child = crate::quiet_command(exe)
-        .arg("--render-posters")
-        .arg(root)
-        .env("MFW_DATA_DIR", dirs.data())
-        .env("MFW_CACHE_DIR", dirs.cache())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("cannot start the poster renderer: {e}"))?;
-    let mut input = String::new();
-    for l in &lines {
-        input.push_str(l);
-        input.push('\n');
-    }
-    if let Some(mut stdin) = child.stdin.take() {
-        // necro-allow rust/swallowed-error: a failed write means the renderer already exited; the requests it never read come back below as unanswered
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("the poster renderer has no output")?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
+    let mut spec = ChildSpec::new(exe, root);
+    spec.args = vec!["--render-posters".into(), root.into()];
+    spec.env = vec![
+        ("MFW_DATA_DIR".into(), dirs.data().into()),
+        ("MFW_CACHE_DIR".into(), dirs.cache().into()),
+    ];
+    let n = lines.len();
+    let mut input = lines.join("\n");
+    input.push('\n');
+    spec.stdin = Some(input.into_bytes());
+    let mut out = Vec::with_capacity(n);
+    let ended = proc::run(
+        &spec,
+        std::time::Duration::from_millis(budget),
+        cancel,
+        &mut |stream, line| {
+            if stream != Stream::Stdout {
+                return ControlFlow::Continue(());
             }
-        }
-    });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget);
-    let mut out = Vec::with_capacity(lines.len());
-    let mut stopped = false;
-    while out.len() < lines.len() {
-        if cancel.is_cancelled() {
-            stopped = true;
-            break;
-        }
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        match rx.recv_timeout(left.min(std::time::Duration::from_millis(50))) {
-            Ok(line) => {
-                let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
-                out.push(if v["ok"] == serde_json::Value::Bool(true) {
-                    serde_json::from_value::<PosterOutcome>(v["result"].clone())
-                        .map_err(|e| format!("the poster renderer answered oddly: {e}"))
-                } else {
-                    Err(v["error"]
-                        .as_str()
-                        .unwrap_or("the poster renderer failed")
-                        .to_string())
-                });
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            out.push(if v["ok"] == serde_json::Value::Bool(true) {
+                serde_json::from_value::<PosterOutcome>(v["result"].clone())
+                    .map_err(|e| format!("the poster renderer answered oddly: {e}"))
+            } else {
+                Err(v["error"]
+                    .as_str()
+                    .unwrap_or("the poster renderer failed")
+                    .to_string())
+            });
+            // Every request is answered: the child is done, whether or not
+            // it gets to exit by itself.
+            if out.len() == n {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        },
+    );
+    let unanswered = match ended {
+        Ended::SpawnFailed(e) => return Err(e),
+        Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
+        Ended::Cancelled => "compile cancelled",
+        Ended::Exited(_) | Ended::TimedOut | Ended::Stopped => {
+            "the poster renderer stopped before answering"
         }
-    }
-    // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-    let _ = child.kill();
-    // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
-    let _ = child.wait();
-    let unanswered = if stopped || cancel.is_cancelled() {
-        "compile cancelled"
-    } else {
-        "the poster renderer stopped before answering"
     };
-    while out.len() < lines.len() {
-        out.push(Err(String::from(unanswered)));
-    }
+    out.resize_with(n, || Err(String::from(unanswered)));
     Ok(out)
 }
 
