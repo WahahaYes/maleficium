@@ -531,8 +531,8 @@ mod tests {
     #[test]
     fn app_dirs_resolve_the_app_id() {
         let d = app_dirs();
-        assert!(d.data.ends_with("io.github.wahahayes.maleficium"));
-        assert!(d.cache.ends_with("io.github.wahahayes.maleficium"));
+        assert!(d.data().ends_with("io.github.wahahayes.maleficium"));
+        assert!(d.cache().ends_with("io.github.wahahayes.maleficium"));
     }
 
     #[test]
