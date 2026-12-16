@@ -551,13 +551,21 @@ jobs:
           # A lockfile change restores the old entry as a fallback before
           # saving a new one, so both count as used: of this ref's entries
           # keyed on a lockfile hash (rust, npm), keep only the newest of each
-          # key minus that hash.
+          # key minus that hash. The engine's libraries (vcpkg's binary cache,
+          # and the apt and Homebrew lists engine.yml installs) are used only
+          # when a run builds the engine, so they are kept unused too, newest
+          # of each family: vcpkg-bin's triplet, brew-install's cache paths
+          # (one per macOS arch), apt-install's package list.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
           gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
-            --jq "([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\")))]
-                    | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
+            --jq "def lib: test(\"^(vcpkg-bin|brew-install|apt-install)-\");
+                  def family: if test(\"^vcpkg-bin-\") then sub(\"-[^-]*-[^-]*\$\"; \"\")
+                    elif test(\"^brew-install-\") then sub(\"^brew-install-[^-]*-\"; \"brew-install-\")
+                    else sub(\"-[^-]*\$\"; \"\") end;
+                  ([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\") or lib))]
+                    | group_by(.key | family) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
                   | .[] | select(if .ref == \"$GITHUB_REF\"
-                      then .lastAccessedAt < \"$since\" or (.id as \$i | any(\$superseded[]; . == \$i))
+                      then (.lastAccessedAt < \"$since\" and (.key | lib | not)) or (.id as \$i | any(\$superseded[]; . == \$i))
                       else (.ref != \"refs/heads/main\" and .ref != \"refs/heads/slim-core\") end)
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
