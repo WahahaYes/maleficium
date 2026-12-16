@@ -19,6 +19,25 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Rename `from` over `to`. Windows denies it while another process, such as
+/// a virus scanner reading a freshly copied exe, holds `to` open; that ends
+/// within seconds.
+fn replace(from: &Path, to: &Path) {
+    let start = Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Ok(()) => return,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && start.elapsed() < Duration::from_secs(10) =>
+            {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            Err(e) => panic!("rename {} over {}: {e}", from.display(), to.display()),
+        }
+    }
+}
+
 /// A `compile` run of the fake playing `steps`, logging to `dir/log`.
 fn spec(dir: &Path, program: &Path, steps: &str) -> ChildSpec {
     let script = dir.join("script.jsonl");
@@ -185,7 +204,7 @@ fn a_replaced_engine_gives_updated_and_spawns_nothing() {
         .unwrap()
         .set_len(std::fs::metadata(FAKE).unwrap().len() + 1)
         .unwrap();
-    std::fs::rename(&next, &engine).unwrap();
+    replace(&next, &engine);
     let mut spec = spec(&dir, &engine, r#"[{"out": "ran"}]"#);
     spec.precheck = Some(Arc::new(move || identity.changed()));
     let (ended, lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
