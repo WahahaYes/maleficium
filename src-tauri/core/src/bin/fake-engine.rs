@@ -1,9 +1,10 @@
 //! A scripted stand-in for the engine and the poster child, for tests.
 //!
 //! `FAKE_ENGINE_SCRIPT` names a file of JSON lines, each one entry
-//! `{"<subcommand>": [step, …]}`. The n-th run of a subcommand plays its
-//! n-th entry (the last one repeats); a count per subcommand is kept beside
-//! the script. `--render-posters <root>` is the subcommand `render-posters`.
+//! `{"<subcommand>": [step, …]}`; unset, it is `fake-engine.jsonl` in the
+//! working directory if present, for runs the core spawns in a project.
+//! The n-th run of a subcommand plays its n-th entry (the last one
+//! repeats); a count per subcommand is kept beside the script. `--render-posters <root>` is the subcommand `render-posters`.
 //! Each run first appends `{argv, cwd, env}` (the `MALEFICIUM_*` and
 //! `TECTONIC_*` variables) to `FAKE_ENGINE_LOG`. With no script it exits 0.
 //!
@@ -45,7 +46,10 @@ fn main() {
     if let Err(e) = log(&argv) {
         fail(&format!("cannot write FAKE_ENGINE_LOG: {e}"));
     }
-    let Some(script) = std::env::var_os("FAKE_ENGINE_SCRIPT").map(PathBuf::from) else {
+    let Some(script) = std::env::var_os("FAKE_ENGINE_SCRIPT")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from("fake-engine.jsonl")).filter(|p| p.is_file()))
+    else {
         return;
     };
     let steps = match entry(&script, &sub) {
