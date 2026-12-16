@@ -1,5 +1,5 @@
 //! `convert <input.tex> --out <file.html> --bundle URL [--cache D] [--dumps D]
-//! [--binding-dir D] [--log F] [-C]`: latexml turns the paper into one HTML5
+//! --binding-dir D [--log F] [-C]`: latexml turns the paper into one HTML5
 //! document.
 //!
 //! No TeX distribution is needed: `session::prepare` makes the engine answer
@@ -71,6 +71,9 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             _ if input.is_none() => input = Some(PathBuf::from(a)),
             _ => return Err(String::from("exactly one input file")),
         }
+    }
+    if session.bindings.is_none() {
+        return Err(String::from("no --binding-dir"));
     }
     Ok(Args {
         input: input.ok_or("no input file")?,
@@ -315,21 +318,16 @@ mod tests {
 
     #[test]
     fn options_parse() {
-        let args = [
-            "p.tex", "--out", "o.html", "-b", "u", "--cache", "c", "-C", "--log", "l",
-        ]
-        .map(OsString::from)
-        .to_vec();
+        let args = "p.tex --out o.html -b u --cache c -C --log l --binding-dir d"
+            .split(' ')
+            .map(OsString::from)
+            .collect();
         let a = parse(args).unwrap();
         assert_eq!(a.input, PathBuf::from("p.tex"));
         assert_eq!(a.session.bundle.as_deref(), Some("u"));
         assert!(a.session.cached_only);
-        let b = parse(
-            ["p", "--out", "o", "--binding-dir", "d"]
-                .map(OsString::from)
-                .to_vec(),
-        );
-        assert_eq!(b.unwrap().session.bindings, Some(PathBuf::from("d")));
+        assert_eq!(a.session.bindings, Some(PathBuf::from("d")));
+        assert!(parse(["p", "--out", "o"].map(OsString::from).to_vec()).is_err());
         assert_eq!(a.log, Some(PathBuf::from("l")));
         assert!(parse(vec!["a".into(), "b".into(), "--out".into(), "o".into()]).is_err());
         assert!(parse(vec!["a".into()]).is_err());
