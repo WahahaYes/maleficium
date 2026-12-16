@@ -5,7 +5,6 @@ use crate::Core;
 use typed_path::Utf8UnixPath;
 
 use std::collections::HashMap;
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -16,6 +15,7 @@ use maleficium_structure::{
 use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine, CompileReport};
 
 use super::engine;
+use crate::proc::CancelToken;
 use crate::widgets::poster::cache as posters;
 
 /// One compile timeout for every adapter: the desktop streaming run and the
@@ -109,12 +109,9 @@ impl Progress {
 }
 
 struct LiveJob {
-    /// The running engine (or poster renderer); a cancel takes it from here.
-    /// Empty between runs, while the worker still owns the job: cancel then
-    /// flags the worker instead, so the next run never spawns.
-    child: Arc<Mutex<Option<Child>>>,
-    /// Set by cancel; the worker checks it before every engine spawn.
-    cancelled: Arc<AtomicBool>,
+    /// Fired by cancel: the running engine or poster child is killed, and
+    /// no later run spawns.
+    cancel: CancelToken,
     /// Set by the worker once its record is ready; a cancel past this point
     /// is "nothing to cancel", as before.
     done: Arc<AtomicBool>,
@@ -297,8 +294,7 @@ pub fn run_blocking(
     });
 
     let id = cx.jobs().next_id();
-    let child = Arc::new(Mutex::new(None));
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = CancelToken::new();
     let done = Arc::new(AtomicBool::new(false));
     cx.jobs()
         .live
@@ -307,8 +303,7 @@ pub fn run_blocking(
         .insert(
             id.clone(),
             LiveJob {
-                child: child.clone(),
-                cancelled: cancelled.clone(),
+                cancel: cancel.clone(),
                 done: done.clone(),
                 lines: Vec::new(),
                 progress: Progress::default(),
@@ -321,15 +316,14 @@ pub fn run_blocking(
         .current
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
-    let off = || cancelled.load(Ordering::SeqCst);
+    let off = || cancel.is_cancelled();
     if !off() {
         posters::before_compile_job(
             cx,
             root_id,
             main_rel,
             &mut |text| sink.push(&status(text)),
-            &child,
-            &cancelled,
+            &cancel,
         );
     }
     let mut c = if off() {
@@ -339,7 +333,7 @@ pub fn run_blocking(
             &out,
             cx.dirs(),
             cx.engine(),
-            &child,
+            &cancel,
             COMPILE_TIMEOUT_SECS,
             &mut |l| {
                 sink.push(l);
@@ -356,8 +350,7 @@ pub fn run_blocking(
             root_id,
             main_rel,
             &mut |text| sink.push(&status(text)),
-            &child,
-            &cancelled,
+            &cancel,
         ) > 0
         && !off()
     {
@@ -365,7 +358,7 @@ pub fn run_blocking(
             &out,
             cx.dirs(),
             cx.engine(),
-            &child,
+            &cancel,
             COMPILE_TIMEOUT_SECS,
             &mut |l| {
                 sink.push(l);
@@ -432,20 +425,26 @@ pub fn cancel_current(cx: &Core) -> Result<String, String> {
     }
 }
 
-/// Kill every live compile child, reaping each: the process exit hook calls
-/// this with the registry instead of holding its own child slot.
+/// Cancel every live compile and give the workers a second to kill their
+/// children: the process exit hook calls this.
 pub fn shutdown(cx: &Core) {
-    let ids: Vec<String> = cx
+    let jobs: Vec<(String, Arc<AtomicBool>)> = cx
         .jobs()
         .live
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .keys()
-        .cloned()
+        .iter()
+        .map(|(id, job)| (id.clone(), job.done.clone()))
         .collect();
-    for id in ids {
+    for (id, _) in &jobs {
         // necro-allow rust/swallowed-error: cancel refuses only a job that finished or left the registry, which has no child left to kill
-        let _ = cancel(cx, &id);
+        let _ = cancel(cx, id);
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while jobs.iter().any(|(_, done)| !done.load(Ordering::SeqCst))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     *cx.jobs()
         .current
@@ -468,8 +467,7 @@ pub fn run(
     let out = super::main_outputs(cx.dirs().cache(), &abs)?;
 
     let id = cx.jobs().next_id();
-    let child = Arc::new(Mutex::new(None));
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = CancelToken::new();
     let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = std::sync::mpsc::channel();
     cx.jobs()
@@ -479,8 +477,7 @@ pub fn run(
         .insert(
             id.clone(),
             LiveJob {
-                child: child.clone(),
-                cancelled: cancelled.clone(),
+                cancel: cancel.clone(),
                 done: done.clone(),
                 lines: Vec::new(),
                 progress: Progress::default(),
@@ -507,17 +504,14 @@ pub fn run(
                 job.progress.note(l.signal.as_ref());
             }
         };
-        let off = || cancelled.load(Ordering::SeqCst);
-        // The poster phases park no engine child: a cancel then flags the
-        // worker, and every spawn below checks the flag first.
+        let off = || cancel.is_cancelled();
         if !off() {
             posters::before_compile_job(
                 cx,
                 &root_id,
                 &rel,
                 &mut |text| on_line(&status(text)),
-                &child,
-                &cancelled,
+                &cancel,
             );
         }
         let mut compiled = if off() {
@@ -527,7 +521,7 @@ pub fn run(
                 &out,
                 cx.dirs(),
                 cx.engine(),
-                &child,
+                &cancel,
                 timeout_secs,
                 &mut on_line,
             )
@@ -542,8 +536,7 @@ pub fn run(
                 &root_id,
                 &rel,
                 &mut |text| on_line(&status(text)),
-                &child,
-                &cancelled,
+                &cancel,
             ) > 0
             && !off()
         {
@@ -551,7 +544,7 @@ pub fn run(
                 &out,
                 cx.dirs(),
                 cx.engine(),
-                &child,
+                &cancel,
                 timeout_secs,
                 &mut on_line,
             );
@@ -683,9 +676,9 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
     })
 }
 
-/// Cancel a running job: flags the worker (so a cancel between engine runs
-/// still stops the compile) and kills + reaps the parked child, engine or
-/// poster renderer. A settled job keeps the old "nothing to cancel".
+/// Cancel a running job: its worker kills the running engine or poster
+/// renderer within one poll and spawns nothing after. A settled job keeps
+/// the old "nothing to cancel".
 pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
     let mut guard = cx
         .jobs()
@@ -698,18 +691,7 @@ pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
     if job.finished.is_some() || job.done.load(Ordering::SeqCst) {
         return Err(String::from("nothing to cancel"));
     }
-    job.cancelled.store(true, Ordering::SeqCst);
-    if let Some(mut c) = job
-        .child
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take()
-    {
-        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-        let _ = c.kill();
-        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the job reads as cancelled regardless
-        let _ = c.wait();
-    }
+    job.cancel.cancel();
     Ok(String::from("cancelled"))
 }
 
@@ -806,8 +788,7 @@ mod tests {
         cx.jobs().live.lock().unwrap().insert(
             id.to_string(),
             LiveJob {
-                child: Arc::new(Mutex::new(None)),
-                cancelled: Arc::new(AtomicBool::new(false)),
+                cancel: CancelToken::new(),
                 done: Arc::new(AtomicBool::new(false)),
                 lines: Vec::new(),
                 progress: Progress::default(),
@@ -853,39 +834,13 @@ mod tests {
     }
 
     #[test]
-    fn cancel_without_a_parked_child_still_stops_a_live_job() {
-        // The worker is alive in its poster phase between engine runs, so
-        // the child slot is empty: cancel flags the worker instead of
-        // reporting nothing to cancel.
-        let cx = &Core::default();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        cx.jobs().live.lock().unwrap().insert(
-            "job-poster".to_string(),
-            LiveJob {
-                child: Arc::new(Mutex::new(None)),
-                cancelled: cancelled.clone(),
-                done: Arc::new(AtomicBool::new(false)),
-                lines: Vec::new(),
-                progress: Progress::default(),
-                done_tx: None,
-                done_rx: None,
-                finished: None,
-            },
-        );
-        assert_eq!(cancel(cx, "job-poster").unwrap(), "cancelled");
-        assert!(cancelled.load(Ordering::SeqCst));
-    }
-
-    #[test]
     fn cancel_of_a_settled_job_keeps_nothing_to_cancel() {
-        // The worker sent its record: the slot is empty as in the poster
-        // phase, but there is genuinely nothing left to stop.
+        // The worker sent its record: there is nothing left to stop.
         let cx = &Core::default();
         cx.jobs().live.lock().unwrap().insert(
             "job-done".to_string(),
             LiveJob {
-                child: Arc::new(Mutex::new(None)),
-                cancelled: Arc::new(AtomicBool::new(false)),
+                cancel: CancelToken::new(),
                 done: Arc::new(AtomicBool::new(true)),
                 lines: Vec::new(),
                 progress: Progress::default(),
@@ -1004,6 +959,7 @@ mod tests {
             ("models/mesh.glb", POSTER_GLB),
             ("charts/ablation.vl.json", POSTER_SPEC),
             ("widgets/demo/index.html", b"<p>hi</p>"),
+            ("fake-engine.jsonl", br#"{"compile": [{"exit": 0}]}"#),
         ] {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1057,19 +1013,16 @@ mod tests {
             &self,
             _cx: &Core,
             reqs: &[crate::widgets::poster::PosterRequest],
-            _slot: &Mutex<Option<std::process::Child>>,
-            cancelled: &AtomicBool,
+            cancel: &CancelToken,
         ) -> Vec<Result<crate::widgets::poster::PosterOutcome, String>> {
             if let Some(tx) = self.entered.lock().unwrap().take() {
                 let _ = tx.send(());
             }
             let start = std::time::Instant::now();
-            while !cancelled.load(Ordering::SeqCst)
-                && start.elapsed() < std::time::Duration::from_secs(30)
-            {
+            while !cancel.is_cancelled() && start.elapsed() < std::time::Duration::from_secs(30) {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            if cancelled.load(Ordering::SeqCst) {
+            if cancel.is_cancelled() {
                 *self.exit.lock().unwrap() = String::from("cancelled");
                 return reqs
                     .iter()
@@ -1094,13 +1047,12 @@ mod tests {
         }
     }
 
-    /// A cancel in the poster phase is accepted, runs no engine and writes
-    /// no pdf: the job settles cancelled. A spawned engine ends success,
-    /// failed or timed-out, so the cancelled record proves no run spawned.
+    /// A cancel in the poster phase is accepted and runs no engine: the job
+    /// settles cancelled, and the fake engine never counted a run.
     #[test]
-    fn cancel_in_the_poster_window_runs_no_engine_and_writes_no_pdf() {
-        let cx = &Core::default();
-        let (id, _root) = poster_project(cx, "window");
+    fn cancel_in_the_poster_window_runs_no_engine() {
+        let cx = &fake_core();
+        let (id, root) = poster_project(cx, "window");
         let (poster, entered) = SlowPoster::new();
         let poster = Arc::new(poster);
         cx.set_poster_renderer(poster.clone());
@@ -1120,6 +1072,7 @@ mod tests {
         assert!(rec.pdf_url.is_none());
         assert_eq!(rec.log, "compile cancelled");
         assert_eq!(poster.exit.lock().unwrap().as_str(), "cancelled");
+        assert!(!root.join("fake-engine.count-compile").exists());
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(30),
             "the poster phase stopped on the cancel, not on its budget"
@@ -1128,6 +1081,131 @@ mod tests {
         assert_eq!(
             cancel(cx, &job).unwrap_err(),
             String::from("nothing to cancel")
+        );
+    }
+
+    /// A core whose engine is the fake: each project's `fake-engine.jsonl`
+    /// scripts it.
+    fn fake_core() -> Core {
+        Core::new(crate::CoreConfig {
+            dirs: crate::Dirs::scratch(),
+            engine: crate::EngineCfg {
+                exe: Some(crate::testing::fake_engine()),
+                ..Default::default()
+            },
+        })
+    }
+
+    /// A project of one main file whose engine runs play `script`.
+    fn scripted(cx: &Core, name: &str, script: &str) -> String {
+        let dir = crate::test_scratch::dir(&format!("scripted-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        let root = dunce::canonicalize(&dir).unwrap();
+        let id = format!("scripted-{name}");
+        crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
+        id
+    }
+
+    const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
+
+    #[test]
+    fn engine_lines_stream_to_the_sink_while_it_runs() {
+        let cx = &fake_core();
+        let id = scripted(
+            cx,
+            "stream",
+            r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
+        );
+        let mut seen = Vec::new();
+        let mut at = None;
+        let rep = run_blocking(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            &mut |l: &CompileLine| {
+                if l.text == "second" {
+                    at = Some(std::time::Instant::now());
+                }
+                seen.push((l.stream, l.text.clone()));
+            },
+        )
+        .unwrap();
+        assert!(rep.failure.is_none() && rep.pdf_url.is_some(), "{rep:?}");
+        use maleficium_events::CompileStream::{Stderr, Stdout};
+        assert!(seen.contains(&(Stdout, "first".to_string())), "{seen:?}");
+        assert!(seen.contains(&(Stderr, "second".to_string())), "{seen:?}");
+        let held = at.unwrap().elapsed();
+        assert!(held >= std::time::Duration::from_millis(400), "{held:?}");
+    }
+
+    #[test]
+    fn a_failed_engine_reports_its_stderr_or_its_silence() {
+        let cx = &fake_core();
+        let id = scripted(
+            cx,
+            "failed",
+            concat!(
+                r#"{"compile": [{"err": "error: main.tex:1: Undefined control sequence"}, {"exit": 1}]}"#,
+                "\n",
+                r#"{"compile": [{"exit": 3}]}"#,
+            ),
+        );
+        let main = Utf8UnixPath::new("main.tex");
+        for message in [
+            "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
+            "bundled tectonic failed: the engine exited with code 3 and printed nothing",
+        ] {
+            let rep = run_blocking(cx, &id, main, &mut |_: &CompileLine| {}).unwrap();
+            assert_eq!(rep.failure, Some(CompileFailure::EngineError));
+            assert_eq!(rep.message, message);
+        }
+    }
+
+    /// The deadline runs from the spawn: an engine that hangs with its
+    /// output open still times out.
+    #[test]
+    fn an_engine_hanging_with_its_output_open_times_out() {
+        let cx = &fake_core();
+        let id = scripted(cx, "hang", HANG);
+        let t0 = std::time::Instant::now();
+        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 1).unwrap();
+        let mut rec = poll(cx, &job, 5).unwrap();
+        while rec.status == JobStatus::Running && t0.elapsed() < std::time::Duration::from_secs(30)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            rec = poll(cx, &job, 5).unwrap();
+        }
+        assert_eq!(rec.status, JobStatus::TimedOut, "{rec:?}");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_cancel_mid_run_kills_the_engine() {
+        let cx = &fake_core();
+        let id = scripted(cx, "cancel", HANG);
+        let t0 = std::time::Instant::now();
+        let res = run_blocking(
+            cx,
+            &id,
+            Utf8UnixPath::new("main.tex"),
+            &mut |l: &CompileLine| {
+                if l.text == "started" {
+                    assert_eq!(cancel_current(cx).unwrap(), "cancelled");
+                }
+            },
+        );
+        assert_eq!(res.unwrap_err(), "compile cancelled");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            t0.elapsed()
         );
     }
 }

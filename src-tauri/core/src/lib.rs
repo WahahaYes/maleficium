@@ -331,46 +331,10 @@ impl Core {
 }
 
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-/// How a waited child resolved: exited (with status), killed after the
-/// hang-guard timeout, or taken by cancel before the wait.
-pub enum JobOutcome {
-    Exited(std::process::ExitStatus),
-    TimedOut,
-    Cancelled,
-}
-
-/// Own a child end-to-end: block on exit, kill + reap after `timeout_secs`.
-pub fn wait_for_child(mut child: Child, timeout_secs: u64) -> JobOutcome {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) => return JobOutcome::Exited(s),
-            Ok(None) => {}
-            Err(_) => return JobOutcome::TimedOut,
-        }
-        if Instant::now() >= deadline {
-            // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-            let _ = child.kill();
-            match child.wait() {
-                Ok(s) => {
-                    if s.success() {
-                        return JobOutcome::Exited(s);
-                    }
-                    return JobOutcome::TimedOut;
-                }
-                Err(_) => return JobOutcome::TimedOut,
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
 
 /// djb2 hex (8 chars) for per-project dir sharding.
 pub fn hash_root(root: &str) -> String {
