@@ -16,8 +16,8 @@
 #       a pushed tag is watched. --no-push stops after the commit and keeps
 #       the worktree for inspection.
 #   release.sh build [--out DIR]
-#       Build this checkout's Linux packages on this host to smoke before a
-#       release. Publishes nothing.
+#       Fetch the engine (make fetch-engine) and build this checkout's
+#       packages on this host to smoke before a release. Publishes nothing.
 #
 # POSIX sh. Needs git, python3, npm, cargo and gh; build needs a
 # release-ready host.
@@ -234,6 +234,7 @@ cmd_build() {
         esac
     done
     mkdir -p "$OUT"
+    make -C "$ROOT" fetch-engine
     sh "$ROOT/scripts/package.sh" --out "$OUT"
     say "packages in $OUT; smoke them with python3 e2e/package-smoke.py $OUT"
 }
