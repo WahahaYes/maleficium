@@ -17,7 +17,7 @@
 #                                  building
 # The engine sidecar (src-tauri/binaries/) and the format dumps
 # (src-tauri/resources/dumps/) are pinned inputs: clean never touches them;
-# sh scripts/build-engine.sh regenerates them behind its key stamps.
+# make fetch-engine puts them back behind their key stamps.
 # Refuses cache removal while a build, dev app or harness might be using the
 # caches: deleting under a live cargo or app breaks it mid-flight.
 # POSIX sh (npm runs scripts under sh).

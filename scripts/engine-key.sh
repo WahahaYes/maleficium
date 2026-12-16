@@ -3,7 +3,7 @@
 # triples: engine-<sha256[:16]> over the tracked files that pin it, as sorted
 # (path, bytes with CR stripped) pairs, plus the CI runner each OS builds on.
 # build-engine.sh stamps the installed binary with it so an unchanged engine is
-# not rebuilt, and CI keys its engine cache on it.
+# not rebuilt, and the engine release and fetch-engine.sh name assets by it.
 #  - files: everything git tracks under src-tauri/engine (sources, Cargo.lock,
 #    the nightly pin, vcpkg.json), scripts/build-engine.sh and engine-env.sh,
 #    which set the build's flags and pin the libraries it builds itself, and
