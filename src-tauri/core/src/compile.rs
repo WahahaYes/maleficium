@@ -1117,7 +1117,7 @@ mod tests {
         let id = scripted(
             cx,
             "stream",
-            r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
+            r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
         let mut seen = Vec::new();
         let mut at = None;
@@ -1138,7 +1138,7 @@ mod tests {
         assert!(seen.contains(&(Stdout, "first".to_string())), "{seen:?}");
         assert!(seen.contains(&(Stderr, "second".to_string())), "{seen:?}");
         let held = at.unwrap().elapsed();
-        assert!(held >= std::time::Duration::from_millis(400), "{held:?}");
+        assert!(held >= std::time::Duration::from_millis(1000), "{held:?}");
     }
 
     #[test]
