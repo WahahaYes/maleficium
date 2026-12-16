@@ -32,7 +32,7 @@ Install Xcode Command Line Tools (`xcode-select --install`) and git, plus the en
 
 ### Windows
 
-Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/workflows/build.yml`.
+Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/actions/vcpkg/action.yml`.
 
 ### Build
 
@@ -86,6 +86,7 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
 - Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally.
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the package legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS.
 - Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs the interactive-papers suites on Linux, the same way `scripts/ci-e2e.sh` runs them locally.
 - Changed vendored papers and examples are recompiled.

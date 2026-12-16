@@ -1,11 +1,11 @@
 # One shared setup for the CI jobs that build or test the app: system
-# libraries, Python, the Rust toolchains, npm and the engine. Each job used
-# to copy these steps, drifting apart; the job keeps only what is truly its
-# (vcpkg on Windows, prek hooks, playwright, the TeX bundle).
-#  - system libraries: apt on Linux, Homebrew on macOS. The package lists
-#    live in scripts/linux-deps.txt and scripts/macos-brew.txt, plus
-#    scripts/linux-engine-deps.txt when the job builds the engine (engine.yml
-#    takes the engine's list alone); the cache
+# libraries, Python, the Rust toolchains and npm. Each job used to copy these
+# steps, drifting apart; the job keeps only what is truly its (the engine
+# fetch, vcpkg on Windows, prek hooks, playwright, the TeX bundle).
+#  - system libraries: apt on Linux, Homebrew on macOS. The app's list lives
+#    in scripts/linux-deps.txt; the engine's, for jobs that build or lint
+#    src-tauri/engine (engine-deps), in scripts/linux-engine-deps.txt and
+#    scripts/macos-brew.txt. The cache
 #    restores and saves only when save is passed, so other runs install the
 #    same lists uncached and can never orphan a package-list key. Jobs needing extra
 #    packages install them uncached in their own steps (the e2e job does
@@ -17,7 +17,7 @@
 # pushes to main or slim-core); other runs restore what those seeded, except
 # the system libraries, which other runs install uncached (see below).
 name: setup
-description: System libraries, Python, Rust toolchains, npm and the engine
+description: System libraries, Python, Rust toolchains and npm
 inputs:
   with-system-deps:
     description: Install OS system libraries (apt on Linux, Homebrew on macOS; Windows uses actions/vcpkg)
@@ -25,8 +25,8 @@ inputs:
   with-app-deps:
     description: On Linux, include the app's libraries (scripts/linux-deps.txt) in the system libraries
     default: 'true'
-  with-engine-deps:
-    description: On Linux, include the engine's libraries (scripts/linux-engine-deps.txt) without restoring or building the engine (engine.yml)
+  engine-deps:
+    description: Install the engine's libraries (Linux scripts/linux-engine-deps.txt, macOS scripts/macos-brew.txt), for jobs that build or lint src-tauri/engine
     default: 'false'
   with-python:
     description: Set up CPython 3.12
@@ -37,17 +37,11 @@ inputs:
   with-npm:
     description: Set up Node and install npm dependencies (see actions/npm)
     default: 'true'
-  with-engine:
-    description: Restore or build the engine and format dumps (see actions/engine)
-    default: 'true'
-  engine-logs-dir:
-    description: Directory for per-step engine build logs (CI_ENGINE_LOGS)
-    default: ''
   rust-shared-key:
     description: Name of a rust-cache entry that jobs share (empty for the job's own entry)
     default: ''
   save:
-    description: Whether the apt, brew, npm and engine caches may save (build.yml's changes.outputs.save)
+    description: Whether the apt, brew and npm caches may save (build.yml's changes.outputs.save)
     default: 'false'
   rust-save:
     description: Whether rust-cache may save (pass save only where the job seeds the cache, else 'false')
@@ -58,9 +52,9 @@ inputs:
   with-rust:
     description: Install the Rust toolchains and restore the rust cache (a job running only npm passes 'false')
     default: 'true'
-  with-engine-toolchain:
+  engine-toolchain:
     description: Install the engine's nightly toolchain and cache its workspace too (only jobs that build or lint src-tauri/engine need it)
-    default: 'true'
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -68,7 +62,7 @@ runs:
       id: pins
       shell: bash
       env:
-        WITH_ENGINE_TOOLCHAIN: ${{ inputs.with-engine-toolchain }}
+        WITH_ENGINE_TOOLCHAIN: ${{ inputs.engine-toolchain }}
       run: |
         channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
         components=$(sed -n 's/^components = \[\(.*\)\]$/\1/p' rust-toolchain.toml | tr -d '" ')
@@ -93,17 +87,17 @@ runs:
       shell: bash
       env:
         WITH_APP: ${{ inputs.with-app-deps }}
-        WITH_ENGINE: ${{ inputs.with-engine == 'true' || inputs.with-engine-deps == 'true' }}
+        WITH_ENGINE: ${{ inputs.engine-deps }}
       run: |
+        pkgs=""
         if [ "$RUNNER_OS" = Linux ]; then
-          pkgs=""
           if [ "$WITH_APP" = true ]; then
             pkgs=$(xargs < scripts/linux-deps.txt)
           fi
           if [ "$WITH_ENGINE" = true ]; then
             pkgs="${pkgs:+$pkgs }$(xargs < scripts/linux-engine-deps.txt)"
           fi
-        else
+        elif [ "$WITH_ENGINE" = true ]; then
           pkgs=$(xargs < scripts/macos-brew.txt)
         fi
         echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
@@ -143,7 +137,7 @@ runs:
         upgrade: 'false'
         install-recommends: 'false'
     - name: macOS engine libraries
-      if: inputs.with-system-deps == 'true' && runner.os == 'macOS'
+      if: steps.syspkgs.outputs.packages != '' && runner.os == 'macOS'
       uses: gerlero/brew-install@f21af2da1f07ad75501992d36996ddb7afe0cedb # v1.1.6
       with:
         packages: ${{ steps.syspkgs.outputs.packages }}
@@ -165,7 +159,7 @@ runs:
         components: ${{ steps.pins.outputs.components }}
         targets: ${{ inputs.rust-targets }}
     - name: Engine toolchain (src-tauri/engine/rust-toolchain.toml)
-      if: inputs.with-rust == 'true' && inputs.with-engine-toolchain == 'true'
+      if: inputs.with-rust == 'true' && inputs.engine-toolchain == 'true'
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
         toolchain: ${{ steps.pins.outputs.engine-channel }}
@@ -196,9 +190,3 @@ runs:
       if: inputs.with-npm == 'true'
       with:
         save: ${{ inputs.save }}
-    - uses: ./.github/actions/engine
-      if: inputs.with-engine == 'true'
-      with:
-        save: ${{ inputs.save }}
-      env:
-        CI_ENGINE_LOGS: ${{ inputs.engine-logs-dir }}
