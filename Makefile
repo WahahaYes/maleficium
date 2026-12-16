@@ -13,6 +13,16 @@ check: ## Run prek on all files, then the full npm check gate
 	prek run --all-files --show-diff-on-failure
 	npm run check
 
+##@ Engine
+
+.PHONY: fetch-engine
+fetch-engine: ## Put the engine and format dumps in place from the engine release (no build)
+	sh scripts/fetch-engine.sh
+
+.PHONY: build-engine
+build-engine: ## Build the engine and format dumps from source (36-65 min, a few GB of RAM)
+	sh scripts/build-engine.sh
+
 ##@ Help
 
 .PHONY: help
