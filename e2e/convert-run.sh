@@ -46,7 +46,8 @@ sandbox() {
     --ro-bind /dev/null /usr/bin/latex "$@"
 }
 convert() { # input out log
-  sandbox "$MFW_ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS"
+  sandbox "$MFW_ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" \
+    --binding-dir "$DEVROOT/embed-runtime/tex"
 }
 count() { grep -o "$2" "$1" | wc -l | tr -d ' '; }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 const READER: &str = include_str!("../../../../embed-runtime/reader/reader.js");
 const STY: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
-const RHAI: &str = include_str!("../../../engine/embedded/maleficium-interactive.sty.rhai");
+const RHAI: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai");
 const VITE: &str = include_str!("../../../../embed-runtime/vite.config.ts");
 const LOCK: &str = include_str!("../../../../package-lock.json");
 

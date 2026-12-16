@@ -1,6 +1,6 @@
 //! Joining the article's widget placeholders to the manifest's widget records by document order.
 //!
-//! The converter binding (`engine/embedded/maleficium-interactive.sty.rhai`)
+//! The converter binding (`embed-runtime/tex/maleficium-interactive.sty.rhai`)
 //! turns every `\interactive*` macro into one empty placeholder element:
 //!
 //! ```html

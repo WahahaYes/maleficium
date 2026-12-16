@@ -1,6 +1,6 @@
 //! Document params in the article: the PDF's values into their stand-ins.
 //!
-//! The converter binding (`engine/embedded/maleficium-interactive.sty.rhai`)
+//! The converter binding (`embed-runtime/tex/maleficium-interactive.sty.rhai`)
 //! turns `\maleficiumparam{name}` in text and `\paramcontrol{name}` into
 //! stand-ins whose text is a placeholder:
 //!
