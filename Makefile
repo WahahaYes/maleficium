@@ -24,6 +24,19 @@ test-native: ## The per-OS tests: core's cargo test and the path vitest files
 	cargo test -p maleficium-core
 	npm run test:paths
 
+# The TeX bundle cache the papers share; point it at a warm one to skip downloads.
+PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
+BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
+
+.PHONY: test-papers
+test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles, score the real papers
+	MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
+		cargo test -p maleficium-core --test papers -- --ignored
+	for b in chromium firefox webkit; do \
+		node e2e/reader-run.mjs --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder --browser $$b || exit 1; \
+	done
+	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
+
 ##@ Engine
 
 .PHONY: fetch-engine
