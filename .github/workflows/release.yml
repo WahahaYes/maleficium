@@ -77,11 +77,12 @@ jobs:
     with:
       skip_tests: ${{ needs.check.outputs.built == 'true' }}
     # A called workflow gets no more than this. build.yml's purge_caches asks
-    # for actions: write, and GitHub rejects the whole run if it is not
-    # granted here, even though that job only runs on pushes to main.
+    # for actions: write and its engine job (engine.yml's publish) for
+    # contents: write, and GitHub rejects the whole run if they are not
+    # granted here, even though both only run on pushes to main.
     permissions:
       actions: write
-      contents: read
+      contents: write
 
   publish:
     needs: build

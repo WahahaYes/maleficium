@@ -1,0 +1,352 @@
+# The engine as a downloaded artifact: one rolling prerelease, engine (never
+# latest), holds each engine key's four binaries and SHA256SUMS-<key>, and
+# each dumps key's format dumps, for every machine to fetch.
+#  - resolve: the engine key (scripts/engine-key.sh) and dumps key
+#    (scripts/dumps-key.sh), looked up in the release. source=release when the
+#    key's five assets are there, else built.
+#  - build (source=built): scripts/build-engine.sh on each triple's runner,
+#    which builds, dumps and smokes (compile, synctex, convert); uploads run
+#    artifact <key>-<triple>, and the Linux leg <dumps key> when
+#    the release lacks them.
+#  - dumps_only (source=release, dumps missing): dumps from the released Linux
+#    engine, no engine build.
+#  - publish (pushes to main and slim-core): uploads what the run made,
+#    re-uploads the sums of keys already there so they stay newest, then keeps
+#    the newest 5 engine keys and 5 dumps keys by asset creation time.
+# The release is created once by hand (the command resolve prints); this
+# workflow only uploads and deletes assets. Callers must grant contents: write
+# (publish's), even on runs where publish is skipped.
+name: engine
+
+on:
+  workflow_call:
+    outputs:
+      key:
+        description: The engine key (scripts/engine-key.sh)
+        value: ${{ jobs.resolve.outputs.key }}
+      dumps_key:
+        description: The dumps key (scripts/dumps-key.sh)
+        value: ${{ jobs.resolve.outputs.dumps_key }}
+      source:
+        description: release (on the engine release) or built (run artifacts <key>-<triple>)
+        value: ${{ jobs.resolve.outputs.source }}
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: engine
+
+# bash -eo pipefail, so a failed gh in a pipeline fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      key: ${{ steps.resolve.outputs.key }}
+      dumps_key: ${{ steps.resolve.outputs.dumps_key }}
+      source: ${{ steps.resolve.outputs.source }}
+      dumps: ${{ steps.resolve.outputs.dumps }}
+      # Whether this run may save caches (the Windows vcpkg binary cache):
+      # pushes to main and slim-core, as in build.yml.
+      save: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Keys against the engine release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key=$(sh scripts/engine-key.sh)
+          dumps_key=$(sh scripts/dumps-key.sh)
+          echo "engine key: $key"
+          echo "dumps key: $dumps_key"
+          if ! gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets"; then
+            echo "::error::cannot read the $RELEASE release. If it is missing, create it once (it is never moved or recreated by CI):"
+            echo "gh release create $RELEASE -R $GITHUB_REPOSITORY --prerelease --latest=false --target <full main sha> --title $RELEASE --notes \"rolling engine artifacts; not a Maleficium release\""
+            exit 1
+          fi
+          has() { grep -qxF -- "$1" "$RUNNER_TEMP/assets"; }
+          source=release
+          for f in "maleficium-$key-x86_64-unknown-linux-gnu" "maleficium-$key-x86_64-pc-windows-msvc.exe" \
+                   "maleficium-$key-aarch64-apple-darwin" "maleficium-$key-x86_64-apple-darwin" "SHA256SUMS-$key"; do
+            has "$f" || { echo "missing $f"; source=built; }
+          done
+          dumps=present
+          for f in "$dumps_key.tar.gz" "$dumps_key.tar.gz.sha256"; do
+            has "$f" || { echo "missing $f"; dumps=missing; }
+          done
+          echo "source=$source dumps=$dumps"
+          if [ "$source" = built ]; then
+            case "$GITHUB_REF" in
+              refs/tags/*) echo "::warning::$key is not on the $RELEASE release (pruned, or never published from main); building it" ;;
+              *) echo "::notice::$key is not on the $RELEASE release; building it" ;;
+            esac
+          fi
+          {
+            echo "key=$key"
+            echo "dumps_key=$dumps_key"
+            echo "source=$source"
+            echo "dumps=$dumps"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [resolve]
+    if: needs.resolve.outputs.source == 'built'
+    name: build ${{ matrix.triple }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # The runners are the labels scripts/engine-key.sh hashes.
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, triple: x86_64-unknown-linux-gnu, exe: '' }
+          - { runner: windows-2025, triple: x86_64-pc-windows-msvc, exe: .exe }
+          - { runner: macos-15, triple: aarch64-apple-darwin, exe: '' }
+          - { runner: macos-15-intel, triple: x86_64-apple-darwin, exe: '' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env:
+      KEY: ${{ needs.resolve.outputs.key }}
+      DUMPS_KEY: ${{ needs.resolve.outputs.dumps_key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Windows engine libraries (vcpkg)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/vcpkg
+        with:
+          save: ${{ needs.resolve.outputs.save }}
+      # The engine's system libraries (Linux apt, macOS Homebrew) and its
+      # toolchain; no app libraries, npm or engine cache. No rust cache saves:
+      # an engine build happens once per key.
+      - uses: ./.github/actions/setup
+        with:
+          with-app-deps: 'false'
+          with-engine-deps: 'true'
+          with-npm: 'false'
+          with-engine: 'false'
+          save: ${{ needs.resolve.outputs.save }}
+          rust-save: 'false'
+      - name: Build, dump and smoke the engine
+        env:
+          CI_ENGINE_LOGS: ${{ runner.temp }}/engine-logs
+          TECTONIC_CACHE_DIR: ${{ runner.temp }}/tectonic
+        run: sh scripts/build-engine.sh
+      - name: Stage the engine
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          stamp=$(cat src-tauri/binaries/.engine-stamp)
+          [ "$stamp" = "$KEY" ] || { echo "::error::built $stamp, resolved $KEY"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/engine-out"
+          cp "src-tauri/binaries/maleficium-engine-$TRIPLE$EXE" "$RUNNER_TEMP/engine-out/maleficium-$KEY-$TRIPLE$EXE"
+          ls -l "$RUNNER_TEMP/engine-out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.KEY }}-${{ matrix.triple }}
+          path: ${{ runner.temp }}/engine-out/*
+          if-no-files-found: error
+      # One-time check (03 §4.5): every leg dumps for its convert smoke, so
+      # each lists its dumps' checksums for dumps_compare to hold against
+      # Linux's. Drop this, the upload below and dumps_compare once the outcome
+      # is recorded.
+      - name: Dumps checksums
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          cd src-tauri/resources/dumps
+          if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum; }; else sum() { shasum -a 256; }; fi
+          # Sums of the content: latexml writes the entries in hash order and
+          # records the minute of the dump in texsys.aux_contents, so two runs
+          # of one engine differ byte for byte. \l__file_full_name_tl holds the
+          # last file looked up, /dev/null (/dev/null.tex on Windows), and is
+          # overwritten by the next lookup.
+          for f in plain.*.dump.txt latex.*.dump.txt texlive.*.version; do
+            [ -r "$f" ] || { echo "::error::no $f"; exit 1; }
+            printf '%s  %s\n' "$(grep -v -e $'^V\ttexsys\\.aux_contents\t' -e $'^M\t\\\\l__file_full_name_tl\t' "$f" | LC_ALL=C sort | sum | cut -d' ' -f1)" "$f"
+          done | sort -k2 > "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
+          cat "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dumps-sums-${{ matrix.triple }}
+          path: ${{ runner.temp }}/dumps-sums-${{ matrix.triple }}.txt
+          if-no-files-found: error
+      # The Linux leg's dumps are the published copy, when the release lacks them.
+      - name: Pack the dumps
+        if: runner.os == 'Linux' && needs.resolve.outputs.dumps == 'missing'
+        run: sh scripts/pack-dumps.sh src-tauri/resources/dumps "$RUNNER_TEMP/dumps-out"
+      - if: runner.os == 'Linux' && needs.resolve.outputs.dumps == 'missing'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.DUMPS_KEY }}
+          path: ${{ runner.temp }}/dumps-out/*
+          if-no-files-found: error
+      - name: Upload engine logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: engine-logs-${{ matrix.triple }}
+          path: ${{ runner.temp }}/engine-logs/*.log
+          if-no-files-found: ignore
+
+  # One-time (see the Dumps checksums step): do the macOS and Windows dumps
+  # hold the same content as Linux's? Fails, and says which, when they differ; publish
+  # does not wait for it.
+  dumps_compare:
+    needs: [resolve, build]
+    # One-time check: never on a tag, so it cannot block a release.
+    if: ${{ !cancelled() && needs.resolve.outputs.source == 'built' && !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: sums
+          pattern: dumps-sums-*
+          merge-multiple: true
+      - name: Compare with Linux
+        run: |
+          linux=sums/dumps-sums-x86_64-unknown-linux-gnu.txt
+          [ -f "$linux" ] || { echo "::error::no Linux dumps checksums (did the Linux leg fail?)"; exit 1; }
+          echo "Linux:"; cat "$linux"
+          fail=0
+          echo "### Dumps across OSes (one-time check)" >> "$GITHUB_STEP_SUMMARY"
+          for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc; do
+            f=sums/dumps-sums-$t.txt
+            if [ ! -f "$f" ]; then
+              verdict="no checksums (leg failed)"
+              echo "::warning::dumps: $t $verdict"
+              fail=1
+            elif diff -u "$linux" "$f"; then
+              verdict="equal to Linux"
+              echo "dumps: $t $verdict"
+            else
+              verdict="DIFFERENT from Linux"
+              echo "::error::dumps: $t $verdict (diff above)"
+              fail=1
+            fi
+            echo "- $t: $verdict" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $fail
+
+  dumps_only:
+    needs: [resolve]
+    if: needs.resolve.outputs.source == 'release' && needs.resolve.outputs.dumps == 'missing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      KEY: ${{ needs.resolve.outputs.key }}
+      DUMPS_KEY: ${{ needs.resolve.outputs.dumps_key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Released Linux engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bin=maleficium-$KEY-x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/engine"
+          cd "$RUNNER_TEMP/engine"
+          gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$bin" -p "SHA256SUMS-$KEY"
+          grep " $bin\$" "SHA256SUMS-$KEY" | sha256sum -c -
+          chmod +x "$bin"
+          echo "ENGINE=$RUNNER_TEMP/engine/$bin" >> "$GITHUB_ENV"
+      - name: Dump
+        env:
+          CACHE: ${{ runner.temp }}/tectonic
+        run: |
+          "$ENGINE" dump --out "$RUNNER_TEMP/dumps" --bundle "$(sh scripts/pins.sh bundle.url)" --cache "$CACHE"
+          sh scripts/pack-dumps.sh "$RUNNER_TEMP/dumps" "$RUNNER_TEMP/dumps-out"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.DUMPS_KEY }}
+          path: ${{ runner.temp }}/dumps-out/*
+          if-no-files-found: error
+
+  # The merge-prep bead drops slim-core from this condition.
+  publish:
+    needs: [resolve, build, dumps_only]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core') && needs.resolve.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result) && contains(fromJSON('["success", "skipped"]'), needs.dumps_only.result) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    # One publish at a time, so a prune never races another run's upload.
+    concurrency:
+      group: engine-publish
+      cancel-in-progress: false
+    env:
+      KEY: ${{ needs.resolve.outputs.key }}
+      DUMPS_KEY: ${{ needs.resolve.outputs.dumps_key }}
+      SOURCE: ${{ needs.resolve.outputs.source }}
+      DUMPS: ${{ needs.resolve.outputs.dumps }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - if: needs.resolve.outputs.source == 'built'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          pattern: ${{ needs.resolve.outputs.key }}-*
+          merge-multiple: true
+      - if: needs.resolve.outputs.dumps == 'missing'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist
+          name: ${{ needs.resolve.outputs.dumps_key }}
+      # A key already on the release gets its sums re-uploaded, which moves it
+      # to the front of the newest-5 order the prune below keeps.
+      - name: Upload
+        run: |
+          mkdir -p dist refresh
+          set --
+          if [ "$SOURCE" = built ]; then
+            for t in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc.exe aarch64-apple-darwin x86_64-apple-darwin; do
+              f=dist/maleficium-$KEY-$t
+              [ -f "$f" ] || { echo "::error::no $f in the run artifacts"; exit 1; }
+              set -- "$@" "$f"
+            done
+            (cd dist && sha256sum "maleficium-$KEY-"* > "SHA256SUMS-$KEY")
+            cat "dist/SHA256SUMS-$KEY"
+            set -- "$@" "dist/SHA256SUMS-$KEY"
+          else
+            gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D refresh -p "SHA256SUMS-$KEY"
+            set -- "$@" "refresh/SHA256SUMS-$KEY"
+          fi
+          if [ "$DUMPS" = missing ]; then
+            (cd dist && sha256sum -c "$DUMPS_KEY.tar.gz.sha256")
+            set -- "$@" "dist/$DUMPS_KEY.tar.gz" "dist/$DUMPS_KEY.tar.gz.sha256"
+          else
+            gh release download "$RELEASE" -R "$GITHUB_REPOSITORY" -D refresh -p "$DUMPS_KEY.tar.gz.sha256"
+            set -- "$@" "refresh/$DUMPS_KEY.tar.gz.sha256"
+          fi
+          printf 'upload %s\n' "$@"
+          gh release upload "$RELEASE" -R "$GITHUB_REPOSITORY" --clobber "$@"
+      # A key's age is its newest asset's creation time; every asset of a key
+      # past the newest 5 goes, for engine keys and dumps keys alike.
+      - name: Prune to the newest 5 keys of each
+        run: |
+          gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" --json assets |
+            jq -r '
+              def stale(re): map(select(.name | test(re)) | . + {key: (.name | capture(re).key)})
+                | group_by(.key) | map({at: (map(.createdAt) | max), names: map(.name)})
+                | sort_by(.at) | reverse | .[5:][] | .names[];
+              .assets
+              | stale("^(maleficium-|SHA256SUMS-)(?<key>engine-[0-9a-f]{16})(-|$)"),
+                stale("^(?<key>dumps-.+)\\.tar\\.gz(\\.sha256)?$")' |
+            while read -r name; do
+              echo "prune $name"
+              gh release delete-asset "$RELEASE" -R "$GITHUB_REPOSITORY" "$name" -y
+            done
+          gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.createdAt) \(.name)"' | sort
