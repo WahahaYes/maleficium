@@ -1,2 +1,16 @@
 version: 0
 include: [necro/manifests.yaml, necro/mcp-tools.yaml, necro:rust]
+rules:
+  one-child-runner:
+    command: "necro grep 'Command::new\\(' -- 'src-tauri/**.rs' ':!src-tauri/core/src/proc.rs' ':!src-tauri/engine/src/session.rs' ':!src-tauri/*/tests/**' ':!src-tauri/core/src/bin/fake-engine.rs'"
+    files: '^src-tauri/.*\.rs$'
+    message: a child process spawned outside proc::run
+    why: >-
+      proc::run (src-tauri/core/src/proc.rs) is the one child runner: it streams output, holds a deadline from the spawn, kills the whole process tree on timeout or cancel, opens no console window on Windows, and runs the stale-install precheck. A Command spawned elsewhere loses all of that. Opening a file with the user's app (the open crate) is not a child we run, and the engine spawns none. Test code (tests/ folders, the fake engine, the cfg(test) helper in src-tauri/engine/src/session.rs) may spawn freely.
+    fix: >-
+      build a proc::ChildSpec and call proc::run with a deadline and a CancelToken, mapping its Ended; collect stdout lines in the on_line callback.
+    examples:
+      bad:
+        - 'let out = std::process::Command::new("fc-list").output()'
+      good:
+        - 'let ended = proc::run(&ChildSpec::new("fc-list", dir), TIMEOUT, &CancelToken::new(), &mut |s, l| { ... })'

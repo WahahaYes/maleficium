@@ -16,13 +16,16 @@
 //! `target/debug/` or the one in `src-tauri/binaries/`), so it passes the dev
 //! tree's `src-tauri/resources/dumps` as `--dumps`. A release build never does.
 
-use crate::Core;
 use crate::compile::JobStatus;
+use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use crate::{Core, EngineCfg};
 
+use std::ffi::OsString;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// How long one conversion may run before it is killed.
 pub const CONVERT_TIMEOUT_SECS: u64 = 300;
@@ -56,103 +59,135 @@ pub fn converter(cx: &Core) -> Arc<dyn Converter> {
     cx.converter().unwrap_or_else(|| Arc::new(Engine))
 }
 
-/// One running child; whoever takes it out owns killing and reaping it.
-type Slot = Arc<Mutex<Option<Child>>>;
-
-/// The running conversion children, so Cancel and exit can reach them.
+/// The running conversions' cancel tokens, so Cancel and exit reach them.
 #[derive(Default)]
 pub(crate) struct Running {
-    live: Mutex<Vec<(u64, Slot)>>,
+    live: Mutex<Vec<(u64, CancelToken)>>,
     next: AtomicU64,
 }
 
-/// Kill every running conversion; the export it belongs to reads as
+/// Cancel every running conversion; the export it belongs to reads as
 /// cancelled.
 pub fn cancel(cx: &Core) -> Result<String, String> {
-    let slots: Vec<_> = cx
+    let live = cx
         .converts()
         .live
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    let mut killed = 0;
-    for (_, slot) in slots {
-        if let Some(mut c) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-            // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-            let _ = c.kill();
-            // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the conversion reads as cancelled regardless
-            let _ = c.wait();
-            killed += 1;
-        }
+        .unwrap_or_else(PoisonError::into_inner);
+    if live.is_empty() {
+        return Err(String::from("no conversion is running"));
     }
-    if killed == 0 {
-        Err(String::from("no conversion is running"))
-    } else {
-        Ok(String::from("cancelled"))
+    for (_, token) in live.iter() {
+        token.cancel();
     }
+    Ok(String::from("cancelled"))
 }
 
-/// The exit hook: kill and reap every running conversion.
+/// The exit hook: cancel every running conversion and give each a second
+/// to kill its child.
 pub fn shutdown(cx: &Core) {
     // necro-allow rust/swallowed-error: cancel's only error is that no conversion is running, which leaves nothing to shut down
     let _ = cancel(cx);
+    let until = Instant::now() + Duration::from_secs(1);
+    let running = || {
+        !cx.converts()
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    };
+    while running() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 const OUT: &str = "article.html";
 const LOG: &str = "convert.log";
-const STDERR: &str = "engine-stderr.txt";
 
 impl Converter for Engine {
     fn convert(&self, cx: &Core, main: &Path, work: &Path) -> Conversion {
-        let failed = |why: String| Conversion {
-            html: Err(why),
-            errors: Vec::new(),
-            log: String::new(),
-        };
-        let cfg = cx.engine();
-        let engine = match cfg.require_exe() {
-            Ok(p) => p,
-            Err(e) => return failed(e),
-        };
-        let cache = crate::engine::cache_dir(cx.dirs());
-        if let Err(e) = std::fs::create_dir_all(&cache) {
-            return failed(format!("engine cache unreachable: {e}"));
-        }
-        let mut cmd = command(engine, main, work, &cache, cfg.dumps.as_deref());
-        match std::fs::File::create(work.join(STDERR)) {
-            Ok(f) => cmd.stderr(f),
-            Err(e) => return failed(format!("cannot write in {}: {e}", work.display())),
-        };
-        let (status, spawn) = run(cx, cmd, CONVERT_TIMEOUT_SECS);
-        if let Err(e) = spawn {
-            return failed(format!("the converter did not start: {e}"));
-        }
-        finish(status, work)
+        convert_within(cx, main, work, Duration::from_secs(CONVERT_TIMEOUT_SECS))
     }
 }
 
-/// The engine's command line for one conversion.
-fn command(engine: &Path, main: &Path, work: &Path, cache: &Path, dumps: Option<&Path>) -> Command {
-    let mut cmd = crate::quiet_command(engine);
-    cmd.arg("convert")
-        .arg(main)
-        .arg("--out")
-        .arg(work.join(OUT))
-        .arg("--log")
-        .arg(work.join(LOG))
-        .args(["-b", crate::engine::BUNDLE_URL])
-        .arg("--cache")
-        .arg(cache)
-        .arg("-C");
-    if let Some(d) = dumps {
-        cmd.arg("--dumps").arg(d);
+/// Run the engine's conversion of `main` into `work`, killed after
+/// `deadline` or on [`cancel`].
+fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Conversion {
+    let failed = |why: String| Conversion {
+        html: Err(why),
+        errors: Vec::new(),
+        log: String::new(),
+    };
+    let cfg = cx.engine();
+    let engine = match cfg.require_exe() {
+        Ok(p) => p,
+        Err(e) => return failed(e),
+    };
+    let cache = crate::engine::cache_dir(cx.dirs());
+    if let Err(e) = std::fs::create_dir_all(&cache) {
+        return failed(format!("engine cache unreachable: {e}"));
     }
-    cmd.env("TECTONIC_CACHE_DIR", cache)
-        .env("MALEFICIUM_CACHED_ONLY", "1")
-        .current_dir(main.parent().unwrap_or(Path::new(".")))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    cmd
+    let reg = cx.converts();
+    let id = reg.next.fetch_add(1, Ordering::Relaxed);
+    let token = CancelToken::new();
+    reg.live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((id, token.clone()));
+    let mut reason = None;
+    let ended = proc::run(
+        &spec(engine, main, work, &cache, cfg),
+        deadline,
+        &token,
+        &mut |stream, line| {
+            if stream == Stream::Stderr
+                && let Some(why) = line.strip_prefix("error:")
+            {
+                reason = Some(why.trim().to_string());
+            }
+            ControlFlow::Continue(())
+        },
+    );
+    reg.live
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(i, _)| *i != id);
+    let status = match ended {
+        Ended::Exited(s) if s.success() => JobStatus::Success,
+        Ended::Exited(_) => JobStatus::Failed,
+        Ended::TimedOut => JobStatus::TimedOut,
+        Ended::Cancelled | Ended::Stopped => JobStatus::Cancelled,
+        Ended::SpawnFailed(e) => return failed(e),
+        Ended::Updated(_) => return failed(String::from(proc::UPDATED)),
+    };
+    finish(status, reason, work)
+}
+
+/// The engine's run for one conversion.
+fn spec(engine: &Path, main: &Path, work: &Path, cache: &Path, cfg: &EngineCfg) -> ChildSpec {
+    let mut spec = ChildSpec::new(engine, main.parent().unwrap_or(Path::new(".")));
+    spec.args = vec![
+        "convert".into(),
+        main.into(),
+        "--out".into(),
+        work.join(OUT).into(),
+        "--log".into(),
+        work.join(LOG).into(),
+        "-b".into(),
+        crate::engine::BUNDLE_URL.into(),
+        "--cache".into(),
+        cache.into(),
+        "-C".into(),
+    ];
+    if let Some(d) = &cfg.dumps {
+        spec.args.extend([OsString::from("--dumps"), d.into()]);
+    }
+    spec.env = vec![
+        ("TECTONIC_CACHE_DIR".into(), cache.into()),
+        ("MALEFICIUM_CACHED_ONLY".into(), "1".into()),
+    ];
+    spec.precheck = cfg.precheck.clone();
+    spec
 }
 
 /// The dev tree's dumps in a debug build, where the engine has no resource
@@ -165,60 +200,9 @@ pub(crate) fn dev_dumps() -> Option<PathBuf> {
     dunce::canonicalize(tree.join("resources").join("dumps")).ok()
 }
 
-/// Spawn `cmd`, park the child where [`cancel`] finds it, wait up to
-/// `timeout_secs`. The status is `Cancelled` when someone took the child.
-fn run(cx: &Core, mut cmd: Command, timeout_secs: u64) -> (JobStatus, Result<(), String>) {
-    let child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return (JobStatus::Failed, Err(e.to_string())),
-    };
-    let reg = cx.converts();
-    let id = reg.next.fetch_add(1, Ordering::Relaxed);
-    let slot = Arc::new(Mutex::new(Some(child)));
-    reg.live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push((id, slot.clone()));
-    // Poll so a cancel can take the child between checks.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
-    let status = loop {
-        let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(child) = guard.as_mut() else {
-            break JobStatus::Cancelled;
-        };
-        match child.try_wait() {
-            Ok(Some(s)) => {
-                guard.take();
-                break if s.success() {
-                    JobStatus::Success
-                } else {
-                    JobStatus::Failed
-                };
-            }
-            Ok(None) if std::time::Instant::now() < deadline => {}
-            _ => {
-                let Some(mut c) = guard.take() else {
-                    break JobStatus::Cancelled;
-                };
-                // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-                let _ = c.kill();
-                // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the conversion reads as timed out regardless
-                let _ = c.wait();
-                break JobStatus::TimedOut;
-            }
-        }
-        drop(guard);
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
-    reg.live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|(i, _)| *i != id);
-    (status, Ok(()))
-}
-
-/// Read what a finished run left in `work`.
-fn finish(status: JobStatus, work: &Path) -> Conversion {
+/// Read what a finished run left in `work`; `reason` is the engine's last
+/// `error:` line.
+fn finish(status: JobStatus, reason: Option<String>, work: &Path) -> Conversion {
     let log = std::fs::read_to_string(work.join(LOG)).unwrap_or_default();
     let errors = log_errors(&log);
     let html = match status {
@@ -230,16 +214,7 @@ fn finish(status: JobStatus, work: &Path) -> Conversion {
         JobStatus::Cancelled | JobStatus::Running => {
             Err(String::from("the conversion was cancelled"))
         }
-        JobStatus::Failed => {
-            let stderr = std::fs::read_to_string(work.join(STDERR)).unwrap_or_default();
-            let why = stderr
-                .lines()
-                .rev()
-                .find(|l| l.starts_with("error:"))
-                .map(|l| l.trim_start_matches("error:").trim().to_string())
-                .unwrap_or_else(|| String::from("the converter failed"));
-            Err(why)
-        }
+        JobStatus::Failed => Err(reason.unwrap_or_else(|| String::from("the converter failed"))),
     };
     Conversion { html, errors, log }
 }
@@ -332,46 +307,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_command_is_cached_only_with_its_own_log_and_the_pinned_bundle() {
-        let cmd = command(
-            Path::new("/e/maleficium-engine"),
-            Path::new("/p/paper/main.tex"),
-            Path::new("/w"),
-            Path::new("/c"),
-            Some(Path::new("/d")),
+    fn the_run_is_cached_only_with_its_own_log_and_the_pinned_bundle() {
+        let exe = Path::new("/e/maleficium-engine");
+        let main = Path::new("/p/paper/main.tex");
+        let cfg = EngineCfg {
+            dumps: Some(PathBuf::from("/d")),
+            ..Default::default()
+        };
+        let spec = spec(exe, main, Path::new("/w"), Path::new("/c"), &cfg);
+        assert_eq!(spec.program, exe);
+        assert_eq!(spec.args[..2], ["convert", "/p/paper/main.tex"]);
+        let after = |flag: &str| &spec.args[spec.args.iter().position(|a| a == flag).unwrap() + 1];
+        assert_eq!(
+            after("--out"),
+            Path::new("/w").join("article.html").as_os_str()
         );
-        let args: Vec<String> = cmd
-            .get_args()
-            .map(|a| a.to_string_lossy().to_string())
-            .collect();
-        assert_eq!(args[..2], ["convert", "/p/paper/main.tex"]);
-        let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-        let in_w = |f: &str| Path::new("/w").join(f).to_string_lossy().to_string();
-        assert_eq!(after("--out"), in_w("article.html"));
-        assert_eq!(after("--log"), in_w("convert.log"));
+        assert_eq!(
+            after("--log"),
+            Path::new("/w").join("convert.log").as_os_str()
+        );
         assert_eq!(after("-b"), crate::engine::BUNDLE_URL);
         assert_eq!(after("--cache"), "/c");
         assert_eq!(after("--dumps"), "/d");
-        assert!(args.iter().any(|a| a == "-C"));
-        let env: Vec<_> = cmd.get_envs().collect();
-        for (k, v) in [
-            ("TECTONIC_CACHE_DIR", "/c"),
-            ("MALEFICIUM_CACHED_ONLY", "1"),
-        ] {
-            assert!(
-                env.iter()
-                    .any(|(ek, ev)| *ek == k && ev.map(|s| s.to_string_lossy() == v) == Some(true))
-            );
-        }
-        assert_eq!(cmd.get_current_dir(), Some(Path::new("/p/paper")));
-        let bare = command(
-            Path::new("/e/x"),
-            Path::new("/p/m.tex"),
+        assert!(spec.args.iter().any(|a| a == "-C"));
+        assert_eq!(
+            spec.env,
+            [
+                ("TECTONIC_CACHE_DIR".into(), "/c".into()),
+                ("MALEFICIUM_CACHED_ONLY".into(), "1".into())
+            ]
+        );
+        assert_eq!(spec.cwd, Path::new("/p/paper"));
+        let bare = super::spec(
+            exe,
+            main,
             Path::new("/w"),
             Path::new("/c"),
-            None,
+            &EngineCfg::default(),
         );
-        assert!(!bare.get_args().any(|a| a == "--dumps"));
+        assert!(!bare.args.iter().any(|a| a == "--dumps"));
     }
 
     #[test]
@@ -457,64 +431,73 @@ mod tests {
         d
     }
 
-    #[cfg(unix)]
-    fn sh(script: &str) -> Command {
-        let mut c = Command::new("sh");
-        c.args(["-c", script]);
-        c
+    /// A core whose engine is the fake, and a paper folder (with its main
+    /// file and work dir) whose conversions play `script`.
+    fn scripted(name: &str, script: &str) -> (Core, PathBuf, PathBuf) {
+        let cx = Core::new(crate::CoreConfig {
+            dirs: crate::Dirs::scratch(),
+            engine: EngineCfg {
+                exe: Some(crate::testing::fake_engine()),
+                ..Default::default()
+            },
+        });
+        let paper = work(name);
+        std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
+        let w = paper.join("work");
+        std::fs::create_dir_all(&w).unwrap();
+        (cx, paper.join("main.tex"), w)
     }
 
-    #[cfg(unix)]
+    const HANG: &str = r#"{"convert": [{"hang": "pipes-open"}]}"#;
+
     #[test]
-    fn a_hung_child_is_killed_at_the_timeout() {
-        let cx = Core::default();
-        let t = std::time::Instant::now();
-        let (status, spawned) = run(&cx, sh("sleep 30"), 1);
-        assert!(spawned.is_ok());
-        assert_eq!(status, JobStatus::TimedOut);
+    fn a_hung_conversion_is_killed_at_the_deadline() {
+        let (cx, main, w) = scripted("hang", HANG);
+        let t = Instant::now();
+        let c = convert_within(&cx, &main, &w, Duration::from_secs(1));
+        assert!(c.html.unwrap_err().contains("was stopped"));
         assert!(t.elapsed().as_secs() < 10);
         assert!(cx.converts().live.lock().unwrap().is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn cancel_reaches_a_running_conversion() {
-        let cx = Core::default();
+        let (cx, main, w) = scripted("cancel", HANG);
         assert!(cancel(&cx).is_err(), "nothing runs yet");
         let c2 = cx.clone();
-        let h = std::thread::spawn(move || run(&c2, sh("sleep 30"), 60).0);
-        let t = std::time::Instant::now();
+        let h = std::thread::spawn(move || Engine.convert(&c2, &main, &w));
+        let t = Instant::now();
         while cx.converts().live.lock().unwrap().is_empty() {
-            assert!(t.elapsed().as_secs() < 10, "the child never registered");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert!(
+                t.elapsed().as_secs() < 10,
+                "the conversion never registered"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(cancel(&cx).unwrap(), "cancelled");
-        assert_eq!(h.join().unwrap(), JobStatus::Cancelled);
+        assert!(h.join().unwrap().html.unwrap_err().contains("cancelled"));
         assert!(t.elapsed().as_secs() < 10);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_crash_is_an_error_with_the_engines_reason_and_the_log_errors() {
-        let w = work("crash");
-        std::fs::write(w.join(LOG), "Status:conversion:3\nFatal:boom it broke\n").unwrap();
-        std::fs::write(
-            w.join(STDERR),
-            "noise\nerror: conversion failed (Status:conversion:3)\n",
-        )
-        .unwrap();
-        let cx = Core::default();
-        let (status, _) = run(&cx, sh("exit 1"), 10);
-        let c = finish(status, &w);
+        let (cx, main, w) = scripted(
+            "crash",
+            concat!(
+                r#"{"convert": [{"write": {"path": "{log}", "text": "Status:conversion:3\nFatal:boom it broke\n"}}, {"err": "noise"}, {"err": "error: conversion failed (Status:conversion:3)"}, {"exit": 1}]}"#,
+                "\n",
+                r#"{"convert": [{"abort": true}]}"#,
+            ),
+        );
+        let c = Engine.convert(&cx, &main, &w);
         assert_eq!(
             c.html.unwrap_err(),
             "conversion failed (Status:conversion:3)"
         );
         assert_eq!(c.errors, ["Fatal:boom it broke"]);
-        let (status, _) = run(&cx, sh("kill -SEGV $$"), 10);
         assert!(
-            finish(status, &w).html.is_err(),
-            "a signal is a failure, not a hang"
+            Engine.convert(&cx, &main, &w).html.is_err(),
+            "a crash is a failure, not a hang"
         );
     }
 
@@ -523,19 +506,19 @@ mod tests {
         let w = work("ok");
         std::fs::write(w.join(OUT), "<!doctype html><p>x</p>").unwrap();
         std::fs::write(w.join(LOG), "Status:conversion:1\nWarning:a\n").unwrap();
-        let c = finish(JobStatus::Success, &w);
+        let c = finish(JobStatus::Success, None, &w);
         assert_eq!(c.html.unwrap(), "<!doctype html><p>x</p>");
         assert!(c.errors.is_empty());
         std::fs::remove_file(w.join(OUT)).unwrap();
-        assert!(finish(JobStatus::Success, &w).html.is_err());
+        assert!(finish(JobStatus::Success, None, &w).html.is_err());
         assert!(
-            finish(JobStatus::TimedOut, &w)
+            finish(JobStatus::TimedOut, None, &w)
                 .html
                 .unwrap_err()
                 .contains("300s")
         );
         assert!(
-            finish(JobStatus::Cancelled, &w)
+            finish(JobStatus::Cancelled, None, &w)
                 .html
                 .unwrap_err()
                 .contains("cancelled")
