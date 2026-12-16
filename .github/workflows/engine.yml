@@ -166,10 +166,12 @@ jobs:
           if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum; }; else sum() { shasum -a 256; }; fi
           # Sums of the content: latexml writes the entries in hash order and
           # records the minute of the dump in texsys.aux_contents, so two runs
-          # of one engine differ byte for byte.
+          # of one engine differ byte for byte. \l__file_full_name_tl holds the
+          # last file looked up, /dev/null (/dev/null.tex on Windows), and is
+          # overwritten by the next lookup.
           for f in plain.*.dump.txt latex.*.dump.txt texlive.*.version; do
             [ -r "$f" ] || { echo "::error::no $f"; exit 1; }
-            printf '%s  %s\n' "$(grep -v $'^V\ttexsys\\.aux_contents\t' "$f" | LC_ALL=C sort | sum | cut -d' ' -f1)" "$f"
+            printf '%s  %s\n' "$(grep -v -e $'^V\ttexsys\\.aux_contents\t' -e $'^M\t\\\\l__file_full_name_tl\t' "$f" | LC_ALL=C sort | sum | cut -d' ' -f1)" "$f"
           done | sort -k2 > "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
           cat "$RUNNER_TEMP/dumps-sums-$TRIPLE.txt"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
