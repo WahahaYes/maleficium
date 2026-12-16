@@ -12,10 +12,8 @@ use maleficium_core as core;
 mod describe;
 mod params;
 mod tools;
-mod views;
 
 pub use params::WidgetCheckOut;
-use views::{UI_EXTENSION, view_resource};
 
 #[cfg(test)]
 mod tests;
@@ -31,29 +29,15 @@ pub(crate) struct Maleficium {
 #[tool_handler(name = "maleficium")]
 impl rmcp::ServerHandler for Maleficium {
     fn get_info(&self) -> rmcp::model::ServerConfig {
-        let mut extensions = rmcp::model::ExtensionCapabilities::new();
-        extensions.insert(UI_EXTENSION.to_string(), serde_json::Map::new());
         rmcp::model::ServerConfig::new(
             rmcp::model::ServerCapabilities::builder()
                 .enable_tools()
-                .enable_resources()
-                .enable_extensions_with(extensions)
                 .build(),
         )
         .with_server_info(rmcp::model::Implementation::new(
             "maleficium",
             env!("CARGO_PKG_VERSION"),
         ))
-    }
-
-    // Views are fetched by the URI a tool names, so they stay out of
-    // `resources/list` (the default empty list).
-    async fn read_resource(
-        &self,
-        request: rmcp::model::ReadResourceRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
-        Ok(rmcp::model::ReadResourceResult::new(vec![view_resource(&request.uri)?]).into())
     }
 }
 

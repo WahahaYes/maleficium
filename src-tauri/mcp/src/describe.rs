@@ -93,8 +93,7 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
             "document_structure",
             "definition",
         ]),
-        "sync_view" => Some(&["forward", "inverse", "snippet"]),
-        "sync_render" => Some(&["render"]),
+        "sync_view" => Some(&["forward", "inverse"]),
         "scaffold" => Some(&["list", "create", "add_interactive_package"]),
         "search" => Some(&["search", "find_files"]),
         "replace" => Some(&["preview", "apply", "undo"]),
@@ -177,14 +176,6 @@ pub(crate) fn action_notes(
         ("sync_view", "inverse") => (
             "inverse needs `main_rel` and `page`; `x` and `y` default to 0: the source file and line at that PDF position.",
             json!({"root_id": "agent", "action": "inverse", "main_rel": "main.tex", "page": 1, "x": 100.0, "y": 600.0}),
-        ),
-        ("sync_view", "snippet") => (
-            "snippet needs `main_rel` and exactly one target: tex_rel with line, label, or page. `with_image` adds the region as a PNG; images cost context.",
-            json!({"root_id": "agent", "action": "snippet", "main_rel": "main.tex", "label": "tab:results", "with_image": true}),
-        ),
-        ("sync_render", "render") => (
-            "render needs `main_rel` and `page`; `region` crops to a band, `scale` defaults to 2. App-only refresh for the View.",
-            json!({"root_id": "agent", "action": "render", "main_rel": "main.tex", "page": 1}),
         ),
         ("scaffold", "list") => (
             "list takes nothing: the bundled set plus the user's own, each with its main file.",
@@ -335,19 +326,11 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
         ),
         "sync_view" => (
             vec![
-                "Compile first (paper start, then poll): forward and inverse need the synctex file, snippet needs the pdf.",
-                "Prefer label targets for figures and tables; use with_image only for layout questions.",
+                "Compile first (paper start, then poll): forward and inverse need the synctex file.",
+                "forward finds the page a source line landed on; inverse finds the source behind a PDF position.",
             ],
-            vec![json!({"root_id": "agent", "action": "snippet", "main_rel": "main.tex", "label": "tab:results"})],
-            "Compile first, then read: forward and inverse need the synctex file, snippet needs the pdf. stale is true when sources changed after the compile; recompile and read again.".to_string(),
-        ),
-        "sync_render" => (
-            vec![
-                "The snippet View's own refresh; the model has no other use for it.",
-                "Scale clamps to 0.5..3; region crops to a full-width band in pdf points.",
-            ],
-            vec![json!({"root_id": "agent", "action": "render", "main_rel": "main.tex", "page": 1})],
-            "No state: renders the named page at call time. The model reads page images through sync_view snippet with_image instead.".to_string(),
+            vec![json!({"root_id": "agent", "action": "forward", "main_rel": "main.tex", "tex_rel": "main.tex", "line": 10})],
+            "Compile first, then read: forward and inverse need the synctex file. Recompile after editing sources and read again.".to_string(),
         ),
         "scaffold" => (
             vec![

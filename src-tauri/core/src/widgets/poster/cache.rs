@@ -1057,6 +1057,10 @@ impl PosterRenderer for ProcessRenderer {
         if reqs.is_empty() {
             return Vec::new();
         }
+        // The core's stale-install check, which every child runs first.
+        if cx.engine().precheck.as_ref().and_then(|p| p()).is_some() {
+            return all(String::from(crate::proc::UPDATED));
+        }
         if !display_available() {
             return all(String::from(NO_DISPLAY));
         }

@@ -21,18 +21,21 @@ pub mod liveeq;
 pub mod mainfile;
 pub mod outputs;
 pub mod param_owners;
+pub mod proc;
+pub mod raster;
 pub mod reader_style;
 pub mod reflow;
 pub mod replace;
 pub mod runtime_author;
 pub mod runtimes;
 pub mod search;
-pub mod snippet;
 pub mod structure;
 pub mod synctex;
 pub mod templates;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 pub mod theme;
 pub mod watch;
 pub mod widget_approval;
@@ -119,11 +122,23 @@ pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-/// The engine binary and the format dumps it is handed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The engine binary, the format dumps it is handed, and the stale-install
+/// check every engine child runs first ([`Core::new`] sets it).
+#[derive(Clone, Default)]
 pub struct EngineCfg {
     pub exe: Option<PathBuf>,
     pub dumps: Option<PathBuf>,
+    pub precheck: Option<proc::Precheck>,
+}
+
+impl std::fmt::Debug for EngineCfg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineCfg")
+            .field("exe", &self.exe)
+            .field("dumps", &self.dumps)
+            .field("precheck", &self.precheck.is_some())
+            .finish()
+    }
 }
 
 impl EngineCfg {
@@ -134,6 +149,7 @@ impl EngineCfg {
         Self {
             exe: env_path("MFW_ENGINE").or_else(engine_beside_exe),
             dumps: env_path("MFW_DUMPS").or_else(reflow::convert::dev_dumps),
+            precheck: None,
         }
     }
 
@@ -154,7 +170,7 @@ fn engine_beside_exe() -> Option<PathBuf> {
 }
 
 /// What a [`Core`] is built from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CoreConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
@@ -214,7 +230,18 @@ struct State {
 }
 
 impl Core {
-    pub fn new(config: CoreConfig) -> Self {
+    /// A session over `config`. Records the [`proc::Identity`] of this
+    /// executable and the engine, and puts its check into the engine config
+    /// (the poster child reads it there too).
+    pub fn new(mut config: CoreConfig) -> Self {
+        let exe = std::env::current_exe().ok();
+        let files: Vec<&Path> = exe
+            .as_deref()
+            .into_iter()
+            .chain(config.engine.exe.as_deref())
+            .collect();
+        let identity = proc::Identity::record(&files);
+        config.engine.precheck = Some(Arc::new(move || identity.changed()));
         Self(Arc::new(State {
             config,
             sessions: Default::default(),

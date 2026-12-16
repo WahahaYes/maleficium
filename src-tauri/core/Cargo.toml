@@ -30,7 +30,8 @@ base64 = "0.23.1"
 # Poster snapshots are decoded to check they are sane, non-blank and
 # theme-responsive; only decoding is used, never encoding.
 png = "0.18.1"
-# Renders pdf pages for snippets. No embedded fonts: Tectonic embeds every font.
+# Rasterizes pdf pages (src/raster.rs: figure pdfs, widget crops). No
+# embedded fonts: Tectonic embeds every font.
 hayro = { version = "0.9", default-features = false }
 # The core-owned file watcher (notify thread per session root). No Tauri.
 notify = "9"
@@ -38,6 +39,18 @@ jsonschema = { version = "0.64", default-features = false }
 # The reader's sanitizer and article post-processing parse HTML with
 # html5ever through this DOM (already in the tree via tauri-utils).
 dom_query = { version = "0.30", default-features = false }
+
+# Tree kill: the child's process group.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.189"
+
+# Tree kill: a kill-on-close job object; CREATE_NO_WINDOW.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [build-dependencies]
 serde_json = "1.0.151"
