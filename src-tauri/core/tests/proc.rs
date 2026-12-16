@@ -220,7 +220,7 @@ fn a_replaced_engine_gives_updated_and_spawns_nothing() {
     let next = dir.join("next");
     std::fs::copy(FAKE, &next).unwrap();
     std::fs::OpenOptions::new()
-        .append(true)
+        .write(true)
         .open(&next)
         .unwrap()
         .set_len(std::fs::metadata(FAKE).unwrap().len() + 1)

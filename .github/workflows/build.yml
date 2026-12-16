@@ -1,12 +1,16 @@
-# Release packages for every platform, built, smoked, and tested the same way
-# on each OS's own runner. Every job runs the same three commands:
-#   sh scripts/package.sh --out out      build this host's packages
-#   python e2e/package-smoke.py out      install them, compile through the
-#                                        installed engine, check the first
-#                                        launch
-#   npm run check:platform               path tests, clippy, cargo test (lint,
-#                                        format, types and vitest run once, in
-#                                        the precommit and fast_check jobs)
+# The always-on checks, then release packages for every platform, built and
+# smoked the same way on each OS's own runner.
+#   lint     every prek hook (formatters, clippy, necro), gitleaks, commit
+#            messages, hardcoded versions
+#   rust     fmt, clippy, the fake engine, cargo test (default members: no
+#            app, no engine), clippy for Windows
+#   native   cargo test -p maleficium-core and the path vitest files on
+#            Windows and macOS; no system libraries, no engine
+#   web      vitest
+#   package  sh scripts/package.sh --out out, then
+#            python e2e/package-smoke.py out (install, compile through the
+#            installed engine, check the first launch); Linux also clippies
+#            the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -69,8 +73,9 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # What can differ by platform: the app and engine builds, packaging,
-            # the install smoke, the toolchain pins, and the TS path layer.
+            # What can differ by platform in the packages: the app and engine
+            # builds, packaging, the install smoke and the toolchain pins (the
+            # native job covers core and the TS path layer on every PR).
             platform:
               - 'src-tauri/**'
               - 'Cargo.toml'
@@ -83,8 +88,6 @@ jobs:
               - 'scripts/linux-deps.txt'
               - 'scripts/linux-engine-deps.txt'
               - 'e2e/package-smoke.py'
-              - 'src/lib/paths.ts'
-              - 'src/lib/fs-provider*'
               - 'rust-toolchain.toml'
               - 'package-lock.json'
               - '.github/workflows/**'
@@ -127,20 +130,18 @@ jobs:
           fi
           echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
 
-  # Every hook except clippy (heavy; the package jobs run it in
-  # npm run check), as the first and cheapest gate: the other jobs wait for
+  # Every hook as the first gate: package, e2e and fixture_papers wait for
   # it. Formatters rewrite files, so a hook that changes anything fails here.
-  precommit:
+  lint:
     needs: [changes]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       GITLEAKS_VERSION: 8.30.1
-      # The necro rust/* checks clippy the engine workspace too, whose
+      # necro's rust/* checks clippy the engine workspace too, whose
       # kpathsea crate needs libkpathsea or a kpsewhich at build time. The
       # product ships no TeX distribution, so build without either, as
-      # scripts/build-engine.sh does; the package jobs never clippy the
-      # engine, which is why the Linux package lists need no TeX in them.
+      # scripts/build-engine.sh does.
       KPATHSEA_SKIP_TOOLCHAIN_CHECK: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,11 +152,12 @@ jobs:
           enable-cache: false
       - name: Install prek (the hook runner; the pin lives here)
         run: uv tool install "prek==0.5.10"
-      # Toolchains, system libraries, npm and the engine in one step. The
-      # necro rust/* checks link through pkg-config (gio-2.0/glib-2.0), so
-      # the runner needs the same system libraries as the build; clippy's
-      # tauri build script needs the bundled engine binary, restored here
-      # before prek runs. fast_check needs neither.
+      # The cargo-clippy hook builds the default members only, but necro's
+      # rust/* checks run `cargo clippy --workspace` in every Cargo workspace
+      # the repo tracks: the root one with the app crate (WebKit through
+      # pkg-config, and tauri-build's externalBin needs the engine binary in
+      # src-tauri/binaries) and src-tauri/engine (the engine's C libraries).
+      # So this job keeps the system libraries, the engine's and the engine.
       - uses: ./.github/actions/setup
         with:
           save: ${{ needs.changes.outputs.save }}
@@ -173,7 +175,7 @@ jobs:
         # gitleaks scans staged changes, which CI has none of; it runs below
         # over the pushed commits instead.
         env:
-          SKIP: gitleaks,cargo-clippy
+          SKIP: gitleaks
         run: prek run --all-files --show-diff-on-failure
       - name: Prek cache save
         if: needs.changes.outputs.save == 'true' && steps.prek-cache.outputs.cache-hit != 'true'
@@ -204,8 +206,95 @@ jobs:
             prek run no-ai-attribution --hook-stage commit-msg --commit-msg-filename "$RUNNER_TEMP/msg" || { echo "bad message in $sha"; exit 1; }
           done
 
+  # The Rust gate on Linux, at the root's default members: no app crate, so
+  # no WebKit and no engine.
+  rust:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # No debug info: most of the cache entry, and no test needs it.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Windows target is for the cross-clippy below; this job's rust
+      # cache entry is its own.
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-npm: 'false'
+          with-engine: 'false'
+          with-engine-toolchain: 'false'
+          rust-targets: x86_64-pc-windows-gnu
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests (make test-rust)
+        run: make test-rust
+      # The default members linted as Windows code on every PR, so Unix-only
+      # path code fails here as well as in native. None has a C build script,
+      # so all of them cross-check from Linux.
+      - name: Clippy for Windows (default members)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --target x86_64-pc-windows-gnu -p maleficium-core -p mfw-cli -p maleficium-mcp -p maleficium-structure -p maleficium-events -p maleficium-index -- -D warnings
+
+  # What can differ by OS without the app or the engine: core's process and
+  # path code, and the TS path layer. The steps are make test-native's
+  # (Windows runners have no make). Only the app's Rust toolchain and npm.
+  native:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    name: native-${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-engine: 'false'
+          with-engine-toolchain: 'false'
+          save: ${{ needs.changes.outputs.save }}
+          rust-save: ${{ needs.changes.outputs.save }}
+      - name: Fake engine
+        run: cargo build -p maleficium-core --bin fake-engine
+      - name: Core tests
+        run: cargo test -p maleficium-core
+      - name: Path tests (vitest)
+        if: ${{ !cancelled() }}
+        run: npm run test:paths
+
+  web:
+    needs: [changes]
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          with-system-deps: 'false'
+          with-rust: 'false'
+          with-engine: 'false'
+          save: ${{ needs.changes.outputs.save }}
+      - name: Unit tests
+        run: npx vitest run
+
   package:
-    needs: [changes, precommit]
+    needs: [changes, lint]
     if: needs.changes.outputs.src == 'true'
     name: ${{ matrix.artifact }}
     strategy:
@@ -218,7 +307,7 @@ jobs:
     # rebuild every dependency, so they cannot share a cache.
     env:
       MALEFICIUM_LTO: ${{ startsWith(github.ref, 'refs/tags/v') && 'full' || 'thin' }}
-      # No debug info in the platform checks' debug build, as in e2e: it is
+      # No debug info in the Linux leg's clippy and e2e's debug build: it is
       # most of each package cache.
       CARGO_PROFILE_DEV_DEBUG: '0'
     defaults:
@@ -338,11 +427,11 @@ jobs:
           # the image's archive and security hosts (ignored elsewhere).
           APT_MIRROR: http://azure.archive.ubuntu.com/ubuntu
         run: python e2e/package-smoke.py out
-      # Lint, format, types and vitest run once, in precommit and fast_check;
-      # here only what can differ by platform: path handling and the Rust crates.
-      - name: Platform checks (path tests, clippy, cargo test)
-        if: ${{ !cancelled() }}
-        run: npm run check:platform
+      # The app crate, left out of the default members that lint and rust
+      # check: only here are WebKit and the engine already in place.
+      - name: Clippy (app crate)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo clippy -p maleficium --all-targets -- -D warnings
       - name: Upload smoke and engine logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -353,52 +442,8 @@ jobs:
             ${{ runner.temp }}/smoke-logs/*.log
           if-no-files-found: ignore
 
-  fast_check:
-    needs: [changes, precommit]
-    if: needs.changes.outputs.src == 'true' && !inputs.skip_tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      # No debug info, as in the package job: clippy only type-checks, and
-      # the build scripts' debug info is most of the cache entry.
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # npm, and Rust with the Windows target for the clippy step below. No
-      # system libraries or engine: neither the cross check nor vitest links
-      # anything. The rust cache is this job's own entry (its artifacts are
-      # for the Windows target, which no other job builds), seeded by saving runs.
-      - uses: ./.github/actions/setup
-        with:
-          with-system-deps: 'false'
-          with-engine: 'false'
-          rust-targets: x86_64-pc-windows-gnu
-          save: ${{ needs.changes.outputs.save }}
-          rust-save: ${{ needs.changes.outputs.save }}
-      - name: Unit tests
-        run: npx vitest run --coverage
-      # The platform-neutral crates, linted as Windows code on every PR, so
-      # Unix-only path code fails here before the windows-x86_64 package job
-      # (which a PR runs only when it touches a platform path). The app crate
-      # is left out: its tauri build script needs the bundled engine. Every
-      # crate listed cross-checks from Linux; none has a C build script.
-      - name: Clippy for Windows (platform-neutral crates)
-        if: ${{ !cancelled() }}
-        working-directory: src-tauri
-        run: >-
-          cargo clippy --target x86_64-pc-windows-gnu -p maleficium-core -p maleficium-mcp -p maleficium-structure -p maleficium-events -p maleficium-index -- -D warnings
-      # Coverage is a signal, not a gate: a failed upload never fails the job.
-      - name: Upload coverage to Codecov
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
-        with:
-          files: ./coverage/lcov.info
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}
-
   fixture_papers:
-    needs: [changes, precommit]
+    needs: [changes, lint]
     if: needs.changes.outputs.fixtures == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -412,8 +457,8 @@ jobs:
           fetch-depth: 0
       # The sidecar links system libraries. No npm here: this job only
       # runs papers-run.py. Its debug build restores the Linux package job's
-      # rust cache entry (that job's platform checks build the same
-      # dependencies) and never saves.
+      # rust cache entry (clippy metadata, so most crates still build cold)
+      # and never saves; 0.8b reshapes this job.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
@@ -449,7 +494,7 @@ jobs:
   # and runs them, locally too. Linux only, in a debug build (the poster run
   # needs the debug-only hanging runtime).
   e2e:
-    needs: [changes, precommit]
+    needs: [changes, lint]
     if: needs.changes.outputs.e2e == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -476,8 +521,9 @@ jobs:
           with-python: 'true'
           python-packages: 'jsonschema'
           save: ${{ needs.changes.outputs.save }}
-          # The Linux package job's entry, restore-only: its platform checks
-          # build the same debug dependencies, so e2e needs no entry of its own.
+          # The Linux package job's entry, restore-only. It holds clippy
+          # metadata, not debug builds, so this job's cargo build starts
+          # mostly cold; accepted until 0.10c deletes these harnesses.
           rust-shared-key: lto-thin-package
           rust-save: 'false'
       # The three display/PDF helpers install uncached: routing them through
@@ -536,7 +582,7 @@ jobs:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [precommit, package, fast_check, e2e, fixture_papers]
+    needs: [lint, rust, native, web, package, e2e, fixture_papers]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
@@ -581,7 +627,7 @@ jobs:
 
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, precommit, package, fast_check, e2e, fixture_papers, purge_caches]
+    needs: [changes, lint, rust, native, web, package, e2e, fixture_papers, purge_caches]
     if: always()
     steps:
       - name: Gate on source and fixture changes
@@ -608,17 +654,21 @@ jobs:
               *) echo "$1: $2"; FAIL=1 ;;
             esac
           }
-          echo "precommit: ${{ needs.precommit.result }}"
-          if [ "${{ needs.precommit.result }}" != "success" ]; then FAIL=1; fi
+          for job in "changes ${{ needs.changes.result }}" "lint ${{ needs.lint.result }}"; do
+            echo "${job% *}: ${job#* }"
+            if [ "${job#* }" != success ]; then FAIL=1; fi
+          done
+          suite rust "${{ needs.rust.result }}"
+          suite native "${{ needs.native.result }}"
+          suite web "${{ needs.web.result }}"
           if [ "$SRC" != "true" ] && [ "$E2E" != "true" ] && [ "$FIX" != "true" ]; then
             echo "No source or fixture changes; CI passes by skip."
             exit $FAIL
           fi
           if [ "$SRC" = "true" ]; then
-            echo "package: ${{ needs.package.result }} fast_check: ${{ needs.fast_check.result }}"
+            echo "package: ${{ needs.package.result }}"
             if [ "${{ needs.package.result }}" = "cancelled" ]; then echo "package was cancelled: a job hit its timeout-minutes, not a test failure"; fi
             if [ "${{ needs.package.result }}" != "success" ]; then FAIL=1; fi
-            suite fast_check "${{ needs.fast_check.result }}"
           fi
           if [ "$E2E" = "true" ]; then
             suite e2e "${{ needs.e2e.result }}"
