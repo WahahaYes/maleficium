@@ -46,17 +46,14 @@ use super::{
 };
 use crate::Core;
 use crate::bundle::fold;
+use crate::proc::CancelToken;
 use crate::theme::Theme;
 use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Child;
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use typed_path::Utf8UnixPath;
 
 /// The project folder the app owns, beside the main file.
@@ -86,18 +83,16 @@ const HTML_TIMEOUT_MS: u64 = 5_000;
 pub trait PosterRenderer: Send + Sync {
     /// One result per request, in order.
     fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>>;
-    /// The compile's render: the renderer subprocess (if any) parks in
-    /// `slot` where cancel finds it, and `cancelled` stops the run. The
-    /// default runs [`render`](Self::render) to the end: renderers without
-    /// a subprocess cannot stop mid-request.
+    /// The compile's render: `cancel` stops the run and kills the renderer
+    /// subprocess, if any. The default runs [`render`](Self::render) to the
+    /// end: renderers without a subprocess cannot stop mid-request.
     fn render_cancel(
         &self,
         cx: &Core,
         reqs: &[PosterRequest],
-        slot: &Mutex<Option<Child>>,
-        cancelled: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Vec<Result<PosterOutcome, String>> {
-        let _ = (slot, cancelled);
+        let _ = cancel;
         self.render(cx, reqs)
     }
 }
@@ -302,7 +297,6 @@ enum Keyed {
 }
 
 fn keyed(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -310,12 +304,12 @@ fn keyed(
     theme: &Theme,
 ) -> Result<Keyed, String> {
     if w.kind == WidgetType::Custom {
-        return custom_keyed(base, cx, root_id, main_rel, w, theme);
+        return custom_keyed(cx, root_id, main_rel, w, theme);
     }
     let Some(target) = WidgetTarget::of(main_rel, w)? else {
         return poster_key(cx, root_id, main_rel, w, theme).map(|k| Keyed::Key(k, None));
     };
-    let checked = widget_approval::check_at(base, cx, root_id, &target)?;
+    let checked = widget_approval::check_widget_approval(cx, root_id, &target)?;
     Ok(match checked.status {
         WidgetApprovalStatus::Approved(_) => {
             let d = checked.snapshot.digest;
@@ -332,7 +326,6 @@ fn keyed(
 /// package, keyed only while the verdict is approved (approved at this
 /// digest, or an auto-covered change). Anything else gets no map entry.
 fn custom_keyed(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -349,7 +342,7 @@ fn custom_keyed(
         })
         .map(|v| v.id.clone())
         .collect();
-    let checked = widget_approval::check_runtime_at(base, cx, root_id, &reference, &users)?;
+    let checked = widget_approval::check_runtime(cx, root_id, &reference, &users)?;
     let approved = matches!(checked.status, Some(WidgetApprovalStatus::Approved(_)));
     if !approved {
         return Ok(match checked.status {
@@ -395,29 +388,21 @@ pub fn approvals_needed(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Vec<ApprovalRequired> {
-    approvals_needed_at(&widget_approval::store_base(), cx, root_id, main_rel)
-}
-
-/// [`approvals_needed`] against the approval store at `base`.
-pub(crate) fn approvals_needed_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Vec<ApprovalRequired> {
     let Ok(list) = widgets(cx, root_id, main_rel) else {
         return Vec::new();
     };
     list.widgets
         .iter()
         .filter_map(|w| WidgetTarget::of(main_rel, w).ok().flatten())
-        .filter_map(|t| match widget_approval::check_at(base, cx, root_id, &t) {
-            Ok(c) => match c.status {
-                WidgetApprovalStatus::ApprovalRequired(r) => Some(r),
-                WidgetApprovalStatus::Approved(_) => None,
+        .filter_map(
+            |t| match widget_approval::check_widget_approval(cx, root_id, &t) {
+                Ok(c) => match c.status {
+                    WidgetApprovalStatus::ApprovalRequired(r) => Some(r),
+                    WidgetApprovalStatus::Approved(_) => None,
+                },
+                Err(_) => None,
             },
-            Err(_) => None,
-        })
+        )
         .collect()
 }
 
@@ -704,7 +689,6 @@ struct Wanted<'w> {
 /// the user's approval (they get no poster and no map entry). `paper` is
 /// the compile's widget list and the theme its posters are keyed by.
 fn wanted<'w>(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -716,7 +700,7 @@ fn wanted<'w>(
     let mut pending = Vec::new();
     let (list, theme) = paper;
     for w in list.iter().filter(|w| auto(w)) {
-        match keyed(base, cx, root_id, main_rel, w, theme) {
+        match keyed(cx, root_id, main_rel, w, theme) {
             Ok(Keyed::Key(key, digest)) => want.push(Wanted {
                 widget: w,
                 png: c.png(&key),
@@ -772,51 +756,29 @@ pub fn before_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
-    before_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
+    before_compile_inner(cx, root_id, main_rel, say, None)
 }
 
-/// [`before_compile`] against the approval store at `base`.
-pub(crate) fn before_compile_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) -> usize {
-    before_compile_inner(base, cx, root_id, main_rel, say, None, None)
-}
-
-/// [`before_compile`] for a compile job: the renderer subprocess parks in
-/// `slot` and stops on `cancelled`, so a cancel in the poster phase still
-/// reaches the compile. Returns 0 once cancelled, so no second engine run
-/// follows a cancelled poster phase.
+/// [`before_compile`] for a compile job: the renderer subprocess stops on
+/// `cancel`, so a cancel in the poster phase still reaches the compile.
+/// Returns 0 once cancelled, so no second engine run follows a cancelled
+/// poster phase.
 pub fn before_compile_job(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> usize {
-    before_compile_inner(
-        &widget_approval::store_base(),
-        cx,
-        root_id,
-        main_rel,
-        say,
-        Some(slot),
-        Some(cancelled),
-    )
+    before_compile_inner(cx, root_id, main_rel, say, Some(cancel))
 }
 
 fn before_compile_inner(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
-    slot: Option<&Mutex<Option<Child>>>,
-    cancelled: Option<&AtomicBool>,
+    cancel: Option<&CancelToken>,
 ) -> usize {
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
         return 0;
@@ -825,15 +787,7 @@ fn before_compile_inner(
         return 0;
     };
     let c = Cache::at(&o.dir);
-    let (want, pending) = wanted(
-        base,
-        cx,
-        root_id,
-        main_rel,
-        (&list.widgets, &theme),
-        &c,
-        say,
-    );
+    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
     for r in &pending {
         say(approval_line(r));
     }
@@ -876,9 +830,9 @@ fn before_compile_inner(
                 reqs.len()
             )),
             Some(r) => {
-                let results = match (slot, cancelled) {
-                    (Some(slot), Some(cancelled)) => r.render_cancel(cx, &reqs, slot, cancelled),
-                    _ => r.render(cx, &reqs),
+                let results = match cancel {
+                    Some(cancel) => r.render_cancel(cx, &reqs, cancel),
+                    None => r.render(cx, &reqs),
                 };
                 for (w, res) in missing.iter().zip(results) {
                     match res {
@@ -902,7 +856,7 @@ fn before_compile_inner(
     }
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
-    if cancelled.is_some_and(|c| c.load(Ordering::SeqCst)) {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
         return 0;
     }
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
@@ -932,17 +886,6 @@ pub fn after_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) {
-    after_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
-}
-
-/// [`after_compile`] against the approval store at `base`.
-pub(crate) fn after_compile_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) {
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
         return;
     };
@@ -953,15 +896,7 @@ pub(crate) fn after_compile_at(
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
         return;
     };
-    let (want, _) = wanted(
-        base,
-        cx,
-        root_id,
-        main_rel,
-        (&list.widgets, &theme),
-        &c,
-        say,
-    );
+    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
     let map = entries(&want, &guards, say);
     let job = job_of(&o.main_file);
@@ -1000,29 +935,10 @@ pub fn cached_poster(
     w: &Widget,
     theme: &Theme,
 ) -> Option<PathBuf> {
-    cached_poster_at(
-        &widget_approval::store_base(),
-        cx,
-        root_id,
-        main_rel,
-        w,
-        theme,
-    )
-}
-
-/// [`cached_poster`] against the approval store at `base`.
-pub(crate) fn cached_poster_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    w: &Widget,
-    theme: &Theme,
-) -> Option<PathBuf> {
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, _) = keyed(base, cx, root_id, main_rel, w, theme).ok()? else {
+    let Keyed::Key(key, _) = keyed(cx, root_id, main_rel, w, theme).ok()? else {
         return None;
     };
     let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
@@ -1050,8 +966,7 @@ pub(crate) fn map_key_for(
 /// The current cache key of a custom widget, or None when it has none
 /// (an explicit poster, an unapproved runtime, a missing or invalid
 /// package, or a bind error).
-pub(crate) fn custom_key_now_at(
-    base: &Path,
+pub(crate) fn custom_key_now(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -1061,8 +976,7 @@ pub(crate) fn custom_key_now_at(
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, Some(digest)) = custom_keyed(base, cx, root_id, main_rel, w, theme).ok()?
-    else {
+    let Keyed::Key(key, Some(digest)) = custom_keyed(cx, root_id, main_rel, w, theme).ok()? else {
         return None;
     };
     Some((key, digest))
@@ -1118,17 +1032,14 @@ fn display_available() -> bool {
 
 impl PosterRenderer for ProcessRenderer {
     fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
-        let slot = Mutex::new(None);
-        let cancelled = AtomicBool::new(false);
-        self.render_cancel(cx, reqs, &slot, &cancelled)
+        self.render_cancel(cx, reqs, &CancelToken::new())
     }
 
     fn render_cancel(
         &self,
         cx: &Core,
         reqs: &[PosterRequest],
-        slot: &Mutex<Option<Child>>,
-        cancelled: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Vec<Result<PosterOutcome, String>> {
         let all = |e: String| -> Vec<Result<PosterOutcome, String>> {
             reqs.iter().map(|_| Err(e.clone())).collect()
@@ -1147,16 +1058,16 @@ impl PosterRenderer for ProcessRenderer {
             Ok(r) => r,
             Err(e) => return all(e),
         };
-        run_process(&self.exe, &root, reqs, slot, cancelled).unwrap_or_else(all)
+        run_process(&self.exe, cx.dirs(), &root, reqs, cancel).unwrap_or_else(all)
     }
 }
 
 fn run_process(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     reqs: &[PosterRequest],
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
     let mut lines = Vec::with_capacity(reqs.len());
     for r in reqs {
@@ -1167,24 +1078,28 @@ fn run_process(
         .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
         .sum::<u64>()
         + PROCESS_SLACK_MS;
-    run_lines(exe, root, lines, budget, slot, cancelled)
+    run_lines(exe, dirs, root, lines, budget, cancel)
 }
 
 /// Runs the headless renderer over `root` with one request per line, and
-/// reads one outcome per line within `budget` ms.
+/// reads one outcome per line within `budget` ms. The child gets `dirs`
+/// through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the same approvals
+/// and compile outputs as this process.
 fn run_lines(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     lines: Vec<String>,
     budget: u64,
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
     use std::io::{BufRead, Write};
     use std::process::Stdio;
     let mut child = crate::quiet_command(exe)
         .arg("--render-posters")
         .arg(root)
+        .env("MFW_DATA_DIR", dirs.data())
+        .env("MFW_CACHE_DIR", dirs.cache())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1213,16 +1128,10 @@ fn run_lines(
         }
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget);
-    // The renderer parks in the compile's child slot: a cancel between
-    // engine runs kills it like an engine child. Plain kill and wait, as
-    // for the engine.
-    slot.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .replace(child);
     let mut out = Vec::with_capacity(lines.len());
     let mut stopped = false;
     while out.len() < lines.len() {
-        if cancelled.load(Ordering::SeqCst) {
+        if cancel.is_cancelled() {
             stopped = true;
             break;
         }
@@ -1247,15 +1156,11 @@ fn run_lines(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    // A cancel takes the child from the slot and reaps it; otherwise it is
-    // still parked here.
-    if let Some(mut parked) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-        let _ = parked.kill();
-        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
-        let _ = parked.wait();
-    }
-    let unanswered = if stopped || cancelled.load(Ordering::SeqCst) {
+    // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
+    let _ = child.kill();
+    // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
+    let _ = child.wait();
+    let unanswered = if stopped || cancel.is_cancelled() {
         "compile cancelled"
     } else {
         "the poster renderer stopped before answering"

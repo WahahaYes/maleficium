@@ -697,15 +697,10 @@ fn no_tool_can_approve_revoke_or_change_auto_approval() {
     let src = include_str!("lib.rs");
     for f in [
         "approve",
-        "approve_at",
         "revoke",
-        "revoke_at",
         "set_auto_approve",
-        "set_auto_at",
         "decide_runtime",
-        "decide_runtime_at",
         "review_runtime",
-        "review_runtime_at",
     ] {
         let call = format!("widget_approval::{f}(");
         assert!(!src.contains(&call), "the MCP crate calls {call}");
@@ -810,7 +805,7 @@ fn synctex_adapters_reject_identically() {
     let canon = dunce::canonicalize(&dir).unwrap();
     core::grant_root(cx, "sym", &canon.to_string_lossy()).unwrap();
     // A compiled output, so tex_rel validation is reached.
-    let out = core::main_outputs(&canon.join("main.tex")).unwrap();
+    let out = core::main_outputs(cx.dirs().cache(), &canon.join("main.tex")).unwrap();
     std::fs::create_dir_all(&out.outdir).unwrap();
     std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
     let cases: &[(&str, &str, &str)] = &[

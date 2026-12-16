@@ -85,7 +85,8 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
-- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`, then `npm run check:platform`. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch. (`check:platform` covers only what can differ per OS; lint, format, types and the full vitest run already ran once in the precommit and fast_check jobs.)
+- Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally.
+- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs the interactive-papers suites on Linux, the same way `scripts/ci-e2e.sh` runs them locally.
 - Changed vendored papers and examples are recompiled.
 - A final `ci` job passes only if every job the change needed passed.

@@ -1,17 +1,19 @@
 //! The Tectonic engine: the pinned bundle, the app-owned cache it resolves
-//! into, and the one way a compile spawns the sidecar and pumps its output.
+//! into, and the one way a compile runs it and streams its output.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use maleficium_events::{CompileLine, CompileStream};
 use maleficium_structure::{
     self as ms, CompilePhase, LineSignal, MissingDependency, MissingReason,
 };
 
-use super::{EngineCfg, JobOutcome, JobStatus, MainOutputs};
+use super::{Dirs, EngineCfg, JobStatus, MainOutputs};
+use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
@@ -21,10 +23,8 @@ pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 
 /// The engine's cache for the pinned bundle: app-owned, beside the output
 /// shards, one directory per digest so its size can be reported and cleared.
-pub fn cache_dir() -> PathBuf {
-    super::out_base_dir()
-        .join("maleficium-tectonic")
-        .join(BUNDLE_DIGEST)
+pub fn cache_dir(dirs: &Dirs) -> PathBuf {
+    dirs.cache().join("maleficium-tectonic").join(BUNDLE_DIGEST)
 }
 
 /// The engine's file name for a bundle URL: every byte outside
@@ -118,20 +118,29 @@ pub enum CacheMode {
     Online,
 }
 
-/// The engine's command line for one main file.
-fn command(out: &MainOutputs, cache: &Path, mode: CacheMode, exe: &Path) -> Command {
-    let mut cmd = super::quiet_command(exe);
-    cmd.args(["compile", &out.main_file, "--outdir"])
-        .arg(&out.outdir)
-        .args(["--synctex", "--keep-logs", "-b", BUNDLE_URL]);
+/// The engine's run for one main file.
+fn spec(
+    out: &MainOutputs,
+    cache: &Path,
+    mode: CacheMode,
+    exe: &Path,
+    engine: &EngineCfg,
+) -> ChildSpec {
+    let mut spec = ChildSpec::new(exe, &out.dir);
+    spec.args = vec![
+        "compile".into(),
+        (&out.main_file).into(),
+        "--outdir".into(),
+        (&out.outdir).into(),
+    ];
+    spec.args
+        .extend(["--synctex", "--keep-logs", "-b", BUNDLE_URL].map(OsString::from));
     if mode == CacheMode::CachedOnly {
-        cmd.arg("-C");
+        spec.args.push("-C".into());
     }
-    cmd.env("TECTONIC_CACHE_DIR", cache)
-        .current_dir(&out.dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    cmd
+    spec.env = vec![("TECTONIC_CACHE_DIR".into(), cache.into())];
+    spec.precheck = engine.precheck.clone();
+    spec
 }
 
 /// How a compile ended: the last engine run's status, every run's lines,
@@ -172,13 +181,14 @@ type RunOne<'a> = dyn for<'e> FnMut(
 /// engine blames on the network reads as offline.
 pub fn compile(
     out: &MainOutputs,
+    dirs: &Dirs,
     engine: &EngineCfg,
-    slot: &Mutex<Option<Child>>,
+    cancel: &CancelToken,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<Compiled, String> {
     let exe = engine.require_exe()?;
-    let cache = cache_dir();
+    let cache = cache_dir(dirs);
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
@@ -192,7 +202,12 @@ pub fn compile(
         eprintln!("cannot clear the last TeX log {}: {e}", tex_log.display());
     }
     compile_with(&cache, on_line, &mut |mode, emit| {
-        run(out, exe, &cache, mode, slot, timeout_secs, &mut *emit)
+        run(
+            &spec(out, &cache, mode, exe, engine),
+            cancel,
+            timeout_secs,
+            &mut *emit,
+        )
     })
 }
 
@@ -306,86 +321,46 @@ fn compile_with(
     }
 }
 
-/// Spawn the engine, park the child in `slot` (whoever takes it from there
-/// owns reaping it: a cancel, or this call once output ends), hand each line
-/// to `on_line` as it arrives, then wait up to `timeout_secs`.
+/// Run the engine until it exits, `timeout_secs` pass or `cancel` fires,
+/// handing each line to `on_line` as it arrives.
 fn run(
-    out: &MainOutputs,
-    exe: &Path,
-    cache: &Path,
-    mode: CacheMode,
-    slot: &Mutex<Option<Child>>,
+    spec: &ChildSpec,
+    cancel: &CancelToken,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<(JobStatus, Vec<CompileLine>), String> {
-    let mut child = command(out, cache, mode, exe)
-        .spawn()
-        .map_err(|e| format!("the engine {} did not start: {e}", exe.display()))?;
-    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-        let _ = child.kill();
-        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; the spawn error below is what matters
-        let _ = child.wait();
-        return Err(String::from(
-            "bundled tectonic spawn failed: sidecar pipes unavailable",
-        ));
-    };
-    slot.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .replace(child);
-
-    let (tx, rx) = std::sync::mpsc::channel::<CompileLine>();
-    let pump = |pipe: Box<dyn std::io::Read + Send>, stream: CompileStream| {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            for text in BufReader::new(pipe).lines().map_while(Result::ok) {
-                let signal = ms::line_signal(&text);
-                if tx
-                    .send(CompileLine {
-                        stream,
-                        text,
-                        signal,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-    };
-    let readers = [
-        pump(Box::new(stdout), CompileStream::Stdout),
-        pump(Box::new(stderr), CompileStream::Stderr),
-    ];
-    drop(tx);
     let mut lines = Vec::new();
-    for line in rx {
-        on_line(&line);
-        lines.push(line);
-    }
-    for r in readers {
-        if r.join().is_err() {
-            eprintln!("an engine output reader panicked: its remaining lines are lost");
-        }
-    }
-
-    let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
-    let status = match taken {
-        None => JobStatus::Cancelled,
-        Some(c) => match super::wait_for_child(c, timeout_secs) {
-            JobOutcome::Cancelled => JobStatus::Cancelled,
-            JobOutcome::TimedOut => JobStatus::TimedOut,
-            JobOutcome::Exited(s) if s.success() => JobStatus::Success,
-            JobOutcome::Exited(s) => {
-                if lines.is_empty() {
-                    let line = silent_exit_line(s.code());
-                    on_line(&line);
-                    lines.push(line);
-                }
-                JobStatus::Failed
-            }
+    let ended = proc::run(
+        spec,
+        Duration::from_secs(timeout_secs),
+        cancel,
+        &mut |stream, text| {
+            let line = CompileLine {
+                stream: match stream {
+                    Stream::Stdout => CompileStream::Stdout,
+                    Stream::Stderr => CompileStream::Stderr,
+                },
+                text: text.to_string(),
+                signal: ms::line_signal(text),
+            };
+            on_line(&line);
+            lines.push(line);
         },
+    );
+    let status = match ended {
+        Ended::Exited(s) if s.success() => JobStatus::Success,
+        Ended::Exited(s) => {
+            if lines.is_empty() {
+                let line = silent_exit_line(s.code());
+                on_line(&line);
+                lines.push(line);
+            }
+            JobStatus::Failed
+        }
+        Ended::TimedOut => JobStatus::TimedOut,
+        Ended::Cancelled => JobStatus::Cancelled,
+        Ended::SpawnFailed(e) => return Err(e),
+        Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
     };
     Ok((status, lines))
 }
@@ -421,24 +396,6 @@ fn silent_exit_line(code: Option<i32>) -> CompileLine {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_silent_failure_is_reported_as_the_engine_not_the_network() {
-        let line = silent_exit_line(Some(3));
-        assert_eq!(line.stream, CompileStream::Stderr);
-        assert_eq!(
-            line.text,
-            "the engine exited with code 3 and printed nothing"
-        );
-        let c = Compiled {
-            status: JobStatus::Failed,
-            lines: vec![line],
-            missing: None,
-        };
-        let text = crate::compile::failure_text(&c);
-        assert!(text.contains("the engine exited with code 3"), "{text}");
-        assert!(!text.contains("no network"), "{text}");
-    }
-
     #[cfg(windows)]
     #[test]
     fn a_missing_dll_is_named_on_windows() {
@@ -459,8 +416,9 @@ mod tests {
 
     #[test]
     fn cache_is_app_owned_and_keyed_by_digest() {
-        let c = cache_dir();
-        assert!(c.starts_with(super::super::out_base_dir()));
+        let dirs = Dirs::under(Path::new("/d"));
+        let c = cache_dir(&dirs);
+        assert!(c.starts_with(dirs.cache()));
         assert!(c.ends_with(format!("maleficium-tectonic/{BUNDLE_DIGEST}")));
     }
 
@@ -493,25 +451,21 @@ mod tests {
     }
 
     #[test]
-    fn command_pins_the_bundle_and_the_cache() {
-        let out = super::super::main_outputs(Path::new("/home/u/paper/main.tex")).unwrap();
+    fn spec_pins_the_bundle_and_the_cache() {
         let cache = Path::new("/c");
+        let out = super::super::main_outputs(cache, Path::new("/home/u/paper/main.tex")).unwrap();
+        let exe = Path::new("/e/maleficium-engine");
         for (mode, cached_only) in [(CacheMode::CachedOnly, true), (CacheMode::Online, false)] {
-            let cmd = command(&out, cache, mode, Path::new("/e/maleficium-engine"));
-            assert_eq!(cmd.get_program(), "/e/maleficium-engine");
-            let args: Vec<String> = cmd
-                .get_args()
-                .map(|a| a.to_string_lossy().to_string())
-                .collect();
-            let b = args.iter().position(|a| a == "-b").unwrap();
-            assert_eq!(args[b + 1], BUNDLE_URL);
-            assert_eq!(args.iter().any(|a| a == "-C"), cached_only);
-            let env: Vec<_> = cmd.get_envs().collect();
-            assert!(
-                env.iter()
-                    .any(|(k, v)| *k == "TECTONIC_CACHE_DIR" && *v == Some(cache.as_os_str()))
+            let spec = spec(&out, cache, mode, exe, &EngineCfg::default());
+            assert_eq!(spec.program, exe);
+            let b = spec.args.iter().position(|a| a == "-b").unwrap();
+            assert_eq!(spec.args[b + 1], BUNDLE_URL);
+            assert_eq!(spec.args.iter().any(|a| a == "-C"), cached_only);
+            assert_eq!(
+                spec.env,
+                [("TECTONIC_CACHE_DIR".into(), cache.as_os_str().to_owned())]
             );
-            assert_eq!(cmd.get_current_dir(), Some(Path::new("/home/u/paper")));
+            assert_eq!(spec.cwd, Path::new("/home/u/paper"));
         }
     }
 

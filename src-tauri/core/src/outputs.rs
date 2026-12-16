@@ -19,7 +19,7 @@ pub fn outputs_of(
     if !main.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    super::main_outputs(&main)
+    super::main_outputs(cx.dirs().cache(), &main)
 }
 
 /// Where one main file's engine log lives: the engine's console output

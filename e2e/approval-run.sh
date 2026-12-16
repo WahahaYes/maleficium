@@ -33,11 +33,11 @@ ROOT="$(cd "$SCRATCH/proj" && pwd -P)"
 
 export MCP_BIN="$BIN" MCP_ROOT="$ROOT" DEVROOT SCRATCH
 # Reuse the warm engine cache: the first cold download is minutes.
-export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
-# The app data dir (approval store, event log) is this run's own.
-export XDG_DATA_HOME="$SCRATCH/data"
+export MFW_CACHE_DIR="${DRIVER_CACHE:-$HOME/.cache}/io.github.wahahayes.maleficium"
+# The data dir (approval store, event log) is this run's own.
+export MFW_DATA_DIR="$SCRATCH/data"
 BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
-if [ -f "$XDG_CACHE_HOME/io.github.wahahayes.maleficium/maleficium-tectonic/$BUNDLE_DIGEST/bundles/data/$BUNDLE_DIGEST.index" ]; then
+if [ -f "$MFW_CACHE_DIR/maleficium-tectonic/$BUNDLE_DIGEST/bundles/data/$BUNDLE_DIGEST.index" ]; then
   export POLL_ROUNDS=40
 else
   export POLL_ROUNDS=120
@@ -47,7 +47,7 @@ python3 - <<'EOF'
 import hashlib, json, os, subprocess, sys, time
 BIN = os.environ["MCP_BIN"]
 ROOT = os.environ["MCP_ROOT"]
-DATA = os.environ["XDG_DATA_HOME"]
+DATA = os.environ["MFW_DATA_DIR"]
 ROUNDS = int(os.environ["POLL_ROUNDS"])
 fails = []
 def check(name, cond, detail=""):
@@ -162,7 +162,7 @@ for rel in [".maleficium", "store.json"]:
 # Written the way the desktop's Approve writes it (MCP cannot): keyed by the
 # canonical project path, outside the project.
 key = hashlib.sha256(ROOT.encode()).hexdigest()[:32]
-store_dir = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-widgets", "approvals", key)
+store_dir = os.path.join(DATA, "maleficium-widgets", "approvals", key)
 store = os.path.join(store_dir, "store.json")
 check("the approval store home is outside the project", not os.path.realpath(store_dir).startswith(ROOT + os.sep))
 def write_store(auto, digest, origins=None):
@@ -251,7 +251,7 @@ check("widget check on it is an error", not ok and "symlink" in e, str(e)[:200])
 os.remove(os.path.join(ROOT, "widgets/demo/leak.txt"))
 
 # The digest change was logged, observed by the agent, in the app data log.
-log = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-log", "events.jsonl")
+log = os.path.join(DATA, "maleficium-log", "events.jsonl")
 lines = [json.loads(l) for l in open(log)] if os.path.isfile(log) else []
 changed = [l for l in lines if (l.get("event") or {}).get("action") == "widget.digest-changed"]
 check("digest changes are logged as typed events with actor agent",

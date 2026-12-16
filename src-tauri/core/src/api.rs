@@ -241,16 +241,16 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
     Ok(crate::templates::list())
 }
 
-fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
-    crate::templates::instantiate(&p.template, &p.parent, &p.name)
+fn template_instantiate(cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
+    crate::templates::instantiate(cx, &p.template, &p.parent, &p.name)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
     crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
-fn template_welcome(_cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
-    crate::templates::welcome()
+fn template_welcome(cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
+    crate::templates::welcome(cx)
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, String> {
@@ -457,12 +457,12 @@ fn file_undo_trash(cx: &Core, p: FileUndoTrashParams) -> Result<String, String> 
     crate::fs::undo_trash(cx, &p.root_id, &p.trash_path)
 }
 
-fn event_append(_cx: &Core, p: EventAppendParams) -> Result<(), String> {
-    crate::eventlog::append(&p.events)
+fn event_append(cx: &Core, p: EventAppendParams) -> Result<(), String> {
+    crate::eventlog::append(cx, &p.events)
 }
 
-fn event_rotate(_cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String> {
-    crate::eventlog::rotate()
+fn event_rotate(cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String> {
+    crate::eventlog::rotate(cx)
 }
 
 /// The generated TypeScript module for the operation contract

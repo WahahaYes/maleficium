@@ -10,11 +10,9 @@
 
 use crate::poster;
 use maleficium_core::Core;
+use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::poster::cache::{PosterRenderer, ProcessRenderer};
 use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest, needs_process};
-use std::process::Child;
-use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 use tauri::{AppHandle, Runtime, State};
 
 /// Prepare, render and write one poster in this process. Blocks a worker
@@ -29,13 +27,12 @@ pub fn run_here<R: Runtime>(
 }
 
 /// One poster from the editor: in this process, or in the subprocess
-/// (parked in `slot`, stopped by `cancelled`) when it seeks into media.
+/// (stopped by `cancel`) when it seeks into media.
 fn run_in<R: Runtime>(
     app: &AppHandle<R>,
     cx: &Core,
     req: &PosterRequest,
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> Result<PosterOutcome, String> {
     if !needs_process(cx, req) {
         return run_here(app, cx, req);
@@ -46,7 +43,7 @@ fn run_in<R: Runtime>(
             req.widget_id
         ));
     };
-    p.render_cancel(cx, std::slice::from_ref(req), slot, cancelled)
+    p.render_cancel(cx, std::slice::from_ref(req), cancel)
         .pop()
         .unwrap_or_else(|| Err(String::from("the poster renderer gave no answer")))
 }
@@ -58,7 +55,7 @@ pub fn run<R: Runtime>(
     cx: &Core,
     req: &PosterRequest,
 ) -> Result<PosterOutcome, String> {
-    run_in(app, cx, req, &Mutex::new(None), &AtomicBool::new(false))
+    run_in(app, cx, req, &CancelToken::new())
 }
 
 /// The desktop app's compile-time renderer: the same one-shot hidden
@@ -74,18 +71,17 @@ impl<R: Runtime> PosterRenderer for AppRenderer<R> {
         &self,
         cx: &Core,
         reqs: &[PosterRequest],
-        slot: &Mutex<Option<Child>>,
-        cancelled: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Vec<Result<PosterOutcome, String>> {
         // In-process renders stop between posters, so a cancel in the
         // poster phase still skips the compile's second engine run; a
-        // subprocess render parks in the slot, where cancel kills it.
+        // subprocess render stops on the cancel itself.
         let mut out = Vec::with_capacity(reqs.len());
         for r in reqs {
-            if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+            if cancel.is_cancelled() {
                 out.push(Err(String::from("compile cancelled")));
             } else {
-                out.push(run_in(&self.0, cx, r, slot, cancelled));
+                out.push(run_in(&self.0, cx, r, cancel));
             }
         }
         out

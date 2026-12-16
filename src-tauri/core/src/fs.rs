@@ -31,7 +31,7 @@ fn validate_root_id(id: &str) -> Result<&str, String> {
 pub fn grant_root(cx: &Core, id: &str, root: &str) -> Result<PathBuf, String> {
     validate_root_id(id)?;
     let canon = crate::guard::canonical_root(root)?;
-    crate::widget_approval::refuse_store_overlap(&canon, &crate::widget_approval::store_base())?;
+    crate::widget_approval::refuse_store_overlap(cx.dirs(), &canon)?;
     cx.sessions()
         .0
         .lock()
@@ -191,8 +191,8 @@ pub mod de {
 
 /// App-scoped trash home for one root: the same dir the app's undo reads
 /// (`appTrashDir(appDataDir(), root)` in `src/lib/paths.ts`).
-fn trash_home(root: &Path) -> PathBuf {
-    super::data_base_dir()
+fn trash_home(dirs: &crate::Dirs, root: &Path) -> PathBuf {
+    dirs.data()
         .join("maleficium-trash")
         .join(hash_root(&root.to_string_lossy()))
 }
@@ -298,7 +298,7 @@ pub fn trash_file(
         return Err(format!("not a file: {}", rel));
     }
     let root = session_root(cx, id)?;
-    let home = trash_home(&root);
+    let home = trash_home(cx.dirs(), &root);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let dest = home.join(trash_name(&abs, rel.as_str()));
     let trashed = match std::fs::rename(&abs, &dest) {
@@ -318,7 +318,7 @@ pub fn trash_file(
 pub fn undo_trash(cx: &Core, id: &str, trash_path: &str) -> Result<String, String> {
     crate::guard::reject_empty_nul(trash_path)?;
     let root = session_root(cx, id)?;
-    let home = trash_home(&root);
+    let home = trash_home(cx.dirs(), &root);
     let src = PathBuf::from(trash_path);
     let canon_src = dunce::canonicalize(&src)
         .map_err(|e| format!("forbidden path (unresolvable): {}: {}", trash_path, e))?;
@@ -672,6 +672,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("a.tex")).unwrap(), "hello");
     }
 
+    /// A data dir reached through a link (one moved to another disk), and
+    /// spelled with a `..` through a dir that does not exist yet, still
+    /// takes a delete back. (Unix only: a Windows symlink needs a privilege.)
+    #[cfg(unix)]
+    #[test]
+    fn undo_restores_through_a_linked_data_dir() {
+        let real = crate::test_scratch::dir("linked-appdata");
+        let link = crate::test_scratch::dir("linked-appdata-link");
+        let _ = std::fs::remove_dir_all(&real);
+        let _ = std::fs::remove_file(&link);
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cx = &Core::with_dirs(crate::Dirs::under(&link.join("missing/../data")));
+        let (id, dir) = grant_tmp(cx, "linked-data");
+        std::fs::write(dir.join("a.tex"), "hello").unwrap();
+        let abs = dir.join("a.tex").to_string_lossy().to_string();
+        let trashed = trash_file(cx, &id, Utf8UnixPath::new("a.tex"), &abs).unwrap();
+        assert_eq!(undo_trash(cx, &id, &trashed).unwrap(), abs);
+    }
+
     #[test]
     fn mcp_delete_lands_in_app_trash_dir() {
         let cx = &Core::default();
@@ -681,7 +701,9 @@ mod tests {
         let abs = dir.join("sub/a.tex").to_string_lossy().to_string();
         let trashed =
             PathBuf::from(trash_file(cx, &id, Utf8UnixPath::new("sub/a.tex"), &abs).unwrap());
-        let app_dir = super::super::data_base_dir()
+        let app_dir = cx
+            .dirs()
+            .data()
             .join("maleficium-trash")
             .join(hash_root(&dir.to_string_lossy()));
         assert_eq!(trashed.parent().unwrap(), app_dir);

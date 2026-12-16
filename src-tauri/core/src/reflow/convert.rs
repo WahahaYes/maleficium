@@ -114,7 +114,7 @@ impl Converter for Engine {
             Ok(p) => p,
             Err(e) => return failed(e),
         };
-        let cache = crate::engine::cache_dir();
+        let cache = crate::engine::cache_dir(cx.dirs());
         if let Err(e) = std::fs::create_dir_all(&cache) {
             return failed(format!("engine cache unreachable: {e}"));
         }

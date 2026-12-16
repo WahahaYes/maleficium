@@ -380,7 +380,7 @@ pub fn precompile_checks(
     main_rel: &Utf8UnixPath,
 ) -> Result<Precheck, String> {
     let main = main_of(cx, root_id, main_rel)?;
-    let bundle = super::engine::bundle_files(&super::engine::cache_dir());
+    let bundle = super::engine::bundle_files(&super::engine::cache_dir(cx.dirs()));
     super::index::with(cx, root_id, |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
@@ -473,7 +473,7 @@ pub fn diagnostics(
         main,
         diagnostics,
         truncated: over,
-        missing: missing_of(last),
+        missing: missing_of(cx, last),
         compiled: true,
     })
 }
@@ -549,9 +549,9 @@ fn tex_log_warnings(
 /// What the compile that wrote `log` lacked: read from its console lines,
 /// else from the cache (an empty log with nothing cached means the compile
 /// stopped before spawning; a drifted digest distrusts a clean run).
-fn missing_of(log: &str) -> Option<ms::MissingDependency> {
+fn missing_of(cx: &Core, log: &str) -> Option<ms::MissingDependency> {
     use super::engine::{self, DigestCheck};
-    let cache = engine::cache_dir();
+    let cache = engine::cache_dir(cx.dirs());
     let lines: Vec<&str> = log.lines().collect();
     let failed = lines.iter().any(|l| l.starts_with("error:"));
     let in_bundle = |f: &str| engine::bundle_files(&cache).is_none_or(|n| n.contains(f));

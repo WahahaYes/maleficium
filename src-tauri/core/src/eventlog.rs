@@ -12,6 +12,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::{Core, Dirs};
 use maleficium_events::{AppEvent, BusEvent, LogLine};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -32,12 +33,10 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The shared log file: `<app-data>/maleficium-log/events.jsonl`, the same
-/// path the frontend's `eventLogPath` names.
-pub fn log_path() -> PathBuf {
-    crate::data_base_dir()
-        .join("maleficium-log")
-        .join("events.jsonl")
+/// The shared log file: `<data>/maleficium-log/events.jsonl`, the same
+/// path the frontend's `eventLogPath` names under the app dirs.
+pub fn log_path(dirs: &Dirs) -> PathBuf {
+    dirs.data().join("maleficium-log").join("events.jsonl")
 }
 
 fn action_name(event: &AppEvent) -> String {
@@ -91,8 +90,8 @@ pub struct RotateReport {
 /// the way. Past the size cap, a rotation follows the append. A dropped
 /// write is an error to the caller; adapters log it nowhere (the log is
 /// never the reason work stops).
-pub fn append(events: &[BusEvent]) -> Result<(), String> {
-    append_to(&log_path(), events)
+pub fn append(cx: &Core, events: &[BusEvent]) -> Result<(), String> {
+    append_to(&log_path(cx.dirs()), events)
 }
 
 fn append_to(path: &Path, events: &[BusEvent]) -> Result<(), String> {
@@ -120,8 +119,8 @@ fn append_to(path: &Path, events: &[BusEvent]) -> Result<(), String> {
 
 /// Enforce the line cap: keep the newest `MAX_LOG_EVENTS` lines, rewriting
 /// only when something is dropped. A missing file rotates to empty.
-pub fn rotate() -> Result<RotateReport, String> {
-    rotate_path(&log_path())
+pub fn rotate(cx: &Core) -> Result<RotateReport, String> {
+    rotate_path(&log_path(cx.dirs()))
 }
 
 fn rotate_path(path: &Path) -> Result<RotateReport, String> {
@@ -200,7 +199,10 @@ mod tests {
     #[test]
     fn log_path_matches_the_frontend_log_location() {
         // The frontend's `eventLogPath` names `<app-data>/maleficium-log/events.jsonl`.
-        assert!(log_path().ends_with("io.github.wahahayes.maleficium/maleficium-log/events.jsonl"));
+        assert!(
+            log_path(&crate::app_dirs())
+                .ends_with("io.github.wahahayes.maleficium/maleficium-log/events.jsonl")
+        );
     }
 
     #[test]
