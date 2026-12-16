@@ -672,7 +672,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("a.tex")).unwrap(), "hello");
     }
 
-    /// A data dir reached through a link (one moved to another disk) still
+    /// A data dir reached through a link (one moved to another disk), and
+    /// spelled with a `..` through a dir that does not exist yet, still
     /// takes a delete back. (Unix only: a Windows symlink needs a privilege.)
     #[cfg(unix)]
     #[test]
@@ -683,7 +684,7 @@ mod tests {
         let _ = std::fs::remove_file(&link);
         std::fs::create_dir_all(&real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let cx = &Core::with_dirs(crate::Dirs::under(&link));
+        let cx = &Core::with_dirs(crate::Dirs::under(&link.join("missing/../data")));
         let (id, dir) = grant_tmp(cx, "linked-data");
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
         let abs = dir.join("a.tex").to_string_lossy().to_string();

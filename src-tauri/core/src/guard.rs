@@ -1,7 +1,7 @@
 //! Input validation shared by every adapter. Callers never trust their
 //! input; there is no client-side mirror of these checks.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Reject empty strings and anything containing a NUL byte. Every check
 /// below starts here — NUL would truncate at C boundaries downstream.
@@ -56,17 +56,27 @@ pub fn canonical_root(raw: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-/// `p` with its longest existing prefix canonicalized: where it would land.
+/// `p` with its longest existing prefix canonicalized and the rest joined
+/// on lexically (`..` pops, `.` drops): where it would land.
 pub fn resolved(p: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut cur = p;
     loop {
         if let Ok(c) = dunce::canonicalize(cur) {
-            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
+            return rest.iter().rev().fold(c, |mut acc, part| {
+                match part {
+                    Component::ParentDir => {
+                        acc.pop();
+                    }
+                    Component::CurDir => {}
+                    _ => acc.push(part),
+                }
+                acc
+            });
         }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_owned());
+        match (cur.parent(), cur.components().next_back()) {
+            (Some(parent), Some(last)) => {
+                rest.push(last);
                 cur = parent;
             }
             _ => return p.to_path_buf(),
