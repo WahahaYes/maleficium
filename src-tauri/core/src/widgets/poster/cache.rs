@@ -46,17 +46,14 @@ use super::{
 };
 use crate::Core;
 use crate::bundle::fold;
+use crate::proc::CancelToken;
 use crate::theme::Theme;
 use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Child;
-use std::sync::{
-    Arc, Mutex, PoisonError,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use typed_path::Utf8UnixPath;
 
 /// The project folder the app owns, beside the main file.
@@ -86,18 +83,16 @@ const HTML_TIMEOUT_MS: u64 = 5_000;
 pub trait PosterRenderer: Send + Sync {
     /// One result per request, in order.
     fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>>;
-    /// The compile's render: the renderer subprocess (if any) parks in
-    /// `slot` where cancel finds it, and `cancelled` stops the run. The
-    /// default runs [`render`](Self::render) to the end: renderers without
-    /// a subprocess cannot stop mid-request.
+    /// The compile's render: `cancel` stops the run and kills the renderer
+    /// subprocess, if any. The default runs [`render`](Self::render) to the
+    /// end: renderers without a subprocess cannot stop mid-request.
     fn render_cancel(
         &self,
         cx: &Core,
         reqs: &[PosterRequest],
-        slot: &Mutex<Option<Child>>,
-        cancelled: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Vec<Result<PosterOutcome, String>> {
-        let _ = (slot, cancelled);
+        let _ = cancel;
         self.render(cx, reqs)
     }
 }
@@ -761,22 +756,21 @@ pub fn before_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
-    before_compile_inner(cx, root_id, main_rel, say, None, None)
+    before_compile_inner(cx, root_id, main_rel, say, None)
 }
 
-/// [`before_compile`] for a compile job: the renderer subprocess parks in
-/// `slot` and stops on `cancelled`, so a cancel in the poster phase still
-/// reaches the compile. Returns 0 once cancelled, so no second engine run
-/// follows a cancelled poster phase.
+/// [`before_compile`] for a compile job: the renderer subprocess stops on
+/// `cancel`, so a cancel in the poster phase still reaches the compile.
+/// Returns 0 once cancelled, so no second engine run follows a cancelled
+/// poster phase.
 pub fn before_compile_job(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> usize {
-    before_compile_inner(cx, root_id, main_rel, say, Some(slot), Some(cancelled))
+    before_compile_inner(cx, root_id, main_rel, say, Some(cancel))
 }
 
 fn before_compile_inner(
@@ -784,8 +778,7 @@ fn before_compile_inner(
     root_id: &str,
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
-    slot: Option<&Mutex<Option<Child>>>,
-    cancelled: Option<&AtomicBool>,
+    cancel: Option<&CancelToken>,
 ) -> usize {
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
         return 0;
@@ -837,9 +830,9 @@ fn before_compile_inner(
                 reqs.len()
             )),
             Some(r) => {
-                let results = match (slot, cancelled) {
-                    (Some(slot), Some(cancelled)) => r.render_cancel(cx, &reqs, slot, cancelled),
-                    _ => r.render(cx, &reqs),
+                let results = match cancel {
+                    Some(cancel) => r.render_cancel(cx, &reqs, cancel),
+                    None => r.render(cx, &reqs),
                 };
                 for (w, res) in missing.iter().zip(results) {
                     match res {
@@ -863,7 +856,7 @@ fn before_compile_inner(
     }
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
-    if cancelled.is_some_and(|c| c.load(Ordering::SeqCst)) {
+    if cancel.is_some_and(CancelToken::is_cancelled) {
         return 0;
     }
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
@@ -1039,17 +1032,14 @@ fn display_available() -> bool {
 
 impl PosterRenderer for ProcessRenderer {
     fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
-        let slot = Mutex::new(None);
-        let cancelled = AtomicBool::new(false);
-        self.render_cancel(cx, reqs, &slot, &cancelled)
+        self.render_cancel(cx, reqs, &CancelToken::new())
     }
 
     fn render_cancel(
         &self,
         cx: &Core,
         reqs: &[PosterRequest],
-        slot: &Mutex<Option<Child>>,
-        cancelled: &AtomicBool,
+        cancel: &CancelToken,
     ) -> Vec<Result<PosterOutcome, String>> {
         let all = |e: String| -> Vec<Result<PosterOutcome, String>> {
             reqs.iter().map(|_| Err(e.clone())).collect()
@@ -1068,7 +1058,7 @@ impl PosterRenderer for ProcessRenderer {
             Ok(r) => r,
             Err(e) => return all(e),
         };
-        run_process(&self.exe, cx.dirs(), &root, reqs, slot, cancelled).unwrap_or_else(all)
+        run_process(&self.exe, cx.dirs(), &root, reqs, cancel).unwrap_or_else(all)
     }
 }
 
@@ -1077,8 +1067,7 @@ fn run_process(
     dirs: &crate::Dirs,
     root: &Path,
     reqs: &[PosterRequest],
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
     let mut lines = Vec::with_capacity(reqs.len());
     for r in reqs {
@@ -1089,7 +1078,7 @@ fn run_process(
         .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
         .sum::<u64>()
         + PROCESS_SLACK_MS;
-    run_lines(exe, dirs, root, lines, budget, slot, cancelled)
+    run_lines(exe, dirs, root, lines, budget, cancel)
 }
 
 /// Runs the headless renderer over `root` with one request per line, and
@@ -1102,8 +1091,7 @@ fn run_lines(
     root: &Path,
     lines: Vec<String>,
     budget: u64,
-    slot: &Mutex<Option<Child>>,
-    cancelled: &AtomicBool,
+    cancel: &CancelToken,
 ) -> Result<Vec<Result<PosterOutcome, String>>, String> {
     use std::io::{BufRead, Write};
     use std::process::Stdio;
@@ -1140,16 +1128,10 @@ fn run_lines(
         }
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget);
-    // The renderer parks in the compile's child slot: a cancel between
-    // engine runs kills it like an engine child. Plain kill and wait, as
-    // for the engine.
-    slot.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .replace(child);
     let mut out = Vec::with_capacity(lines.len());
     let mut stopped = false;
     while out.len() < lines.len() {
-        if cancelled.load(Ordering::SeqCst) {
+        if cancel.is_cancelled() {
             stopped = true;
             break;
         }
@@ -1174,15 +1156,11 @@ fn run_lines(
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    // A cancel takes the child from the slot and reaps it; otherwise it is
-    // still parked here.
-    if let Some(mut parked) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
-        let _ = parked.kill();
-        // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
-        let _ = parked.wait();
-    }
-    let unanswered = if stopped || cancelled.load(Ordering::SeqCst) {
+    // necro-allow rust/swallowed-error: killing our own child errs only on an OS failure nothing here can act on; an already-exited child returns Ok
+    let _ = child.kill();
+    // necro-allow rust/swallowed-error: a failed reap leaves a zombie entry until the app exits; unanswered requests are reported below regardless
+    let _ = child.wait();
+    let unanswered = if stopped || cancel.is_cancelled() {
         "compile cancelled"
     } else {
         "the poster renderer stopped before answering"
