@@ -1110,7 +1110,7 @@ fn run_lines(
         std::time::Duration::from_millis(budget),
         cancel,
         &mut |stream, line| {
-            if stream != Stream::Stdout || out.len() == n {
+            if stream != Stream::Stdout {
                 return ControlFlow::Continue(());
             }
             let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
@@ -1123,7 +1123,13 @@ fn run_lines(
                     .unwrap_or("the poster renderer failed")
                     .to_string())
             });
-            ControlFlow::Continue(())
+            // Every request is answered: the child is done, whether or not
+            // it gets to exit by itself.
+            if out.len() == n {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
         },
     );
     let unanswered = match ended {
