@@ -31,9 +31,9 @@
 //! package is never judged. [`check_runtime`] returns the snapshot it
 //! judged, and the exporter folds exactly those files.
 
-use crate::Core;
 use crate::runtimes::RuntimeManifest;
 use crate::widgets::{Widget, WidgetCsp, WidgetType};
+use crate::{Core, Dirs};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub use maleficium_events::RuntimeDecision;
@@ -630,35 +630,17 @@ impl Store {
     }
 }
 
-/// The approvals home: the OS app-data dir, outside every project.
-pub fn store_base() -> PathBuf {
-    crate::data_base_dir().join("maleficium-widgets")
+/// The approvals home: under the data dir, outside every project.
+fn store_dir(dirs: &Dirs) -> PathBuf {
+    dirs.data().join("maleficium-widgets")
 }
 
-/// `p` with its longest existing prefix canonicalized: where it would land.
-fn resolved(p: &Path) -> PathBuf {
-    let mut rest = Vec::new();
-    let mut cur = p;
-    loop {
-        if let Ok(c) = dunce::canonicalize(cur) {
-            return rest.iter().rev().fold(c, |acc, part| acc.join(part));
-        }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_owned());
-                cur = parent;
-            }
-            _ => return p.to_path_buf(),
-        }
-    }
-}
-
-/// Refuse a project root that overlaps the approval store (`base`): inside
-/// it, or containing it. Granting one would let any tool that writes
+/// Refuse a project root that overlaps the approval store under `dirs`:
+/// inside it, or containing it. Granting one would let any tool that writes
 /// project files (a replace, a restore) rewrite approvals, so no session
 /// root may reach the store.
-pub(crate) fn refuse_store_overlap(root: &Path, base: &Path) -> Result<(), String> {
-    let store = resolved(base);
+pub(crate) fn refuse_store_overlap(dirs: &Dirs, root: &Path) -> Result<(), String> {
+    let store = crate::guard::resolved(&store_dir(dirs));
     if root.starts_with(&store) || store.starts_with(root) {
         return Err(format!(
             "forbidden path (holds the app's widget approvals): {}",
@@ -674,7 +656,7 @@ pub(crate) fn refuse_store_overlap(root: &Path, base: &Path) -> Result<(), Strin
 fn project_dir(base: &Path, root: &Path) -> Result<PathBuf, String> {
     let key = crate::bundle::sha_of(root.as_os_str().as_encoded_bytes());
     let dir = base.join("approvals").join(&key[..32]);
-    if resolved(base).starts_with(root) || dir.starts_with(root) {
+    if crate::guard::resolved(base).starts_with(root) || dir.starts_with(root) {
         return Err(format!(
             "the approval store ({}) is inside the project: approvals are never kept in a project",
             base.display()
@@ -918,15 +900,7 @@ pub fn check_widget_approval(
     root_id: &str,
     target: &WidgetTarget,
 ) -> Result<Checked, String> {
-    check_at(&store_base(), cx, root_id, target)
-}
-
-pub(crate) fn check_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    target: &WidgetTarget,
-) -> Result<Checked, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
     let snapshot = snapshot(cx, root_id, target)?;
     let (store, _) = load(base, &root);
@@ -942,15 +916,7 @@ pub fn widgets_status(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<WidgetsStatus, String> {
-    status_at(&store_base(), cx, root_id, main_rel)
-}
-
-pub(crate) fn status_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Result<WidgetsStatus, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
     let (store, store_error) = load(base, &root);
@@ -1028,6 +994,12 @@ fn target_in(
         .ok_or_else(|| format!("widget {widget} runs a first-party runtime: it needs no approval"))
 }
 
+fn text_of(bytes: &[u8]) -> Option<String> {
+    (bytes.len() <= REVIEW_TEXT_MAX)
+        .then(|| std::str::from_utf8(bytes).ok().map(str::to_string))
+        .flatten()
+}
+
 /// One widget's state and its files against the last approved content.
 pub fn review(
     cx: &Core,
@@ -1035,22 +1007,7 @@ pub fn review(
     main_rel: &Utf8UnixPath,
     widget: &str,
 ) -> Result<WidgetReview, String> {
-    review_at(&store_base(), cx, root_id, main_rel, widget)
-}
-
-fn text_of(bytes: &[u8]) -> Option<String> {
-    (bytes.len() <= REVIEW_TEXT_MAX)
-        .then(|| std::str::from_utf8(bytes).ok().map(str::to_string))
-        .flatten()
-}
-
-pub(crate) fn review_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    widget: &str,
-) -> Result<WidgetReview, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
     let target = target_in(cx, root_id, main_rel, widget)?;
     let snap = snapshot(cx, root_id, &target)?;
@@ -1107,14 +1064,7 @@ fn diff_files(
 /// reviewed. Refused if the folder no longer hashes to it. For the app's
 /// user action only: no MCP tool and no shared-contract operation reach it.
 pub fn approve(cx: &Core, p: &WidgetApproveParams) -> Result<WidgetApprovalStatus, String> {
-    approve_at(&store_base(), cx, p)
-}
-
-pub(crate) fn approve_at(
-    base: &Path,
-    cx: &Core,
-    p: &WidgetApproveParams,
-) -> Result<WidgetApprovalStatus, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, &p.root_id)?;
     let target = target_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.widget)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
@@ -1147,10 +1097,7 @@ pub(crate) fn approve_at(
 /// unapproved, auto-approval included, until the user approves it again.
 /// For the app's user action only.
 pub fn revoke(cx: &Core, p: &WidgetRevokeParams) -> Result<String, String> {
-    revoke_at(&store_base(), cx, p)
-}
-
-pub(crate) fn revoke_at(base: &Path, cx: &Core, p: &WidgetRevokeParams) -> Result<String, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, &p.root_id)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let (mut store, _) = load(base, &root);
@@ -1177,14 +1124,7 @@ pub(crate) fn revoke_at(base: &Path, cx: &Core, p: &WidgetRevokeParams) -> Resul
 /// The user turns the project's auto-approval on or off. For the app's
 /// user action only.
 pub fn set_auto_approve(cx: &Core, p: &WidgetAutoApproveParams) -> Result<bool, String> {
-    set_auto_at(&store_base(), cx, p)
-}
-
-pub(crate) fn set_auto_at(
-    base: &Path,
-    cx: &Core,
-    p: &WidgetAutoApproveParams,
-) -> Result<bool, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, &p.root_id)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
     let (mut store, _) = load(base, &root);
@@ -1451,16 +1391,7 @@ pub fn check_runtime(
     reference: &str,
     widgets: &[String],
 ) -> Result<RuntimeChecked, String> {
-    check_runtime_at(&store_base(), cx, root_id, reference, widgets)
-}
-
-pub(crate) fn check_runtime_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    reference: &str,
-    widgets: &[String],
-) -> Result<RuntimeChecked, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
     let snapshot = snapshot_runtime(cx, root_id, reference)?;
     let (store, _) = load(base, &root);
@@ -1519,14 +1450,7 @@ pub fn decide_runtime(
     cx: &Core,
     p: &RuntimeDecisionParams,
 ) -> Result<WidgetApprovalStatus, String> {
-    decide_runtime_at(&store_base(), cx, p)
-}
-
-pub(crate) fn decide_runtime_at(
-    base: &Path,
-    cx: &Core,
-    p: &RuntimeDecisionParams,
-) -> Result<WidgetApprovalStatus, String> {
+    let base = &store_dir(cx.dirs());
     let r = &p.runtime;
     let root = crate::fs::session_root(cx, &p.root_id)?;
     let widgets = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
@@ -1572,16 +1496,7 @@ pub fn review_runtime(
     main_rel: &Utf8UnixPath,
     reference: &str,
 ) -> Result<WidgetReview, String> {
-    review_runtime_at(&store_base(), cx, root_id, main_rel, reference)
-}
-
-pub(crate) fn review_runtime_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    reference: &str,
-) -> Result<WidgetReview, String> {
+    let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
     let widgets = runtime_in(cx, root_id, main_rel, reference)?;
     let snap = snapshot_runtime(cx, root_id, reference)?;

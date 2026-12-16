@@ -335,9 +335,16 @@ pub fn run_blocking(
     let mut c = if off() {
         Ok(cancelled_compile())
     } else {
-        engine::compile(&out, cx.engine(), &child, COMPILE_TIMEOUT_SECS, &mut |l| {
-            sink.push(l);
-        })
+        engine::compile(
+            &out,
+            cx.dirs(),
+            cx.engine(),
+            &child,
+            COMPILE_TIMEOUT_SECS,
+            &mut |l| {
+                sink.push(l);
+            },
+        )
     };
     // A widget new in this compile has no poster yet: render what its widget
     // list now asks for and compile again, so the pdf shows the posters.
@@ -354,9 +361,16 @@ pub fn run_blocking(
         ) > 0
         && !off()
     {
-        c = engine::compile(&out, cx.engine(), &child, COMPILE_TIMEOUT_SECS, &mut |l| {
-            sink.push(l);
-        });
+        c = engine::compile(
+            &out,
+            cx.dirs(),
+            cx.engine(),
+            &child,
+            COMPILE_TIMEOUT_SECS,
+            &mut |l| {
+                sink.push(l);
+            },
+        );
     }
     if off() {
         c = Ok(cancelled_compile());
@@ -451,7 +465,7 @@ pub fn run(
     if !abs.is_file() {
         return Err(format!("not a file: {}", rel));
     }
-    let out = super::main_outputs(&abs)?;
+    let out = super::main_outputs(cx.dirs().cache(), &abs)?;
 
     let id = cx.jobs().next_id();
     let child = Arc::new(Mutex::new(None));
@@ -509,7 +523,14 @@ pub fn run(
         let mut compiled = if off() {
             Ok(cancelled_compile())
         } else {
-            engine::compile(&out, cx.engine(), &child, timeout_secs, &mut on_line)
+            engine::compile(
+                &out,
+                cx.dirs(),
+                cx.engine(),
+                &child,
+                timeout_secs,
+                &mut on_line,
+            )
         };
         // A widget new in this compile has no poster yet: render what its
         // widget list now asks for and compile again, so the pdf shows them.
@@ -526,7 +547,14 @@ pub fn run(
             ) > 0
             && !off()
         {
-            compiled = engine::compile(&out, cx.engine(), &child, timeout_secs, &mut on_line);
+            compiled = engine::compile(
+                &out,
+                cx.dirs(),
+                cx.engine(),
+                &child,
+                timeout_secs,
+                &mut on_line,
+            );
         }
         if off() {
             compiled = Ok(cancelled_compile());
@@ -545,9 +573,10 @@ pub fn run(
                 if c.status == JobStatus::Success {
                     posters::after_compile(cx, &root_id, &rel, &mut |text| on_line(&status(text)));
                     // No window hears this run: the log carries the request.
-                    if let Err(e) =
-                        crate::eventlog::append(&approval_events(cx, &root_id, &rel, Actor::Agent))
-                    {
+                    if let Err(e) = crate::eventlog::append(
+                        cx,
+                        &approval_events(cx, &root_id, &rel, Actor::Agent),
+                    ) {
                         eprintln!("approval request not logged: {e}");
                     }
                 }

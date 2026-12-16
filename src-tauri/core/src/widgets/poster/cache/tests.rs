@@ -609,11 +609,17 @@ fn without_a_renderer_posters_stay_placeholders() {
 
 // ---- html widgets: only approved ones render, map or come from the cache --
 
+/// Dirs no other test shares: an empty approval store of its own.
+fn private_dirs(name: &str) -> crate::Dirs {
+    let base = crate::test_scratch::dir(&format!("cache-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&base);
+    crate::Dirs::under(&base)
+}
+
 /// A renderer that goes through the core's run (approval checked on the
 /// snapshot), executing what reaches it: the probe's script, if present,
 /// leaves its marker.
 struct Executing {
-    base: PathBuf,
     marker: PathBuf,
     ran: Mutex<Vec<String>>,
 }
@@ -622,7 +628,7 @@ impl PosterRenderer for Executing {
     fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
         reqs.iter()
             .map(|r| {
-                super::super::run_at(&self.base, cx, r, |job| {
+                super::super::run(cx, r, |job| {
                     self.ran.lock().unwrap().push(job.widget_id.clone());
                     if job.document.contains("MARKER-RAN") {
                         std::fs::write(&self.marker, "ran").unwrap();
@@ -645,7 +651,7 @@ impl PosterRenderer for Executing {
 
 #[test]
 fn an_html_widget_gets_an_auto_poster_only_while_approved() {
-    let cx = &Core::default();
+    let cx = &Core::with_dirs(private_dirs("html"));
     let (id, root) = project(cx, "html");
     // The demo gives no poster= and loads the probe.
     set_sidecar(cx, &id, |s| s.replace("|figures/demo.png|", "||"));
@@ -656,20 +662,17 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     )
     .unwrap();
     std::fs::write(demo.join("probe.js"), "window.p='MARKER-RAN';").unwrap();
-    let base = crate::test_scratch::dir("cache-html-appdata");
-    let _ = std::fs::remove_dir_all(&base);
     let marker = crate::test_scratch::dir("cache-html-marker").join("probe.marker");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     let _ = std::fs::remove_file(&marker);
     let r = Arc::new(Executing {
-        base: base.clone(),
         marker: marker.clone(),
         ran: Mutex::new(Vec::new()),
     });
     cx.set_poster_renderer(r.clone());
     let before = |cx: &Core| {
         let mut lines = Vec::new();
-        before_compile_at(&base, cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
+        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
             lines.push(l)
         });
         lines
@@ -694,12 +697,11 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
         option_origins: Default::default(),
     };
     let approve = || {
-        let d = widget_approval::check_at(&base, cx, &id, &target)
+        let d = widget_approval::check_widget_approval(cx, &id, &target)
             .unwrap()
             .snapshot
             .digest;
-        widget_approval::approve_at(
-            &base,
+        widget_approval::approve(
             cx,
             &widget_approval::WidgetApproveParams {
                 root_id: id.clone(),
@@ -725,7 +727,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert!(!r.ran.lock().unwrap().contains(&"fig-demo".to_string()));
     assert!(!marker.exists(), "the unapproved probe ran");
-    let needed = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
+    let needed = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(
@@ -734,8 +736,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert!(!mapped());
     assert!(
-        cached_poster_at(
-            &base,
+        cached_poster(
             cx,
             &id,
             Utf8UnixPath::new("main.tex"),
@@ -756,11 +757,10 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert!(marker.exists() && mapped());
     assert!(
-        approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex")).is_empty(),
+        approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty(),
         "an approved widget asks nothing"
     );
-    let png = cached_poster_at(
-        &base,
+    let png = cached_poster(
         cx,
         &id,
         Utf8UnixPath::new("main.tex"),
@@ -783,15 +783,14 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     );
     assert_eq!(r.ran.lock().unwrap().len(), n, "nothing more ran");
     assert_eq!(
-        approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"))[0].cause,
+        approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"))[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
     assert!(!marker.exists());
     assert!(png.is_file(), "the old poster is still there");
     assert!(!mapped(), "a cache hit never stands in for the approval");
     assert!(
-        cached_poster_at(
-            &base,
+        cached_poster(
             cx,
             &id,
             Utf8UnixPath::new("main.tex"),
@@ -801,7 +800,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
         .is_none()
     );
     let mut lines = Vec::new();
-    after_compile_at(&base, cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
+    after_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
         lines.push(l)
     });
     assert!(!mapped(), "{lines:?}");
@@ -814,8 +813,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     let _ = std::fs::remove_file(&marker);
 
     // Revoked: unmapped, cached file or not.
-    widget_approval::revoke_at(
-        &base,
+    widget_approval::revoke(
         cx,
         &widget_approval::WidgetRevokeParams {
             root_id: id.clone(),
@@ -831,17 +829,14 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
             .any(|l| l.starts_with("poster fig-demo: approval_required (revoked)"))
     );
     assert!(!marker.exists());
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
 fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
-    let cx = &Core::default();
+    let cx = &Core::with_dirs(private_dirs("html-explicit"));
     // The real sidecar: the demo keeps poster=figures/demo.png.
     let (id, root) = project(cx, "html-explicit");
-    let base = crate::test_scratch::dir("cache-html-explicit-appdata");
-    let _ = std::fs::remove_dir_all(&base);
-    let needed = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
+    let needed = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(needed[0].path, "widgets/demo");
@@ -849,8 +844,7 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
         needed[0].cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
-    widget_approval::approve_at(
-        &base,
+    widget_approval::approve(
         cx,
         &widget_approval::WidgetApproveParams {
             root_id: id.clone(),
@@ -860,15 +854,14 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
         },
     )
     .unwrap();
-    assert!(approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex")).is_empty());
+    assert!(approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty());
     std::fs::write(root.join("widgets/demo/index.html"), "<p>edited</p>").unwrap();
-    let again = approvals_needed_at(&base, cx, &id, Utf8UnixPath::new("main.tex"));
+    let again = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(
         again[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
     assert_ne!(again[0].digest, needed[0].digest);
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -930,9 +923,9 @@ const HEAT_KEY_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house||primary=
 const GRID_KEY: &str = "0,1,2,3,4,5\n1,2,3,4,5,4\n2,3,4,5,4,3\n3,4,5,4,3,2\n4,5,4,3,2,1\n";
 
 /// The heatmap sample project with its grid source, and a private approval
-/// store. Returns the core, the root id, the root and the store base.
-fn custom_setup(name: &str) -> (Core, String, PathBuf, PathBuf) {
-    let cx = Core::default();
+/// store. Returns the core, the root id and the root.
+fn custom_setup(name: &str) -> (Core, String, PathBuf) {
+    let cx = Core::with_dirs(private_dirs(name));
     let (id, root) = project(&cx, name);
     let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
@@ -959,26 +952,17 @@ fn custom_setup(name: &str) -> (Core, String, PathBuf, PathBuf) {
             std::fs::copy(e.path(), &t).unwrap();
         }
     }
-    let base = crate::test_scratch::dir(&format!("cache-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
-    (cx, id, root, base)
+    (cx, id, root)
 }
 
-fn custom_check(c: &(Core, String, PathBuf, PathBuf)) -> crate::widget_approval::RuntimeChecked {
-    crate::widget_approval::check_runtime_at(
-        &c.3,
-        &c.0,
-        &c.1,
-        "heatmap@1",
-        &["fig-chart".to_string()],
-    )
-    .unwrap()
+fn custom_check(c: &(Core, String, PathBuf)) -> crate::widget_approval::RuntimeChecked {
+    crate::widget_approval::check_runtime(&c.0, &c.1, "heatmap@1", &["fig-chart".to_string()])
+        .unwrap()
 }
 
-fn custom_allow(c: &(Core, String, PathBuf, PathBuf)) {
+fn custom_allow(c: &(Core, String, PathBuf)) {
     let digest = custom_check(c).snapshot.digest;
-    crate::widget_approval::decide_runtime_at(
-        &c.3,
+    crate::widget_approval::decide_runtime(
         &c.0,
         &crate::widget_approval::RuntimeDecisionParams {
             root_id: c.1.clone(),
@@ -991,10 +975,9 @@ fn custom_allow(c: &(Core, String, PathBuf, PathBuf)) {
     .unwrap();
 }
 
-fn custom_revoke(c: &(Core, String, PathBuf, PathBuf)) {
+fn custom_revoke(c: &(Core, String, PathBuf)) {
     let digest = custom_check(c).snapshot.digest;
-    crate::widget_approval::decide_runtime_at(
-        &c.3,
+    crate::widget_approval::decide_runtime(
         &c.0,
         &crate::widget_approval::RuntimeDecisionParams {
             root_id: c.1.clone(),
@@ -1007,7 +990,7 @@ fn custom_revoke(c: &(Core, String, PathBuf, PathBuf)) {
     .unwrap();
 }
 
-fn custom_widget(c: &(Core, String, PathBuf, PathBuf)) -> Widget {
+fn custom_widget(c: &(Core, String, PathBuf)) -> Widget {
     widgets(&c.0, &c.1, Utf8UnixPath::new("main.tex"))
         .unwrap()
         .widgets
@@ -1016,9 +999,8 @@ fn custom_widget(c: &(Core, String, PathBuf, PathBuf)) -> Widget {
         .unwrap()
 }
 
-fn custom_key(c: &(Core, String, PathBuf, PathBuf), theme: &Theme) -> Option<(String, String)> {
-    custom_key_now_at(
-        &c.3,
+fn custom_key(c: &(Core, String, PathBuf), theme: &Theme) -> Option<(String, String)> {
+    custom_key_now(
         &c.0,
         &c.1,
         Utf8UnixPath::new("main.tex"),

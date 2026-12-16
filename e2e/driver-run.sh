@@ -53,14 +53,14 @@ porcelain() { git status --porcelain; }
 export MCP_BIN="$BIN" MCP_ROOT="$ROOT"
 export DEVROOT
 
-# The app cache home holds the engine cache (TECTONIC_CACHE_DIR) and the
-# output shards: keep it in OS tmp, reused across runs so only the first run
-# pays the cold bundle download.
-export XDG_CACHE_HOME="${DRIVER_CACHE:-${TMPDIR:-/tmp}/maleficium-driver-cache-$(id -u)}"
-# App data (trash) is per run: the scratch dir holds it.
-export XDG_DATA_HOME="$SCRATCH/data"
+# The cache dir holds the engine cache and the output shards: keep it in OS
+# tmp, reused across runs so only the first run pays the cold bundle
+# download.
+export MFW_CACHE_DIR="${DRIVER_CACHE:-${TMPDIR:-/tmp}/maleficium-driver-cache-$(id -u)}/io.github.wahahayes.maleficium"
+# The data dir (trash) is per run: the scratch dir holds it.
+export MFW_DATA_DIR="$SCRATCH/data"
 BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
-export ENGINE_CACHE="$XDG_CACHE_HOME/io.github.wahahayes.maleficium/maleficium-tectonic/$BUNDLE_DIGEST"
+export ENGINE_CACHE="$MFW_CACHE_DIR/maleficium-tectonic/$BUNDLE_DIGEST"
 export BUNDLE_DIGEST
 # A cold cache means the first compile downloads the bundle's support files
 # (minutes, not seconds): give that compile a longer poll budget.
@@ -386,14 +386,14 @@ if not has_netns:
 else:
     import shutil
     xc = os.path.join(scratch, "xc")
-    ec = os.path.join(xc, "io.github.wahahayes.maleficium", "maleficium-tectonic", os.environ["BUNDLE_DIGEST"])
+    ec = os.path.join(xc, "maleficium-tectonic", os.environ["BUNDLE_DIGEST"])
     shutil.copytree(os.environ["ENGINE_CACHE"], ec, symlinks=True)
     index = set(l.split(" ", 1)[0] for l in open(os.path.join(ec, "bundles", "data", os.environ["BUNDLE_DIGEST"] + ".index")))
     cached = set(os.listdir(os.path.join(ec, "bundles", "data", os.environ["BUNDLE_DIGEST"])))
     pick = next((p for p in ["booktabs", "multirow", "tabularx", "enumitem", "xspace", "siunitx", "microtype"]
                  if p + ".sty" in index and p + ".sty" not in cached), None)
     check("an uncached bundle package exists to probe", pick is not None, sorted(cached)[:5])
-    env = dict(os.environ, XDG_CACHE_HOME=xc)
+    env = dict(os.environ, MFW_CACHE_DIR=xc)
     with open(ROOT + "/pkg.tex", "w") as f:
         f.write("\\documentclass{article}\n\\usepackage{%s}\n\\begin{document}\nx\n\\end{document}\n" % pick)
     with open(ROOT + "/nib.tex", "w") as f:
@@ -426,7 +426,7 @@ else:
     q.kill()
 
     empty = os.path.join(scratch, "xc-empty")
-    q, tool, compile_doc, granted = session(dict(os.environ, XDG_CACHE_HOME=empty), offline=True)
+    q, tool, compile_doc, granted = session(dict(os.environ, MFW_CACHE_DIR=empty), offline=True)
     r = compile_doc("main.tex")
     lines = r.get("lines") or []
     check("offline with nothing cached tries online, then reads cache-empty", r.get("status") == "failed" and r.get("missing") == {"reason": "cache-empty"} and "first compile: downloading TeX support files" in lines and "offline: the online attempt failed" in lines, str(r)[:300])

@@ -302,7 +302,6 @@ enum Keyed {
 }
 
 fn keyed(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -310,12 +309,12 @@ fn keyed(
     theme: &Theme,
 ) -> Result<Keyed, String> {
     if w.kind == WidgetType::Custom {
-        return custom_keyed(base, cx, root_id, main_rel, w, theme);
+        return custom_keyed(cx, root_id, main_rel, w, theme);
     }
     let Some(target) = WidgetTarget::of(main_rel, w)? else {
         return poster_key(cx, root_id, main_rel, w, theme).map(|k| Keyed::Key(k, None));
     };
-    let checked = widget_approval::check_at(base, cx, root_id, &target)?;
+    let checked = widget_approval::check_widget_approval(cx, root_id, &target)?;
     Ok(match checked.status {
         WidgetApprovalStatus::Approved(_) => {
             let d = checked.snapshot.digest;
@@ -332,7 +331,6 @@ fn keyed(
 /// package, keyed only while the verdict is approved (approved at this
 /// digest, or an auto-covered change). Anything else gets no map entry.
 fn custom_keyed(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -349,7 +347,7 @@ fn custom_keyed(
         })
         .map(|v| v.id.clone())
         .collect();
-    let checked = widget_approval::check_runtime_at(base, cx, root_id, &reference, &users)?;
+    let checked = widget_approval::check_runtime(cx, root_id, &reference, &users)?;
     let approved = matches!(checked.status, Some(WidgetApprovalStatus::Approved(_)));
     if !approved {
         return Ok(match checked.status {
@@ -395,29 +393,21 @@ pub fn approvals_needed(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Vec<ApprovalRequired> {
-    approvals_needed_at(&widget_approval::store_base(), cx, root_id, main_rel)
-}
-
-/// [`approvals_needed`] against the approval store at `base`.
-pub(crate) fn approvals_needed_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Vec<ApprovalRequired> {
     let Ok(list) = widgets(cx, root_id, main_rel) else {
         return Vec::new();
     };
     list.widgets
         .iter()
         .filter_map(|w| WidgetTarget::of(main_rel, w).ok().flatten())
-        .filter_map(|t| match widget_approval::check_at(base, cx, root_id, &t) {
-            Ok(c) => match c.status {
-                WidgetApprovalStatus::ApprovalRequired(r) => Some(r),
-                WidgetApprovalStatus::Approved(_) => None,
+        .filter_map(
+            |t| match widget_approval::check_widget_approval(cx, root_id, &t) {
+                Ok(c) => match c.status {
+                    WidgetApprovalStatus::ApprovalRequired(r) => Some(r),
+                    WidgetApprovalStatus::Approved(_) => None,
+                },
+                Err(_) => None,
             },
-            Err(_) => None,
-        })
+        )
         .collect()
 }
 
@@ -704,7 +694,6 @@ struct Wanted<'w> {
 /// the user's approval (they get no poster and no map entry). `paper` is
 /// the compile's widget list and the theme its posters are keyed by.
 fn wanted<'w>(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -716,7 +705,7 @@ fn wanted<'w>(
     let mut pending = Vec::new();
     let (list, theme) = paper;
     for w in list.iter().filter(|w| auto(w)) {
-        match keyed(base, cx, root_id, main_rel, w, theme) {
+        match keyed(cx, root_id, main_rel, w, theme) {
             Ok(Keyed::Key(key, digest)) => want.push(Wanted {
                 widget: w,
                 png: c.png(&key),
@@ -772,18 +761,7 @@ pub fn before_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
-    before_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
-}
-
-/// [`before_compile`] against the approval store at `base`.
-pub(crate) fn before_compile_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) -> usize {
-    before_compile_inner(base, cx, root_id, main_rel, say, None, None)
+    before_compile_inner(cx, root_id, main_rel, say, None, None)
 }
 
 /// [`before_compile`] for a compile job: the renderer subprocess parks in
@@ -798,19 +776,10 @@ pub fn before_compile_job(
     slot: &Mutex<Option<Child>>,
     cancelled: &AtomicBool,
 ) -> usize {
-    before_compile_inner(
-        &widget_approval::store_base(),
-        cx,
-        root_id,
-        main_rel,
-        say,
-        Some(slot),
-        Some(cancelled),
-    )
+    before_compile_inner(cx, root_id, main_rel, say, Some(slot), Some(cancelled))
 }
 
 fn before_compile_inner(
-    base: &Path,
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -825,15 +794,7 @@ fn before_compile_inner(
         return 0;
     };
     let c = Cache::at(&o.dir);
-    let (want, pending) = wanted(
-        base,
-        cx,
-        root_id,
-        main_rel,
-        (&list.widgets, &theme),
-        &c,
-        say,
-    );
+    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
     for r in &pending {
         say(approval_line(r));
     }
@@ -932,17 +893,6 @@ pub fn after_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) {
-    after_compile_at(&widget_approval::store_base(), cx, root_id, main_rel, say)
-}
-
-/// [`after_compile`] against the approval store at `base`.
-pub(crate) fn after_compile_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) {
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
         return;
     };
@@ -953,15 +903,7 @@ pub(crate) fn after_compile_at(
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
         return;
     };
-    let (want, _) = wanted(
-        base,
-        cx,
-        root_id,
-        main_rel,
-        (&list.widgets, &theme),
-        &c,
-        say,
-    );
+    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
     let map = entries(&want, &guards, say);
     let job = job_of(&o.main_file);
@@ -1000,29 +942,10 @@ pub fn cached_poster(
     w: &Widget,
     theme: &Theme,
 ) -> Option<PathBuf> {
-    cached_poster_at(
-        &widget_approval::store_base(),
-        cx,
-        root_id,
-        main_rel,
-        w,
-        theme,
-    )
-}
-
-/// [`cached_poster`] against the approval store at `base`.
-pub(crate) fn cached_poster_at(
-    base: &Path,
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    w: &Widget,
-    theme: &Theme,
-) -> Option<PathBuf> {
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, _) = keyed(base, cx, root_id, main_rel, w, theme).ok()? else {
+    let Keyed::Key(key, _) = keyed(cx, root_id, main_rel, w, theme).ok()? else {
         return None;
     };
     let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
@@ -1050,8 +973,7 @@ pub(crate) fn map_key_for(
 /// The current cache key of a custom widget, or None when it has none
 /// (an explicit poster, an unapproved runtime, a missing or invalid
 /// package, or a bind error).
-pub(crate) fn custom_key_now_at(
-    base: &Path,
+pub(crate) fn custom_key_now(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -1061,8 +983,7 @@ pub(crate) fn custom_key_now_at(
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, Some(digest)) = custom_keyed(base, cx, root_id, main_rel, w, theme).ok()?
-    else {
+    let Keyed::Key(key, Some(digest)) = custom_keyed(cx, root_id, main_rel, w, theme).ok()? else {
         return None;
     };
     Some((key, digest))
@@ -1147,12 +1068,13 @@ impl PosterRenderer for ProcessRenderer {
             Ok(r) => r,
             Err(e) => return all(e),
         };
-        run_process(&self.exe, &root, reqs, slot, cancelled).unwrap_or_else(all)
+        run_process(&self.exe, cx.dirs(), &root, reqs, slot, cancelled).unwrap_or_else(all)
     }
 }
 
 fn run_process(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     reqs: &[PosterRequest],
     slot: &Mutex<Option<Child>>,
@@ -1167,13 +1089,16 @@ fn run_process(
         .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
         .sum::<u64>()
         + PROCESS_SLACK_MS;
-    run_lines(exe, root, lines, budget, slot, cancelled)
+    run_lines(exe, dirs, root, lines, budget, slot, cancelled)
 }
 
 /// Runs the headless renderer over `root` with one request per line, and
-/// reads one outcome per line within `budget` ms.
+/// reads one outcome per line within `budget` ms. The child gets `dirs`
+/// through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the same approvals
+/// and compile outputs as this process.
 fn run_lines(
     exe: &Path,
+    dirs: &crate::Dirs,
     root: &Path,
     lines: Vec<String>,
     budget: u64,
@@ -1185,6 +1110,8 @@ fn run_lines(
     let mut child = crate::quiet_command(exe)
         .arg("--render-posters")
         .arg(root)
+        .env("MFW_DATA_DIR", dirs.data())
+        .env("MFW_CACHE_DIR", dirs.cache())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

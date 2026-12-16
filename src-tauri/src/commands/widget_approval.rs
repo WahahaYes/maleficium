@@ -12,8 +12,8 @@ use maleficium_core::widget_approval::{
 use tauri::State;
 use typed_path::Utf8UnixPathBuf;
 
-fn log(event: maleficium_events::BusEvent) {
-    if let Err(e) = maleficium_core::eventlog::append(std::slice::from_ref(&event)) {
+fn log(cx: &Core, event: maleficium_events::BusEvent) {
+    if let Err(e) = maleficium_core::eventlog::append(cx, std::slice::from_ref(&event)) {
         eprintln!("approval event not logged: {e}");
     }
 }
@@ -27,7 +27,7 @@ pub fn widget_approve(
 ) -> Result<WidgetApprovalStatus, String> {
     let status = widget_approval::approve(&cx, &params)?;
     if let Some(e) = widget_approval::approved_event(&params.root_id, &status) {
-        log(e);
+        log(&cx, e);
     }
     Ok(status)
 }
@@ -36,7 +36,7 @@ pub fn widget_approve(
 #[tauri::command(async)]
 pub fn widget_revoke(cx: State<'_, Core>, params: WidgetRevokeParams) -> Result<String, String> {
     let path = widget_approval::revoke(&cx, &params)?;
-    log(widget_approval::revoked_event(&params.root_id, &path));
+    log(&cx, widget_approval::revoked_event(&params.root_id, &path));
     Ok(path)
 }
 
@@ -47,7 +47,7 @@ pub fn widget_auto_approve(
     params: WidgetAutoApproveParams,
 ) -> Result<bool, String> {
     let on = widget_approval::set_auto_approve(&cx, &params)?;
-    log(widget_approval::auto_event(&params.root_id, on));
+    log(&cx, widget_approval::auto_event(&params.root_id, on));
     Ok(on)
 }
 
@@ -70,10 +70,10 @@ pub fn runtime_decide(
     params: RuntimeDecisionParams,
 ) -> Result<WidgetApprovalStatus, String> {
     let status = widget_approval::decide_runtime(&cx, &params)?;
-    log(widget_approval::runtime_decided_event(
-        &params.root_id,
-        &params,
-    ));
+    log(
+        &cx,
+        widget_approval::runtime_decided_event(&params.root_id, &params),
+    );
     Ok(status)
 }
 

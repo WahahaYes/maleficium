@@ -10,7 +10,7 @@ struct Project {
     cx: Core,
     id: String,
     root: PathBuf,
-    /// The approval store home for this test (stands in for app data).
+    /// The approval store home under this test's data dir.
     base: PathBuf,
     out: PathBuf,
 }
@@ -33,20 +33,14 @@ impl Project {
         }
     }
     fn check(&self) -> Checked {
-        check_at(&self.base, &self.cx, &self.id, &self.target()).unwrap()
+        check_widget_approval(&self.cx, &self.id, &self.target()).unwrap()
     }
     fn status(&self) -> WidgetsStatus {
-        status_at(
-            &self.base,
-            &self.cx,
-            &self.id,
-            Utf8UnixPath::new("main.tex"),
-        )
-        .unwrap()
+        widgets_status(&self.cx, &self.id, Utf8UnixPath::new("main.tex")).unwrap()
     }
     fn approve(&self) -> WidgetApprovalStatus {
         let digest = self.check().snapshot.digest;
-        approve_at(&self.base, &self.cx, &self.approve_params(&digest)).unwrap()
+        approve(&self.cx, &self.approve_params(&digest)).unwrap()
     }
     fn approve_params(&self, digest: &str) -> WidgetApproveParams {
         WidgetApproveParams {
@@ -57,8 +51,7 @@ impl Project {
         }
     }
     fn auto(&self, on: bool) {
-        set_auto_at(
-            &self.base,
+        set_auto_approve(
             &self.cx,
             &WidgetAutoApproveParams {
                 root_id: self.id.clone(),
@@ -74,7 +67,7 @@ impl Project {
     }
     /// The same project in a fresh core (an app restart): roots re-granted.
     fn restarted(&self) -> Core {
-        let cx = Core::default();
+        let cx = Core::with_dirs(self.cx.dirs().clone());
         crate::fs::grant_root(&cx, &self.id, &self.root.to_string_lossy()).unwrap();
         cx
     }
@@ -83,7 +76,14 @@ impl Project {
 /// A compiled copy of the fixture's shape: main.tex, its pdf and sidecar in
 /// the outdir, and the demo widget folder.
 fn project(name: &str) -> Project {
-    let cx = Core::default();
+    let dirs = crate::test_scratch::dir(&format!("approval-{name}-appdata"));
+    let _ = std::fs::remove_dir_all(&dirs);
+    project_on(name, Dirs::under(&dirs))
+}
+
+/// [`project`] on the given dirs.
+fn project_on(name: &str, dirs: Dirs) -> Project {
+    let cx = Core::with_dirs(dirs);
     let dir = crate::test_scratch::dir(&format!("approval-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("widgets/demo")).unwrap();
@@ -101,8 +101,7 @@ fn project(name: &str) -> Project {
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), REAL_SIDECAR).unwrap();
-    let base = crate::test_scratch::dir(&format!("approval-{name}-appdata"));
-    let _ = std::fs::remove_dir_all(&base);
+    let base = store_dir(cx.dirs());
     Project {
         cx,
         id,
@@ -203,7 +202,7 @@ fn a_snapshot_reads_the_folder_once_and_names_it_canonically() {
         path: "widgets/../widgets/demo/".into(),
         option_origins: Default::default(),
     };
-    let again = check_at(&p.base, &p.cx, &p.id, &via).unwrap().snapshot;
+    let again = check_widget_approval(&p.cx, &p.id, &via).unwrap().snapshot;
     assert_eq!(again.path, "widgets/demo");
     assert_eq!(again.digest, s.digest);
 }
@@ -237,7 +236,7 @@ fn a_widget_path_outside_the_project_is_refused() {
             path: Utf8UnixPathBuf::from(path.as_str()),
             option_origins: Default::default(),
         };
-        assert!(check_at(&p.base, &p.cx, &p.id, &t).is_err(), "{path:?}");
+        assert!(check_widget_approval(&p.cx, &p.id, &t).is_err(), "{path:?}");
     }
 }
 
@@ -248,13 +247,13 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     // A link to a file inside the folder: still refused (one rule, no
     // target bookkeeping).
     std::os::unix::fs::symlink("index.html", p.demo().join("alias.html")).unwrap();
-    let e = check_at(&p.base, &p.cx, &p.id, &p.target()).unwrap_err();
+    let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
     assert!(e.contains("symlink") && e.contains("alias.html"), "{e}");
     std::fs::remove_file(p.demo().join("alias.html")).unwrap();
 
     std::os::unix::fs::symlink("/etc/hostname", p.demo().join("secret.txt")).unwrap();
     assert!(
-        check_at(&p.base, &p.cx, &p.id, &p.target())
+        check_widget_approval(&p.cx, &p.id, &p.target())
             .unwrap_err()
             .contains("symlink")
     );
@@ -263,7 +262,7 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     std::fs::create_dir_all(p.demo().join("sub")).unwrap();
     std::os::unix::fs::symlink("/etc", p.demo().join("sub/etc")).unwrap();
     assert!(
-        check_at(&p.base, &p.cx, &p.id, &p.target())
+        check_widget_approval(&p.cx, &p.id, &p.target())
             .unwrap_err()
             .contains("symlink")
     );
@@ -272,7 +271,7 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
     // SAFETY: a plain mkfifo on a path we own.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    let e = check_at(&p.base, &p.cx, &p.id, &p.target()).unwrap_err();
+    let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
     assert!(e.contains("not a regular file"), "{e}");
     std::fs::remove_file(p.demo().join("pipe")).unwrap();
 
@@ -374,14 +373,14 @@ fn approving_a_digest_other_than_the_current_one_is_refused() {
     let p = project("stale");
     let shown = p.check().snapshot.digest;
     p.write("index.html", "changed after review");
-    let e = approve_at(&p.base, &p.cx, &p.approve_params(&shown)).unwrap_err();
+    let e = approve(&p.cx, &p.approve_params(&shown)).unwrap_err();
     assert!(e.contains("review it again"), "{e}");
     assert!(!p.check().status.is_approved());
     // A first-party widget and an unknown id cannot be approved.
     for (widget, want) in [("fig-mesh", "needs no approval"), ("nope", "no widget")] {
         let mut params = p.approve_params(&shown);
         params.widget = widget.into();
-        let e = approve_at(&p.base, &p.cx, &params).unwrap_err();
+        let e = approve(&p.cx, &params).unwrap_err();
         assert!(e.contains(want), "{widget}: {e}");
     }
 }
@@ -463,8 +462,7 @@ fn auto_mode_approves_a_new_widget_only_when_it_declares_no_origins() {
 fn a_revoked_widget_stays_unapproved_even_under_auto_mode() {
     let p = project("revoke");
     p.approve();
-    let key = revoke_at(
-        &p.base,
+    let key = revoke(
         &p.cx,
         &WidgetRevokeParams {
             root_id: p.id.clone(),
@@ -486,8 +484,7 @@ fn a_revoked_widget_stays_unapproved_even_under_auto_mode() {
     let q = project("revoke-auto");
     q.auto(true);
     assert!(q.check().status.is_approved());
-    revoke_at(
-        &q.base,
+    revoke(
         &q.cx,
         &WidgetRevokeParams {
             root_id: q.id.clone(),
@@ -537,29 +534,19 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
         WidgetApprovalCause::NeverApproved
     );
 
-    // Once approved, the store sits under the app data base, never the root.
+    // Once approved, the store sits under the data dir, never the root.
     p.approve();
     let stored = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
     assert!(stored.is_file());
     assert!(!stored.starts_with(&p.root));
     assert!(stored.starts_with(&p.base));
 
-    // An app data dir inside the project is refused outright.
-    let inside = p.root.join(".local/share/maleficium-widgets");
-    let e = approve_at(
-        &inside,
-        &p.cx,
-        &p.approve_params(&p.check().snapshot.digest),
-    )
-    .unwrap_err();
-    assert!(e.contains("inside the project"), "{e}");
-    assert!(!inside.join("approvals").exists());
-    assert!(
-        !check_at(&inside, &p.cx, &p.id, &p.target())
-            .unwrap()
-            .status
-            .is_approved()
-    );
+    // A data dir inside the project is refused outright: its core cannot
+    // grant the project.
+    let inside = Core::with_dirs(Dirs::under(&p.root.join(".local/share")));
+    let e = crate::fs::grant_root(&inside, &p.id, &p.root.to_string_lossy()).unwrap_err();
+    assert!(e.contains("widget approvals"), "{e}");
+    assert!(!p.root.join(".local/share/maleficium-widgets").exists());
 }
 
 #[test]
@@ -567,16 +554,17 @@ fn a_moved_or_cloned_project_carries_no_approvals() {
     let p = project("clone-src");
     p.approve();
     p.auto(true);
-    // A second checkout of the same content at another path.
-    let q = project("clone-dst");
-    let s = check_at(&p.base, &q.cx, &q.id, &q.target()).unwrap();
+    // A second checkout of the same content at another path, on the same
+    // data dir.
+    let q = project_on("clone-dst", p.cx.dirs().clone());
+    let s = check_widget_approval(&q.cx, &q.id, &q.target()).unwrap();
     assert_eq!(s.snapshot.digest, p.check().snapshot.digest);
     assert_eq!(
         required(&s.status).cause,
         WidgetApprovalCause::NeverApproved
     );
     assert!(
-        !status_at(&p.base, &q.cx, &q.id, Utf8UnixPath::new("main.tex"))
+        !widgets_status(&q.cx, &q.id, Utf8UnixPath::new("main.tex"))
             .unwrap()
             .auto_approve
     );
@@ -588,7 +576,7 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
     p.approve();
     p.auto(true);
     let cx = p.restarted();
-    let s = status_at(&p.base, &cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
+    let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(s.auto_approve && s.pending == 0 && s.store_error.is_none());
     assert_eq!(approved(&s.widgets[0]).via, ApprovedVia::User);
 
@@ -615,7 +603,7 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
         &unknown_field,
     ] {
         std::fs::write(&file, bad).unwrap();
-        let s = status_at(&p.base, &cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
+        let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
         assert!(!s.auto_approve, "{bad:?}");
         assert_eq!(s.pending, 1, "{bad:?}");
         assert!(s.store_error.is_some(), "{bad:?}");
@@ -643,14 +631,7 @@ fn review_lists_each_file_against_the_approved_content() {
     p.write("app.js", "two()");
     p.write("new.css", "p{}");
     std::fs::remove_file(p.demo().join("logo.bin")).unwrap();
-    let r = review_at(
-        &p.base,
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        "fig-demo",
-    )
-    .unwrap();
+    let r = review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), "fig-demo").unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval
@@ -677,14 +658,7 @@ fn review_lists_each_file_against_the_approved_content() {
     let sha = crate::bundle::sha_of(b"two()");
     std::fs::write(blobs.join(&sha), "tampered").unwrap();
     p.write("app.js", "three()");
-    let r = review_at(
-        &p.base,
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        "fig-demo",
-    )
-    .unwrap();
+    let r = review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), "fig-demo").unwrap();
     let app = r.files.iter().find(|f| f.path == "app.js").unwrap();
     assert_eq!(app.change, FileChange::Modified);
     assert_eq!(app.before, None);
@@ -776,7 +750,8 @@ fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
 
 #[test]
 fn no_session_root_may_reach_the_approval_store() {
-    let base = crate::test_scratch::dir("store-guard/data/maleficium-widgets");
+    let dirs = Dirs::under(&crate::test_scratch::dir("store-guard/data"));
+    let base = store_dir(&dirs);
     std::fs::create_dir_all(base.join("approvals/abc")).unwrap();
     let canon = |p: &Path| dunce::canonicalize(p).unwrap();
     let data = canon(base.parent().unwrap());
@@ -787,37 +762,33 @@ fn no_session_root_may_reach_the_approval_store() {
         data.clone(),
         canon(&data.join("..")),
     ] {
-        let e = refuse_store_overlap(&root, &base).unwrap_err();
+        let e = refuse_store_overlap(&dirs, &root).unwrap_err();
         assert!(e.contains("widget approvals"), "{}: {e}", root.display());
     }
     // A sibling of the store, and an unrelated project, are fine.
     std::fs::create_dir_all(data.join("sibling")).unwrap();
-    assert!(refuse_store_overlap(&data.join("sibling"), &base).is_ok());
+    assert!(refuse_store_overlap(&dirs, &data.join("sibling")).is_ok());
     let p = project("guard-elsewhere");
-    assert!(refuse_store_overlap(&p.root, &base).is_ok());
-    // A store base that does not exist yet still resolves through its
-    // existing ancestors.
-    let later = data.join("not-yet/maleficium-widgets");
-    assert!(refuse_store_overlap(&data, &later).is_err());
+    assert!(refuse_store_overlap(&dirs, &p.root).is_ok());
+    // A store that does not exist yet still resolves through its existing
+    // ancestors.
+    let later = Dirs::under(&data.join("not-yet"));
+    assert!(refuse_store_overlap(&later, &data).is_err());
 }
 
-/// The real grant applies it: the app's own store base cannot be granted.
+/// The real grant applies it: the core's own store cannot be granted.
 #[test]
-fn grant_refuses_the_real_approval_store() {
-    let base = store_base();
-    if std::fs::create_dir_all(&base).is_err() {
-        return;
-    }
-    let cx = Core::default();
-    let e = crate::fs::grant_root(&cx, "store", &base.to_string_lossy()).unwrap_err();
+fn grant_refuses_the_approval_store() {
+    let p = project("store-writes");
+    std::fs::create_dir_all(&p.base).unwrap();
+    let e = crate::fs::grant_root(&p.cx, "store", &p.base.to_string_lossy()).unwrap_err();
     assert!(e.contains("widget approvals"), "{e}");
     // Nor can an export or a new project be written into it.
-    let p = project("store-writes");
-    let into = base.join("store.json");
-    let e = crate::export::destination(&p.root, &into.to_string_lossy()).unwrap_err();
+    let into = p.base.join("store.json");
+    let e = crate::export::destination(p.cx.dirs(), &p.root, &into.to_string_lossy()).unwrap_err();
     assert!(e.contains("widget approvals"), "{e}");
-    let e =
-        crate::templates::instantiate("article", &base.to_string_lossy(), "approvals").unwrap_err();
+    let e = crate::templates::instantiate(&p.cx, "article", &p.base.to_string_lossy(), "approvals")
+        .unwrap_err();
     assert!(e.contains("widget approvals"), "{e}");
 }
 
@@ -843,7 +814,7 @@ impl Project {
             WidgetApprovalStatus::Approved(a) => a.digest,
             WidgetApprovalStatus::ApprovalRequired(r) => r.digest,
         };
-        approve_at(&self.base, &self.cx, &self.approve_params(&digest)).unwrap()
+        approve(&self.cx, &self.approve_params(&digest)).unwrap()
     }
 }
 
@@ -901,20 +872,20 @@ fn the_digest_covers_macro_origins_on_top_of_the_files() {
     let plain = p.check().snapshot;
     let mut t = p.target();
     t.option_origins.frame_domains = vec!["https://a.org".into()];
-    let framed = check_at(&p.base, &p.cx, &p.id, &t).unwrap().snapshot;
+    let framed = check_widget_approval(&p.cx, &p.id, &t).unwrap().snapshot;
     assert_eq!(plain.files, framed.files);
     assert_ne!(plain.digest, framed.digest);
     assert_eq!(framed.origins.frame_domains, ["https://a.org"]);
     // The same origin as a resource is another policy and another digest.
     let mut r = p.target();
     r.option_origins.resource_domains = vec!["https://a.org".into()];
-    let res = check_at(&p.base, &p.cx, &p.id, &r).unwrap().snapshot;
+    let res = check_widget_approval(&p.cx, &p.id, &r).unwrap().snapshot;
     assert_ne!(res.digest, framed.digest);
     // A target carrying an origin the list would have refused is refused
     // here too: the snapshot checks again.
     let mut bad = p.target();
     bad.option_origins.frame_domains = vec!["https://*.a.org".into()];
-    assert!(check_at(&p.base, &p.cx, &p.id, &bad).is_err());
+    assert!(check_widget_approval(&p.cx, &p.id, &bad).is_err());
 }
 
 // ---- custom runtimes ------------------------------------------------------
@@ -961,7 +932,7 @@ impl Project {
         std::fs::write(p, v.to_string()).unwrap();
     }
     fn rt_check(&self) -> RuntimeChecked {
-        check_runtime_at(&self.base, &self.cx, &self.id, RT, &["fig-chart".into()]).unwrap()
+        check_runtime(&self.cx, &self.id, RT, &["fig-chart".into()]).unwrap()
     }
     fn rt_status(&self) -> WidgetApprovalStatus {
         self.rt_check().status.expect("a valid package is judged")
@@ -971,8 +942,7 @@ impl Project {
         digest: &str,
         decision: RuntimeDecision,
     ) -> Result<WidgetApprovalStatus, String> {
-        decide_runtime_at(
-            &self.base,
+        decide_runtime(
             &self.cx,
             &RuntimeDecisionParams {
                 root_id: self.id.clone(),
@@ -1271,8 +1241,7 @@ fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
     assert_eq!(approved(&s).via, ApprovedVia::User);
 
     // A runtime the document does not use.
-    let e = decide_runtime_at(
-        &p.base,
+    let e = decide_runtime(
         &p.cx,
         &RuntimeDecisionParams {
             root_id: p.id.clone(),
@@ -1429,7 +1398,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
     copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
-    let c = check_runtime_at(&p.base, &p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
+    let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();
     assert!(e.starts_with("runtime bad-cdn@1: index.html:"), "{e}");
@@ -1441,7 +1410,7 @@ fn review_runtime_diffs_against_the_last_decision() {
     p.rt_approve();
     p.rt_write("index.html", b"<!doctype html><p>new</p>");
     p.rt_write("extra.js", b"var x;");
-    let r = review_runtime_at(&p.base, &p.cx, &p.id, Utf8UnixPath::new("main.tex"), RT).unwrap();
+    let r = review_runtime(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), RT).unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval

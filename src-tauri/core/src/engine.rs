@@ -11,7 +11,7 @@ use maleficium_structure::{
     self as ms, CompilePhase, LineSignal, MissingDependency, MissingReason,
 };
 
-use super::{EngineCfg, JobOutcome, JobStatus, MainOutputs};
+use super::{Dirs, EngineCfg, JobOutcome, JobStatus, MainOutputs};
 
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
@@ -21,10 +21,8 @@ pub const BUNDLE_DIGEST: &str = env!("MFW_BUNDLE_DIGEST");
 
 /// The engine's cache for the pinned bundle: app-owned, beside the output
 /// shards, one directory per digest so its size can be reported and cleared.
-pub fn cache_dir() -> PathBuf {
-    super::out_base_dir()
-        .join("maleficium-tectonic")
-        .join(BUNDLE_DIGEST)
+pub fn cache_dir(dirs: &Dirs) -> PathBuf {
+    dirs.cache().join("maleficium-tectonic").join(BUNDLE_DIGEST)
 }
 
 /// The engine's file name for a bundle URL: every byte outside
@@ -172,13 +170,14 @@ type RunOne<'a> = dyn for<'e> FnMut(
 /// engine blames on the network reads as offline.
 pub fn compile(
     out: &MainOutputs,
+    dirs: &Dirs,
     engine: &EngineCfg,
     slot: &Mutex<Option<Child>>,
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<Compiled, String> {
     let exe = engine.require_exe()?;
-    let cache = cache_dir();
+    let cache = cache_dir(dirs);
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
@@ -459,8 +458,9 @@ mod tests {
 
     #[test]
     fn cache_is_app_owned_and_keyed_by_digest() {
-        let c = cache_dir();
-        assert!(c.starts_with(super::super::out_base_dir()));
+        let dirs = Dirs::under(Path::new("/d"));
+        let c = cache_dir(&dirs);
+        assert!(c.starts_with(dirs.cache()));
         assert!(c.ends_with(format!("maleficium-tectonic/{BUNDLE_DIGEST}")));
     }
 
@@ -494,8 +494,8 @@ mod tests {
 
     #[test]
     fn command_pins_the_bundle_and_the_cache() {
-        let out = super::super::main_outputs(Path::new("/home/u/paper/main.tex")).unwrap();
         let cache = Path::new("/c");
+        let out = super::super::main_outputs(cache, Path::new("/home/u/paper/main.tex")).unwrap();
         for (mode, cached_only) in [(CacheMode::CachedOnly, true), (CacheMode::Online, false)] {
             let cmd = command(&out, cache, mode, Path::new("/e/maleficium-engine"));
             assert_eq!(cmd.get_program(), "/e/maleficium-engine");

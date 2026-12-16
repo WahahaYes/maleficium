@@ -176,10 +176,10 @@ struct Locked {
 }
 
 impl Store {
-    /// The store for a project root: `<app data>/maleficium-history/<id>`.
-    pub fn for_root(root: &Path) -> Store {
+    /// The store for a project root: `<data>/maleficium-history/<id>`.
+    pub fn for_root(dirs: &crate::Dirs, root: &Path) -> Store {
         Store::at(
-            super::data_base_dir()
+            dirs.data()
                 .join("maleficium-history")
                 .join(super::hash_root(&root.to_string_lossy())),
         )
@@ -198,14 +198,8 @@ impl Store {
     }
 
     fn lock(&self) -> Result<Locked, String> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| {
-            format!(
-                "history dir unavailable at {}: {} (app data dir {}; override with XDG_DATA_HOME)",
-                self.dir.display(),
-                e,
-                super::data_base_dir().display()
-            )
-        })?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|e| format!("history dir unavailable at {}: {}", self.dir.display(), e))?;
         let f = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -442,7 +436,10 @@ pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Option<Vec
 // are root-relative.
 
 fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
-    Ok(Store::for_root(&super::session_root(cx, root_id)?))
+    Ok(Store::for_root(
+        cx.dirs(),
+        &super::session_root(cx, root_id)?,
+    ))
 }
 
 pub fn record(cx: &Core, root_id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> RecordOutcome {
@@ -792,6 +789,5 @@ mod tests {
             err.contains(&blocker.join("history").to_string_lossy().to_string()),
             "{err}"
         );
-        assert!(err.contains("XDG_DATA_HOME"), "{err}");
     }
 }

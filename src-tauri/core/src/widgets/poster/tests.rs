@@ -49,16 +49,16 @@ fn req(id: &str, widget: &str, out: &Path) -> PosterRequest {
     }
 }
 
-/// An approval store home no test shares (stands in for app data).
-fn store(name: &str) -> PathBuf {
+/// Dirs no test shares, so each starts with an empty approval store.
+fn dirs(name: &str) -> crate::Dirs {
     let base = crate::test_scratch::dir(&format!("poster-{name}-appdata"));
     let _ = std::fs::remove_dir_all(&base);
-    base
+    crate::Dirs::under(&base)
 }
 
 /// The job a request builds, against an empty approval store.
 fn job_of(cx: &Core, r: &PosterRequest) -> PosterJob {
-    match prepare_at(&store("jobs"), cx, r).unwrap() {
+    match prepare(cx, r).unwrap() {
         Prepared::Job(j) => j,
         Prepared::ApprovalRequired(a) => panic!("expected a job, got {a:?}"),
     }
@@ -426,12 +426,11 @@ struct Html {
     id: String,
     root: PathBuf,
     out: PathBuf,
-    base: PathBuf,
 }
 
 impl Html {
     fn new(name: &str) -> Self {
-        let cx = Core::default();
+        let cx = Core::with_dirs(dirs(name));
         let (id, root, out) = project(&cx, name, "height=170.71652pt");
         // No poster= of its own: the auto-poster is the only picture.
         let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -441,13 +440,7 @@ impl Html {
             side.replace("|figures/demo.png|", "||"),
         )
         .unwrap();
-        let h = Html {
-            cx,
-            id,
-            root,
-            out,
-            base: store(name),
-        };
+        let h = Html { cx, id, root, out };
         h.write(
             "index.html",
             "<!doctype html><title>probe</title><script src=\"probe.js\"></script>",
@@ -471,14 +464,13 @@ impl Html {
         }
     }
     fn digest(&self) -> String {
-        widget_approval::check_at(&self.base, &self.cx, &self.id, &self.target())
+        widget_approval::check_widget_approval(&self.cx, &self.id, &self.target())
             .unwrap()
             .snapshot
             .digest
     }
     fn approve(&self) {
-        widget_approval::approve_at(
-            &self.base,
+        widget_approval::approve(
             &self.cx,
             &widget_approval::WidgetApproveParams {
                 root_id: self.id.clone(),
@@ -501,7 +493,7 @@ impl Html {
     /// the renderer received, if it was reached at all.
     fn run(&self, r: &PosterRequest) -> (Result<PosterOutcome, String>, Option<String>) {
         let mut seen = None;
-        let res = run_at(&self.base, &self.cx, r, |job| {
+        let res = run(&self.cx, r, |job| {
             seen = Some(job.document.clone());
             if job.document.contains("MARKER-RAN") {
                 std::fs::write(self.marker(), "ran").unwrap();
@@ -515,7 +507,7 @@ impl Html {
 impl Drop for Html {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
-        let _ = std::fs::remove_dir_all(&self.base);
+        let _ = std::fs::remove_dir_all(self.cx.dirs().data());
     }
 }
 
@@ -542,7 +534,7 @@ fn an_unapproved_html_widget_never_reaches_the_renderer() {
     assert!(!h.png().exists(), "a poster was written");
     // prepare alone says the same and builds no job.
     assert!(matches!(
-        prepare_at(&h.base, &h.cx, &h.req()).unwrap(),
+        prepare(&h.cx, &h.req()).unwrap(),
         Prepared::ApprovalRequired(_)
     ));
 }
@@ -567,7 +559,7 @@ fn an_approved_html_widget_renders_the_bytes_that_were_approved() {
         doc.contains("connect-src 'none'"),
         "a poster render never reaches the network: {doc}"
     );
-    let j = match prepare_at(&h.base, &h.cx, &h.req()).unwrap() {
+    let j = match prepare(&h.cx, &h.req()).unwrap() {
         Prepared::Job(j) => j,
         Prepared::ApprovalRequired(a) => panic!("{a:?}"),
     };
@@ -595,8 +587,7 @@ fn an_edit_after_approval_stops_rendering_until_it_is_approved_again() {
     assert!(h.marker().exists());
     // Revoked: nothing runs, auto-approval included.
     std::fs::remove_file(h.marker()).unwrap();
-    widget_approval::revoke_at(
-        &h.base,
+    widget_approval::revoke(
         &h.cx,
         &widget_approval::WidgetRevokeParams {
             root_id: h.id.clone(),
@@ -619,7 +610,7 @@ fn the_renderer_runs_the_snapshot_it_was_judged_on() {
     // The folder changes once the job is built: what runs is still the
     // approved snapshot, never a second read.
     let mut seen = None;
-    let res = run_at(&h.base, &h.cx, &h.req(), |job| {
+    let res = run(&h.cx, &h.req(), |job| {
         h.write("probe.js", "window.__probe='SWAPPED';");
         seen = Some(job.document.clone());
         Ok(data_url(&png(4, 3)))
@@ -642,8 +633,7 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
     let h = Html::new("html-digest");
     // Auto-approval covers the edit, but the request was made for the
     // digest the cache key came from.
-    widget_approval::set_auto_at(
-        &h.base,
+    widget_approval::set_auto_approve(
         &h.cx,
         &widget_approval::WidgetAutoApproveParams {
             root_id: h.id.clone(),
@@ -665,7 +655,7 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
     let mut m = req(&h.id, "fig-mesh", &h.out);
     m.digest = Some("0".repeat(64));
     assert!(
-        prepare_at(&h.base, &h.cx, &m)
+        prepare(&h.cx, &m)
             .unwrap_err()
             .contains("html and custom widgets only")
     );
@@ -674,8 +664,7 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
 #[test]
 fn auto_approval_never_covers_new_declared_origins_and_origins_stay_off() {
     let h = Html::new("html-origins");
-    widget_approval::set_auto_at(
-        &h.base,
+    widget_approval::set_auto_approve(
         &h.cx,
         &widget_approval::WidgetAutoApproveParams {
             root_id: h.id.clone(),
@@ -750,7 +739,7 @@ fn first_party_runtime_widgets_render_without_any_approval() {
     let h = Html::new("html-exempt");
     for w in ["fig-mesh", "fig-chart"] {
         let mut ran = false;
-        let res = run_at(&h.base, &h.cx, &req(&h.id, w, &h.out), |job| {
+        let res = run(&h.cx, &req(&h.id, w, &h.out), |job| {
             ran = true;
             let (pw, ph) = job.expect.unwrap_or((4, 3));
             Ok(data_url(&png(pw, ph)))
@@ -800,12 +789,11 @@ struct CustomRt {
     id: String,
     root: PathBuf,
     out: PathBuf,
-    base: PathBuf,
 }
 
 impl CustomRt {
     fn new(name: &str, heat: &str) -> Self {
-        let cx = Core::default();
+        let cx = Core::with_dirs(dirs(name));
         let (id, root, out) = project(&cx, name, "height=170.71652pt");
         let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
@@ -815,31 +803,18 @@ impl CustomRt {
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::write(root.join("data/grid.csv"), GRID).unwrap();
         copy_sample(&root.join("runtimes/heatmap@1"));
-        CustomRt {
-            cx,
-            id,
-            root,
-            out,
-            base: store(name),
-        }
+        CustomRt { cx, id, root, out }
     }
     fn req(&self) -> PosterRequest {
         req(&self.id, "fig-chart", &self.out)
     }
     fn check(&self) -> widget_approval::RuntimeChecked {
-        widget_approval::check_runtime_at(
-            &self.base,
-            &self.cx,
-            &self.id,
-            "heatmap@1",
-            &["fig-chart".to_string()],
-        )
-        .unwrap()
+        widget_approval::check_runtime(&self.cx, &self.id, "heatmap@1", &["fig-chart".to_string()])
+            .unwrap()
     }
     fn decide(&self, decision: widget_approval::RuntimeDecision) {
         let digest = self.check().snapshot.digest;
-        widget_approval::decide_runtime_at(
-            &self.base,
+        widget_approval::decide_runtime(
             &self.cx,
             &widget_approval::RuntimeDecisionParams {
                 root_id: self.id.clone(),
@@ -888,7 +863,7 @@ fn copy_sample_dir(from: &Path, to: &Path) {
 fn a_custom_widget_proposes_only_while_its_runtime_is_approved() {
     let c = CustomRt::new("custom-unapproved", HEAT_CUSTOM);
     let mut ran = false;
-    let res = run_at(&c.base, &c.cx, &c.req(), |_job| {
+    let res = run(&c.cx, &c.req(), |_job| {
         ran = true;
         Ok(data_url(&png(4, 3)))
     });
@@ -903,7 +878,7 @@ fn a_custom_widget_proposes_only_while_its_runtime_is_approved() {
     assert!(!c.out.join("fig-chart.png").exists());
     // prepare alone says the same and builds no job.
     assert!(matches!(
-        prepare_at(&c.base, &c.cx, &c.req()).unwrap(),
+        prepare(&c.cx, &c.req()).unwrap(),
         Prepared::ApprovalRequired(_)
     ));
 }
@@ -913,7 +888,7 @@ fn a_revoked_runtime_proposes_nothing() {
     let c = CustomRt::new("custom-revoked", HEAT_CUSTOM);
     c.decide(widget_approval::RuntimeDecision::Revoked);
     let mut ran = false;
-    let res = run_at(&c.base, &c.cx, &c.req(), |_job| {
+    let res = run(&c.cx, &c.req(), |_job| {
         ran = true;
         Ok(data_url(&png(4, 3)))
     });
@@ -936,11 +911,7 @@ fn a_missing_runtime_is_an_error_not_a_proposal() {
         ),
     )
     .unwrap();
-    let base = store("custom-missing");
-    let e = run_at(&base, &cx, &req(&id, "fig-chart", &out), |_job| {
-        Ok(String::new())
-    })
-    .unwrap_err();
+    let e = run(&cx, &req(&id, "fig-chart", &out), |_job| Ok(String::new())).unwrap_err();
     assert!(e.contains("not installed"), "{e}");
     assert!(!out.join("fig-chart.png").exists());
 }
@@ -949,7 +920,7 @@ fn a_missing_runtime_is_an_error_not_a_proposal() {
 fn an_invalid_runtime_is_an_error() {
     let c = CustomRt::new("custom-invalid", HEAT_CUSTOM);
     c.set_licence("\"MIT-0\"", "\"GPL-3.0\"");
-    let e = run_at(&c.base, &c.cx, &c.req(), |_job| Ok(String::new())).unwrap_err();
+    let e = run(&c.cx, &c.req(), |_job| Ok(String::new())).unwrap_err();
     assert!(e.contains("is invalid"), "{e}");
     assert!(!c.out.join("fig-chart.png").exists());
 }
@@ -962,7 +933,7 @@ fn a_licence_change_after_approval_asks_again() {
     // but the verdict lapses until the user allows the new licence.
     c.set_licence("\"MIT-0\"", "\"Apache-2.0\"");
     let mut ran = false;
-    let res = run_at(&c.base, &c.cx, &c.req(), |_job| {
+    let res = run(&c.cx, &c.req(), |_job| {
         ran = true;
         Ok(String::new())
     });
@@ -982,7 +953,7 @@ fn an_approved_runtime_renders_the_judged_bytes_in_both_modes() {
     let light = rgb_png(4, 3, [200, 10, 10], [10, 10, 200]);
     let dark = rgb_png(4, 3, [10, 10, 200], [200, 10, 10]);
     let mut modes = Vec::new();
-    let res = run_at(&c.base, &c.cx, &c.req(), |job| {
+    let res = run(&c.cx, &c.req(), |job| {
         modes.push(job.init["theme"]["mode"].as_str().unwrap().to_string());
         if modes.len() == 1 {
             assert!(
@@ -1008,7 +979,7 @@ fn an_approved_runtime_renders_the_judged_bytes_in_both_modes() {
     // The job the renderer ran: the judged snapshot's files folded (the
     // package's own page), core-built inits in each mode, the bound source
     // as bytes beside the init (never inside it).
-    let job = match prepare_at(&c.base, &c.cx, &c.req()).unwrap() {
+    let job = match prepare(&c.cx, &c.req()).unwrap() {
         Prepared::Job(j) => j,
         Prepared::ApprovalRequired(a) => panic!("expected a job, got {a:?}"),
     };
@@ -1048,7 +1019,7 @@ fn a_custom_widget_with_its_own_poster_still_gates_the_render() {
     // D1: an explicit poster= wins the picture, but author code still runs
     // only while approved.
     let c = CustomRt::new("custom-explicit", HEAT_POSTER);
-    let res = run_at(&c.base, &c.cx, &c.req(), |_job| Ok(String::new()));
+    let res = run(&c.cx, &c.req(), |_job| Ok(String::new()));
     let r = approval(&res);
     assert_eq!(
         r.cause,
@@ -1056,7 +1027,7 @@ fn a_custom_widget_with_its_own_poster_still_gates_the_render() {
     );
     c.decide(widget_approval::RuntimeDecision::Approved);
     assert!(matches!(
-        prepare_at(&c.base, &c.cx, &c.req()).unwrap(),
+        prepare(&c.cx, &c.req()).unwrap(),
         Prepared::Job(_)
     ));
 }
@@ -1074,7 +1045,7 @@ fn a_digest_the_runtime_no_longer_has_is_refused() {
     .unwrap();
     let mut r = c.req();
     r.digest = Some(at);
-    let e = run_at(&c.base, &c.cx, &r, |_job| Ok(String::new())).unwrap_err();
+    let e = run(&c.cx, &r, |_job| Ok(String::new())).unwrap_err();
     assert!(e.contains("changed since"), "{e}");
     assert!(!c.out.join("fig-chart.png").exists());
 }

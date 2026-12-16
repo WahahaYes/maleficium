@@ -56,55 +56,63 @@ pub use outputs::{
 pub use synctex::{ForwardHit, InverseHit, forward, inverse};
 
 /// Where a session keeps its state (`data`) and its rebuildable outputs
-/// (`cache`).
+/// (`cache`). Both are absolute and resolved through their existing
+/// ancestors, so a path built on one compares equal to the canonical path
+/// of the same place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
-    pub data: PathBuf,
-    pub cache: PathBuf,
+    data: PathBuf,
+    cache: PathBuf,
 }
 
 impl Dirs {
+    fn new(data: &Path, cache: &Path) -> Self {
+        Self {
+            data: guard::resolved(&absolute_path(data)),
+            cache: guard::resolved(&absolute_path(cache)),
+        }
+    }
+
     /// `--data-dir D`: the data in `D`, the cache in `D/cache`.
     pub fn under(dir: &Path) -> Self {
-        Self {
-            data: dir.to_path_buf(),
-            cache: dir.join("cache"),
-        }
+        Self::new(dir, &dir.join("cache"))
     }
 
     /// This test process's own dirs, removed when it exits.
     #[cfg(any(test, feature = "test-support"))]
     pub fn scratch() -> Self {
         let dir = test_scratch::dir("dirs");
-        Self {
-            data: dir.join("data"),
-            cache: dir.join("cache"),
-        }
+        Self::new(&dir.join("data"), &dir.join("cache"))
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn cache(&self) -> &Path {
+        &self.cache
     }
 }
 
 /// The OS app dirs, the ones Tauri's `appDataDir()`/`appCacheDir()` name.
 pub fn app_dirs() -> Dirs {
-    Dirs {
-        data: data_base_dir(),
-        cache: out_base_dir(),
-    }
+    Dirs::new(&app_dir(dirs::data_dir()), &app_dir(dirs::cache_dir()))
 }
 
 /// `data_dir` (`--data-dir`), else `MFW_DATA_DIR`, as [`Dirs::under`]; else
 /// [`app_dirs`]. `MFW_CACHE_DIR` then replaces the cache alone.
 pub fn os_dirs(data_dir: Option<&Path>) -> Dirs {
-    let mut dirs = match data_dir
+    let dirs = match data_dir
         .map(Path::to_path_buf)
         .or_else(|| env_path("MFW_DATA_DIR"))
     {
         Some(d) => Dirs::under(&d),
         None => app_dirs(),
     };
-    if let Some(cache) = env_path("MFW_CACHE_DIR") {
-        dirs.cache = cache;
+    match env_path("MFW_CACHE_DIR") {
+        Some(cache) => Dirs::new(dirs.data(), &cache),
+        None => dirs,
     }
-    dirs
 }
 
 /// A non-empty path from the environment, made absolute.
@@ -198,6 +206,17 @@ impl Default for Core {
     fn default() -> Self {
         Self::new(CoreConfig {
             dirs: Dirs::scratch(),
+            engine: EngineCfg::from_env(),
+        })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Core {
+    /// A test's core on its own `dirs`, the engine from the environment.
+    pub fn with_dirs(dirs: Dirs) -> Self {
+        Self::new(CoreConfig {
+            dirs,
             engine: EngineCfg::from_env(),
         })
     }
@@ -378,16 +397,6 @@ fn app_dir(base: Option<PathBuf>) -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }
 
-/// Base dir for all engine outputs: the OS app-cache dir.
-pub fn out_base_dir() -> PathBuf {
-    app_dir(dirs::cache_dir())
-}
-
-/// The OS app-data dir: state the app keeps about projects.
-pub fn data_base_dir() -> PathBuf {
-    app_dir(dirs::data_dir())
-}
-
 /// A child process that opens no console window on Windows: the release app
 /// has no console of its own, so each spawn would otherwise flash one.
 pub fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
@@ -422,8 +431,8 @@ pub struct MainOutputs {
     pub pdf_name: String,
 }
 
-/// Derive the outputs of a canonical main-file path.
-pub fn main_outputs(main_canon: &Path) -> Result<MainOutputs, String> {
+/// Derive the outputs of a canonical main-file path, under the cache dir.
+pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, String> {
     let dir = main_canon
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -435,7 +444,7 @@ pub fn main_outputs(main_canon: &Path) -> Result<MainOutputs, String> {
         .ok_or_else(|| "no file name".to_string())?;
     let stem = main_file.strip_suffix(".tex").unwrap_or(&main_file);
     Ok(MainOutputs {
-        outdir: out_dir_for(&out_base_dir(), &dir.to_string_lossy()),
+        outdir: out_dir_for(cache, &dir.to_string_lossy()),
         pdf_name: format!("{}.pdf", stem),
         dir,
         main_file,
@@ -484,19 +493,17 @@ mod tests {
     fn a_test_core_keeps_its_dirs_in_the_test_scratch() {
         let dirs = Core::default().dirs().clone();
         assert_eq!(dirs, Dirs::scratch());
-        assert!(dirs.data.starts_with(std::env::temp_dir()));
-        assert_ne!(dirs.data, dirs.cache);
+        assert!(
+            dirs.data()
+                .starts_with(guard::resolved(&std::env::temp_dir()))
+        );
+        assert_ne!(dirs.data(), dirs.cache());
     }
 
     #[test]
     fn a_data_dir_holds_the_cache() {
-        assert_eq!(
-            Dirs::under(Path::new("/d")),
-            Dirs {
-                data: PathBuf::from("/d"),
-                cache: PathBuf::from("/d/cache"),
-            }
-        );
+        let dirs = Dirs::under(&test_scratch::dir("under"));
+        assert_eq!(dirs.cache(), dirs.data().join("cache"));
     }
 
     #[test]
@@ -522,18 +529,20 @@ mod tests {
     }
 
     #[test]
-    fn out_base_dir_resolves_app_cache() {
-        let base = out_base_dir();
-        assert!(base.ends_with("io.github.wahahayes.maleficium"));
+    fn app_dirs_resolve_the_app_id() {
+        let d = app_dirs();
+        assert!(d.data().ends_with("io.github.wahahayes.maleficium"));
+        assert!(d.cache().ends_with("io.github.wahahayes.maleficium"));
     }
 
     #[test]
     fn main_outputs_key_by_directory() {
-        let o = main_outputs(Path::new("/home/u/paper/sub/main.tex")).unwrap();
+        let cache = Path::new("/c");
+        let o = main_outputs(cache, Path::new("/home/u/paper/sub/main.tex")).unwrap();
         assert_eq!(o.dir, PathBuf::from("/home/u/paper/sub"));
         assert_eq!(o.main_file, "main.tex");
         assert_eq!(o.pdf_name, "main.pdf");
-        assert_eq!(o.outdir, out_dir_for(&out_base_dir(), "/home/u/paper/sub"));
-        assert!(main_outputs(Path::new("main.tex")).is_err());
+        assert_eq!(o.outdir, out_dir_for(cache, "/home/u/paper/sub"));
+        assert!(main_outputs(cache, Path::new("main.tex")).is_err());
     }
 }
