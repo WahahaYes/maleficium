@@ -20,8 +20,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// Rename `from` over `to`. Windows denies it while another process, such as
-/// a virus scanner reading a freshly copied exe, holds `to` open; that ends
-/// within seconds.
+/// a virus scanner reading a freshly copied exe, holds either file open; that
+/// ends within seconds.
 fn replace(from: &Path, to: &Path) {
     let start = Instant::now();
     loop {
