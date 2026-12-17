@@ -28,18 +28,24 @@
 // single-file reader's frame-src is the union, so a per-widget wrapper
 // policy holds it). Copies of the bundles with each policy removed show
 // which layer holds (red controls).
-import { chromium, firefox, webkit } from 'playwright-core';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { extname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  arg,
+  check,
+  cspContext,
+  engineName,
+  finish,
+  launch,
+  manifestOf,
+  until,
+  violations,
+} from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
 const singleFile = arg('--single');
 const customProof = arg('--custom-proof');
 const customProofBad = arg('--custom-proof-bad');
@@ -52,20 +58,13 @@ const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
 const folderDir = arg('--folder');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'firefox';
-if (!singleFile || !folderDir || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]',
-  );
-  process.exit(2);
-}
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
+// Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
+// GPU-less CI runner), which leaves the model widget in error; force it on.
+const browser = await launch(
+  'e2e/reader-run.mjs --single <file.html> --folder <dir>',
+  ['--single', '--folder'],
+  engineName === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {},
+);
 
 const MIME = {
   '.html': 'text/html',
@@ -145,8 +144,6 @@ function host(root, indexFile) {
 }
 
 const singleHtml = readFileSync(singleFile, 'utf8');
-const manifestOf = (html) =>
-  JSON.parse(/<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(html)[1]);
 const manifest = manifestOf(singleHtml);
 const ids = manifest.widgets.map((w) => w.id);
 const folderManifest = JSON.parse(readFileSync(join(folderDir, 'manifest.json'), 'utf8'));
@@ -159,22 +156,6 @@ check(
 const singleDir = join(singleFile, '..');
 const single = await host(singleDir, singleFile);
 const folder = await host(folderDir, join(folderDir, 'index.html'));
-// Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
-// GPU-less CI runner), which leaves the model widget in error; force it on.
-const browser = await engines[engineName].launch({
-  headless: true,
-  ...(engineName === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {}),
-});
-
-async function until(fn, ms = 30_000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  return null;
-}
 
 // Widgets mount lazily, as they come near the screen: scroll each figure
 // into view in turn until it leaves `deferred`, then back to the top.
@@ -187,6 +168,46 @@ async function scrollThrough(page) {
     await until(async () => (await f.getAttribute('data-state')) !== 'deferred', 10_000);
   }
   await page.evaluate(() => window.scrollTo(0, 0));
+}
+
+// A page at `url` that records CSP violations, every widget brought near the screen.
+async function opened(url, options = {}) {
+  const ctx = await cspContext(browser, options);
+  const page = await ctx.newPage();
+  await page.goto(url);
+  await scrollThrough(page);
+  return { ctx, page };
+}
+
+// The page's state once every widget named in `ids` is live, else null.
+const liveAll = (page, ids) =>
+  until(async () => {
+    const s = await inspect(page);
+    const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => ids.includes(id));
+    return mine.length === ids.length && mine.every(([, f]) => f.live) ? s : null;
+  });
+
+// The page's state once every widget is live or poster-only, else null.
+const settledOrPoster = (page) =>
+  until(async () => {
+    const s = await inspect(page);
+    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
+      ? s
+      : null;
+  });
+
+// A paper's single-file and folder exports, as [label, served root, index file].
+const bothWays = (single, folder) => [
+  ['single-file', join(single, '..'), single],
+  ['folder', folder, join(folder, 'index.html')],
+];
+
+// The first frame of the page where `probe` holds.
+async function frameOf(page, probe) {
+  for (const f of page.frames()) {
+    if (await f.evaluate(probe).catch(() => false)) return f;
+  }
+  return null;
 }
 
 // Where each widget figure sits against the screen at load, and whether it
@@ -327,15 +348,7 @@ const inspect = (page) =>
   });
 
 async function reader(label, url, expectCsp, requests = null) {
-  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    // Not counted: the favicon request.
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
+  const ctx = await cspContext(browser, { viewport: { width: 900, height: 700 } });
   const page = await ctx.newPage();
   await page.goto(url);
   // Lazy mount: give a wrong eager mount time to happen first.
@@ -479,11 +492,11 @@ async function reader(label, url, expectCsp, requests = null) {
     );
   }
   check(`${label}: the reader's meta CSP is the exporter's`, s.csp === expectCsp, s.csp);
-  const violations = await page.evaluate(() => window.__csp);
+  const broken = await violations(page);
   check(
     `${label}: the reader's own page breaks no CSP directive`,
-    violations.length === 0,
-    violations.join('; '),
+    broken.length === 0,
+    broken.join('; '),
   );
   return { ctx, page, s };
 }
@@ -675,10 +688,7 @@ await fF.close();
 // (tests/papers.rs exports it): heatmap@1 approved and live, stl-viewer@1
 // missing and poster-only.
 if (customProof) {
-  const proofHtml = readFileSync(customProof, 'utf8');
-  const proofManifest = JSON.parse(
-    /<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(proofHtml)[1],
-  );
+  const proofManifest = manifestOf(readFileSync(customProof, 'utf8'));
   check(
     'custom proof: the manifest carries the approved runtime entry, flagged a package',
     !!proofManifest.runtimes?.['heatmap@1']?.digest &&
@@ -695,18 +705,7 @@ if (customProof) {
     JSON.stringify(proofManifest.runtimes ?? {}).slice(0, 300),
   );
   const proof = await host(join(customProof, '..'), customProof);
-  const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      // Not counted: the favicon request (same guard as the main loads).
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  const page = await ctx.newPage();
-  await page.goto(`${proof.origin}/`);
-  await scrollThrough(page);
+  const { ctx, page } = await opened(`${proof.origin}/`);
   const heatW = proofManifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
   const stlW = proofManifest.widgets.find((w) => w.runtime === 'stl-viewer@1') ?? {};
   const heatId = heatW.id;
@@ -716,12 +715,7 @@ if (customProof) {
     !!heatId && !!stlId,
     proofManifest.widgets.map((w) => `${w.id}:${w.runtime ?? w.type}`).join(','),
   );
-  const c = await until(async () => {
-    const s = await inspect(page);
-    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
-      ? s
-      : null;
-  });
+  const c = await settledOrPoster(page);
   check('custom proof: the page settles with every widget live or poster-only', !!c);
   const st = await page.evaluate(
     ([h, s]) => {
@@ -753,8 +747,8 @@ if (customProof) {
   );
   check(
     'custom proof: the reader CSP is the single-file policy with no violations',
-    c?.csp === SINGLE_CSP && (await page.evaluate(() => window.__csp)).length === 0,
-    JSON.stringify([c?.csp?.slice(0, 60), await page.evaluate(() => window.__csp)]),
+    c?.csp === SINGLE_CSP && (await violations(page)).length === 0,
+    JSON.stringify([c?.csp?.slice(0, 60), await violations(page)]),
   );
   await ctx.close();
 }
@@ -801,28 +795,10 @@ if (kitSingle && kitFolder) {
     once.every(([, , , same]) => same),
     JSON.stringify(once),
   );
-  for (const [label, root, file] of [
-    ['single-file', join(single, '..'), single],
-    ['folder', folder, join(folder, 'index.html')],
-  ]) {
+  for (const [label, root, file] of bothWays(single, folder)) {
     const kit = await host(root, file);
-    const ctx = await browser.newContext();
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${kit.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const live = Object.keys(kitExpected);
-      const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
-      return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
-    });
+    const { ctx, page } = await opened(`${kit.origin}/`);
+    const settled = await liveAll(page, Object.keys(kitExpected));
     check(
       `${proof} ${label}: every kit widget reaches live`,
       !!settled,
@@ -883,7 +859,7 @@ if (kitSingle && kitFolder) {
       spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
       JSON.stringify(spliced.map((g) => g.scripts)),
     );
-    const csp = await page.evaluate(() => window.__csp);
+    const csp = await violations(page);
     check(`${proof} ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
     if (label === 'folder') {
       const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
@@ -905,38 +881,13 @@ if (kitSingle && kitFolder) {
 // a rule at its `at`, follows it. Moving the series slider moves the
 // chart's rule and the text; the chart's own frame cannot set the param.
 if (paramsSingle && paramsFolder) {
-  for (const [label, root, file] of [
-    ['single-file', join(paramsSingle, '..'), paramsSingle],
-    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
-  ]) {
+  for (const [label, root, file] of bothWays(paramsSingle, paramsFolder)) {
     const site = await host(root, file);
-    const ctx = await browser.newContext();
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const mine = s.order
-        .map((id, i) => [id, s.frames[i]])
-        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
-      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
-    });
+    const { ctx, page } = await opened(`${site.origin}/`);
+    const settled = await liveAll(page, ['fig-demo', 'fig-chart']);
     check(`params ${label}: the series and the chart reach live`, !!settled);
-    const frameOf = async (probe) => {
-      for (const f of page.frames()) {
-        if (await f.evaluate(probe).catch(() => false)) return f;
-      }
-      return null;
-    };
-    const series = await frameOf(() => document.documentElement.dataset.at !== undefined);
-    const chart = await frameOf(() => !!document.querySelector('.mark-rule.role-mark line'));
+    const series = await frameOf(page, () => document.documentElement.dataset.at !== undefined);
+    const chart = await frameOf(page, () => !!document.querySelector('.mark-rule.role-mark line'));
     check(`params ${label}: both widget frames found`, !!series && !!chart);
     if (series && chart) {
       const rule = () =>
@@ -986,7 +937,7 @@ if (paramsSingle && paramsFolder) {
       const at1 = await series.evaluate(() => document.documentElement.dataset.at);
       check(`params ${label}: the follower cannot set the param`, at1 === '3', String(at1));
     }
-    const csp = await page.evaluate(() => window.__csp);
+    const csp = await violations(page);
     check(`params ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
     await ctx.close();
     site.server.close();
@@ -1001,39 +952,19 @@ if (paramsSingle && paramsFolder) {
 // click clears it.
 if (paramsSingle && paramsFolder) {
   const HOT = '#d62a2a';
-  for (const [label, root, file] of [
-    ['single-file', join(paramsSingle, '..'), paramsSingle],
-    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
-  ]) {
+  for (const [label, root, file] of bothWays(paramsSingle, paramsFolder)) {
     const site = await host(root, file);
     // Tall enough that the series is wholly on screen to drag across.
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 1200 } });
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
+    const { ctx, page } = await opened(`${site.origin}/`, {
+      viewport: { width: 1280, height: 1200 },
     });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const settled = await until(async () => {
-      const s = await inspect(page);
-      const mine = s.order
-        .map((id, i) => [id, s.frames[i]])
-        .filter(([id]) => id === 'fig-demo' || id === 'fig-brush');
-      return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
-    });
+    const settled = await liveAll(page, ['fig-demo', 'fig-brush']);
     check(`selections ${label}: the series and the chart reach live`, !!settled);
-    const frameOf = async (probe) => {
-      for (const f of page.frames()) {
-        if (await f.evaluate(probe).catch(() => false)) return f;
-      }
-      return null;
-    };
-    const series = await frameOf(() => !!document.querySelector('.mkit-brush'));
-    const chart = await frameOf(() => !!document.querySelector('.mark-symbol.role-mark path'));
+    const series = await frameOf(page, () => !!document.querySelector('.mkit-brush'));
+    const chart = await frameOf(
+      page,
+      () => !!document.querySelector('.mark-symbol.role-mark path'),
+    );
     check(`selections ${label}: the brush and the chart frames found`, !!series && !!chart);
     if (series && chart) {
       const hot = () =>
@@ -1075,7 +1006,7 @@ if (paramsSingle && paramsFolder) {
         String(await hot()),
       );
     }
-    const csp = await page.evaluate(() => window.__csp);
+    const csp = await violations(page);
     check(`selections ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
     await ctx.close();
     site.server.close();
@@ -1089,30 +1020,18 @@ if (paramsSingle && paramsFolder) {
 // chart@1 does, and hovering a mark shows the extender's tooltip.
 if (extendsProof) {
   const site = await host(join(extendsProof, '..'), extendsProof);
-  const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  const page = await ctx.newPage();
-  await page.goto(`${site.origin}/`);
-  await scrollThrough(page);
-  const settled = await until(async () => {
-    const s = await inspect(page);
-    const i = s.order.indexOf('fig-chart');
-    return i >= 0 && s.frames[i].live ? s : null;
-  });
-  check('extends: the chart extending chart@1 reaches live', !!settled);
+  const { ctx, page } = await opened(`${site.origin}/`);
+  check(
+    'extends: the chart extending chart@1 reaches live',
+    !!(await liveAll(page, ['fig-chart'])),
+  );
   const { found, shown, text } = await chartTip(page);
   check(
     "extends: hovering a mark shows the extender's tooltip, not chart@1's",
     found && shown && text.startsWith('Point: '),
     JSON.stringify(text.slice(0, 120)),
   );
-  const csp = await page.evaluate(() => window.__csp);
+  const csp = await violations(page);
   check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
   await ctx.close();
   site.server.close();
@@ -1124,10 +1043,7 @@ if (extendsProof) {
 // listed. The scan error can never be approved: the page mounts no frame for
 // it, shows the note, and reports no CSP violation.
 if (customProofBad) {
-  const badHtml = readFileSync(customProofBad, 'utf8');
-  const badManifest = JSON.parse(
-    /<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(badHtml)[1],
-  );
+  const badManifest = manifestOf(readFileSync(customProofBad, 'utf8'));
   const badW = badManifest.widgets.find((w) => w.runtime === 'bad-cdn@1') ?? {};
   check(
     'bad-cdn proof: no custom runtime listed, the scan-failed widget falls back to runtime-invalid',
@@ -1138,23 +1054,8 @@ if (customProofBad) {
       .join(','),
   );
   const bad = await host(join(customProofBad, '..'), customProofBad);
-  const bctx = await browser.newContext();
-  await bctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  const bpage = await bctx.newPage();
-  await bpage.goto(`${bad.origin}/`);
-  await scrollThrough(bpage);
-  const bs = await until(async () => {
-    const s = await inspect(bpage);
-    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
-      ? s
-      : null;
-  });
+  const { ctx: bctx, page: bpage } = await opened(`${bad.origin}/`);
+  const bs = await settledOrPoster(bpage);
   check('bad-cdn proof: the page settles with every widget live or poster-only', !!bs);
   const bst = await bpage.evaluate((id) => {
     const fig = document.querySelector(`figure[data-widget="${id}"]`);
@@ -1177,8 +1078,8 @@ if (customProofBad) {
   );
   check(
     'bad-cdn proof: the reader CSP is the single-file policy with no violations',
-    bs?.csp === SINGLE_CSP && (await bpage.evaluate(() => window.__csp)).length === 0,
-    JSON.stringify([bs?.csp?.slice(0, 60), await bpage.evaluate(() => window.__csp)]),
+    bs?.csp === SINGLE_CSP && (await violations(bpage)).length === 0,
+    JSON.stringify([bs?.csp?.slice(0, 60), await violations(bpage)]),
   );
   await bctx.close();
 }
@@ -1210,10 +1111,7 @@ if (customProofBad) {
 
 // ---- controls: the browser enforces what the page asks for ----
 async function probes(origin, label, expectNavLeak) {
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  await page.goto(`${origin}`);
-  await scrollThrough(page);
+  const { ctx, page } = await opened(origin);
   await until(async () => (await inspect(page)).frames.every((f) => f.live));
   const readsParent = (sandbox) =>
     page.evaluate(async (sb) => {
@@ -1388,10 +1286,7 @@ if (embedSingle && embedFolder && embedPorts) {
   const seen = (o, path) => hits[o].includes(path);
   async function cell(label, url, expect) {
     for (const k of Object.keys(hits)) hits[k].length = 0;
-    const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
-    const page = await ctx.newPage();
-    await page.goto(url);
-    await scrollThrough(page);
+    const { ctx, page } = await opened(url, { ignoreHTTPSErrors: true });
     const mounted = await until(async () => {
       const n = await page.evaluate(
         () =>
@@ -1744,5 +1639,4 @@ await browser.close();
 single.server.close();
 folder.server.close();
 leakServer.close();
-console.log(failed ? `${failed} check(s) failed` : `READER PROOFS COMPLETE (${engineName})`);
-process.exit(failed ? 1 : 0);
+finish('READER RUN');
