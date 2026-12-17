@@ -260,7 +260,7 @@ fn fixture_papers() {
     assert!(c.is_empty(), "{} checks failed:\n{}", c.len(), c.join("\n"));
 }
 
-/// interactive-run.sh's assertions, then the exports.
+/// The fixture papers compiled, listed and checked, then exported.
 fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     let fixture = repo().join("e2e/fixtures/interactive");
     walk(&fixture, Some(root));
@@ -677,7 +677,7 @@ struct Reject {
     tex: bool,
 }
 
-/// liveeq-vectors.py: every shared case of `expr.vectors.json` through the
+/// Every shared case of `expr.vectors.json` through the
 /// package's l3fp path in one compile. Each value must show the expected
 /// text (empty when undefined), each reject marked tex be refused.
 fn vectors(c: &mut Vec<String>, cx: &Core, dir: &Path) {
@@ -713,7 +713,7 @@ fn vectors(c: &mut Vec<String>, cx: &Core, dir: &Path) {
     );
     check! {c, "every case is one line of at most five fields", cases.iter().all(|(l, _)| !l.contains('\n') && l.matches(';').count() <= 4), cases}
 
-    walk(&repo().join("e2e/fixtures/liveeq-vectors"), Some(dir));
+    walk(&repo().join("e2e/fixtures/expr-vectors"), Some(dir));
     std::fs::copy(sty(), dir.join("maleficium-interactive.sty")).unwrap();
     std::fs::write(
         dir.join("cases.txt"),

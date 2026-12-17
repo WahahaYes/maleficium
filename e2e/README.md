@@ -16,7 +16,7 @@ Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those
 
 Harnesses that open the app or a webview start their own Xvfb display, so they run beside a dev app. Their headers name the display and port variables to move them. `package-smoke.py` on Linux runs under Xvfb in Docker.
 
-The browser suites run headless, but headless Firefox has no WebGL without a display. Run them under `xvfb-run -a` on a machine with no display, as `scripts/ci-e2e.sh` does.
+The browser suites run headless, but headless Firefox has no WebGL without a display. Run them under `xvfb-run -a` on a machine with no display, as the `papers` job in `build.yml` runs `make test-papers`.
 
 ## In CI
 

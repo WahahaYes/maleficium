@@ -1,6 +1,6 @@
 // Unit tests of the formula interpreter, an algorithmic kernel. The cases
 // live in expr.vectors.json, shared with the .sty's l3fp path
-// (e2e/liveeq-vectors.sh), so a case added there runs on both.
+// (src-tauri/core/tests/papers.rs), so a case added there runs on both.
 import { describe, expect, it } from 'vitest';
 import { MAX_DEPTH, MAX_LENGTH, evaluate, format, parse, validParamName } from './expr';
 import vectors from './expr.vectors.json';
