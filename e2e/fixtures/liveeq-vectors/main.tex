@@ -1,0 +1,31 @@
+% The live-equation vectors through l3fp: src-tauri/core/tests/papers.rs writes
+% cases.txt and reads one LEQ|<n>|OUT|<text>| or LEQ|<n>|ERR|<why>| per case from the log.
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\ExplSyntaxOn
+\ior_new:N \l_cases_ior
+\ior_open:Nn \l_cases_ior { cases.txt }
+\int_zero:N \l_tmpa_int
+\ior_str_map_inline:Nn \l_cases_ior {
+  \int_incr:N \l_tmpa_int
+  \seq_set_split:Nnn \l_tmpb_seq { ; } {#1}
+  \exp_args:Nx \str_if_eq:nnTF { \seq_item:Nn \l_tmpb_seq { 1 } } { V }
+    {
+      \exp_args:Nxx \mfw_leq_check:nn { \seq_item:Nn \l_tmpb_seq { 2 } } { \seq_item:Nn \l_tmpb_seq { 3 } }
+      \str_if_empty:NTF \l_mfw_leq_err_str
+        {
+          \use:x { \exp_not:N \mfw_leq_eval:nnn
+            { \seq_item:Nn \l_tmpb_seq { 2 } } { \seq_item:Nn \l_tmpb_seq { 4 } } { \seq_item:Nn \l_tmpb_seq { 5 } } }
+          \iow_term:x { LEQ | \int_use:N \l_tmpa_int | OUT | \l_mfw_leq_out_tl | }
+        }
+        { \iow_term:x { LEQ | \int_use:N \l_tmpa_int | ERR | \l_mfw_leq_err_str | } }
+    }
+    {
+      \exp_args:Nxx \mfw_leq_check:nn { \seq_item:Nn \l_tmpb_seq { 2 } } { \seq_item:Nn \l_tmpb_seq { 3 } }
+      \iow_term:x { LEQ | \int_use:N \l_tmpa_int | ERR | \l_mfw_leq_err_str | }
+    }
+}
+\ExplSyntaxOff
+\begin{document}
+cases done
+\end{document}
