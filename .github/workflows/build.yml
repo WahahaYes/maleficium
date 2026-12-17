@@ -8,8 +8,10 @@
 #            Windows and macOS; no system libraries, no engine
 #   web      vitest
 #   engine   engine.yml: the engine and format dumps from the engine release,
-#            or built in this run; lint, app, e2e and fixture_papers
-#            fetch them (scripts/fetch-engine.sh)
+#            or built in this run; lint, app, papers and e2e fetch them
+#            (scripts/fetch-engine.sh)
+#   papers   make test-papers: the fixture papers through the engine, their
+#            bundles read in three browsers, the real papers scored
 #   app      sh scripts/package.sh --out out, then
 #            python e2e/package-smoke.py out (install, compile through the
 #            installed engine, check the first launch); Linux also clippies
@@ -48,9 +50,8 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       src: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.src }}
-      fixtures: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.fixtures }}
+      papers: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.papers }}
       e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
-      fixtures_files: ${{ steps.filter.outputs.fixtures_files }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       matrix_all: ${{ steps.matrix.outputs.all }}
       # Whether this run may save caches: every cache save in this workflow
@@ -62,7 +63,6 @@ jobs:
       - id: filter
         uses: dorny/paths-filter@v4
         with:
-          list-files: csv
           filters: |
             src:
               - 'src/**'
@@ -70,7 +70,6 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pins.toml'
-              - 'embed-runtime/**'
               - 'scripts/**'
               - 'e2e/**/*.py'
               - 'package.json'
@@ -96,11 +95,18 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            fixtures:
+            # What make test-papers reads: the runtime, the crates the papers
+            # compile and export through, the fixtures and the drivers.
+            papers:
+              - 'embed-runtime/**'
+              - 'src-tauri/core/**'
+              - 'src-tauri/cli/**'
+              - 'src-tauri/mcp/**'
+              - 'Makefile'
               - 'e2e/fixtures/**'
               - 'examples/**'
               - 'e2e/papers-run.py'
-              - 'e2e/mcp_client.py'
+              - 'e2e/reader-run.mjs'
             # The interactive-papers suites: everything src covers, plus the
             # suites themselves, their fixture and the browser driver's pin.
             e2e:
@@ -150,9 +156,8 @@ jobs:
       contents: write
       actions: read
 
-  # Every hook as the first gate: e2e and fixture_papers wait for it, app
-  # does not. Formatters rewrite files, so a hook that changes anything
-  # fails here.
+  # Every hook as the first gate: e2e waits for it, app and papers do not.
+  # Formatters rewrite files, so a hook that changes anything fails here.
   lint:
     needs: [changes, engine]
     runs-on: ubuntu-24.04
@@ -383,56 +388,67 @@ jobs:
           path: ${{ runner.temp }}/smoke-logs/*.log
           if-no-files-found: ignore
 
-  fixture_papers:
-    needs: [changes, engine, lint]
-    if: (needs.changes.outputs.fixtures == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
+  # make test-papers (e2e/README.md). No app build: the bundles carry poster
+  # placeholders, and the app tier checks posters at phase ends.
+  papers:
+    needs: [changes, engine]
+    if: (needs.changes.outputs.papers == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # As in the app job, whose rust cache entry this job restores: the
-      # profile is part of the entry's key.
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # The sidecar links system libraries. No npm here: this job only
-      # runs papers-run.py. Its debug build restores the Linux app job's
-      # rust cache entry (clippy metadata, so most crates still build cold)
-      # and never saves; the papers job replaces it.
+      # Core and the CLI link no system libraries.
       - uses: ./.github/actions/setup
         with:
+          with-system-deps: 'false'
           with-python: 'true'
-          with-npm: 'false'
           save: ${{ needs.changes.outputs.save }}
-          rust-shared-key: lto-thin-package
-          rust-save: 'false'
+          rust-save: ${{ needs.changes.outputs.save }}
       - uses: ./.github/actions/fetch-engine
         with:
           engine: ${{ toJSON(needs.engine.outputs) }}
-      - name: Changed vendored papers and examples
-        id: papers
+      # Uncached: a fresh download takes 25-40s against ~20s for a restore
+      # plus the system libraries, which install either way, and the three
+      # browsers would hold 495 MiB of the repo's 10 GiB cache.
+      - name: Playwright browsers and their system libraries
+        run: npx playwright-core install --with-deps chromium firefox webkit
+      # mutool reads main.tex's pdf as text; Xvfb gives headless Firefox
+      # WebGL. Playwright's install above ran apt-get update.
+      - name: Papers-only system packages (uncached)
+        run: sudo apt-get install -y --no-install-recommends mupdf-tools xvfb
+      # The TeX bundle the papers compile against, fetched on first use and
+      # content-addressed by the pinned digest. The key carries the tectonic
+      # version too, so a toolchain bump starts a new entry instead of
+      # reusing a stale one; the prefix fallbacks let a bumped key still
+      # reuse the same bytes (a prefix hit saves under the new exact key,
+      # so the cache grows forward). A restored older bundle is safe: the
+      # engine records the digest it resolved and refetches on mismatch.
+      - name: TeX bundle key
+        id: bundle-key
         run: |
-          FILES="${{ needs.changes.outputs.fixtures_files }}"
-          ARGS=""
-          for f in $(echo "$FILES" | tr ',' ' '); do
-            case "$f" in
-              e2e/fixtures/vendored/*/* | examples/*/*)
-                case "$f" in
-                  examples/*) paper=$(echo "$f" | cut -d/ -f2) ;;
-                  *) paper=$(echo "$f" | cut -d/ -f4) ;;
-                esac
-                case " $ARGS " in
-                  *" --paper $paper "*) ;;
-                  *) ARGS="$ARGS --paper $paper" ;;
-                esac
-                ;;
-            esac
-          done
-          echo "papers:$ARGS"
-          echo "args=$ARGS" >> "$GITHUB_OUTPUT"
-      - name: Papers run (changed fixtures)
-        run: python3 e2e/papers-run.py --brief ${{ steps.papers.outputs.args }}
+          d=$(sh scripts/pins.sh bundle.digest)
+          t=$(sh scripts/pins.sh tectonic)
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+          echo "tectonic=$t" >> "$GITHUB_OUTPUT"
+      - name: TeX bundle cache
+        id: tex-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
+          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
+          restore-keys: |
+            tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-
+            tex-bundle-
+      - name: Papers
+        run: xvfb-run -a make test-papers PAPERS_CACHE="$HOME/.cache"
+      - name: TeX bundle cache save
+        if: needs.changes.outputs.save == 'true' && steps.tex-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
+          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
 
   # The interactive-papers suites (e2e/README.md), as scripts/ci-e2e.sh lists
   # and runs them, locally too. Linux only, in a debug build (the poster run
@@ -484,39 +500,10 @@ jobs:
       # browsers would hold 495 MiB of the repo's 10 GiB cache.
       - name: Playwright browsers and their system libraries
         run: npx playwright-core install --with-deps chromium firefox webkit
-      # The TeX bundle the suites compile against, fetched on first use and
-      # content-addressed by the pinned digest. The key carries the tectonic
-      # version too, so a toolchain bump starts a new entry instead of
-      # reusing a stale one; the prefix fallbacks let a bumped key still
-      # reuse the same bytes (a prefix hit saves under the new exact key,
-      # so the cache grows forward). A restored older bundle is safe: the
-      # engine records the digest it resolved and refetches on mismatch.
-      - name: TeX bundle key
-        id: bundle-key
-        run: |
-          d=$(sh scripts/pins.sh bundle.digest)
-          t=$(sh scripts/pins.sh tectonic)
-          echo "digest=$d" >> "$GITHUB_OUTPUT"
-          echo "tectonic=$t" >> "$GITHUB_OUTPUT"
-      - name: TeX bundle cache
-        id: tex-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
-          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
-          restore-keys: |
-            tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-
-            tex-bundle-
       - name: Interactive-papers suites
         env:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
         run: sh scripts/ci-e2e.sh
-      - name: TeX bundle cache save
-        if: needs.changes.outputs.save == 'true' && steps.tex-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
-          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
       - name: Upload suite logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -529,7 +516,7 @@ jobs:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [lint, rust, native, web, app, e2e, fixture_papers]
+    needs: [lint, rust, native, web, app, papers, e2e]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
@@ -581,13 +568,13 @@ jobs:
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
 
   # The required check. changes, lint, rust, native, web and engine must
-  # pass. app, e2e and fixture_papers are needed when their filter matched or
-  # the engine was built in this run: needed, they must pass; not needed,
+  # pass. app, papers and e2e are needed when their filter matched or the
+  # engine was built in this run: needed, they must pass; not needed,
   # they must be skipped. A release caller's skip_tests lets the test jobs
   # skip.
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, engine, lint, rust, native, web, app, e2e, fixture_papers, purge_caches]
+    needs: [changes, engine, lint, rust, native, web, app, papers, e2e, purge_caches]
     if: always()
     steps:
       - name: Gate
@@ -623,8 +610,8 @@ jobs:
           must native "${{ needs.native.result }}" test
           must web "${{ needs.web.result }}" test
           filtered app "${{ needs.app.result }}" "${{ needs.changes.outputs.src }}"
+          filtered papers "${{ needs.papers.result }}" "${{ needs.changes.outputs.papers }}" test
           filtered e2e "${{ needs.e2e.result }}" "${{ needs.changes.outputs.e2e }}" test
-          filtered fixture_papers "${{ needs.fixture_papers.result }}" "${{ needs.changes.outputs.fixtures }}" test
           PURGE="${{ needs.purge_caches.result }}"
           if [ "$PURGE" != skipped ] && [ "$PURGE" != success ]; then
             echo "purge_caches: $PURGE"
