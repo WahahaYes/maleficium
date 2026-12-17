@@ -38,7 +38,7 @@ READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 
 .PHONY: test-papers
 test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles, score the real papers
-	MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
+	SOURCE_DATE_EPOCH=1764000000 MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
 		cargo test -p maleficium-core --test papers -- --ignored
 	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
 		-keyout $(BUNDLES)/tls.key -out $(BUNDLES)/tls.pem 2>/dev/null

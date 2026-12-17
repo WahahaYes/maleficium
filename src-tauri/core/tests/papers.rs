@@ -6,9 +6,10 @@
 //! runtime warnings they expect, over the sample runtimes installed and approved.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::bundle::{self, BundleProfile, BundleWarningKind};
+use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::widget_approval::{
-    RuntimeDecision, RuntimeDecisionParams, check_runtime, decide_runtime,
+    RuntimeDecision, RuntimeDecisionParams, WidgetApprovalStatus, check_runtime, decide_runtime,
+    widgets_status,
 };
 use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
 use maleficium_core::{Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of};
@@ -17,6 +18,7 @@ use maleficium_events::{CompileLine, CompileReport};
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, Rect, String as PdfString};
 use serde::Deserialize;
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use typed_path::Utf8UnixPath;
@@ -273,7 +275,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
             let mut m: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
             m["contract"] = 3.into();
-            m["kit"] = serde_json::json!({"version": "m-kit@1", "modules": kit});
+            m["kit"] = json!({"version": "m-kit@1", "modules": kit});
             std::fs::write(&json, m.to_string()).unwrap();
         }
     }
@@ -308,6 +310,9 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     check! {c, "widget list before any compile is an error", wn.as_ref().is_err_and(|e| e.contains("compile it first")), wn}
     let wu = widgets::listed(cx, "nope", path("main.tex"));
     check! {c, "widget list refuses unknown roots", wu.is_err(), wu}
+    let early = root.with_file_name("early");
+    let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
+    check! {c, "export before any compile is refused and writes nothing", e.as_ref().is_err_and(|e| e.contains("compile it first")) && !early.exists(), e}
 
     let compiled: HashMap<&str, (CompileReport, String)> = expected
         .iter()
@@ -388,6 +393,18 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .collect();
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
     check! {c, "the widget list carries each widget's own declared origins", origins == want, origins}
+    let st = widgets_status(cx, IP, path("html-origins.tex")).map(|s| s.widgets);
+    let awaiting: Vec<_> = st
+        .iter()
+        .flatten()
+        .map(|s| match s {
+            WidgetApprovalStatus::ApprovalRequired(r) => {
+                Some(r.declared_origins.frame_domains.clone())
+            }
+            WidgetApprovalStatus::Approved(_) => None,
+        })
+        .collect();
+    check! {c, "both html widgets await approval with their own declared origins", awaiting == want, st}
 
     // The user approves the runtimes the live papers run; bad-cdn@1 cannot be.
     for (r, _, rel) in RUNTIMES.into_iter().filter(|x| !x.2.is_empty()) {
@@ -406,7 +423,93 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
+    framed(c, &bundles.join("html-origins"));
+
+    // SOURCE_DATE_EPOCH (make test-papers sets it): a second compile and
+    // export of main.tex is byte-identical to the first.
+    let (r, _) = compile(cx, IP, "main.tex");
+    let again = root.with_file_name("again");
+    std::fs::create_dir_all(&again).unwrap();
+    let e = [
+        (BundleProfile::Folder, "folder"),
+        (BundleProfile::SingleFile, "single.html"),
+    ]
+    .map(|(p, name)| export_to(cx, "main.tex", &again.join(name), p));
+    let first = walk(&bundles.join("main"), None).into_values();
+    let same = e.iter().all(Result::is_ok) && first.eq(walk(&again, None).into_values());
+    check! {c, "a second compile and export of main.tex is byte-identical", r.failure.is_none() && same, e}
     check! {c, "porcelain shows no project writes", walk(root, None) == before, ""}
+}
+
+/// Export `rel` to `dest` in `profile`.
+fn export_to(
+    cx: &Core,
+    rel: &str,
+    dest: &Path,
+    profile: BundleProfile,
+) -> Result<BundleExported, String> {
+    bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile, None)
+}
+
+/// The first content security policy in `html`.
+fn policy(html: &str) -> &str {
+    let tag = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+    html.split_once(tag)
+        .and_then(|(_, r)| r.split_once('"'))
+        .map_or("", |(p, _)| p)
+}
+
+/// html-origins' bundles: the manifest records each widget's declared
+/// origin (A for fig-embed, B for fig-macro) as its csp, each widget's
+/// policy frames its own and never U, the single-file reader's frame-src is
+/// the union, the folder reader's 'self'.
+fn framed(c: &mut Vec<String>, dir: &Path) {
+    let [a, b, u] = [47601, 47602, 47603].map(|p| format!("https://127.0.0.1:{p}"));
+    let html = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap_or_default();
+    let m: serde_json::Value =
+        serde_json::from_str(&html("folder/manifest.json")).unwrap_or_default();
+    let got: Vec<serde_json::Value> = m["widgets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| json!([w["id"], w["csp"], w["options"]["framedomains"]]))
+        .collect();
+    let csp = |o: &str| json!({"connectDomains": [], "resourceDomains": [], "frameDomains": [o]});
+    let want = [
+        json!(["fig-embed", csp(&a), null]),
+        json!(["fig-macro", csp(&b), null]),
+    ];
+    check! {c, "html-origins: the manifest records each widget's origins as its csp", got == want, got}
+    let single = html("single.html");
+    let island = single
+        .split_once(r#"<script type="application/json" id="mfw-widgets">"#)
+        .and_then(|(_, r)| r.split_once("</script>"))
+        .map_or("{}", |(j, _)| j);
+    let docs: HashMap<String, String> = serde_json::from_str(island).unwrap_or_default();
+    for (id, own, other) in [("fig-embed", &a, &b), ("fig-macro", &b, &a)] {
+        let folder = html(&format!("folder/widgets/{id}/index.html"));
+        for (profile, doc) in [
+            ("folder", &folder),
+            ("single-file", docs.get(id).unwrap_or(&String::new())),
+        ] {
+            let p = policy(doc);
+            let ok = p.contains(&format!("frame-src {own};"))
+                && !p.contains(other.as_str())
+                && !p.contains(&u);
+            check! {c, format!("html-origins: {profile} {id} frames {own} only"), ok, p}
+        }
+    }
+    let folder = html("folder/index.html");
+    for (profile, reader, want) in [
+        ("folder", &folder, "'self'".into()),
+        ("single-file", &single, format!("{a} {b}")),
+    ] {
+        let p = policy(reader);
+        let ok = p.contains(&format!("frame-src {want}"))
+            && p.matches("frame-src").count() == 1
+            && !p.contains(&u);
+        check! {c, format!("html-origins: the {profile} reader's frame-src is {want}"), ok, p}
+    }
 }
 
 /// main.tex: its sidecar, its pdf annotations and text, its widget list,
@@ -517,14 +620,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
         (BundleProfile::Folder, "folder", "folder/index.html"),
         (BundleProfile::SingleFile, "single.html", "single.html"),
     ] {
-        let r = bundle::export_bundle(
-            cx,
-            IP,
-            path(&rel),
-            &dir.join(name).to_string_lossy(),
-            profile,
-            None,
-        );
+        let r = export_to(cx, &rel, &dir.join(name), profile);
         let joined = r.as_ref().is_ok_and(|r| {
             !r.warnings
                 .iter()
@@ -543,6 +639,20 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
         check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
         check! {c, format!("{rel}: {name} converted placeholders join the widget records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
+        // The anchors a host's build edits around: the policy first in head,
+        // one title, and body opening on the one main.
+        let page = html
+            .split("<script type=\"application/json\"")
+            .next()
+            .unwrap_or("");
+        let anchors = html.contains("<head><meta http-equiv=\"Content-Security-Policy\"")
+            && page.matches("<title>").count() == 1
+            && page.matches("<main").count() == 1
+            && page
+                .split_once("<body")
+                .and_then(|(_, b)| b.split_once('>'))
+                .is_some_and(|(_, b)| b.starts_with("<main>"));
+        check! {c, format!("{rel}: {name} keeps the host's anchors"), anchors, page.get(..400)}
     }
 }
 
