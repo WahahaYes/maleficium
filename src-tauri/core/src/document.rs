@@ -22,7 +22,6 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::structure::cap;
 use serde::Serialize;
-use std::path::PathBuf;
 use ts_rs::TS;
 
 /// Longest statement or bibliography entry kept, in chars.
@@ -365,36 +364,6 @@ pub fn parse(html: &str) -> Parts {
     out
 }
 
-/// An app-owned scratch folder for one conversion, removed either way.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("maleficium-document-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)
-                .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
-        }
-        std::fs::create_dir_all(dir.join("convert"))
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
-    }
-
-    fn convert_dir(&self) -> PathBuf {
-        self.0.join("convert")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this run's scratch folder in the temp dir
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// The six categories of a main file's conversion. Converts the main file
 /// from its saved files (`source` is always `disk`), then parses the
 /// result; a conversion that produced no HTML is an error, never an empty
@@ -410,9 +379,9 @@ pub fn document_structure(
         return Err(format!("not a file: {main_rel}"));
     }
     let rel = super::fs::rel_to(&root, &abs)?.into_string();
-    let scratch = Scratch::new()?;
+    let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
     let conversion =
-        super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.convert_dir());
+        super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.0.join("convert"));
     let html = conversion
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;

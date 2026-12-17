@@ -1083,6 +1083,33 @@ fn stale_custom_poster(p: &Plan, w: &Widget) -> Option<String> {
     })
 }
 
+/// Warns of what folding `who`'s document left out: files not inlined,
+/// references its policy blocks (`hint` says how to allow one) and fold
+/// limits. `sep` follows `who` before the first two.
+fn warn_folded(p: &mut Plan, who: &str, sep: &str, folded: &fold::Folded, hint: &str) {
+    if !folded.unfolded.is_empty() {
+        let shown: Vec<_> = folded.unfolded.iter().take(8).cloned().collect();
+        let more = folded.unfolded.len() - shown.len();
+        p.warn(
+            BundleWarningKind::UnfoldedFiles,
+            format!(
+                "{who}{sep}files not inlined, so a page that fetches them at run time will not find them: {}{}",
+                shown.join(", "),
+                if more > 0 { format!(" and {more} more") } else { String::new() }
+            ),
+        );
+    }
+    for e in &folded.external {
+        p.warn(
+            BundleWarningKind::ExternalReference,
+            format!("{who}{sep}references {e}, which its policy blocks{hint}"),
+        );
+    }
+    for n in &folded.notes {
+        p.warn(BundleWarningKind::FoldLimit, format!("{who}: {n}"));
+    }
+}
+
 /// A runtime's widget document: a built-in's host under the widget policy,
 /// or a custom package's judged snapshot folded with its own policy (only a
 /// runtime that declared capabilities.wasm carries 'wasm-unsafe-eval') and
@@ -1106,30 +1133,7 @@ fn custom_document(
         &fold::widget_policy_for(None, m.capabilities.wasm),
     )
     .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
-    if !folded.unfolded.is_empty() {
-        let shown: Vec<_> = folded.unfolded.iter().take(8).cloned().collect();
-        let more = folded.unfolded.len() - shown.len();
-        p.warn(
-            BundleWarningKind::UnfoldedFiles,
-            format!(
-                "widget {id}: runtime {r} files not inlined, so a page that fetches them at run time will not find them: {}{}",
-                shown.join(", "),
-                if more > 0 { format!(" and {more} more") } else { String::new() }
-            ),
-        );
-    }
-    for e in &folded.external {
-        p.warn(
-            BundleWarningKind::ExternalReference,
-            format!("widget {id}: runtime {r} references {e}, which its policy blocks"),
-        );
-    }
-    for n in &folded.notes {
-        p.warn(
-            BundleWarningKind::FoldLimit,
-            format!("widget {id}: runtime {r}: {n}"),
-        );
-    }
+    warn_folded(p, &format!("widget {id}: runtime {r}"), " ", &folded, "");
     Ok(folded.html + &licence_block(m, &snap.files))
 }
 
@@ -1328,27 +1332,13 @@ fn plan_widget(
         let policy = fold::widget_policy(csp.as_ref());
         let folded =
             fold::fold_bundle(&snap.files, &policy).map_err(|e| format!("widget {id}: {e}"))?;
-        if !folded.unfolded.is_empty() {
-            let shown: Vec<_> = folded.unfolded.iter().take(8).cloned().collect();
-            let more = folded.unfolded.len() - shown.len();
-            p.warn(
-                BundleWarningKind::UnfoldedFiles,
-                format!(
-                    "widget {id}: files not inlined, so a page that fetches them at run time will not find them: {}{}",
-                    shown.join(", "),
-                    if more > 0 { format!(" and {more} more") } else { String::new() }
-                ),
-            );
-        }
-        for e in &folded.external {
-            p.warn(
-                BundleWarningKind::ExternalReference,
-                format!("widget {id}: references {e}, which its policy blocks unless widget.json declares the origin"),
-            );
-        }
-        for n in &folded.notes {
-            p.warn(BundleWarningKind::FoldLimit, format!("widget {id}: {n}"));
-        }
+        warn_folded(
+            p,
+            &format!("widget {id}"),
+            ": ",
+            &folded,
+            " unless widget.json declares the origin",
+        );
         // The in-app article holds back what the user has not approved: the
         // figure keeps its poster with an approval affordance, and the folded
         // document is left out. Exports and the browser preview run it.
@@ -1770,15 +1760,16 @@ fn author_pt(options: &[crate::widgets::WidgetOption], key: &str) -> Option<f64>
         .filter(|v| v.is_finite() && *v > 0.0)
 }
 
-/// An app-owned scratch folder for one export's conversion and figures,
-/// removed when the export ends either way.
-struct Scratch(PathBuf);
+/// An app-owned scratch folder for one conversion (`convert/`) and its
+/// figures, removed when the run ends either way.
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    fn new(outdir: &Path) -> Result<Scratch, String> {
+    /// A fresh `<parent>/<prefix>-<pid>-<n>` holding an empty `convert/`.
+    pub(crate) fn new(parent: &Path, prefix: &str) -> Result<Scratch, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = outdir.join(format!("reader-export-{}-{n}", std::process::id()));
+        let dir = parent.join(format!("{prefix}-{}-{n}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
                 .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
@@ -1791,7 +1782,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this export's scratch folder in the output folder
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this run's scratch folder where it was made
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -2115,53 +2106,20 @@ pub fn export_bundle(
     )
 }
 
-/// The browser preview: the single-file bundle of `main_rel`'s last compile,
-/// written as `index.html` into a scratch folder under the data dir (never
-/// in the project). One folder per project, replaced on the next run, so
-/// only the latest preview is kept. The caller decides whether to open it.
+/// The browser preview: the single-file bundle of `main_rel`'s last compile.
+/// The caller decides whether to open it. The preview runs custom runtimes
+/// unjudged, as it runs html widgets: the approval gate applies to exports
+/// only.
 pub fn preview_bundle(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<BundleExported, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(&cx.dirs().data().join("bundle-previews"), &root);
-    if dir.starts_with(&root) || root.starts_with(&dir) {
-        return Err(format!(
-            "the preview folder {} overlaps the project: refusing to write there",
-            dir.display()
-        ));
-    }
-    // Clean the previous preview first, so a failed export leaves nothing stale.
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("cannot clear the old preview {}: {e}", dir.display()))?;
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create the preview folder {}: {e}", dir.display()))?;
-    let dest = dir.join("index.html");
-    // The preview runs custom runtimes unjudged, as it runs html widgets:
-    // the approval gate applies to exports only.
-    let r = export_inner(
-        cx,
-        root_id,
-        main_rel,
-        &dest.to_string_lossy(),
-        BundleProfile::SingleFile,
-        &BundleOptions::default(),
-        Gate::Preview,
-    );
-    if r.is_err() {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial preview, which the next preview clears first
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    r
+    scratch_export(cx, root_id, main_rel, Gate::Preview).map(|(r, _)| r)
 }
 
 /// The in-app article: the single-file bundle of `main_rel`'s last compile,
-/// written as `index.html` into a scratch folder under the data dir (never
-/// in the project, beside the browser previews but separate from them).
-/// One folder per project, replaced on the next run. Unlike the browser
+/// beside the browser previews but separate from them. Unlike the browser
 /// preview, the approval gate applies: custom runtimes are judged and
 /// unapproved html widgets are held back to their posters.
 pub fn article_bundle(
@@ -2169,37 +2127,7 @@ pub fn article_bundle(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<ArticleView, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
-    let dir = preview_dir(&cx.dirs().data().join("article-previews"), &root);
-    if dir.starts_with(&root) || root.starts_with(&dir) {
-        return Err(format!(
-            "the article folder {} overlaps the project: refusing to write there",
-            dir.display()
-        ));
-    }
-    // Clean the previous article first, so a failed run leaves nothing stale.
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("cannot clear the old article {}: {e}", dir.display()))?;
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create the article folder {}: {e}", dir.display()))?;
-    let dest = dir.join("index.html");
-    let r = export_inner(
-        cx,
-        root_id,
-        main_rel,
-        &dest.to_string_lossy(),
-        BundleProfile::SingleFile,
-        &BundleOptions::default(),
-        Gate::Article,
-    );
-    if r.is_err() {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial article, which the next run clears first
-        let _ = std::fs::remove_dir_all(&dir);
-        r?;
-        unreachable!("a failed article run returns above");
-    }
+    let (_, dest) = scratch_export(cx, root_id, main_rel, Gate::Article)?;
     let html = std::fs::read_to_string(&dest)
         .map_err(|e| format!("cannot read the article {}: {e}", dest.display()))?;
     let anchors = reflow::article::anchors_of(&html)
@@ -2210,6 +2138,50 @@ pub fn article_bundle(
         })
         .collect();
     Ok(ArticleView { html, anchors })
+}
+
+/// Exports `main_rel`'s last compile as one file, `index.html`, into a
+/// scratch folder under the data dir (never in the project): one folder per
+/// project and gate, cleared first so a failed run leaves nothing stale.
+fn scratch_export(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    gate: Gate,
+) -> Result<(BundleExported, PathBuf), String> {
+    let root = crate::fs::session_root(cx, root_id)?;
+    let (what, base) = match gate {
+        Gate::Preview => ("preview", "bundle-previews"),
+        _ => ("article", "article-previews"),
+    };
+    let dir = preview_dir(&cx.dirs().data().join(base), &root);
+    if dir.starts_with(&root) || root.starts_with(&dir) {
+        return Err(format!(
+            "the {what} folder {} overlaps the project: refusing to write there",
+            dir.display()
+        ));
+    }
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)
+            .map_err(|e| format!("cannot clear the old {what} {}: {e}", dir.display()))?;
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create the {what} folder {}: {e}", dir.display()))?;
+    let dest = dir.join("index.html");
+    let r = export_inner(
+        cx,
+        root_id,
+        main_rel,
+        &dest.to_string_lossy(),
+        BundleProfile::SingleFile,
+        &BundleOptions::default(),
+        gate,
+    );
+    if r.is_err() {
+        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial run, which the next run clears first
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    Ok((r?, dest))
 }
 
 /// `<base>/<first 16 hex of sha256(project root)>`: stable per project.
@@ -2400,7 +2372,7 @@ fn export_inner(
     // The article: the main file converted to HTML, then the reader pipeline
     // (figures, widget mounts, contents, sanitizing). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
-    let scratch = Scratch::new(&o.outdir)?;
+    let scratch = Scratch::new(&o.outdir, "reader-export")?;
     let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
@@ -2597,6 +2569,27 @@ fn export_inner(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    // The reader page: a single file carries the pdf, a folder links it.
+    let page = |pdf: Option<&[u8]>, islands: &str| {
+        reader::render(&reader::Reader {
+            title: &meta.title,
+            head: &meta.head,
+            folder: pdf.is_none(),
+            article: &article.html,
+            measure: flag_scan.flags.measure,
+            pdf_note: flag_scan.flags.pdf_note,
+            pdf,
+            islands,
+            frames: &frames,
+            wasm: plan.wasm_live,
+            theme: &theme,
+            theme_css: &theme_css,
+            author_css: &author_css,
+            expr: !equations.is_empty() || !doc_params.is_empty(),
+            plates: &plates,
+            kit: !kit_files.is_empty(),
+        })
+    };
     let written = (|| -> Result<(), String> {
         if single {
             let mut assets = Map::new();
@@ -2639,24 +2632,7 @@ fn export_inner(
                 island("mfw-assets", &Value::Object(assets)),
             ]
             .concat();
-            let html = reader::render(&reader::Reader {
-                title: &meta.title,
-                head: &meta.head,
-                folder: false,
-                article: &article.html,
-                measure: flag_scan.flags.measure,
-                pdf_note: flag_scan.flags.pdf_note,
-                pdf: Some(&pdf_bytes),
-                islands: &islands,
-                frames: &frames,
-                wasm: plan.wasm_live,
-                theme: &theme,
-                theme_css: &theme_css,
-                author_css: &author_css,
-                expr: !equations.is_empty() || !doc_params.is_empty(),
-                plates: &plates,
-                kit: !kit_files.is_empty(),
-            });
+            let html = page(Some(&pdf_bytes), &islands);
             std::fs::write(&stage, html.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
             total = html.len() as u64;
@@ -2737,34 +2713,28 @@ fn export_inner(
                     put(&stage, &format!("figures/{name}"), &bytes, &mut total)?;
                 }
             }
-            let html = reader::render(&reader::Reader {
-                title: &meta.title,
-                head: &meta.head,
-                folder: true,
-                article: &article.html,
-                measure: flag_scan.flags.measure,
-                pdf_note: flag_scan.flags.pdf_note,
-                pdf: None,
-                islands: &islands,
-                frames: &frames,
-                wasm: plan.wasm_live,
-                theme: &theme,
-                theme_css: &theme_css,
-                author_css: &author_css,
-                expr: !equations.is_empty() || !doc_params.is_empty(),
-                plates: &plates,
-                kit: !kit_files.is_empty(),
-            });
+            let html = page(None, &islands);
             put(&stage, "index.html", html.as_bytes(), &mut total)?;
         }
         Ok(())
     })();
-    if let Err(e) = written {
+    let placed = written.and_then(|()| {
+        if let Ok(m) = std::fs::symlink_metadata(&out) {
+            let removed = if m.is_dir() {
+                std::fs::remove_dir_all(&out)
+            } else {
+                std::fs::remove_file(&out)
+            };
+            removed.map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
+        }
+        std::fs::rename(&stage, &out)
+            .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
+    });
+    if let Err(e) = placed {
         // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
         let _ = clear_stage(&stage);
         return Err(e);
     }
-
     if single && total > cap {
         plan.warn(
             BundleWarningKind::SizeCap,
@@ -2772,27 +2742,6 @@ fn export_inner(
                 "the single-file bundle is {total} bytes, over the {cap} byte cap; it was written anyway"
             ),
         );
-    }
-
-    let moved = (|| -> Result<(), String> {
-        match std::fs::symlink_metadata(&out) {
-            Ok(m) if m.is_dir() => {
-                std::fs::remove_dir_all(&out)
-                    .map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
-            }
-            Ok(_) => {
-                std::fs::remove_file(&out)
-                    .map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
-            }
-            Err(_) => {}
-        }
-        std::fs::rename(&stage, &out)
-            .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
-    })();
-    if let Err(e) = moved {
-        // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
-        let _ = clear_stage(&stage);
-        return Err(e);
     }
 
     Ok(BundleExported {
