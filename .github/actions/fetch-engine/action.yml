@@ -1,0 +1,32 @@
+# The engine and format dumps for a job that needs them, never built here:
+# this run's engine.yml artifacts when it made them (the engine when source is
+# built; the dumps, by pattern so none is no error, when the release lacked
+# them) into ENGINE_RUN_ARTIFACT_DIR, then scripts/fetch-engine.sh, which takes
+# the engine release's otherwise.
+name: fetch-engine
+description: Put the engine and format dumps in place from this run or the engine release
+inputs:
+  engine:
+    description: build.yml's needs.engine.outputs, as toJSON (key, dumps_key, source)
+    required: true
+  triple:
+    description: This runner's Rust triple
+    default: x86_64-unknown-linux-gnu
+runs:
+  using: composite
+  steps:
+    - if: fromJSON(inputs.engine).source == 'built'
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        name: ${{ fromJSON(inputs.engine).key }}-${{ inputs.triple }}
+        path: ${{ runner.temp }}/engine-run
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      with:
+        pattern: ${{ fromJSON(inputs.engine).dumps_key }}
+        path: ${{ runner.temp }}/engine-run
+        merge-multiple: true
+    - name: Engine
+      shell: bash
+      env:
+        ENGINE_RUN_ARTIFACT_DIR: ${{ runner.temp }}/engine-run
+      run: sh scripts/fetch-engine.sh

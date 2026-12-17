@@ -8,7 +8,7 @@ Each harness is a script or folder in this directory. Shared helpers sit beside 
 
 Each script's header comment or docstring says what it proves, what it needs, and how to run it. Read it before running the script. Shell harnesses take no arguments. They print `ok:` or `FAIL:` per check and exit non-zero when a check misses.
 
-Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `sh scripts/build-engine.sh` to have run.
+Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `make fetch-engine` to have run.
 
 ## Display
 
@@ -18,7 +18,7 @@ The browser suites run headless, but headless Firefox has no WebGL without a dis
 
 ## In CI
 
-The `e2e` job in `.github/workflows/build.yml` runs the interactive-papers suites on Linux through `scripts/ci-e2e.sh`. That script's header lists the suites, what they need, and how to run one locally. It works the same way locally once `scripts/build-engine.sh` has run. Other jobs in `build.yml` run further harnesses; read it for which.
+The `e2e` job in `.github/workflows/build.yml` runs the interactive-papers suites on Linux through `scripts/ci-e2e.sh`. That script's header lists the suites, what they need, and how to run one locally. It works the same way locally once `make fetch-engine` has run. Other jobs in `build.yml` run further harnesses; read it for which.
 
 ## Reading the app's event log
 

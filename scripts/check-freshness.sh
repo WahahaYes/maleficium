@@ -1,8 +1,8 @@
 #!/bin/sh
 # Warn when the dev loop may run stale artifacts: a debug app binary older
-# than the sources, or a missing sidecar for this host. With --all, also
+# than the sources, or a missing or stale engine for this host. With --all, also
 # compare the packaged frontend dist against the sources (release builds).
-# With --strict, a missing sidecar exits 1 instead of warning.
+# With --strict, a missing engine exits 1 instead of warning.
 # Default mode always exits 0: the toolchain rebuilds what it can; these
 # warnings exist so a stale-looking run is diagnosed in seconds.
 # POSIX sh (npm runs scripts under sh/dash).
@@ -47,33 +47,16 @@ else
     fi
 fi
 
-os=$(uname -s 2>/dev/null || echo unknown)
-arch=$(uname -m 2>/dev/null || echo unknown)
-case "$os/$arch" in
-    Linux/x86_64) triple="x86_64-unknown-linux-gnu" ;;
-    Linux/aarch64) triple="aarch64-unknown-linux-musl" ;;
-    Darwin/arm64) triple="aarch64-apple-darwin" ;;
-    Darwin/x86_64) triple="x86_64-apple-darwin" ;;
-    MINGW*/x86_64 | MSYS*/x86_64 | CYGWIN*/x86_64) triple="x86_64-pc-windows-msvc" ;;
-    *) triple="" ;;
-esac
-if [ -z "$triple" ]; then
-    warn "freshness: unknown host $os/$arch — cannot verify sidecars; compile fails honestly if one is missing."
+engine=$(sh "$ROOT/scripts/engine-path.sh" 2>/dev/null) || engine=""
+if [ -z "$engine" ]; then
+    warn "freshness: no engine build for this host — cannot verify the engine; compile fails honestly if it is missing."
+elif [ ! -x "$engine" ]; then
+    warn "freshness ERROR: engine missing or not executable: $engine — run: make fetch-engine"
+    if [ "$STRICT" -eq 1 ]; then exit 1; fi
+elif [ "$(cat "$(dirname "$engine")/.engine-stamp" 2>/dev/null)" != "$(sh "$ROOT/scripts/engine-key.sh" 2>/dev/null)" ]; then
+    warn "FRESHNESS WARN: the engine is not this checkout's engine key — run: make fetch-engine"
 else
-    exe=""
-    case "$os" in MINGW* | MSYS* | CYGWIN*) exe=".exe" ;; esac
-    sidecar="$ROOT/src-tauri/binaries/maleficium-engine-$triple$exe"
-    if [ -x "$sidecar" ]; then
-        echo "freshness: engine sidecar present for $triple."
-        # shellcheck disable=SC2046
-        stale_engine=$(newer_than "$sidecar" "$ROOT/src-tauri/engine/src" "$ROOT/src-tauri/engine/Cargo.toml" "$ROOT/src-tauri/engine/Cargo.lock" | head -n 10)
-        if [ -n "$stale_engine" ]; then
-            warn "FRESHNESS WARN: engine sidecar older than engine sources — run: sh scripts/build-engine.sh"
-        fi
-    else
-        warn "freshness ERROR: engine sidecar missing or not executable: src-tauri/binaries/maleficium-engine-$triple$exe — run: sh scripts/build-engine.sh"
-        if [ "$STRICT" -eq 1 ]; then exit 1; fi
-    fi
+    echo "freshness: engine matches this checkout's key."
 fi
 
 if [ "$ALL" -eq 1 ]; then

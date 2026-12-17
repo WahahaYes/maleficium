@@ -6,7 +6,7 @@
 # out, the structure counts hold, every figure carries its `data-graphic` path, an error in the paper still yields the
 # article and is counted in the log, and nothing but --out (plus latexml's
 # stylesheets beside it) is written, never beside the source.
-# Needs: bwrap (Linux), the engine (sh scripts/build-engine.sh), network on a
+# Needs: bwrap (Linux), the engine (make fetch-engine), network on a
 # cold cache. MFW_ENGINE, CONVERT_CACHE override the engine and the bundle cache.
 set -euo pipefail
 
@@ -21,7 +21,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "ok: $1"; }
 
 command -v bwrap >/dev/null || fail "bwrap is required"
-[ -x "$MFW_ENGINE" ] || fail "engine missing: $MFW_ENGINE (run sh scripts/build-engine.sh)"
+[ -x "$MFW_ENGINE" ] || fail "engine missing: $MFW_ENGINE (run make fetch-engine)"
 ls "$DUMPS"/latex.*.dump.txt >/dev/null 2>&1 || fail "no dumps in $DUMPS"
 BUNDLE="$(sh "$DEVROOT/scripts/pins.sh" bundle.url)"
 

@@ -3,7 +3,7 @@
 # dumps-<latexml version>-<sha256(bundle url)[:12]>: the latexml version
 # pinned by src-tauri/engine/Cargo.lock and the bundle URL pinned in
 # pins.toml. A dump is valid for exactly one such pair, so build-engine.sh
-# stamps the dumps with it and CI keys its cache on it.
+# stamps the dumps with it and the engine release names its dumps by it.
 # POSIX sh.
 set -eu
 unset CDPATH

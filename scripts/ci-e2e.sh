@@ -4,7 +4,7 @@
 # the one list of them; each e2e/<suite>-run.sh header says what it proves.
 # Stops at the first failing suite and exits non-zero.
 # Needs what the suites' headers name: the engine and its format dumps
-# from scripts/build-engine.sh, python3 with jsonschema, npm ci, Xvfb, and
+# from make fetch-engine, python3 with jsonschema, npm ci, Xvfb, and
 # openssl. Linux only. It fetches playwright-core's three browsers if missing.
 #   sh scripts/ci-e2e.sh [suite...]     default: every suite
 # MFW_ENGINE names the engine (default: sh scripts/engine-path.sh).
@@ -46,11 +46,11 @@ else
 fi
 
 # The engine the suites compile with: MFW_ENGINE, else the one
-# build-engine.sh installs.
+# make fetch-engine installs.
 export MFW_ENGINE="${MFW_ENGINE:-$(sh scripts/engine-path.sh)}"
-[ -x "$MFW_ENGINE" ] || die "no engine at $MFW_ENGINE: run scripts/build-engine.sh"
+[ -x "$MFW_ENGINE" ] || die "no engine at $MFW_ENGINE: run make fetch-engine"
 ls src-tauri/resources/dumps/latex.*.dump.txt >/dev/null 2>&1 \
-    || die "no format dumps in src-tauri/resources/dumps: run scripts/build-engine.sh"
+    || die "no format dumps in src-tauri/resources/dumps: run make fetch-engine"
 say "building maleficium-cli and the app"
 cargo build -q -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
     || die "cannot build maleficium-cli and the app"

@@ -129,9 +129,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           with-app-deps: 'false'
-          with-engine-deps: 'true'
+          engine-deps: 'true'
           with-npm: 'false'
-          with-engine: 'false'
+          engine-toolchain: 'true'
           save: ${{ needs.resolve.outputs.save }}
           rust-save: 'false'
       - name: Build, dump and smoke the engine

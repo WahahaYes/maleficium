@@ -32,19 +32,19 @@ Install Xcode Command Line Tools (`xcode-select --install`) and git, plus the en
 
 ### Windows
 
-Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/workflows/build.yml`.
+Install Rust's MSVC toolchain (Visual Studio Build Tools, "Desktop development with C++") and Git Bash. The engine's C libraries come from vcpkg with the static triplet `x64-windows-static`, which links the C runtime in as well, so the engine needs no Visual C++ Redistributable. The ports and their versions are pinned by `src-tauri/engine/vcpkg.json`. Install them into vcpkg's own tree, where the engine's build scripts look (`VCPKG_ROOT` set to your vcpkg checkout): `vcpkg install --triplet x64-windows-static --x-manifest-root=src-tauri/engine --x-install-root=$VCPKG_ROOT/installed`. The build also needs `VCPKGRS_TRIPLET=x64-windows-static` and `TECTONIC_DEP_BACKEND=vcpkg`, as in `.github/actions/vcpkg/action.yml`. Git Bash has no `make`: where this page says `make fetch-engine` or `make build-engine`, run `sh scripts/fetch-engine.sh` or `sh scripts/build-engine.sh`.
 
 ### Build
 
 ```sh
 npm ci
-sh scripts/build-engine.sh
+make fetch-engine
 sh scripts/package.sh             # packages land in out/
 ```
 
-`build-engine.sh` builds `maleficium-engine` into `src-tauri/binaries/` and smoke-tests it. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar.
+`make fetch-engine` puts `maleficium-engine` in `src-tauri/binaries/` and latexml's format dumps in `src-tauri/resources/dumps/`, which the app bundles as resources. The engine holds Tectonic and latexml, pinned by `src-tauri/engine/Cargo.lock`, and a vendored SyncTeX parser. It is the app's only sidecar. CI builds both for every engine key (`scripts/engine-key.sh`) and dumps key (`scripts/dumps-key.sh`: one latexml version and the TeX bundle pinned in `pins.toml`) and publishes them on the `engine` release. `scripts/fetch-engine.sh` downloads this checkout's pair from there, checks their checksums, and keeps them in `~/.cache/maleficium/engines/`, which every checkout shares; a cached pair needs no network. When the release lacks the key, it takes the artifacts of the current branch's CI run if `gh` is signed in, else it exits 3.
 
-`build-engine.sh` then generates latexml's format dumps into `src-tauri/resources/dumps/`, which the app bundles as resources. The dumps come from the TeX bundle pinned in `pins.toml`, so the first run needs the network for a couple of minutes. They are valid for one latexml version and one bundle pin. `scripts/dumps-key.sh` names that pair, and an unchanged pair is not regenerated.
+`make build-engine` builds both from source instead (36-65 min, a few GB of RAM, the toolchain and libraries above) and smoke-tests the engine. The dumps need the network for a couple of minutes. An unchanged key is not rebuilt.
 
 `package.sh` refuses to run without the engine or the dumps. The installed engine finds the dumps in the app's resources; `--dumps` or `MALEFICIUM_DUMP_DIR` points it elsewhere.
 
@@ -54,8 +54,9 @@ Every build output has a tier, a fresh size, and a command that removes it:
 
 | Path | Tier | Fresh size | Rebuild |
 | --- | --- | --- | --- |
-| `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `sh scripts/build-engine.sh` (engine release build; tens of minutes) |
-| `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | dump step of `build-engine.sh` (~3 min, ~11 MB bundle download) |
+| `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `make fetch-engine` |
+| `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | `make fetch-engine` |
+| `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
 | `node_modules/` | cache | ~760 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
 | `/var/tmp/maleficium-harness-target` (`HARNESS_TARGET_DIR`) | cache | grows like `target/` | harness rebuilds |
@@ -85,6 +86,7 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
 - Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally.
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the package legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS.
 - Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs the interactive-papers suites on Linux, the same way `scripts/ci-e2e.sh` runs them locally.
 - Changed vendored papers and examples are recompiled.

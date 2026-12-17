@@ -8,7 +8,7 @@ Install the toolchain and system packages listed in [BUILDING.md](BUILDING.md), 
 
 ```sh
 npm ci
-sh scripts/build-engine.sh   # the bundled engine: Tectonic, latexml, SyncTeX
+make fetch-engine              # the bundled engine (Tectonic, latexml, SyncTeX) and its format dumps
 npm run dev:desktop            # the app, with hot reload
 ```
 

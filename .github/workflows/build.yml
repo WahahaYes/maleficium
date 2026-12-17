@@ -7,6 +7,9 @@
 #   native   cargo test -p maleficium-core and the path vitest files on
 #            Windows and macOS; no system libraries, no engine
 #   web      vitest
+#   engine   engine.yml: the engine and format dumps from the engine release,
+#            or built in this run; lint, package, e2e and fixture_papers
+#            fetch them (scripts/fetch-engine.sh)
 #   package  sh scripts/package.sh --out out, then
 #            python e2e/package-smoke.py out (install, compile through the
 #            installed engine, check the first launch); Linux also clippies
@@ -49,6 +52,7 @@ jobs:
       e2e: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.e2e }}
       fixtures_files: ${{ steps.filter.outputs.fixtures_files }}
       matrix: ${{ steps.matrix.outputs.matrix }}
+      matrix_all: ${{ steps.matrix.outputs.all }}
       # Whether this run may save caches: every cache save in this workflow
       # and its actions reads it. Only main and slim-core seed caches; other
       # refs restore what those saved.
@@ -114,24 +118,29 @@ jobs:
               - '.github/actions/**'
 
       # Pull requests get the Linux package job always, and macOS and Windows
-      # only when the PR touches a platform-sensitive path or carries the
+      # only when the PR touches a platform-sensitive path, carries the
       # full-ci label (read when a push or reopen starts the run; adding the
-      # label alone starts nothing). Pushes to main, releases and the like get
-      # all four.
+      # label alone starts nothing) or builds the engine (package picks
+      # matrix_all when engine.yml's source is built). Pushes to main,
+      # releases and the like get all four.
       - id: matrix
         env:
           EVENT: ${{ github.event_name }}
           PLATFORM: ${{ steps.filter.outputs.platform }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          m='{"runner":"ubuntu-24.04","artifact":"linux-x86_64"}'
+          linux='{"runner":"ubuntu-24.04","artifact":"linux-x86_64","triple":"x86_64-unknown-linux-gnu"}'
+          all="$linux"',{"runner":"macos-15","artifact":"macos-aarch64","triple":"aarch64-apple-darwin"},{"runner":"macos-15-intel","artifact":"macos-x86_64","triple":"x86_64-apple-darwin"},{"runner":"windows-2025","artifact":"windows-x86_64","triple":"x86_64-pc-windows-msvc"}'
+          m=$linux
           if [ "$EVENT" != pull_request ] || [ "$PLATFORM" = true ] || [ "$LABELED" = true ]; then
-            m="$m"',{"runner":"macos-15","artifact":"macos-aarch64"},{"runner":"macos-15-intel","artifact":"macos-x86_64"},{"runner":"windows-2025","artifact":"windows-x86_64"}'
+            m=$all
           fi
           echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
+          echo "all={\"include\":[$all]}" >> "$GITHUB_OUTPUT"
 
   # The engine artifact (engine.yml): resolved from the engine release, or
-  # built and, on pushes to main and slim-core, published. It needs
+  # built and, on pushes to main and slim-core, published; consumers fetch it
+  # through actions/fetch-engine. It needs
   # contents: write for its publish job, granted here even where that job is
   # skipped; the rest of the workflow stays read-only.
   engine:
@@ -143,7 +152,7 @@ jobs:
   # Every hook as the first gate: package, e2e and fixture_papers wait for
   # it. Formatters rewrite files, so a hook that changes anything fails here.
   lint:
-    needs: [changes]
+    needs: [changes, engine]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -166,12 +175,18 @@ jobs:
       # rust/* checks run `cargo clippy --workspace` in every Cargo workspace
       # the repo tracks: the root one with the app crate (WebKit through
       # pkg-config, and tauri-build's externalBin needs the engine binary in
-      # src-tauri/binaries) and src-tauri/engine (the engine's C libraries).
-      # So this job keeps the system libraries, the engine's and the engine.
+      # src-tauri/binaries) and src-tauri/engine (the engine's C libraries and
+      # nightly). So this job keeps the system libraries, the engine's, and
+      # fetches the engine.
       - uses: ./.github/actions/setup
         with:
+          engine-deps: 'true'
+          engine-toolchain: 'true'
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
       # A version written into the app or docs goes stale at the next bump.
       - name: No hardcoded versions
         run: uv run --no-project scripts/release-meta.py stale
@@ -234,8 +249,6 @@ jobs:
         with:
           with-system-deps: 'false'
           with-npm: 'false'
-          with-engine: 'false'
-          with-engine-toolchain: 'false'
           rust-targets: x86_64-pc-windows-gnu
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
@@ -275,8 +288,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           with-system-deps: 'false'
-          with-engine: 'false'
-          with-engine-toolchain: 'false'
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
       - name: Fake engine
@@ -298,18 +309,17 @@ jobs:
         with:
           with-system-deps: 'false'
           with-rust: 'false'
-          with-engine: 'false'
           save: ${{ needs.changes.outputs.save }}
       - name: Unit tests
         run: npx vitest run
 
   package:
-    needs: [changes, lint]
+    needs: [changes, engine, lint]
     if: needs.changes.outputs.src == 'true'
     name: ${{ matrix.artifact }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.engine.outputs.source == 'built' && needs.changes.outputs.matrix_all || needs.changes.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     # Full LTO costs minutes per OS, so only v* tags (releases) pay for it.
@@ -325,27 +335,21 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Toolchains: the only per-OS part. Windows: the engine's C libraries
-      # from vcpkg (actions/vcpkg).
-      - name: Windows engine libraries (vcpkg)
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/vcpkg
-        with:
-          save: ${{ needs.changes.outputs.save }}
-      # Everything else (apt/brew, Python, Rust, npm, the engine) in one
-      # step. The engine links ICU, freetype, graphite2, libpng and
-      # fontconfig from their static .a files, so nothing from Homebrew
-      # ships. The rust cache stays keyed on the LTO mode: thin and full
-      # rebuild every dependency, so they cannot share a cache. Only pushes
-      # to main or slim-core save, so tag builds (full LTO) always build cold.
+      # Toolchains (apt on Linux, Python, Rust, npm), then the engine, fetched
+      # and never built here. The rust cache stays keyed on the LTO mode: thin
+      # and full rebuild every dependency, so they cannot share a cache. Only
+      # pushes to main or slim-core save, so tag builds (full LTO) always
+      # build cold.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
-          engine-logs-dir: ${{ runner.temp }}/engine-logs
           rust-shared-key: lto-${{ env.MALEFICIUM_LTO }}-package
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
+          triple: ${{ matrix.triple }}
 
       # The same on every OS from here.
       - name: Package
@@ -369,18 +373,16 @@ jobs:
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo clippy -p maleficium --all-targets -- -D warnings
-      - name: Upload smoke and engine logs
+      - name: Upload smoke logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: smoke-logs-${{ matrix.artifact }}
-          path: |
-            ${{ runner.temp }}/engine-logs/*.log
-            ${{ runner.temp }}/smoke-logs/*.log
+          path: ${{ runner.temp }}/smoke-logs/*.log
           if-no-files-found: ignore
 
   fixture_papers:
-    needs: [changes, lint]
+    needs: [changes, engine, lint]
     if: needs.changes.outputs.fixtures == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -403,6 +405,9 @@ jobs:
           save: ${{ needs.changes.outputs.save }}
           rust-shared-key: lto-thin-package
           rust-save: 'false'
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
       - name: Changed vendored papers and examples
         id: papers
         run: |
@@ -431,7 +436,7 @@ jobs:
   # and runs them, locally too. Linux only, in a debug build (the poster run
   # needs the debug-only hanging runtime).
   e2e:
-    needs: [changes, lint]
+    needs: [changes, engine, lint]
     if: needs.changes.outputs.e2e == 'true' && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -450,9 +455,9 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       # Xvfb for the virtual displays, Mesa's software GL for the posters
       # WebKitGTK renders (only recommended by it), and mutool for the
-      # interactive run's table row check. Before any cargo build the engine
-      # must be in place (tauri-build's externalBin needs it); ci-e2e.sh
-      # passes it to the suites as MFW_ENGINE.
+      # interactive run's table row check. The engine is fetched after
+      # setup, before any cargo build (tauri-build's externalBin needs it);
+      # ci-e2e.sh passes it to the suites as MFW_ENGINE.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
@@ -463,6 +468,9 @@ jobs:
           # mostly cold; accepted until 0.10c deletes these harnesses.
           rust-shared-key: lto-thin-package
           rust-save: 'false'
+      - uses: ./.github/actions/fetch-engine
+        with:
+          engine: ${{ toJSON(needs.engine.outputs) }}
       # The three display/PDF helpers install uncached: routing them through
       # the setup action's cached apt install would mint a second full apt
       # cache copy keyed on the longer package list. The setup step above
@@ -543,13 +551,21 @@ jobs:
           # A lockfile change restores the old entry as a fallback before
           # saving a new one, so both count as used: of this ref's entries
           # keyed on a lockfile hash (rust, npm), keep only the newest of each
-          # key minus that hash.
+          # key minus that hash. The engine's libraries (vcpkg's binary cache,
+          # and the apt and Homebrew lists engine.yml installs) are used only
+          # when a run builds the engine, so they are kept unused too, newest
+          # of each family: vcpkg-bin's triplet, brew-install's cache paths
+          # (one per macOS arch), apt-install's package list.
           since=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at || true)
           gh cache list -R "$GITHUB_REPOSITORY" --json id,key,ref,lastAccessedAt,createdAt --limit 100 \
-            --jq "([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\")))]
-                    | group_by(.key | sub(\"-[^-]*\$\"; \"\")) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
+            --jq "def lib: test(\"^(vcpkg-bin|brew-install|apt-install)-\");
+                  def family: if test(\"^vcpkg-bin-\") then sub(\"-[^-]*-[^-]*\$\"; \"\")
+                    elif test(\"^brew-install-\") then sub(\"^brew-install-[^-]*-\"; \"brew-install-\")
+                    else sub(\"-[^-]*\$\"; \"\") end;
+                  ([.[] | select(.ref == \"$GITHUB_REF\" and (.key | test(\"^(v0-rust-|npm-)\") or lib))]
+                    | group_by(.key | family) | map(sort_by(.createdAt) | .[:-1][] | .id)) as \$superseded
                   | .[] | select(if .ref == \"$GITHUB_REF\"
-                      then .lastAccessedAt < \"$since\" or (.id as \$i | any(\$superseded[]; . == \$i))
+                      then (.lastAccessedAt < \"$since\" and (.key | lib | not)) or (.id as \$i | any(\$superseded[]; . == \$i))
                       else (.ref != \"refs/heads/main\" and .ref != \"refs/heads/slim-core\") end)
                   | \"\(.id) \(.key)\"" |
             while read -r id key; do
