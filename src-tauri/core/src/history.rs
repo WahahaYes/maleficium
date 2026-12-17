@@ -12,7 +12,6 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
 use serde::{Deserialize, Serialize};
@@ -77,14 +76,6 @@ fn parse_index(raw: &str) -> Result<Index, String> {
         return Ok(Index::empty());
     }
     serde_json::from_value(j).map_err(|_| "history index is damaged".to_string())
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        // Saturates: u64 milliseconds last 584 million years.
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {
@@ -264,7 +255,7 @@ impl Store {
         list.push(Entry {
             rev: rev.clone(),
             hash,
-            at: now_ms(),
+            at: crate::eventlog::now_ms(),
             bytes: bytes.len() as u64,
             batch: batch.map(str::to_string),
         });
@@ -354,7 +345,7 @@ impl Store {
         index.batches.insert(
             id.clone(),
             Batch {
-                at: now_ms(),
+                at: crate::eventlog::now_ms(),
                 files: members,
             },
         );
@@ -443,10 +434,7 @@ fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
 }
 
 pub fn record(cx: &Core, root_id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> RecordOutcome {
-    match store_of(cx, root_id) {
-        Ok(s) => s.record(rel.as_str(), bytes),
-        Err(_) => skipped(RevisionSkipReason::Unavailable),
-    }
+    record_over(cx, root_id, rel, None, bytes)
 }
 
 /// `Store::record_over` for a session root.

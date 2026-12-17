@@ -120,9 +120,31 @@ pub fn mount_marker(id: &str) -> String {
 
 /// Every widget placeholder of `html`, in document order.
 pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
-    let b = html.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    while let Some((lt, tag)) = next_tag(html, i) {
+        i = tag.end;
+        if tag.name == "span"
+            && let Some(class) = tag.class.as_deref()
+            && let Some(kind) = placeholder_kind(class, lt)?
+        {
+            let end = placeholder_end(html, &tag, lt)?;
+            out.push(Placeholder {
+                index: out.len(),
+                kind,
+                start: lt,
+                end,
+            });
+            i = end;
+        }
+    }
+    Ok(out)
+}
+
+/// The next start tag at or after `i`, with the index of its `<`, outside
+/// comments, declarations, end tags and raw-text elements (`script`,
+/// `style`, `textarea` and `title`, skipped with their content).
+pub(crate) fn next_tag(html: &str, mut i: usize) -> Option<(usize, Tag)> {
     while let Some(off) = html[i..].find('<') {
         let lt = i + off;
         let rest = &html[lt..];
@@ -130,29 +152,21 @@ pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
             i = after(html, lt + 4, "-->");
         } else if rest.starts_with("<!") || rest.starts_with("<?") || rest.starts_with("</") {
             i = after(html, lt + 2, ">");
-        } else if b.get(lt + 1).is_some_and(u8::is_ascii_alphabetic) {
+        } else if html
+            .as_bytes()
+            .get(lt + 1)
+            .is_some_and(u8::is_ascii_alphabetic)
+        {
             let tag = read_tag(html, lt);
-            i = tag.end;
-            if matches!(tag.name.as_str(), "script" | "style" | "textarea" | "title") {
-                i = raw_text_end(html, tag.end, &tag.name);
-            } else if tag.name == "span"
-                && let Some(class) = tag.class.as_deref()
-                && let Some(kind) = placeholder_kind(class, lt)?
-            {
-                let end = placeholder_end(html, &tag, lt)?;
-                out.push(Placeholder {
-                    index: out.len(),
-                    kind,
-                    start: lt,
-                    end,
-                });
-                i = end;
+            if !matches!(tag.name.as_str(), "script" | "style" | "textarea" | "title") {
+                return Some((lt, tag));
             }
+            i = raw_text_end(html, tag.end, &tag.name);
         } else {
             i = lt + 1;
         }
     }
-    Ok(out)
+    None
 }
 
 /// `\interactiveruntime` writes a `custom` placeholder for every runtime,
@@ -221,14 +235,14 @@ pub fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
 }
 
 /// Index just past the first `pat` at or after `from`, or the end.
-fn after(html: &str, from: usize, pat: &str) -> usize {
+pub(crate) fn after(html: &str, from: usize, pat: &str) -> usize {
     html[from..]
         .find(pat)
         .map_or(html.len(), |o| from + o + pat.len())
 }
 
 /// Index just past the end tag of a raw-text element opened at `from`.
-fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
+pub(crate) fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
     let close = format!("</{name}");
     let lower = html[from..].to_ascii_lowercase();
     match lower.find(&close) {
@@ -237,16 +251,16 @@ fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
     }
 }
 
-struct Tag {
-    name: String,
-    class: Option<String>,
+pub(crate) struct Tag {
+    pub(crate) name: String,
+    pub(crate) class: Option<String>,
     /// Index just past the closing `>`.
-    end: usize,
+    pub(crate) end: usize,
     self_closed: bool,
 }
 
 /// Read the start tag at `lt` (`html[lt]` is `<` and a letter follows).
-fn read_tag(html: &str, lt: usize) -> Tag {
+pub(crate) fn read_tag(html: &str, lt: usize) -> Tag {
     let b = html.as_bytes();
     let mut i = lt + 1;
     while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' && b[i] != b'/' {

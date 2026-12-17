@@ -286,12 +286,6 @@ fn run_loop(
     }
 }
 
-/// Root-relative `/`-path for an absolute path under `root`, else `None`.
-fn rel_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = crate::fs::rel_to(root, abs).ok()?;
-    (!rel.as_str().is_empty()).then(|| rel.into_string())
-}
-
 fn change_of(kind: &EventKind) -> Option<WatchChange> {
     match kind {
         EventKind::Any | EventKind::Other => Some(WatchChange::Modify),
@@ -319,7 +313,10 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
             ev.kind,
             EventKind::Modify(ModifyKind::Name(RenameMode::Both))
         ) {
-            let mut rels = ev.paths.iter().filter_map(|p| rel_of(root, p));
+            let mut rels = ev
+                .paths
+                .iter()
+                .filter_map(|p| crate::index::rel_of(root, p));
             match (rels.next(), rels.next()) {
                 (Some(from), Some(to)) => {
                     note(from, WatchChange::Delete);
@@ -335,7 +332,11 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
         let Some(change) = change_of(&ev.kind) else {
             continue;
         };
-        for rel in ev.paths.iter().filter_map(|p| rel_of(root, p)) {
+        for rel in ev
+            .paths
+            .iter()
+            .filter_map(|p| crate::index::rel_of(root, p))
+        {
             // A lone rename side still reads as what it is: a source that
             // no longer resolves, or a target that just appeared.
             let change = match (&ev.kind, &change) {
@@ -415,60 +416,34 @@ mod tests {
     }
 
     #[test]
-    fn suppresses_echoes_of_a_save_however_many_arrive() {
+    fn an_echo_is_a_recorded_write_removal_or_settle_and_nothing_else() {
         let cx = &Core::default();
         let (_id, dir) = grant_tmp(cx, "echo");
         let abs = dir.join("a.tex");
-        std::fs::write(&abs, "hello").unwrap();
-        mark_written(cx, &abs, b"hello");
-        assert!(is_echo(cx, &abs));
-        assert!(is_echo(cx, &abs));
-    }
-
-    #[test]
-    fn reports_an_external_edit_made_right_after_a_save() {
-        let cx = &Core::default();
-        let (_id, dir) = grant_tmp(cx, "external");
-        let abs = dir.join("a.tex");
+        // A save's echoes are suppressed however many arrive.
         std::fs::write(&abs, "mine").unwrap();
         mark_written(cx, &abs, b"mine");
+        assert!(is_echo(cx, &abs));
+        assert!(is_echo(cx, &abs));
+        // An external edit right after it is reported, and the record is
+        // gone: later events on this path are external too.
         std::fs::write(&abs, "theirs").unwrap();
         assert!(!is_echo(cx, &abs));
-        // The record is gone: later events on this path are external too.
         std::fs::write(&abs, "mine").unwrap();
         assert!(!is_echo(cx, &abs));
-    }
-
-    #[test]
-    fn never_treats_an_unrecorded_path_as_an_echo() {
-        let cx = &Core::default();
-        let (_id, dir) = grant_tmp(cx, "unrecorded");
-        let abs = dir.join("b.tex");
-        std::fs::write(&abs, "x").unwrap();
-        assert!(!is_echo(cx, &abs));
-    }
-
-    #[test]
-    fn matches_a_removal_against_an_absent_path() {
-        let cx = &Core::default();
-        let (_id, dir) = grant_tmp(cx, "removal");
-        let abs = dir.join("old.tex");
-        std::fs::write(&abs, "x").unwrap();
-        std::fs::remove_file(&abs).unwrap();
-        mark_removed(cx, &abs);
-        assert!(is_echo(cx, &abs));
-        std::fs::write(&abs, "recreated elsewhere").unwrap();
-        assert!(!is_echo(cx, &abs));
-    }
-
-    #[test]
-    fn records_a_settled_path_from_what_the_disk_holds() {
-        let cx = &Core::default();
-        let (_id, dir) = grant_tmp(cx, "settled");
-        let abs = dir.join("new.tex");
-        std::fs::write(&abs, "moved content").unwrap();
-        mark_settled(cx, &abs);
-        assert!(is_echo(cx, &abs));
+        // An unrecorded path is never an echo.
+        std::fs::write(dir.join("b.tex"), "x").unwrap();
+        assert!(!is_echo(cx, &dir.join("b.tex")));
+        // A removal matches an absent path only.
+        let old = dir.join("old.tex");
+        mark_removed(cx, &old);
+        assert!(is_echo(cx, &old));
+        std::fs::write(&old, "recreated elsewhere").unwrap();
+        assert!(!is_echo(cx, &old));
+        // A settled path is recorded from what the disk holds.
+        std::fs::write(dir.join("new.tex"), "moved content").unwrap();
+        mark_settled(cx, &dir.join("new.tex"));
+        assert!(is_echo(cx, &dir.join("new.tex")));
     }
 
     #[test]

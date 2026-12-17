@@ -130,15 +130,6 @@ fn extensionless_references_resolve_like_latex() {
 }
 
 #[test]
-fn an_extensionless_pdf_is_found_and_rasterized() {
-    let (root, _) = project("noext-pdf");
-    write(&root, "plot.pdf", &crate::raster::tests::tiny_pdf());
-    let e = single(&img("plot"), &root, &Options::default());
-    assert!(e.warnings.is_empty(), "{:?}", e.warnings);
-    assert!(src_of(&e.html).starts_with("data:image/png;base64,"));
-}
-
-#[test]
 fn graphicspath_is_searched_after_the_root_in_order() {
     let (root, _) = project("gpath");
     write(&root, "img/a.png", PNG);
@@ -193,6 +184,10 @@ fn pdf_figures_become_a_capped_png() {
     let (w, h) = (n(16), n(20));
     assert!(w.abs_diff(1275) <= 1 && h.abs_diff(1650) <= 1, "{w}x{h}");
     assert!(w.max(h) <= PDF_MAX_PX);
+    // Without its extension it is found and rasterized too.
+    let e = single(&img("plot"), &root, &Options::default());
+    assert!(e.warnings.is_empty(), "{:?}", e.warnings);
+    assert!(src_of(&e.html).starts_with("data:image/png;base64,"));
 }
 
 #[test]
@@ -249,58 +244,36 @@ fn a_missing_file_is_a_placeholder_and_a_warning() {
         (w.file.as_str(), &w.reason),
         ("nope.png", &FigureReason::Missing)
     );
-}
-
-#[test]
-fn a_directory_is_not_a_figure() {
-    let (root, _) = project("isdir");
+    // A directory is not a figure.
     fs::create_dir_all(root.join("figs.png")).unwrap();
     let e = single(&img("figs.png"), &root, &Options::default());
     assert_eq!(only_warning(&e).reason, FigureReason::Missing);
 }
 
 #[test]
-fn absolute_paths_are_rejected_even_when_the_file_exists() {
-    let (root, other) = project("abs");
-    write(&other, "secret.png", PNG);
-    let abs = other.join("secret.png").to_string_lossy().into_owned();
+fn paths_out_of_the_root_are_rejected_even_when_the_file_exists() {
+    let (root, other) = project("escapes");
+    write(&root, "a/b.png", PNG);
+    write(&other, "out.png", PNG);
+    let abs = other.join("out.png").to_string_lossy().into_owned();
+    // Absolute paths; `..`, even when it stays inside; empty and NUL.
     for raw in [
         abs.as_str(),
         "/etc/passwd",
         "\\windows\\x.png",
         "C:\\x.png",
         "C:/x.png",
-    ] {
-        let e = single(&img(raw), &root, &Options::default());
-        assert_placeholder(&e);
-        assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
-    }
-}
-
-#[test]
-fn dotdot_is_rejected_even_when_it_stays_inside() {
-    let (root, other) = project("dotdot");
-    write(&root, "a/b.png", PNG);
-    write(&other, "out.png", PNG);
-    for raw in [
         "../other/out.png",
         "a/../a/b.png",
         "a/..\\a/b.png",
         "figs/../../other/out.png",
         "..",
+        "",
+        "a\0b.png",
     ] {
         let e = single(&img(raw), &root, &Options::default());
         assert_placeholder(&e);
         assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
-    }
-}
-
-#[test]
-fn empty_and_nul_references_are_rejected() {
-    let (root, _) = project("nul");
-    for raw in ["", "a\0b.png"] {
-        let e = single(&img(raw), &root, &Options::default());
-        assert_eq!(only_warning(&e).reason, FigureReason::Escapes);
     }
 }
 

@@ -212,25 +212,7 @@ mod tests {
     }
 
     fn page_wasm(folder: bool, wasm: bool) -> String {
-        let theme = crate::theme::Theme::house();
-        render(&Reader {
-            title: "T & <title>",
-            head: &no_head(),
-            folder,
-            article: ARTICLE,
-            measure: Measure::Default,
-            pdf_note: true,
-            pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
-            islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
-            frames: &[],
-            wasm,
-            theme: &theme,
-            theme_css: &theme.css().unwrap(),
-            author_css: "",
-            expr: false,
-            plates: &serde_json::Map::new(),
-            kit: false,
-        })
+        render_page(folder, Measure::Default, true, &no_head(), wasm, "")
     }
 
     fn no_head() -> Head {
@@ -242,10 +224,17 @@ mod tests {
     }
 
     fn page_with(folder: bool, measure: Measure, pdf_note: bool) -> String {
-        page_head(folder, measure, pdf_note, &no_head())
+        render_page(folder, measure, pdf_note, &no_head(), false, "")
     }
 
-    fn page_head(folder: bool, measure: Measure, pdf_note: bool, head: &Head) -> String {
+    fn render_page(
+        folder: bool,
+        measure: Measure,
+        pdf_note: bool,
+        head: &Head,
+        wasm: bool,
+        author_css: &str,
+    ) -> String {
         let theme = crate::theme::Theme::house();
         render(&Reader {
             title: "T & <title>",
@@ -257,10 +246,10 @@ mod tests {
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
-            wasm: false,
+            wasm,
             theme: &theme,
             theme_css: &theme.css().unwrap(),
-            author_css: "",
+            author_css,
             expr: false,
             plates: &serde_json::Map::new(),
             kit: false,
@@ -269,26 +258,9 @@ mod tests {
 
     #[test]
     fn the_author_stylesheet_comes_after_the_reader_rules() {
-        let theme = crate::theme::Theme::house();
-        let theme_css = theme.css().unwrap();
-        let page = render(&Reader {
-            title: "T",
-            head: &no_head(),
-            folder: false,
-            article: ARTICLE,
-            measure: Measure::Default,
-            pdf_note: true,
-            pdf: Some(b"%PDF-1.4 x"),
-            islands: "",
-            frames: &[],
-            wasm: false,
-            theme: &theme,
-            theme_css: &theme_css,
-            author_css: ".m-reader .ltx_title_document{border-bottom:2px solid red}",
-            expr: false,
-            plates: &serde_json::Map::new(),
-            kit: false,
-        });
+        let red = ".m-reader .ltx_title_document{border-bottom:2px solid red}";
+        let page = render_page(false, Measure::Default, true, &no_head(), false, red);
+        let theme_css = crate::theme::Theme::house().css().unwrap();
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
         assert!(page.find(&theme_css).unwrap() < reader && reader < author);
@@ -366,9 +338,16 @@ mod tests {
 
     #[test]
     fn frames_are_sandboxed_to_scripts_only() {
+        for folder in [false, true] {
+            let h = page(folder);
+            assert_eq!(
+                h.matches("setAttribute('sandbox', 'allow-scripts')")
+                    .count(),
+                1
+            );
+            assert!(!h.contains("allow-same-origin"));
+        }
         let h = page(false);
-        assert!(h.contains("setAttribute('sandbox', 'allow-scripts')"));
-        assert!(!h.contains("allow-same-origin"));
         let (markup, script) = h.split_once("<script>").unwrap();
         assert!(
             !markup.contains("<iframe"),
@@ -478,7 +457,7 @@ mod tests {
             canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
         };
         for folder in [false, true] {
-            let h = page_head(folder, Measure::Default, true, &head);
+            let h = render_page(folder, Measure::Default, true, &head, false, "");
             assert!(
                 h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
                 "{folder}"

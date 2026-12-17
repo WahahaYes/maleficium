@@ -7,8 +7,6 @@ use crate::widgets::WidgetRect;
 /// `dpi`, scaled down so neither side exceeds `max_px`. No byte cap: the
 /// caller enforces its own size limits.
 pub fn pdf_first_page_png(bytes: Vec<u8>, dpi: f32, max_px: u32) -> Result<Vec<u8>, String> {
-    use hayro::vello_cpu::color::palette::css::WHITE;
-
     let pdf =
         hayro::hayro_syntax::Pdf::new(bytes).map_err(|e| format!("not a readable pdf: {e:?}"))?;
     let pages = pdf.pages();
@@ -18,20 +16,9 @@ pub fn pdf_first_page_png(bytes: Vec<u8>, dpi: f32, max_px: u32) -> Result<Vec<u
         return Err("the pdf page has no area".to_string());
     }
     let scale = (dpi / 72.0).min(max_px as f32 / w.max(h));
-    let pixmap = hayro::PixmapSettings {
-        x_scale: scale,
-        y_scale: scale,
-        bg_color: WHITE,
-    };
-    hayro::render(
-        page,
-        &hayro::RenderCache::new(),
-        &hayro::hayro_interpret::InterpreterSettings::default(),
-        &hayro::RenderSettings::default(),
-        &pixmap,
-    )
-    .into_png()
-    .map_err(|e| format!("cannot encode the pdf page: {e}"))
+    render(page, scale)
+        .into_png()
+        .map_err(|e| format!("cannot encode the pdf page: {e}"))
 }
 
 /// The rendered region of a page, as a PNG: what a table's typeset rows look
@@ -42,25 +29,13 @@ pub(crate) fn crop_png(
     r: &WidgetRect,
 ) -> Result<Vec<u8>, String> {
     use hayro::vello_cpu::Pixmap;
-    use hayro::vello_cpu::color::palette::css::WHITE;
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let p = &pdf.pages()[page as usize - 1];
         let (_, page_h) = p.render_dimensions();
         // necro-allow rust/lossy-cast: f64 to f32 only rounds; hayro takes an f32 scale, and an out-of-range width is inf, scale 0, refused below
         let width_pt = ((r.x1 - r.x0) as f32).max(1.0);
         let scale = 2.0f32.min(1600.0 / width_pt);
-        let pixmap = hayro::PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: WHITE,
-        };
-        let full = hayro::render(
-            p,
-            &hayro::RenderCache::new(),
-            &hayro::hayro_interpret::InterpreterSettings::default(),
-            &hayro::RenderSettings::default(),
-            &pixmap,
-        );
+        let full = render(p, scale);
         let (w, h) = (full.width() as usize, full.height() as usize);
         let scale_px = f64::from(scale);
         // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
@@ -87,6 +62,25 @@ pub(crate) fn crop_png(
             .map_err(|e| format!("cannot encode the table crop: {e}"))
     }))
     .map_err(|_| format!("the renderer failed on page {page}"))?
+}
+
+/// A page rendered at `scale` on white.
+fn render<'a>(
+    page: &'a hayro::hayro_syntax::page::Page<'a>,
+    scale: f32,
+) -> hayro::vello_cpu::Pixmap {
+    let pixmap = hayro::PixmapSettings {
+        x_scale: scale,
+        y_scale: scale,
+        bg_color: hayro::vello_cpu::color::palette::css::WHITE,
+    };
+    hayro::render(
+        page,
+        &hayro::RenderCache::new(),
+        &hayro::hayro_interpret::InterpreterSettings::default(),
+        &hayro::RenderSettings::default(),
+        &pixmap,
+    )
 }
 
 #[cfg(test)]

@@ -313,7 +313,7 @@ pub fn sanitize(html: &str, mounts: &BTreeSet<String>) -> String {
             Step::Node(n) => n,
         };
         if node.is_text() {
-            escape_text(&node.text(), &mut out);
+            escape(&node.text(), false, &mut out);
             continue;
         }
         if !node.is_element() {
@@ -355,7 +355,7 @@ pub fn sanitize(html: &str, mounts: &BTreeSet<String>) -> String {
             out.push(' ');
             out.push_str(k);
             out.push_str("=\"");
-            escape_attr(&v, &mut out);
+            escape(&v, true, &mut out);
             out.push('"');
         }
         out.push('>');
@@ -520,23 +520,12 @@ fn aspect_style(v: &str) -> bool {
     }
 }
 
-fn escape_text(s: &str, out: &mut String) {
+/// Escapes text for HTML, and `"` too in an attribute value.
+fn escape(s: &str, attr: bool, out: &mut String) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\u{a0}' => out.push_str("&nbsp;"),
-            _ => out.push(c),
-        }
-    }
-}
-
-fn escape_attr(s: &str, out: &mut String) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
+            '"' if attr => out.push_str("&quot;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '\u{a0}' => out.push_str("&nbsp;"),

@@ -20,10 +20,12 @@
 //! where [`Contents`] says, or emits none, and the reader drops its
 //! version-of-record line when `pdf_note` is off.
 //!
-//! The scanner is purpose-built like [`crate::reflow::join`]'s: it tokenizes
-//! tags properly (quoted attribute values may hold `<` and `>`), skips
-//! comments and the raw text of `script`, `style`, `textarea` and `title`, so
-//! a listing that shows a marker as text never votes.
+//! The scan walks tags with [`crate::reflow::join`]'s tokenizer (quoted
+//! attribute values may hold `<` and `>`), which skips comments and the raw
+//! text of `script`, `style`, `textarea` and `title`, so a listing that
+//! shows a marker as text never votes.
+
+use crate::reflow::join::{Tag, after, next_tag, raw_text_end, read_tag};
 
 /// The class token every flag marker carries.
 const FLAG_CLASS: &str = "m-flag";
@@ -169,72 +171,55 @@ pub fn scan(html: &str) -> Scan {
     let mut warnings: Vec<String> = Vec::new();
     let mut bare_warned = false;
     let mut i = 0;
-    while let Some(off) = html[i..].find('<') {
-        let lt = i + off;
-        let rest = &html[lt..];
-        if rest.starts_with("<!--") {
-            i = after(html, lt + 4, "-->");
-        } else if rest.starts_with("<!") || rest.starts_with("<?") || rest.starts_with("</") {
-            i = after(html, lt + 2, ">");
-        } else if html
-            .as_bytes()
-            .get(lt + 1)
-            .is_some_and(u8::is_ascii_alphabetic)
-        {
-            let tag = read_tag(html, lt);
-            i = tag.end;
-            if matches!(tag.name.as_str(), "script" | "style" | "textarea" | "title") {
-                i = raw_text_end(html, tag.end, &tag.name);
-            } else if is_marker(tag.class.as_deref()) {
-                let votes = votes_of(tag.class.as_deref().unwrap_or_default());
-                if votes.is_empty() && !bare_warned {
-                    bare_warned = true;
+    while let Some((lt, tag)) = next_tag(html, i) {
+        i = tag.end;
+        if is_marker(tag.class.as_deref()) {
+            let votes = votes_of(tag.class.as_deref().unwrap_or_default());
+            if votes.is_empty() && !bare_warned {
+                bare_warned = true;
+                warn(
+                    &mut warnings,
+                    "a reader flag marker names no flag; it was ignored".to_string(),
+                );
+            }
+            match element_end(html, &tag) {
+                Some((end, inner)) if inner.trim().is_empty() => {
+                    apply(&mut flags, &mut warnings, &votes);
+                    out.push_str(&html[at..lt]);
+                    at = end;
+                    i = end;
+                }
+                Some((end, inner)) => {
+                    // Control channel, never content: the votes are void
+                    // and only the text stays.
                     warn(
                         &mut warnings,
-                        "a reader flag marker names no flag; it was ignored".to_string(),
+                        "a reader flag marker holds text; only empty markers set flags, so it was ignored"
+                            .to_string(),
+                    );
+                    for v in &votes {
+                        if let Vote::Unknown(t) = v {
+                            warn(
+                                &mut warnings,
+                                format!(
+                                    "unknown reader flag `{t}`; it was ignored and the default used"
+                                ),
+                            );
+                        }
+                    }
+                    out.push_str(&html[at..lt]);
+                    out.push_str(inner);
+                    at = end;
+                    i = end;
+                }
+                None => {
+                    warn(
+                        &mut warnings,
+                        "an unclosed reader flag marker was left in place; it sets no flag"
+                            .to_string(),
                     );
                 }
-                match element_end(html, &tag) {
-                    Some((end, inner)) if inner.trim().is_empty() => {
-                        apply(&mut flags, &mut warnings, &votes);
-                        out.push_str(&html[at..lt]);
-                        at = end;
-                        i = end;
-                    }
-                    Some((end, inner)) => {
-                        // Control channel, never content: the votes are void
-                        // and only the text stays.
-                        warn(
-                            &mut warnings,
-                            "a reader flag marker holds text; only empty markers set flags, so it was ignored"
-                                .to_string(),
-                        );
-                        for v in &votes {
-                            if let Vote::Unknown(t) = v {
-                                warn(
-                                    &mut warnings,
-                                    format!(
-                                        "unknown reader flag `{t}`; it was ignored and the default used"
-                                    ),
-                                );
-                            }
-                        }
-                        out.push_str(&html[at..lt]);
-                        out.push_str(inner);
-                        at = end;
-                        i = end;
-                    }
-                    None => {
-                        warn(
-                            &mut warnings,
-                            "an unclosed reader flag marker was left in place; it sets no flag"
-                                .to_string(),
-                        );
-                    }
-                }
             }
-        } else {
-            i = lt + 1;
         }
     }
     out.push_str(&html[at..]);
@@ -303,92 +288,6 @@ fn is_marker(class: Option<&str>) -> bool {
         .unwrap_or_default()
         .split_ascii_whitespace()
         .any(|t| t == FLAG_CLASS)
-}
-
-/// Index just past the first `pat` at or after `from`, or the end.
-fn after(html: &str, from: usize, pat: &str) -> usize {
-    html[from..]
-        .find(pat)
-        .map_or(html.len(), |o| from + o + pat.len())
-}
-
-/// Index just past the end tag of a raw-text element opened at `from`.
-fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
-    let close = format!("</{name}");
-    let lower = html[from..].to_ascii_lowercase();
-    match lower.find(&close) {
-        Some(o) => after(html, from + o, ">"),
-        None => html.len(),
-    }
-}
-
-struct Tag {
-    name: String,
-    class: Option<String>,
-    /// Index just past the closing `>`.
-    end: usize,
-}
-
-/// Read the start tag at `lt` (`html[lt]` is `<` and a letter follows).
-fn read_tag(html: &str, lt: usize) -> Tag {
-    let b = html.as_bytes();
-    let mut i = lt + 1;
-    while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' && b[i] != b'/' {
-        i += 1;
-    }
-    let name = html[lt + 1..i].to_ascii_lowercase();
-    let mut class = None;
-    loop {
-        while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b'/') {
-            i += 1;
-        }
-        if i >= b.len() {
-            break;
-        }
-        if b[i] == b'>' {
-            i += 1;
-            break;
-        }
-        let ns = i;
-        while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>' | b'/') {
-            i += 1;
-        }
-        let attr = html[ns..i].to_ascii_lowercase();
-        while i < b.len() && b[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let mut value = "";
-        if i < b.len() && b[i] == b'=' {
-            i += 1;
-            while i < b.len() && b[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            if i < b.len() && (b[i] == b'"' || b[i] == b'\'') {
-                let q = b[i];
-                let vs = i + 1;
-                i = vs;
-                while i < b.len() && b[i] != q {
-                    i += 1;
-                }
-                value = &html[vs..i.min(b.len())];
-                i = (i + 1).min(b.len());
-            } else {
-                let vs = i;
-                while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
-                    i += 1;
-                }
-                value = &html[vs..i];
-            }
-        }
-        if attr == "class" && class.is_none() {
-            class = Some(value.to_string());
-        }
-    }
-    Tag {
-        name,
-        class,
-        end: i,
-    }
 }
 
 /// HTML elements with no end tag: they hold nothing and never nest.

@@ -251,22 +251,13 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     assert!(e.contains("symlink") && e.contains("alias.html"), "{e}");
     std::fs::remove_file(p.demo().join("alias.html")).unwrap();
 
-    std::os::unix::fs::symlink("/etc/hostname", p.demo().join("secret.txt")).unwrap();
-    assert!(
-        check_widget_approval(&p.cx, &p.id, &p.target())
-            .unwrap_err()
-            .contains("symlink")
-    );
-    std::fs::remove_file(p.demo().join("secret.txt")).unwrap();
-
     std::fs::create_dir_all(p.demo().join("sub")).unwrap();
-    std::os::unix::fs::symlink("/etc", p.demo().join("sub/etc")).unwrap();
-    assert!(
-        check_widget_approval(&p.cx, &p.id, &p.target())
-            .unwrap_err()
-            .contains("symlink")
-    );
-    std::fs::remove_file(p.demo().join("sub/etc")).unwrap();
+    for (to, at) in [("/etc/hostname", "secret.txt"), ("/etc", "sub/etc")] {
+        std::os::unix::fs::symlink(to, p.demo().join(at)).unwrap();
+        let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
+        assert!(e.contains("symlink"), "{at}: {e}");
+        std::fs::remove_file(p.demo().join(at)).unwrap();
+    }
 
     let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
     // SAFETY: a plain mkfifo on a path we own.
@@ -725,7 +716,6 @@ fn digest_changes_and_user_actions_become_typed_events() {
 
 #[test]
 fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
-    let cx = Core::default();
     let p = project("target");
     let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let demo = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
@@ -745,7 +735,6 @@ fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
         WidgetTarget::of(Utf8UnixPath::new("main.tex"), mesh).unwrap(),
         None
     );
-    drop(cx);
 }
 
 #[test]
@@ -895,18 +884,6 @@ const RT: &str = "heatmap@1";
 const CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
 const CUSTOM_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), &t).unwrap();
-        }
-    }
-}
-
 fn sample_dir(r: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../embed-runtime/samples")
@@ -918,7 +895,7 @@ impl Project {
         self.root.join("runtimes").join(RT)
     }
     fn install(&self) {
-        copy_dir(&sample_dir(RT), &self.rt_dir());
+        crate::test_scratch::copy_dir(&sample_dir(RT), &self.rt_dir());
     }
     fn rt_write(&self, rel: &str, bytes: &[u8]) {
         let p = self.rt_dir().join(rel);
@@ -1096,26 +1073,6 @@ fn judge_row_revoked_stays_revoked_at_any_digest_and_with_auto_on() {
 }
 
 #[test]
-fn judge_row_approved_same_digest_is_approved_by_the_user() {
-    let (snap, _) = pure_case();
-    let s = verdict(&store_with(
-        false,
-        Some(rec(
-            RuntimeDecision::Approved,
-            &snap.digest,
-            "MIT-0",
-            vec![],
-        )),
-    ));
-    let a = approved(&s);
-    assert_eq!(
-        (a.via, a.kind),
-        (ApprovedVia::User, ApprovalKind::CustomRuntime)
-    );
-    assert!(a.approved_digest.is_none() && a.runtime.is_some());
-}
-
-#[test]
 fn judge_row_licence_or_vendored_change_always_needs_the_user() {
     let other = "1".repeat(64);
     let lib = VendoredId {
@@ -1150,24 +1107,25 @@ fn judge_row_licence_or_vendored_change_always_needs_the_user() {
 }
 
 #[test]
-fn judge_row_other_digest_with_auto_on_is_approved_by_auto() {
+fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_another() {
+    let (snap, _) = pure_case();
     let other = "1".repeat(64);
-    let s = verdict(&store_with(
-        true,
-        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
-    ));
+    let approved_at = |auto, digest: &str| {
+        let r = rec(RuntimeDecision::Approved, digest, "MIT-0", vec![]);
+        verdict(&store_with(auto, Some(r)))
+    };
+    let s = approved_at(false, &snap.digest);
+    let a = approved(&s);
+    assert_eq!(
+        (a.via, a.kind),
+        (ApprovedVia::User, ApprovalKind::CustomRuntime)
+    );
+    assert!(a.approved_digest.is_none() && a.runtime.is_some());
+    let s = approved_at(true, &other);
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
     assert_eq!(a.approved_digest.as_deref(), Some(other.as_str()));
-}
-
-#[test]
-fn judge_row_other_digest_with_auto_off_needs_approval_again() {
-    let other = "1".repeat(64);
-    let s = verdict(&store_with(
-        false,
-        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
-    ));
+    let s = approved_at(false, &other);
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
@@ -1231,6 +1189,12 @@ fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
     );
     let s = p.decide(&d, RuntimeDecision::Approved).unwrap();
     assert_eq!(approved(&s).via, ApprovedVia::User);
+    // The runtime judged is the snapshot handed back, read once: its files
+    // hash to the approved digest.
+    let c = p.rt_check();
+    let a = approved(c.status.as_ref().unwrap());
+    assert_eq!(a.digest, digest(&c.snapshot.files, &WidgetCsp::default()));
+    assert_eq!(a.digest, c.snapshot.digest);
     // A revocation is sticky across digests, auto-approval included.
     p.auto(true);
     p.decide(&d, RuntimeDecision::Revoked).unwrap();
@@ -1317,14 +1281,14 @@ fn hostile_packages_are_invalid_and_never_judged() {
     std::fs::remove_file(p.rt_dir().join("vendor-link")).unwrap();
     // The package folder itself a link to another folder of the project.
     let real = p.root.join("elsewhere");
-    copy_dir(&sample_dir(RT), &real);
+    crate::test_scratch::copy_dir(&sample_dir(RT), &real);
     std::fs::remove_dir_all(p.rt_dir()).unwrap();
     std::os::unix::fs::symlink(&real, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("runtimes/heatmap@1 is a link or not a folder"));
     // A link out of the project.
     std::fs::remove_file(p.rt_dir()).unwrap();
     let outside = crate::test_scratch::dir("approval-rt-outside");
-    copy_dir(&sample_dir(RT), &outside);
+    crate::test_scratch::copy_dir(&sample_dir(RT), &outside);
     std::os::unix::fs::symlink(&outside, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("forbidden path (outside project)"));
     std::fs::remove_file(p.rt_dir()).unwrap();
@@ -1397,7 +1361,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
             .replace(",scheme=div", ""),
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
-    copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
+    crate::test_scratch::copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
     let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();
@@ -1474,18 +1438,6 @@ fn runtime_events_name_the_runtime_and_the_decision() {
         }
         other => panic!("{other:?}"),
     }
-}
-
-#[test]
-fn the_runtime_judged_is_the_snapshot_handed_back() {
-    let p = rt_project("rt-one-read");
-    p.rt_approve();
-    let c = p.rt_check();
-    let a = approved(c.status.as_ref().unwrap());
-    // The caller folds `snapshot.files`: they are the bytes that hash to the
-    // approved digest, read once.
-    assert_eq!(a.digest, digest(&c.snapshot.files, &WidgetCsp::default()));
-    assert_eq!(a.digest, c.snapshot.digest);
 }
 
 /// After an install the agent asks the user unless auto-approval covers it:

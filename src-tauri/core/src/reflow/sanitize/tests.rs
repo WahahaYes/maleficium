@@ -240,8 +240,12 @@ fn a_mount_unit_survives_once_per_known_widget() {
         narrow,
         "the author's width passes unchanged"
     );
+    let custom = good.replace("data-type=\"model\"", "data-type=\"custom\"");
+    assert_eq!(clean(&custom), custom, "a custom mount unit too");
+    let out = clean(&[custom.clone(), custom.clone()].concat());
+    assert_eq!(out.matches("data-type=\"custom\"").count(), 1, "{out}");
     // A second copy of the same widget, an unknown id, a widened style.
-    let out = clean(&[good.clone(), unit("fig-z", "4 / 3")].concat());
+    let out = clean(&[good.clone(), good.clone(), unit("fig-z", "4 / 3")].concat());
     assert_eq!(out.matches("data-widget=").count(), 1, "{out}");
     let out = clean(&unit(
         "fig-b",
@@ -251,11 +255,15 @@ fn a_mount_unit_survives_once_per_known_widget() {
         !out.contains("style=") && out.contains("data-widget=\"fig-b\""),
         "{out}"
     );
-    let out = clean(&good.replace("data-type=\"model\"", "data-type=\"script\""));
-    assert!(
-        !out.contains("data-widget") && !out.contains("style="),
-        "{out}"
-    );
+    // A kind no reader knows, or a custom unit of an unknown id: no mount
+    // attributes at all.
+    let kinds =
+        ["script", "custom-runtime", "stl-viewer@1", "Custom"].map(|k| good.replace("model", k));
+    for bad in kinds.into_iter().chain([custom.replace("fig-a", "fig-z")]) {
+        let out = clean(&bad);
+        let mount = ["data-widget", "data-type", "style="];
+        assert!(!mount.iter().any(|a| out.contains(a)), "{out}");
+    }
     // Mount attributes on anything but a figure are dropped.
     assert_eq!(
         clean("<div data-widget=\"fig-a\" data-type=\"model\" style=\"--ar:1 / 1\">x</div>"),
@@ -356,34 +364,6 @@ fn deep_nesting_does_not_overflow() {
         out.matches("<span>").count(),
         out.matches("</span>").count()
     );
-}
-
-#[test]
-fn a_custom_mount_unit_survives_once_for_a_known_id_and_never_otherwise() {
-    let unit = |id: &str, kind: &str| {
-        format!(
-            "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\" style=\"--ar:4.00 / 3.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>c</figcaption></figure>"
-        )
-    };
-    let good = unit("fig-a", "custom");
-    assert_eq!(clean(&good), good, "a custom mount unit passes unchanged");
-    // Twice: mounted once.
-    let out = clean(&[good.clone(), good.clone()].concat());
-    assert_eq!(out.matches("data-widget=").count(), 1, "{out}");
-    assert_eq!(out.matches("data-type=\"custom\"").count(), 1, "{out}");
-    // An unknown id, or a kind no reader knows: no mount attributes at all.
-    for bad in [
-        unit("fig-z", "custom"),
-        unit("fig-b", "custom-runtime"),
-        unit("fig-b", "stl-viewer@1"),
-        unit("fig-b", "Custom"),
-    ] {
-        let out = clean(&bad);
-        assert!(
-            !out.contains("data-widget") && !out.contains("data-type") && !out.contains("style="),
-            "{out}"
-        );
-    }
 }
 
 #[test]

@@ -20,12 +20,10 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
+use crate::structure::cap;
 use serde::Serialize;
-use std::path::PathBuf;
 use ts_rs::TS;
 
-/// Rows per list; the rest are counted in `truncated`.
-const MAX_ROWS: usize = 1000;
 /// Longest statement or bibliography entry kept, in chars.
 const MAX_TEXT_CHARS: usize = 500;
 
@@ -366,43 +364,6 @@ pub fn parse(html: &str) -> Parts {
     out
 }
 
-/// Keep the first `MAX_ROWS`; return how many were dropped.
-fn cap<T>(v: &mut Vec<T>) -> usize {
-    let over = v.len().saturating_sub(MAX_ROWS);
-    v.truncate(MAX_ROWS);
-    over
-}
-
-/// An app-owned scratch folder for one conversion, removed either way.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("maleficium-document-{}-{n}", std::process::id()));
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)
-                .map_err(|e| format!("cannot clear {}: {e}", dir.display()))?;
-        }
-        std::fs::create_dir_all(dir.join("convert"))
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        Ok(Scratch(dir))
-    }
-
-    fn convert_dir(&self) -> PathBuf {
-        self.0.join("convert")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves this run's scratch folder in the temp dir
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// The six categories of a main file's conversion. Converts the main file
 /// from its saved files (`source` is always `disk`), then parses the
 /// result; a conversion that produced no HTML is an error, never an empty
@@ -412,15 +373,11 @@ pub fn document_structure(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
     let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
-    if !abs.is_file() {
-        return Err(format!("not a file: {main_rel}"));
-    }
-    let rel = super::fs::rel_to(&root, &abs)?.into_string();
-    let scratch = Scratch::new()?;
+    let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
     let conversion =
-        super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.convert_dir());
+        super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.0.join("convert"));
     let html = conversion
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;
@@ -462,7 +419,7 @@ mod tests {
     const CONVERTED: &str = include_str!("reflow/fixtures/interactive-converted.frag");
 
     #[test]
-    fn sections_come_from_the_converted_headings() {
+    fn the_fixture_parses_to_its_sections_citations_figures_and_widgets() {
         let p = parse(CONVERTED);
         let got: Vec<(&str, &str, u32)> = p
             .sections
@@ -473,6 +430,40 @@ mod tests {
             got,
             vec![("S1", "1 Widgets", 1), ("S1.SS1", "1.1 Plain figures", 2),]
         );
+        assert_eq!(p.citations.len(), 1);
+        assert_eq!(p.citations[0].key, "bib.bib1");
+        assert_eq!(p.citations[0].cites, 1);
+        let entry = p.citations[0].entry.as_deref().unwrap_or_default();
+        assert!(entry.contains("Knuth"), "{entry}");
+        let got: Vec<(&str, &str, Option<&str>)> = p
+            .figures
+            .iter()
+            .map(|f| (f.id.as_str(), f.caption.as_str(), f.graphic.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("S1.F1", "Figure 1: A model.", None),
+                ("S1.F2", "Figure 2: A video.", None),
+                (
+                    "S1.F3",
+                    "Figure 3: The mesh as a plain figure.",
+                    Some("figures/mesh"),
+                ),
+                (
+                    "S1.F4",
+                    "Figure 4: A figure whose file is missing.",
+                    Some("figures/absent.png"),
+                ),
+            ]
+        );
+        // Placeholders name kinds only; the widgets tool owns ids and rects.
+        assert_eq!(p.widgets.len(), 5);
+        let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
+        assert_eq!(kinds, ["model", "video", "table", "chart", "html"]);
+        for (i, w) in p.widgets.iter().enumerate() {
+            assert_eq!(w.index, i as u32);
+        }
     }
 
     #[test]
@@ -514,16 +505,6 @@ mod tests {
     }
 
     #[test]
-    fn citations_count_uses_and_keep_entries() {
-        let p = parse(CONVERTED);
-        assert_eq!(p.citations.len(), 1);
-        assert_eq!(p.citations[0].key, "bib.bib1");
-        assert_eq!(p.citations[0].cites, 1);
-        let entry = p.citations[0].entry.as_deref().unwrap_or_default();
-        assert!(entry.contains("Knuth"), "{entry}");
-    }
-
-    #[test]
     fn uncited_entries_are_listed_with_no_uses() {
         let html = "<article class=\"ltx_document\"><section id=\"bib\" class=\"ltx_bibliography\"><ul class=\"ltx_biblist\">\
             <li id=\"bib.a\" class=\"ltx_bibitem\">First entry</li>\
@@ -537,45 +518,6 @@ mod tests {
             .map(|c| (c.key.as_str(), c.cites))
             .collect();
         assert_eq!(got, vec![("bib.a", 0), ("bib.b", 1)]);
-    }
-
-    #[test]
-    fn figures_keep_captions_and_graphics() {
-        let p = parse(CONVERTED);
-        let got: Vec<(&str, &str, Option<&str>)> = p
-            .figures
-            .iter()
-            .map(|f| (f.id.as_str(), f.caption.as_str(), f.graphic.as_deref()))
-            .collect();
-        assert_eq!(
-            got,
-            vec![
-                ("S1.F1", "Figure 1: A model.", None),
-                ("S1.F2", "Figure 2: A video.", None),
-                (
-                    "S1.F3",
-                    "Figure 3: The mesh as a plain figure.",
-                    Some("figures/mesh"),
-                ),
-                (
-                    "S1.F4",
-                    "Figure 4: A figure whose file is missing.",
-                    Some("figures/absent.png"),
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn widgets_follow_placeholder_order() {
-        let p = parse(CONVERTED);
-        // Placeholders name kinds only; the widgets tool owns ids and rects.
-        assert_eq!(p.widgets.len(), 5);
-        let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
-        assert_eq!(kinds, ["model", "video", "table", "chart", "html"]);
-        for (i, w) in p.widgets.iter().enumerate() {
-            assert_eq!(w.index, i as u32);
-        }
     }
 
     /// A converter that hands back fixed HTML for the orchestration tests.
@@ -634,17 +576,13 @@ mod tests {
     }
 
     #[test]
-    fn a_conversion_without_html_is_an_error() {
-        let (cx, id) = project("fail", Err("the converter failed".to_string()));
-        let err = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-        assert!(err.contains("could not be converted"), "{err}");
-    }
-
-    #[test]
-    fn roots_and_paths_are_confined() {
+    fn roots_paths_and_a_failed_conversion_are_refused() {
         let (cx, id) = project("confined", Ok(CONVERTED.to_string()));
         assert!(document_structure(&cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
         assert!(document_structure(&cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
         assert!(document_structure(&cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
+        let (cx, id) = project("fail", Err("the converter failed".to_string()));
+        let err = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+        assert!(err.contains("could not be converted"), "{err}");
     }
 }
