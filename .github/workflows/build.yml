@@ -502,12 +502,13 @@ jobs:
       - uses: ./.github/actions/fetch-engine
         with:
           engine: ${{ toJSON(needs.engine.outputs) }}
-      # The two display helpers install uncached: routing them through
+      # The display helpers and the GStreamer codecs the poster child's
+      # WebKit decodes video with install uncached: routing them through
       # the setup action's cached apt install would mint a second full apt
       # cache copy keyed on the longer package list. The setup step above
       # already ran apt-get update, so this resolves without another one.
       - name: E2E-only system packages (uncached)
-        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
       - name: TeX bundle key
         id: bundle-key
         run: |
