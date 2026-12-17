@@ -286,12 +286,6 @@ fn run_loop(
     }
 }
 
-/// Root-relative `/`-path for an absolute path under `root`, else `None`.
-fn rel_of(root: &Path, abs: &Path) -> Option<String> {
-    let rel = crate::fs::rel_to(root, abs).ok()?;
-    (!rel.as_str().is_empty()).then(|| rel.into_string())
-}
-
 fn change_of(kind: &EventKind) -> Option<WatchChange> {
     match kind {
         EventKind::Any | EventKind::Other => Some(WatchChange::Modify),
@@ -319,7 +313,10 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
             ev.kind,
             EventKind::Modify(ModifyKind::Name(RenameMode::Both))
         ) {
-            let mut rels = ev.paths.iter().filter_map(|p| rel_of(root, p));
+            let mut rels = ev
+                .paths
+                .iter()
+                .filter_map(|p| crate::index::rel_of(root, p));
             match (rels.next(), rels.next()) {
                 (Some(from), Some(to)) => {
                     note(from, WatchChange::Delete);
@@ -335,7 +332,11 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
         let Some(change) = change_of(&ev.kind) else {
             continue;
         };
-        for rel in ev.paths.iter().filter_map(|p| rel_of(root, p)) {
+        for rel in ev
+            .paths
+            .iter()
+            .filter_map(|p| crate::index::rel_of(root, p))
+        {
             // A lone rename side still reads as what it is: a source that
             // no longer resolves, or a target that just appeared.
             let change = match (&ev.kind, &change) {

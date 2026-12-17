@@ -20,12 +20,11 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
+use crate::structure::cap;
 use serde::Serialize;
 use std::path::PathBuf;
 use ts_rs::TS;
 
-/// Rows per list; the rest are counted in `truncated`.
-const MAX_ROWS: usize = 1000;
 /// Longest statement or bibliography entry kept, in chars.
 const MAX_TEXT_CHARS: usize = 500;
 
@@ -364,13 +363,6 @@ pub fn parse(html: &str) -> Parts {
     }
 
     out
-}
-
-/// Keep the first `MAX_ROWS`; return how many were dropped.
-fn cap<T>(v: &mut Vec<T>) -> usize {
-    let over = v.len().saturating_sub(MAX_ROWS);
-    v.truncate(MAX_ROWS);
-    over
 }
 
 /// An app-owned scratch folder for one conversion, removed either way.

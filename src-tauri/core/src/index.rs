@@ -61,7 +61,7 @@ fn live_of(cx: &Core, root_id: &str) -> Arc<Mutex<Live>> {
         .clone()
 }
 
-fn rel_of(root: &Path, abs: &Path) -> Option<String> {
+pub(crate) fn rel_of(root: &Path, abs: &Path) -> Option<String> {
     let rel = crate::fs::rel_to(root, abs).ok()?;
     (!rel.as_str().is_empty()).then(|| rel.into_string())
 }
