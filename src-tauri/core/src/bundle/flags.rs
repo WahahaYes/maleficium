@@ -4,7 +4,7 @@
 //! `maleficium-interactive.sty` checks `\maleficiumcontents`,
 //! `\maleficiummeasure` and `\maleficiumreaderpdfnote` against closed sets for
 //! the PDF, and the converter binding
-//! (`engine/embedded/maleficium-interactive.sty.rhai`) carries each call as
+//! (`embed-runtime/tex/maleficium-interactive.sty.rhai`) carries each call as
 //! one empty marker element:
 //!
 //! ```html

@@ -30,6 +30,8 @@ pub struct Options {
     pub cache: Option<PathBuf>,
     /// Never fetch (`-C`, or `MALEFICIUM_CACHED_ONLY=1`).
     pub cached_only: bool,
+    /// Files `kpsewhich` serves before the bundle (`--binding-dir`).
+    pub bindings: Option<PathBuf>,
 }
 
 pub struct Session {
@@ -119,6 +121,16 @@ pub fn prepare(o: &Options) -> Result<Session, String> {
     }
     let cached_only =
         o.cached_only || std::env::var("MALEFICIUM_CACHED_ONLY").as_deref() == Ok("1");
+    if let Some(d) = &o.bindings {
+        if !d.is_dir() {
+            return Err(format!("no binding directory at {}", d.display()));
+        }
+        let d = std::path::absolute(d).map_err(|e| format!("bad --binding-dir: {e}"))?;
+        // SAFETY: prepare runs before any worker thread spawns, so nothing else touches the environment concurrently.
+        unsafe {
+            std::env::set_var("MALEFICIUM_BINDINGS", d);
+        }
+    }
 
     // Under the cache directory when there is one (app-owned and certainly
     // writable), else the system temp dir.
@@ -168,10 +180,6 @@ pub fn prepare(o: &Options) -> Result<Session, String> {
         unsafe {
             std::env::set_var(var, &tmp);
         }
-    }
-    // SAFETY: prepare runs before any worker thread spawns, so nothing else touches the environment concurrently.
-    unsafe {
-        std::env::set_var("MALEFICIUM_SCRATCH", &scratch);
     }
     // SAFETY: prepare runs before any worker thread spawns, so nothing else touches the environment concurrently.
     unsafe {

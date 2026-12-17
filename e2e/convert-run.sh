@@ -46,7 +46,8 @@ sandbox() {
     --ro-bind /dev/null /usr/bin/latex "$@"
 }
 convert() { # input out log
-  sandbox "$MFW_ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS"
+  sandbox "$MFW_ENGINE" convert "$1" --out "$2" --log "$3" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" \
+    --binding-dir "$DEVROOT/embed-runtime/tex"
 }
 count() { grep -o "$2" "$1" | wc -l | tr -d ' '; }
 
@@ -122,7 +123,7 @@ grep -q 'Greetings' "$SCRATCH/out/pkgs.html" || fail "an expl3 local .sty was no
 [ "$(count "$SCRATCH/out/pkgs.html" 'ltx_ERROR')" = 0 ] || fail "local packages left undefined macros"
 pass "local .sty packages (plain and expl3) are loaded raw"
 
-if sandbox "$MFW_ENGINE" convert "$SCRATCH/simple/missing.tex" --out "$SCRATCH/out/x.html" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" >/dev/null 2>&1; then
+if sandbox "$MFW_ENGINE" convert "$SCRATCH/simple/missing.tex" --out "$SCRATCH/out/x.html" --binding-dir "$DEVROOT/embed-runtime/tex" --bundle "$BUNDLE" --cache "$CACHE" --dumps "$DUMPS" >/dev/null 2>&1; then
   fail "a missing input must fail"
 fi
 pass "a missing input exits non-zero"

@@ -15,15 +15,15 @@
 //!   exit 1.
 //!
 //! A name (tried as given, then with `.tex` appended) resolves, in order, to
-//! (a) a file embedded in this binary from `embedded/`, written to the scratch
-//! dir on demand, (b) the Tectonic cache, `bundles/data/<digest>/<name>`, the
+//! (a) a file in the binding directory (`convert --binding-dir`), (b) the
+//! Tectonic cache, `bundles/data/<digest>/<name>`, the
 //! same flat directory `compile` fills, then (c) a fetch through the
 //! `tectonic_bundles` API, which fills that cache in Tectonic's own format. A
 //! name the bundle index does not list answers without touching the network,
 //! and `MALEFICIUM_CACHED_ONLY=1` never fetches.
 //!
 //! Environment (set by `session::prepare`): `MALEFICIUM_BUNDLE_URL` (the
-//! bundle to resolve against), `TECTONIC_CACHE_DIR`, `MALEFICIUM_SCRATCH`,
+//! bundle to resolve against), `TECTONIC_CACHE_DIR`, `MALEFICIUM_BINDINGS`,
 //! `MALEFICIUM_CACHED_ONLY`.
 
 use std::ffi::OsString;
@@ -35,19 +35,15 @@ use tectonic_io_base::OpenResult;
 use tectonic_io_base::app_dirs;
 use tectonic_status_base::NoopStatusBackend;
 
-include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
-
 /// What `--version` prints; latexml only checks that the call succeeds.
 const VERSION: &str = "kpathsea version 6.3.4";
 /// The TeX Live tree the pinned bundle stands in for.
 const SELF_AUTO_PARENT: &str = "/nonexistent/texlive/2022";
 
 /// Where names resolve from.
-pub struct Resolver<'a> {
-    /// Embedded files by name.
-    pub embedded: &'a [(&'a str, &'a [u8])],
-    /// Directory the embedded files are written under, on demand.
-    pub scratch: PathBuf,
+pub struct Resolver {
+    /// The binding directory, searched before the bundle.
+    pub bindings: Option<PathBuf>,
     /// Tectonic's `bundles` cache directory (holds `data/` and `hashes/`).
     pub bundles: Option<PathBuf>,
     /// The bundle to resolve against; without one nothing is fetched and the
@@ -57,17 +53,15 @@ pub struct Resolver<'a> {
     index: Option<Option<String>>,
 }
 
-impl<'a> Resolver<'a> {
+impl Resolver {
     pub fn new(
-        embedded: &'a [(&'a str, &'a [u8])],
-        scratch: PathBuf,
+        bindings: Option<PathBuf>,
         bundles: Option<PathBuf>,
         bundle_url: Option<String>,
         cached_only: bool,
     ) -> Self {
         Resolver {
-            embedded,
-            scratch,
+            bindings,
             bundles,
             bundle_url,
             cached_only,
@@ -76,14 +70,10 @@ impl<'a> Resolver<'a> {
     }
 
     /// The resolver the process environment describes.
-    pub fn from_env() -> Resolver<'static> {
+    pub fn from_env() -> Resolver {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let scratch = var("MALEFICIUM_SCRATCH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("maleficium-kpsewhich"));
         Resolver::new(
-            EMBEDDED,
-            scratch,
+            var("MALEFICIUM_BINDINGS").map(PathBuf::from),
             app_dirs::get_user_cache_dir("bundles").ok(),
             var("MALEFICIUM_BUNDLE_URL"),
             var("MALEFICIUM_CACHED_ONLY").is_some_and(|v| v == "1"),
@@ -103,29 +93,15 @@ impl<'a> Resolver<'a> {
     }
 
     fn resolve_exact(&mut self, name: &str) -> Option<PathBuf> {
-        if let Some(path) = self.embedded_path(name) {
+        if let Some(path) = self.bindings.as_ref().map(|d| d.join(name))
+            && path.is_file()
+        {
             return Some(path);
         }
         if let Some(path) = self.cached_path(name) {
             return Some(path);
         }
         self.fetch(name)
-    }
-
-    /// Writes the embedded file (when it is missing or differs) and returns
-    /// its path.
-    fn embedded_path(&self, name: &str) -> Option<PathBuf> {
-        let (_, bytes) = self.embedded.iter().find(|(n, _)| *n == name)?;
-        let dir = self.scratch.join("embedded");
-        let path = dir.join(name);
-        if fs::read(&path).is_ok_and(|have| have == *bytes) {
-            return Some(path);
-        }
-        fs::create_dir_all(&dir).ok()?;
-        let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-        fs::write(&tmp, bytes).ok()?;
-        fs::rename(&tmp, &path).ok()?;
-        Some(path)
     }
 
     /// The directory holding the bundle's cached files: the digest the engine
@@ -250,12 +226,6 @@ pub fn run(args: Vec<OsString>) -> i32 {
 mod tests {
     use super::*;
 
-    const TABLE: &[(&str, &[u8])] = &[
-        ("hook.sty.rhai", b"hello"),
-        ("both", b"x"),
-        ("both.tex", b"y"),
-    ];
-
     struct Dirs(PathBuf);
     impl Dirs {
         fn new(tag: &str) -> Dirs {
@@ -290,10 +260,19 @@ mod tests {
         bundles
     }
 
-    fn resolver<'a>(d: &Dirs, bundles: Option<PathBuf>, cached_only: bool) -> Resolver<'a> {
+    /// A binding directory holding `hook.sty.rhai`, `both` and `both.tex`.
+    fn bindings(d: &Dirs) -> PathBuf {
+        let b = d.0.join("bindings");
+        fs::create_dir_all(&b).unwrap();
+        for (n, c) in [("hook.sty.rhai", "hello"), ("both", "x"), ("both.tex", "y")] {
+            fs::write(b.join(n), c).unwrap();
+        }
+        b
+    }
+
+    fn resolver(d: &Dirs, bundles: Option<PathBuf>, cached_only: bool) -> Resolver {
         Resolver::new(
-            TABLE,
-            d.0.join("scratch"),
+            Some(bindings(d)),
             bundles,
             Some(URL.to_string()),
             cached_only,
@@ -338,17 +317,15 @@ mod tests {
     }
 
     #[test]
-    fn embedded_files_are_extracted_on_demand() {
-        let d = Dirs::new("embedded");
+    fn binding_dir_files_resolve_in_place() {
+        let d = Dirs::new("bindings");
         let mut r = resolver(&d, None, true);
         let (code, out) = call(&mut r, &["--format=tex", "hook.sty.rhai"]);
         assert_eq!(code, 0);
-        assert_eq!(fs::read(&out[0]).unwrap(), b"hello");
-        assert!(out[0].starts_with(d.0.join("scratch").to_str().unwrap()));
-        // A stale copy is rewritten.
-        fs::write(&out[0], "stale").unwrap();
-        let (_, again) = call(&mut r, &["hook.sty.rhai"]);
-        assert_eq!(fs::read(&again[0]).unwrap(), b"hello");
+        assert_eq!(
+            PathBuf::from(&out[0]),
+            d.0.join("bindings").join("hook.sty.rhai")
+        );
         // Directories in the name are ignored.
         assert_eq!(call(&mut r, &["some/dir/hook.sty.rhai"]).0, 0);
     }
@@ -367,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_wins_over_the_cache() {
+    fn the_binding_dir_wins_over_the_cache() {
         let d = Dirs::new("wins");
         let c = cache(&d, &[("both", "from cache")], &["both"]);
         let mut r = resolver(&d, Some(c), true);

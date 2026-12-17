@@ -1,6 +1,6 @@
 //! Live equations in the article: the PDF's values into the converted math.
 //!
-//! The converter binding (`engine/embedded/maleficium-interactive.sty.rhai`)
+//! The converter binding (`embed-runtime/tex/maleficium-interactive.sty.rhai`)
 //! turns each `liveequation` into an ordinary equation whose params and
 //! results are number tokens with stand-in text:
 //!

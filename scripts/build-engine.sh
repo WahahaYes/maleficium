@@ -226,11 +226,11 @@ echo "$view" | grep -q '^Page:2$' || die "synctex view smoke failed: $view"
 edit=$(cd "$doc" && "$engine" synctex edit -o "1:100:100:smoke.pdf" | tr -d '\r')
 { echo "$edit" | grep -q '^Input:' && echo "$edit" | grep -q '^Line:'; } || die "synctex edit smoke failed: $edit"
 # Convert with no TeX installed: the engine answers latexml's kpsewhich calls
-# from the pinned bundle.
+# from the binding directory and the pinned bundle.
 printf '\\documentclass{article}\n\\begin{document}\n\\section{Smoke}\nHello $x^2$.\n\\end{document}\n' >"$doc/convert.tex"
 smoke_convert() {
     cd "$doc" && "$engine" convert convert.tex --out convert.html --bundle "$bundle_url" \
-        --cache "$CACHE" --dumps "$DUMPS"
+        --cache "$CACHE" --dumps "$DUMPS" --binding-dir "$ROOT/embed-runtime/tex"
 }
 fetching smoke-convert smoke_convert || die "smoke convert failed (log $ELOGS/smoke-convert.log)"
 grep -q 'ltx_title_section' "$doc/convert.html" || die "smoke convert produced no section"

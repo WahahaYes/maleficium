@@ -5,7 +5,7 @@ Everything Maleficium copies into an exported paper or into a user's project liv
 - `reader/`: the reader page script, styles and mark, inlined into every exported bundle and widget document.
 - `src/`: TypeScript sources of the widget bridge and the built-in runtimes, built into `built/`. Each built-in's `runtime.json` sits beside its source; the app embeds it (`src-tauri/core/src/builtins.rs`).
 - `built/`: the generated runtimes and bridge, committed (`npm run build:runtimes`). Inlined into bundles; authors copy `bridge/bridge.js` into their own runtimes.
-- `tex/`: `maleficium-interactive.sty`, copied into every new project through the templates.
+- `tex/`: `maleficium-interactive.sty`, copied into every new project through the templates, and `maleficium-interactive.sty.rhai`, the binding the HTML converter loads in its place (not copied into projects).
 - `samples/`: the custom-runtime samples documented in [docs/RUNTIMES.md](../docs/RUNTIMES.md).
 - `vite.config.ts`: the runtime build. Not shipped.
 

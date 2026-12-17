@@ -8,6 +8,8 @@
 //! one the compile filled. An export never fetches, so the child always runs
 //! cached-only (`-C` and `MALEFICIUM_CACHED_ONLY=1`). Its stderr is noisy and
 //! is only kept for the failure message; the conversion log is `--log`.
+//! The binding for `maleficium-interactive` ([`binding_bytes`]) is written
+//! into the work dir and passed as `--binding-dir`.
 //!
 //! Format dumps: the packaged engine finds `resources/dumps` in the app's
 //! resource directory itself (`engine/src/session.rs`, `resource_dir`;
@@ -103,6 +105,14 @@ pub fn shutdown(cx: &Core) {
 
 const OUT: &str = "article.html";
 const LOG: &str = "convert.log";
+/// The work dir's subdirectory passed as `--binding-dir`.
+const BINDINGS: &str = "bindings";
+const BINDING: &str = "maleficium-interactive.sty.rhai";
+
+/// The latexml binding of `maleficium-interactive.sty`.
+fn binding_bytes() -> &'static [u8] {
+    include_bytes!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai")
+}
 
 impl Converter for Engine {
     fn convert(&self, cx: &Core, main: &Path, work: &Path) -> Conversion {
@@ -126,6 +136,12 @@ fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Co
     let cache = crate::engine::cache_dir(cx.dirs());
     if let Err(e) = std::fs::create_dir_all(&cache) {
         return failed(format!("engine cache unreachable: {e}"));
+    }
+    let bindings = work.join(BINDINGS);
+    if let Err(e) = std::fs::create_dir_all(&bindings)
+        .and_then(|()| std::fs::write(bindings.join(BINDING), binding_bytes()))
+    {
+        return failed(format!("cannot write the converter binding: {e}"));
     }
     let reg = cx.converts();
     let id = reg.next.fetch_add(1, Ordering::Relaxed);
@@ -173,6 +189,8 @@ fn spec(engine: &Path, main: &Path, work: &Path, cache: &Path, cfg: &EngineCfg) 
         work.join(OUT).into(),
         "--log".into(),
         work.join(LOG).into(),
+        "--binding-dir".into(),
+        work.join(BINDINGS).into(),
         "-b".into(),
         crate::engine::BUNDLE_URL.into(),
         "--cache".into(),
@@ -325,6 +343,10 @@ mod tests {
         assert_eq!(
             after("--log"),
             Path::new("/w").join("convert.log").as_os_str()
+        );
+        assert_eq!(
+            after("--binding-dir"),
+            Path::new("/w").join("bindings").as_os_str()
         );
         assert_eq!(after("-b"), crate::engine::BUNDLE_URL);
         assert_eq!(after("--cache"), "/c");
@@ -495,6 +517,8 @@ mod tests {
             "conversion failed (Status:conversion:3)"
         );
         assert_eq!(c.errors, ["Fatal:boom it broke"]);
+        let binding = std::fs::read(w.join("bindings").join(BINDING)).unwrap();
+        assert_eq!(binding, binding_bytes());
         assert!(
             Engine.convert(&cx, &main, &w).html.is_err(),
             "a crash is a failure, not a hang"
