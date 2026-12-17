@@ -90,51 +90,17 @@ const leakServer = createServer((req, res) => {
 await new Promise((r) => leakServer.listen(0, '127.0.0.1', r));
 const leakOrigin = `http://127.0.0.1:${leakServer.address().port}`;
 
-function host(root, indexFile) {
+// A listener on 127.0.0.1 answering each path with handler(path), a
+// { type, body } or null for a 404, and recording the paths asked for.
+function serve(handler) {
   const requests = [];
   const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
-    requests.push(url.pathname);
-    let rel = decodeURIComponent(url.pathname);
-    let body;
-    let type = 'text/html';
-    if (
-      rel === '/' ||
-      rel === '/index.html' ||
-      rel === '/nocsp.html' ||
-      rel === '/hosted.html' ||
-      rel === '/inline.html'
-    ) {
-      body = readFileSync(indexFile, 'utf8');
-      if (rel === '/nocsp.html') {
-        body = body.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
-      }
-      if (rel === '/inline.html') {
-        body = body.replace('"contents":"left"', '"contents":"inline"');
-      }
-      if (rel === '/hosted.html') {
-        body = body
-          .replace(
-            '</title>',
-            `</title><script>document.documentElement.setAttribute('data-m-mode', 'dark')</script>`,
-          )
-          .replace(
-            '<main>',
-            '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
-          );
-      }
-    } else {
-      const p = join(root, normalize(rel));
-      if (!p.startsWith(root) || !existsSync(p) || !statSync(p).isFile()) {
-        res.statusCode = 404;
-        res.end();
-        return;
-      }
-      body = readFileSync(p);
-      type = MIME[extname(p)] ?? 'application/octet-stream';
-    }
-    res.setHeader('content-type', type);
-    res.end(body);
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    requests.push(path);
+    const r = handler(path);
+    res.statusCode = r ? 200 : 404;
+    if (r) res.setHeader('content-type', r.type);
+    res.end(r?.body);
   });
   return new Promise((r) =>
     server.listen(0, '127.0.0.1', () =>
@@ -142,6 +108,36 @@ function host(root, indexFile) {
     ),
   );
 }
+
+// The file at `rel` under `root`, or null.
+function fileIn(root, rel) {
+  const p = join(root, normalize(rel));
+  if (!p.startsWith(root) || !existsSync(p) || !statSync(p).isFile()) return null;
+  return { type: MIME[extname(p)] ?? 'application/octet-stream', body: readFileSync(p) };
+}
+
+const pages = {
+  '/': (html) => html,
+  '/index.html': (html) => html,
+  '/nocsp.html': (html) => html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''),
+  '/inline.html': (html) => html.replace('"contents":"left"', '"contents":"inline"'),
+  '/hosted.html': (html) =>
+    html
+      .replace(
+        '</title>',
+        `</title><script>document.documentElement.setAttribute('data-m-mode', 'dark')</script>`,
+      )
+      .replace(
+        '<main>',
+        '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
+      ),
+};
+const host = (root, indexFile) =>
+  serve((rel) =>
+    pages[rel]
+      ? { type: 'text/html', body: pages[rel](readFileSync(indexFile, 'utf8')) }
+      : fileIn(root, rel),
+  );
 
 const singleHtml = readFileSync(singleFile, 'utf8');
 const manifest = manifestOf(singleHtml);
@@ -1248,23 +1244,6 @@ if (embedSingle && embedFolder && embedPorts) {
     'embed: the wrapper-policy red control changes the reader',
     singleVariants['/nowrapper.html'] !== singleText,
   );
-  const serve = (handler) => {
-    const server = createServer((req, res) => {
-      const r = handler(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-      if (!r) {
-        res.statusCode = 404;
-        res.end();
-        return;
-      }
-      res.setHeader('content-type', r.type);
-      res.end(r.body);
-    });
-    return new Promise((r) =>
-      server.listen(0, '127.0.0.1', () =>
-        r({ server, origin: `http://127.0.0.1:${server.address().port}` }),
-      ),
-    );
-  };
   const eSingle = await serve((p) =>
     singleVariants[p] ? { type: 'text/html', body: singleVariants[p] } : null,
   );
@@ -1272,15 +1251,11 @@ if (embedSingle && embedFolder && embedPorts) {
   // document's own policy removed (the reader page keeps its own).
   const eFolder = await serve((p) => {
     const strip = p.startsWith('/nwc/');
-    let rel = strip ? p.slice(4) : p;
-    if (rel === '/') rel = '/index.html';
-    const file = join(embedFolder, normalize(rel));
-    if (!file.startsWith(embedFolder) || !existsSync(file) || !statSync(file).isFile()) return null;
-    const type = MIME[extname(file)] ?? 'application/octet-stream';
-    if (strip && /^\/widgets\//.test(rel)) {
-      return { type, body: readFileSync(file, 'utf8').replace(CSP_META, '') };
-    }
-    return { type, body: readFileSync(file) };
+    const rel = (strip ? p.slice(4) : p).replace(/^\/$/, '/index.html');
+    const r = fileIn(embedFolder, rel);
+    return r && strip && rel.startsWith('/widgets/')
+      ? { ...r, body: r.body.toString('utf8').replace(CSP_META, '') }
+      : r;
   });
 
   const seen = (o, path) => hits[o].includes(path);
