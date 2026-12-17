@@ -398,9 +398,10 @@ fn a_proofs_end_mark_becomes_one_drawn_mark_after_any_formula() {
             "{html}"
         );
         assert_eq!(html.contains("(1)"), body.contains("(1)"), "{html}");
-        if let (true, Some(math)) = (drawn, html.rfind("</math>")) {
+        if body.contains("<math") {
+            let math = html.rfind("</math>").expect("the formula stays");
             assert!(
-                html[math..].contains("m-qed"),
+                !drawn || html[math..].contains("m-qed"),
                 "the mark follows the formula: {html}"
             );
         }

@@ -338,9 +338,16 @@ mod tests {
 
     #[test]
     fn frames_are_sandboxed_to_scripts_only() {
+        for folder in [false, true] {
+            let h = page(folder);
+            assert_eq!(
+                h.matches("setAttribute('sandbox', 'allow-scripts')")
+                    .count(),
+                1
+            );
+            assert!(!h.contains("allow-same-origin"));
+        }
         let h = page(false);
-        assert!(h.contains("setAttribute('sandbox', 'allow-scripts')"));
-        assert!(!h.contains("allow-same-origin"));
         let (markup, script) = h.split_once("<script>").unwrap();
         assert!(
             !markup.contains("<iframe"),
