@@ -63,7 +63,7 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `embed-runtime/built/` | result (committed) | 4 MB | `npm run build:runtimes` |
 | `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 5 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |
-| `out/` | intermediate | — | `sh scripts/package.sh` (CI package legs: ~11–32 min per OS) |
+| `out/` | intermediate | — | `sh scripts/package.sh` (CI app legs: ~11–32 min per OS) |
 | `coverage/` | intermediate | — | `npx vitest run --coverage` |
 
 `npm run clean` removes the intermediates; `npm run clean-cache` also removes the caches (`--all` removes the target dirs and `node_modules` outright; `--dry-run` sizes first). Neither touches the pinned inputs above.
@@ -86,7 +86,7 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 [`.github/workflows/build.yml`](../.github/workflows/build.yml) runs on pull requests and on pushes to `main`. It skips the jobs a change cannot affect, based on the paths it touches.
 
 - Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally.
-- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the package legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS.
+- `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs e2e and the papers job.
 - Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs the interactive-papers suites on Linux, the same way `scripts/ci-e2e.sh` runs them locally.
 - Changed vendored papers and examples are recompiled.
