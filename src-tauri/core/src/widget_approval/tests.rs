@@ -251,22 +251,13 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     assert!(e.contains("symlink") && e.contains("alias.html"), "{e}");
     std::fs::remove_file(p.demo().join("alias.html")).unwrap();
 
-    std::os::unix::fs::symlink("/etc/hostname", p.demo().join("secret.txt")).unwrap();
-    assert!(
-        check_widget_approval(&p.cx, &p.id, &p.target())
-            .unwrap_err()
-            .contains("symlink")
-    );
-    std::fs::remove_file(p.demo().join("secret.txt")).unwrap();
-
     std::fs::create_dir_all(p.demo().join("sub")).unwrap();
-    std::os::unix::fs::symlink("/etc", p.demo().join("sub/etc")).unwrap();
-    assert!(
-        check_widget_approval(&p.cx, &p.id, &p.target())
-            .unwrap_err()
-            .contains("symlink")
-    );
-    std::fs::remove_file(p.demo().join("sub/etc")).unwrap();
+    for (to, at) in [("/etc/hostname", "secret.txt"), ("/etc", "sub/etc")] {
+        std::os::unix::fs::symlink(to, p.demo().join(at)).unwrap();
+        let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
+        assert!(e.contains("symlink"), "{at}: {e}");
+        std::fs::remove_file(p.demo().join(at)).unwrap();
+    }
 
     let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
     // SAFETY: a plain mkfifo on a path we own.
@@ -725,7 +716,6 @@ fn digest_changes_and_user_actions_become_typed_events() {
 
 #[test]
 fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
-    let cx = Core::default();
     let p = project("target");
     let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     let demo = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
@@ -745,7 +735,6 @@ fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
         WidgetTarget::of(Utf8UnixPath::new("main.tex"), mesh).unwrap(),
         None
     );
-    drop(cx);
 }
 
 #[test]
@@ -1138,24 +1127,17 @@ fn judge_row_licence_or_vendored_change_always_needs_the_user() {
 }
 
 #[test]
-fn judge_row_other_digest_with_auto_on_is_approved_by_auto() {
+fn judge_row_other_digest_is_approved_by_auto_or_needs_approval_again() {
     let other = "1".repeat(64);
-    let s = verdict(&store_with(
-        true,
-        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
-    ));
+    let approved_at = |auto| {
+        let r = rec(RuntimeDecision::Approved, &other, "MIT-0", vec![]);
+        verdict(&store_with(auto, Some(r)))
+    };
+    let s = approved_at(true);
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
     assert_eq!(a.approved_digest.as_deref(), Some(other.as_str()));
-}
-
-#[test]
-fn judge_row_other_digest_with_auto_off_needs_approval_again() {
-    let other = "1".repeat(64);
-    let s = verdict(&store_with(
-        false,
-        Some(rec(RuntimeDecision::Approved, &other, "MIT-0", vec![])),
-    ));
+    let s = approved_at(false);
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
@@ -1219,6 +1201,12 @@ fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
     );
     let s = p.decide(&d, RuntimeDecision::Approved).unwrap();
     assert_eq!(approved(&s).via, ApprovedVia::User);
+    // The runtime judged is the snapshot handed back, read once: its files
+    // hash to the approved digest.
+    let c = p.rt_check();
+    let a = approved(c.status.as_ref().unwrap());
+    assert_eq!(a.digest, digest(&c.snapshot.files, &WidgetCsp::default()));
+    assert_eq!(a.digest, c.snapshot.digest);
     // A revocation is sticky across digests, auto-approval included.
     p.auto(true);
     p.decide(&d, RuntimeDecision::Revoked).unwrap();
@@ -1462,18 +1450,6 @@ fn runtime_events_name_the_runtime_and_the_decision() {
         }
         other => panic!("{other:?}"),
     }
-}
-
-#[test]
-fn the_runtime_judged_is_the_snapshot_handed_back() {
-    let p = rt_project("rt-one-read");
-    p.rt_approve();
-    let c = p.rt_check();
-    let a = approved(c.status.as_ref().unwrap());
-    // The caller folds `snapshot.files`: they are the bytes that hash to the
-    // approved digest, read once.
-    assert_eq!(a.digest, digest(&c.snapshot.files, &WidgetCsp::default()));
-    assert_eq!(a.digest, c.snapshot.digest);
 }
 
 /// After an install the agent asks the user unless auto-approval covers it:
