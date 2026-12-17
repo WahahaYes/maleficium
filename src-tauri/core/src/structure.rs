@@ -141,7 +141,11 @@ pub struct Diagnostics {
 }
 
 /// The canonical root-relative path of an existing main file.
-fn main_of(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Utf8UnixPathBuf, String> {
+pub(crate) fn main_of(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<Utf8UnixPathBuf, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     if !abs.is_file() {

@@ -373,12 +373,8 @@ pub fn document_structure(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
     let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
-    if !abs.is_file() {
-        return Err(format!("not a file: {main_rel}"));
-    }
-    let rel = super::fs::rel_to(&root, &abs)?.into_string();
     let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
     let conversion =
         super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.0.join("convert"));
