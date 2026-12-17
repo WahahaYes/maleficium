@@ -27,13 +27,25 @@ test-native: ## The per-OS tests: core's cargo test and the path vitest files
 # The TeX bundle cache the papers share; point it at a warm one to skip downloads.
 PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
 BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
+# The reader run: main's bundles, then the papers its cells drive by name.
+# The embed ports are fixed (html-origins.tex names them): two runs at once collide.
+READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
+	--custom-proof $(BUNDLES)/runtime/single.html --custom-proof-bad $(BUNDLES)/runtime-bad/single.html \
+	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
+	--params-single $(BUNDLES)/params/single.html --params-folder $(BUNDLES)/params/folder \
+	--extends-proof $(BUNDLES)/extends/single.html \
+	--embed-single $(BUNDLES)/html-origins/single.html --embed-folder $(BUNDLES)/html-origins/folder \
+	--embed-ports 47601,47602,47603 --cert $(BUNDLES)/tls.pem --key $(BUNDLES)/tls.key
 
 .PHONY: test-papers
 test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles, score the real papers
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
 		cargo test -p maleficium-core --test papers -- --ignored
+	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+		-keyout $(BUNDLES)/tls.key -out $(BUNDLES)/tls.pem
 	for b in chromium firefox webkit; do \
-		timeout 400 node e2e/reader-run.mjs --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder --browser $$b || exit 1; \
+		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
+		timeout 400 node e2e/wasm-cells.mjs --proof $(BUNDLES)/wasm/single.html --browser $$b || exit 1; \
 	done
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
 

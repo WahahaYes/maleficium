@@ -1,0 +1,7 @@
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\begin{document}
+% WASM: wasm-sum@1 declares it, heatmap@1 is the plain control; both approved.
+\interactiveruntime[runtime=heatmap@1, poster=figures/chart.png, height=4cm, id=fig-chart, alt={A heatmap}]{data/grid.csv}
+\interactiveruntime[runtime=wasm-sum@1, poster=figures/demo.png, height=4cm, id=fig-demo, alt={A WASM sum}]{data/grid.csv}
+\end{document}
