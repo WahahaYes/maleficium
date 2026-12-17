@@ -6,45 +6,33 @@
 //   node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
-import { chromium, firefox, webkit } from 'playwright-core';
 import { pathToFileURL } from 'node:url';
+import { arg, check, cspContext, finish, launch, sleep, violations } from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
-const single = arg('--single');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'firefox';
-if (!single || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]',
-  );
-  process.exit(2);
-}
-const url = pathToFileURL(single).href;
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${engineName}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-const browser = await engines[engineName].launch();
+const browser = await launch('e2e/article-run.mjs --single <file.html>', ['--single']);
+const url = pathToFileURL(arg('--single')).href;
 
 async function open(path = '', opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, ...opts });
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
+  const ctx = await cspContext(browser, { viewport: { width: 1000, height: 760 }, ...opts });
   const page = await ctx.newPage();
   await page.goto(url + path);
   return { ctx, page };
 }
+
+// The widget figure `id` scrolled into view, then its state once ready or after 10 s.
+async function ready(page, id) {
+  const fig = page.locator(`figure[data-widget="${id}"]`);
+  await fig.scrollIntoViewIfNeeded();
+  let state = null;
+  for (let i = 0; i < 100 && state !== 'ready'; i++) {
+    await sleep(100);
+    state = await fig.getAttribute('data-state');
+  }
+  return state;
+}
+// The widget document inside figure `id`'s wrapper frame.
+const widget = (page, id) =>
+  page.frameLocator(`figure[data-widget="${id}"] iframe`).frameLocator('iframe');
 
 const proofsOf = (page) =>
   page.evaluate(() =>
@@ -123,7 +111,7 @@ const proofsOf = (page) =>
     printed.every((x) => x.open) && after.every((x) => !x.open),
     JSON.stringify([printed, after]),
   );
-  check('no csp violations on the article', (await page.evaluate(() => window.__csp)).length === 0);
+  check('no csp violations on the article', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -241,7 +229,7 @@ const proofsOf = (page) =>
     !s.shown && hash === decodeURIComponent(target),
     JSON.stringify([hash, target, s.shown]),
   );
-  check('no csp violations with the card', (await page.evaluate(() => window.__csp)).length === 0);
+  check('no csp violations with the card', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -296,16 +284,9 @@ const liveOf = (page) =>
   // equation being its poster until it is ready.
   const fig = page.locator('figure[data-widget="eq-parabola"]');
   check('a widget-mode equation is a mount figure', (await fig.count()) === 1);
-  await fig.scrollIntoViewIfNeeded();
-  let state = null;
-  for (let i = 0; i < 100 && state !== 'ready'; i++) {
-    await sleep(100);
-    state = await fig.getAttribute('data-state');
-  }
+  const state = await ready(page, 'eq-parabola');
   check('the liveeq@1 widget reaches ready', state === 'ready', String(state));
-  const inner = page
-    .frameLocator('figure[data-widget="eq-parabola"] iframe')
-    .frameLocator('iframe');
+  const inner = widget(page, 'eq-parabola');
   const box = inner.locator('input[type=number][aria-label="x value"]');
   await box.fill('-5');
   await box.press('Enter');
@@ -317,10 +298,7 @@ const liveOf = (page) =>
     xs.length === 2 && xs.every((x) => x === '\u22122.0') && y === '4.00',
     JSON.stringify([xs, y]),
   );
-  check(
-    'no csp violations with live equations',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
+  check('no csp violations with live equations', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -349,16 +327,6 @@ const accentBars = (frame) =>
       (ps, c) => ps.filter((p) => (p.getAttribute('fill') || '').toLowerCase() === c).length,
       ACCENT,
     );
-async function ready(page, id) {
-  const fig = page.locator(`figure[data-widget="${id}"]`);
-  await fig.scrollIntoViewIfNeeded();
-  let state = null;
-  for (let i = 0; i < 100 && state !== 'ready'; i++) {
-    await sleep(100);
-    state = await fig.getAttribute('data-state');
-  }
-  return state;
-}
 {
   const { ctx, page } = await open('', { javaScriptEnabled: false });
   const d = await docOf(page);
@@ -383,11 +351,11 @@ async function ready(page, id) {
     JSON.stringify(d),
   );
   check('the chart bound to it reaches ready', (await ready(page, 'fig-cutoff')) === 'ready');
-  const chart = page.frameLocator('figure[data-widget="fig-cutoff"] iframe').frameLocator('iframe');
+  const chart = widget(page, 'fig-cutoff');
   const before = await accentBars(chart);
   check('the bound chart starts at the default cutoff', before === 3, String(before));
   check('the widget-mode equation reaches ready', (await ready(page, 'eq-gap')) === 'ready');
-  const gap = page.frameLocator('figure[data-widget="eq-gap"] iframe').frameLocator('iframe');
+  const gap = widget(page, 'eq-gap');
   check(
     'a widget-mode equation draws no control for a document param',
     (await gap.locator('input[aria-label="cutoff"]').count()) === 0 &&
@@ -408,10 +376,7 @@ async function ready(page, id) {
   check('the bound chart follows the cutoff', after === 2, String(after));
   const gapText = await gap.locator('.m-result-1').textContent();
   check('the widget-mode equation follows the cutoff', gapText === '0.14', String(gapText));
-  check(
-    'no csp violations with document params',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
+  check('no csp violations with document params', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -447,12 +412,8 @@ const windowOf = (page) =>
   check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
   check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
   check('the runtime with no sources reaches ready', (await ready(page, 'fig-lag')) === 'ready');
-  const smooth = page
-    .frameLocator('figure[data-widget="fig-smooth"] iframe')
-    .frameLocator('iframe');
-  const kernel = page
-    .frameLocator('figure[data-widget="fig-kernel"] iframe')
-    .frameLocator('iframe');
+  const smooth = widget(page, 'fig-smooth');
+  const kernel = widget(page, 'fig-kernel');
   const slider = smooth.locator('.mkit-control input[type=range]');
   let d = await windowOf(page);
   check(
@@ -484,7 +445,7 @@ const windowOf = (page) =>
     'the kit runtime redraws at the new window',
     (await smooth.locator('html').getAttribute('data-window')) === '9',
   );
-  const lag = page.frameLocator('figure[data-widget="fig-lag"] iframe').frameLocator('iframe');
+  const lag = widget(page, 'fig-lag');
   check(
     'the runtime with no sources follows the kit slider',
     (await lag.locator('html').getAttribute('data-window')) === '9' &&
@@ -501,10 +462,7 @@ const windowOf = (page) =>
     tip.startsWith('Kernel at lag 0') && tip.includes('0.111'),
     JSON.stringify(tip.slice(0, 120)),
   );
-  check(
-    'no csp violations with composed widgets',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
+  check('no csp violations with composed widgets', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -516,10 +474,8 @@ const windowOf = (page) =>
   const { ctx, page } = await open('', { viewport: { width: 1000, height: 1100 } });
   check('the brushed curve reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
   check('the linked chart reaches ready', (await ready(page, 'fig-steps')) === 'ready');
-  const smooth = page
-    .frameLocator('figure[data-widget="fig-smooth"] iframe')
-    .frameLocator('iframe');
-  const steps = page.frameLocator('figure[data-widget="fig-steps"] iframe').frameLocator('iframe');
+  const smooth = widget(page, 'fig-smooth');
+  const steps = widget(page, 'fig-steps');
   check('nothing is brushed at first', (await accentBars(steps)) === 0);
   await page.evaluate(() =>
     document.querySelector('figure[data-widget="fig-smooth"]').scrollIntoView({ block: 'start' }),
@@ -551,17 +507,9 @@ const windowOf = (page) =>
     left = await accentBars(steps);
   }
   check('a click on the curve clears the bars', left === 0, String(left));
-  check(
-    'no csp violations with linked selections',
-    (await page.evaluate(() => window.__csp)).length === 0,
-  );
+  check('no csp violations with linked selections', (await violations(page)).length === 0);
   await ctx.close();
 }
 
 await browser.close();
-console.log(
-  failed
-    ? `ARTICLE RUN: ${failed} failed (${engineName})`
-    : `ARTICLE RUN: all green (${engineName})`,
-);
-process.exit(failed ? 1 : 0);
+finish('ARTICLE RUN');

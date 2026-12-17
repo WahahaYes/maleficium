@@ -1,6 +1,16 @@
 {
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
   "data": { "values": [{ "a": "x", "b": 1 }] },
+  "params": [
+    { "name": "hover", "select": { "type": "point", "on": "mouseover", "clear": "mouseout" } }
+  ],
   "mark": "bar",
-  "encoding": { "x": { "field": "a" }, "y": { "field": "b" } }
+  "encoding": {
+    "x": { "field": "a" },
+    "y": { "field": "b" },
+    "stroke": {
+      "condition": { "param": "hover", "value": "#cc0000", "empty": false },
+      "value": "transparent"
+    }
+  }
 }

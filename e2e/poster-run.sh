@@ -158,15 +158,20 @@ def call(name, args):
     ok, r = mcp.tool(name, args)
     return {"ok": True, **r} if ok else {"ok": False, "error": r}
 
+def compile_lines():
+    """Compiles posters.tex through the current `mcp`: the job's last record, its log's last 400 lines."""
+    r = call("paper", {"action": "start", "root_id": "pp", "main_rel": "posters.tex"})
+    rec = {"status": "not-started", "log": str(r)}
+    for _ in range(180 if r.get("job_id") else 0):
+        time.sleep(2)
+        rec = call("paper", {"action": "poll", "job_id": r["job_id"], "tail_lines": 400})
+        if rec.get("status") != "running":
+            break
+    return rec
+
 check("grant project root", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 before = tree(ROOT)
-r = call("paper", {"action": "start", "root_id": "pp", "main_rel": "posters.tex"})
-rec = {"status": "not-started", "log": str(r)}
-for _ in range(120 if r.get("job_id") else 0):
-    time.sleep(3)
-    rec = call("paper", {"action": "poll", "job_id": r["job_id"], "tail_lines": 5})
-    if rec.get("status") != "running":
-        break
+rec = compile_lines()
 check("posters.tex compiles", rec.get("status") == "success", str(rec)[:400])
 wl = call("widget", {"action": "list", "root_id": "pp", "main_rel": "posters.tex"})
 ws = {w["id"]: w for w in wl.get("widgets") or []}
@@ -185,16 +190,8 @@ check("a hookless built-in is listed as itself with its primary role",
       and [s["role"] for s in ws.get("plotly", {}).get("sources", [])] == ["figure"], str(ws.get("plotly"))[:300])
 mcp.p.kill()
 
-def png_info(path):
-    """(width, height, share of pixels unlike the top-left one, sha256, the
-    top-left pixel) of an 8-bit RGB or RGBA png."""
-    b = open(path, "rb").read()
-    if b[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    w, h = int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big")
-    bpp = {2: 3, 6: 4}.get(b[25])
-    if b[24] != 8 or bpp is None or b[28] != 0:
-        return w, h, None, hashlib.sha256(b).hexdigest(), None
+def png_rows(b, w, h, bpp):
+    """The unfiltered pixel rows of an 8-bit, non-interlaced png's bytes."""
     idat, i = b"", 8
     while i < len(b):
         n = int.from_bytes(b[i:i + 4], "big")
@@ -217,6 +214,19 @@ def png_info(path):
                 line[x] = (line[x] + (a if pa <= pb and pa <= pc else up if pb <= pc else c)) & 255
         rows.append(bytes(line))
         prev = line
+    return rows
+
+def png_info(path):
+    """(width, height, share of pixels unlike the top-left one, sha256, the
+    top-left pixel) of an 8-bit RGB or RGBA png."""
+    b = open(path, "rb").read()
+    if b[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    w, h = int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big")
+    bpp = {2: 3, 6: 4}.get(b[25])
+    if b[24] != 8 or bpp is None or b[28] != 0:
+        return w, h, None, hashlib.sha256(b).hexdigest(), None
+    rows, stride = png_rows(b, w, h, bpp), w * bpp
     corner = rows[0][:bpp]
     other = sum(1 for r in rows for x in range(0, stride, bpp) if r[x:x + bpp] != corner)
     return w, h, other / (w * h), hashlib.sha256(b).hexdigest(), tuple(corner)
@@ -242,6 +252,13 @@ def web_processes(pid):
             except OSError:
                 pass
     return found
+
+def web_processes_left(pid):
+    """The WebKitWebProcess descendants of pid still there after up to 5 s."""
+    end = time.time() + 5
+    while (left := web_processes(pid)) and time.time() < end:
+        time.sleep(0.2)
+    return left
 
 app = subprocess.Popen([os.environ["APP_BIN"], "--render-posters", ROOT], stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, stderr=open(os.path.join(OUT, "app.log"), "w"), text=True)
@@ -277,8 +294,11 @@ check("the reported size and hash match the file",
 chart, _ = render("chart", "chart.png")
 check("the chart renders", chart["ok"], str(chart)[:300])
 ci = png_info(os.path.join(OUT, "chart.png")) if chart["ok"] else None
-chart_fw = round((ws["chart"]["rect"]["x1"] - ws["chart"]["rect"]["x0"]) * 96 / 72) if "chart" in ws else 0
-chart_fh = round((ws["chart"]["rect"]["y1"] - ws["chart"]["rect"]["y0"]) * 96 / 72) if "chart" in ws else 0
+def frame_px(widget):
+    """The widget's frame in CSS px (96 per inch) from its pt rect, or (0, 0)."""
+    r = ws.get(widget, {}).get("rect")
+    return (round((r["x1"] - r["x0"]) * 96 / 72), round((r["y1"] - r["y0"]) * 96 / 72)) if r else (0, 0)
+chart_fw, chart_fh = frame_px("chart")
 def density_ok(pw, ph, fw, fh):
     if not fw or not fh:
         return False
@@ -297,8 +317,7 @@ check("the chart poster fills its frame at uniform ~2x density",
 plot, _ = render("plotly", "plotly.png")
 check("the plotly figure renders", plot["ok"], str(plot)[:300])
 pi = png_info(os.path.join(OUT, "plotly.png")) if plot["ok"] else None
-plotly_fw = round((ws["plotly"]["rect"]["x1"] - ws["plotly"]["rect"]["x0"]) * 96 / 72) if "plotly" in ws else 0
-plotly_fh = round((ws["plotly"]["rect"]["y1"] - ws["plotly"]["rect"]["y0"]) * 96 / 72) if "plotly" in ws else 0
+plotly_fw, plotly_fh = frame_px("plotly")
 check("the plotly poster fills its frame at uniform ~2x density",
       pi is not None and density_ok(pi[0], pi[1], plotly_fw, plotly_fh) and pi[2] is not None and pi[2] > 0.1,
       str((pi, (plotly_fw, plotly_fh))))
@@ -310,12 +329,7 @@ check("a hanging runtime is stopped at its time limit",
 check("...and the error says it sent ready but never a status",
       "sent `ready` and got `init`, but never sent `status`" in hang.get("error", ""), str(hang)[:300])
 check("a hanging runtime writes no poster", not os.path.exists(os.path.join(OUT, "hang.png")))
-end, left = time.time() + 5, None
-while time.time() < end:
-    left = web_processes(app.pid)
-    if not left:
-        break
-    time.sleep(0.2)
+left = web_processes_left(app.pid)
 check("the hanging runtime's web process is gone", not left, str(left))
 again, _ = render("cam-front", "again.png")
 check("the renderer still works after a kill", again["ok"], str(again)[:300])
@@ -329,29 +343,7 @@ def frame_of(path):
     N div 20, as luma codes 12k+8 read back as grey), and its size."""
     b = open(path, "rb").read()
     w, h, bpp = int.from_bytes(b[16:20], "big"), int.from_bytes(b[20:24], "big"), {2: 3, 6: 4}[b[25]]
-    idat, i = b"", 8
-    while i < len(b):
-        n = int.from_bytes(b[i:i + 4], "big")
-        if b[i + 4:i + 8] == b"IDAT":
-            idat += b[i + 8:i + 8 + n]
-        i += 12 + n
-    raw, stride, prev, rows = zlib.decompress(idat), w * bpp, bytearray(w * bpp), []
-    for y in range(h):
-        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for x in range(stride):
-            a = line[x - bpp] if x >= bpp else 0
-            c = prev[x - bpp] if x >= bpp else 0
-            up = prev[x]
-            if f == 1: line[x] = (line[x] + a) & 255
-            elif f == 2: line[x] = (line[x] + up) & 255
-            elif f == 3: line[x] = (line[x] + (a + up) // 2) & 255
-            elif f == 4:
-                p = a + up - c
-                pa, pb, pc = abs(p - a), abs(p - up), abs(p - c)
-                line[x] = (line[x] + (a if pa <= pb and pa <= pc else up if pb <= pc else c)) & 255
-        rows.append(bytes(line))
-        prev = line
-    row = rows[h // 2]
+    row = png_rows(b, w, h, bpp)[h // 2]
     reds = [row[(w // 4) * bpp], row[(3 * w // 4) * bpp]]
     # Full or limited range: the one whose codes land closest to whole steps.
     ranges = [lambda v: (v - 8) / 12, lambda v: (v * 219 / 255 + 8) / 12]
@@ -374,12 +366,7 @@ check("a hanging render of an at= video is stopped at its time limit",
       not hang["ok"] and "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10,
       str((hang, round(took, 2))))
 check("...and writes no poster", not os.path.exists(os.path.join(OUT, "vid-hang.png")))
-end, left = time.time() + 5, None
-while time.time() < end:
-    left = web_processes(app.pid)
-    if not left:
-        break
-    time.sleep(0.2)
+left = web_processes_left(app.pid)
 check("...its web process is gone", not left, str(left))
 again, _ = render("vid-h264", "vid-again.png")
 check("...and the next video render still works",
@@ -520,15 +507,6 @@ mcp.p.kill()
 # the probe is approved at its current (edited) digest.
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile")
 check("grant project root again", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
-def compile_lines():
-    r = call("paper", {"action": "start", "root_id": "pp", "main_rel": "posters.tex"})
-    rec = {"status": "not-started", "log": str(r)}
-    for _ in range(120 if r.get("job_id") else 0):
-        time.sleep(2)
-        rec = call("paper", {"action": "poll", "job_id": r["job_id"], "tail_lines": 400})
-        if rec.get("status") != "running":
-            break
-    return rec
 MAP = os.path.join(ROOT, ".maleficium", "posters", "posters.map")
 def mapped():
     return os.path.isfile(MAP) and "\\mfw@postermap{html-probe}" in open(MAP).read()
