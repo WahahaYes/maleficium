@@ -780,13 +780,21 @@ parent.postMessage({ forged: n }, '*');
   );
   await sleep(800);
   const after = await snap();
+  const targets = page.frames().length - 2;
   check(
     "input: a sibling's forged init and theme reach every frame and change nothing",
-    reached >= 2 &&
+    targets >= 2 &&
+      reached === targets &&
       (await mesh.getAttribute('data-state')) === 'ready' &&
       after.magenta === 0 &&
       JSON.stringify(after.corner) === JSON.stringify(turned.corner),
-    JSON.stringify([reached, await mesh.getAttribute('data-state'), after.magenta, after.corner]),
+    JSON.stringify([
+      reached,
+      targets,
+      await mesh.getAttribute('data-state'),
+      after.magenta,
+      after.corner,
+    ]),
   );
   const chart = await frameOf(page, () => !!document.querySelector('#chart svg'));
   const bar = chart.locator('.mark-rect path').first();
@@ -794,6 +802,8 @@ parent.postMessage({ forged: n }, '*');
   await sleep(300);
   const bb = await bar.boundingBox();
   const tip = () => chart.locator('#tip').evaluate((t) => (t.hidden ? null : t.textContent));
+  await page.mouse.move(2, 2);
+  const before = await until(async () => (await tip()) === null, 3000);
   await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2, { steps: 4 });
   const stroke = () => bar.getAttribute('stroke');
   check(
@@ -804,9 +814,9 @@ parent.postMessage({ forged: n }, '*');
   const shown = await until(tip, 5000);
   await page.mouse.move(2, 2, { steps: 4 });
   check(
-    'input: the chart tooltip hides when the pointer leaves',
-    !!shown && (await until(async () => (await tip()) === null, 5000)) === true,
-    JSON.stringify([shown, await tip()]),
+    'input: the chart tooltip shows only while the pointer is over a bar',
+    before === true && !!shown && (await until(async () => (await tip()) === null, 5000)) === true,
+    JSON.stringify([before, shown, await tip()]),
   );
   await ctx.close();
 }
