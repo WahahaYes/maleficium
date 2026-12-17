@@ -33,7 +33,7 @@ test-papers: fetch-engine ## Compile, check and export the fixture papers with t
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
 		cargo test -p maleficium-core --test papers -- --ignored
 	for b in chromium firefox webkit; do \
-		node e2e/reader-run.mjs --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder --browser $$b || exit 1; \
+		timeout 400 node e2e/reader-run.mjs --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder --browser $$b || exit 1; \
 	done
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
 
