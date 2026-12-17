@@ -1073,26 +1073,6 @@ fn judge_row_revoked_stays_revoked_at_any_digest_and_with_auto_on() {
 }
 
 #[test]
-fn judge_row_approved_same_digest_is_approved_by_the_user() {
-    let (snap, _) = pure_case();
-    let s = verdict(&store_with(
-        false,
-        Some(rec(
-            RuntimeDecision::Approved,
-            &snap.digest,
-            "MIT-0",
-            vec![],
-        )),
-    ));
-    let a = approved(&s);
-    assert_eq!(
-        (a.via, a.kind),
-        (ApprovedVia::User, ApprovalKind::CustomRuntime)
-    );
-    assert!(a.approved_digest.is_none() && a.runtime.is_some());
-}
-
-#[test]
 fn judge_row_licence_or_vendored_change_always_needs_the_user() {
     let other = "1".repeat(64);
     let lib = VendoredId {
@@ -1127,17 +1107,25 @@ fn judge_row_licence_or_vendored_change_always_needs_the_user() {
 }
 
 #[test]
-fn judge_row_other_digest_is_approved_by_auto_or_needs_approval_again() {
+fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_another() {
+    let (snap, _) = pure_case();
     let other = "1".repeat(64);
-    let approved_at = |auto| {
-        let r = rec(RuntimeDecision::Approved, &other, "MIT-0", vec![]);
+    let approved_at = |auto, digest: &str| {
+        let r = rec(RuntimeDecision::Approved, digest, "MIT-0", vec![]);
         verdict(&store_with(auto, Some(r)))
     };
-    let s = approved_at(true);
+    let s = approved_at(false, &snap.digest);
+    let a = approved(&s);
+    assert_eq!(
+        (a.via, a.kind),
+        (ApprovedVia::User, ApprovalKind::CustomRuntime)
+    );
+    assert!(a.approved_digest.is_none() && a.runtime.is_some());
+    let s = approved_at(true, &other);
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
     assert_eq!(a.approved_digest.as_deref(), Some(other.as_str()));
-    let s = approved_at(false);
+    let s = approved_at(false, &other);
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
