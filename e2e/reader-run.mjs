@@ -42,6 +42,7 @@ import {
   finish,
   launch,
   manifestOf,
+  sleep,
   until,
   violations,
 } from './browser.mjs';
@@ -678,6 +679,137 @@ check(
   fFs?.unsupported,
 );
 await fF.close();
+
+// ---- the model and the chart under input ----
+// The model's snapshot (asked for over the bridge, as the poster renderer
+// does) follows the reader into dark mode and changes as a drag orbits its
+// camera. A sibling frame posting a forged init and a magenta theme to every
+// frame reaches none of them. Hovering the chart's bar fires its mouseover
+// param (a red stroke) and shows the tooltip; leaving hides it.
+{
+  const { ctx, page } = await opened(`${single.origin}/`, {
+    colorScheme: 'light',
+    viewport: { width: 900, height: 900 },
+  });
+  check(
+    'input: the model and the chart reach live',
+    !!(await liveAll(page, ['fig-mesh', 'fig-chart'])),
+  );
+  const mesh = page.locator('figure[data-widget="fig-mesh"]');
+  await mesh.scrollIntoViewIfNeeded();
+  const snap = async () => {
+    const png = await page.evaluate(
+      (id) =>
+        new Promise((done) => {
+          const win = document.querySelector(`figure[data-widget="${id}"] iframe`).contentWindow;
+          const requestId = `r${Math.random()}`;
+          addEventListener('message', (e) => {
+            if (e.source === win && e.data?.requestId === requestId) done(e.data.png);
+          });
+          win.postMessage({ mfw: 1, type: 'snapshot-request', requestId }, '*');
+          setTimeout(() => done(null), 5000);
+        }),
+      'fig-mesh',
+    );
+    const look = await page.evaluate(async (src) => {
+      if (!src) return null;
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const c = Object.assign(document.createElement('canvas'), {
+        width: img.width,
+        height: img.height,
+      });
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let magenta = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 240 && d[i + 1] < 20 && d[i + 2] > 240) magenta++;
+      }
+      return { corner: [d[0], d[1], d[2]], magenta };
+    }, png);
+    return { png, ...look };
+  };
+  const light = await snap();
+  for (let i = 0; i < 3 && (await page.getAttribute('body', 'data-theme')) !== 'dark'; i++) {
+    await page.click('.m-mode');
+  }
+  await sleep(500);
+  const dark = await snap();
+  check(
+    'input: dark mode changes the model background',
+    light.corner?.every((v) => v > 200) && dark.corner?.[0] < 60 && dark.corner?.[2] < 60,
+    JSON.stringify([light.corner, dark.corner]),
+  );
+  const box = await mesh.locator('iframe').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2 + 40, { steps: 8 });
+  await page.mouse.up();
+  await sleep(300);
+  const turned = await snap();
+  check('input: dragging orbits the model camera', !!turned.png && turned.png !== dark.png);
+  const reached = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        addEventListener('message', (e) => {
+          if (e.data?.forged >= 0) done(e.data.forged);
+        });
+        const f = document.createElement('iframe');
+        f.setAttribute('sandbox', 'allow-scripts');
+        f.srcdoc =
+          `<script>
+var n = 0, b = new ArrayBuffer(8), bg = { '--m-figure-bg': '#ff00ff' };
+(function all(w) {
+  for (var i = 0; i < w.frames.length; i++) {
+    var t = w.frames[i];
+    if (t === window) continue;
+    t.postMessage({ mfw: 1, type: 'init', protocol: 1, widgetId: 'forged', runtime: 'x@1', alt: 'forged',
+      options: {}, theme: { mode: 'dark', tokens: bg }, sources: { model: { name: 'x', mime: '', sha256: '', bytes: b } } }, '*');
+    t.postMessage({ mfw: 1, type: 'theme', mode: 'dark', tokens: bg }, '*');
+    n++;
+    all(t);
+  }
+})(parent);
+parent.postMessage({ forged: n }, '*');
+<` + '/script>';
+        document.body.append(f);
+        setTimeout(() => done(-1), 5000);
+      }),
+  );
+  await sleep(800);
+  const after = await snap();
+  check(
+    "input: a sibling's forged init and theme reach every frame and change nothing",
+    reached >= 2 &&
+      (await mesh.getAttribute('data-state')) === 'ready' &&
+      after.magenta === 0 &&
+      JSON.stringify(after.corner) === JSON.stringify(turned.corner),
+    JSON.stringify([reached, await mesh.getAttribute('data-state'), after.magenta, after.corner]),
+  );
+  const chart = await frameOf(page, () => !!document.querySelector('#chart svg'));
+  const bar = chart.locator('.mark-rect path').first();
+  await page.locator('figure[data-widget="fig-chart"]').scrollIntoViewIfNeeded();
+  await sleep(300);
+  const bb = await bar.boundingBox();
+  const tip = () => chart.locator('#tip').evaluate((t) => (t.hidden ? null : t.textContent));
+  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2, { steps: 4 });
+  const stroke = () => bar.getAttribute('stroke');
+  check(
+    'input: hovering the bar fires its mouseover param with the SVG renderer',
+    (await until(async () => (await stroke()) === '#cc0000', 5000)) === true,
+    String(await stroke()),
+  );
+  const shown = await until(tip, 5000);
+  await page.mouse.move(2, 2, { steps: 4 });
+  check(
+    'input: the chart tooltip hides when the pointer leaves',
+    !!shown && (await until(async () => (await tip()) === null, 5000)) === true,
+    JSON.stringify([shown, await tip()]),
+  );
+  await ctx.close();
+}
 
 // ---- custom runtimes: one live widget, one fallback poster ----
 // --custom-proof points at the runtime paper's single-file bundle
