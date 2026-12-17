@@ -133,6 +133,11 @@ pub(crate) struct Jobs {
 }
 
 impl Jobs {
+    /// The live jobs, locked; a poisoned lock still holds them.
+    fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, LiveJob>> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn next_id(&self) -> String {
         format!("job-{}", self.next.fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -296,22 +301,18 @@ pub fn run_blocking(
     let id = cx.jobs().next_id();
     let cancel = CancelToken::new();
     let done = Arc::new(AtomicBool::new(false));
-    cx.jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(
-            id.clone(),
-            LiveJob {
-                cancel: cancel.clone(),
-                done: done.clone(),
-                lines: Vec::new(),
-                progress: Progress::default(),
-                done_tx: None,
-                done_rx: None,
-                finished: None,
-            },
-        );
+    cx.jobs().live().insert(
+        id.clone(),
+        LiveJob {
+            cancel: cancel.clone(),
+            done: done.clone(),
+            lines: Vec::new(),
+            progress: Progress::default(),
+            done_tx: None,
+            done_rx: None,
+            finished: None,
+        },
+    );
     *cx.jobs()
         .current
         .lock()
@@ -382,11 +383,7 @@ pub fn run_blocking(
             .unwrap_or_else(PoisonError::into_inner) = None;
     }
     done.store(true, Ordering::SeqCst);
-    cx.jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&id);
+    cx.jobs().live().remove(&id);
     let c = match c {
         Ok(c) => c,
         Err(message) => {
@@ -430,9 +427,7 @@ pub fn cancel_current(cx: &Core) -> Result<String, String> {
 pub fn shutdown(cx: &Core) {
     let jobs: Vec<(String, Arc<AtomicBool>)> = cx
         .jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+        .live()
         .iter()
         .map(|(id, job)| (id.clone(), job.done.clone()))
         .collect();
@@ -470,22 +465,18 @@ pub fn run(
     let cancel = CancelToken::new();
     let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = std::sync::mpsc::channel();
-    cx.jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(
-            id.clone(),
-            LiveJob {
-                cancel: cancel.clone(),
-                done: done.clone(),
-                lines: Vec::new(),
-                progress: Progress::default(),
-                done_tx: Some(tx),
-                done_rx: Some(rx),
-                finished: None,
-            },
-        );
+    cx.jobs().live().insert(
+        id.clone(),
+        LiveJob {
+            cancel: cancel.clone(),
+            done: done.clone(),
+            lines: Vec::new(),
+            progress: Progress::default(),
+            done_tx: Some(tx),
+            done_rx: Some(rx),
+            finished: None,
+        },
+    );
 
     let job_id = id.clone();
     let (root_id, rel) = (root_id.to_string(), rel.to_owned());
@@ -493,13 +484,7 @@ pub fn run(
     std::thread::spawn(move || {
         let cx = &cx;
         let mut on_line = |l: &maleficium_events::CompileLine| {
-            if let Some(job) = cx
-                .jobs()
-                .live
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_mut(&job_id)
-            {
+            if let Some(job) = cx.jobs().live().get_mut(&job_id) {
                 job.lines.push(l.text.clone());
                 job.progress.note(l.signal.as_ref());
             }
@@ -576,9 +561,7 @@ pub fn run(
                 // The record keeps the whole stream: every run and status line.
                 let (lines, progress) = cx
                     .jobs()
-                    .live
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
+                    .live()
                     .get(&job_id)
                     .map(|j| (j.lines.clone(), j.progress.clone()))
                     .unwrap_or_default();
@@ -607,13 +590,7 @@ pub fn run(
                 }
             }
         };
-        if let Some(job) = cx
-            .jobs()
-            .live
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_mut(&job_id)
-        {
+        if let Some(job) = cx.jobs().live().get_mut(&job_id) {
             job.lines = record.lines.clone();
             job.done.store(true, Ordering::SeqCst);
             if let Some(tx) = job.done_tx.take() {
@@ -629,11 +606,7 @@ pub fn run(
 /// Non-blocking poll: running jobs report collected lines so far; finished
 /// jobs report the final record.
 pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, String> {
-    let mut guard = cx
-        .jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut guard = cx.jobs().live();
     let job = guard
         .get_mut(job_id)
         .ok_or_else(|| format!("unknown job: {}", job_id))?;
@@ -680,11 +653,7 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
 /// renderer within one poll and spawns nothing after. A settled job keeps
 /// the old "nothing to cancel".
 pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
-    let mut guard = cx
-        .jobs()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut guard = cx.jobs().live();
     let job = guard
         .get_mut(job_id)
         .ok_or_else(|| format!("unknown job: {}", job_id))?;
