@@ -227,10 +227,7 @@ fn trash_name(original: &Path, rel: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let stamp = crate::eventlog::now_ms();
     let flat_rel: Vec<String> = rel.split('/').map(escape_component).collect();
     format!(
         "{}__{}__{}",
@@ -301,17 +298,21 @@ pub fn trash_file(
     let home = trash_home(cx.dirs(), &root);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
     let dest = home.join(trash_name(&abs, rel.as_str()));
-    let trashed = match std::fs::rename(&abs, &dest) {
-        Ok(()) => Ok(dest.to_string_lossy().to_string()),
-        Err(_) => {
-            let bytes = std::fs::read(&abs).map_err(|e| format!("trash copy failed: {}", e))?;
-            std::fs::write(&dest, &bytes).map_err(|e| format!("trash copy failed: {}", e))?;
-            std::fs::remove_file(&abs).map_err(|e| format!("trash copy failed: {}", e))?;
-            Ok(dest.to_string_lossy().to_string())
-        }
-    };
+    move_file(&abs, &dest, "trash copy")?;
     super::watch::mark_removed(cx, &abs);
-    trashed
+    Ok(dest.to_string_lossy().to_string())
+}
+
+/// Moves `from` to `to`, by copy and delete when a rename cannot (another
+/// volume); `what` names the step in an error.
+fn move_file(from: &Path, to: &Path, what: &str) -> Result<(), String> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let fail = |e: std::io::Error| format!("{what} failed: {e}");
+    let bytes = std::fs::read(from).map_err(fail)?;
+    std::fs::write(to, &bytes).map_err(fail)?;
+    std::fs::remove_file(from).map_err(fail)
 }
 
 /// Restore a trashed file to its original path.
@@ -335,17 +336,9 @@ pub fn undo_trash(cx: &Core, id: &str, trash_path: &str) -> Result<String, Strin
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("restore failed: {}", e))?;
     }
-    let restored = match std::fs::rename(&canon_src, &dest) {
-        Ok(()) => Ok(dest.to_string_lossy().to_string()),
-        Err(_) => {
-            let bytes = std::fs::read(&canon_src).map_err(|e| format!("restore failed: {}", e))?;
-            std::fs::write(&dest, &bytes).map_err(|e| format!("restore failed: {}", e))?;
-            std::fs::remove_file(&canon_src).map_err(|e| format!("restore failed: {}", e))?;
-            Ok(dest.to_string_lossy().to_string())
-        }
-    };
+    move_file(&canon_src, &dest, "restore")?;
     super::watch::mark_settled(cx, &dest);
-    restored
+    Ok(dest.to_string_lossy().to_string())
 }
 
 /// List one directory level, sorted dirs-first. Hidden/build names skipped.
@@ -367,9 +360,8 @@ pub fn list_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<FileEntry
             continue;
         }
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        let rel_path = name.clone();
         out.push(FileEntry {
-            name: rel_path,
+            name,
             entry_type: if is_dir {
                 "dir".to_string()
             } else {
