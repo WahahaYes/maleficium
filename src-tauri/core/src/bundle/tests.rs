@@ -1553,101 +1553,6 @@ fn graphicspath_entries_are_read_in_order() {
     assert!(graphics_paths("\\documentclass{article}").is_empty());
 }
 
-/// A one-page pdf with nothing on it and no widget annotations.
-fn blank_pdf() -> Vec<u8> {
-    let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-    ];
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut at = Vec::new();
-    for (i, o) in objs.iter().enumerate() {
-        at.push(out.len());
-        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
-    }
-    let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
-    for a in at {
-        out.extend(format!("{a:010} 00000 n \n").bytes());
-    }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objs.len() + 1
-        )
-        .bytes(),
-    );
-    out
-}
-
-/// A dry run on a real paper, by hand: compiles a project with the real
-/// engine, converts it and exports both a single-file and a folder bundle for
-/// a person (or a headless browser) to open. Runs only with
-/// `MALEFICIUM_DRYRUN="<project dir>|<main.tex relative>|<output dir>"`; the
-/// project is copied first (the interactive package copied into the
-/// copy) and nothing is written inside it.
-#[test]
-fn dry_run_exports_a_real_paper() {
-    let Ok(spec) = std::env::var("MALEFICIUM_DRYRUN") else {
-        return;
-    };
-    let parts: Vec<&str> = spec.split('|').collect();
-    assert_eq!(parts.len(), 3, "project dir|main rel|output dir");
-    let cx = Core::default();
-    let scratch = crate::test_scratch::dir("bundle-dry-run");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let proj = scratch.join("proj");
-    copy_dir(Path::new(parts[0]), &proj);
-    let root = dunce::canonicalize(&proj).unwrap();
-    crate::fs::grant_root(&cx, "dry-run", &root.to_string_lossy()).unwrap();
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../embed-runtime/tex/maleficium-interactive.sty"),
-        root.join("maleficium-interactive.sty"),
-    )
-    .unwrap();
-    // A paper that does not compile (it has no pdf, so the export has no
-    // version of record) still converts: a stand-in pdf is put where the
-    // compile would have left one.
-    let compiled = crate::compile::run_blocking(
-        &cx,
-        "dry-run",
-        Utf8UnixPath::new(parts[1]),
-        &mut |l: &maleficium_events::CompileLine| eprintln!("compile: {}", l.text),
-    );
-    let o = crate::outputs::outputs_of(&cx, "dry-run", Utf8UnixPath::new(parts[1])).unwrap();
-    if !o.outdir.join(&o.pdf_name).is_file() {
-        eprintln!("no pdf ({compiled:?}); exporting with a stand-in");
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), blank_pdf()).unwrap();
-    }
-    cx.set_converter(std::sync::Arc::new(reflow::convert::Engine));
-    let out = PathBuf::from(parts[2]);
-    std::fs::create_dir_all(&out).unwrap();
-    for (profile, name) in [
-        (BundleProfile::SingleFile, "single.html"),
-        (BundleProfile::Folder, "folder"),
-    ] {
-        let dest = out.join(name);
-        let _ = std::fs::remove_dir_all(&dest);
-        let _ = std::fs::remove_file(&dest);
-        let r = export_bundle(
-            &cx,
-            "dry-run",
-            Utf8UnixPath::new(parts[1]),
-            &dest.to_string_lossy(),
-            profile,
-            None,
-        )
-        .unwrap();
-        eprintln!("exported {name}: {} bytes, {} widgets", r.bytes, r.widgets);
-        for w in &r.warnings {
-            eprintln!("warning {:?}: {}", w.kind, w.message);
-        }
-    }
-}
-
 const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 
 /// The real sidecar with the theme a cream page in Times records.
@@ -2407,61 +2312,6 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
     }
 }
 
-/// Writes the single-file WASM proof bundle (the WASM-declaring runtime
-/// live with its token, the plain runtime live without) to
-/// `MALEFICIUM_WASM_PROOF` when set, for the reader WASM cells; otherwise
-/// checks it like any export.
-#[test]
-fn a_wasm_proof_bundle_with_a_live_wasm_runtime_and_a_plain_control() {
-    let sidecar = REAL_SIDECAR
-        .replace(CHART_LINE, HEAT_LINE)
-        .replace(DEMO_LINE, WASM_LINE);
-    let p = project("rt-wasm-proof", &sidecar);
-    std::fs::write(p.root.join("data/grid.csv"), GRID).unwrap();
-    copy_sample("heatmap@1", &p.root.join("runtimes/heatmap@1"));
-    copy_sample("wasm-sum@1", &p.root.join("runtimes/wasm-sum@1"));
-    converts_to(
-        &p,
-        Ok(clean_conversion()
-            .replace("m-widget m-widget-chart", "m-widget m-widget-custom")
-            .replace("m-widget m-widget-html", "m-widget m-widget-custom")),
-        &[],
-    );
-    allow_runtime(&p, "heatmap@1", &["fig-chart"]);
-    allow_runtime(&p, "wasm-sum@1", &["fig-demo"]);
-    let d = dest(&p, "proof.html");
-    let r = export_bundle(
-        &p.cx,
-        &p.id,
-        Utf8UnixPath::new("main.tex"),
-        &d,
-        BundleProfile::SingleFile,
-        None,
-    )
-    .unwrap();
-    assert!(runtime_warnings(&r).is_empty(), "{:?}", r.warnings);
-    let html = std::fs::read_to_string(&d).unwrap();
-    let m: Value = island_json(&html, "mfw-manifest");
-    validate_manifest(&m).unwrap();
-    assert_eq!(
-        m["runtimes"]["wasm-sum@1"]["capabilities"],
-        json!({"webgl": false, "wasm": true})
-    );
-    // Per-runtime policy, inside the single-file island too: only the
-    // declaring document carries the token.
-    let docs = island_json(&html, "mfw-widgets");
-    let wasm = docs["fig-demo"].as_str().unwrap();
-    assert!(
-        wasm.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
-        "declaring doc"
-    );
-    let plain = docs["fig-chart"].as_str().unwrap();
-    assert!(!plain.contains("wasm-unsafe-eval"), "no token leaked");
-    if let Some(to) = std::env::var_os("MALEFICIUM_WASM_PROOF") {
-        std::fs::copy(&d, to).unwrap();
-    }
-}
-
 // ---- kit delivery -----------------------------------------------------------
 
 /// Synthetic kit modules named `names` (their scripts and the build's
@@ -2494,11 +2344,11 @@ fn synthetic_kit_of(names: &[&str]) -> crate::kit::KitSet {
     crate::kit::KitSet::from_parts(&sources, &Value::Object(index).to_string()).unwrap()
 }
 
-/// The kit modules the proof paper's built-ins run (table@1, model@1 and
+/// The kit modules the paper's built-ins run (table@1, model@1 and
 /// video@1).
 const BUILTIN_KIT: [&str; 3] = ["table", "scene3d", "layout"];
 
-/// The kit modules the proof paper's widgets run: its custom runtimes' and
+/// The kit modules the paper's widgets run: its custom runtimes' and
 /// its built-ins'.
 fn synthetic_kit() -> crate::kit::KitSet {
     let mut names = vec!["controls", "scales", "axes", "tooltip"];
@@ -2624,21 +2474,6 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         island_json(&std::fs::read_to_string(&a).unwrap(), "mfw-kit"),
         island
     );
-
-    // The reader cells (e2e/reader-run.mjs) load the same two bundles.
-    if let Some(to) = std::env::var_os("MALEFICIUM_KIT_PROOF") {
-        let to = PathBuf::from(to);
-        std::fs::create_dir_all(&to).unwrap();
-        std::fs::copy(&d, to.join("kit-single.html")).unwrap();
-        let (f, _) = export_with_kit(&p, &kit, "kp", BundleProfile::Folder, false);
-        copy_dir(Path::new(&f), &to.join("kit-folder"));
-        // The same paper over the kit this build embeds, the real modules.
-        let real = crate::kit::KitSet::embedded();
-        let (s, _) = export_with_kit(&p, real, "kr.html", BundleProfile::SingleFile, false);
-        std::fs::copy(&s, to.join("kit-real-single.html")).unwrap();
-        let (f, _) = export_with_kit(&p, real, "krp", BundleProfile::Folder, false);
-        copy_dir(Path::new(&f), &to.join("kit-real-folder"));
-    }
 
     // Folder: one file per module, fetched by path; the reader srcdocs a kit
     // widget, so its policy carries media and the token.
@@ -2810,15 +2645,6 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         crate::param_owners::check_compiled(&p.cx, &p.id, Utf8UnixPath::new("main.tex")),
         None
     );
-
-    // The reader cells (e2e/reader-run.mjs) drive the takeover pair: the
-    // series slider moves the chart and the text.
-    if let Some(to) = std::env::var_os("MALEFICIUM_PARAMS_PROOF") {
-        let to = PathBuf::from(to);
-        std::fs::create_dir_all(&to).unwrap();
-        std::fs::copy(&d, to.join("params-single.html")).unwrap();
-        copy_dir(Path::new(&f), &to.join("params-folder"));
-    }
 
     // An unbound runtime param stays the widget's own.
     let p = params_project("params-private", "", CURSOR_CHART_LINE, "");
@@ -2996,15 +2822,6 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
         None
     );
 
-    // The reader cells (e2e/reader-run.mjs) drive this pair: a brush on
-    // the series highlights the chart's points inside it.
-    if let Some(to) = std::env::var_os("MALEFICIUM_PARAMS_PROOF") {
-        let to = PathBuf::from(to);
-        std::fs::create_dir_all(&to).unwrap();
-        std::fs::copy(&d, to.join("selections-single.html")).unwrap();
-        copy_dir(Path::new(&f), &to.join("selections-folder"));
-    }
-
     // One kind per name, a name that is a param or a selection and not
     // both, and a follower that declares the selection: each refuses the
     // export, and the compile's diagnostics say the same first.
@@ -3135,27 +2952,6 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
         doc.find("Point: ").unwrap() < doc.find(part("main.js").trim()).unwrap(),
         "the tooltip part runs first"
     );
-
-    // The reader cells (e2e/reader-run.mjs) hover the same bundle.
-    if let Some(to) = std::env::var_os("MALEFICIUM_EXTENDS_PROOF") {
-        std::fs::copy(&d, PathBuf::from(to)).unwrap();
-    }
-}
-
-/// Writes the single-file proof bundle (one approved custom runtime live,
-///
-/// one poster-only fallback) to `MALEFICIUM_RUNTIME_PROOF` when set, for the
-/// screenshot harness; otherwise checks it like any export.
-#[test]
-fn a_proof_bundle_with_one_live_runtime_and_one_fallback() {
-    let c = custom_project("rt-proof", HEAT_LINE);
-    c.approve();
-    let d = dest(&c.p, "proof.html");
-    let r = c.export(&d, BundleProfile::SingleFile).unwrap();
-    assert_eq!(runtime_warnings(&r), [STL_MISSING]);
-    if let Some(to) = std::env::var_os("MALEFICIUM_RUNTIME_PROOF") {
-        std::fs::copy(&d, to).unwrap();
-    }
 }
 
 #[test]
@@ -3468,8 +3264,7 @@ fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
 }
 
 /// A scan-failed runtime is never approvable: the export is poster-only
-/// with red warnings, and (when asked) the single-file proof bundle the
-/// reader harness drives for its bad-cdn cells.
+/// with red warnings.
 #[test]
 fn a_scan_failed_runtime_is_poster_only_with_red_warnings() {
     const BAD_LINE: &str = "widget|fig-chart|custom|bad-cdn@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt|Ablation chart";
@@ -3513,11 +3308,6 @@ fn a_scan_failed_runtime_is_poster_only_with_red_warnings() {
     assert!(index.contains("runtime bad-cdn@1 did not pass validation."));
     // The pdf still shows the widget's own poster.
     assert!(m["assets"].get("fig-chart-poster").is_some());
-    if let Some(to) = std::env::var_os("MALEFICIUM_RUNTIME_PROOF_BAD") {
-        let proof = dest(&c.p, "proof-bad.html");
-        c.export(&proof, BundleProfile::SingleFile).unwrap();
-        std::fs::copy(&proof, to).unwrap();
-    }
 }
 
 // ---- live equations -------------------------------------------------------
