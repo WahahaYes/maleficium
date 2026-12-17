@@ -148,6 +148,14 @@ pub fn clean_outputs(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Resul
 mod tests {
     use super::*;
 
+    fn path(rel: &str) -> &Utf8UnixPath {
+        Utf8UnixPath::new(rel)
+    }
+
+    fn main_tex() -> &'static Utf8UnixPath {
+        path("main.tex")
+    }
+
     fn project(cx: &Core, name: &str) -> (String, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("outputs-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
@@ -163,33 +171,21 @@ mod tests {
     fn outputs_live_in_the_app_cache_and_round_trip() {
         let cx = &Core::default();
         let (id, root) = project(cx, "rt");
-        assert!(!outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
-        assert_eq!(
-            clean_outputs(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            0
-        );
-        assert!(engine_log(cx, &id, Utf8UnixPath::new("main.tex")).is_err());
+        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
+        assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 0);
+        assert!(engine_log(cx, &id, main_tex()).is_err());
 
-        let o = outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let o = outputs_of(cx, &id, main_tex()).unwrap();
         assert!(!o.outdir.starts_with(&root));
         std::fs::create_dir_all(o.outdir.join("keep")).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
         std::fs::write(log_path(&o), "a\nb\nc").unwrap();
-        assert!(outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
-        assert_eq!(
-            engine_log(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            "a\nb\nc"
-        );
-        assert_eq!(
-            log_tail(cx, &id, Utf8UnixPath::new("main.tex"), 2).unwrap(),
-            "b\nc"
-        );
+        assert!(outputs_fresh(cx, &id, main_tex()).unwrap());
+        assert_eq!(engine_log(cx, &id, main_tex()).unwrap(), "a\nb\nc");
+        assert_eq!(log_tail(cx, &id, main_tex(), 2).unwrap(), "b\nc");
 
-        assert_eq!(
-            clean_outputs(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            2
-        );
-        assert!(!outputs_fresh(cx, &id, Utf8UnixPath::new("main.tex")).unwrap());
+        assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 2);
+        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
         assert!(root.join("main.tex").is_file());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
@@ -201,66 +197,30 @@ mod tests {
         let mut bads = crate::test_scratch::escapes();
         bads.extend(["ch", "missing.tex", ""]);
         for bad in bads {
-            assert!(
-                outputs_fresh(cx, &id, Utf8UnixPath::new(bad)).is_err(),
-                "{}",
-                bad
-            );
-            assert!(
-                clean_outputs(cx, &id, Utf8UnixPath::new(bad)).is_err(),
-                "{}",
-                bad
-            );
-            assert!(
-                engine_log(cx, &id, Utf8UnixPath::new(bad)).is_err(),
-                "{}",
-                bad
-            );
+            assert!(outputs_fresh(cx, &id, path(bad)).is_err(), "{}", bad);
+            assert!(clean_outputs(cx, &id, path(bad)).is_err(), "{}", bad);
+            assert!(engine_log(cx, &id, path(bad)).is_err(), "{}", bad);
         }
-        assert!(clean_outputs(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
+        assert!(clean_outputs(cx, "nope", main_tex()).is_err());
     }
 
     #[test]
-    fn output_stamp_tracks_the_pdf() {
+    fn the_pdf_and_its_stamp_appear_with_the_first_compile_and_track_it() {
         let cx = &Core::default();
         let (id, _dir) = project(cx, "stamp");
-        assert_eq!(
-            output_stamp(cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            None
-        );
-        let o = outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
-        let a = output_stamp(cx, &id, Utf8UnixPath::new("main.tex"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(a.bytes, 6);
-        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
-        let b = output_stamp(cx, &id, Utf8UnixPath::new("main.tex"))
-            .unwrap()
-            .unwrap();
-        assert_ne!(a, b);
-        assert!(output_stamp(cx, &id, Utf8UnixPath::new("../escape.tex")).is_err());
-        let _ = std::fs::remove_dir_all(&o.outdir);
-    }
-
-    #[test]
-    fn output_pdf_appears_with_the_first_compile() {
-        let cx = Core::default();
-        let (id, _dir) = project(&cx, "pdfpath");
-        assert_eq!(
-            output_pdf(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            None
-        );
-        let o = outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        assert_eq!(output_stamp(cx, &id, main_tex()).unwrap(), None);
+        assert_eq!(output_pdf(cx, &id, main_tex()).unwrap(), None);
+        let o = outputs_of(cx, &id, main_tex()).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
         let want = o.outdir.join(&o.pdf_name).to_string_lossy().to_string();
-        assert_eq!(
-            output_pdf(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap(),
-            Some(want)
-        );
-        assert!(output_pdf(&cx, &id, Utf8UnixPath::new("../escape.tex")).is_err());
+        assert_eq!(output_pdf(cx, &id, main_tex()).unwrap(), Some(want));
+        let a = output_stamp(cx, &id, main_tex()).unwrap().unwrap();
+        assert_eq!(a.bytes, 6);
+        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
+        assert_ne!(output_stamp(cx, &id, main_tex()).unwrap().unwrap(), a);
+        assert!(output_stamp(cx, &id, path("../escape.tex")).is_err());
+        assert!(output_pdf(cx, &id, path("../escape.tex")).is_err());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
 }
