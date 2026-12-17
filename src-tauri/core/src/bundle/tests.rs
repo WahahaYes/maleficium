@@ -732,54 +732,73 @@ fn the_export_has_no_network_code() {
 
 // ---- the manifest schema and its red controls ---------------------------
 
-/// A real export's manifest. Each caller names its own project folder:
-/// tests run in parallel, and a shared one is wiped under the other's read.
-fn good_manifest(name: &str) -> Value {
-    let p = project(name, REAL_SIDECAR);
-    let d = dest(&p, "m");
-    export(&p, &d, BundleProfile::Folder).unwrap();
-    manifest_of(Path::new(&d))
-}
-
 #[test]
 fn the_schema_rejects_what_the_note_forbids() {
-    let good = good_manifest("manifest-schema");
+    let p = project("manifest-schema", REAL_SIDECAR);
+    let d = dest(&p, "m");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let good = manifest_of(Path::new(&d));
     validate_manifest(&good).unwrap();
-    let bad = |f: &dyn Fn(&mut Value)| -> String {
+    assert_eq!(
+        good["paper"]["reader"],
+        json!({"contents": "left", "measure": "default"})
+    );
+    // A bundle from before flags existed still validates.
+    let mut old = good.clone();
+    old["paper"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|k, _| k != "reader");
+    validate_manifest(&old).unwrap();
+    let places = "not left, margin, top, inline or off";
+    for (f, msg) in [
+        (
+            &(|m: &mut Value| m.as_object_mut().unwrap().retain(|k, _| k != "theme"))
+                as &dyn Fn(&mut Value),
+            "schema",
+        ),
+        (&|m| m["formatVersion"] = 1.into(), "schema"),
+        (&|m| m["extra"] = true.into(), "schema"),
+        (&|m| m["pdf"]["sha256"] = "XYZ".into(), "schema"),
+        (&|m| m["widgets"][0]["id"] = "Bad_Id".into(), "schema"),
+        (&|m| m["widgets"][0]["alt"] = "".into(), "schema"),
+        // A remote asset needs a url.
+        (
+            &|m| m["assets"]["fig-clip-video"]["mode"] = "remote".into(),
+            "schema",
+        ),
+        // Invariants the schema cannot express.
+        (&|m| m["widgets"][1]["id"] = "fig-mesh".into(), "twice"),
+        (
+            &|m| m["widgets"][0]["poster"] = "no-such-asset".into(),
+            "does not exist",
+        ),
+        (&|m| m["widgets"][0]["page"] = 99.into(), "page"),
+        (
+            &|m| m["widgets"][0]["rect"] = json!([10, 10, 5, 20]),
+            "rect",
+        ),
+        (
+            &|m| m["widgets"].as_array_mut().unwrap().swap(0, 2),
+            "order",
+        ),
+        (&|m| m["profile"] = "single-file".into(), "single-file"),
+        // The reader block is closed: the boolean of older builds is not a
+        // place, and no open place or width reaches the page.
+        (&|m| m["paper"]["reader"] = "wide".into(), "not an object"),
+        (&|m| m["paper"]["reader"]["contents"] = true.into(), places),
+        (&|m| m["paper"]["reader"]["contents"] = "on".into(), places),
+        (
+            &|m| m["paper"]["reader"]["measure"] = "huge".into(),
+            "not narrow, default, wide or full",
+        ),
+        (&|m| m["paper"]["reader"]["extra"] = true.into(), "schema"),
+    ] {
         let mut m = good.clone();
         f(&mut m);
-        validate_manifest(&m).unwrap_err()
-    };
-    assert!(
-        bad(&|m| {
-            m.as_object_mut().unwrap().remove("theme");
-        })
-        .contains("schema")
-    );
-    assert!(bad(&|m| m["formatVersion"] = 1.into()).contains("schema"));
-    assert!(bad(&|m| m["extra"] = true.into()).contains("schema"));
-    assert!(bad(&|m| m["pdf"]["sha256"] = "XYZ".into()).contains("schema"));
-    assert!(bad(&|m| m["widgets"][0]["id"] = "Bad_Id".into()).contains("schema"));
-    assert!(bad(&|m| m["widgets"][0]["alt"] = "".into()).contains("schema"));
-    assert!(
-        bad(&|m| m["assets"]["fig-clip-video"]["mode"] = "remote".into()).contains("schema"),
-        "remote needs a url"
-    );
-    // Invariants the schema cannot express.
-    assert!(bad(&|m| m["widgets"][1]["id"] = "fig-mesh".into()).contains("twice"));
-    assert!(
-        bad(&|m| m["widgets"][0]["poster"] = "no-such-asset".into()).contains("does not exist")
-    );
-    assert!(bad(&|m| m["widgets"][0]["page"] = 99.into()).contains("page"));
-    assert!(bad(&|m| m["widgets"][0]["rect"] = json!([10, 10, 5, 20])).contains("rect"));
-    assert!(
-        bad(&|m| {
-            let w = m["widgets"].as_array_mut().unwrap();
-            w.swap(0, 2);
-        })
-        .contains("order")
-    );
-    assert!(bad(&|m| m["profile"] = "single-file".into()).contains("single-file"));
+        let e = validate_manifest(&m).unwrap_err();
+        assert!(e.contains(msg), "{msg}: {e}");
+    }
 }
 
 #[test]
@@ -1183,42 +1202,6 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
         assert_eq!(flag.kind, BundleWarningKind::Conversion, "{name}");
         assert!(flag.message.contains("default"), "{name}: {}", flag.message);
     }
-}
-
-#[test]
-fn the_reader_block_enforces_its_closed_shapes() {
-    let good = good_manifest("manifest-reader");
-    assert_eq!(
-        good["paper"]["reader"],
-        json!({"contents": "left", "measure": "default"})
-    );
-    validate_manifest(&good).unwrap();
-    // A bundle from before flags existed still validates.
-    let mut old = good.clone();
-    old["paper"].as_object_mut().unwrap().remove("reader");
-    validate_manifest(&old).unwrap();
-    let bad = |f: &dyn Fn(&mut Value)| -> String {
-        let mut m = good.clone();
-        f(&mut m);
-        validate_manifest(&m).unwrap_err()
-    };
-    assert!(bad(&|m| m["paper"]["reader"] = "wide".into()).contains("not an object"));
-    assert!(
-        bad(&|m| m["paper"]["reader"]["contents"] = true.into())
-            .contains("not left, margin, top, inline or off"),
-        "the boolean of older builds is not a place"
-    );
-    assert!(
-        bad(&|m| m["paper"]["reader"]["contents"] = "on".into())
-            .contains("not left, margin, top, inline or off"),
-        "no open place reaches the reader"
-    );
-    assert!(
-        bad(&|m| m["paper"]["reader"]["measure"] = "huge".into())
-            .contains("not narrow, default, wide or full"),
-        "no open width reaches CSS"
-    );
-    assert!(bad(&|m| m["paper"]["reader"]["extra"] = true.into()).contains("schema"));
 }
 
 #[test]
@@ -2016,78 +1999,82 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
     c.export(&d, BundleProfile::Folder).unwrap();
     let good = manifest_of(Path::new(&d));
     validate_manifest(&good).unwrap();
-    let i = good["widgets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|w| w["id"] == "fig-chart")
-        .unwrap();
-    let j = good["widgets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|w| w["id"] == "fig-demo")
-        .unwrap();
-    let bad = |f: &dyn Fn(&mut Value)| -> String {
+    let at = |id: &str| {
+        let ws = good["widgets"].as_array().unwrap();
+        ws.iter().position(|w| w["id"] == id).unwrap()
+    };
+    let (i, j) = (at("fig-chart"), at("fig-demo"));
+    for (f, msg) in [
+        (
+            &(|m: &mut Value| m.as_object_mut().unwrap().retain(|k, _| k != "runtimes"))
+                as &dyn Fn(&mut Value),
+            "which the manifest does not list",
+        ),
+        (
+            &|m| m["runtimes"]["other@1"] = m["runtimes"]["heatmap@1"].clone(),
+            "no live widget runs it",
+        ),
+        (
+            &|m| m["runtimes"]["heatmap@1"]["version"] = "2.0.0".into(),
+            "listed as heatmap@2",
+        ),
+        (&|m| m["widgets"][i]["csp"] = json!({}), "schema"),
+        (
+            &|m| m["widgets"][j]["sources"] = json!({"model": "fig-chart-data"}),
+            "schema",
+        ),
+        (&|m| m["widgets"][j]["fallback"] = "lost".into(), "schema"),
+        (&|m| m["widgets"][i]["runtime"] = "Heat@1".into(), "schema"),
+        // Built-ins never fall back.
+        (
+            &|m| m["widgets"][0]["fallback"] = "revoked".into(),
+            "schema",
+        ),
+        (
+            &|m| m["runtimes"]["heatmap@1"]["license"] = "GPL-3.0".into(),
+            "schema",
+        ),
+        (
+            &|m| m["runtimes"]["heatmap@1"]["path"] = "runtimes/x".into(),
+            "schema",
+        ),
+        // Built-ins are flagged and run their own kind; a package is not one.
+        (
+            &|m| {
+                m["runtimes"]["heatmap@1"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|k, _| k != "builtin")
+            },
+            "schema",
+        ),
+        (
+            &|m| m["runtimes"]["heatmap@1"]["builtin"] = true.into(),
+            "which runtime heatmap@1 does not run",
+        ),
+        (
+            &|m| m["runtimes"]["model@1"]["builtin"] = false.into(),
+            "which runtime model@1 does not run",
+        ),
+        (
+            &|m| m["widgets"][0]["runtime"] = "table@1".into(),
+            "is a model widget, which runtime table@1 does not run",
+        ),
+        (
+            &|m| {
+                m["runtimes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|k, _| k != "model@1")
+            },
+            "runs runtime model@1, which the manifest does not list",
+        ),
+    ] {
         let mut m = good.clone();
         f(&mut m);
-        validate_manifest(&m).unwrap_err()
-    };
-    assert!(
-        bad(&|m| {
-            m.as_object_mut().unwrap().remove("runtimes");
-        })
-        .contains("which the manifest does not list")
-    );
-    assert!(
-        bad(&|m| m["runtimes"]["other@1"] = m["runtimes"]["heatmap@1"].clone())
-            .contains("no live widget runs it")
-    );
-    assert!(
-        bad(&|m| m["runtimes"]["heatmap@1"]["version"] = "2.0.0".into())
-            .contains("listed as heatmap@2")
-    );
-    assert!(bad(&|m| m["widgets"][i]["csp"] = json!({})).contains("schema"));
-    assert!(
-        bad(&|m| m["widgets"][j]["sources"] = json!({"model": "fig-chart-data"}))
-            .contains("schema")
-    );
-    assert!(bad(&|m| m["widgets"][j]["fallback"] = "lost".into()).contains("schema"));
-    assert!(bad(&|m| m["widgets"][i]["runtime"] = "Heat@1".into()).contains("schema"));
-    assert!(
-        bad(&|m| m["widgets"][0]["fallback"] = "revoked".into()).contains("schema"),
-        "built-ins never fall back"
-    );
-    assert!(bad(&|m| m["runtimes"]["heatmap@1"]["license"] = "GPL-3.0".into()).contains("schema"));
-    assert!(bad(&|m| m["runtimes"]["heatmap@1"]["path"] = "runtimes/x".into()).contains("schema"));
-    // Built-ins are flagged and run their own kind; a package is not one.
-    assert!(
-        bad(&|m| {
-            m["runtimes"]["heatmap@1"]
-                .as_object_mut()
-                .unwrap()
-                .remove("builtin");
-        })
-        .contains("schema")
-    );
-    assert!(
-        bad(&|m| m["runtimes"]["heatmap@1"]["builtin"] = true.into())
-            .contains("which runtime heatmap@1 does not run")
-    );
-    assert!(
-        bad(&|m| m["runtimes"]["model@1"]["builtin"] = false.into())
-            .contains("which runtime model@1 does not run")
-    );
-    assert!(
-        bad(&|m| m["widgets"][0]["runtime"] = "table@1".into())
-            .contains("is a model widget, which runtime table@1 does not run")
-    );
-    assert!(
-        bad(&|m| {
-            m["runtimes"].as_object_mut().unwrap().remove("model@1");
-        })
-        .contains("runs runtime model@1, which the manifest does not list")
-    );
+        let e = validate_manifest(&m).unwrap_err();
+        assert!(e.contains(msg), "{msg}: {e}");
+    }
     // The kit record: modules stored once, listed by a widget in dependency
     // order, placed by profile (this manifest is a folder's).
     let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
