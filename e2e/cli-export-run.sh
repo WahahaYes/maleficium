@@ -118,7 +118,7 @@ pass "--version prints the version"
 # Test 10: --help exits 0 and names every mode
 out=$(env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" --help) || fail "--help should exit 0"
 for mode in --mcp export --version --help; do
-    grep -q -- "maleficium-cli $mode" <<<"$out" || fail "--help does not name $mode"
+    grep -qE -- "maleficium-cli (\[options\] )?$mode" <<<"$out" || fail "--help does not name $mode"
 done
 pass "--help names every mode"
 
