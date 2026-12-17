@@ -88,3 +88,16 @@ pub fn dir(name: &str) -> PathBuf {
     });
     root_of(std::process::id()).join(name)
 }
+
+/// Copies the tree at `from` to `to`, creating `to`.
+pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), &t).unwrap();
+        }
+    }
+}

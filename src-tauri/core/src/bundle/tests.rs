@@ -57,18 +57,6 @@ fn converts_to(p: &Project, html: Result<String, String>, errors: &[&str]) {
     }));
 }
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), &t).unwrap();
-        }
-    }
-}
-
 struct Project {
     cx: Core,
     id: String,
@@ -91,7 +79,7 @@ fn project_on(name: &str, sidecar: &str, dirs: crate::Dirs) -> Project {
     let dir = crate::test_scratch::dir(&format!("bundle-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let root_dir = dir.join("proj");
-    copy_dir(
+    crate::test_scratch::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/fixtures/interactive"),
         &root_dir,
     );
@@ -1537,7 +1525,7 @@ struct Custom {
 }
 
 fn copy_sample(r: &str, to: &Path) {
-    copy_dir(
+    crate::test_scratch::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../embed-runtime/samples")
             .join(r),
@@ -3193,7 +3181,7 @@ fn the_source_digest_follows_the_sources_and_nothing_else() {
     );
     assert_eq!(d(&a, "main.tex"), first, "stable across runs");
     let b = base.join("b");
-    copy_dir(&a, &b);
+    crate::test_scratch::copy_dir(&a, &b);
     assert_eq!(
         d(&b, "main.tex"),
         first,

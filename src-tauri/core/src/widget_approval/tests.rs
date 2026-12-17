@@ -895,18 +895,6 @@ const RT: &str = "heatmap@1";
 const CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
 const CUSTOM_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), &t).unwrap();
-        }
-    }
-}
-
 fn sample_dir(r: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../embed-runtime/samples")
@@ -918,7 +906,7 @@ impl Project {
         self.root.join("runtimes").join(RT)
     }
     fn install(&self) {
-        copy_dir(&sample_dir(RT), &self.rt_dir());
+        crate::test_scratch::copy_dir(&sample_dir(RT), &self.rt_dir());
     }
     fn rt_write(&self, rel: &str, bytes: &[u8]) {
         let p = self.rt_dir().join(rel);
@@ -1317,14 +1305,14 @@ fn hostile_packages_are_invalid_and_never_judged() {
     std::fs::remove_file(p.rt_dir().join("vendor-link")).unwrap();
     // The package folder itself a link to another folder of the project.
     let real = p.root.join("elsewhere");
-    copy_dir(&sample_dir(RT), &real);
+    crate::test_scratch::copy_dir(&sample_dir(RT), &real);
     std::fs::remove_dir_all(p.rt_dir()).unwrap();
     std::os::unix::fs::symlink(&real, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("runtimes/heatmap@1 is a link or not a folder"));
     // A link out of the project.
     std::fs::remove_file(p.rt_dir()).unwrap();
     let outside = crate::test_scratch::dir("approval-rt-outside");
-    copy_dir(&sample_dir(RT), &outside);
+    crate::test_scratch::copy_dir(&sample_dir(RT), &outside);
     std::os::unix::fs::symlink(&outside, p.rt_dir()).unwrap();
     assert!(invalid_of(&p).contains("forbidden path (outside project)"));
     std::fs::remove_file(p.rt_dir()).unwrap();
@@ -1397,7 +1385,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
             .replace(",scheme=div", ""),
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
-    copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
+    crate::test_scratch::copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
     let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();
