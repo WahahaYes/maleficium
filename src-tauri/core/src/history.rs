@@ -434,10 +434,7 @@ fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
 }
 
 pub fn record(cx: &Core, root_id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> RecordOutcome {
-    match store_of(cx, root_id) {
-        Ok(s) => s.record(rel.as_str(), bytes),
-        Err(_) => skipped(RevisionSkipReason::Unavailable),
-    }
+    record_over(cx, root_id, rel, None, bytes)
 }
 
 /// `Store::record_over` for a session root.
