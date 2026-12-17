@@ -8,9 +8,9 @@
 #            Windows and macOS; no system libraries, no engine
 #   web      vitest
 #   engine   engine.yml: the engine and format dumps from the engine release,
-#            or built in this run; lint, package, e2e and fixture_papers
+#            or built in this run; lint, app, e2e and fixture_papers
 #            fetch them (scripts/fetch-engine.sh)
-#   package  sh scripts/package.sh --out out, then
+#   app      sh scripts/package.sh --out out, then
 #            python e2e/package-smoke.py out (install, compile through the
 #            installed engine, check the first launch); Linux also clippies
 #            the app crate
@@ -19,8 +19,8 @@
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
 # Unsigned apart from macOS ad-hoc signing. Runs on pull requests, on pushes
 # to main and to slim-core (the rewrite's integration branch, dropped again
-# when it merges) and by hand; release.yml calls it and attaches the package
-# artifacts.
+# when it merges) and by hand; release.yml calls it and attaches the app
+# job's package artifacts.
 name: build
 
 on:
@@ -117,22 +117,23 @@ jobs:
               - '.github/workflows/**'
               - '.github/actions/**'
 
-      # Pull requests get the Linux package job always, and macOS and Windows
-      # only when the PR touches a platform-sensitive path, carries the
-      # full-ci label (read when a push or reopen starts the run; adding the
-      # label alone starts nothing) or builds the engine (package picks
-      # matrix_all when engine.yml's source is built). Pushes to main,
-      # releases and the like get all four.
+      # Pull requests get the Linux app leg, and macOS and Windows only when
+      # the PR touches a platform-sensitive path, carries the full-ci label
+      # (read when a push or reopen starts the run; adding the label alone
+      # starts nothing), comes from a release-* branch or builds the engine
+      # (app picks matrix_all when engine.yml's source is built). Pushes,
+      # tags and runs by hand get all four.
       - id: matrix
         env:
           EVENT: ${{ github.event_name }}
           PLATFORM: ${{ steps.filter.outputs.platform }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          RELEASE: ${{ startsWith(github.head_ref, 'release-') }}
         run: |
           linux='{"runner":"ubuntu-24.04","artifact":"linux-x86_64","triple":"x86_64-unknown-linux-gnu"}'
           all="$linux"',{"runner":"macos-15","artifact":"macos-aarch64","triple":"aarch64-apple-darwin"},{"runner":"macos-15-intel","artifact":"macos-x86_64","triple":"x86_64-apple-darwin"},{"runner":"windows-2025","artifact":"windows-x86_64","triple":"x86_64-pc-windows-msvc"}'
           m=$linux
-          if [ "$EVENT" != pull_request ] || [ "$PLATFORM" = true ] || [ "$LABELED" = true ]; then
+          if [ "$EVENT" != pull_request ] || [ "$PLATFORM" = true ] || [ "$LABELED" = true ] || [ "$RELEASE" = true ]; then
             m=$all
           fi
           echo "matrix={\"include\":[$m]}" >> "$GITHUB_OUTPUT"
@@ -149,8 +150,9 @@ jobs:
       contents: write
       actions: read
 
-  # Every hook as the first gate: package, e2e and fixture_papers wait for
-  # it. Formatters rewrite files, so a hook that changes anything fails here.
+  # Every hook as the first gate: e2e and fixture_papers wait for it, app
+  # does not. Formatters rewrite files, so a hook that changes anything
+  # fails here.
   lint:
     needs: [changes, engine]
     runs-on: ubuntu-24.04
@@ -313,9 +315,9 @@ jobs:
       - name: Unit tests
         run: npx vitest run
 
-  package:
-    needs: [changes, engine, lint]
-    if: needs.changes.outputs.src == 'true'
+  app:
+    needs: [changes, engine]
+    if: needs.changes.outputs.src == 'true' || needs.engine.outputs.source == 'built'
     name: ${{ matrix.artifact }}
     strategy:
       fail-fast: false
@@ -383,11 +385,11 @@ jobs:
 
   fixture_papers:
     needs: [changes, engine, lint]
-    if: needs.changes.outputs.fixtures == 'true' && !inputs.skip_tests
+    if: (needs.changes.outputs.fixtures == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # As in the package job, whose rust cache entry this job restores: the
+      # As in the app job, whose rust cache entry this job restores: the
       # profile is part of the entry's key.
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
@@ -395,9 +397,9 @@ jobs:
         with:
           fetch-depth: 0
       # The sidecar links system libraries. No npm here: this job only
-      # runs papers-run.py. Its debug build restores the Linux package job's
+      # runs papers-run.py. Its debug build restores the Linux app job's
       # rust cache entry (clippy metadata, so most crates still build cold)
-      # and never saves; 0.8b reshapes this job.
+      # and never saves; the papers job replaces it.
       - uses: ./.github/actions/setup
         with:
           with-python: 'true'
@@ -437,7 +439,7 @@ jobs:
   # needs the debug-only hanging runtime).
   e2e:
     needs: [changes, engine, lint]
-    if: needs.changes.outputs.e2e == 'true' && !inputs.skip_tests
+    if: (needs.changes.outputs.e2e == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -463,7 +465,7 @@ jobs:
           with-python: 'true'
           python-packages: 'jsonschema'
           save: ${{ needs.changes.outputs.save }}
-          # The Linux package job's entry, restore-only. It holds clippy
+          # The Linux app job's entry, restore-only. It holds clippy
           # metadata, not debug builds, so this job's cargo build starts
           # mostly cold; accepted until 0.10c deletes these harnesses.
           rust-shared-key: lto-thin-package
@@ -527,7 +529,7 @@ jobs:
     runs-on: ubuntu-24.04
     # After every job that restores or saves a cache, and only when they all
     # passed: a job that failed early may not have touched the caches it uses.
-    needs: [lint, rust, native, web, package, e2e, fixture_papers]
+    needs: [lint, rust, native, web, app, e2e, fixture_papers]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/slim-core')
     permissions:
       actions: write
@@ -578,58 +580,53 @@ jobs:
           echo "cache use: $((used / 1048576)) MiB of 10240 MiB"
           if [ "$used" -gt 7516192768 ]; then echo "::warning::repo cache use is above 7 GiB (cap is 10 GiB)"; fi
 
+  # The required check. changes, lint, rust, native, web and engine must
+  # pass. app, e2e and fixture_papers are needed when their filter matched or
+  # the engine was built in this run: needed, they must pass; not needed,
+  # they must be skipped. A release caller's skip_tests lets the test jobs
+  # skip.
   ci:
     runs-on: ubuntu-24.04
-    needs: [changes, lint, rust, native, web, package, e2e, fixture_papers, purge_caches]
+    needs: [changes, engine, lint, rust, native, web, app, e2e, fixture_papers, purge_caches]
     if: always()
     steps:
-      - name: Gate on source and fixture changes
+      - name: Gate
         env:
           SKIP_TESTS: ${{ inputs.skip_tests }}
+          BUILT: ${{ needs.engine.outputs.source == 'built' }}
         run: |
-          SRC="${{ needs.changes.outputs.src }}"
-          E2E="${{ needs.changes.outputs.e2e }}"
-          FIX="${{ needs.changes.outputs.fixtures }}"
-          PURGE="${{ needs.purge_caches.result }}"
           FAIL=0
-          # A test suite skipped by the caller (a release tag on a commit
-          # main already built) passes here; any other skip is a failure.
-          suite() {
+          # job result [test]: must succeed; a test job may skip under skip_tests.
+          must() {
+            echo "$1: $2"
             case "$2" in
-              success) echo "$1: $2" ;;
-              skipped)
-                if [ "$SKIP_TESTS" = true ]; then
-                  echo "$1: skipped, already passed on main"
-                else
-                  echo "$1: skipped unexpectedly"
-                  FAIL=1
-                fi ;;
-              *) echo "$1: $2"; FAIL=1 ;;
+              success) ;;
+              skipped) if [ "$3" != test ] || [ "$SKIP_TESTS" != true ]; then FAIL=1; fi ;;
+              *) FAIL=1 ;;
             esac
           }
-          for job in "changes ${{ needs.changes.result }}" "lint ${{ needs.lint.result }}"; do
-            echo "${job% *}: ${job#* }"
-            if [ "${job#* }" != success ]; then FAIL=1; fi
-          done
-          suite rust "${{ needs.rust.result }}"
-          suite native "${{ needs.native.result }}"
-          suite web "${{ needs.web.result }}"
-          if [ "$SRC" != "true" ] && [ "$E2E" != "true" ] && [ "$FIX" != "true" ]; then
-            echo "No source or fixture changes; CI passes by skip."
-            exit $FAIL
-          fi
-          if [ "$SRC" = "true" ]; then
-            echo "package: ${{ needs.package.result }}"
-            if [ "${{ needs.package.result }}" = "cancelled" ]; then echo "package was cancelled: a job hit its timeout-minutes, not a test failure"; fi
-            if [ "${{ needs.package.result }}" != "success" ]; then FAIL=1; fi
-          fi
-          if [ "$E2E" = "true" ]; then
-            suite e2e "${{ needs.e2e.result }}"
-          fi
-          if [ "$FIX" = "true" ]; then
-            suite fixture_papers "${{ needs.fixture_papers.result }}"
-          fi
-          if [ "$PURGE" != "skipped" ] && [ "$PURGE" != "success" ]; then
+          # job result filter [test]: needed when the filter matched or the
+          # engine was built here.
+          filtered() {
+            if [ "$3" = true ] || [ "$BUILT" = true ]; then
+              if [ "$2" = cancelled ]; then echo "$1 was cancelled: a job hit its timeout-minutes, not a test failure"; fi
+              must "$1" "$2" "$4"
+            else
+              echo "$1: $2 (not needed)"
+              if [ "$2" != skipped ]; then FAIL=1; fi
+            fi
+          }
+          must changes "${{ needs.changes.result }}"
+          must engine "${{ needs.engine.result }}"
+          must lint "${{ needs.lint.result }}"
+          must rust "${{ needs.rust.result }}" test
+          must native "${{ needs.native.result }}" test
+          must web "${{ needs.web.result }}" test
+          filtered app "${{ needs.app.result }}" "${{ needs.changes.outputs.src }}"
+          filtered e2e "${{ needs.e2e.result }}" "${{ needs.changes.outputs.e2e }}" test
+          filtered fixture_papers "${{ needs.fixture_papers.result }}" "${{ needs.changes.outputs.fixtures }}" test
+          PURGE="${{ needs.purge_caches.result }}"
+          if [ "$PURGE" != skipped ] && [ "$PURGE" != success ]; then
             echo "purge_caches: $PURGE"
             FAIL=1
           fi
