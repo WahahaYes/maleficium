@@ -28,6 +28,7 @@ test-native: ## The per-OS tests: core's cargo test and the path vitest files
 PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
 BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
 # The reader run: main's bundles, then the papers its cells drive by name.
+# The embed ports are fixed (html-origins.tex names them): two runs at once collide.
 READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 	--custom-proof $(BUNDLES)/runtime/single.html --custom-proof-bad $(BUNDLES)/runtime-bad/single.html \
 	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
@@ -41,7 +42,7 @@ test-papers: fetch-engine ## Compile, check and export the fixture papers with t
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
 		cargo test -p maleficium-core --test papers -- --ignored
 	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
-		-keyout $(BUNDLES)/tls.key -out $(BUNDLES)/tls.pem 2>/dev/null
+		-keyout $(BUNDLES)/tls.key -out $(BUNDLES)/tls.pem
 	for b in chromium firefox webkit; do \
 		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
 		timeout 400 node e2e/wasm-cells.mjs --proof $(BUNDLES)/wasm/single.html --browser $$b || exit 1; \

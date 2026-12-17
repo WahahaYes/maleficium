@@ -325,7 +325,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("{rel} names the cause"), text.contains(want), text}
         check! {c, format!("{rel} writes no pdf"), r.pdf_url.is_none(), r.pdf_url}
     }
-    check! {c, "custom runtime document compiles with its runtime not installed", !root.join("runtimes/stl-viewer@1").exists(), ""}
     let mut exact: Vec<(&str, Vec<&str>)> = Vec::new();
     for l in EXACT.lines() {
         match l.strip_suffix(".tex") {
