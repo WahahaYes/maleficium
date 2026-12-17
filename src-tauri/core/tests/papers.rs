@@ -108,6 +108,71 @@ liveeq|eq-2|||inline|
 param|eq-2|x|1|0|10|1|0|1
 result|eq-2|1|2|0.00|ln(x)";
 
+/// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
+const PG: &str = "fig-model model model@1 fig:model
+fig-model-pose model model@1 fig:model-pose
+fig-video video video@1 fig:video
+fig-video-remote video video@1 fig:video-remote
+tab-results table table@1 tab:results
+fig-chart chart chart@1 fig:chart
+fig-chart-split chart chart@1 fig:chart-split
+fig-chart-styled chart chart@1 fig:chart-styled
+fig-plotly-tradeoff plotly plotly@1 fig:plotly-tradeoff
+fig-plotly-latency plotly plotly@1 fig:plotly-latency
+fig-html html - fig:html
+fig-bridge html - fig:bridge
+fig-framed html - fig:framed
+fig-wave custom wave@1 fig:wave
+chart-bare chart chart@1 -
+chart-inline chart chart@1 -
+fig-pair-a chart chart@1 -
+fig-pair-b chart chart@1 -
+fig-cutoff chart chart@1 fig:cutoff
+fig-smooth custom smooth@1 fig:smooth
+fig-kernel custom chart-kernel@1 fig:kernel
+fig-lag custom lag-readout@1 fig:lag
+fig-steps chart chart@1 fig:steps";
+
+/// More of what the playground's widget list says, by id: each field as
+/// given (null: absent); `options` lists keys that must hold these values
+/// (`*`: any value).
+const PG_LIST: &str = r##"{
+"fig-model": {"sources": [{"role": "model", "path": "models/mesh.glb"}]},
+"fig-model-pose": {"sources": [{"role": "model", "path": "models/mesh.glb"}], "options": {"size": "640x480", "background": "#ffffff", "camera": "*"}},
+"fig-video": {"options": {"loop": "true", "muted": "true"}},
+"fig-video-remote": {"options": {"remote": "https://example.org/media/clip.mp4", "sha256": "20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738", "at": "1"}},
+"tab-results": {"options": {"pdfrows": "3", "sort": "accuracy desc", "filter": "ours", "columns": "method;accuracy;latency", "format": "accuracy=fixed:2;latency=fixed:0", "maxrows": "3"}},
+"fig-chart": {"options": {"scale": "2"}},
+"fig-plotly-tradeoff": {"options": {"scale": "2"}},
+"fig-chart-split": {"sources": [{"role": "spec", "path": "charts/compare.vl.json"}, {"role": "data", "path": "data/accuracy.csv"}, {"role": "data", "path": "data/latency.csv"}]},
+"fig-chart-styled": {"poster": "figures/chart-poster.png", "plate": "#FFF4E0", "options": {"width": "*"}},
+"fig-wave": {"sources": [{"role": "greeting", "path": "words/greeting.txt"}], "plate": "#1A1233", "options": {"width": "*"}},
+"fig-smooth": {"sources": [{"role": "data", "path": "data/loss.csv"}]},
+"fig-kernel": {"sources": [{"role": "spec", "path": "charts/kernel.vl.json"}]},
+"fig-lag": {"sources": []},
+"fig-html": {"sources": [{"role": "bundle", "path": "widgets/demo/"}], "csp": {"connectDomains": ["https://example.org"], "resourceDomains": [], "frameDomains": []}},
+"fig-framed": {"csp": {"connectDomains": [], "resourceDomains": ["https://cdn.example.org"], "frameDomains": ["https://example.org"]}},
+"fig-bridge": {"poster": "figures/bridge-poster.png"},
+"chart-bare": {"label": null},
+"chart-inline": {"label": null},
+"fig-pair-a": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]},
+"fig-pair-b": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]}
+}"##;
+
+/// The playground's live equations, then its document params, docrefs and binds.
+const PG_SIDECAR: &str = "liveeq: eq-binary-entropy eq-parabola eq-margin eq-gap eq-lag
+docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80
+docref|eq-margin|cutoff
+docref|eq-gap|cutoff
+bind|fig-cutoff|cutoff|cutoff
+docparam|window|5|1|25|1|0|5
+docref|eq-lag|window
+bind|fig-smooth|window|window
+bind|fig-smooth|steps|steps
+bind|fig-kernel|window|window
+bind|fig-lag|window|window
+bind|fig-steps|brush|steps";
+
 const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
 const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
 
@@ -225,15 +290,19 @@ fn lines_of<'a>(sidecar: &'a str, kinds: &[&str]) -> Vec<&'a str> {
 fn fixture_papers() {
     let engine = std::env::var_os("MFW_ENGINE").unwrap_or_default();
     assert!(
-        !engine.is_empty(),
-        "set MFW_ENGINE to the engine (make test-papers does)"
+        !engine.is_empty() && std::env::var_os("SOURCE_DATE_EPOCH").is_some(),
+        "set MFW_ENGINE to the engine and SOURCE_DATE_EPOCH (make test-papers does)"
     );
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (scratch, bundles) = (
         tmp.join("papers"),
         tmp.parent().unwrap().join("papers-bundles"),
     );
-    let roots = [scratch.join("proj"), scratch.join("vectors")];
+    let roots = [
+        scratch.join("proj"),
+        scratch.join("vectors"),
+        scratch.join("playground"),
+    ];
     for d in [&scratch, &bundles] {
         if d.exists() {
             std::fs::remove_dir_all(d).unwrap();
@@ -257,6 +326,7 @@ fn fixture_papers() {
     let mut c = Vec::new();
     interactive(&mut c, &cx, &roots[0], &bundles);
     vectors(&mut c, &cx, &roots[1]);
+    playground(&mut c, &cx, &roots[2], &bundles.join("playground"));
     assert!(c.is_empty(), "{} checks failed:\n{}", c.len(), c.join("\n"));
 }
 
@@ -653,6 +723,172 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
                 .is_some_and(|(_, b)| b.starts_with("<main>"));
         check! {c, format!("{rel}: {name} keeps the host's anchors"), anchors, page.get(..400)}
     }
+}
+
+/// The playground paper (e2e/fixtures/playground): it compiles clean with
+/// its bibliography, its sidecar, pdf and widget list say what the paper
+/// does, and its single-file export goes to `dir` for article-run.mjs and
+/// article-frame-run.mjs.
+fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
+    walk(&repo().join("e2e/fixtures/playground"), Some(root));
+    std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
+    let before = walk(root, None);
+    maleficium_core::grant_root(cx, "pg", &root.to_string_lossy()).unwrap();
+    let (r, text) = compile(cx, "pg", "main.tex");
+    check! {c, "playground compiles", r.failure.is_none() && r.pdf_url.is_some(), text}
+    let out = out(cx, "pg", "main.tex");
+    let log = read(&out, "log");
+    let undefined = regex::Regex::new(r"(Reference|Citation).*undefined|(?m)^! ").unwrap();
+    check! {c, "playground: no undefined references and no TeX errors", !undefined.is_match(&log), log}
+
+    let sidecar = read(&out, "mfw");
+    let rows: Vec<Vec<&str>> = lines_of(&sidecar, &["widget"])
+        .iter()
+        .map(|l| l.split('|').collect())
+        .collect();
+    let ids: Vec<&str> = PG.lines().filter_map(|l| l.split(' ').next()).collect();
+    let mut got: Vec<&str> = rows.iter().map(|w| w[1]).collect();
+    got.sort();
+    let mut want = ids.clone();
+    want.sort();
+    check! {c, "playground: the sidecar lists every widget, each with alt text", sidecar.starts_with("mfw 1\n") && got == want && rows.iter().all(|w| w.len() == 11 && !w[10].trim().is_empty()), rows}
+    let leqs: Vec<&str> = lines_of(&sidecar, &["liveeq"])
+        .iter()
+        .filter_map(|l| l.split('|').nth(1))
+        .collect();
+    let (eqs, docs) = PG_SIDECAR.split_once('\n').unwrap();
+    check! {c, "playground: the sidecar records the live equations", leqs.join(" ") == eqs.trim_start_matches("liveeq: "), leqs}
+    check! {c, "playground: the sidecar records the document params, their binds and the equations using them", lines_of(&sidecar, &["docparam", "bind", "docref"]).join("\n") == docs, sidecar}
+
+    let (named, links) = annotations(&out.with_extension("pdf"));
+    let mut marks: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
+    marks.sort();
+    check! {c, "playground: the pdf carries one annotation per widget and no text links", marks == want && !links, marks}
+
+    let wl = widgets::listed(cx, "pg", path("main.tex"))
+        .map(|l| l.widgets)
+        .unwrap_or_default();
+    let types: std::collections::BTreeSet<&str> = wl.iter().map(|w| w.kind.name()).collect();
+    check! {c, "playground: the widget list covers all seven types", types.into_iter().eq(["chart", "custom", "html", "model", "plotly", "table", "video"]), wl}
+    check! {c, "playground: the widget list follows the pdf, page by page, with well-formed rects", wl.is_sorted_by_key(|w| w.page) && wl.iter().all(|w| w.page >= 1 && w.rect.x0 < w.rect.x1 && w.rect.y0 < w.rect.y1), wl}
+    let by: HashMap<&str, serde_json::Value> = wl
+        .iter()
+        .map(|w| (w.id.as_str(), serde_json::to_value(w).unwrap()))
+        .collect();
+    let extra: HashMap<String, serde_json::Value> = serde_json::from_str(PG_LIST).unwrap();
+    for l in PG.lines() {
+        let [id, kind, runtime, label] = l.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{l}");
+        };
+        // The sidecar: a widget with no label of its own records no figure
+        // (a pre-caption subfigure's list entry takes its float's).
+        let side = |v: &'static str| if v == "-" { "" } else { v };
+        let row = rows.iter().find(|w| w[1] == id);
+        let recorded = row.is_some_and(|w| {
+            listed_type(w) == kind
+                && w[3] == side(runtime)
+                && w[4] == side(label)
+                && (label != "-" || w[5].is_empty())
+        });
+        check! {c, format!("playground: {id}'s sidecar line records its type, runtime, label and figure"), recorded, row}
+        let runtime = (runtime != "-").then_some(runtime);
+        let mut want = json!({"type": kind, "runtime": runtime});
+        want.as_object_mut().unwrap().extend(
+            extra
+                .get(id)
+                .and_then(|e| e.as_object())
+                .cloned()
+                .unwrap_or_default(),
+        );
+        let w = by.get(id).cloned().unwrap_or_default();
+        let bad: Vec<&String> = want
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, v)| match k.as_str() {
+                "options" => v.as_object().unwrap().iter().any(|(ok, ov)| {
+                    !w["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|o| o["key"] == ok.as_str() && (ov == "*" || o["value"] == *ov))
+                }),
+                _ => w[k.as_str()] != **v,
+            })
+            .map(|(k, _)| k)
+            .collect();
+        check! {c, format!("playground: {id} is listed as the paper says"), bad.is_empty(), (bad, w)}
+    }
+    let fig = |id: &str| by.get(id).map(|w| w["figure"].is_string());
+    let captioned = [
+        "fig-model",
+        "fig-video",
+        "fig-chart",
+        "fig-plotly-tradeoff",
+        "fig-plotly-latency",
+        "fig-html",
+    ];
+    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
+    let csp: Vec<&str> = by
+        .iter()
+        .filter(|(_, w)| !w["csp"].is_null())
+        .map(|(id, _)| *id)
+        .collect();
+    check! {c, "playground: origins stay with the widgets that declare them", csp.len() == 2, csp}
+    let camera = by.get("fig-model-pose").and_then(|w| {
+        w["options"]
+            .as_array()?
+            .iter()
+            .find(|o| o["key"] == "camera")?["value"]
+            .as_str()
+            .map(|v| v.split(' ').count())
+    });
+    check! {c, "playground: the posed model's camera is a 4x4 matrix", camera == Some(16), camera}
+    let rect = |id: &str| {
+        wl.iter()
+            .find(|w| w.id == id)
+            .map(|w| (w.page, w.rect.x0, w.rect.x1))
+    };
+    let side = matches!((rect("fig-pair-a"), rect("fig-pair-b")), (Some((p, a0, a1)), Some((q, b0, b1))) if p == q && (a1 <= b0 || b1 <= a0));
+    check! {c, "playground: subfigure widgets sit side by side", side, (rect("fig-pair-a"), rect("fig-pair-b"))}
+
+    let txt = std::process::Command::new("mutool")
+        .args(["draw", "-F", "txt", "-o", "-"])
+        .arg(out.with_extension("pdf"))
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let printed = [
+        "theory of communication",
+        "[1]",
+        "ours-base",
+        "First panel",
+        "Second panel",
+        "Left panel",
+        "Right panel",
+    ];
+    let absent = [
+        "ours-large",
+        "example.org/papers/playground",
+        "Interactive version",
+    ];
+    check! {c, "playground: the pdf text has its bibliography, pdfrows rows and subfigure captions, and no bundle url or mark", printed.iter().all(|t| txt.to_lowercase().contains(&t.to_lowercase())) && !absent.iter().any(|t| txt.contains(t)), txt}
+
+    std::fs::create_dir_all(dir).unwrap();
+    let single = dir.join("single.html");
+    let e = bundle::export_bundle(
+        cx,
+        "pg",
+        path("main.tex"),
+        &single.to_string_lossy(),
+        BundleProfile::SingleFile,
+        None,
+    );
+    check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
+    let poster_cache = root.join(".maleficium");
+    let mut after = walk(root, None);
+    after.retain(|p, _| !p.starts_with(&poster_cache));
+    check! {c, "playground: no project writes apart from the poster cache", after == before, after.keys()}
 }
 
 #[derive(Deserialize)]
