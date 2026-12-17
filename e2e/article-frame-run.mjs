@@ -11,7 +11,7 @@
 //
 //   node e2e/article-frame-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
-// e2e/playground-run.sh exports the bundle and calls this with it.
+// make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
 import { chromium, firefox, webkit } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

@@ -10,13 +10,13 @@ Each script's header comment or docstring says what it proves, what it needs, an
 
 Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `make fetch-engine` to have run.
 
-`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`src-tauri/core/tests/papers.rs`, bundles in `target/papers-bundles/`), with the sample runtimes installed, runs `reader-run.mjs` and `wasm-cells.mjs` over them, then `papers-run.py --brief`.
+`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`src-tauri/core/tests/papers.rs`, bundles in `target/papers-bundles/`), with the sample runtimes installed, runs `reader-run.mjs` and `wasm-cells.mjs` over them and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's bundle (`fixtures/playground/`), then `papers-run.py --brief`.
 
 ## Display
 
 Harnesses that open the app or a webview start their own Xvfb display, so they run beside a dev app. Their headers name the display and port variables to move them. `package-smoke.py` on Linux runs under Xvfb in Docker.
 
-The browser suites run headless, but headless Firefox has no WebGL without a display. Run them under `xvfb-run -a` on a machine with no display, as `scripts/ci-e2e.sh` does.
+The browser suites run headless, but headless Firefox has no WebGL without a display. Run them under `xvfb-run -a` on a machine with no display, as the `papers` job in `build.yml` runs `make test-papers`.
 
 ## In CI
 
