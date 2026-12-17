@@ -1,0 +1,26 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "params": [{ "name": "at", "value": 0 }],
+  "data": {
+    "values": [
+      { "i": 0, "v": 3 },
+      { "i": 1, "v": 5 },
+      { "i": 2, "v": 4 },
+      { "i": 3, "v": 8 },
+      { "i": 4, "v": 6 }
+    ]
+  },
+  "layer": [
+    {
+      "mark": "line",
+      "encoding": {
+        "x": { "field": "i", "type": "quantitative" },
+        "y": { "field": "v", "type": "quantitative" }
+      }
+    },
+    {
+      "mark": { "type": "rule", "color": "#2A78D6" },
+      "encoding": { "x": { "datum": { "expr": "at" }, "type": "quantitative" } }
+    }
+  ]
+}

@@ -15,11 +15,11 @@
 //
 //   node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]
 //
-// e2e/export-run.sh produces both bundles and calls this with them. Needs a
+// make test-papers exports the bundles (tests/papers.rs) and calls this with them. Needs a
 // browser for playwright-core (npx playwright-core install firefox chromium webkit).
 //
 // With --embed-single, --embed-folder, --embed-ports A,B,U, --cert and --key it
-// also runs the declared-origin cells over the two-widget embed variant:
+// also runs the declared-origin cells over the html-origins paper:
 // three https listeners on 127.0.0.1 (one self-signed certificate, which the
 // browser context is told to accept) play fig-embed's widget.json origin (A),
 // fig-macro's macro-option origin (B) and an origin nobody declared (U).
@@ -44,12 +44,8 @@ const customProof = arg('--custom-proof');
 const customProofBad = arg('--custom-proof-bad');
 const kitSingle = arg('--kit-single');
 const kitFolder = arg('--kit-folder');
-const kitRealSingle = arg('--kit-real-single');
-const kitRealFolder = arg('--kit-real-folder');
 const paramsSingle = arg('--params-single');
 const paramsFolder = arg('--params-folder');
-const selectionsSingle = arg('--selections-single');
-const selectionsFolder = arg('--selections-folder');
 const extendsProof = arg('--extends-proof');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
@@ -674,9 +670,9 @@ check(
 await fF.close();
 
 // ---- custom runtimes: one live widget, one fallback poster ----
-// --custom-proof points at a proof bundle (bundle/tests.rs regenerates it
-// with MALEFICIUM_RUNTIME_PROOF set): heatmap@1 approved and live,
-// stl-viewer@1 missing and poster-only.
+// --custom-proof points at the runtime paper's single-file bundle
+// (tests/papers.rs exports it): heatmap@1 approved and live, stl-viewer@1
+// missing and poster-only.
 if (customProof) {
   const proofHtml = readFileSync(customProof, 'utf8');
   const proofManifest = JSON.parse(
@@ -710,8 +706,6 @@ if (customProof) {
   const page = await ctx.newPage();
   await page.goto(`${proof.origin}/`);
   await scrollThrough(page);
-  // The proof carries the whole playground sidecar: only two widgets are
-  // custom (heatmap@1 live, stl-viewer@1 fallback), the rest are built-ins.
   const heatW = proofManifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
   const stlW = proofManifest.widgets.find((w) => w.runtime === 'stl-viewer@1') ?? {};
   const heatId = heatW.id;
@@ -765,17 +759,16 @@ if (customProof) {
 }
 
 // ---- kit delivery: modules spliced into each widget at mount ----
-// --kit-single and --kit-folder point at the same paper exported both ways
-// (bundle/tests.rs writes them with MALEFICIUM_KIT_PROOF set): two custom
-// widgets whose runtimes list kit modules (controls and axes; axes and
-// tooltip), where axes reads scales, and the built-ins on theirs (table@1
-// on table, model@1 on scene3d, video@1 on layout). The bundle stores each module once;
-// at mount the reader splices each widget's modules, dependencies first,
-// as inline classic scripts ahead of the widget's own, in the folder too
-// (which then mounts from a fetched document), with no CSP violation.
-// --kit-real-single and --kit-real-folder are that paper over the kit this
-// build embeds: the stored bytes are embed-runtime/built/kit's, once each,
-// and axes draws ticks through the scales spliced before it.
+// --kit-single and --kit-folder point at the kit paper exported
+// both ways (tests/papers.rs): two custom widgets whose runtimes list kit
+// modules (controls and axes; axes and tooltip), where axes reads scales,
+// and the built-ins on theirs (table@1 on table, model@1 on scene3d,
+// video@1 on layout). The bundle stores each module of the kit this build
+// embeds once (embed-runtime/built/kit's bytes); at mount the reader
+// splices each widget's modules, dependencies first, as inline classic
+// scripts ahead of the widget's own, in the folder too (which then mounts
+// from a fetched document), with no CSP violation, and axes draws ticks
+// through the scales spliced before it.
 const kitExpected = {
   'fig-chart': ['controls', 'scales', 'axes'],
   'fig-demo': ['scales', 'axes', 'tooltip'],
@@ -783,37 +776,30 @@ const kitExpected = {
   'fig-mesh': ['scene3d'],
   'fig-clip': ['layout'],
 };
-// The built-ins: a synthetic module cannot run them, so there they only splice.
-const kitBuiltins = ['tab-results', 'fig-mesh', 'fig-clip'];
 const kitModules = ['axes', 'controls', 'layout', 'scales', 'scene3d', 'table', 'tooltip'];
 const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
-const kitProofs = [];
-if (kitSingle && kitFolder) kitProofs.push(['kit', kitSingle, kitFolder, false]);
-if (kitRealSingle && kitRealFolder)
-  kitProofs.push(['kit real', kitRealSingle, kitRealFolder, true]);
-for (const [proof, single, folder, real] of kitProofs) {
-  if (real) {
-    const html = readFileSync(single, 'utf8');
-    const island = JSON.parse(
-      /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
-    );
-    const once = kitModules.map((n) => {
-      const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
-      const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
-      return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
-    });
-    check(
-      `${proof}: the single file holds each built module once`,
-      Object.keys(island).sort().join() === kitModules.join() &&
-        once.every(([, same, count]) => same && count === 1),
-      JSON.stringify(once),
-    );
-    check(
-      `${proof}: the folder stores each built module as its own file`,
-      once.every(([, , , same]) => same),
-      JSON.stringify(once),
-    );
-  }
+if (kitSingle && kitFolder) {
+  const [proof, single, folder] = ['kit', kitSingle, kitFolder];
+  const html = readFileSync(single, 'utf8');
+  const island = JSON.parse(
+    /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
+  );
+  const once = kitModules.map((n) => {
+    const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
+    const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
+    return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
+  });
+  check(
+    `${proof}: the single file holds each built module once`,
+    Object.keys(island).sort().join() === kitModules.join() &&
+      once.every(([, same, count]) => same && count === 1),
+    JSON.stringify(once),
+  );
+  check(
+    `${proof}: the folder stores each built module as its own file`,
+    once.every(([, , , same]) => same),
+    JSON.stringify(once),
+  );
   for (const [label, root, file] of [
     ['single-file', join(single, '..'), single],
     ['folder', folder, join(folder, 'index.html')],
@@ -832,7 +818,7 @@ for (const [proof, single, folder, real] of kitProofs) {
     await scrollThrough(page);
     const settled = await until(async () => {
       const s = await inspect(page);
-      const live = Object.keys(kitExpected).filter((id) => real || !kitBuiltins.includes(id));
+      const live = Object.keys(kitExpected);
       const mine = s.order.map((id, i) => [id, s.frames[i]]).filter(([id]) => live.includes(id));
       return mine.length === live.length && mine.every(([, f]) => f.live) ? s : null;
     });
@@ -858,7 +844,6 @@ for (const [proof, single, folder, real] of kitProofs) {
           }
           return {
             mkit: Object.keys(mkit),
-            seen: Object.fromEntries(Object.entries(mkit).map(([k, v]) => [k, v.seen])),
             exports: Object.fromEntries(
               Object.entries(mkit).map(([k, v]) => [k, Object.keys(v).length]),
             ),
@@ -880,26 +865,18 @@ for (const [proof, single, folder, real] of kitProofs) {
         ),
       JSON.stringify(names),
     );
-    if (real) {
-      check(
-        `${proof} ${label}: every spliced module exports its api`,
-        spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
-        JSON.stringify(spliced.map((g) => g.exports)),
-      );
-      check(
-        `${proof} ${label}: axes draws ticks through the spliced scales`,
-        spliced.every(
-          (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
-        ),
-        JSON.stringify(spliced.map((g) => g.ticks)),
-      );
-    } else {
-      check(
-        `${proof} ${label}: a module finds its dependencies already spliced`,
-        spliced.every((g) => g.mkit.every((n, i) => g.seen[n] === g.mkit.slice(0, i).join(','))),
-        JSON.stringify(spliced.map((g) => g.seen)),
-      );
-    }
+    check(
+      `${proof} ${label}: every spliced module exports its api`,
+      spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
+      JSON.stringify(spliced.map((g) => g.exports)),
+    );
+    check(
+      `${proof} ${label}: axes draws ticks through the spliced scales`,
+      spliced.every(
+        (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
+      ),
+      JSON.stringify(spliced.map((g) => g.ticks)),
+    );
     check(
       `${proof} ${label}: the modules come before the widget's own scripts`,
       spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
@@ -921,9 +898,8 @@ for (const [proof, single, folder, real] of kitProofs) {
 }
 
 // ---- widget-owned params: one widget's slider drives another ----
-// --params-single and --params-folder are one paper exported both ways
-// (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set): fig-demo
-// runs series@1 and takes over the paper's `cursor` (default 2, shown in
+// --params-single and --params-folder are the params paper exported both
+// ways (tests/papers.rs): fig-demo runs series@1 and takes over the paper's `cursor` (default 2, shown in
 // the text) with its own param `at`; fig-chart, a chart@1 whose spec draws
 // a rule at its `at`, follows it. Moving the series slider moves the
 // chart's rule and the text; the chart's own frame cannot set the param.
@@ -1017,18 +993,16 @@ if (paramsSingle && paramsFolder) {
 }
 
 // ---- shared selections: a brush in one widget highlights another ----
-// --selections-single and --selections-folder are one paper exported both
-// ways (bundle/tests.rs writes them with MALEFICIUM_PARAMS_PROOF set):
-// fig-demo runs series@1, whose kit brush sets the interval selection
-// `window` (its local `span`); fig-chart, a chart@1 whose spec colours the
+// The params paper again: fig-demo's series@1 kit brush sets the interval
+// selection `window` (its local `span`); fig-brush, a chart@1 whose spec colours the
 // points inside its plain param `brush`, binds the same selection. Dragging
 // across the series highlights the chart's points inside the range; a
 // click clears it.
-if (selectionsSingle && selectionsFolder) {
+if (paramsSingle && paramsFolder) {
   const HOT = '#d62a2a';
   for (const [label, root, file] of [
-    ['single-file', join(selectionsSingle, '..'), selectionsSingle],
-    ['folder', selectionsFolder, join(selectionsFolder, 'index.html')],
+    ['single-file', join(paramsSingle, '..'), paramsSingle],
+    ['folder', paramsFolder, join(paramsFolder, 'index.html')],
   ]) {
     const site = await host(root, file);
     // Tall enough that the series is wholly on screen to drag across.
@@ -1047,7 +1021,7 @@ if (selectionsSingle && selectionsFolder) {
       const s = await inspect(page);
       const mine = s.order
         .map((id, i) => [id, s.frames[i]])
-        .filter(([id]) => id === 'fig-demo' || id === 'fig-chart');
+        .filter(([id]) => id === 'fig-demo' || id === 'fig-brush');
       return mine.length === 2 && mine.every(([, f]) => f.live) ? s : null;
     });
     check(`selections ${label}: the series and the chart reach live`, !!settled);
@@ -1108,8 +1082,8 @@ if (selectionsSingle && selectionsFolder) {
 }
 
 // ---- extends: chart@1 with its tooltip replaced ----
-// --extends-proof is a single-file bundle (bundle/tests.rs writes it with
-// MALEFICIUM_EXTENDS_PROOF set) whose chart runs chart-tip@1: chart@1's
+// --extends-proof is the extends paper's single-file bundle
+// (tests/papers.rs), whose chart runs chart-tip@1: chart@1's
 // files and manifest with its own tooltip.js on top. The chart draws as
 // chart@1 does, and hovering a mark shows the extender's tooltip.
 if (extendsProof) {
@@ -1144,10 +1118,9 @@ if (extendsProof) {
 }
 
 // ---- custom runtimes, red: a scan-failed runtime is poster-only ----
-// --custom-proof-bad points at a proof bundle (bundle/tests.rs regenerates
-// it with MALEFICIUM_RUNTIME_PROOF_BAD set): bad-cdn@1 invalid and
-// poster-only, stl-viewer@1 missing and poster-only, no custom runtime
-// listed (only the built-ins). The scan error can never be approved: the page mounts no frame for
+// --custom-proof-bad points at the runtime-bad paper's single-file bundle
+// (tests/papers.rs): bad-cdn@1 invalid and poster-only, no custom runtime
+// listed. The scan error can never be approved: the page mounts no frame for
 // it, shows the note, and reports no CSP violation.
 if (customProofBad) {
   const badHtml = readFileSync(customProofBad, 'utf8');

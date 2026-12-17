@@ -2,10 +2,14 @@
 //! every paper compiles or fails naming its cause, the sidecar and the widget
 //! list read as the papers say, the live-equation vectors agree with l3fp, and
 //! the exportable papers export in both profiles into `target/papers-bundles/`
-//! with each converted widget placeholder joined to its record.
+//! with each converted widget placeholder joined to its record and the
+//! runtime warnings they expect, over the sample runtimes installed and approved.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleProfile, BundleWarningKind};
+use maleficium_core::widget_approval::{
+    RuntimeDecision, RuntimeDecisionParams, check_runtime, decide_runtime,
+};
 use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
 use maleficium_core::{Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of};
 use maleficium_events::{CompileLine, CompileReport};
@@ -70,11 +74,28 @@ bad-param.tex: camera";
 
 /// The papers that export, by stem; posters.tex (poster-run's paper, whose
 /// test-only runtimes do not export) only compiles.
-const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags";
+const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
+    runtime-bad kit wasm params extends html-origins";
+
+/// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
+const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
+runtime-noposter: runtime stl-viewer@1 is not installed
+runtime-bad: runtime bad-cdn@1 is invalid (";
+
+/// The sample runtimes installed in the project, with the kit modules the
+/// kit paper has them list, and the paper approving each live one.
+const RUNTIMES: [(&str, &[&str], &str); 5] = [
+    ("heatmap@1", &["controls", "axes"], "runtime.tex"),
+    ("wasm-sum@1", &["axes", "tooltip"], "wasm.tex"),
+    ("series@1", &[], "params.tex"),
+    ("chart-tip@1", &[], "extends.tex"),
+    ("bad-cdn@1", &[], ""),
+];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
 const EXACT: &str = r"runtime.tex
 widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
+widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
 runtime-noposter.tex
 widget|fig-noposter|custom|stl-viewer@1|||house||primary=models/mesh.glb|height=170.71652pt|Orbitable flange
 liveeq.tex
@@ -243,6 +264,23 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
+    for (r, kit, _) in RUNTIMES {
+        let dir = root.join("runtimes").join(r);
+        std::fs::create_dir_all(&dir).unwrap();
+        walk(&repo().join("embed-runtime/samples").join(r), Some(&dir));
+        if !kit.is_empty() {
+            let json = dir.join("runtime.json");
+            let mut m: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+            m["contract"] = 3.into();
+            m["kit"] = serde_json::json!({"version": "m-kit@1", "modules": kit});
+            std::fs::write(&json, m.to_string()).unwrap();
+        }
+    }
+    // A committed widget.json may not name loopback (necro): html-origins'
+    // fig-embed declares its origin here.
+    let embed = r#"{"csp": {"frameDomains": ["https://127.0.0.1:47601"]}}"#;
+    std::fs::write(root.join("widgets/embed/widget.json"), embed).unwrap();
     let before = walk(root, None);
     let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
@@ -287,7 +325,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("{rel} names the cause"), text.contains(want), text}
         check! {c, format!("{rel} writes no pdf"), r.pdf_url.is_none(), r.pdf_url}
     }
-    check! {c, "custom runtime document compiles with no runtimes/ folder", !root.join("runtimes").exists(), ""}
+    check! {c, "custom runtime document compiles with its runtime not installed", !root.join("runtimes/stl-viewer@1").exists(), ""}
     let mut exact: Vec<(&str, Vec<&str>)> = Vec::new();
     for l in EXACT.lines() {
         match l.strip_suffix(".tex") {
@@ -341,6 +379,30 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
     }
 
+    // The declared frame origins reach the widget list, each widget its own.
+    let origins: Vec<_> = list(cx, "html-origins.tex")
+        .map(|l| l.widgets)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|w| w.csp.map(|p| p.frame_domains))
+        .collect();
+    let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
+    check! {c, "the widget list carries each widget's own declared origins", origins == want, origins}
+
+    // The user approves the runtimes the live papers run; bad-cdn@1 cannot be.
+    for (r, _, rel) in RUNTIMES.into_iter().filter(|x| !x.2.is_empty()) {
+        let d = check_runtime(cx, IP, r, &[]).and_then(|k| {
+            let p = RuntimeDecisionParams {
+                root_id: IP.into(),
+                main_rel: rel.into(),
+                runtime: r.into(),
+                digest: k.snapshot.digest,
+                decision: RuntimeDecision::Approved,
+            };
+            decide_runtime(cx, &p)
+        });
+        check! {c, format!("approve {r}"), d.is_ok(), d}
+    }
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
@@ -444,7 +506,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
-/// placeholder must join a widget record.
+/// placeholder must join a widget record, and the runtime warnings are WARNS'.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
@@ -469,6 +531,16 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
                 .any(|w| w.kind == BundleWarningKind::WidgetJoin)
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
+        let warns: Vec<&str> = r
+            .iter()
+            .flat_map(|r| &r.warnings)
+            .filter(|w| w.kind == BundleWarningKind::Runtime)
+            .map(|w| w.message.as_str())
+            .collect();
+        let want: Vec<&str> = table(WARNS).filter(|w| w.0 == stem).map(|w| w.1).collect();
+        let warned =
+            warns.len() == want.len() && warns.iter().zip(&want).all(|(g, w)| g.contains(w));
+        check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
         check! {c, format!("{rel}: {name} converted placeholders join the widget records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
     }

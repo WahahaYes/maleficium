@@ -1,0 +1,14 @@
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\begin{document}
+% series@1 takes over the paper's cursor with its param at and shares its
+% brush span as the selection window; fig-chart follows the cursor,
+% fig-brush the window.
+The cursor sits at \maleficiumparam{cursor}{2}[0,4,1].
+\interactiveruntime[runtime=series@1, poster=figures/demo.png, height=5cm, id=fig-demo,
+  alt={A series with a cursor}, bind={at=cursor, span=window}]{data/series.csv}
+\interactiveruntime[runtime=chart@1, poster=figures/chart.png, height=4cm, id=fig-chart,
+  alt={The cursor on a chart}, bind={at=cursor}]{charts/cursor.vl.json}
+\interactiveruntime[runtime=chart@1, poster=figures/chart.png, height=4cm, id=fig-brush,
+  alt={The window on a chart}, bind={brush=window}]{charts/brush.vl.json}
+\end{document}

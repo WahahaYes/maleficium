@@ -1,0 +1,6 @@
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\begin{document}
+% bad-cdn@1 loads a remote script: installed, never approvable, poster-only.
+\interactiveruntime[runtime=bad-cdn@1, poster=figures/chart.png, height=5cm, id=fig-chart, alt={Ablation chart}]{data/grid.csv}
+\end{document}

@@ -1,12 +1,11 @@
-// WASM reader cells (contract 2): a proof bundle with one WASM-declaring
-// custom runtime (wasm-sum@1, live with 'wasm-unsafe-eval') and one plain
-// control (heatmap@1, live without it) is loaded in one engine:
+// WASM reader cells (contract 2): the wasm paper's single-file bundle, one
+// WASM-declaring custom runtime (wasm-sum@1, live with 'wasm-unsafe-eval')
+// and one plain control (heatmap@1, live without it), loaded in one engine:
 //
-//   node e2e/wasm-cells.mjs --proof <proof.html> --browser chromium|firefox|webkit
+//   node e2e/wasm-cells.mjs --proof <single.html> --browser chromium|firefox|webkit
 //
-// e2e/export-run.sh regenerates the proof (bundle/tests.rs writes it with
-// MALEFICIUM_WASM_PROOF set) and runs this in all three engines. Needs a
-// browser for playwright-core (npx playwright-core install ...).
+// make test-papers exports it (tests/papers.rs) and runs this in all three
+// engines. Needs a browser for playwright-core (npx playwright-core install ...).
 //
 // Cells: the declaring widget reaches live with its poster replaced, the
 // control reaches live, only its document carries the token, the reader
