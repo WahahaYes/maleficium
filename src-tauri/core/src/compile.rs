@@ -718,17 +718,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn a_missing_biber_is_named_with_the_bibtex_workaround() {
-        let text = failure_text(&failed(tool("biber")));
-        assert!(text.starts_with("biber is not installed"), "{text}");
-        assert!(
-            text.contains("\\usepackage[backend=bibtex]{biblatex}"),
-            "{text}"
-        );
-        assert!(!text.contains("bundled tectonic failed"), "{text}");
-    }
-
     fn not_in_bundle(file: &str) -> Option<MissingDependency> {
         Some(MissingDependency {
             file: Some(file.into()),
@@ -737,7 +726,17 @@ mod tests {
     }
 
     #[test]
-    fn a_package_the_bundle_lacks_names_the_file_and_the_project_folder() {
+    fn a_failure_names_what_is_missing_or_keeps_the_engine_stderr() {
+        let biber = failure_text(&failed(tool("biber")));
+        assert!(biber.starts_with("biber is not installed"), "{biber}");
+        assert!(biber.contains("\\usepackage[backend=bibtex]{biblatex}"));
+        assert!(!biber.contains("bundled tectonic failed"), "{biber}");
+        let xindy = failure_text(&failed(tool("xindy")));
+        assert!(xindy.starts_with("xindy is not installed"), "{xindy}");
+        assert_eq!(
+            failure_text(&failed(None)),
+            "bundled tectonic failed: error: No such file or directory (os error 2)"
+        );
         for file in ["maleficium-interactive.sty", "myclass.cls"] {
             assert_eq!(
                 failure_text(&failed(not_in_bundle(file))),
@@ -749,27 +748,6 @@ mod tests {
         // Other support files the bundle lacks keep the engine's own text.
         let text = failure_text(&failed(not_in_bundle("nofont.tfm")));
         assert!(text.starts_with("bundled tectonic failed"), "{text}");
-    }
-
-    #[test]
-    fn another_missing_tool_is_named() {
-        let text = failure_text(&failed(tool("xindy")));
-        assert!(text.starts_with("xindy is not installed"), "{text}");
-    }
-
-    #[test]
-    fn other_failures_keep_the_engine_stderr() {
-        let text = failure_text(&failed(None));
-        assert_eq!(
-            text,
-            "bundled tectonic failed: error: No such file or directory (os error 2)"
-        );
-    }
-
-    #[test]
-    fn poll_unknown_job_fails() {
-        let cx = &Core::default();
-        assert!(poll(cx, "job-404", 10).is_err());
     }
 
     fn record(status: JobStatus) -> JobRecord {
@@ -828,12 +806,6 @@ mod tests {
     }
 
     #[test]
-    fn cancel_unknown_job_fails() {
-        let cx = &Core::default();
-        assert!(cancel(cx, "job-404").is_err());
-    }
-
-    #[test]
     fn cancel_of_a_settled_job_keeps_nothing_to_cancel() {
         // The worker sent its record: there is nothing left to stop.
         let cx = &Core::default();
@@ -889,38 +861,23 @@ mod tests {
     }
 
     #[test]
-    fn report_success_carries_the_pdf_path() {
-        let dir = std::path::Path::new("/tmp/paper");
-        let r = report(&outputs_at(dir), &compiled(JobStatus::Success), 120).unwrap();
+    fn a_report_carries_the_pdf_path_or_names_the_wait_and_a_cancel_is_an_error() {
+        let o = outputs_at(std::path::Path::new("/tmp/paper"));
+        let r = report(&o, &compiled(JobStatus::Success), 120).unwrap();
         assert_eq!(r.pdf_url, Some(String::from("/tmp/paper/out/main.pdf")));
         assert!(r.failure.is_none());
-    }
-
-    #[test]
-    fn report_timeout_names_the_wait() {
-        let dir = std::path::Path::new("/tmp/paper");
-        let r = report(&outputs_at(dir), &compiled(JobStatus::TimedOut), 120).unwrap();
+        let r = report(&o, &compiled(JobStatus::TimedOut), 120).unwrap();
         assert!(r.pdf_url.is_none());
         assert!(r.message.contains("120s"));
+        assert!(report(&o, &compiled(JobStatus::Cancelled), 120).is_err());
     }
 
     #[test]
-    fn report_cancelled_is_an_error() {
-        let dir = std::path::Path::new("/tmp/paper");
-        assert!(report(&outputs_at(dir), &compiled(JobStatus::Cancelled), 120).is_err());
-    }
-
-    #[test]
-    fn closures_serve_as_event_sinks() {
-        let mut seen = Vec::new();
-        let mut sink = |l: &maleficium_events::CompileLine| seen.push(l.text.clone());
-        let sink: &mut dyn EventSink = &mut sink;
-        sink.push(&maleficium_events::CompileLine {
-            stream: maleficium_events::CompileStream::Status,
-            text: String::from("hello"),
-            signal: None,
-        });
-        assert_eq!(seen, ["hello"]);
+    fn unknown_jobs_and_a_cancel_with_nothing_running_fail() {
+        let cx = &Core::default();
+        assert!(poll(cx, "job-404", 10).is_err());
+        assert!(cancel(cx, "job-404").is_err());
+        assert!(cancel_current(cx).is_err());
     }
 
     #[test]
@@ -930,12 +887,6 @@ mod tests {
         let mut sink = |_: &maleficium_events::CompileLine| lines += 1;
         assert!(run_blocking(cx, "nope", Utf8UnixPath::new("main.tex"), &mut sink).is_err());
         assert_eq!(lines, 0);
-    }
-
-    #[test]
-    fn cancel_current_without_a_run_fails() {
-        let cx = &Core::default();
-        assert!(cancel_current(cx).is_err());
     }
 
     #[test]
