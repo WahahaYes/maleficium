@@ -96,17 +96,34 @@ jobs:
               - '.github/workflows/**'
               - '.github/actions/**'
             # What make test-papers reads: the runtime, the crates the papers
-            # compile and export through, the fixtures and the drivers.
+            # compile and export through (core and its path dependencies),
+            # the pins, the fixtures, the drivers and this job.
             papers:
               - 'embed-runtime/**'
               - 'src-tauri/core/**'
               - 'src-tauri/cli/**'
               - 'src-tauri/mcp/**'
+              - 'src-tauri/structure/**'
+              - 'src-tauri/events/**'
+              - 'src-tauri/index/**'
+              - 'src-tauri/tauri.conf.json'
+              - 'Cargo.lock'
+              - 'pins.toml'
+              - 'package-lock.json'
+              - 'scripts/fetch-engine.sh'
+              - 'scripts/engine-path.sh'
+              - 'scripts/pins.sh'
               - 'Makefile'
               - 'e2e/fixtures/**'
               - 'examples/**'
               - 'e2e/papers-run.py'
+              - 'e2e/mcp_client.py'
               - 'e2e/reader-run.mjs'
+              - 'e2e/wasm-cells.mjs'
+              - 'e2e/article-run.mjs'
+              - 'e2e/article-frame-run.mjs'
+              - '.github/workflows/build.yml'
+              - '.github/actions/**'
             # The interactive-papers suites: everything src covers, plus the
             # suites themselves, their fixture and the browser driver's pin.
             e2e:
@@ -419,12 +436,11 @@ jobs:
       - name: Papers-only system packages (uncached)
         run: sudo apt-get install -y --no-install-recommends mupdf-tools xvfb
       # The TeX bundle the papers compile against, fetched on first use and
-      # content-addressed by the pinned digest. The key carries the tectonic
-      # version too, so a toolchain bump starts a new entry instead of
-      # reusing a stale one; the prefix fallbacks let a bumped key still
-      # reuse the same bytes (a prefix hit saves under the new exact key,
-      # so the cache grows forward). A restored older bundle is safe: the
-      # engine records the digest it resolved and refetches on mismatch.
+      # content-addressed by the pinned digest, which is in the path. The
+      # key carries the tectonic version too, so a toolchain bump starts a
+      # new entry; the fallback restores the previous one when only tectonic
+      # moved (a restore matches only entries saved with the same path, so a
+      # new digest starts cold). Only this job saves it; e2e restores it.
       - name: TeX bundle key
         id: bundle-key
         run: |
@@ -438,9 +454,7 @@ jobs:
         with:
           path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
           key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
-          restore-keys: |
-            tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-
-            tex-bundle-
+          restore-keys: tex-bundle-
       - name: Papers
         run: xvfb-run -a make test-papers PAPERS_CACHE="$HOME/.cache"
       - name: TeX bundle cache save
@@ -490,6 +504,20 @@ jobs:
       # already ran apt-get update, so this resolves without another one.
       - name: E2E-only system packages (uncached)
         run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
+      - name: TeX bundle key
+        id: bundle-key
+        run: |
+          d=$(sh scripts/pins.sh bundle.digest)
+          t=$(sh scripts/pins.sh tectonic)
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+          echo "tectonic=$t" >> "$GITHUB_OUTPUT"
+      # The papers job's TeX bundle, restore-only.
+      - name: TeX bundle cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
+          key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
+          restore-keys: tex-bundle-
       - name: Interactive-papers suites
         env:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
