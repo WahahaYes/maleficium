@@ -9,7 +9,6 @@ pub mod builtins;
 pub mod bundle;
 pub mod compile;
 pub mod document;
-pub mod embeds;
 pub mod engine;
 pub mod eventlog;
 pub mod export;

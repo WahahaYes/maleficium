@@ -156,11 +156,9 @@ pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
 }
 
 /// `\interactiveruntime` writes a `custom` placeholder for every runtime,
-/// built-ins and video embeds included.
+/// built-ins included.
 fn placeholder_admits(placeholder: WidgetType, record: WidgetType) -> bool {
-    placeholder == record
-        || (placeholder == WidgetType::Custom
-            && (record.builtin().is_some() || record == WidgetType::Embed))
+    placeholder == record || (placeholder == WidgetType::Custom && record.builtin().is_some())
 }
 
 /// Pair the placeholders of `html` with `records` by order. Refuses a count

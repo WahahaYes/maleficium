@@ -28,10 +28,6 @@
 // single-file reader's frame-src is the union, so a per-widget wrapper
 // policy holds it). Copies of the bundles with each policy removed show
 // which layer holds (red controls).
-//
-// With --video-single and --video-folder it clicks a YouTube embed in each
-// profile, the provider answered by a stub: nothing is requested before the
-// click, and after it the reader's own frame loads the manifest's player.
 import { chromium, firefox, webkit } from 'playwright-core';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -55,8 +51,6 @@ const paramsFolder = arg('--params-folder');
 const selectionsSingle = arg('--selections-single');
 const selectionsFolder = arg('--selections-folder');
 const extendsProof = arg('--extends-proof');
-const videoSingle = arg('--video-single');
-const videoFolder = arg('--video-folder');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -1111,112 +1105,6 @@ if (selectionsSingle && selectionsFolder) {
     await ctx.close();
     site.server.close();
   }
-}
-
-// ---- video: a YouTube embed plays on a click, never before ----
-// --video-single and --video-folder are the pair bundle/tests.rs writes with
-// MALEFICIUM_VIDEO_PROOF set: fig-clip embeds a YouTube video. The provider
-// is a stub that records each request; its page marks itself so the cell
-// can see it ran in the frame the reader made.
-if (videoSingle && videoFolder) {
-  for (const [profile, root, index] of [
-    ['single-file', join(videoSingle, '..'), videoSingle],
-    ['folder', videoFolder, join(videoFolder, 'index.html')],
-  ]) {
-    const label = `video ${profile}`;
-    const site = await host(root, index);
-    const player = manifestOf(readFileSync(videoSingle, 'utf8')).widgets.find(
-      (w) => w.id === 'fig-clip',
-    )?.player;
-    const ctx = await browser.newContext();
-    const provider = [];
-    const elsewhere = [];
-    await ctx.route('**/*', (route) => {
-      const url = route.request().url();
-      if (url.startsWith('https://www.youtube-nocookie.com/')) {
-        provider.push(url);
-        return route.fulfill({
-          contentType: 'text/html',
-          body: '<!doctype html><title>stub</title><script>document.title = "stub ran"</script>',
-        });
-      }
-      if (!url.startsWith(site.origin)) elsewhere.push(url);
-      return route.continue();
-    });
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const fig = page.locator('figure[data-widget="fig-clip"]');
-    const before = await fig.evaluate((f) => ({
-      state: f.dataset.state,
-      frames: f.querySelectorAll('iframe').length,
-      poster: getComputedStyle(f.querySelector('.poster')).display !== 'none',
-      button: f.querySelector('button.m-play')?.getAttribute('aria-label') ?? null,
-    }));
-    check(
-      `${label}: before a click the poster shows with a play button and no frame`,
-      before.state === 'ready' && before.frames === 0 && before.poster && !!before.button,
-      JSON.stringify(before),
-    );
-    check(
-      `${label}: nothing is requested from the provider before a click`,
-      provider.length === 0,
-      provider.join(' '),
-    );
-    await fig.locator('button.m-play').click();
-    const frame = await until(
-      async () =>
-        page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
-    );
-    const after = await fig.evaluate((f) => {
-      const fr = f.querySelectorAll('iframe');
-      return {
-        count: fr.length,
-        src: fr[0]?.getAttribute('src'),
-        sandbox: fr[0]?.getAttribute('sandbox'),
-        referrer: fr[0]?.getAttribute('referrerpolicy'),
-        live: f.classList.contains('live'),
-        button: !!f.querySelector('button.m-play'),
-        focused: document.activeElement === fr[0],
-      };
-    });
-    check(
-      `${label}: the click mounts one frame on the manifest's player, focused`,
-      after.count === 1 &&
-        after.src === player &&
-        after.live &&
-        !after.button &&
-        after.focused &&
-        after.sandbox === 'allow-scripts allow-same-origin allow-popups allow-presentation' &&
-        after.referrer === 'strict-origin-when-cross-origin',
-      JSON.stringify({ ...after, player }),
-    );
-    check(
-      `${label}: the provider page loads and runs in that frame`,
-      !!frame &&
-        provider.length === 1 &&
-        (await until(async () => (await frame.title()) === 'stub ran' || null, 10_000)) === true,
-      provider.join(' '),
-    );
-    check(
-      `${label}: nothing is requested beyond the bundle and the provider`,
-      elsewhere.length === 0,
-      elsewhere.join(' '),
-    );
-    const csp = await page.evaluate(() => window.__csp);
-    check(`${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    await ctx.close();
-    site.server.close();
-  }
-} else if (videoSingle || videoFolder) {
-  check('video cells need --video-single and --video-folder together', false);
 }
 
 // ---- extends: chart@1 with its tooltip replaced ----

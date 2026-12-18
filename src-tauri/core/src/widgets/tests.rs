@@ -936,61 +936,6 @@ fn a_bad_custom_record_fails_the_list_with_its_message() {
     }
 }
 
-const EMBED_LINE: &str =
-    "widget|w-1|embed|youtube@1|||house|p.png||height=170.71652pt,video=ANOevQ_9mPg|The intro";
-
-#[test]
-fn a_video_embed_reads_with_its_provider_and_video_id() {
-    let r = &custom(EMBED_LINE).unwrap().records[0];
-    assert_eq!(
-        (r.kind, r.runtime.as_deref(), r.options[1].value.as_str()),
-        (WidgetType::Embed, Some("youtube@1"), "ANOevQ_9mPg")
-    );
-}
-
-#[test]
-fn a_bad_video_embed_fails_the_list_with_its_message() {
-    let cases = [
-        (
-            EMBED_LINE.replace("youtube@1", "dailymotion@1"),
-            "widget w-1: `dailymotion@1` is not a video provider",
-        ),
-        (
-            EMBED_LINE.replace("|p.png|", "||"),
-            "widget w-1: a video embed needs poster=",
-        ),
-        (
-            EMBED_LINE.replace("p.png||", "p.png|primary=a.mp4|"),
-            "widget w-1: a video embed takes no source files",
-        ),
-        (
-            EMBED_LINE.replace(",video=", ",loop=true,video="),
-            "widget w-1: video embeds take no option `loop`",
-        ),
-        (
-            EMBED_LINE.replace("ANOevQ_9mPg", "ANOevQ?t=10"),
-            "widget w-1: `ANOevQ?t=10` is not a youtube@1 video id",
-        ),
-        (
-            EMBED_LINE.replace("youtube@1", "vimeo@1"),
-            "widget w-1: `ANOevQ_9mPg` is not a vimeo@1 video id",
-        ),
-        (
-            EMBED_LINE.replace(",video=ANOevQ_9mPg", ""),
-            "widget w-1: a video embed records no video id",
-        ),
-    ];
-    for (line, want) in cases {
-        let e = custom(&line).unwrap_err();
-        assert!(e.contains(want), "want `{want}` in: {e}");
-    }
-}
-
-#[test]
-fn provider_names_are_reserved_for_runtimes() {
-    assert!(!crate::runtimes::valid_name("youtube") && !crate::runtimes::valid_name("embed"));
-}
-
 #[test]
 fn a_built_in_without_a_hook_is_that_built_in_with_its_primary_role() {
     let line = "widget|fig-c|custom|chart@1|||house||primary=charts/a.vl.json,data=data/a.csv,data=data/b.csv|height=10pt,scale=2|A chart";

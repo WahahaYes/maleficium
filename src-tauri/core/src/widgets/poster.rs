@@ -326,11 +326,6 @@ pub(crate) fn prepare_at(base: &Path, cx: &Core, req: &PosterRequest) -> Result<
     match w.kind {
         WidgetType::Html => return html_job(base, cx, req, w, &theme, out, timeout),
         WidgetType::Custom => return custom_job(base, cx, req, w, &theme, out, timeout),
-        WidgetType::Embed => {
-            return Err(format!(
-                "widget {id}: a video embed's poster comes from the document"
-            ));
-        }
         WidgetType::Builtin(b) => match b.manifest.poster {
             PosterStrategy::Render => {}
             PosterStrategy::Crop => {

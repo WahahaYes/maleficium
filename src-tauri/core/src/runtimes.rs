@@ -90,12 +90,9 @@ pub fn is_package_metadata(path: &str) -> bool {
     matches!(path, MANIFEST | "README.md" | "LICENSE") || path.starts_with(SAMPLES_DIR)
 }
 
-/// A name a package may not take: a built-in's, a video provider's, `html`,
-/// `custom` or `embed`.
+/// A name a package may not take: a built-in's, `html` or `custom`.
 pub fn reserved_name(n: &str) -> bool {
-    matches!(n, "html" | "custom" | "embed")
-        || crate::builtins::by_name(n).is_some()
-        || crate::embeds::is_provider_name(n)
+    matches!(n, "html" | "custom") || crate::builtins::by_name(n).is_some()
 }
 
 /// A runtime name: the name pattern, not reserved.

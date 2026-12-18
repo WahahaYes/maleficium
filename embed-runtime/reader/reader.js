@@ -537,35 +537,6 @@ var mfwParams = (function () {
     });
     fig.appendChild(b);
   }
-  // A video embed keeps its poster under a play button until a click, and
-  // only then frames the provider's player at the address the export wrote:
-  // the one frame with an origin of its own, as players need.
-  function embed(fig, w) {
-    if (!w.player) {
-      posterOnly(fig, w);
-      return;
-    }
-    var box = fig.querySelector('.frame');
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'm-play';
-    b.setAttribute('aria-label', 'Play video: ' + (w.alt || w.id));
-    b.addEventListener('click', function () {
-      var f = document.createElement('iframe');
-      f.setAttribute('title', w.alt || w.id);
-      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation');
-      f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
-      f.setAttribute('allowfullscreen', '');
-      f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-      f.src = w.player;
-      box.removeChild(b);
-      box.appendChild(f);
-      fig.classList.add('live');
-      f.focus();
-    });
-    box.appendChild(b);
-    fig.setAttribute('data-state', 'ready');
-  }
   // Author html runs as it is; every other widget runs a runtime the
   // manifest lists, built-in or custom.
   function runnable(w) {
@@ -727,10 +698,6 @@ var mfwParams = (function () {
   Array.prototype.forEach.call(document.querySelectorAll('figure[data-widget]'), function (fig) {
     var w = widgets[fig.getAttribute('data-widget')];
     try {
-      if (w && w.type === 'embed') {
-        embed(fig, w);
-        return;
-      }
       if (!runnable(w) || fig.getAttribute('data-approval') === 'required') {
         posterOnly(fig, w);
         return;

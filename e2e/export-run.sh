@@ -539,13 +539,6 @@ MALEFICIUM_PARAMS_PROOF="$PARAMS_PROOF" cargo test -q --manifest-path "$DEVROOT/
 [ -s "$PARAMS_PROOF/params-single.html" ] && [ -s "$PARAMS_PROOF/params-folder/index.html" ] || fail "params proof bundles missing after the test"
 [ -s "$PARAMS_PROOF/selections-single.html" ] && [ -s "$PARAMS_PROOF/selections-folder/index.html" ] || fail "selections proof bundles missing after the test"
 
-# A YouTube embed over a proof pair (MALEFICIUM_VIDEO_PROOF): the reader
-# makes the player frame on a click, never before.
-VIDEO_PROOF="$SCRATCH/out/video-proof"
-MALEFICIUM_VIDEO_PROOF="$VIDEO_PROOF" cargo test -q --manifest-path "$DEVROOT/src-tauri/Cargo.toml" -p maleficium-core --lib a_video_embed_exports \
-  || fail "cannot regenerate the video proof bundles"
-[ -s "$VIDEO_PROOF/video-single.html" ] && [ -s "$VIDEO_PROOF/video-folder/index.html" ] || fail "video proof bundles missing after the test"
-
 # extends over a proof bundle (MALEFICIUM_EXTENDS_PROOF): chart-tip@1 is
 # chart@1 with its tooltip part replaced.
 EXTENDS_PROOF="$SCRATCH/out/extends-proof.html"
@@ -566,8 +559,7 @@ for browser in chromium firefox webkit; do
     --kit-real-single "$KIT_PROOF/kit-real-single.html" --kit-real-folder "$KIT_PROOF/kit-real-folder" \
     --params-single "$PARAMS_PROOF/params-single.html" --params-folder "$PARAMS_PROOF/params-folder" \
     --selections-single "$PARAMS_PROOF/selections-single.html" --selections-folder "$PARAMS_PROOF/selections-folder" \
-    --extends-proof "$EXTENDS_PROOF" \
-    --video-single "$VIDEO_PROOF/video-single.html" --video-folder "$VIDEO_PROOF/video-folder" || fail "reader run failed in $browser"
+    --extends-proof "$EXTENDS_PROOF" || fail "reader run failed in $browser"
 done
 
 # Contract 2 WASM cells: wasm-sum@1 declaring and live, heatmap@1 as the

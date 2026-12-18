@@ -32,16 +32,14 @@ pub(crate) const BUNDLE_MANIFEST: &str = "widget.json";
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// What runs a widget: a built-in runtime this build embeds
-/// ([`crate::builtins`]), an author's html bundle, a custom runtime the
-/// project installs (`runtimes/<name>@<major>/`), or a provider's video
-/// player the reader frames ([`crate::embeds`]). Written as its name
-/// (`model`, `html`, `custom`, `embed`) everywhere it is serialized.
+/// ([`crate::builtins`]), an author's html bundle, or a custom runtime the
+/// project installs (`runtimes/<name>@<major>/`). Written as its name
+/// (`model`, `html`, `custom`) everywhere it is serialized.
 #[derive(Clone, Copy)]
 pub enum WidgetType {
     Builtin(&'static crate::builtins::Builtin),
     Html,
     Custom,
-    Embed,
 }
 
 impl WidgetType {
@@ -49,7 +47,6 @@ impl WidgetType {
         match s {
             "html" => Some(Self::Html),
             "custom" => Some(Self::Custom),
-            "embed" => Some(Self::Embed),
             _ => crate::builtins::by_name(s).map(Self::Builtin),
         }
     }
@@ -59,7 +56,6 @@ impl WidgetType {
             Self::Builtin(b) => &b.manifest.name,
             Self::Html => "html",
             Self::Custom => "custom",
-            Self::Embed => "embed",
         }
     }
 
@@ -73,12 +69,11 @@ impl WidgetType {
 
     /// Whether the app renders this kind's poster when the document gives
     /// none: a built-in whose strategy is `render`, an html widget, or a
-    /// custom runtime. An embed's poster is always the document's.
+    /// custom runtime.
     pub fn renders_posters(self) -> bool {
         match self {
             Self::Builtin(b) => b.manifest.poster == crate::runtimes::PosterStrategy::Render,
             Self::Html | Self::Custom => true,
-            Self::Embed => false,
         }
     }
 }
@@ -123,7 +118,7 @@ impl schemars::JsonSchema for WidgetType {
             .iter()
             .map(|b| b.manifest.name.as_str())
             .collect();
-        names.extend(["html", "custom", "embed"]);
+        names.extend(["html", "custom"]);
         schemars::json_schema!({ "type": "string", "enum": names })
     }
 }
@@ -368,40 +363,6 @@ fn check_custom(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-/// An embed's record: a provider ref, the document's poster, no sources,
-/// and a video id the provider issues as its one option beside the layout.
-fn check_embed(r: &Record) -> Result<(), String> {
-    let id = &r.id;
-    let fail = |e: String| Err(format!("widget {id}: {e}"));
-    let Some(provider) = r.runtime.as_deref().and_then(crate::embeds::by_ref) else {
-        return fail(format!(
-            "`{}` is not a video provider",
-            r.runtime.as_deref().unwrap_or("")
-        ));
-    };
-    if r.poster.is_none() {
-        return fail("a video embed needs poster=".to_string());
-    }
-    if !r.sources.is_empty() {
-        return fail("a video embed takes no source files".to_string());
-    }
-    if let Some(o) = r
-        .options
-        .iter()
-        .find(|o| !matches!(o.key.as_str(), crate::embeds::VIDEO | "height" | "width"))
-    {
-        return fail(format!("video embeds take no option `{}`", o.key));
-    }
-    match r.options.iter().find(|o| o.key == crate::embeds::VIDEO) {
-        Some(o) if provider.valid_id(&o.value) => Ok(()),
-        Some(o) => fail(format!(
-            "`{}` is not a {} video id",
-            o.value, provider.reference
-        )),
-        None => fail("a video embed records no video id".to_string()),
-    }
-}
-
 /// A parsed sidecar: the widget records, the live equations and the
 /// document params in document order, and the theme the package recorded
 /// (None from a sidecar without theme lines).
@@ -631,9 +592,6 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         };
         if kind == WidgetType::Custom {
             check_custom(&record)?;
-        }
-        if kind == WidgetType::Embed {
-            check_embed(&record)?;
         }
         // A built-in's options are checked against its runtime.json here,
         // so an undeclared or mistyped one fails the widget list, not only

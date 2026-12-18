@@ -17,17 +17,15 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 | `table@1`        | a sortable table from CSV                     |
 | `video@1`        | a local video file                            |
 | `plotly@1`       | a Plotly figure saved as JSON, with hover     |
-| `youtube@1`      | a YouTube video, by its id                    |
-| `vimeo@1`        | a Vimeo video, by its id                      |
 | `<name>@<major>` | a custom runtime ([RUNTIMES.md](RUNTIMES.md)) |
 
-The main argument (`{file}`) is the runtime's primary file: the model, the chart's spec, the table's CSV. For `youtube@1` and `vimeo@1` it is the video's id instead ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). `sources={<role>=<file>, ...}` gives files for the runtime's other roles, such as a chart's data files: `sources={data=data/a.csv, data=data/b.csv}`. The main argument already fills the primary role, so `sources=` does not name it: the same file there again is the same source, and another file is an error, which the compile's diagnostics and the widget check report as the export does. A runtime that declares no sources, such as one that only follows a param, takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}` ([RUNTIMES.md](RUNTIMES.md#a-runtime-with-no-sources)).
+The main argument (`{file}`) is the runtime's primary file: the model, the chart's spec, the table's CSV. `sources={<role>=<file>, ...}` gives files for the runtime's other roles, such as a chart's data files: `sources={data=data/a.csv, data=data/b.csv}`. The main argument already fills the primary role, so `sources=` does not name it: the same file there again is the same source, and another file is an error, which the compile's diagnostics and the widget check report as the export does. A runtime that declares no sources, such as one that only follows a param, takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}` ([RUNTIMES.md](RUNTIMES.md#a-runtime-with-no-sources)).
 
 Each needs `alt=` text. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
-**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. The page runs with no `eval` or `new Function`, so a library that compiles code at run time will not work. Anything from another site needs its origin declared (see [Approving your own widgets](#approving-your-own-widgets)); for a YouTube or Vimeo video use `youtube@1` or `vimeo@1`, since a player inside your page will not play. Unlike a runtime, your page gets no kit, no typed options and no sources.
+**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. The page runs with no `eval` or `new Function`, so a library that compiles code at run time will not work. Anything from another site needs its origin declared ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
 
 ## Live equations
 
@@ -82,7 +80,7 @@ Keys are matched by value, so give the widgets' data one shared key field. The P
 
 ## Posters
 
-In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, and HTML widgets). A YouTube or Vimeo video needs `poster=`. A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
+In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, and HTML widgets). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
 
 Rendered posters are cached in `.maleficium/` beside your main file. It is safe to delete. Commit it if the paper should compile with its posters without Maleficium.
 
@@ -92,16 +90,7 @@ An HTML widget or custom runtime is code, so it runs in the app only after you a
 
 Auto-approval is a per-project setting, off by default. It approves content changes and new widgets that declare no origins. It never approves a new origin.
 
-### Declared origins
-
-An HTML widget may declare `https` origins it frames (`framedomains=`) or loads images, scripts, styles, fonts and media from (`resourcedomains=`), in the macro or as `frameDomains` and `resourceDomains` in the folder's `widget.json`; the two lists are merged. `connectDomains` is declared in `widget.json` only. A YouTube or Vimeo player is not one of these: it will not play inside a widget's frame. Use `youtube@1` or `vimeo@1` ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)).
-
-- **It covers one widget.** The origins go into that widget's own content security policy; no other widget in the bundle can use them. Chromium, Firefox and WebKit enforce this.
-- **Resource and connect origins work only in a folder bundle.** In a single-file bundle each widget runs inside the reader page and is held to its policy too, which allows declared frame origins and nothing else from outside. Export the folder profile, or put the files in the widget's folder.
-- **The origins are part of the approval.** View > Widgets shows them, and changing them asks for approval again. Auto-approval never approves an origin the last approval did not include.
-- **One approval per folder.** If two documents use the same folder with different macro origins, approving one leaves the other unapproved. Give each its own copy, or declare the origins in `widget.json`.
-- **Accepted origins** are `https://`, a lowercase host name or IPv4 address, and an optional port, such as `https://media.example.org:8443`. Other schemes, wildcards, CSP keywords, paths, queries, credentials, uppercase hosts, trailing dots and bad ports are refused. A widget declares at most 16 origins in all (`MAX_ORIGINS` in `src-tauri/core/src/widgets.rs`).
-- **Policies are not egress-proof.** A content security policy limits what a page may load, not every connection the browser opens (preconnects, prerenders, blocked frames). Inside the app, on Linux, the editor window and the poster renderer turn speculative loading off; on macOS and Windows the webview offers no setting for it.
+A widget may declare `https` origins it frames or loads from, such as a YouTube player: see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md).
 
 ## Preview and export
 
@@ -158,5 +147,5 @@ The theme tokens on those two selectors also reach every widget and the posters 
 
 - Interactive papers are tested on Linux. Poster rendering on macOS and Windows is untested.
 - Preview in Browser and exported bundles run every widget without asking. Approval gates code inside the app only.
-- A bundle's content security policy limits what widgets load, not every connection a browser makes ([details](#declared-origins)).
-- In a single-file bundle, a widget can use only its declared frame origins ([details](#declared-origins)).
+- A bundle's content security policy limits what widgets load, not every connection a browser makes ([details](VIDEO-EMBEDS.md#before-you-publish)).
+- In a single-file bundle, a widget can use only its declared frame origins ([details](VIDEO-EMBEDS.md#what-the-declaration-does)).

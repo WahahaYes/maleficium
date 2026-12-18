@@ -345,15 +345,7 @@
 \cs_new_protected:Npn \mfw@rt@isref #1
   { \mfw_match:Nn #1 { \A[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}\Z } }
 \cs_new_protected:Npn \mfw@rt@isreservedname #1
-  { \mfw_match:Nn #1 { \A(?:html|custom|embed)\Z|\Am-|\Amaleficium } }
-% A video embed's id, as its provider issues them.
-\cs_new_protected:Npn \mfw@embed@isyoutube #1
-  { \mfw_match:Nn #1 { \A[A-Za-z0-9\_\-]{11}\Z } }
-\cs_new_protected:Npn \mfw@embed@isvimeo #1
-  { \mfw_match:Nn #1 { \A[0-9]{1,12}\Z } }
-% Whether runtime= names provider #1's major 1, compared as strings.
-\cs_new_protected:Npn \mfw@embed@isref #1
-  { \mfw_match:Nn \mfw@runtime { \A#1@1\Z } }
+  { \mfw_match:Nn #1 { \A(?:html|custom)\Z|\Am-|\Amaleficium } }
 % The name of a ref (up to the @) into \mfw@rt@n. Not a delimited macro: the
 % @ in the document is not a letter, as it is here.
 \cs_new_protected:Npn \mfw@rt@setname #1
@@ -1662,50 +1654,6 @@
   \mfw@posterbox{\mfw@runtime}{video=\mfw@vidsrc}{\mfw@opts}%
   \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
     {\mfw@poster}{video=\mfw@vidsrc}{\mfw@opts}%
-  \mfw@emit
-}
-
-% A video embed: the poster in the PDF, the provider's player in the
-% exported page once the reader clicks. The main argument is the video id.
-\newcommand{\mfw@kind@youtube}[2][]{\mfw@embed{youtube}{#1}{#2}}
-\newcommand{\mfw@kind@vimeo}[2][]{\mfw@embed{vimeo}{#1}{#2}}
-\newcommand{\mfw@embed}[3]{%
-  \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#2}%
-  \mfw@needalt%
-  \def\mfw@type{embed}%
-  \mfw@embed@isref{#1}%
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {runtime=\mfw@runtime: the video embed is #1@1}%
-      {Write runtime=#1@1.}%
-  \fi
-  \mfw@params{}{embed}%
-  \ifx\XKV@rm\empty\else
-    \mfw@rt@trim\XKV@rm
-    \PackageError{maleficium-interactive}%
-      {video embeds take no options (got \XKV@rm)}%
-      {Remove them: a video embed takes runtime=, poster=, alt=, height=, width= and id=.}%
-  \fi
-  \ifx\mfw@poster\empty
-    \PackageError{maleficium-interactive}%
-      {a video embed needs poster=}%
-      {Give a still of the video; the PDF shows it and the page shows it until a click.}%
-  \else
-    \mfw@needfile{\mfw@poster}%
-  \fi
-  \def\mfw@vid{#3}\mfw@rt@trim\mfw@vid
-  \csname mfw@embed@is#1\endcsname\mfw@vid
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {`\mfw@vid' is not a #1 video id}%
-      {Give the id from the video's address, not the address itself.}%
-  \fi
-  \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt,video=\mfw@vid}%
-  \mfw@posterbox{\mfw@runtime}{}{\mfw@opts}%
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{}{\mfw@opts}%
   \mfw@emit
 }
 
