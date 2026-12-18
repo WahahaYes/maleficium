@@ -278,6 +278,8 @@ export interface RuntimeRow {
   widgets: string[];
   warnings: string[];
   webgl: boolean;
+  /** The video players it may have the reader frame. */
+  players: string[];
   vendored: VendoredId[];
   section: RuntimeSection;
   sectionLabel: string;
@@ -313,6 +315,7 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow | null {
     widgets: info?.widgets ?? [s.widget],
     warnings: info?.warnings ?? [],
     webgl: info?.webgl ?? false,
+    players: info?.players ?? [],
     vendored: info?.vendored ?? [],
     section,
     sectionLabel: RUNTIME_SECTION_LABEL[section],

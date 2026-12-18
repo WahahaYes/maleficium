@@ -4,7 +4,8 @@
 # (`maleficium --render-posters <root>`, one JSON request per stdin line)
 # under its own Xvfb: one fixture model from two cameras (pos/target/up and
 # a matrix) gives two distinct non-blank PNGs of the requested size; a chart
-# renders at its scale; a deliberately hanging debug-only runtime is killed
+# renders at its scale; youtube@1 renders its thumbnail with a play mark;
+# a deliberately hanging debug-only runtime is killed
 # at its time limit, its web process is gone, and the next render still
 # works; a table widget is refused; the project, explicit posters
 # included, is never written.
@@ -291,6 +292,12 @@ def density_ok(pw, ph, fw, fh):
 check("the chart poster fills its frame at uniform ~2x density",
       ci is not None and density_ok(ci[0], ci[1], chart_fw, chart_fh) and ci[2] is not None and ci[2] > 0.1,
       str((ci, (chart_fw, chart_fh))))
+
+yt, _ = render("youtube", "youtube.png")
+check("the youtube thumbnail renders", yt["ok"], str(yt)[:300])
+yi = png_info(os.path.join(OUT, "youtube.png")) if yt["ok"] else None
+check("the youtube poster is the thumbnail at 640 px wide with its play mark",
+      yi is not None and yi[:2] == (640, 640) and yi[2] is not None and 0.001 < yi[2] < 0.2, str(yi))
 
 plot, _ = render("plotly", "plotly.png")
 check("the plotly figure renders", plot["ok"], str(plot)[:300])
