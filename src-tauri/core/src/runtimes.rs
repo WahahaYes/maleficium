@@ -53,7 +53,7 @@ pub const MACRO_KEYS: [&str; 11] = [
     "bind",
 ];
 /// Licences a runtime and every library it vendors may carry.
-pub const LICENSES: [&str; 10] = [
+pub const LICENSES: [&str; 11] = [
     "MIT",
     "MIT-0",
     "BSD-2-Clause",
@@ -64,6 +64,7 @@ pub const LICENSES: [&str; 10] = [
     "0BSD",
     "CC0-1.0",
     "Unlicense",
+    "OFL-1.1",
 ];
 /// A source role's size cap when its manifest gives none, and the largest
 /// it may give.

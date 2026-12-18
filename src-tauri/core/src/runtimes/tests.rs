@@ -260,7 +260,7 @@ fn every_manifest_rule_has_its_message() {
         ),
         (
             with(good(), &["license"], json!("GPL-3.0")),
-            "license `GPL-3.0` is not on the allowlist (MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib, 0BSD, CC0-1.0, Unlicense)",
+            "license `GPL-3.0` is not on the allowlist (MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib, 0BSD, CC0-1.0, Unlicense, OFL-1.1)",
         ),
         (
             with(good(), &["capabilities", "webgl"], json!("yes")),
