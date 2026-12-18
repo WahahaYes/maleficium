@@ -734,6 +734,10 @@ struct Plan<'a> {
     /// down and must carry the token too (its own frame-src union's
     /// companion).
     wasm_live: bool,
+    /// The video players live runtimes declare (`capabilities.players`):
+    /// the reader frames them on a widget's `player-open`, so the page's
+    /// `frame-src` names them. The in-app article leaves them out.
+    players: BTreeSet<crate::runtimes::Player>,
     /// The note a fallback widget's figure carries, by widget id.
     notes: BTreeMap<String, String>,
     /// Html widgets the in-app article holds back for approval, by widget
@@ -1264,6 +1268,9 @@ fn plan_runtime(
     if m.capabilities.wasm {
         p.wasm_live = true;
     }
+    if !matches!(p.gate, Gate::Article(_)) {
+        p.players.extend(m.capabilities.players.iter().copied());
+    }
     // A remote role (a built-in's) may come as remote= with its sha256=;
     // its local file, if given, is then the copy that is hashed.
     let remote = option(w, "remote").filter(|u| builtin.is_some() && !u.is_empty());
@@ -1318,13 +1325,23 @@ fn plan_runtime(
             "builtin": builtin.is_some(),
             "digest": digest,
             "license": m.license,
-            "capabilities": { "webgl": m.capabilities.webgl, "wasm": m.capabilities.wasm },
+            "capabilities": capabilities_json(&m.capabilities),
             "vendored": m.vendored.iter().map(|v| json!({
                 "name": v.name, "version": v.version, "license": v.license
             })).collect::<Vec<_>>(),
         }),
     );
     Ok((Some(doc), Some(bound.options), kit))
+}
+
+/// A runtime's capabilities as the manifest records them: `players` only
+/// when it declares some.
+fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
+    let mut j = json!({ "webgl": c.webgl, "wasm": c.wasm });
+    if !c.players.is_empty() {
+        j["players"] = json!(c.players.iter().map(|p| p.name()).collect::<Vec<_>>());
+    }
+    j
 }
 
 /// A built-in whose poster is its typeset area: `poster=` is ignored, as
@@ -2451,6 +2468,7 @@ fn export_inner(
         live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
         wasm_live: false,
+        players: BTreeSet::new(),
         notes: BTreeMap::new(),
         gated: BTreeSet::new(),
     };
@@ -2682,6 +2700,12 @@ fn export_inner(
                 .collect(),
         );
     }
+    if !plan.players.is_empty() {
+        manifest.insert(
+            "players".into(),
+            json!(plan.players.iter().map(|p| p.name()).collect::<Vec<_>>()),
+        );
+    }
     if !plan.runtime_entries.is_empty() {
         manifest.insert(
             "runtimes".into(),
@@ -2746,6 +2770,8 @@ fn export_inner(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    // The video players the reader may frame: its frame-src names them too.
+    let players: Vec<&str> = plan.players.iter().map(|p| p.origin()).collect();
     let written = (|| -> Result<(), String> {
         if single {
             let mut assets = Map::new();
@@ -2798,6 +2824,7 @@ fn export_inner(
                 pdf: Some(&pdf_bytes),
                 islands: &islands,
                 frames: &frames,
+                players: &players,
                 wasm: plan.wasm_live,
                 theme: &theme,
                 theme_css: &theme_css,
@@ -2896,6 +2923,7 @@ fn export_inner(
                 pdf: None,
                 islands: &islands,
                 frames: &frames,
+                players: &players,
                 wasm: plan.wasm_live,
                 theme: &theme,
                 theme_css: &theme_css,

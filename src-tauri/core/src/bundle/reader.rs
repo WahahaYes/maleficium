@@ -66,6 +66,9 @@ pub(super) struct Reader<'a> {
     pub islands: &'a str,
     /// Every frame origin a widget declared, sorted and deduplicated.
     pub frames: &'a [String],
+    /// The video player origins the reader frames over widgets that ask
+    /// (`player-open`), sorted.
+    pub players: &'a [&'a str],
     /// Whether a live custom widget declares `capabilities.wasm`.
     pub wasm: bool,
     /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
@@ -127,8 +130,23 @@ pub(super) fn policy(folder: bool, frames: &[String], wasm: bool, kit: bool) -> 
     format!("{}; frame-src {}", policy, frames.join(" "))
 }
 
+/// `policy` with the video players the reader itself frames added to its
+/// `frame-src`, or a `frame-src` of them when it has none.
+fn with_players(policy: String, players: &[&str]) -> String {
+    if players.is_empty() {
+        return policy;
+    }
+    let players = players.join(" ");
+    let mut parts: Vec<String> = policy.split("; ").map(str::to_string).collect();
+    match parts.iter_mut().find(|d| d.starts_with("frame-src ")) {
+        Some(d) => *d = format!("{d} {players}"),
+        None => parts.push(format!("frame-src {players}")),
+    }
+    parts.join("; ")
+}
+
 pub(super) fn render(r: &Reader) -> String {
-    let policy = policy(r.folder, r.frames, r.wasm, r.kit);
+    let policy = with_players(policy(r.folder, r.frames, r.wasm, r.kit), r.players);
     let href = match r.pdf {
         Some(b) if !r.folder => format!(
             "data:application/pdf;base64,{}",
@@ -223,6 +241,7 @@ mod tests {
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
+            players: &[],
             wasm,
             theme: &theme,
             theme_css: &theme.css().unwrap(),
@@ -257,6 +276,7 @@ mod tests {
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
+            players: &[],
             wasm: false,
             theme: &theme,
             theme_css: &theme.css().unwrap(),
@@ -281,6 +301,7 @@ mod tests {
             pdf: Some(b"%PDF-1.4 x"),
             islands: "",
             frames: &[],
+            players: &[],
             wasm: false,
             theme: &theme,
             theme_css: &theme_css,
@@ -365,10 +386,14 @@ mod tests {
     }
 
     #[test]
-    fn frames_are_sandboxed_to_scripts_only() {
+    fn widget_frames_are_sandboxed_to_scripts_only() {
         let h = page(false);
         assert!(h.contains("setAttribute('sandbox', 'allow-scripts')"));
-        assert!(!h.contains("allow-same-origin"));
+        // The one frame with an origin is a video player the page makes.
+        assert_eq!(h.matches("allow-same-origin").count(), 1);
+        assert!(h.contains(
+            "f.className = 'm-player';\n    f.setAttribute('title', w.alt || 'Video');\n    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation');"
+        ));
         let (markup, script) = h.split_once("<script>").unwrap();
         assert!(
             !markup.contains("<iframe"),
@@ -533,6 +558,34 @@ mod tests {
         assert_eq!(
             policy(true, &frames, true, false),
             fold::FOLDER_READER_POLICY
+        );
+    }
+
+    #[test]
+    fn the_reader_may_frame_the_video_players_its_widgets_declare() {
+        let yt = ["https://www.youtube-nocookie.com"];
+        assert_eq!(
+            with_players(fold::FOLDER_READER_POLICY.to_string(), &yt),
+            fold::FOLDER_READER_POLICY.replace(
+                "frame-src 'self'",
+                "frame-src 'self' https://www.youtube-nocookie.com"
+            )
+        );
+        let frames = ["https://a.org".to_string()];
+        assert!(
+            with_players(policy(false, &frames, false, false), &yt)
+                .ends_with("; frame-src https://a.org https://www.youtube-nocookie.com")
+        );
+        assert_eq!(
+            with_players(fold::SINGLE_FILE_READER_POLICY.to_string(), &yt),
+            format!(
+                "{}; frame-src https://www.youtube-nocookie.com",
+                fold::SINGLE_FILE_READER_POLICY
+            )
+        );
+        assert_eq!(
+            with_players(fold::SINGLE_FILE_READER_POLICY.to_string(), &[]),
+            fold::SINGLE_FILE_READER_POLICY
         );
     }
 

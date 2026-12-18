@@ -165,6 +165,7 @@
 					if (theme) h.onTheme(theme);
 				} else if (d.type === "param" && typeof d.name === "string" && paramValueOk(d.value)) h.onParam?.(d.name, d.value);
 				else if (d.type === "selection" && typeof d.name === "string" && (selectionValueOk("keys", d.value) || selectionValueOk("interval", d.value))) h.onSelection?.(d.name, d.value);
+				else if (d.type === "player" && (d.state === "open" || d.state === "closed" || d.state === "refused")) h.onPlayer?.(d.state);
 				else if (d.type === "snapshot-request" && typeof d.requestId === "string") {
 					const png = h.onSnapshot();
 					if (png && png.length < 8388608) post({

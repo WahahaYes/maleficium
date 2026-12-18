@@ -156,6 +156,7 @@ function runtimeInfo(over: Partial<RuntimeInfo> = {}): RuntimeInfo {
     license: 'MIT',
     vendored: [],
     webgl: false,
+    players: [],
     widgets: ['fig-mug'],
     warnings: [],
     ...over,

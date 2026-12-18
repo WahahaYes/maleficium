@@ -178,6 +178,10 @@ export type RuntimeInfo = {
  */
 reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, vendored: Array<VendoredId>, webgl: boolean, 
 /**
+ * The video players it may ask the reader to frame (`youtube`, `vimeo`).
+ */
+players: Array<string>, 
+/**
  * The widgets of the document that use it, in document order.
  */
 widgets: Array<string>, 
