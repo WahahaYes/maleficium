@@ -1116,7 +1116,8 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
         assert_eq!(html.matches("class=\"poster\"").count(), ids.len());
         let article = html.find("<article class=\"ltx_document\">").unwrap();
         assert!(article < at[0] && at[4] < html.find("</article>").unwrap());
-        assert!(!html.contains("allow-same-origin"));
+        // Only the reader's video-player code names an origin-bearing sandbox.
+        assert_eq!(html.matches("allow-same-origin").count(), 1);
         assert_eq!(
             html.matches("setAttribute('sandbox', 'allow-scripts')")
                 .count(),
@@ -1236,6 +1237,79 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
         demo.contains("frame-src https://a.example.org:8443;") && !demo.contains("b.example.org")
     );
     assert!(other.contains("frame-src https://b.example.org;") && !other.contains("a.example.org"));
+}
+
+#[test]
+fn a_video_embed_exports_its_player_for_the_reader_to_frame() {
+    let sidecar = REAL_SIDECAR.replace(
+        "widget|fig-clip|video|video@1|||house|figures/clip.png|video=media/clip.mp4|height=142.26378pt,remote=,sha256=|",
+        "widget|fig-clip|embed|youtube@1|||house|figures/clip.png||height=142.26378pt,video=ANOevQ_9mPg|",
+    );
+    assert_ne!(sidecar, REAL_SIDECAR);
+    let p = project("video-embed", &sidecar);
+    // \interactiveruntime converts to a custom placeholder.
+    converts_to(
+        &p,
+        Ok(clean_conversion().replace("m-widget-video", "m-widget-custom")),
+        &[],
+    );
+    let policy_of = |html: &str| {
+        regex::Regex::new(r#"<meta http-equiv="Content-Security-Policy" content="([^"]*)">"#)
+            .unwrap()
+            .captures(html)
+            .unwrap()[1]
+            .to_string()
+    };
+    let d = dest(&p, "folder");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    let clip = m["widgets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == "fig-clip")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&clip["type"], &clip["runtime"], &clip["player"]),
+        (
+            &json!("embed"),
+            &json!("youtube@1"),
+            &json!("https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1&rel=0")
+        )
+    );
+    assert!(
+        ["entry", "sources", "options", "kit"]
+            .iter()
+            .all(|k| clip.get(k).is_none()),
+        "an embed runs nothing of its own: {clip}"
+    );
+    assert!(!PathBuf::from(&d).join("widgets/fig-clip").exists());
+    assert!(m["runtimes"].get("video@1").is_none());
+    let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
+    assert!(
+        policy_of(&folder).contains("frame-src 'self' https://www.youtube-nocookie.com;"),
+        "{}",
+        policy_of(&folder)
+    );
+
+    let s = dest(&p, "one.html");
+    export(&p, &s, BundleProfile::SingleFile).unwrap();
+    let html = std::fs::read_to_string(&s).unwrap();
+    assert!(
+        policy_of(&html).ends_with("; frame-src https://www.youtube-nocookie.com"),
+        "{}",
+        policy_of(&html)
+    );
+    assert!(island_json(&html, "mfw-widgets").get("fig-clip").is_none());
+
+    // The reader cells (e2e/reader-run.mjs) click this pair's player.
+    if let Some(to) = std::env::var_os("MALEFICIUM_VIDEO_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&s, to.join("video-single.html")).unwrap();
+        copy_dir(Path::new(&d), &to.join("video-folder"));
+    }
 }
 
 #[test]

@@ -390,11 +390,16 @@
         "type": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{1,39}$",
-          "description": "html, custom, or the name of the built-in runtime that runs it"
+          "description": "html, custom, embed, or the name of the built-in runtime that runs it"
         },
         "runtime": {
           "type": "string",
-          "description": "the runtime's ref, <name>@<major>, listed in runtimes when the widget is live; absent for html"
+          "description": "the runtime's ref, <name>@<major>, listed in runtimes when the widget is live; absent for html; an embed's provider, never listed"
+        },
+        "player": {
+          "type": "string",
+          "pattern": "^https://(www\\.youtube-nocookie\\.com/embed|player\\.vimeo\\.com/video)/[A-Za-z0-9_-]+\\?[a-z0-9=&]+$",
+          "description": "an embed's video player, which the reader frames on a click; absent where embeds stay posters"
         },
         "fallback": {
           "enum": ["runtime-missing", "runtime-invalid", "unapproved", "revoked"],
@@ -455,8 +460,25 @@
           "if": { "properties": { "type": { "const": "html" } } },
           "then": { "not": { "required": ["runtime"] } },
           "else": {
-            "required": ["runtime", "sources"],
+            "required": ["runtime"],
             "properties": { "runtime": { "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}$" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "embed" } } },
+          "then": {
+            "allOf": [
+              { "not": { "required": ["sources"] } },
+              { "not": { "required": ["entry"] } },
+              { "not": { "required": ["options"] } },
+              { "not": { "required": ["kit"] } },
+              { "not": { "required": ["csp"] } }
+            ]
+          },
+          "else": {
+            "not": { "required": ["player"] },
+            "if": { "properties": { "type": { "const": "html" } } },
+            "else": { "required": ["sources"] }
           }
         },
         {

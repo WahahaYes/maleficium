@@ -92,16 +92,18 @@ fn every_kind_list_matches_the_registry() {
         .split('|')
         .map(str::to_string)
         .collect();
-    // A built-in's name dispatches to its hook before the reserved check.
+    // A built-in's or provider's name dispatches to its hook before the
+    // reserved check.
     let unbacked: BTreeSet<String> = ["html", "custom"].map(String::from).into();
-    assert_eq!(sty, unbacked, ".sty reserved runtime names");
+    let reserved: BTreeSet<String> = ["html", "custom", "embed"].map(String::from).into();
+    assert_eq!(sty, reserved, ".sty reserved runtime names");
 
     let rhai: BTreeSet<String> = Regex::new(r"m-widget m-widget-([a-z]+)")
         .unwrap()
         .captures_iter(RHAI)
         .map(|c| c[1].to_string())
         .collect();
-    // Built-ins go through \interactiveruntime: no constructor per kind.
+    // Built-ins and embeds go through \interactiveruntime: no constructor per kind.
     assert_eq!(rhai, unbacked, ".sty.rhai widget constructors");
 
     // vite finds the runtimes the way build.rs does: by their folders.

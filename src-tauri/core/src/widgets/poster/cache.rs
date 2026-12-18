@@ -208,6 +208,12 @@ pub fn poster_key(
                 w.id
             ));
         }
+        WidgetType::Embed => {
+            return Err(format!(
+                "widget {}: a video embed's poster comes from the document",
+                w.id
+            ));
+        }
     };
     let runtime = w.runtime.as_deref().unwrap_or("");
     let doc = super::host_document(runtime)

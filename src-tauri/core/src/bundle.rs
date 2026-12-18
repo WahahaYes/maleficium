@@ -226,6 +226,8 @@ struct Planned {
     doc: Option<String>,
     /// The frame origins this widget declared (empty for runtime widgets).
     frames: Vec<String>,
+    /// The origin of the player the reader frames for this embed.
+    player: Option<&'static str>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -1403,6 +1405,10 @@ fn plan_widget(
         }
     }
 
+    if w.kind == WidgetType::Embed {
+        return plan_embed(p, w, poster_key);
+    }
+
     let mut sources = Map::new();
     // A widget's declared origins come from the snapshot whose files are
     // folded, never from an earlier read: the policy and the code match.
@@ -1528,6 +1534,55 @@ fn plan_widget(
         id,
         doc,
         frames: csp.map(|c| c.frame_domains).unwrap_or_default(),
+        player: None,
+    })
+}
+
+/// A video embed: its poster, and its provider's player for the reader to
+/// frame on a click. The in-app article keeps the poster alone.
+fn plan_embed(p: &mut Plan, w: &Widget, poster_key: String) -> Result<Planned, String> {
+    let id = w.id.clone();
+    let provider = w
+        .runtime
+        .as_deref()
+        .and_then(crate::embeds::by_ref)
+        .ok_or_else(|| format!("widget {id}: an embed names no video provider"))?;
+    let video = option(w, crate::embeds::VIDEO)
+        .filter(|v| provider.valid_id(v))
+        .ok_or_else(|| format!("widget {id}: an embed records no valid video id"))?;
+    let mut j = Map::new();
+    j.insert("id".into(), id.clone().into());
+    j.insert("type".into(), WidgetType::Embed.name().into());
+    j.insert("runtime".into(), provider.reference.into());
+    j.insert("page".into(), w.page.into());
+    j.insert(
+        "rect".into(),
+        json!([w.rect.x0, w.rect.y0, w.rect.x1, w.rect.y1]),
+    );
+    if let Some(l) = &w.label {
+        j.insert("label".into(), l.clone().into());
+    }
+    if let Some(f) = &w.figure {
+        j.insert("figure".into(), f.clone().into());
+    }
+    j.insert("poster".into(), poster_key.into());
+    j.insert("alt".into(), w.alt.clone().into());
+    let player = if matches!(p.gate, Gate::Article(_)) {
+        p.notes.insert(
+            id.clone(),
+            "This video plays in the exported page.".to_string(),
+        );
+        None
+    } else {
+        j.insert("player".into(), provider.player(video).into());
+        Some(provider.origin)
+    };
+    Ok(Planned {
+        json: Value::Object(j),
+        id,
+        doc: None,
+        frames: Vec::new(),
+        player,
     })
 }
 
@@ -1655,7 +1710,10 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
     // custom widget declares origins.
     let runtimes = m["runtimes"].as_object().cloned().unwrap_or_default();
     let mut used = BTreeSet::new();
-    for w in widgets.iter().filter(|w| w["type"] != "html") {
+    for w in widgets
+        .iter()
+        .filter(|w| w["type"] != "html" && w["type"] != "embed")
+    {
         let id = w["id"].as_str().unwrap_or("");
         let kind = w["type"].as_str().unwrap_or("");
         let r = w["runtime"].as_str().unwrap_or("");
@@ -1743,7 +1801,7 @@ fn validate_kit(m: &Value, widgets: &[Value], profile: &str) -> Result<(), Strin
         let Some(list) = w.get("kit").and_then(Value::as_array) else {
             continue;
         };
-        if w["type"] == "html" || w.get("fallback").is_some() {
+        if w["type"] == "html" || w["type"] == "embed" || w.get("fallback").is_some() {
             return Err(format!("widget {id} runs no runtime but lists kit modules"));
         }
         let mut seen = BTreeSet::new();
@@ -2746,6 +2804,13 @@ fn export_inner(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    // The players the reader frames itself.
+    let players: Vec<String> = planned
+        .iter()
+        .filter_map(|p| p.player.map(str::to_string))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let written = (|| -> Result<(), String> {
         if single {
             let mut assets = Map::new();
@@ -2798,6 +2863,7 @@ fn export_inner(
                 pdf: Some(&pdf_bytes),
                 islands: &islands,
                 frames: &frames,
+                players: &players,
                 wasm: plan.wasm_live,
                 theme: &theme,
                 theme_css: &theme_css,
@@ -2896,6 +2962,7 @@ fn export_inner(
                 pdf: None,
                 islands: &islands,
                 frames: &frames,
+                players: &players,
                 wasm: plan.wasm_live,
                 theme: &theme,
                 theme_css: &theme_css,

@@ -128,6 +128,54 @@ body.m-reader {
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
+/* A video embed's play button over its poster: the whole poster is the
+   target, the mark a disc in the theme's accent. */
+.m-reader :where(main) .frame .m-play {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.m-reader :where(main) .frame .m-play::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin: -2.25rem 0 0 -2.25rem;
+  border-radius: 50%;
+  background: var(--m-color-accent);
+  box-shadow: 0 0 0 3px var(--m-color-background);
+}
+.m-reader :where(main) .frame .m-play::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: -0.85rem 0 0 -0.45rem;
+  border-style: solid;
+  border-width: 0.85rem 0 0.85rem 1.4rem;
+  border-color: transparent transparent transparent var(--m-color-background);
+}
+.m-reader :where(main) .frame .m-play:hover::before,
+.m-reader :where(main) .frame .m-play:focus-visible::before {
+  transform: scale(1.08);
+}
+.m-reader :where(main) .frame .m-play:focus-visible {
+  outline: 2px solid var(--m-color-accent);
+  outline-offset: -4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .m-reader :where(main) .frame .m-play::before {
+    transition: transform 0.15s;
+  }
+}
+
 /* The in-app article's approval offer under a held-back widget's poster:
    a plain button in the theme's accent, keyboard-visible. */
 .m-reader .m-approve {
