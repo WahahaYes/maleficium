@@ -1116,7 +1116,8 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
         assert_eq!(html.matches("class=\"poster\"").count(), ids.len());
         let article = html.find("<article class=\"ltx_document\">").unwrap();
         assert!(article < at[0] && at[4] < html.find("</article>").unwrap());
-        assert!(!html.contains("allow-same-origin"));
+        // The one frame with an origin is a video player the page makes.
+        assert_eq!(html.matches("allow-same-origin").count(), 1);
         assert_eq!(
             html.matches("setAttribute('sandbox', 'allow-scripts')")
                 .count(),
@@ -1236,6 +1237,70 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
         demo.contains("frame-src https://a.example.org:8443;") && !demo.contains("b.example.org")
     );
     assert!(other.contains("frame-src https://b.example.org;") && !other.contains("a.example.org"));
+}
+
+#[test]
+fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
+    let sidecar = REAL_SIDECAR.replace(
+        "widget|fig-clip|video|video@1|||house|figures/clip.png|video=media/clip.mp4|height=142.26378pt,remote=,sha256=|",
+        "widget|fig-clip|custom|youtube@1|||house|figures/clip.png|primary=figures/clip.png|height=142.26378pt,video=ANOevQ_9mPg|",
+    );
+    assert_ne!(sidecar, REAL_SIDECAR);
+    let p = project("youtube", &sidecar);
+    let policy_of = |html: &str| {
+        regex::Regex::new(r#"<meta http-equiv="Content-Security-Policy" content="([^"]*)">"#)
+            .unwrap()
+            .captures(html)
+            .unwrap()[1]
+            .to_string()
+    };
+    let d = dest(&p, "folder");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    assert_eq!(m["players"], json!(["youtube"]));
+    assert_eq!(
+        m["runtimes"]["youtube@1"]["capabilities"],
+        json!({"webgl": false, "wasm": false, "players": ["youtube"]})
+    );
+    let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
+    assert!(
+        policy_of(&folder).contains("frame-src 'self' https://www.youtube-nocookie.com;"),
+        "{}",
+        policy_of(&folder)
+    );
+
+    let s = dest(&p, "one.html");
+    export(&p, &s, BundleProfile::SingleFile).unwrap();
+    let html = std::fs::read_to_string(&s).unwrap();
+    assert!(
+        policy_of(&html).ends_with("; frame-src https://www.youtube-nocookie.com"),
+        "{}",
+        policy_of(&html)
+    );
+
+    // The in-app article frames no player: the widget runs, the page refuses.
+    let view = article_bundle_in(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("main.tex"),
+        &p.out.join("articles"),
+        &fresh_approvals("youtube"),
+    )
+    .unwrap();
+    assert!(
+        island_json(&view.html, "mfw-manifest")
+            .get("players")
+            .is_none()
+    );
+    assert!(!policy_of(&view.html).contains("youtube"));
+
+    // The reader cells (e2e/reader-run.mjs) open, move and close its player.
+    if let Some(to) = std::env::var_os("MALEFICIUM_VIDEO_PROOF") {
+        let to = PathBuf::from(to);
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(&s, to.join("video-single.html")).unwrap();
+        copy_dir(Path::new(&d), &to.join("video-folder"));
+    }
 }
 
 #[test]
