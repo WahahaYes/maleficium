@@ -117,7 +117,8 @@ pub fn output_pdf_bytes(
     main_rel: &Utf8UnixPath,
 ) -> Result<Vec<u8>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
-    std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|e| format!("pdf unavailable: {e}"))
+    std::fs::read(o.outdir.join(&o.pdf_name))
+        .map_err(|e| format!("{main_rel} has no compiled pdf: {e}"))
 }
 
 /// Whether a previous compile left a pdf for this main file.

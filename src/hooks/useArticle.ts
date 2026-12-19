@@ -7,7 +7,8 @@
 // next load. A finished compile auto-refreshes through the preview stamp.
 
 import { useCallback, useRef, useState } from 'react';
-import { articleSrc, fetchArticle } from '../lib/article.tauri';
+import { articleSrc } from '../lib/article.tauri';
+import { request } from '../lib/core-request.tauri';
 import { emit } from '../lib/events';
 import type { ArticleAnchor } from '../lib/generated/api';
 
@@ -26,7 +27,7 @@ export function useArticle() {
     setLoading(true);
     setError(null);
     try {
-      const view = await fetchArticle(rootId, mainRel);
+      const view = await request('articleBuild', { rootId, mainRel });
       setSrc(articleSrc(view.token));
       setAnchors(view.anchors);
       emit({
