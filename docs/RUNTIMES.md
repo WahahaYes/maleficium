@@ -20,7 +20,11 @@ runtimes/caption-overlay@1/
 
 The package holds regular files only, no symlinks. File-count and size limits are `MAX_FILES` and `MAX_BYTES` in `src-tauri/core/src/widget_approval.rs`.
 
-Metadata is carried for review but never exported into the page: `runtime.json`, `samples/`, `README.md`, `LICENSE`, and each vendored `licenseFile`. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a `sandbox="allow-scripts"` frame with no network, no `eval`, no storage, no workers, and no module `import`.
+Metadata is carried for review but never exported into the page: `runtime.json`, `samples/`, `README.md`, `LICENSE`, and each vendored `licenseFile`. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a `sandbox="allow-scripts"` frame with no `eval`, no storage, no workers, no module `import`, and no network beyond the origins the runtime declares (`origins`, below).
+
+## HTML folders
+
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref, without the scan; it need not answer the bridge, and is shown once its frame has loaded.
 
 ## runtime.json
 
@@ -33,6 +37,7 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
 - `capabilities`: `{webgl, wasm?, players?}`. `wasm` defaults to false; see [WebAssembly](#webassembly). `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
 - `vendored`: each third-party library's name, version, allowlist licence (OFL-1.1 covers web fonts), `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
+- `origins`: optional, `{frameDomains, resourceDomains, connectDomains}`, the `https` origins the runtime's frame may embed, load images, scripts, styles, fonts and media from, and fetch from; the same shape and checks as an html folder's `widget.json` `csp`. They go into its widgets' policy only and are part of what the user approves: a runtime that declares an origin its approval did not cover always asks the user again, even with auto-approval on.
 
 Contract 3 adds four fields, and lets `sources` be empty:
 
@@ -184,4 +189,4 @@ An agent drafts and installs the package through the app's MCP tools. Approval i
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest and scan findings for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
 3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to approve it in View > Widgets. A first install always needs this.
 4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it there later. Auto-approval covers only an update to an approved runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
-5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy, as it does an html widget. Only a revoked, invalid or missing runtime exports as its poster, with a warning.
+5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy. Only a revoked, invalid or missing runtime exports as its poster, with a warning.
