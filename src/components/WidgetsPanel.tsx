@@ -219,7 +219,7 @@ function UnavailableRuntime({ row }: { row: RuntimeUnavailable }) {
       sx={{ mt: 1 }}
       data-testid={`runtime-unavailable-${row.ref}`}
     >
-      {row.ref} ({row.widget}): {row.notInstalled ? 'Not installed' : `Invalid: ${row.error}`}
+      {row.widget}: {row.error}
     </Alert>
   );
 }

@@ -285,9 +285,8 @@ export function approvalBannerText(runtimes: readonly Pick<RuntimeRow, 'ref'>[])
 export interface RuntimeUnavailable {
   ref: string;
   widget: string;
+  /** The core's reason, naming the runtime. */
   error: string;
-  /** No copy in the project, so nothing to review. */
-  notInstalled: boolean;
 }
 
 /** Missing or invalid runtimes: never approvable, never asked about. */
@@ -296,7 +295,6 @@ export function runtimeUnavailable(status: WidgetsStatus): RuntimeUnavailable[] 
     ref: u.runtime,
     widget: u.widget,
     error: u.error,
-    notInstalled: /not installed|is not a folder/i.test(u.error),
   }));
 }
 

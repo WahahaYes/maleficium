@@ -144,9 +144,12 @@ describe('runtime rows', () => {
     ];
     expect(buildRuntimeRows(s)).toEqual([]);
     expect(runtimeUnavailable(s)).toMatchObject([
-      { ref: 'stl-viewer@1', notInstalled: true },
-      { ref: 'heatmap@1', notInstalled: false },
-      { ref: 'html:figs/sim', notInstalled: true },
+      { ref: 'stl-viewer@1', error: 'runtime stl-viewer@1: not installed in this project' },
+      { ref: 'heatmap@1', error: 'runtime heatmap@1: contract must be 1, found 2' },
+      {
+        ref: 'html:figs/sim',
+        error: 'runtime html:figs/sim: figs/sim is not a folder of the project',
+      },
     ]);
   });
 });
