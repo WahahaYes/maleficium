@@ -79,7 +79,7 @@ DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
-DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-html\"/>");
+DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
 DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
 
 DefConstructor("\\maleficiumcontents Semiverbatim", |document, v| {

@@ -7,13 +7,13 @@
 % the outdir. Needs the XeTeX engine (xdvipdfmx specials).
 %
 % Posters: poster= is the document's own and always wins, so it stands in
-% for the widget: leave it out for a model, chart, html or custom-runtime
-% widget, whose real render the pdf then shows, and keep it for a figure
-% you drew by hand. A video needs poster= or at= (the frame at that many
-% seconds is its poster). Model, chart, html and at= video widgets may
-% leave it out: Maleficium then renders one (an html
-% widget's only once the user approved its folder, a custom-runtime widget's
-% only once the user allowed its runtime, from the runtime's own proposal)
+% for the widget: leave it out for a model, chart or custom-runtime widget
+% (an html folder is one), whose real render the pdf then shows, and keep it
+% for a figure you drew by hand. A video needs poster= or at= (the frame at
+% that many seconds is its poster). Model, chart, custom-runtime and at=
+% video widgets may leave it out: Maleficium then renders one (a
+% custom-runtime widget's only once the user approved its runtime, from the
+% runtime's own proposal or, for an html folder, its page)
 % into the project's .maleficium/posters/ folder and lists it in
 % .maleficium/posters/ \jobname.map, which this package reads. A widget uses
 % its listed poster only while its recorded runtime, sources and options
@@ -43,9 +43,9 @@
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, scale=2]{charts/ablation.vl.json}
 %   \interactiveruntime[runtime=chart@1, alt={...},
 %     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
-%   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}
+%   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}  % runtime html:widgets/demo
 %   \interactive[height=6cm, alt={...},
-%     framedomains=https://www.youtube-nocookie.com]{widgets/talk/}
+%     resourcedomains=https://cdn.example.org]{widgets/talk/}
 %   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=stl-viewer@1,  % no poster=: the runtime proposes one
@@ -89,11 +89,11 @@
 % format= (lists separated by ;, since a recorded value holds no comma) and
 % maxrows=. Any other key is an error.
 %
-% Origins (html only): framedomains= and resourcedomains= name the https
-% origins the widget may frame or load from, separated by spaces (commas are
-% recorded as spaces), as its folder's widget.json csp.frameDomains and
-% csp.resourceDomains do; the two are joined. They go into that widget's
-% policy only, and the user approves them with the widget. The camera's commas are recorded as spaces; the app checks
+% Origins (html folders only): framedomains= and resourcedomains= name the
+% https origins the folder may frame or load from, separated by spaces
+% (commas are recorded as spaces), as its widget.json csp.frameDomains and
+% csp.resourceDomains do; the two are joined into the html:<folder>
+% runtime's origins, and the user approves them with the runtime. The camera's commas are recorded as spaces; the app checks
 % the numbers. The float's \caption\label may come before or after the
 % widget (image then caption is the usual order): a widget placed first gets
 % its label and figure number when the \label arrives. Outside any float they
@@ -186,7 +186,7 @@
 \define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
 % bind={<local>=<name>,...}: document params and selections the widget
 % binds ("document params" below). The built-in kinds and \interactive read
-% the mfw family, so it is there too; author html only reads params.
+% the mfw family, so it is there too; an html folder only reads params.
 \define@key{mfwrt}{bind}{\def\mfw@rt@binds{#1}}
 \define@key{mfw}{bind}{\def\mfw@rt@binds{#1}}
 \newcommand{\mfw@resetkeys}{%
@@ -335,6 +335,13 @@
   \mfw_match:Nn #1 { \A\s*https://[a-z0-9.:\-]+(?:\s+https://[a-z0-9.:\-]+)*\s*\Z }
 }
 \cs_new_protected:Npn \mfw@check@framedomains { \mfw_origins:N \mfw@p@framedomains }
+% An html folder's runtime ref into \mfw@htmlref: html:<folder>, without
+% the folder's trailing slashes.
+\cs_new_protected:Npn \mfw@sethtmlref #1 {
+  \str_set:Nn \l_mfw_cam_str { html: #1 }
+  \regex_replace_once:nnN { /+\Z } { } \l_mfw_cam_str
+  \tl_set:Nx \mfw@htmlref { \l_mfw_cam_str }
+}
 \cs_new_protected:Npn \mfw@check@resourcedomains { \mfw_origins:N \mfw@p@resourcedomains }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
 % app checks the same ones again). The reserved names are the two kinds no
@@ -935,7 +942,7 @@
 %                     exports its runtime's param <local> as <name>, or
 %                     shares its runtime's selection <local> as <name>
 %   \interactive[bind={<local>=<name>, ...}]
-%                     author html reads the param under its local name
+%                     an html folder reads the param under its local name
 % A document param is declared before any use, and its name is a lowercase
 % letter then up to 23 lowercase letters or digits. Its numbers follow the
 % equation rules above. Sidecar lines (docparam when declared, bind after
@@ -1481,8 +1488,8 @@
   \IfFileExists{#1}{}{\PackageError{maleficium-interactive}%
     {File `#1' not found}{Put it in the project or fix the path.}}%
 }
-% A poster= given must exist; model, chart and html widgets may leave it out
-% (an html widget's auto-poster exists only once the user approved it).
+% A poster= given must exist; model, chart and custom-runtime widgets may
+% leave it out (theirs exists only once the user approved the runtime).
 \newcommand{\mfw@needposter}{\ifx\mfw@poster\empty\else\mfw@needfile{\mfw@poster}\fi}
 % Canonicalize height/width through a length: \linewidth resolves, garbage
 % fails here, and the sidecar records unambiguous pt.
@@ -1582,7 +1589,7 @@
   camera={pos=x,y,z target=x,y,z up=x,y,z}, size=800x600,
   background=ffffff or transparent and scale=2 mean the same for every
   runtime that takes them; video widgets take at=2.5 (seconds); html
-  widgets take framedomains= and resourcedomains= (https origins
+  folders take framedomains= and resourcedomains= (https origins
   separated by spaces).}
 % \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
 \newcommand{\mfw@ifin}[4]{%
@@ -1694,12 +1701,15 @@
   \mfw@emit
 }
 
+% \interactive: an html folder of the project, run as the anonymous custom
+% runtime html:<folder>, recorded with no sources.
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\setkeys{mfw}{#1}%
   \mfw@needalt%
-  \def\mfw@type{html}%
-  \mfw@params{framedomains,resourcedomains}{html}%
+  \def\mfw@type{custom}%
+  \mfw@params{framedomains,resourcedomains}{html folder}%
   \mfw@needposter\mfw@needfile{#2/index.html}%
+  \mfw@sethtmlref{#2}%
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig%
   \def\mfw@opts{\mfw@dims@opt}%
@@ -1711,9 +1721,9 @@
     \expandafter\def\expandafter\mfw@opts\expandafter{%
       \mfw@opts,resourcedomains=\mfw@p@resourcedomains}%
   \fi
-  \mfw@posterbox{}{bundle=#2}{\mfw@opts}%
-  \mfw@record{\mfw@type}{}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{bundle=#2}{\mfw@opts}%
+  \mfw@posterbox{\mfw@htmlref}{}{\mfw@opts}%
+  \mfw@record{\mfw@type}{\mfw@htmlref}{\mfw@floatlabel}{\mfw@figno}%
+    {\mfw@poster}{}{\mfw@opts}%
   \mfw@emit
 }
 
