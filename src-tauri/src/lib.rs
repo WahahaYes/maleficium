@@ -38,12 +38,10 @@ pub fn run() -> tauri::Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             commands::api::core_request,
+            commands::api::blob,
             commands::compile::compile_tex,
             commands::compile::cancel_compile,
-            commands::history::history_get,
-            commands::history::history_restore,
             commands::preview::preview_in_browser,
-            commands::preview::article_bundle,
             commands::poster::render_poster,
             commands::widget_approval::widget_auto_approve,
             commands::widget_approval::runtime_decide,

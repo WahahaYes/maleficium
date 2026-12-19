@@ -134,8 +134,7 @@ pub struct ArticleAnchor {
 /// The in-app article: the single-file reader page's bytes (its own CSP
 /// meta intact) with unapproved custom runtimes held back, plus the heading
 /// anchors the editor-to-article sync scrolls to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct ArticleView {
     pub html: String,
     pub anchors: Vec<ArticleAnchor>,
@@ -2105,7 +2104,7 @@ pub fn preview_bundle(
 /// beside the browser previews but separate from them. Unlike the browser
 /// preview, the approval gate applies: custom runtimes are judged and the
 /// unapproved ones are held back to their posters.
-pub fn article_bundle(
+pub fn article_page(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -2362,10 +2361,9 @@ fn export_inner(
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
-    // Reader flags: the marker classes the `\maleficiumcontents`,
-    // `\maleficiumreaderpdfnote` and `\maleficiummeasure` calls left in the
-    // conversion, resolved where the widgets are joined and stripped from the
-    // article.
+    // Reader flags: the marker classes the `\maleficiumcontents` and
+    // `\maleficiummeasure` calls left in the conversion, resolved where the
+    // widgets are joined and stripped from the article.
     let flag_scan = flags::scan(&converted);
     for w in &flag_scan.warnings {
         plan.warn(BundleWarningKind::Conversion, w.clone());
@@ -2564,7 +2562,6 @@ fn export_inner(
             folder: pdf.is_none(),
             article: &article.html,
             measure: flag_scan.flags.measure,
-            pdf_note: flag_scan.flags.pdf_note,
             pdf,
             islands,
             frames: &frames,

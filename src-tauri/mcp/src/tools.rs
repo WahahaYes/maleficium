@@ -393,7 +393,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Read export state without writing anything: `stamp` reports main_rel's compiled-pdf stamp (mtimeMs, bytes; null before any compile), `status` reports whether a previous compile left a pdf for main_rel, `cancel` stops a running bundle export's conversion. Needs main_rel except for cancel, which takes nothing else.",
+        description = "Read export state without writing anything: `stamp` reports main_rel's compiled-pdf stamp (path, mtimeMs, bytes; null before any compile), `status` reports whether a previous compile left a pdf for main_rel, `cancel` stops a running bundle export's conversion. Needs main_rel except for cancel, which takes nothing else.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

@@ -5,10 +5,13 @@
 //! operation, hand-written: its params struct and its thin handler into the
 //! domain modules.
 //!
+//! Raw bytes answer through `BlobRequest` and `blob` instead: the same
+//! op/params call, its result the bytes themselves rather than JSON.
+//!
 //! Out of scope on purpose: the two streaming compile runs (their child
 //! slot and window events stay in the Tauri adapter until the compile
-//! service owns them) and the two history byte reads (raw Tauri responses,
-//! not JSON). The frontend reaches those through dedicated commands.
+//! service owns them). The frontend reaches those through dedicated
+//! commands.
 
 use crate::Core;
 
@@ -24,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
+use crate::article_shelf::ArticleServed;
 use crate::bundle::BundleExported;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
@@ -61,7 +65,7 @@ params! {
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    OutputPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputPdfBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     ExportPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
     ExportZipParams { root_id: String, dest: String },
     OutputsFreshParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -81,6 +85,9 @@ params! {
     HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
     HistoryBatchFilesParams { root_id: String, batch: String },
+    HistoryGetParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
+    HistoryRestoreParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
+    ArticleBuildParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     IndexOpenParams { root_id: String },
     IndexWatchedParams { root_id: String, watched: bool },
     IndexTouchParams { root_id: String, paths: Vec<String> },
@@ -144,7 +151,6 @@ operations! {
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
-    OutputPdf via output_pdf(OutputPdfParams) -> Option<String>,
     ExportPdf via export_pdf(ExportPdfParams) -> Exported,
     ExportZip via export_zip(ExportZipParams) -> Exported,
     OutputsFresh via outputs_fresh(OutputsFreshParams) -> bool,
@@ -157,6 +163,7 @@ operations! {
     WidgetsStatus via widgets_status(WidgetsStatusParams) -> WidgetsStatus,
     ExportBundle via export_bundle(ExportBundleParams) -> BundleExported,
     ExportCancel via export_cancel(ExportCancelParams) -> String,
+    ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
     ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
     InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
     StructureOutline via structure_outline(StructureOutlineParams) -> Outline,
@@ -195,6 +202,26 @@ operations! {
     EventRotate via event_rotate(EventRotateParams) -> RotateReport,
 }
 
+/// One raw-bytes call: which blob plus its params.
+#[derive(Debug, Deserialize, TS)]
+#[serde(tag = "op", content = "params", rename_all = "camelCase")]
+pub enum BlobRequest {
+    OutputPdfBytes(OutputPdfBytesParams),
+    HistoryGet(HistoryGetParams),
+    HistoryRestore(HistoryRestoreParams),
+}
+
+/// Read one blob.
+pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
+    match req {
+        BlobRequest::OutputPdfBytes(p) => crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel),
+        BlobRequest::HistoryGet(p) => crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
+            .ok_or_else(|| "revision unavailable".to_string()),
+        BlobRequest::HistoryRestore(p) => crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
+            .ok_or_else(|| "revision unavailable".to_string()),
+    }
+}
+
 fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant, String> {
     let (canon, root_id) = crate::grant_project(cx, &p.root)?;
     Ok(ProjectGrant {
@@ -213,10 +240,6 @@ fn precompile_checks(cx: &Core, p: PrecompileChecksParams) -> Result<Precheck, S
 
 fn output_stamp(cx: &Core, p: OutputStampParams) -> Result<Option<OutputStamp>, String> {
     crate::output_stamp(cx, &p.root_id, &p.main_rel)
-}
-
-fn output_pdf(cx: &Core, p: OutputPdfParams) -> Result<Option<String>, String> {
-    crate::output_pdf(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
@@ -266,6 +289,12 @@ fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, Str
 /// fails as cancelled and writes nothing.
 fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
     crate::reflow::convert::cancel(cx)
+}
+
+/// The in-app article, shelved for the app's frame: its token and heading
+/// anchors. Nothing returned carries a path.
+fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, String> {
+    crate::article_shelf::serve(cx, &p.root_id, &p.main_rel)
 }
 
 fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
@@ -483,7 +512,7 @@ pub fn typescript() -> String {
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
-        OutputPdfParams::decl(&cfg),
+        OutputPdfBytesParams::decl(&cfg),
         ExportPdfParams::decl(&cfg),
         ExportZipParams::decl(&cfg),
         OutputsFreshParams::decl(&cfg),
@@ -520,11 +549,11 @@ pub fn typescript() -> String {
         crate::widgets::poster::PosterOutcome::decl(&cfg),
         ExportBundleParams::decl(&cfg),
         ExportCancelParams::decl(&cfg),
+        ArticleBuildParams::decl(&cfg),
         crate::bundle::BundleWarningKind::decl(&cfg),
         crate::bundle::BundleWarning::decl(&cfg),
         BundleExported::decl(&cfg),
         crate::bundle::ArticleAnchor::decl(&cfg),
-        crate::bundle::ArticleView::decl(&cfg),
         crate::article_shelf::ArticleServed::decl(&cfg),
         ForwardSyncParams::decl(&cfg),
         InverseSyncParams::decl(&cfg),
@@ -533,6 +562,8 @@ pub fn typescript() -> String {
         HistoryListParams::decl(&cfg),
         HistoryRetentionParams::decl(&cfg),
         HistoryBatchFilesParams::decl(&cfg),
+        HistoryGetParams::decl(&cfg),
+        HistoryRestoreParams::decl(&cfg),
         IndexOpenParams::decl(&cfg),
         IndexWatchedParams::decl(&cfg),
         IndexTouchParams::decl(&cfg),
@@ -566,6 +597,7 @@ pub fn typescript() -> String {
         RotateReport::decl(&cfg),
         Request::decl(&cfg),
         Response::decl(&cfg),
+        BlobRequest::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
@@ -584,7 +616,9 @@ pub fn typescript() -> String {
         "\n/** Params by operation name, derived from `Request`. */\n\
          export type OpParams = { [R in Request as R[\"op\"]]: R[\"params\"] };\n\n\
          /** Results by operation name, derived from `Response`. */\n\
-         export type OpResult = { [R in Response as R[\"op\"]]: R[\"result\"] };\n",
+         export type OpResult = { [R in Response as R[\"op\"]]: R[\"result\"] };\n\n\
+         /** Params by blob name, derived from `BlobRequest`. */\n\
+         export type BlobParams = { [R in BlobRequest as R[\"op\"]]: R[\"params\"] };\n",
     );
     out
 }

@@ -1123,7 +1123,7 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
     );
 
     // The in-app article frames no player: the widget runs, the page refuses.
-    let view = article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     assert!(
         island_json(&view.html, "mfw-manifest")
             .get("players")
@@ -1161,10 +1161,14 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
             "<nav class=\"m-contents\"",
             "<a href=\"#bib.bib1\"",
             "<math ",
-            "id=\"pdf-link\"",
         ] {
             assert!(html.contains(want), "{name}: {want}");
         }
+        assert_eq!(
+            html.contains("id=\"pdf-link\""),
+            profile == BundleProfile::SingleFile,
+            "{name}: only a single file carries the pdf in a link"
+        );
         assert!(
             !html.contains("<object") && !html.contains("id=\"widgets\""),
             "{name}"
@@ -1214,7 +1218,6 @@ fn flagged_conversion() -> String {
         "<span class=\"ltx_text m-flag m-flag-contents-top\"></span>",
         "<span class=\"ltx_text m-flag m-flag-measure-narrow\"></span>",
         "<span class=\"ltx_text m-flag m-flag-contents-off\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-pdfnote-off\"></span>",
         "<span class=\"ltx_text m-flag m-flag-measure-wide\"></span>",
         "<span class=\"ltx_text m-flag m-flag-contents-sideways\"></span>",
     );
@@ -1244,10 +1247,6 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
         assert!(
             !html.contains("<nav class=\"m-contents\""),
             "{name}: contents:off omits the nav"
-        );
-        assert!(
-            !html.contains("<p class=\"m-version\">"),
-            "{name}: pdfnote:false omits the version-of-record line"
         );
         assert!(
             html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
@@ -2846,7 +2845,7 @@ fn demo_figure(html: &str) -> &str {
 fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     let p = project("article-gate", REAL_SIDECAR);
 
-    let view = article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     let demo = demo_figure(&view.html);
     assert!(demo.contains("data-approval=\"required\""), "{demo}");
     assert!(demo.contains("class=\"poster\""), "the poster stays");
@@ -2867,7 +2866,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     );
 
     approve_demo(&p);
-    let view = article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     assert!(
         !demo_figure(&view.html).contains("data-approval"),
         "an approved widget runs"
@@ -2887,10 +2886,10 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
     let base = p.cx.dirs().data().join("article-previews");
     let before = files_under(&p.root);
     // A failed run leaves no folder behind.
-    assert!(article_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex")).is_err());
+    assert!(article_page(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex")).is_err());
     assert_eq!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0), 0);
 
-    article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    article_page(&p.cx, &p.id, main_tex()).unwrap();
     let dir = preview_dir(&base, &p.root);
     assert!(dir.join("index.html").is_file());
     assert!(!dir.starts_with(&p.root), "never inside the project");
@@ -2898,7 +2897,7 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
 
     // A stray file in the article folder is gone after the next run.
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    article_page(&p.cx, &p.id, main_tex()).unwrap();
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
@@ -2906,7 +2905,7 @@ fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
 #[test]
 fn an_article_for_an_unknown_root_fails_without_naming_a_path() {
     let cx = Core::default();
-    let e = article_bundle(&cx, "no-such-root", main_tex()).unwrap_err();
+    let e = article_page(&cx, "no-such-root", main_tex()).unwrap_err();
     assert!(!e.is_empty() && !e.contains('/'), "{e}");
     assert!(preview_bundle(&cx, "no-such-root", main_tex()).is_err());
 }

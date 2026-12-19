@@ -908,16 +908,6 @@ body.m-reader {
 }
 
 /* Contents: the article's own nav; reader.js adds the collapse and the marker */
-.m-reader .m-version {
-  margin: 0 auto var(--m-space-3);
-  text-align: center;
-  font-family: var(--m-font-heading);
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-.m-reader .m-version a {
-  color: var(--m-color-link);
-}
 .m-reader .m-colophon {
   margin: var(--m-space-5) auto 0;
   text-align: center;

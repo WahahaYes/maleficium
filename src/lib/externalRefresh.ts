@@ -6,10 +6,9 @@
 // first stamp after the app's own compile is adopted, never reloaded, so an
 // own compile refreshes exactly once (through its own finish).
 
+import type { OutputStamp } from './generated/api';
 import type { AppEvent } from './generated/events';
 import type { PreviewSource } from './preview-bus';
-
-export type OutputStamp = { mtimeMs: number; bytes: number };
 
 export type RefreshState = {
   /** The stamp last accepted as shown. */
@@ -42,10 +41,10 @@ export function onPoll(
 }
 
 /**
- * What the refresh poll watches: a document and the pdf it shows (null while
- * nothing is shown), keyed so a change of target starts a fresh fold.
+ * What the refresh poll watches: a document, keyed so a change of target
+ * starts a fresh fold.
  */
-export type WatchTarget = { key: string; source: PreviewSource; url: string | null };
+export type WatchTarget = { key: string; source: PreviewSource };
 
 /**
  * The shown document when there is one; otherwise the open project's main
@@ -57,12 +56,8 @@ export function watchTarget(
   main: PreviewSource | null,
 ): WatchTarget | null {
   if (shown?.source && shown.url) {
-    return {
-      key: `${shown.source.rootId}:${shown.source.mainRel}`,
-      source: shown.source,
-      url: shown.url,
-    };
+    return { key: `${shown.source.rootId}:${shown.source.mainRel}`, source: shown.source };
   }
-  if (main) return { key: `${main.rootId}:${main.mainRel}`, source: main, url: null };
+  if (main) return { key: `${main.rootId}:${main.mainRel}`, source: main };
   return null;
 }

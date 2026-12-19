@@ -2,10 +2,11 @@
 //
 // Owns the pdf.js import and exposes the TextLayer constructor for the
 // selectable-text overlay. Canvas is paint, DOM spans are the document.
-// Filesystem knowledge (blob:/http:/asset: vs Tauri readFile) lives here.
+// Where a document's bytes come from (a URL vs a compiled main file) lives here.
 import 'pdfjs-dist/web/pdf_viewer.css';
+import { outputPdfBytes } from './compile';
 import { emit } from './events';
-import { fs } from './fs-provider';
+import type { PreviewSource } from './preview-bus';
 import type {
   PDFDocumentProxy,
   PDFPageProxy,
@@ -95,18 +96,14 @@ export async function openPdfFromBytes(data: Uint8Array): Promise<PDFDocumentPro
   return await Promise.race([pdfJs.getDocument({ data }).promise, workerFailed]);
 }
 
-function isRemoteSource(source: string): boolean {
-  return (
-    source.startsWith('blob:') ||
-    source.startsWith('http://') ||
-    source.startsWith('https://') ||
-    source.startsWith('asset:')
-  );
-}
-
-/** Open a Preview source: remote/blob/asset URLs via pdf.js, local paths via Tauri fs. */
-export async function openPdfSource(source: string): Promise<PDFDocumentProxy> {
-  if (isRemoteSource(source)) return openPdf(source);
-  const bytes = new Uint8Array(await fs().readBytes(source));
-  return openPdfFromBytes(bytes);
+/**
+ * Open a Preview document: a compiled main file's pdf by its source, or with
+ * no source the URL itself (blob:, http(s):) via pdf.js.
+ */
+export async function openPdfSource(
+  url: string,
+  source: PreviewSource | null,
+): Promise<PDFDocumentProxy> {
+  if (!source) return openPdf(url);
+  return openPdfFromBytes(await outputPdfBytes(source.rootId, source.mainRel));
 }

@@ -50,7 +50,7 @@ pub use fs::{
     trash_file, undo_trash, write_bytes,
 };
 pub use outputs::{
-    OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_pdf, output_stamp,
+    OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_pdf_bytes, output_stamp,
     outputs_fresh, outputs_of, tex_log, tex_log_file, write_engine_log,
 };
 pub use synctex::{ForwardHit, InverseHit, forward, inverse};

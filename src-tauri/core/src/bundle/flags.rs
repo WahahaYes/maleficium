@@ -1,11 +1,10 @@
 //! Reader flags: the author's document-level settings for the reflowed page,
 //! carried from the conversion as marker classes and resolved here.
 //!
-//! `maleficium-interactive.sty` checks `\maleficiumcontents`,
-//! `\maleficiummeasure` and `\maleficiumreaderpdfnote` against closed sets for
-//! the PDF, and the converter binding
-//! (`embed-runtime/tex/maleficium-interactive.sty.rhai`) carries each call as
-//! one empty marker element:
+//! `maleficium-interactive.sty` checks `\maleficiumcontents` and
+//! `\maleficiummeasure` against closed sets for the PDF, and the converter
+//! binding (`embed-runtime/tex/maleficium-interactive.sty.rhai`) carries each
+//! call as one empty marker element:
 //!
 //! ```html
 //! <span class="ltx_text m-flag m-flag-contents-off"></span>
@@ -17,8 +16,7 @@
 //! article, so none reaches the page. Anything outside the closed sets is a
 //! hostile or stale marker: it is ignored with a warning, never coerced and
 //! never passed to CSS. The article builder then places the contents nav
-//! where [`Contents`] says, or emits none, and the reader drops its
-//! version-of-record line when `pdf_note` is off.
+//! where [`Contents`] says, or emits none.
 //!
 //! The scan walks tags with [`crate::reflow::join`]'s tokenizer (quoted
 //! attribute values may hold `<` and `>`), which skips comments and the raw
@@ -31,8 +29,6 @@ use crate::reflow::join::{Tag, after, next_tag, raw_text_end, read_tag};
 const FLAG_CLASS: &str = "m-flag";
 /// The value token of a contents marker: `m-flag-contents-left|margin|top|inline|off`.
 const CONTENTS_PREFIX: &str = "m-flag-contents-";
-/// The value token of a pdf-note marker: `m-flag-pdfnote-on|off`.
-const PDFNOTE_PREFIX: &str = "m-flag-pdfnote-";
 /// The value token of a measure marker: `m-flag-measure-narrow|default|wide|full`.
 const MEASURE_PREFIX: &str = "m-flag-measure-";
 
@@ -127,8 +123,6 @@ impl Measure {
 pub struct Flags {
     /// Where the article shows its contents list, if at all.
     pub contents: Contents,
-    /// Whether the reader opens with the version-of-record line.
-    pub pdf_note: bool,
     /// The article column width.
     pub measure: Measure,
 }
@@ -137,7 +131,6 @@ impl Default for Flags {
     fn default() -> Self {
         Flags {
             contents: Contents::Left,
-            pdf_note: true,
             measure: Measure::Default,
         }
     }
@@ -153,7 +146,6 @@ pub struct Scan {
 
 enum Vote {
     Contents(Contents),
-    PdfNote(bool),
     Measure(Measure),
     Unknown(String),
 }
@@ -242,12 +234,6 @@ fn votes_of(class: &str) -> Vec<Vote> {
                 Some(c) => Vote::Contents(c),
                 None => Vote::Unknown(t.to_string()),
             });
-        } else if let Some(v) = t.strip_prefix(PDFNOTE_PREFIX) {
-            votes.push(match v {
-                "on" => Vote::PdfNote(true),
-                "off" => Vote::PdfNote(false),
-                _ => Vote::Unknown(t.to_string()),
-            });
         } else if let Some(v) = t.strip_prefix(MEASURE_PREFIX) {
             votes.push(match Measure::parse(v) {
                 Some(m) => Vote::Measure(m),
@@ -266,7 +252,6 @@ fn apply(flags: &mut Flags, warnings: &mut Vec<String>, votes: &[Vote]) {
     for v in votes {
         match v {
             Vote::Contents(c) => flags.contents = *c,
-            Vote::PdfNote(on) => flags.pdf_note = *on,
             Vote::Measure(m) => flags.measure = *m,
             Vote::Unknown(t) => warn(
                 warnings,

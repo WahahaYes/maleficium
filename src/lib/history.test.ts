@@ -11,10 +11,8 @@ describe('history seam', () => {
     expect(await historyStore().getRevision('p', 'a.tex', '1')).toEqual(new Uint8Array([0xff, 0]));
     vi.mocked(invoke).mockRejectedValueOnce('revision unavailable');
     expect(await historyStore().restoreRevision('p', 'a.tex', '9')).toBeNull();
-    expect(invoke).toHaveBeenLastCalledWith('history_restore', {
-      rootId: 'p',
-      rel: 'a.tex',
-      rev: '9',
+    expect(invoke).toHaveBeenLastCalledWith('blob', {
+      req: { op: 'historyRestore', params: { rootId: 'p', rel: 'a.tex', rev: '9' } },
     });
   });
 });

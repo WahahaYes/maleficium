@@ -12,6 +12,7 @@ import { getPdfJs, openPdfSource } from '../lib/pdfjs';
 import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
 import { emit } from '../lib/events';
+import type { PreviewSource } from '../lib/preview-bus';
 import { clampPage } from '../lib/previewNav';
 import { JUMP_LOCK_MS } from './useSyncLock';
 
@@ -43,6 +44,7 @@ export type TextLayerCtor = PdfJsApi['TextLayer'];
 
 export interface PdfDocumentParams {
   pdfUrl: string | null;
+  source: PreviewSource | null;
   stamp: number;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
@@ -73,6 +75,7 @@ export interface PdfDocument {
 
 export function usePdfDocument({
   pdfUrl,
+  source,
   stamp,
   scrollRef,
   shellsRef,
@@ -183,7 +186,7 @@ export function usePdfDocument({
           const t0 = Date.now();
           await yieldUi();
           setPhase('loading...');
-          pdf = await openPdfSource(pdfUrl);
+          pdf = await openPdfSource(pdfUrl, source);
           if (cancelled) return;
           const ms = Date.now() - t0;
           emit({
@@ -238,6 +241,7 @@ export function usePdfDocument({
     };
   }, [
     pdfUrl,
+    source,
     stamp,
     probeDims,
     armJumpTimeout,

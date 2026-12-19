@@ -1,9 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
-
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-
-import { invoke } from '@tauri-apps/api/core';
-import { fetchArticle } from './article.tauri';
+import { describe, it, expect } from 'vitest';
 import {
   ARTICLE_SANDBOX,
   anchorForLine,
@@ -223,27 +218,6 @@ describe('article zoom', () => {
     expect(stepArticleZoom(100, 'out')).toBe(75);
     expect(stepArticleZoom(200, 'in')).toBe(200);
     expect(stepArticleZoom(50, 'out')).toBe(50);
-  });
-});
-
-describe('article transport', () => {
-  it('names a project and main file only, and carries no path back', async () => {
-    const view = {
-      html: '<html><body><article>read me</article></body></html>',
-      anchors: [{ id: 'S1', text: '1 First' }],
-    };
-    vi.mocked(invoke).mockResolvedValueOnce(view);
-    expect(await fetchArticle('1a2b3c4d', 'main.tex')).toEqual(view);
-    expect(invoke).toHaveBeenLastCalledWith('article_bundle', {
-      rootId: '1a2b3c4d',
-      mainRel: 'main.tex',
-    });
-  });
-  it('passes the core refusal through (no pdf: compile first; unknown root)', async () => {
-    vi.mocked(invoke).mockRejectedValueOnce('main.tex has no compiled pdf: compile it first');
-    await expect(fetchArticle('1a2b3c4d', 'main.tex')).rejects.toMatch(/compile it first/);
-    vi.mocked(invoke).mockRejectedValueOnce('unknown project');
-    await expect(fetchArticle('nope', 'main.tex')).rejects.toMatch(/unknown project/);
   });
 });
 
