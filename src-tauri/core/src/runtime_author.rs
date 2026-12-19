@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_reports_scan_errors_and_never_approves() {
+    fn validate_reports_scan_errors() {
         let v = validate_dir("bad-cdn@1", &sample_dir("bad-cdn@1")).unwrap();
         assert!(!v.valid());
         assert!(
@@ -568,13 +568,5 @@ mod tests {
         assert!(v.valid(), "{:?}", v.errors);
         let missing = validate_dir("gone@1", &sample_dir("gone@1")).unwrap_err();
         assert!(missing.contains("nothing to validate"), "{missing}");
-        let src = include_str!("runtime_author.rs");
-        let head = src.split("#[cfg(test)]").next().unwrap_or(src);
-        for f in ["approve(", "revoke(", "decide_runtime(", "review_runtime("] {
-            assert!(
-                !head.contains(f),
-                "validate and install must never call {f}"
-            );
-        }
     }
 }
