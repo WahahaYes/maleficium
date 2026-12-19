@@ -828,7 +828,7 @@ pub fn read(
                         s.path.as_str().trim_end_matches('/'),
                     )?;
                     let all = declared_origins(
-                        &r.id,
+                        &format!("widget {}", r.id),
                         &file.unwrap_or_default(),
                         &option_origins(&r.options),
                     )?;

@@ -92,12 +92,13 @@ pub(crate) fn option_origins(options: &[WidgetOption]) -> WidgetCsp {
     }
 }
 
-/// The origins a widget declares, `widget.json` and macro options together:
-/// every origin checked again, each directive sorted and deduplicated, and
-/// at most [`MAX_ORIGINS`] in all. The one place the two sources meet, for
-/// the widget list and the approval snapshot alike.
+/// The origins `who` declares (a widget's `widget.json` and macro options,
+/// or a runtime's manifest): every origin checked again, each directive
+/// sorted and deduplicated, and at most [`MAX_ORIGINS`] in all. The one
+/// check every declaration passes, for the widget list, the approval
+/// snapshot and `runtime.json` alike.
 pub(crate) fn declared_origins(
-    id: &str,
+    who: &str,
     manifest: &WidgetCsp,
     options: &WidgetCsp,
 ) -> Result<WidgetCsp, String> {
@@ -120,12 +121,12 @@ pub(crate) fn declared_origins(
         .collect();
     if let Some(bad) = all.iter().find(|o| !origin_ok(o)) {
         return Err(format!(
-            "widget {id}: declares `{bad}`; only https origins (lowercase host and optional port) are allowed"
+            "{who}: declares `{bad}`; only https origins (lowercase host and optional port) are allowed"
         ));
     }
     if all.len() > MAX_ORIGINS {
         return Err(format!(
-            "widget {id}: declares {} origins; at most {MAX_ORIGINS}",
+            "{who}: declares {} origins; at most {MAX_ORIGINS}",
             all.len()
         ));
     }
@@ -202,7 +203,7 @@ pub(crate) fn manifest_csp(id: &str, text: &str) -> Result<Option<WidgetCsp>, St
             ));
         }
     }
-    let csp = declared_origins(id, &csp, &WidgetCsp::default())
+    let csp = declared_origins(&format!("widget {id}"), &csp, &WidgetCsp::default())
         .map_err(|e| format!("{e} ({BUNDLE_MANIFEST})"))?;
     Ok((!csp.is_empty()).then_some(csp))
 }
