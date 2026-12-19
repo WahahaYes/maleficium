@@ -3,7 +3,7 @@
 //! own. All file IO, the index feed, and the file watcher live in core, so
 //! no fs-scope grant is minted anymore (the plugin-fs watcher was its last
 //! consumer). `blob` carries the raw-bytes operations. Streaming compiles
-//! and raw history bytes stay dedicated until their services move into core.
+//! stay dedicated until their service moves into core.
 
 use maleficium_core::Core;
 use maleficium_core::api::{BlobRequest, Request, Response};

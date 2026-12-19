@@ -10,8 +10,8 @@
 //!
 //! Out of scope on purpose: the two streaming compile runs (their child
 //! slot and window events stay in the Tauri adapter until the compile
-//! service owns them) and the two history byte reads. The frontend reaches
-//! those through dedicated commands.
+//! service owns them). The frontend reaches those through dedicated
+//! commands.
 
 use crate::Core;
 
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
+use crate::article_shelf::ArticleServed;
 use crate::bundle::BundleExported;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
@@ -85,6 +86,9 @@ params! {
     HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
     HistoryRetentionParams { root_id: String },
     HistoryBatchFilesParams { root_id: String, batch: String },
+    HistoryGetParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
+    HistoryRestoreParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
+    ArticleBuildParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     IndexOpenParams { root_id: String },
     IndexWatchedParams { root_id: String, watched: bool },
     IndexTouchParams { root_id: String, paths: Vec<String> },
@@ -161,6 +165,7 @@ operations! {
     WidgetReview via widget_review(WidgetReviewParams) -> Box<WidgetReview>,
     ExportBundle via export_bundle(ExportBundleParams) -> BundleExported,
     ExportCancel via export_cancel(ExportCancelParams) -> String,
+    ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
     ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
     InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
     StructureOutline via structure_outline(StructureOutlineParams) -> Outline,
@@ -204,12 +209,18 @@ operations! {
 #[serde(tag = "op", content = "params", rename_all = "camelCase")]
 pub enum BlobRequest {
     OutputPdfBytes(OutputPdfBytesParams),
+    HistoryGet(HistoryGetParams),
+    HistoryRestore(HistoryRestoreParams),
 }
 
 /// Read one blob.
 pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
     match req {
         BlobRequest::OutputPdfBytes(p) => crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel),
+        BlobRequest::HistoryGet(p) => crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
+            .ok_or_else(|| "revision unavailable".to_string()),
+        BlobRequest::HistoryRestore(p) => crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
+            .ok_or_else(|| "revision unavailable".to_string()),
     }
 }
 
@@ -280,6 +291,12 @@ fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, Str
 /// fails as cancelled and writes nothing.
 fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
     crate::reflow::convert::cancel(cx)
+}
+
+/// The in-app article, shelved for the app's frame: its token and heading
+/// anchors. Nothing returned carries a path.
+fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, String> {
+    crate::article_shelf::serve(cx, &p.root_id, &p.main_rel)
 }
 
 fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
@@ -542,6 +559,7 @@ pub fn typescript() -> String {
         crate::widgets::poster::PosterOutcome::decl(&cfg),
         ExportBundleParams::decl(&cfg),
         ExportCancelParams::decl(&cfg),
+        ArticleBuildParams::decl(&cfg),
         crate::bundle::BundleWarningKind::decl(&cfg),
         crate::bundle::BundleWarning::decl(&cfg),
         BundleExported::decl(&cfg),
@@ -555,6 +573,8 @@ pub fn typescript() -> String {
         HistoryListParams::decl(&cfg),
         HistoryRetentionParams::decl(&cfg),
         HistoryBatchFilesParams::decl(&cfg),
+        HistoryGetParams::decl(&cfg),
+        HistoryRestoreParams::decl(&cfg),
         IndexOpenParams::decl(&cfg),
         IndexWatchedParams::decl(&cfg),
         IndexTouchParams::decl(&cfg),

@@ -2139,7 +2139,7 @@ pub fn preview_bundle(
 /// beside the browser previews but separate from them. Unlike the browser
 /// preview, the approval gate applies: custom runtimes are judged and
 /// unapproved html widgets are held back to their posters.
-pub fn article_bundle(
+pub fn article_page(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,

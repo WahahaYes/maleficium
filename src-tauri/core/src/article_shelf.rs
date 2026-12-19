@@ -71,10 +71,10 @@ impl Shelf {
     }
 }
 
-/// Exports `main_rel`'s article ([`crate::bundle::article_bundle`]) and
+/// Exports `main_rel`'s article ([`crate::bundle::article_page`]) and
 /// shelves it, replacing the project's previous page.
 pub fn serve(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<ArticleServed, String> {
-    let view = crate::bundle::article_bundle(cx, root_id, main_rel)?;
+    let view = crate::bundle::article_page(cx, root_id, main_rel)?;
     Ok(ArticleServed {
         token: cx.articles().put(root_id, view.html),
         anchors: view.anchors,
