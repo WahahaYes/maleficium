@@ -695,10 +695,10 @@ fn no_tool_can_approve_revoke_or_change_auto_approval() {
         );
     }
     for src in [include_str!("lib.rs"), include_str!("tools.rs")] {
-        for f in ["Writer", "review"] {
-            let name = format!("widget_approval::{f}");
-            assert!(!src.contains(&name), "the MCP crate names {name}");
-        }
+        assert!(
+            !src.contains("Writer"),
+            "the MCP crate names the approval Writer"
+        );
     }
 }
 

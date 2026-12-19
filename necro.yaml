@@ -16,11 +16,11 @@ rules:
         - 'let ended = proc::run(&ChildSpec::new("fc-list", dir), TIMEOUT, &CancelToken::new(), &mut |s, l| { ... })'
 
   approval-writer-app-only:
-    command: "necro grep '\\bWriter\\b|widget_approval::(\\{[^}]*)?\\breview\\b' -- 'src-tauri/**.rs' ':!src-tauri/src/**' ':!src-tauri/core/src/widget_approval.rs' ':!src-tauri/core/src/widget_approval/**' ':!src-tauri/**/tests.rs' ':!src-tauri/*/tests/**'"
+    command: "necro grep '\\bWriter\\b' -- 'src-tauri/**.rs' ':!src-tauri/src/**' ':!src-tauri/core/src/widget_approval.rs' ':!src-tauri/core/src/widget_approval/**' ':!src-tauri/**/tests.rs' ':!src-tauri/*/tests/**'"
     files: '^src-tauri/.*\.rs$'
-    message: the approval Writer or review named outside the app crate
+    message: the approval Writer named outside the app crate
     why: >-
-      approving, revoking, forgetting a decision, switching auto-approval and computing a review are the user's actions in the app: the desktop commands in src-tauri/src/commands/widget_approval.rs call widget_approval::Writer and widget_approval::review, and nothing else does. Core judges through Reader only, so no operation of the shared contract and no MCP tool can write an approval (twins no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs and no_operation_approves_revokes_or_sets_auto_approval at src-tauri/core/src/api.rs). The shipped binary still contains the writer; this keeps every path to it in the app's commands. Tests (tests.rs files, tests/ folders) may decide to set up a case.
+      approving, revoking, forgetting a decision, switching auto-approval and computing a review are the user's actions in the app: the desktop commands in src-tauri/src/commands/widget_approval.rs call widget_approval::Writer (review, decide, forget, set_auto), and nothing else does. Core judges through Reader only, so no operation of the shared contract and no MCP tool can write an approval (twins no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs and no_operation_approves_revokes_or_sets_auto_approval at src-tauri/core/src/api.rs). The shipped binary still contains the writer; this keeps every path to it in the app's commands. Tests (tests.rs files, tests/ folders) may decide to set up a case.
     fix: >-
       read through widget_approval::Reader (status, check) and return approval_required as a normal result; leave the decision to the user in the app's View > Widgets.
     examples:

@@ -16,8 +16,8 @@
 //! did not cover; a revocation is sticky across digests.
 //!
 //! The [`Store`] lives on the [`Core`]. Core reads it through [`Reader`];
-//! only the app's user actions write it ([`Writer`]) or compute a review
-//! ([`review`]), through dedicated desktop commands. They are not
+//! only the app's user actions review or write it ([`Writer`]), through
+//! dedicated desktop commands. They are not
 //! operations of the shared contract (`api::Request`) and no MCP tool
 //! calls them; MCP reads status and the mode only. A malformed or
 //! unreadable store fails closed: nothing is approved and auto is off.
@@ -1188,8 +1188,8 @@ fn valid_package<'a>(
     })
 }
 
-/// The app's user actions on the approvals: decide, forget, auto-approval.
-/// No MCP tool and no shared-contract operation reach it.
+/// The app's user actions on the approvals: review, decide, forget,
+/// auto-approval. No MCP tool and no shared-contract operation reach it.
 pub struct Writer<'a>(pub &'a Core);
 
 impl Writer<'_> {
@@ -1261,32 +1261,33 @@ impl Writer<'_> {
         store.save(&root, &approvals)?;
         Ok(p.on)
     }
-}
 
-/// Runtime `reference`'s state and its files against the content of the
-/// user's last decision. For the app's review only.
-pub fn review(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    reference: &str,
-) -> Result<RuntimeReview, String> {
-    let store = cx.approvals();
-    let root = crate::fs::session_root(cx, root_id)?;
-    let users = runtime_in(cx, root_id, main_rel, reference)?;
-    let snap = snapshot_runtime(cx, root_id, reference, &users.origins)?;
-    let m = valid_package(reference, &snap)?;
-    let (approvals, _) = store.load(&root);
-    let status = judge_runtime(&approvals, reference, &snap, m, &users.widgets);
-    let decided = approvals
-        .runtimes
-        .get(reference)
-        .map(|r| r.files.clone())
-        .unwrap_or_default();
-    Ok(RuntimeReview {
-        status,
-        files: diff_files(store, &root, &snap.files, &decided),
-    })
+    /// Runtime `reference`'s state and its files against the content of
+    /// the user's last decision, for the user to review before deciding.
+    pub fn review(
+        &self,
+        root_id: &str,
+        main_rel: &Utf8UnixPath,
+        reference: &str,
+    ) -> Result<RuntimeReview, String> {
+        let cx = self.0;
+        let store = cx.approvals();
+        let root = crate::fs::session_root(cx, root_id)?;
+        let users = runtime_in(cx, root_id, main_rel, reference)?;
+        let snap = snapshot_runtime(cx, root_id, reference, &users.origins)?;
+        let m = valid_package(reference, &snap)?;
+        let (approvals, _) = store.load(&root);
+        let status = judge_runtime(&approvals, reference, &snap, m, &users.widgets);
+        let decided = approvals
+            .runtimes
+            .get(reference)
+            .map(|r| r.files.clone())
+            .unwrap_or_default();
+        Ok(RuntimeReview {
+            status,
+            files: diff_files(store, &root, &snap.files, &decided),
+        })
+    }
 }
 
 // ---- events ---------------------------------------------------------------

@@ -67,5 +67,5 @@ pub fn runtime_review(
     cx: State<'_, Core>,
     params: RuntimeReviewParams,
 ) -> Result<RuntimeReview, String> {
-    widget_approval::review(&cx, &params.root_id, &params.main_rel, &params.runtime)
+    Writer(&cx).review(&params.root_id, &params.main_rel, &params.runtime)
 }

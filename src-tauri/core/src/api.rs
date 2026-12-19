@@ -672,8 +672,8 @@ mod tests {
     }
 
     /// The shared contract (desktop, the future HTTP route, anything that
-    /// dispatches requests) can read runtime approvals but never write one:
-    /// decisions and auto-approval are the app's commands only.
+    /// dispatches requests) can read runtime approvals but never review or
+    /// write one: those are the app's commands only.
     #[test]
     fn no_operation_approves_revokes_or_sets_auto_approval() {
         use ts_rs::TS;
@@ -684,6 +684,7 @@ mod tests {
             "approve",
             "revoke",
             "forget",
+            "runtimereview",
             "auto",
             "grantwidget",
             "trust",

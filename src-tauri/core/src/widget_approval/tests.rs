@@ -607,7 +607,11 @@ fn review_lists_each_file_against_the_approved_content() {
     p.write("app.js", "two()");
     p.write("new.css", "p{}");
     std::fs::remove_file(p.demo().join("logo.bin")).unwrap();
-    let review = || review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), HTML).unwrap();
+    let review = || {
+        Writer(&p.cx)
+            .review(&p.id, Utf8UnixPath::new("main.tex"), HTML)
+            .unwrap()
+    };
     let r = review();
     assert_eq!(
         required(&r.status).cause,
@@ -1318,7 +1322,9 @@ fn review_diffs_against_the_last_decision() {
     p.rt_approve();
     p.rt_write("index.html", b"<!doctype html><p>new</p>");
     p.rt_write("extra.js", b"var x;");
-    let r = review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), RT).unwrap();
+    let r = Writer(&p.cx)
+        .review(&p.id, Utf8UnixPath::new("main.tex"), RT)
+        .unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval
