@@ -341,7 +341,7 @@ var mfwParams = (function () {
         );
         // Its init holds every value up to now; later changes are relayed.
         rec.inited = true;
-        // An html widget that also speaks the bridge went live when its
+        // An html folder that also speaks the bridge went live when its
         // frame loaded: it stays live, never back to loading.
         if (!rec.fig.classList.contains('live')) rec.fig.setAttribute('data-state', 'loading');
       })
@@ -614,17 +614,12 @@ var mfwParams = (function () {
     });
     fig.appendChild(b);
   }
-  // Author html runs as it is; every other widget runs a runtime the
-  // manifest lists, built-in or custom.
+  // Every widget runs a runtime the manifest lists: built-in, custom or an
+  // html folder's.
   function runnable(w) {
     if (!w || w.fallback) return false;
     if (w.type === 'liveeq') return true;
-    if (
-      w.type !== 'html' &&
-      !Object.prototype.hasOwnProperty.call(manifest.runtimes || {}, w.runtime)
-    )
-      return false;
-    return true;
+    return Object.prototype.hasOwnProperty.call(manifest.runtimes || {}, w.runtime);
   }
   // The document a widget's frame gets: the folded document of a
   // single-file bundle (null when it carries none), or the folder's own
@@ -636,7 +631,7 @@ var mfwParams = (function () {
     return typeof docs[key] === 'string' ? docs[key] : null;
   }
   // The kit modules a widget runs, in the order they are spliced in
-  // (dependencies first); html widgets and liveeq have none.
+  // (dependencies first); html folders and liveeq have none.
   function kitOf(w) {
     return Array.isArray(w.kit) ? w.kit : [];
   }
@@ -828,8 +823,8 @@ var mfwParams = (function () {
     fig.querySelector('.frame').appendChild(f);
     var rec = { id: w.id, fig: fig, win: f.contentWindow, started: false };
     frames.push(rec);
-    // An author bundle need not speak the host protocol: it is shown once it has loaded.
-    if (w.type === 'html') {
+    // An html folder need not speak the host protocol: it is shown once it has loaded.
+    if (String(w.runtime).indexOf('html:') === 0) {
       f.addEventListener('load', function () {
         if (fig.getAttribute('data-state') === 'error') return;
         fig.classList.add('live');

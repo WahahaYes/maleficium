@@ -848,7 +848,7 @@ if (customProof) {
     'custom proof: format 2 lists the built-ins it runs, flagged built-in',
     proofManifest.formatVersion === 2 &&
       proofManifest.widgets
-        .filter((w) => w.type !== 'html' && w.type !== 'custom')
+        .filter((w) => w.type !== 'custom')
         .every((w) => proofManifest.runtimes?.[w.runtime]?.builtin === true),
     JSON.stringify(proofManifest.runtimes ?? {}).slice(0, 300),
   );
@@ -1478,7 +1478,7 @@ check(
   leaks.join(','),
 );
 
-// ---- declared origins: an embed variant with two html widgets ----
+// ---- declared origins: an embed variant with two html folders ----
 if (embedSingle && embedFolder && embedPorts) {
   const tls = { cert: readFileSync(arg('--cert')), key: readFileSync(arg('--key')) };
   const [pa, pb, pu] = embedPorts.split(',').map(Number);
@@ -1662,7 +1662,7 @@ if (embedSingle && embedFolder && embedPorts) {
 // A single-file page around the real reader.js with four sandboxed widgets
 // that speak the bridge by hand: `owner` owns the param `gain` (local `k`),
 // `binder` and `late` bind it (local `g`), `old` binds it but speaks
-// protocol 1, `page` is author html reading `gain` read-only. Protocol 2
+// protocol 1, `page` is an html folder reading `gain` read-only. Protocol 2
 // frames get the param in init (writable only for the owner), protocol 1
 // frames get protocol 1 and no param or selection messages, a change reaches
 // every other binder under its local name and never the writer, a widget
@@ -1708,7 +1708,7 @@ post(${proto2} ? { type: 'ready', protocols: [1, 2] } : { type: 'ready' });
     { id: 'late', proto2: true, binds: { g: 'gain' }, picks: { b: 'span' } },
   ];
   const manifest = {
-    runtimes: { 'probe@1': {} },
+    runtimes: { 'probe@1': {}, 'html:widgets/page': {} },
     assets: {},
     params: {
       gain: { type: 'number', default: 1, minimum: 0, maximum: 10, step: 0.5, owner: 'owner' },
@@ -1716,7 +1716,7 @@ post(${proto2} ? { type: 'ready', protocols: [1, 2] } : { type: 'ready' });
     selections: { span: { kind: 'interval' }, pick: { kind: 'keys' } },
     widgets: widgets.map((w) =>
       w.html
-        ? { id: w.id, type: 'html', params: w.binds }
+        ? { id: w.id, type: 'custom', runtime: 'html:widgets/page', sources: {}, params: w.binds }
         : {
             id: w.id,
             type: 'custom',
@@ -1808,7 +1808,7 @@ post(${proto2} ? { type: 'ready', protocols: [1, 2] } : { type: 'ready' });
     JSON.stringify([owner.init?.selections, binder.init?.selections]),
   );
   check(
-    at('author html reads its bound param read-only'),
+    at('an html folder reads its bound param read-only'),
     page.init?.protocol === 2 &&
       page.init.params?.level?.writable === false &&
       JSON.stringify(page.init.selections) === '{}',
