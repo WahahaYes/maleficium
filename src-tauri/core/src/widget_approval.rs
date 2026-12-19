@@ -1238,8 +1238,8 @@ impl Writer<'_> {
         Ok(judge_runtime(&approvals, r, &snap, m, &users.widgets))
     }
 
-    /// Drop the user's decision on runtime `p.runtime`: it is never
-    /// approved again, a revocation included.
+    /// Drop the user's decision on runtime `p.runtime`, a revocation
+    /// included: it asks again as never approved.
     pub fn forget(&self, p: &RuntimeForgetParams) -> Result<(), String> {
         let store = self.0.approvals();
         let root = crate::fs::session_root(self.0, &p.root_id)?;
