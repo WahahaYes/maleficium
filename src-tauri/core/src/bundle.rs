@@ -1023,7 +1023,7 @@ pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
         .iter()
         .filter(|o| {
             !matches!(o.key.as_str(), "remote" | "sha256" | "inline")
-                && !crate::widgets::ORIGIN_OPTIONS.contains(&o.key.as_str())
+                && !crate::runtimes::origins::ORIGIN_OPTIONS.contains(&o.key.as_str())
         })
         .map(|o| (o.key.clone(), json_number_or_string(&o.value)))
         .collect()

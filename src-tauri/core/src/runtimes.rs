@@ -9,10 +9,11 @@
 //! each widget with [`bind`] against the manifest of that same snapshot.
 
 pub mod layer;
+pub mod origins;
 pub mod scan;
 pub use layer::layered;
 
-use crate::widgets::{Widget, WidgetSource};
+use crate::widgets::{Widget, WidgetCsp, WidgetSource};
 
 use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
@@ -434,6 +435,9 @@ pub struct RuntimeManifest {
     pub sources: BTreeMap<String, SourceRole>,
     pub options: Option<OptionsSchema>,
     pub capabilities: Capabilities,
+    /// The origins the runtime's frames may reach, checked like a widget's.
+    #[serde(skip_serializing_if = "WidgetCsp::is_empty")]
+    pub origins: WidgetCsp,
     pub vendored: Vec<Vendored>,
     #[serde(skip_serializing_if = "is_default_poster")]
     pub poster: PosterStrategy,
@@ -466,6 +470,8 @@ struct ManifestFile {
     #[serde(default)]
     options: Option<OptionsSchema>,
     capabilities: Capabilities,
+    #[serde(default)]
+    origins: WidgetCsp,
     vendored: Vec<Vendored>,
     #[serde(default)]
     poster: Option<PosterStrategy>,
@@ -908,6 +914,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         sources: f.sources,
         options: f.options,
         capabilities: f.capabilities,
+        origins: origins::declared_origins(MANIFEST, &f.origins, &WidgetCsp::default())?,
         vendored: f.vendored,
         poster: f.poster.unwrap_or_default(),
         kit: f.kit,
