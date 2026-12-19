@@ -19,8 +19,9 @@
 #
 # The html gate, with a probe widget (no poster=) whose script, if it ever
 # runs, paints the poster magenta (its marker): unapproved it returns
-# approval_required and writes nothing; approved in the app data store (as
-# the desktop's Approve writes it) it renders the marker; an edit stops it
+# approval_required and writes nothing; its runtime html:widgets/probe
+# approved in the app data store (as the desktop's decision writes it) it
+# renders the marker; an edit stops it
 # until re-approved; a symlink in its folder or a request for a digest the
 # folder no longer has refuses. Then the two-pass compile: an approved probe
 # is rendered into .maleficium/posters and mapped, an edited one gets an
@@ -61,7 +62,7 @@ cargo build -q --manifest-path "$DEVROOT/Cargo.toml" -p mfw-cli --bin maleficium
 cp -r "$FIXTURE" "$SCRATCH/proj"
 cp "$DEVROOT/embed-runtime/tex/maleficium-interactive.sty" "$SCRATCH/proj/"
 mkdir "$SCRATCH/out"
-# The probe: an html widget with no poster= whose script, when run, answers
+# The probe: an html folder with no poster= whose script, when run, answers
 # the bridge with a magenta snapshot.
 mkdir -p "$SCRATCH/proj/widgets/probe"
 cat > "$SCRATCH/proj/widgets/probe/index.html" <<'HTML'
@@ -107,7 +108,7 @@ def check(name, cond, detail=""):
 sys.path.insert(0, os.path.join(os.environ["DEVROOT"], "e2e"))
 from mcp_client import McpClient
 
-# The preconnect probe: an html widget whose markup asks the engine to
+# The preconnect probe: an html folder whose markup asks the engine to
 # preconnect to a loopback listener (static links, as a hostile widget would
 # write them, plus one made by script). Its strict policy does not stop that
 # in WebKit; only the renderer turning LinkPreconnect off does. Any TCP accept
@@ -390,12 +391,12 @@ DATA = os.environ["XDG_DATA_HOME"]
 store_dir = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-widgets", "approvals",
                          hashlib.sha256(REAL.encode()).hexdigest()[:32])
 approved = {}
-def approve(digest, folder="widgets/probe", widget="html-probe"):
-    """The approval the desktop's Approve writes (MCP and the renderer cannot)."""
+def approve(digest, runtime="html:widgets/probe"):
+    """The decision the desktop's Approve writes (MCP and the renderer cannot)."""
     os.makedirs(store_dir, exist_ok=True)
-    approved[folder] = {"widget": widget, "digest": digest, "origins": {},
-                        "files": {}, "approvedAt": 1, "revoked": False}
-    json.dump({"format": 2, "root": REAL, "autoApprove": False, "widgets": approved, "runtimes": {}},
+    approved[runtime] = {"decision": "approved", "digest": digest, "license": "", "vendored": [],
+                         "origins": {}, "files": {}, "decidedAt": 1}
+    json.dump({"format": 2, "root": REAL, "autoApprove": False, "runtimes": approved},
               open(os.path.join(store_dir, "store.json"), "w"))
 def outcome(r):
     return (r.get("result") or {}).get("status") if r.get("ok") else None
@@ -406,7 +407,7 @@ def marker(name):
     return i is not None and i[:2] == (64, 48) and i[4][:3] == MAGENTA
 
 r, _ = render("html-demo", "html-demo.png")
-check("an unapproved html widget (poster= or not) returns approval_required, not an error",
+check("an unapproved html folder (poster= or not) returns approval_required, not an error",
       outcome(r) == "approval_required" and r["result"].get("cause") == "never_approved"
       and r["result"].get("panel") == "View > Widgets", str(r)[:300])
 check("...and writes nothing", not os.path.exists(os.path.join(OUT, "html-demo.png")))
@@ -426,7 +427,7 @@ check("...its script ran: the poster is its magenta 64x48 snapshot", marker("pro
 
 r, _ = render("html-pc", "pc-unapproved.png")
 check("the unapproved preconnect probe returns approval_required", outcome(r) == "approval_required", str(r)[:300])
-approve((r.get("result") or {}).get("digest", ""), "widgets/pc", "html-pc")
+approve((r.get("result") or {}).get("digest", ""), "html:widgets/pc")
 r, _ = render("html-pc", "pc.png")
 check("the approved preconnect probe renders (its script ran)", outcome(r) == "rendered"
       and (png_info(os.path.join(OUT, "pc.png")) or [0] * 5)[4][:3] == (0, 255, 255), str(r)[:300])
@@ -437,7 +438,7 @@ applied = [l for l in open(os.path.join(OUT, "app.log")) if l.startswith("specul
 check("...and every render window reports LinkPreconnect off",
       applied and all("LinkPreconnect," in l for l in applied), str(applied[:2]))
 pc_sock.close()
-approved.pop("widgets/pc")  # the next approve() drops it: the compile below counts one poster
+approved.pop("html:widgets/pc")  # the next approve() drops it: the compile below counts one poster
 
 js = os.path.join(ROOT, "widgets/probe/probe.js")
 orig = open(js).read()
@@ -465,7 +466,7 @@ check("...and nothing ran", not os.path.exists(os.path.join(OUT, "probe-stale.pn
 link = os.path.join(ROOT, "widgets/probe/leak.txt")
 os.symlink("/etc/hostname", link)
 r, _ = render("html-probe", "probe-symlink.png")
-check("a symlink in an approved widget's folder refuses the render",
+check("a symlink in an approved html folder refuses the render",
       not r["ok"] and "symlink" in r.get("error", ""), str(r)[:300])
 check("...and nothing ran", not os.path.exists(os.path.join(OUT, "probe-symlink.png")))
 os.remove(link)
@@ -571,9 +572,10 @@ check("...mapped, with the frame asked for", bool(key) and os.path.isfile(png) a
 # The finished compile also asked the app: a typed event in the log, which the
 # window turns into its Approve | Skip prompt.
 log = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-log", "events.jsonl")
-asked = [l for l in (json.loads(x) for x in open(log)) if (l.get("event") or {}).get("action") == "widget.approval-required"] if os.path.isfile(log) else []
-check("compile: the unapproved html widget is logged as widget.approval-required for the app",
-      any(l["event"].get("widget") == "html-probe" and l["event"].get("cause") == "changed_since_approval"
+asked = [l for l in (json.loads(x) for x in open(log)) if (l.get("event") or {}).get("action") == "runtime.approval-required"] if os.path.isfile(log) else []
+check("compile: the unapproved html folder is logged as runtime.approval-required for the app",
+      any(l["event"].get("runtime") == "html:widgets/probe" and l["event"].get("widgets") == ["html-probe"]
+          and l["event"].get("cause") == "changed_since_approval"
           and l["event"].get("digest") and l["actor"] == "agent" for l in asked),
       str(asked)[:400])
 mcp.p.kill()
