@@ -37,6 +37,8 @@ import { useSyncLock } from '../hooks/useSyncLock';
 
 export interface PreviewProps {
   pdfUrl: string | null;
+  /** The compiled main file whose pdf this is; null when pdf.js fetches `pdfUrl` itself. */
+  source: PreviewSource | null;
   stamp: number;
   pageNumber?: number;
   onPage?: (p: number) => void;
@@ -64,6 +66,7 @@ function loadZoom(): ZoomMode {
 
 export default function Preview({
   pdfUrl,
+  source,
   stamp,
   pageNumber = 1,
   onPage,
@@ -180,6 +183,7 @@ export default function Preview({
 
   const { error } = usePdfDocument({
     pdfUrl,
+    source,
     stamp,
     scrollRef,
     shellsRef,

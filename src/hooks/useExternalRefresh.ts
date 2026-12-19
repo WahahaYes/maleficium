@@ -8,7 +8,7 @@
 
 import { useEffect } from 'react';
 import { useLatest } from './useLatest';
-import { outputPdf, outputStamp } from '../lib/compile';
+import { outputStamp } from '../lib/compile';
 import { emit, errorText } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import { INITIAL_REFRESH, onAppEvent, onPoll, watchTarget } from '../lib/externalRefresh';
@@ -41,20 +41,18 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
       const shown = doc;
       busy = true;
       outputStamp(t.source.rootId, t.source.mainRel)
-        .then(async (now) => {
+        .then((now) => {
           if (doc !== shown || watched !== t.key) return;
           const r = onPoll(state, now);
           state = r.state;
-          if (!r.reload) return;
-          const url = t.url ?? (await outputPdf(t.source.rootId, t.source.mainRel));
-          if (!url || doc !== shown) return;
-          emitPdf({ url, source: t.source, revision: null });
+          if (!r.reload || !now) return;
+          emitPdf({ url: now.path, source: t.source, revision: null });
           emit({
             scope: 'preview',
             kind: 'info',
             actor: 'system',
             message: 'pdf rewritten outside the app: preview reloaded',
-            event: { action: 'preview.external-update', pdfUrl: url },
+            event: { action: 'preview.external-update', pdfUrl: now.path },
           });
         })
         .catch((e: unknown) => {

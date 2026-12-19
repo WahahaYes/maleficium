@@ -75,11 +75,12 @@ pub fn log_tail(
     Ok(lines[start..].join("\n"))
 }
 
-/// When and how large the main file's pdf last was written: whoever
-/// compiled it (this app, an agent over MCP) changes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema, TS)]
+/// Where the main file's pdf is, and when and how large it was last
+/// written: whoever compiled it (this app, an agent over MCP) changes it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputStamp {
+    pub path: String,
     pub mtime_ms: u64,
     pub bytes: u64,
 }
@@ -91,7 +92,8 @@ pub fn output_stamp(
     main_rel: &Utf8UnixPath,
 ) -> Result<Option<OutputStamp>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
-    let Ok(meta) = std::fs::metadata(o.outdir.join(&o.pdf_name)) else {
+    let pdf = o.outdir.join(&o.pdf_name);
+    let Ok(meta) = std::fs::metadata(&pdf) else {
         return Ok(None);
     };
     let mtime_ms = meta
@@ -101,22 +103,21 @@ pub fn output_stamp(
         // Saturates: u64 milliseconds last 584 million years.
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Ok(Some(OutputStamp {
+        path: super::fs::path_url(&pdf)?,
         mtime_ms,
         bytes: meta.len(),
     }))
 }
 
-/// Where the main file's compiled pdf is, or `None` before any compile left
-/// one: what a viewer opens when someone else (an agent over MCP) compiled
-/// a document this app has not.
-pub fn output_pdf(
+/// The main file's compiled pdf, for a viewer; an error before any compile
+/// left one.
+pub fn output_pdf_bytes(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-) -> Result<Option<String>, String> {
+) -> Result<Vec<u8>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
-    let pdf = o.outdir.join(&o.pdf_name);
-    Ok(pdf.is_file().then(|| pdf.to_string_lossy().to_string()))
+    std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|e| format!("pdf unavailable: {e}"))
 }
 
 /// Whether a previous compile left a pdf for this main file.
@@ -209,18 +210,19 @@ mod tests {
         let cx = &Core::default();
         let (id, _dir) = project(cx, "stamp");
         assert_eq!(output_stamp(cx, &id, main_tex()).unwrap(), None);
-        assert_eq!(output_pdf(cx, &id, main_tex()).unwrap(), None);
+        assert!(output_pdf_bytes(cx, &id, main_tex()).is_err());
         let o = outputs_of(cx, &id, main_tex()).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
-        let want = o.outdir.join(&o.pdf_name).to_string_lossy().to_string();
-        assert_eq!(output_pdf(cx, &id, main_tex()).unwrap(), Some(want));
+        assert_eq!(output_pdf_bytes(cx, &id, main_tex()).unwrap(), b"%PDF-1");
         let a = output_stamp(cx, &id, main_tex()).unwrap().unwrap();
         assert_eq!(a.bytes, 6);
+        let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
+        assert_eq!(a.path, want);
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
         assert_ne!(output_stamp(cx, &id, main_tex()).unwrap().unwrap(), a);
         assert!(output_stamp(cx, &id, path("../escape.tex")).is_err());
-        assert!(output_pdf(cx, &id, path("../escape.tex")).is_err());
+        assert!(output_pdf_bytes(cx, &id, path("../escape.tex")).is_err());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
 }

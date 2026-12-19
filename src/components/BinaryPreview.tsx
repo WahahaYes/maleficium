@@ -1,7 +1,8 @@
 // BinaryPreview.tsx — rich preview for non-text files.
 //
 // Images render, video plays (native controls), PDFs reuse the continuous
-// Preview, anything unknown gets an honest binary notice (size + kind).
+// Preview over the same object URL, anything unknown gets an honest binary
+// notice (size + kind).
 // Object URLs are revoked on path change/unmount.
 
 import { useEffect, useState } from 'react';
@@ -17,7 +18,6 @@ export default function BinaryPreview({ path }: { path: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (kind === 'pdf') return;
     let live = true;
     let obj: string | null = null;
     void (async () => {
@@ -36,12 +36,7 @@ export default function BinaryPreview({ path }: { path: string }) {
       live = false;
       if (obj) URL.revokeObjectURL(obj);
     };
-  }, [path, kind]);
-
-  if (kind === 'pdf') {
-    // Source PDFs render through the same scroller as compiled output.
-    return <Preview pdfUrl={path} stamp={0} />;
-  }
+  }, [path]);
 
   if (error)
     return (
@@ -55,6 +50,11 @@ export default function BinaryPreview({ path }: { path: string }) {
         Loading preview…
       </Typography>
     );
+
+  if (kind === 'pdf') {
+    // Source PDFs render through the same scroller as compiled output.
+    return <Preview pdfUrl={url} source={null} stamp={0} />;
+  }
 
   if (kind === 'image') {
     return (

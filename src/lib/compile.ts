@@ -4,12 +4,11 @@ import {
   runCompileTex,
   subscribeCompileLines,
 } from './compile.tauri';
-import { request } from './core-request.tauri';
+import { blob, request } from './core-request.tauri';
 import type { BusEvent, CompileFailure, CompileLine, EventKind } from './generated/events';
 import type { Diagnostic, Finding, MissingDependency } from './generated/structure';
-import type { BundleExported, Exported } from './generated/api';
+import type { BundleExported, Exported, OutputStamp } from './generated/api';
 import type { BundleProfile } from './generated/events';
-import type { OutputStamp } from './externalRefresh';
 
 /**
  * Compile backend contract, addressed by session root and the main file's
@@ -177,9 +176,9 @@ export async function outputStamp(rootId: string, mainRel: string): Promise<Outp
   return await request('outputStamp', { rootId, mainRel });
 }
 
-/** Where main_rel's compiled pdf is, or null before any compile left one. */
-export async function outputPdf(rootId: string, mainRel: string): Promise<string | null> {
-  return await request('outputPdf', { rootId, mainRel });
+/** main_rel's compiled pdf; rejects before any compile left one. */
+export async function outputPdfBytes(rootId: string, mainRel: string): Promise<Uint8Array> {
+  return await blob('outputPdfBytes', { rootId, mainRel });
 }
 
 /** Copy the compiled pdf to `dest` (absolute, outside the project). */

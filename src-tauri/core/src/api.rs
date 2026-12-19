@@ -5,10 +5,13 @@
 //! operation, hand-written: its params struct and its thin handler into the
 //! domain modules.
 //!
+//! Raw bytes answer through `BlobRequest` and `blob` instead: the same
+//! op/params call, its result the bytes themselves rather than JSON.
+//!
 //! Out of scope on purpose: the two streaming compile runs (their child
 //! slot and window events stay in the Tauri adapter until the compile
-//! service owns them) and the two history byte reads (raw Tauri responses,
-//! not JSON). The frontend reaches those through dedicated commands.
+//! service owns them) and the two history byte reads. The frontend reaches
+//! those through dedicated commands.
 
 use crate::Core;
 
@@ -61,7 +64,7 @@ params! {
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    OutputPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    OutputPdfBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     ExportPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
     ExportZipParams { root_id: String, dest: String },
     OutputsFreshParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -145,7 +148,6 @@ operations! {
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
-    OutputPdf via output_pdf(OutputPdfParams) -> Option<String>,
     ExportPdf via export_pdf(ExportPdfParams) -> Exported,
     ExportZip via export_zip(ExportZipParams) -> Exported,
     OutputsFresh via outputs_fresh(OutputsFreshParams) -> bool,
@@ -197,6 +199,20 @@ operations! {
     EventRotate via event_rotate(EventRotateParams) -> RotateReport,
 }
 
+/// One raw-bytes call: which blob plus its params.
+#[derive(Debug, Deserialize, TS)]
+#[serde(tag = "op", content = "params", rename_all = "camelCase")]
+pub enum BlobRequest {
+    OutputPdfBytes(OutputPdfBytesParams),
+}
+
+/// Read one blob.
+pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
+    match req {
+        BlobRequest::OutputPdfBytes(p) => crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel),
+    }
+}
+
 fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant, String> {
     let (canon, root_id) = crate::grant_project(cx, &p.root)?;
     Ok(ProjectGrant {
@@ -215,10 +231,6 @@ fn precompile_checks(cx: &Core, p: PrecompileChecksParams) -> Result<Precheck, S
 
 fn output_stamp(cx: &Core, p: OutputStampParams) -> Result<Option<OutputStamp>, String> {
     crate::output_stamp(cx, &p.root_id, &p.main_rel)
-}
-
-fn output_pdf(cx: &Core, p: OutputPdfParams) -> Result<Option<String>, String> {
-    crate::output_pdf(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
@@ -489,7 +501,7 @@ pub fn typescript() -> String {
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
-        OutputPdfParams::decl(&cfg),
+        OutputPdfBytesParams::decl(&cfg),
         ExportPdfParams::decl(&cfg),
         ExportZipParams::decl(&cfg),
         OutputsFreshParams::decl(&cfg),
@@ -576,6 +588,7 @@ pub fn typescript() -> String {
         RotateReport::decl(&cfg),
         Request::decl(&cfg),
         Response::decl(&cfg),
+        BlobRequest::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
@@ -594,7 +607,9 @@ pub fn typescript() -> String {
         "\n/** Params by operation name, derived from `Request`. */\n\
          export type OpParams = { [R in Request as R[\"op\"]]: R[\"params\"] };\n\n\
          /** Results by operation name, derived from `Response`. */\n\
-         export type OpResult = { [R in Response as R[\"op\"]]: R[\"result\"] };\n",
+         export type OpResult = { [R in Response as R[\"op\"]]: R[\"result\"] };\n\n\
+         /** Params by blob name, derived from `BlobRequest`. */\n\
+         export type BlobParams = { [R in BlobRequest as R[\"op\"]]: R[\"params\"] };\n",
     );
     out
 }
