@@ -194,7 +194,9 @@ pub fn frame(
     (ar, fraction)
 }
 
-/// The mount unit markup `reader.js` mounts a widget into.
+/// The mount unit markup `reader.js` mounts a widget into. Its alt text is
+/// the poster's `alt` and never visible text. Its caption is the document's
+/// figure number or label alone, and a widget with neither has no caption.
 pub fn mount_unit(m: &Mount) -> String {
     let ar = if m.width > 0.0 && m.height > 0.0 {
         format!("{:.2} / {:.2}", m.width, m.height)
@@ -209,10 +211,12 @@ pub fn mount_unit(m: &Mount) -> String {
         .figure
         .filter(|f| !f.is_empty())
         .or(m.label.filter(|l| !l.is_empty()));
-    let cap = match name {
-        Some(n) => format!("<strong>{}</strong> {}", fold::text(n), fold::text(m.alt)),
-        None => fold::text(m.alt),
-    };
+    let cap = name.map_or(String::new(), |n| {
+        format!(
+            "<figcaption><strong>{}</strong></figcaption>",
+            fold::text(n)
+        )
+    });
     let note = m.note.as_deref().map_or(String::new(), |n| {
         format!("<p class=\"m-widget-note\">{}</p>", fold::text(n))
     });
@@ -222,7 +226,7 @@ pub fn mount_unit(m: &Mount) -> String {
         ""
     };
     format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\"{approval} style=\"--ar:{ar}{author}\"><div class=\"frame\"><img class=\"poster\" src=\"{poster}\" alt=\"{alt}\"></div><figcaption>{cap}</figcaption>{note}</figure>",
+        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\"{approval} style=\"--ar:{ar}{author}\"><div class=\"frame\"><img class=\"poster\" src=\"{poster}\" alt=\"{alt}\"></div>{cap}{note}</figure>",
         id = fold::attr(m.id),
         kind = fold::attr(m.kind),
         poster = fold::attr(&m.poster),

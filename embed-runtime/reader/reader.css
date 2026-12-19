@@ -120,8 +120,11 @@ body.m-reader {
 .m-reader :where(main) figure[data-state='error'] .poster {
   display: block;
 }
-.m-reader :where(main) figure[data-state='error'] figcaption::after {
-  content: ' (the interactive view failed; the poster is shown)';
+.m-reader :where(main) figure[data-state='error']::after {
+  content: 'The interactive view failed; the poster is shown.';
+  display: block;
+  margin-top: var(--m-space-2);
+  font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
 /* A widget this copy cannot run (a custom runtime left out, or one this
