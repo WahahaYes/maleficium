@@ -96,4 +96,4 @@ maleficium export /path/to/project --main main.tex --out /path/to/bundle.html --
 # produces: /path/to/bundle.html (self-contained, with inlined manifest and PDF)
 ```
 
-It uses the same compile and export path as the MCP `paper` and `export_write` actions, with the same trust rules: nothing is approved from the command line, so unapproved custom runtimes, HTML folders included, export as posters. Each warning is one stderr line, `kind: message`.
+It uses the same compile and export path as the MCP `paper` and `export_write` actions, with the same trust rules: nothing is approved from the command line. Custom runtimes, HTML folders included, export live, except one the user revoked in the app, whose widgets export as posters. Each warning is one stderr line, `kind: message`.

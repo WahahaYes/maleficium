@@ -960,7 +960,7 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
         assert!(r.declared_origins.is_empty() && r.approved_digest.is_none());
         assert_eq!(
             r.message,
-            "Runtime 'heatmap@1' (used by fig-chart) has not been approved in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+            "Runtime 'heatmap@1' (used by fig-chart) has not been approved in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
         );
         assert!(r.agent_must_not[1].contains("no tool approves runtimes"));
         let info = &r.runtime;
@@ -1049,7 +1049,7 @@ fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_anothe
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
         r.message,
-        "Runtime 'heatmap@1' changed since the user approved it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+        "Runtime 'heatmap@1' changed since the user approved it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
     );
 }
 

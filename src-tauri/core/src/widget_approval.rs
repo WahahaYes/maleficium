@@ -1020,7 +1020,7 @@ fn runtime_info(
     }
 }
 
-const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the runtime's widgets export as posters only until the user approves it. The compile and the PDF are not affected.";
+const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the app shows the runtime's widgets as posters until the user approves it. An export still ships them live, except a runtime the user revoked, whose widgets export as posters. The compile and the PDF are not affected.";
 
 /// The verdict on a valid runtime package against a project's store, one
 /// row of the contract's table per arm. Pure.
@@ -1051,7 +1051,7 @@ fn judge_runtime(
     };
     let need = |cause: WidgetApprovalCause| {
         let ask = format!(
-            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
         );
         let message = match cause {
             WidgetApprovalCause::NeverApproved => format!(
