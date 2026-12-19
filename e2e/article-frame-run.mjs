@@ -12,41 +12,17 @@
 //   node e2e/article-frame-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
-import { chromium, firefox, webkit } from 'playwright-core';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { arg, check, finish, launch, sleep } from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
-const single = arg('--single');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'chromium';
-if (!single || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/article-frame-run.mjs --single <file.html> [--browser chromium|firefox|webkit]',
-  );
-  process.exit(2);
-}
-const html = readFileSync(single, 'utf8');
+const browser = await launch('e2e/article-frame-run.mjs --single <file.html>', ['--single']);
+const html = readFileSync(arg('--single'), 'utf8');
 const conf = JSON.parse(
-  readFileSync(
-    join(dirname(fileURLToPath(import.meta.url)), '../src-tauri/tauri.conf.json'),
-    'utf8',
-  ),
+  readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
 );
 const csp = Object.entries(conf.app.security.csp)
   .map(([k, v]) => `${k} ${v}`)
   .join('; ');
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${engineName}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const APP = 'http://app.localhost';
 const ARTICLE = 'http://maleficium-article.localhost';
@@ -58,8 +34,6 @@ const HOST_JS = `
   f.style.cssText = 'width:1000px;height:4000px;border:0';
   window.mount = function (how, v) { if (how === 'src') f.src = v; else f.srcdoc = v; };
   document.body.appendChild(f);`;
-
-const browser = await engines[engineName].launch();
 
 /** Mounts the reader page as `how` ('src' | 'srcdoc'); returns figure states and violations. */
 async function run(how) {
@@ -155,4 +129,4 @@ check(
 );
 
 await browser.close();
-process.exit(failed ? 1 : 0);
+finish('ARTICLE FRAME RUN');

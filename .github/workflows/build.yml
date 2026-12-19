@@ -122,6 +122,7 @@ jobs:
               - 'examples/**'
               - 'e2e/papers-run.py'
               - 'e2e/mcp_client.py'
+              - 'e2e/browser.mjs'
               - 'e2e/reader-run.mjs'
               - 'e2e/wasm-cells.mjs'
               - 'e2e/article-run.mjs'

@@ -13,35 +13,23 @@
 // gating probe then serves the same page with the token stripped from the
 // declaring document only: engines that gate WASM (Chromium, Firefox) must
 // leave that widget in error, engines that do not (WebKit) still run it.
-import { chromium, firefox, webkit } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import {
+  arg,
+  check,
+  cspContext,
+  engineName,
+  finish,
+  launch,
+  manifestOf,
+  until,
+  violations,
+} from './browser.mjs';
 
-const arg = (name) => {
-  const i = process.argv.indexOf(name);
-  return i < 0 ? null : process.argv[i + 1];
-};
-const proofFile = arg('--proof');
-const engines = { chromium, firefox, webkit };
-const engineName = arg('--browser') ?? 'firefox';
-if (!proofFile || !engines[engineName]) {
-  console.error(
-    'usage: node e2e/wasm-cells.mjs --proof <proof.html> --browser chromium|firefox|webkit',
-  );
-  process.exit(2);
-}
-
-let failed = 0;
-const check = (name, ok, detail = '') => {
-  console.log(`${ok ? 'ok' : 'FAIL'}: ${name}${ok ? '' : ` -- ${detail}`}`);
-  if (!ok) failed++;
-};
-
-const proofHtml = readFileSync(proofFile, 'utf8');
-const manifest = JSON.parse(
-  /<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(proofHtml)[1],
-);
+const browser = await launch('e2e/wasm-cells.mjs --proof <proof.html>', ['--proof']);
+const proofHtml = readFileSync(arg('--proof'), 'utf8');
+const manifest = manifestOf(proofHtml);
 const wasmW = manifest.widgets.find((w) => w.runtime === 'wasm-sum@1') ?? {};
 const plainW = manifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
 check(
@@ -90,17 +78,6 @@ function host(variants) {
 }
 
 const folded = await host({ '/': proofHtml, '/notoken.html': noTokenHtml });
-const browser = await engines[engineName].launch({ headless: true });
-
-async function until(fn, ms = 30_000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  return null;
-}
 
 const inspect = (page) =>
   page.evaluate(
@@ -131,14 +108,7 @@ const inspect = (page) =>
   );
 
 async function load(path) {
-  const ctx = await browser.newContext();
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
+  const ctx = await cspContext(browser);
   const page = await ctx.newPage();
   await page.goto(`${folded.origin}${path}`);
   // Widgets mount lazily, as they come near the screen: bring each in view.
@@ -152,14 +122,12 @@ async function load(path) {
     const v = await inspect(page);
     return v.settled ? v : null;
   });
-  const end = s ?? (await inspect(page));
-  const violations = await page.evaluate(() => window.__csp);
-  return { ctx, s: end, violations };
+  return { ctx, s: s ?? (await inspect(page)), broken: await violations(page) };
 }
 
 // ---- the declaring widget and its control, as shipped ----
 {
-  const { ctx, s, violations } = await load('/');
+  const { ctx, s, broken } = await load('/');
   check('wasm proof: the page settles with both widgets decided', !!s?.settled, JSON.stringify(s));
   check(
     'wasm proof: the declaring runtime mounts live, sandboxed exactly allow-scripts',
@@ -176,11 +144,7 @@ async function load(path) {
     s?.wasmToken === true && s?.plainToken === false,
     `wasm=${s?.wasmToken} plain=${s?.plainToken}`,
   );
-  check(
-    'wasm proof: the reader breaks no CSP directive',
-    violations.length === 0,
-    violations.join('; '),
-  );
+  check('wasm proof: the reader breaks no CSP directive', broken.length === 0, broken.join('; '));
   await ctx.close();
 }
 
@@ -190,7 +154,7 @@ async function load(path) {
   // (Chromium, Firefox, and this WebKit build; the old WebKitGTK 2.52
   // note predates upstream gating). Without it the widget must error.
   // A mismatch fails the run: the per-engine gating claim needs a look.
-  const { ctx, s, violations } = await load('/notoken.html');
+  const { ctx, s, broken } = await load('/notoken.html');
   check(
     'gating probe: the page settles with both widgets decided',
     !!s?.settled,
@@ -206,11 +170,7 @@ async function load(path) {
     s?.wasm.state === 'error' && s?.wasm.live !== true,
     JSON.stringify(s?.wasm),
   );
-  check(
-    'gating probe: the reader breaks no CSP directive',
-    violations.length === 0,
-    violations.join('; '),
-  );
+  check('gating probe: the reader breaks no CSP directive', broken.length === 0, broken.join('; '));
   await ctx.close();
 }
 
@@ -224,5 +184,4 @@ check(
 
 await browser.close();
 folded.server.close();
-console.log(failed ? `${failed} check(s) failed` : `WASM PROOFS COMPLETE (${engineName})`);
-process.exit(failed ? 1 : 0);
+finish('WASM RUN');

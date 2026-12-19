@@ -6,9 +6,8 @@
 #                                  them and nothing live depends on them
 #   npm run clean-cache          — clean, plus the caches: cargo incremental
 #                                  sessions (the safe bulk; cargo rebuilds
-#                                  them on demand), the harness target dir,
-#                                  and throwaway harness worktrees in OS tmp
-#   npm run clean-cache -- --all — remove the target dirs and node_modules
+#                                  them on demand)
+#   npm run clean-cache -- --all — remove the target dir and node_modules
 #                                  outright (next build is a full one;
 #                                  implies --cache)
 #   npm run clean -- --dry-run   — say what would go and how big, touch nothing
@@ -42,8 +41,6 @@ for a in "$@"; do
     esac
 done
 
-TARGETS="$ROOT/target ${HARNESS_TARGET_DIR:-/var/tmp/maleficium-harness-target}"
-
 size() { du -sh "$1" 2>/dev/null | cut -f1; }
 
 drop() {
@@ -65,7 +62,7 @@ done
 [ -n "$CACHE" ] || exit 0
 
 # Bracket patterns never match this script's own pgrep command line.
-BUSY=$(pgrep -af '[c]argo (build|run|test|check|clippy)|[r]ustc |[t]auri dev|[s]tills-run\.sh|[d]river-run\.sh|target/debug/[m]aleficium' 2>/dev/null || true)
+BUSY=$(pgrep -af '[c]argo (build|run|test|check|clippy)|[r]ustc |[t]auri dev|[d]river-run\.sh|target/debug/[m]aleficium' 2>/dev/null || true)
 if [ -n "$BUSY" ]; then
     if [ -n "$FORCE" ]; then
         echo "clean: --force: cleaning although these may be using the caches:"
@@ -77,8 +74,8 @@ if [ -n "$BUSY" ]; then
     fi
 fi
 
-for t in $TARGETS; do
-    [ -d "$t" ] || continue
+t="$ROOT/target"
+if [ -d "$t" ]; then
     echo "clean: $t is $(size "$t")"
     if [ -n "$ALL" ]; then
         drop "$t"
@@ -88,22 +85,9 @@ for t in $TARGETS; do
         done
     fi
     [ -z "$DRY" ] && [ -d "$t" ] && echo "clean: $t now $(size "$t")"
-done
+fi
 
 if [ -n "$ALL" ]; then
     drop "$ROOT/node_modules"
 fi
-
-# Throwaway worktrees (a harness run that found the shared one busy and
-# failed keeps its own); git forgets them only once pruned.
-for wt in /tmp/maleficium-worktree-*; do
-    [ -d "$wt" ] || continue
-    if [ -n "$DRY" ]; then
-        echo "clean: would remove worktree $wt ($(size "$wt"))"
-    else
-        git -C "$ROOT" worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
-        echo "clean: removed worktree $wt"
-    fi
-done
-[ -n "$DRY" ] || git -C "$ROOT" worktree prune
 exit 0
