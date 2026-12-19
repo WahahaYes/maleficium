@@ -121,7 +121,6 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     assert!(mesh.alt.starts_with("Avatar mesh"));
     assert_eq!(mesh.theme, "house");
     assert!((mesh.rect.x0 - 305.624).abs() < 0.01 && mesh.rect.y1 > mesh.rect.y0);
-    assert!(mesh.csp.is_none());
 
     // A pre-caption widget records no label rather than a stale one.
     let clip = by_id(&l, "fig-clip");
@@ -163,7 +162,6 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
         (WidgetType::Custom, Some("html:widgets/demo"), 3)
     );
     assert!(html.sources.is_empty());
-    assert!(html.csp.is_none(), "no widget.json declares nothing");
 
     let json = serde_json::to_value(&l).unwrap();
     assert_eq!(json["widgets"][0]["type"], "model");
@@ -397,8 +395,21 @@ fn html_sidecar(bundle: &str) -> String {
     format!("mfw 1\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt|Demo\n")
 }
 
+/// The origins of the one html folder `main`'s widgets use, as its runtime
+/// snapshot declares them (absent when none), or why it is invalid.
+fn folder_origins(cx: &Core, id: &str, main: &str) -> Result<Option<WidgetCsp>, String> {
+    let l = widgets(cx, id, Utf8UnixPath::new(main))?;
+    let users = crate::widget_approval::runtime_users(&l.widgets);
+    let (r, u) = users.iter().next().unwrap();
+    let snap = crate::widget_approval::snapshot_runtime(cx, id, r, &u.origins)?;
+    match snap.manifest {
+        Some(m) => Ok((!m.origins.is_empty()).then_some(m.origins)),
+        None => Err(snap.invalid.unwrap()),
+    }
+}
+
 #[test]
-fn an_html_folders_csp_comes_from_its_widget_json_beside_the_main_file() {
+fn an_html_folders_origins_come_from_its_widget_json_beside_the_main_file() {
     let cx = &Core::default();
     // The main file is in a subfolder: the folder is relative to it.
     let (id, root, out) = compiled(
@@ -411,44 +422,21 @@ fn an_html_folders_csp_comes_from_its_widget_json_beside_the_main_file() {
     let b = root.join("paper/w/demo");
     std::fs::create_dir_all(&b).unwrap();
     std::fs::write(b.join("index.html"), "x").unwrap();
-    assert_eq!(
-        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
-            .unwrap()
-            .widgets[0]
-            .csp,
-        None
-    );
+    assert_eq!(folder_origins(cx, &id, "paper/main.tex").unwrap(), None);
 
     let put = |json: &str| std::fs::write(b.join("widget.json"), json).unwrap();
     put(
         r#"{"csp":{"connectDomains":["https://api.example.org"],"frameDomains":["https://x.org:8443"]}}"#,
     );
-    let csp = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
-        .unwrap()
-        .widgets[0]
-        .csp
-        .clone()
-        .unwrap();
+    let csp = folder_origins(cx, &id, "paper/main.tex").unwrap().unwrap();
     assert_eq!(csp.connect_domains, ["https://api.example.org"]);
     assert_eq!(csp.frame_domains, ["https://x.org:8443"]);
     assert!(csp.resource_domains.is_empty());
 
     put(r#"{"csp":{}}"#);
-    assert_eq!(
-        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
-            .unwrap()
-            .widgets[0]
-            .csp,
-        None
-    );
+    assert_eq!(folder_origins(cx, &id, "paper/main.tex").unwrap(), None);
     put(r#"{"name":"demo"}"#);
-    assert_eq!(
-        widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
-            .unwrap()
-            .widgets[0]
-            .csp,
-        None
-    );
+    assert_eq!(folder_origins(cx, &id, "paper/main.tex").unwrap(), None);
 
     // Anything that could reshape a header is refused, and so is a manifest
     // that does not parse: never a silent empty policy.
@@ -480,9 +468,14 @@ fn an_html_folders_csp_comes_from_its_widget_json_beside_the_main_file() {
         ("{not json", "not valid JSON"),
     ] {
         put(bad);
-        let e = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err();
+        let e = folder_origins(cx, &id, "paper/main.tex").unwrap_err();
         assert!(e.contains(want), "{bad}: {e}");
     }
+    // The list still reads: the folder is an unavailable runtime.
+    let s = crate::widget_approval::widgets_status(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+        .unwrap();
+    assert!(s.runtimes.is_empty());
+    assert!(s.unavailable[0].error.contains("not valid JSON"), "{s:?}");
 
     // A manifest is small: at the cap it is read, one byte over it is
     // refused by name, before any parse.
@@ -496,46 +489,50 @@ fn an_html_folders_csp_comes_from_its_widget_json_beside_the_main_file() {
         s
     };
     put(&padded(MAX_MANIFEST_BYTES));
-    let csp = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex"))
-        .unwrap()
-        .widgets[0]
-        .csp
-        .clone()
-        .unwrap();
+    let csp = folder_origins(cx, &id, "paper/main.tex").unwrap().unwrap();
     assert_eq!(csp.frame_domains, ["https://x.org"]);
     put(&padded(MAX_MANIFEST_BYTES + 1));
-    let e = widgets(cx, &id, Utf8UnixPath::new("paper/main.tex")).unwrap_err();
+    let e = folder_origins(cx, &id, "paper/main.tex").unwrap_err();
     assert!(e.contains("widget.json is larger than 64 KiB"), "{e}");
-    // The approval snapshot parses the same text through the same check.
     let e = manifest_csp("a-1", &padded(MAX_MANIFEST_BYTES + 1)).unwrap_err();
     assert!(e.contains("larger than 64 KiB"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
-fn an_html_folder_that_is_missing_or_outside_the_project_fails() {
+fn an_html_folder_that_is_missing_or_outside_the_project_is_unavailable() {
     let cx = &Core::default();
-    let (id, _r, out) = compiled(
-        cx,
-        "nobundle",
-        "main.tex",
-        Some(&annotated_pdf()),
-        Some(&html_sidecar("w/demo/")),
-    );
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(e.contains("html folder w/demo"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
-
-    let (id, _r, out) = compiled(
-        cx,
-        "escbundle",
-        "main.tex",
-        Some(&annotated_pdf()),
-        Some(&html_sidecar("../../..")),
-    );
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(e.contains("outside the project"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
+    for (name, folder, want) in [
+        (
+            "nobundle",
+            "w/demo/",
+            "w/demo is not a folder of the project",
+        ),
+        ("escbundle", "../../..", "outside project"),
+        ("rootbundle", ".", "the project itself"),
+    ] {
+        let (id, _r, out) = compiled(
+            cx,
+            name,
+            "main.tex",
+            Some(&annotated_pdf()),
+            Some(&html_sidecar(folder)),
+        );
+        // The list reads; the folder is an unavailable runtime of its widget.
+        assert_eq!(
+            widgets(cx, &id, Utf8UnixPath::new("main.tex"))
+                .unwrap()
+                .widgets
+                .len(),
+            1
+        );
+        let s =
+            crate::widget_approval::widgets_status(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        assert!(s.runtimes.is_empty(), "{folder}");
+        assert_eq!(s.unavailable[0].widget, "a-1");
+        assert!(s.unavailable[0].error.contains(want), "{folder}: {s:?}");
+        let _ = std::fs::remove_dir_all(out);
+    }
 }
 
 #[test]
@@ -740,7 +737,7 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
         .unwrap()
         .widgets[0]
         .clone();
-    let csp = w.csp.clone().unwrap();
+    let csp = folder_origins(cx, &id, "main.tex").unwrap().unwrap();
     assert_eq!(csp.frame_domains, ["https://a.org", "https://b.org"]);
     assert_eq!(csp.resource_domains, ["https://cdn.org"]);
     // The option itself is kept in canonical form: sorted, deduplicated.
@@ -755,12 +752,7 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
         r#"{"csp":{"frameDomains":["https://c.org","https://a.org"],"connectDomains":["https://api.org"]}}"#,
     )
     .unwrap();
-    let csp = widgets(cx, &id, Utf8UnixPath::new("main.tex"))
-        .unwrap()
-        .widgets[0]
-        .csp
-        .clone()
-        .unwrap();
+    let csp = folder_origins(cx, &id, "main.tex").unwrap().unwrap();
     assert_eq!(
         csp.frame_domains,
         ["https://a.org", "https://b.org", "https://c.org"]
@@ -770,7 +762,7 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
 }
 
 #[test]
-fn bad_origin_options_and_too_many_origins_fail_the_list() {
+fn bad_origin_options_and_too_many_origins_are_refused() {
     let many: Vec<String> = (0..MAX_ORIGINS + 1)
         .map(|i| format!("https://h{i}.org"))
         .collect();
@@ -787,7 +779,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
     {
         let cx = &Core::default();
         let (id, _root, out) = embed_project(cx, &format!("badopt{i}"), opts);
-        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+        let e = folder_origins(cx, &id, "main.tex").unwrap_err();
         assert!(e.contains(want), "{opts}: {e}");
         let _ = std::fs::remove_dir_all(out);
     }
@@ -797,7 +789,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
         .collect();
     let cx = &Core::default();
     let (id, root, out) = embed_project(cx, "budget", &format!(",framedomains={}", half.join(" ")));
-    assert!(widgets(cx, &id, Utf8UnixPath::new("main.tex")).is_ok());
+    assert!(folder_origins(cx, &id, "main.tex").is_ok());
     let more: Vec<String> = (0..MAX_ORIGINS / 2)
         .map(|i| format!("\"https://m{i}.org\""))
         .collect();
@@ -806,7 +798,7 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
         format!(r#"{{"csp":{{"resourceDomains":[{}]}}}}"#, more.join(",")),
     )
     .unwrap();
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+    let e = folder_origins(cx, &id, "main.tex").unwrap_err();
     assert!(e.contains("at most"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
@@ -835,12 +827,12 @@ fn origin_options_are_canonical_for_html_folders_only() {
 #[test]
 fn an_html_folder_is_named_from_the_project_root() {
     let main = |m: &str, f: &str| html_root_relative(Utf8UnixPath::new(m), f);
-    assert_eq!(main("", "widgets/demo/").unwrap(), "widgets/demo");
-    assert_eq!(main("paper", "widgets/demo").unwrap(), "paper/widgets/demo");
-    assert_eq!(main("paper", "./w/../shared/x/").unwrap(), "paper/shared/x");
-    assert_eq!(main("paper", "../shared").unwrap(), "shared");
-    assert!(main("", "../x").is_err());
-    assert!(main("paper", "..").is_err());
+    assert_eq!(main("", "widgets/demo/"), "widgets/demo");
+    assert_eq!(main("paper", "widgets/demo"), "paper/widgets/demo");
+    assert_eq!(main("paper", "./w/../shared/x/"), "paper/shared/x");
+    assert_eq!(main("paper", "../shared"), "shared");
+    assert_eq!(main("", "../x"), "../x");
+    assert_eq!(main("paper", ".."), ".");
 }
 
 /// The custom runtime line the package writes (lane B's fixture, verbatim).
@@ -997,7 +989,6 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
         (w.kind, w.runtime.as_deref()),
         (WidgetType::Custom, Some("stl-viewer@1"))
     );
-    assert!(w.csp.is_none());
     assert!(!root.join("runtimes").exists());
     assert_eq!(serde_json::to_value(w).unwrap()["type"], "custom");
     let _ = std::fs::remove_dir_all(out);

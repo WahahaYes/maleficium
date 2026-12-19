@@ -899,7 +899,7 @@ pub fn snapshot_runtime(
 /// An html folder read once: confined to the project (no symlink out, no
 /// parent escape), every file hashed with the origins its `widget.json`
 /// and `macro_origins` declare, checked again here. `Err` when the folder
-/// is not there.
+/// is not there, lies outside the project or is the project itself.
 fn snapshot_html(
     cx: &Core,
     root_id: &str,
@@ -908,12 +908,20 @@ fn snapshot_html(
     macro_origins: &WidgetCsp,
 ) -> Result<RuntimeSnapshot, String> {
     let root = crate::fs::session_root(cx, root_id)?;
+    if std::fs::symlink_metadata(root.join(folder)).is_err() {
+        return Err(not_installed(reference));
+    }
     let dir = crate::fs::resolve_in(cx, root_id, folder)
         .map_err(|e| format!("runtime {reference}: {e}"))?;
     if !dir.is_dir() {
         return Err(not_installed(reference));
     }
     let path = Utf8UnixPathBuf::from(rel_key(&root, &dir)?);
+    if path == "." {
+        return Err(format!(
+            "runtime {reference}: the project itself is not an html folder"
+        ));
+    }
     let invalid = |e: String| {
         invalid_snapshot(
             dir.clone(),

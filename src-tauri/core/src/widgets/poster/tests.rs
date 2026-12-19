@@ -353,7 +353,6 @@ fn widget(poster: Option<&str>) -> Widget {
             x1: 1.0,
             y1: 1.0,
         },
-        csp: None,
         plate: None,
         line_width: None,
         binds: Vec::new(),

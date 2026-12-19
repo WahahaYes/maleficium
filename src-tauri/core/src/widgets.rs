@@ -5,12 +5,9 @@
 //! pair is stale or broken, and that is an error, never a shorter list.
 //!
 //! Annotations live in object streams, so they are read through the PDF
-//! parser (which decompresses them), never by scanning bytes. The CSP of an
-//! html folder's widget is its folder's `widget.json` and its own
-//! `framedomains=`/`resourcedomains=`, read from inside the project.
+//! parser (which decompresses them), never by scanning bytes.
 
 use crate::Core;
-use crate::runtimes::origins::{bundle_csp, declared_origins, option_origins};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub mod params;
@@ -224,11 +221,6 @@ pub struct Widget {
     /// 1-based page of the annotation.
     pub page: u32,
     pub rect: WidgetRect,
-    /// An html folder's widget's declared origins (its `widget.json` and
-    /// its own options); absent when it declares none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub csp: Option<WidgetCsp>,
     /// The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
     /// modes instead of the paper's. Absent: the paper's plate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -819,20 +811,14 @@ pub fn read(
         theme = theme.restyled(&crate::reader_style::tokens(&css));
     }
     for (r, m) in join(sidecar.records, found).map_err(|e| format!("{main_rel}: {e}"))? {
-        let mut runtime = r.runtime;
-        let mut csp = None;
-        if let Some(folder) = runtime.as_deref().and_then(crate::runtimes::html_folder) {
-            let folder = html_root_relative(main_dir_rel, folder)
-                .map_err(|e| format!("widget {}: {e}", r.id))?;
-            let file = bundle_csp(cx, root_id, Utf8UnixPath::new(""), &r.id, &folder)?;
-            let all = declared_origins(
-                &format!("widget {}", r.id),
-                &file.unwrap_or_default(),
-                &option_origins(&r.options),
-            )?;
-            csp = (!all.is_empty()).then_some(all);
-            runtime = Some(format!("{}{folder}", crate::runtimes::HTML_PREFIX));
-        }
+        let runtime = match r.runtime.as_deref().and_then(crate::runtimes::html_folder) {
+            Some(folder) => Some(format!(
+                "{}{}",
+                crate::runtimes::HTML_PREFIX,
+                html_root_relative(main_dir_rel, folder)
+            )),
+            None => r.runtime,
+        };
         out.push(Widget {
             id: r.id,
             kind: r.kind,
@@ -846,7 +832,6 @@ pub fn read(
             alt: r.alt,
             page: m.page,
             rect: m.rect,
-            csp,
             plate: r.plate,
             line_width: r.line_width,
             binds: r.binds,
@@ -863,23 +848,28 @@ pub fn read(
 
 /// An html folder as the document names it (relative to the main file's
 /// folder) made root-relative: `.` and empty segments dropped, `..` taken
-/// back. A folder above the root is refused.
-fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> Result<String, String> {
+/// back. One above the root keeps its leading `..` (and the root itself is
+/// `.`), for the runtime snapshot to refuse.
+fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
+    let mut up = 0;
     let mut segs: Vec<&str> = Vec::new();
     for seg in main_dir.as_str().split('/').chain(folder.split('/')) {
         match seg {
             "" | "." => {}
             ".." => {
-                segs.pop()
-                    .ok_or_else(|| format!("html folder {folder} is outside the project"))?;
+                if segs.pop().is_none() {
+                    up += 1;
+                }
             }
             s => segs.push(s),
         }
     }
-    if segs.is_empty() {
-        return Err(format!("html folder {folder} is the project itself"));
+    let path: Vec<&str> = std::iter::repeat_n("..", up).chain(segs).collect();
+    if path.is_empty() {
+        ".".to_string()
+    } else {
+        path.join("/")
     }
-    Ok(segs.join("/"))
 }
 
 /// Each widget's sidecar record as the package wrote it, runtime, sources

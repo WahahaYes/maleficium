@@ -126,11 +126,6 @@ poster?: string, sources: Array<WidgetSource>, options: Array<WidgetOption>, alt
  */
 page: number, rect: WidgetRect, 
 /**
- * An html folder's widget's declared origins (its `widget.json` and
- * its own options); absent when it declares none.
- */
-csp?: WidgetCsp, 
-/**
  * The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
  * modes instead of the paper's. Absent: the paper's plate.
  */

@@ -149,8 +149,7 @@ const PG_LIST: &str = r##"{
 "fig-smooth": {"sources": [{"role": "data", "path": "data/loss.csv"}]},
 "fig-kernel": {"sources": [{"role": "spec", "path": "charts/kernel.vl.json"}]},
 "fig-lag": {"sources": []},
-"fig-html": {"sources": [], "csp": {"connectDomains": ["https://example.org"], "resourceDomains": [], "frameDomains": []}},
-"fig-framed": {"csp": {"connectDomains": [], "resourceDomains": ["https://cdn.example.org"], "frameDomains": ["https://example.org"]}},
+"fig-html": {"sources": []},
 "fig-bridge": {"poster": "figures/bridge-poster.png"},
 "chart-bare": {"label": null},
 "chart-inline": {"label": null},
@@ -452,15 +451,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
     }
 
-    // The declared frame origins reach the widget list, each widget its own.
-    let origins: Vec<_> = list(cx, "html-origins.tex")
-        .map(|l| l.widgets)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|w| w.csp.map(|p| p.frame_domains))
-        .collect();
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
-    check! {c, "the widget list carries each widget's own declared origins", origins == want, origins}
     let st = widgets_status(cx, IP, path("html-origins.tex")).map(|s| s.runtimes);
     let awaiting: Vec<_> = st
         .iter()
@@ -832,12 +823,20 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         "fig-html",
     ];
     check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
-    let csp: Vec<&str> = by
-        .iter()
-        .filter(|(_, w)| !w["csp"].is_null())
-        .map(|(id, _)| *id)
+    let declaring: Vec<String> = widgets_status(cx, "pg", path("main.tex"))
+        .map(|s| s.runtimes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| match s {
+            WidgetApprovalStatus::Approved(a) => {
+                (a.declared_origins != Default::default()).then_some(a.widget)
+            }
+            WidgetApprovalStatus::ApprovalRequired(r) => {
+                (r.declared_origins != Default::default()).then_some(r.widget)
+            }
+        })
         .collect();
-    check! {c, "playground: origins stay with the widgets that declare them", csp.len() == 2, csp}
+    check! {c, "playground: origins stay with the html folders that declare them", declaring.len() == 2, declaring}
     let camera = by.get("fig-model-pose").and_then(|w| {
         w["options"]
             .as_array()?
