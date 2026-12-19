@@ -30,17 +30,15 @@ pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'u
 /// navigation.
 pub const SINGLE_FILE_READER_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
-/// The policy a widget document carries: strict, plus the origins its
-/// `widget.json` declared (an origin is already checked as `https` by the
-/// widget list). Contract 1 has no WASM: this form never carries
-/// `'wasm-unsafe-eval'`; see [`widget_policy_for`].
+/// [`widget_policy_for`] without WASM: a built-in's document carries it
+/// with no origins.
 pub fn widget_policy(csp: Option<&WidgetCsp>) -> String {
     widget_policy_for(csp, false)
 }
 
-/// The policy of one custom runtime's folded document: `wasm` is its
-/// manifest's `capabilities.wasm`. Built-ins and html widgets never pass
-/// true: they have no declaration.
+/// The policy of one runtime's folded document: strict, plus the origins
+/// it declares (each already checked as `https`), and `'wasm-unsafe-eval'`
+/// when `wasm` (its manifest's `capabilities.wasm`).
 pub fn widget_policy_for(csp: Option<&WidgetCsp>, wasm: bool) -> String {
     let empty = WidgetCsp::default();
     let c = csp.unwrap_or(&empty);

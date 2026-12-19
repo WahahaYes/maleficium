@@ -246,7 +246,7 @@ pub(crate) fn action_notes(
             json!({"root_id": "agent", "action": "list", "main_rel": "main.tex"}),
         ),
         ("widget", "status") => (
-            "status takes only `main_rel`: the approval state of each html widget and runtime, so you can ask the user about all of them at once.",
+            "status takes only `main_rel`: the approval state of each custom runtime (html folders as html:<folder>), so you can ask the user about all of them at once.",
             json!({"root_id": "agent", "action": "status", "main_rel": "main.tex"}),
         ),
         ("widget", "check") => (

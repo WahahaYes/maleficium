@@ -159,10 +159,10 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
 
     let html = by_id(&l, "fig-demo");
     assert_eq!(
-        (html.kind, html.runtime.clone(), html.page),
-        (WidgetType::Html, None, 3)
+        (html.kind, html.runtime.as_deref(), html.page),
+        (WidgetType::Custom, Some("html:widgets/demo"), 3)
     );
-    assert_eq!(html.sources[0].role, "bundle");
+    assert!(html.sources.is_empty());
     assert!(html.csp.is_none(), "no widget.json declares nothing");
 
     let json = serde_json::to_value(&l).unwrap();
@@ -394,13 +394,13 @@ fn only_widget_annotations_count_and_reversed_rects_are_normalised() {
 }
 
 fn html_sidecar(bundle: &str) -> String {
-    format!("mfw 1\nwidget|a-1|html||||house|p.png|bundle={bundle}|height=1pt|Demo\n")
+    format!("mfw 1\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt|Demo\n")
 }
 
 #[test]
-fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
+fn an_html_folders_csp_comes_from_its_widget_json_beside_the_main_file() {
     let cx = &Core::default();
-    // The main file is in a subfolder: the bundle path is relative to it.
+    // The main file is in a subfolder: the folder is relative to it.
     let (id, root, out) = compiled(
         cx,
         "csp",
@@ -513,7 +513,7 @@ fn an_html_widgets_csp_comes_from_its_bundle_manifest_beside_the_main_file() {
 }
 
 #[test]
-fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
+fn an_html_folder_that_is_missing_or_outside_the_project_fails() {
     let cx = &Core::default();
     let (id, _r, out) = compiled(
         cx,
@@ -523,7 +523,7 @@ fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
         Some(&html_sidecar("w/demo/")),
     );
     let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(e.contains("bundle folder"), "{e}");
+    assert!(e.contains("html folder w/demo"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 
     let (id, _r, out) = compiled(
@@ -534,7 +534,7 @@ fn a_bundle_folder_that_is_missing_or_outside_the_project_fails() {
         Some(&html_sidecar("../../..")),
     );
     let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(e.contains("forbidden path"), "{e}");
+    assert!(e.contains("outside the project"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
 
@@ -709,10 +709,10 @@ fn the_manifest_schema_accepts_exactly_the_origins_the_product_does() {
 }
 
 fn html_sidecar_with(options: &str) -> String {
-    format!("mfw 1\nwidget|a-1|html||||house|p.png|bundle=w/demo/|height=1pt{options}|Demo\n")
+    format!("mfw 1\nwidget|a-1|custom|html:w/demo/|||house|p.png||height=1pt{options}|Demo\n")
 }
 
-/// One html widget in `w/demo/` whose sidecar options end with `options`.
+/// One widget on the html folder `w/demo/` whose sidecar options end with `options`.
 fn embed_project(cx: &Core, name: &str, options: &str) -> (String, PathBuf, PathBuf) {
     let (id, root, out) = compiled(
         cx,
@@ -812,26 +812,35 @@ fn bad_origin_options_and_too_many_origins_fail_the_list() {
 }
 
 #[test]
-fn origin_options_are_canonical_for_html_widgets_only() {
+fn origin_options_are_canonical_for_html_folders_only() {
     // Elsewhere framedomains is a plain option its runtime may declare.
-    assert_eq!(
-        params::canonical(
-            WidgetType::parse("model").unwrap(),
-            "framedomains",
+    for kind in [WidgetType::parse("model").unwrap(), WidgetType::Custom] {
+        assert_eq!(
+            params::canonical(kind, false, "framedomains", "https://a.org").unwrap(),
             "https://a.org"
-        )
-        .unwrap(),
-        "https://a.org"
-    );
+        );
+    }
     assert_eq!(
         params::canonical(
-            WidgetType::Html,
+            WidgetType::Custom,
+            true,
             "framedomains",
             " https://b.org  https://a.org "
         )
         .unwrap(),
         "https://a.org https://b.org"
     );
+}
+
+#[test]
+fn an_html_folder_is_named_from_the_project_root() {
+    let main = |m: &str, f: &str| html_root_relative(Utf8UnixPath::new(m), f);
+    assert_eq!(main("", "widgets/demo/").unwrap(), "widgets/demo");
+    assert_eq!(main("paper", "widgets/demo").unwrap(), "paper/widgets/demo");
+    assert_eq!(main("paper", "./w/../shared/x/").unwrap(), "paper/shared/x");
+    assert_eq!(main("paper", "../shared").unwrap(), "shared");
+    assert!(main("", "../x").is_err());
+    assert!(main("paper", "..").is_err());
 }
 
 /// The custom runtime line the package writes (lane B's fixture, verbatim).

@@ -18,7 +18,7 @@ fn mounts() -> Vec<Mount<'static>> {
         ("fig-clip", "video", None),
         ("tab-results", "table", None),
         ("fig-chart", "chart", None),
-        ("fig-demo", "html", None),
+        ("fig-demo", "custom", None),
     ]
     .into_iter()
     .map(|(id, kind, figure)| Mount {

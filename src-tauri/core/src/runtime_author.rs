@@ -375,7 +375,10 @@ pub fn after_install(
                 Cause::LicenseOrVendoredChanged => format!(
                     "{r} changed its licence or vendored libraries since the user approved it, which always needs the user, even with auto-approval on."
                 ),
-                Cause::ChangedSinceApproval | Cause::DeclaredOriginsChanged => format!(
+                Cause::DeclaredOriginsChanged => format!(
+                    "{r} now declares origins the user's approval did not cover, which always needs the user, even with auto-approval on."
+                ),
+                Cause::ChangedSinceApproval => format!(
                     "{r} changed since the user approved it, and auto-approval is off for this project."
                 ),
             };

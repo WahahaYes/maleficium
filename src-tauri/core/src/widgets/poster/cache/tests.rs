@@ -607,13 +607,36 @@ fn without_a_renderer_posters_stay_placeholders() {
     assert!(out.iter().all(|r| r.is_err()));
 }
 
-// ---- html widgets: only approved ones render, map or come from the cache --
+// ---- html folders: only approved ones render, map or come from the cache --
 
 /// Dirs no other test shares: an empty approval store of its own.
 fn private_dirs(name: &str) -> crate::Dirs {
     let base = crate::test_scratch::dir(&format!("cache-{name}-appdata"));
     let _ = std::fs::remove_dir_all(&base);
     crate::Dirs::under(&base)
+}
+
+/// The user's decision on the demo's html folder at its current digest.
+fn decide_html(cx: &Core, id: &str, decision: widget_approval::RuntimeDecision) {
+    let users = widget_approval::Users {
+        widgets: vec!["fig-demo".into()],
+        ..Default::default()
+    };
+    let digest = widget_approval::check_runtime(cx, id, "html:widgets/demo", &users)
+        .unwrap()
+        .snapshot
+        .digest;
+    widget_approval::decide_runtime(
+        cx,
+        &widget_approval::RuntimeDecisionParams {
+            root_id: id.into(),
+            main_rel: "main.tex".into(),
+            runtime: "html:widgets/demo".into(),
+            digest,
+            decision,
+        },
+    )
+    .unwrap();
 }
 
 /// A renderer that goes through the core's run (approval checked on the
@@ -650,7 +673,7 @@ impl PosterRenderer for Executing {
 }
 
 #[test]
-fn an_html_widget_gets_an_auto_poster_only_while_approved() {
+fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     let cx = &Core::with_dirs(private_dirs("html"));
     let (id, root) = project(cx, "html");
     // The demo gives no poster= and loads the probe.
@@ -691,34 +714,15 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
             .into_iter()
             .any(|e| e.id == "fig-demo")
     };
-    let target = WidgetTarget {
-        id: "fig-demo".into(),
-        path: "widgets/demo".into(),
-        option_origins: Default::default(),
-    };
-    let approve = || {
-        let d = widget_approval::check_widget_approval(cx, &id, &target)
-            .unwrap()
-            .snapshot
-            .digest;
-        widget_approval::approve(
-            cx,
-            &widget_approval::WidgetApproveParams {
-                root_id: id.clone(),
-                main_rel: "main.tex".into(),
-                widget: "fig-demo".into(),
-                digest: d,
-            },
-        )
-        .unwrap();
-    };
+    let approve = || decide_html(cx, &id, widget_approval::RuntimeDecision::Approved);
 
     // Never approved: the compile says so, nothing runs, it keeps its
     // placeholder.
     let lines = before(cx);
     assert!(
-        lines.iter().any(|l| l
-            .starts_with("poster fig-demo: approval_required (never_approved): Widget 'fig-demo'")),
+        lines.iter().any(|l| l.starts_with(
+            "poster fig-demo: approval_required (never_approved): Runtime 'html:widgets/demo'"
+        )),
         "{lines:?}"
     );
     assert!(
@@ -813,14 +817,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
     let _ = std::fs::remove_file(&marker);
 
     // Revoked: unmapped, cached file or not.
-    widget_approval::revoke(
-        cx,
-        &widget_approval::WidgetRevokeParams {
-            root_id: id.clone(),
-            path: "widgets/demo".into(),
-        },
-    )
-    .unwrap();
+    decide_html(cx, &id, widget_approval::RuntimeDecision::Revoked);
     let lines = before(cx);
     assert!(!mapped(), "{lines:?}");
     assert!(
@@ -832,7 +829,7 @@ fn an_html_widget_gets_an_auto_poster_only_while_approved() {
 }
 
 #[test]
-fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
+fn an_html_folder_with_its_own_poster_still_asks_for_approval() {
     let cx = &Core::with_dirs(private_dirs("html-explicit"));
     // The real sidecar: the demo keeps poster=figures/demo.png.
     let (id, root) = project(cx, "html-explicit");
@@ -844,16 +841,7 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
         needed[0].cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
-    widget_approval::approve(
-        cx,
-        &widget_approval::WidgetApproveParams {
-            root_id: id.clone(),
-            main_rel: "main.tex".into(),
-            widget: "fig-demo".into(),
-            digest: needed[0].digest.clone(),
-        },
-    )
-    .unwrap();
+    decide_html(cx, &id, widget_approval::RuntimeDecision::Approved);
     assert!(approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty());
     std::fs::write(root.join("widgets/demo/index.html"), "<p>edited</p>").unwrap();
     let again = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
@@ -865,7 +853,7 @@ fn an_html_widget_with_its_own_poster_still_asks_for_approval() {
 }
 
 #[test]
-fn an_html_widget_has_no_runtime_key() {
+fn a_custom_widget_has_no_first_party_key() {
     let cx = &Core::default();
     let (id, _root) = project(cx, "htmlkey");
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -879,18 +867,8 @@ fn an_html_widget_has_no_runtime_key() {
             &Theme::house()
         )
         .unwrap_err()
-        .contains("approval digest")
+        .contains("keyed by its runtime digest")
     );
-    let a = html_key(demo, "widgets/demo", &"a".repeat(64), &Theme::house());
-    assert_ne!(
-        a,
-        html_key(demo, "widgets/demo", &"b".repeat(64), &Theme::house())
-    );
-    assert_ne!(
-        a,
-        html_key(demo, "widgets/other", &"a".repeat(64), &Theme::house())
-    );
-    assert!(is_key(&a));
 }
 
 #[test]
@@ -956,8 +934,16 @@ fn custom_setup(name: &str) -> (Core, String, PathBuf) {
 }
 
 fn custom_check(c: &(Core, String, PathBuf)) -> crate::widget_approval::RuntimeChecked {
-    crate::widget_approval::check_runtime(&c.0, &c.1, "heatmap@1", &["fig-chart".to_string()])
-        .unwrap()
+    crate::widget_approval::check_runtime(
+        &c.0,
+        &c.1,
+        "heatmap@1",
+        &crate::widget_approval::Users {
+            widgets: vec!["fig-chart".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
 }
 
 fn custom_allow(c: &(Core, String, PathBuf)) {

@@ -414,12 +414,15 @@ fn a_poster_renders_with_the_papers_light_tokens() {
     assert_eq!(poster_tokens(&Theme::house())["--m-figure-bg"], "#FFFFFF");
 }
 
-// ---- html widgets: the approval gate ------------------------------------
+// ---- html folders: the approval gate ------------------------------------
+
+/// The fixture's html folder, as its widget names it.
+const HTML: &str = "html:widgets/demo";
 
 /// The probe's script: if a renderer ever runs it, it leaves its marker.
 const PROBE_JS: &str = "window.__probe='MARKER-RAN';";
 
-/// An html widget project whose demo bundle loads the probe script, with
+/// A project whose html folder `widgets/demo` loads the probe script, with
 /// its own approval store.
 struct Html {
     cx: Core,
@@ -456,30 +459,31 @@ impl Html {
     fn req(&self) -> PosterRequest {
         req(&self.id, "fig-demo", &self.out)
     }
-    fn target(&self) -> WidgetTarget {
-        WidgetTarget {
-            id: "fig-demo".into(),
-            path: "widgets/demo".into(),
-            option_origins: Default::default(),
-        }
-    }
     fn digest(&self) -> String {
-        widget_approval::check_widget_approval(&self.cx, &self.id, &self.target())
+        let users = widget_approval::Users {
+            widgets: vec!["fig-demo".into()],
+            ..Default::default()
+        };
+        widget_approval::check_runtime(&self.cx, &self.id, HTML, &users)
             .unwrap()
             .snapshot
             .digest
     }
-    fn approve(&self) {
-        widget_approval::approve(
+    fn decide(&self, decision: widget_approval::RuntimeDecision) {
+        widget_approval::decide_runtime(
             &self.cx,
-            &widget_approval::WidgetApproveParams {
+            &widget_approval::RuntimeDecisionParams {
                 root_id: self.id.clone(),
                 main_rel: "main.tex".into(),
-                widget: "fig-demo".into(),
+                runtime: HTML.into(),
                 digest: self.digest(),
+                decision,
             },
         )
         .unwrap();
+    }
+    fn approve(&self) {
+        self.decide(widget_approval::RuntimeDecision::Approved);
     }
     fn marker(&self) -> PathBuf {
         self.out.join("probe.marker")
@@ -519,7 +523,7 @@ fn approval(o: &Result<PosterOutcome, String>) -> &ApprovalRequired {
 }
 
 #[test]
-fn an_unapproved_html_widget_never_reaches_the_renderer() {
+fn an_unapproved_html_folder_never_reaches_the_renderer() {
     let h = Html::new("html-unapproved");
     let (res, seen) = h.run(&h.req());
     let r = approval(&res);
@@ -540,7 +544,7 @@ fn an_unapproved_html_widget_never_reaches_the_renderer() {
 }
 
 #[test]
-fn an_approved_html_widget_renders_the_bytes_that_were_approved() {
+fn an_approved_html_folder_renders_the_bytes_that_were_approved() {
     let h = Html::new("html-approved");
     h.approve();
     let (res, seen) = h.run(&h.req());
@@ -563,9 +567,10 @@ fn an_approved_html_widget_renders_the_bytes_that_were_approved() {
         Prepared::Job(j) => j,
         Prepared::ApprovalRequired(a) => panic!("{a:?}"),
     };
-    assert_eq!(j.init["runtime"], HTML_RUNTIME);
+    assert_eq!(j.init["runtime"], HTML);
     assert_eq!(j.init["widgetId"], "fig-demo");
     assert!(j.sources.is_empty() && j.expect.is_none());
+    assert!(j.dark_init.is_none(), "an html folder renders once");
 }
 
 #[test]
@@ -587,14 +592,7 @@ fn an_edit_after_approval_stops_rendering_until_it_is_approved_again() {
     assert!(h.marker().exists());
     // Revoked: nothing runs, auto-approval included.
     std::fs::remove_file(h.marker()).unwrap();
-    widget_approval::revoke(
-        &h.cx,
-        &widget_approval::WidgetRevokeParams {
-            root_id: h.id.clone(),
-            path: "widgets/demo".into(),
-        },
-    )
-    .unwrap();
+    h.decide(widget_approval::RuntimeDecision::Revoked);
     let (res, seen) = h.run(&h.req());
     assert_eq!(
         approval(&res).cause,
@@ -633,6 +631,7 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
     let h = Html::new("html-digest");
     // Auto-approval covers the edit, but the request was made for the
     // digest the cache key came from.
+    h.approve();
     widget_approval::set_auto_approve(
         &h.cx,
         &widget_approval::WidgetAutoApproveParams {
@@ -657,7 +656,7 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
     assert!(
         prepare(&h.cx, &m)
             .unwrap_err()
-            .contains("html and custom widgets only")
+            .contains("custom widgets only")
     );
 }
 
@@ -672,7 +671,14 @@ fn auto_approval_never_covers_new_declared_origins_and_origins_stay_off() {
         },
     )
     .unwrap();
-    // Never approved, no origins: auto mode lets it run.
+    // Never approved: auto mode does not cover a first run.
+    assert_eq!(
+        approval(&h.run(&h.req()).0).cause,
+        maleficium_events::WidgetApprovalCause::NeverApproved
+    );
+    h.approve();
+    h.write("probe.js", "window.__probe='MARKER-RAN'; /* edited */");
+    // An edit without new origins: auto mode lets it run.
     assert!(matches!(h.run(&h.req()).0, Ok(PosterOutcome::Rendered(_))));
     std::fs::remove_file(h.marker()).unwrap();
     h.write(
@@ -682,7 +688,7 @@ fn auto_approval_never_covers_new_declared_origins_and_origins_stay_off() {
     let (res, seen) = h.run(&h.req());
     assert_eq!(
         approval(&res).cause,
-        maleficium_events::WidgetApprovalCause::NeverApproved
+        maleficium_events::WidgetApprovalCause::DeclaredOriginsChanged
     );
     assert!(seen.is_none() && !h.marker().exists());
     // The user approves it with its origins: a poster render still gets
@@ -809,8 +815,16 @@ impl CustomRt {
         req(&self.id, "fig-chart", &self.out)
     }
     fn check(&self) -> widget_approval::RuntimeChecked {
-        widget_approval::check_runtime(&self.cx, &self.id, "heatmap@1", &["fig-chart".to_string()])
-            .unwrap()
+        widget_approval::check_runtime(
+            &self.cx,
+            &self.id,
+            "heatmap@1",
+            &crate::widget_approval::Users {
+                widgets: vec!["fig-chart".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
     }
     fn decide(&self, decision: widget_approval::RuntimeDecision) {
         let digest = self.check().snapshot.digest;

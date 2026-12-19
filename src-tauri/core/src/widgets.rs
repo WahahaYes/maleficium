@@ -6,7 +6,8 @@
 //!
 //! Annotations live in object streams, so they are read through the PDF
 //! parser (which decompresses them), never by scanning bytes. The CSP of an
-//! `html` widget is its bundle's `widget.json`, read from inside the project.
+//! html folder's widget is its folder's `widget.json` and its own
+//! `framedomains=`/`resourcedomains=`, read from inside the project.
 
 use crate::Core;
 use crate::runtimes::origins::{bundle_csp, declared_origins, option_origins};
@@ -27,26 +28,24 @@ const NAME_PREFIX: &str = "mfw:";
 const SIDECAR_HEADER: &str = "mfw 1";
 /// Fields of one `widget|...` line, the tag included.
 const SIDECAR_FIELDS: usize = 11;
-/// The optional per-bundle declaration beside an `html` widget's entry.
+/// The optional declaration beside an html folder's `index.html`.
 pub(crate) const BUNDLE_MANIFEST: &str = "widget.json";
 /// The largest `widget.json` read: it declares a few origins, nothing more.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// What runs a widget: a built-in runtime this build embeds
-/// ([`crate::builtins`]), an author's html bundle, or a custom runtime the
-/// project installs (`runtimes/<name>@<major>/`). Written as its name
-/// (`model`, `html`, `custom`) everywhere it is serialized.
+/// ([`crate::builtins`]), or a custom runtime: a package the project
+/// installs (`runtimes/<name>@<major>/`) or an html folder (`html:<folder>`).
+/// Written as its name (`model`, `custom`) everywhere it is serialized.
 #[derive(Clone, Copy)]
 pub enum WidgetType {
     Builtin(&'static crate::builtins::Builtin),
-    Html,
     Custom,
 }
 
 impl WidgetType {
     pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
-            "html" => Some(Self::Html),
             "custom" => Some(Self::Custom),
             _ => crate::builtins::by_name(s).map(Self::Builtin),
         }
@@ -55,7 +54,6 @@ impl WidgetType {
     pub fn name(self) -> &'static str {
         match self {
             Self::Builtin(b) => &b.manifest.name,
-            Self::Html => "html",
             Self::Custom => "custom",
         }
     }
@@ -69,12 +67,11 @@ impl WidgetType {
     }
 
     /// Whether the app renders this kind's poster when the document gives
-    /// none: a built-in whose strategy is `render`, an html widget, or a
-    /// custom runtime.
+    /// none: a built-in whose strategy is `render`, or a custom runtime.
     pub fn renders_posters(self) -> bool {
         match self {
             Self::Builtin(b) => b.manifest.poster == crate::runtimes::PosterStrategy::Render,
-            Self::Html | Self::Custom => true,
+            Self::Custom => true,
         }
     }
 }
@@ -119,7 +116,7 @@ impl schemars::JsonSchema for WidgetType {
             .iter()
             .map(|b| b.manifest.name.as_str())
             .collect();
-        names.extend(["html", "custom"]);
+        names.push("custom");
         schemars::json_schema!({ "type": "string", "enum": names })
     }
 }
@@ -171,11 +168,11 @@ pub struct WidgetBind {
     pub param: String,
 }
 
-/// Extra origins a widget declares it needs, as `widget.json` writes them
-/// (an `html` widget may also give frame and resource origins as macro
-/// options). A host renders these into that widget's policy only; they are
-/// part of the approval digest, so they widen nothing the user has not
-/// approved.
+/// Extra origins a runtime declares it needs, as `runtime.json` and an html
+/// folder's `widget.json` write them (an html folder's widget may also give
+/// frame and resource origins as macro options). A host renders these into
+/// that runtime's policy only; they are part of the approval digest, so
+/// they widen nothing the user has not approved.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
 )]
@@ -202,7 +199,8 @@ pub struct Widget {
     #[ts(rename = "type", as = "WidgetTypeName")]
     pub kind: WidgetType,
     /// Runtime and major version: built-in (`model@1`) or, for `custom`,
-    /// the project's `<name>@<major>`; absent for `html`.
+    /// the project's `<name>@<major>` or an html folder's `html:<folder>`
+    /// (root-relative).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub runtime: Option<String>,
@@ -226,7 +224,8 @@ pub struct Widget {
     /// 1-based page of the annotation.
     pub page: u32,
     pub rect: WidgetRect,
-    /// Declared extra origins; absent when the widget declares none.
+    /// An html folder's widget's declared origins (its `widget.json` and
+    /// its own options); absent when it declares none.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub csp: Option<WidgetCsp>,
@@ -336,7 +335,7 @@ fn check_custom(r: &Record) -> Result<(), String> {
     let Some(runtime) = &r.runtime else {
         return fail("a custom widget records no runtime".to_string());
     };
-    if !crate::runtimes::valid_ref(runtime) {
+    if !crate::runtimes::valid_ref(runtime) && crate::runtimes::html_folder(runtime).is_none() {
         return fail(format!(
             "runtime `{runtime}` is not <name>@<major> (or names a reserved runtime)"
         ));
@@ -542,6 +541,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         let mut kind = WidgetType::parse(f[2])
             .ok_or_else(|| format!("widget {id}: unknown type `{}` in the sidecar", f[2]))?;
+        let html = kind == WidgetType::Custom && crate::runtimes::html_folder(f[3]).is_some();
         // A built-in the package has no hook for is recorded as custom with
         // its ref and its main file as primary: it is that built-in, and
         // primary is its primary role.
@@ -581,7 +581,7 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
             options: pairs(f[9], "option", id)?
                 .into_iter()
                 .map(|(key, value)| {
-                    params::canonical(kind, &key, &value)
+                    params::canonical(kind, html, &key, &value)
                         .map(|value| WidgetOption { key, value })
                         .map_err(|e| format!("widget {id}: {e}"))
                 })
@@ -738,6 +738,7 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
 /// parse keeps `primary`.
 pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     let mut list = widgets(cx, root_id, main_rel)?;
+    let users = crate::widget_approval::runtime_users(&list.widgets);
     let mut roles: BTreeMap<String, Option<String>> = BTreeMap::new();
     for w in list
         .widgets
@@ -748,7 +749,8 @@ pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widge
             continue;
         };
         let role = roles.entry(r.to_string()).or_insert_with(|| {
-            crate::widget_approval::snapshot_runtime(cx, root_id, r)
+            let origins = users.get(r).map(|u| u.origins.clone()).unwrap_or_default();
+            crate::widget_approval::snapshot_runtime(cx, root_id, r, &origins)
                 .ok()
                 .and_then(|s| s.manifest)
                 .map(|m| m.primary_role().to_string())
@@ -817,31 +819,24 @@ pub fn read(
         theme = theme.restyled(&crate::reader_style::tokens(&css));
     }
     for (r, m) in join(sidecar.records, found).map_err(|e| format!("{main_rel}: {e}"))? {
-        let csp = match r.kind {
-            WidgetType::Html => match r.sources.iter().find(|s| s.role == "bundle") {
-                Some(s) => {
-                    let file = bundle_csp(
-                        cx,
-                        root_id,
-                        main_dir_rel,
-                        &r.id,
-                        s.path.as_str().trim_end_matches('/'),
-                    )?;
-                    let all = declared_origins(
-                        &format!("widget {}", r.id),
-                        &file.unwrap_or_default(),
-                        &option_origins(&r.options),
-                    )?;
-                    (!all.is_empty()).then_some(all)
-                }
-                None => return Err(format!("widget {}: an html widget records no bundle", r.id)),
-            },
-            _ => None,
-        };
+        let mut runtime = r.runtime;
+        let mut csp = None;
+        if let Some(folder) = runtime.as_deref().and_then(crate::runtimes::html_folder) {
+            let folder = html_root_relative(main_dir_rel, folder)
+                .map_err(|e| format!("widget {}: {e}", r.id))?;
+            let file = bundle_csp(cx, root_id, Utf8UnixPath::new(""), &r.id, &folder)?;
+            let all = declared_origins(
+                &format!("widget {}", r.id),
+                &file.unwrap_or_default(),
+                &option_origins(&r.options),
+            )?;
+            csp = (!all.is_empty()).then_some(all);
+            runtime = Some(format!("{}{folder}", crate::runtimes::HTML_PREFIX));
+        }
         out.push(Widget {
             id: r.id,
             kind: r.kind,
-            runtime: r.runtime,
+            runtime,
             label: r.label,
             figure: r.figure,
             theme: r.theme,
@@ -864,6 +859,27 @@ pub fn read(
             .then(a.rect.x0.total_cmp(&b.rect.x0))
     });
     Ok((WidgetList { widgets: out }, theme))
+}
+
+/// An html folder as the document names it (relative to the main file's
+/// folder) made root-relative: `.` and empty segments dropped, `..` taken
+/// back. A folder above the root is refused.
+fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> Result<String, String> {
+    let mut segs: Vec<&str> = Vec::new();
+    for seg in main_dir.as_str().split('/').chain(folder.split('/')) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                segs.pop()
+                    .ok_or_else(|| format!("html folder {folder} is outside the project"))?;
+            }
+            s => segs.push(s),
+        }
+    }
+    if segs.is_empty() {
+        return Err(format!("html folder {folder} is the project itself"));
+    }
+    Ok(segs.join("/"))
 }
 
 /// Each widget's sidecar record as the package wrote it, runtime, sources

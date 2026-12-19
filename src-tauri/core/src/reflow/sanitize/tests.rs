@@ -398,7 +398,7 @@ fn a_fallback_note_survives_as_text_only() {
 fn data_approval_passes_only_as_required_on_a_mount_figure() {
     let unit = |approval: &str| {
         format!(
-            "<figure id=\"fig-a\" data-widget=\"fig-a\" data-type=\"html\" data-approval=\"{approval}\" style=\"--ar:4.00 / 3.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>c</figcaption></figure>"
+            "<figure id=\"fig-a\" data-widget=\"fig-a\" data-type=\"custom\" data-approval=\"{approval}\" style=\"--ar:4.00 / 3.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>c</figcaption></figure>"
         )
     };
     let good = unit("required");
@@ -424,7 +424,7 @@ fn data_approval_passes_only_as_required_on_a_mount_figure() {
         !clean("<figure data-approval=\"required\"><p>x</p></figure>").contains("data-approval")
     );
     assert_eq!(
-        clean("<div data-widget=\"fig-a\" data-type=\"html\" data-approval=\"required\">x</div>"),
+        clean("<div data-widget=\"fig-a\" data-type=\"custom\" data-approval=\"required\">x</div>"),
         "<div>x</div>"
     );
     // An unknown widget or kind drops the mount and the marker with it.
@@ -433,7 +433,7 @@ fn data_approval_passes_only_as_required_on_a_mount_figure() {
         !out.contains("data-approval") && !out.contains("data-widget"),
         "{out}"
     );
-    let out = clean(&good.replace("data-type=\"html\"", "data-type=\"script\""));
+    let out = clean(&good.replace("data-type=\"custom\"", "data-type=\"script\""));
     assert!(
         !out.contains("data-approval") && !out.contains("data-widget"),
         "{out}"

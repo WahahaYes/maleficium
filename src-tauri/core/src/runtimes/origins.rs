@@ -1,11 +1,12 @@
-//! The origins a widget may declare: the check every origin passes, the
-//! `framedomains`/`resourcedomains` macro options, and an `html` bundle's
-//! `widget.json`. Every origin lands verbatim in a content security policy.
+//! The origins a runtime may declare: the check every origin passes, and
+//! where they come from: a package's `runtime.json`, an html folder's
+//! `widget.json`, and its widgets' `framedomains`/`resourcedomains` macro
+//! options. Every origin lands verbatim in a content security policy.
 
 use crate::Core;
 use crate::widgets::{BUNDLE_MANIFEST, MAX_MANIFEST_BYTES, WidgetCsp, WidgetOption};
 
-/// The most origins one widget may declare, all directives together.
+/// The most origins one runtime may declare, all directives together.
 pub const MAX_ORIGINS: usize = 16;
 /// The longest origin accepted: `https://`, a full-length DNS name, a port.
 const MAX_ORIGIN_LEN: usize = 8 + 253 + 6;
@@ -46,8 +47,9 @@ pub(crate) fn origin_ok(s: &str) -> bool {
     host.len() <= 253 && host.split('.').all(label_ok) && port.is_none_or(port_ok)
 }
 
-/// The option keys an `html` widget may declare origins with in its macro,
-/// and the directive each one feeds. Values are origins separated by spaces.
+/// The option keys an html folder's widget may declare origins with in its
+/// macro, and the directive each one feeds. Values are origins separated by
+/// spaces.
 pub const ORIGIN_OPTIONS: [&str; 2] = ["framedomains", "resourcedomains"];
 
 /// One origin option's value checked and in canonical form: sorted,
@@ -92,8 +94,8 @@ pub(crate) fn option_origins(options: &[WidgetOption]) -> WidgetCsp {
     }
 }
 
-/// The origins `who` declares (a widget's `widget.json` and macro options,
-/// or a runtime's manifest): every origin checked again, each directive
+/// The origins `who` declares (an html folder's `widget.json` and its
+/// widgets' macro options, or a package's manifest): every origin checked again, each directive
 /// sorted and deduplicated, and at most [`MAX_ORIGINS`] in all. The one
 /// check every declaration passes, for the widget list, the approval
 /// snapshot and `runtime.json` alike.
@@ -133,8 +135,8 @@ pub(crate) fn declared_origins(
     Ok(out)
 }
 
-/// The `csp` of an `html` widget's bundle folder: `widget.json` beside its
-/// `index.html`, if there is one. The folder must exist and sit inside the
+/// The `csp` of an html folder: `widget.json` beside its `index.html`, if
+/// there is one. The folder must exist and sit inside the
 /// project; a manifest that does not parse, or names anything but `https`
 /// origins, fails the whole call (an origin lands in a response header).
 pub(crate) fn bundle_csp(
@@ -146,7 +148,7 @@ pub(crate) fn bundle_csp(
 ) -> Result<Option<WidgetCsp>, String> {
     let dir_rel = main_dir_rel.join(bundle);
     let dir = crate::fs::resolve_in(cx, root_id, dir_rel.as_str())
-        .map_err(|e| format!("widget {id}: bundle folder {bundle}: {e}"))?;
+        .map_err(|e| format!("widget {id}: html folder {bundle}: {e}"))?;
     let manifest = dir.join(BUNDLE_MANIFEST);
     if std::fs::symlink_metadata(&manifest).is_err() {
         return Ok(None);
@@ -177,8 +179,8 @@ fn too_big(id: &str) -> String {
     )
 }
 
-/// The `csp` a bundle's `widget.json` text declares, validated: one parser
-/// for the widget list and the approval digest. Text over
+/// The `csp` an html folder's `widget.json` text declares, validated: one
+/// parser for the widget list and the approval digest. Text over
 /// [`MAX_MANIFEST_BYTES`] is refused before it is parsed.
 pub(crate) fn manifest_csp(id: &str, text: &str) -> Result<Option<WidgetCsp>, String> {
     if text.len() > MAX_MANIFEST_BYTES {

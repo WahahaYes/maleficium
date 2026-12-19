@@ -23,11 +23,9 @@ fn clean_conversion() -> String {
     html
 }
 
-/// The clean conversion with fig-chart and fig-demo as custom widgets.
+/// The clean conversion with fig-chart as a custom widget too.
 fn custom_conversion() -> String {
-    clean_conversion()
-        .replace("m-widget m-widget-chart", "m-widget m-widget-custom")
-        .replace("m-widget m-widget-html", "m-widget m-widget-custom")
+    clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")
 }
 
 /// A converter that hands back fixed HTML, log errors and the log, or fails.
@@ -247,9 +245,21 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     let runtimes = m["runtimes"].as_object().unwrap();
     assert_eq!(
         runtimes.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["chart@1", "model@1", "table@1", "video@1"]
+        [
+            "chart@1",
+            "html:widgets/demo",
+            "model@1",
+            "table@1",
+            "video@1"
+        ]
     );
-    for (r, e) in runtimes {
+    // The html folder runs as its anonymous runtime, which names no licence.
+    let html = &runtimes["html:widgets/demo"];
+    assert_eq!(
+        (&html["builtin"], html.get("license")),
+        (&json!(false), None)
+    );
+    for (r, e) in runtimes.iter().filter(|(r, _)| !r.starts_with("html:")) {
         let b = crate::builtins::by_ref(r).unwrap();
         assert_eq!(e["builtin"], true, "{r}");
         assert_eq!(e["digest"], sha_of(b.host.as_bytes()), "{r}");
@@ -1012,7 +1022,7 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
 fn two_embeds() -> Project {
     let sidecar = REAL_SIDECAR.replace(
         "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|",
-        "widget|fig-chart|html||||house|figures/chart.png|bundle=widgets/other/|height=142.26378pt,framedomains=https://b.example.org|",
+        "widget|fig-chart|custom|html:widgets/other|||house|figures/chart.png||height=142.26378pt,framedomains=https://b.example.org|",
     );
     assert_ne!(sidecar, REAL_SIDECAR);
     let p = project("embeds", &sidecar);
@@ -1545,7 +1555,7 @@ fn a_hostile_theme_value_refuses_the_export() {
 // ---- custom runtimes ------------------------------------------------------
 
 const CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
-const DEMO_LINE: &str = "widget|fig-demo|html||||house|figures/demo.png|bundle=widgets/demo/|height=227.62204pt|Live demo widget";
+const DEMO_LINE: &str = "widget|fig-demo|custom|html:widgets/demo|||house|figures/demo.png||height=227.62204pt|Live demo widget";
 /// fig-chart runs the documented heatmap sample (installed), fig-demo the
 /// stl viewer (not installed).
 const HEAT_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
@@ -1586,7 +1596,10 @@ impl Custom {
             &self.p.cx,
             &self.p.id,
             "heatmap@1",
-            &["fig-chart".into()],
+            &crate::widget_approval::Users {
+                widgets: vec!["fig-chart".into()],
+                ..Default::default()
+            },
         )
         .unwrap()
     }
@@ -1711,14 +1724,12 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
 const WASM_LINE: &str = "widget|fig-demo|custom|wasm-sum@1|||house|figures/demo.png|primary=data/grid.csv|height=227.62204pt|A WASM sum";
 
 /// Approve one runtime in the project's store, as the user would.
-fn allow_runtime(p: &Project, runtime: &str, users: &[&str]) {
-    let checked = crate::widget_approval::check_runtime(
-        &p.cx,
-        &p.id,
-        runtime,
-        &users.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-    )
-    .unwrap();
+fn allow_runtime(p: &Project, runtime: &str) {
+    let list = crate::widgets::widgets(&p.cx, &p.id, main_tex()).unwrap();
+    let users = crate::widget_approval::runtime_users(&list.widgets)
+        .remove(runtime)
+        .unwrap();
+    let checked = crate::widget_approval::check_runtime(&p.cx, &p.id, runtime, &users).unwrap();
     crate::widget_approval::decide_runtime(
         &p.cx,
         &crate::widget_approval::RuntimeDecisionParams {
@@ -2067,7 +2078,8 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
             &|m| m["runtimes"]["heatmap@1"]["version"] = "2.0.0".into(),
             "listed as heatmap@2",
         ),
-        (&|m| m["widgets"][i]["csp"] = json!({}), "schema"),
+        // Only a custom widget's runtime declares origins.
+        (&|m| m["widgets"][0]["csp"] = json!({}), "schema"),
         (
             &|m| m["widgets"][j]["sources"] = json!({"model": "fig-chart-data"}),
             "schema",
@@ -2255,8 +2267,8 @@ fn heat_wasm_project(name: &str, kit: bool) -> Project {
         std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     }
     converts_to(&p, Ok(custom_conversion()), &[]);
-    allow_runtime(&p, "heatmap@1", &["fig-chart"]);
-    allow_runtime(&p, "wasm-sum@1", &["fig-demo"]);
+    allow_runtime(&p, "heatmap@1");
+    allow_runtime(&p, "wasm-sum@1");
     p
 }
 
@@ -2426,7 +2438,7 @@ fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> Project
     std::fs::write(p.root.join("data/series.csv"), "3\n5\n4\n8\n6\n").unwrap();
     std::fs::write(p.root.join("charts/cursor.vl.json"), CURSOR_SPEC).unwrap();
     copy_sample("series@1", &p.root.join("runtimes/series@1"));
-    let mut html = clean_conversion().replace("m-widget m-widget-html", "m-widget m-widget-custom");
+    let mut html = clean_conversion();
     if before.contains("docparam|cursor|") {
         // The text shows the paper's `cursor`, as the converter writes it.
         html = html.replace(
@@ -2436,12 +2448,7 @@ fn params_project(name: &str, before: &str, chart: &str, binds: &str) -> Project
         );
     }
     converts_to(&p, Ok(html), &[]);
-    let users: &[&str] = if chart.contains("series@1") {
-        &["fig-chart", "fig-demo"]
-    } else {
-        &["fig-demo"]
-    };
-    allow_runtime(&p, "series@1", users);
+    allow_runtime(&p, "series@1");
     p
 }
 
@@ -2748,7 +2755,7 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
         Ok(clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")),
         &[],
     );
-    allow_runtime(&p, "chart-tip@1", &["fig-chart"]);
+    allow_runtime(&p, "chart-tip@1");
     let kit = crate::kit::KitSet::embedded();
     let chart = crate::builtins::by_ref("chart@1").unwrap();
     let part = |f: &str| String::from_utf8(chart.files[f].clone()).unwrap();
@@ -2827,25 +2834,7 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
 // ---- in-app article ---------------------------------------------------------
 
 fn approve_demo(p: &Project) {
-    let list = crate::widgets::widgets(&p.cx, &p.id, main_tex()).unwrap();
-    let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    let target = crate::widget_approval::WidgetTarget::of(main_tex(), w)
-        .unwrap()
-        .unwrap();
-    let digest = crate::widget_approval::check_widget_approval(&p.cx, &p.id, &target)
-        .unwrap()
-        .snapshot
-        .digest;
-    crate::widget_approval::approve(
-        &p.cx,
-        &crate::widget_approval::WidgetApproveParams {
-            root_id: p.id.clone(),
-            main_rel: "main.tex".into(),
-            widget: "fig-demo".into(),
-            digest,
-        },
-    )
-    .unwrap();
+    allow_runtime(p, "html:widgets/demo");
 }
 
 fn demo_figure(html: &str) -> &str {
