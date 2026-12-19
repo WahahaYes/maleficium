@@ -132,7 +132,7 @@ pub struct ArticleAnchor {
 }
 
 /// The in-app article: the single-file reader page's bytes (its own CSP
-/// meta intact) with unapproved html widgets held back, plus the heading
+/// meta intact) with unapproved custom runtimes held back, plus the heading
 /// anchors the editor-to-article sync scrolls to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -2091,7 +2091,7 @@ pub fn export_bundle(
 
 /// The browser preview: the single-file bundle of `main_rel`'s last compile.
 /// The caller decides whether to open it. The preview runs custom runtimes
-/// unjudged, as it runs html widgets: the approval gate applies to exports
+/// unjudged: the approval gate applies to exports and the in-app article
 /// only.
 pub fn preview_bundle(
     cx: &Core,
@@ -2103,8 +2103,8 @@ pub fn preview_bundle(
 
 /// The in-app article: the single-file bundle of `main_rel`'s last compile,
 /// beside the browser previews but separate from them. Unlike the browser
-/// preview, the approval gate applies: custom runtimes are judged and
-/// unapproved html widgets are held back to their posters.
+/// preview, the approval gate applies: custom runtimes are judged and the
+/// unapproved ones are held back to their posters.
 pub fn article_bundle(
     cx: &Core,
     root_id: &str,

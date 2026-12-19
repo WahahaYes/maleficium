@@ -1017,7 +1017,7 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
     }
 }
 
-/// The fixture with its chart turned into a second html widget whose macro
+/// The fixture with its chart turned into a second html folder whose macro
 /// options declare a frame origin, beside fig-demo's `widget.json` one.
 fn two_embeds() -> Project {
     let sidecar = REAL_SIDECAR.replace(
@@ -1047,7 +1047,7 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
             .unwrap()[1]
             .to_string()
     };
-    // Each html widget framing only its own origins, and the manifest
+    // Each html folder framing only its own origins, and the manifest
     // recording them as its csp, are the papers test's (html-origins.tex).
     // Here: the other widgets frame nothing, and the readers' exact policies.
     let d = dest(&p, "folder");
@@ -1830,7 +1830,7 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
         )
     };
     // Approval gates running a runtime in the app, not an export: never
-    // approved, or changed since, it ships live like an html widget.
+    // approved, or changed since, it ships live.
     let live = |name: &str| {
         let d = dest(&c.p, name);
         let r = c.export(&d, BundleProfile::Folder).unwrap();
@@ -2708,7 +2708,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
 
 #[test]
 fn author_html_reads_the_params_it_binds() {
-    // fig-demo is author html: it follows the paper's `gain` read-only,
+    // fig-demo is an html folder: it follows the paper's `gain` read-only,
     // with no runtime to make it an owner.
     let sidecar = REAL_SIDECAR.replacen("mfw 1\n", "mfw 1\ndocparam|gain|2|0|4|1|0|2\n", 1)
         + "bind|fig-demo|level|gain\n";
@@ -2874,7 +2874,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     );
     assert!(island_json(&view.html, "mfw-widgets")["fig-demo"].is_string());
 
-    // The browser preview never holds html widgets back.
+    // The browser preview never holds an html folder back.
     let r = preview_bundle(&p.cx, &p.id, main_tex()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));

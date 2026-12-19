@@ -66,7 +66,7 @@ pub fn run() -> tauri::Result<()> {
 /// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
 /// given root), writes one JSON result per stdout line (`{"ok":true,
 /// "result":...}` with the outcome: `status` `rendered` and the written
-/// poster, or `approval_required` for an html widget the user has not
+/// poster, or `approval_required` for a custom runtime the user has not
 /// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
 /// at end of input: 0 when every request rendered, 1 otherwise.
 pub fn render_posters(root: &str) -> anyhow::Result<i32> {
