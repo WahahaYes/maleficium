@@ -108,7 +108,7 @@ impl WidgetTarget {
         Ok(Some(Self {
             id: w.id.clone(),
             path: dir,
-            option_origins: crate::widgets::option_origins(&w.options),
+            option_origins: crate::runtimes::origins::option_origins(&w.options),
         }))
     }
 }
@@ -558,12 +558,12 @@ pub fn snapshot(cx: &Core, root_id: &str, target: &WidgetTarget) -> Result<Widge
                     crate::widgets::BUNDLE_MANIFEST
                 )
             })?;
-            crate::widgets::manifest_csp(id, text)?.unwrap_or_default()
+            crate::runtimes::origins::manifest_csp(id, text)?.unwrap_or_default()
         }
         None => WidgetCsp::default(),
     };
-    let origins = normalized(&crate::widgets::declared_origins(
-        id,
+    let origins = normalized(&crate::runtimes::origins::declared_origins(
+        &format!("widget {id}"),
         &manifest,
         &target.option_origins,
     )?);
@@ -1225,12 +1225,13 @@ pub fn snapshot_runtime(
             return Ok(s);
         }
     };
-    let digest = digest(&files, &WidgetCsp::default());
     let (manifest, mut invalid_msg, mut warnings) =
         match crate::runtimes::check_package(reference, &files) {
             Ok(m) => (Some(m), None, Vec::new()),
             Err(e) => (None, Some(e), Vec::new()),
         };
+    let none = WidgetCsp::default();
+    let digest = digest(&files, manifest.as_ref().map_or(&none, |m| &m.origins));
     if let Some(m) = &manifest {
         let vendored: std::collections::BTreeSet<String> = m.vendored_files();
         let report = crate::runtimes::scan::scan(&files, &vendored, m.capabilities.wasm);

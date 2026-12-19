@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtimes::origins::{MAX_ORIGINS, manifest_csp, origin_ok};
 use std::path::PathBuf;
 
 /// A real compile of e2e/fixtures/interactive (Tectonic, the shipped
