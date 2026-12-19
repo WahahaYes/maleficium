@@ -323,10 +323,10 @@
   \mfw_match:Nn #1 { \A\s*https://[a-z0-9.:\-]+(?:\s+https://[a-z0-9.:\-]+)*\s*\Z }
 }
 \cs_new_protected:Npn \mfw@check@framedomains { \mfw_origins:N \mfw@p@framedomains }
-% An html folder's runtime ref into \mfw@htmlref: html:<folder>, without
-% the folder's trailing slashes.
+% An html folder's runtime ref, expanded as the file check expands it,
+% into \mfw@htmlref: html:<folder>, without the trailing slashes.
 \cs_new_protected:Npn \mfw@sethtmlref #1 {
-  \str_set:Nn \l_mfw_cam_str { html: #1 }
+  \str_set:Nx \l_mfw_cam_str { html: #1 }
   \regex_replace_once:nnN { /+\Z } { } \l_mfw_cam_str
   \tl_set:Nx \mfw@htmlref { \l_mfw_cam_str }
 }
