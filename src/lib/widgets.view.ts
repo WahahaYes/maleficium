@@ -216,6 +216,8 @@ export interface RuntimeRow {
   viaAuto: boolean;
   canApprove: boolean;
   canRevoke: boolean;
+  /** The user decided on it before: forgetting asks again. */
+  canForget: boolean;
   /** An earlier approved version exists to diff against. */
   hasApproved: boolean;
 }
@@ -253,6 +255,7 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
     viaAuto: section === 'approved-auto',
     canApprove: section === 'needs' || section === 'changed' || section === 'revoked',
     canRevoke: section === 'approved' || section === 'approved-auto' || section === 'changed',
+    canForget: s.status === 'approved' || s.cause !== 'never_approved',
     hasApproved: s.status === 'approval_required' && s.approvedDigest != null,
   };
 }

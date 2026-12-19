@@ -38,7 +38,7 @@ use crate::structure::Precheck;
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 use crate::watch::WatchEvent;
-use crate::widget_approval::{WidgetReview, WidgetsStatus};
+use crate::widget_approval::WidgetsStatus;
 use crate::widgets::WidgetList;
 
 /// A granted project: its canonical path and the session-root id the other
@@ -304,7 +304,7 @@ fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
 /// Read-only: approving, revoking and the auto-approval switch are not
 /// operations of this contract (see `widget_approval`).
 fn widgets_status(cx: &Core, p: WidgetsStatusParams) -> Result<WidgetsStatus, String> {
-    crate::widget_approval::widgets_status(cx, &p.root_id, &p.main_rel)
+    crate::widget_approval::Reader(cx).status(&p.root_id, &p.main_rel)
 }
 
 fn forward_sync(cx: &Core, p: ForwardSyncParams) -> Result<ForwardHit, String> {
@@ -541,7 +541,8 @@ pub fn typescript() -> String {
         WidgetsStatus::decl(&cfg),
         crate::widget_approval::FileChange::decl(&cfg),
         crate::widget_approval::ReviewFile::decl(&cfg),
-        WidgetReview::decl(&cfg),
+        crate::widget_approval::RuntimeReview::decl(&cfg),
+        crate::widget_approval::RuntimeForgetParams::decl(&cfg),
         crate::widget_approval::WidgetAutoApproveParams::decl(&cfg),
         crate::widget_approval::RuntimeDecisionParams::decl(&cfg),
         crate::widgets::poster::PosterRequest::decl(&cfg),
@@ -671,15 +672,22 @@ mod tests {
     }
 
     /// The shared contract (desktop, the future HTTP route, anything that
-    /// dispatches requests) can read widget approvals but never write one:
-    /// approve, revoke and auto-approval are desktop user actions only.
+    /// dispatches requests) can read runtime approvals but never write one:
+    /// decisions and auto-approval are the app's commands only.
     #[test]
     fn no_operation_approves_revokes_or_sets_auto_approval() {
         use ts_rs::TS;
         let cfg = ts_rs::Config::new().with_large_int("number");
         let ops = Request::decl(&cfg).to_lowercase();
         assert!(ops.contains("widgetsstatus"));
-        for word in ["approve", "revoke", "auto", "grantwidget", "trust"] {
+        for word in [
+            "approve",
+            "revoke",
+            "forget",
+            "auto",
+            "grantwidget",
+            "trust",
+        ] {
             assert!(!ops.contains(word), "an operation names `{word}`: {ops}");
         }
         let req = serde_json::json!({"op": "widgetApprove", "params": {"rootId": "r",

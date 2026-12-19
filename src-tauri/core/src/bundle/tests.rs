@@ -1591,30 +1591,28 @@ impl Custom {
         export_bundle(&self.p.cx, &self.p.id, main_tex(), d, profile, None)
     }
     fn check(&self) -> crate::widget_approval::RuntimeChecked {
-        crate::widget_approval::check_runtime(
-            &self.p.cx,
-            &self.p.id,
-            "heatmap@1",
-            &crate::widget_approval::Users {
-                widgets: vec!["fig-chart".into()],
-                ..Default::default()
-            },
-        )
-        .unwrap()
+        crate::widget_approval::Reader(&self.p.cx)
+            .check(
+                &self.p.id,
+                "heatmap@1",
+                &crate::widget_approval::Users {
+                    widgets: vec!["fig-chart".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap()
     }
     fn decide(&self, decision: crate::widget_approval::RuntimeDecision) {
         let digest = self.check().snapshot.digest;
-        crate::widget_approval::decide_runtime(
-            &self.p.cx,
-            &crate::widget_approval::RuntimeDecisionParams {
+        crate::widget_approval::Writer(&self.p.cx)
+            .decide(&crate::widget_approval::RuntimeDecisionParams {
                 root_id: self.p.id.clone(),
                 main_rel: "main.tex".into(),
                 runtime: "heatmap@1".into(),
                 digest,
                 decision,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
     }
     fn approve(&self) {
         self.decide(crate::widget_approval::RuntimeDecision::Approved);
@@ -1728,18 +1726,18 @@ fn allow_runtime(p: &Project, runtime: &str) {
     let users = crate::widget_approval::runtime_users(&list.widgets)
         .remove(runtime)
         .unwrap();
-    let checked = crate::widget_approval::check_runtime(&p.cx, &p.id, runtime, &users).unwrap();
-    crate::widget_approval::decide_runtime(
-        &p.cx,
-        &crate::widget_approval::RuntimeDecisionParams {
+    let checked = crate::widget_approval::Reader(&p.cx)
+        .check(&p.id, runtime, &users)
+        .unwrap();
+    crate::widget_approval::Writer(&p.cx)
+        .decide(&crate::widget_approval::RuntimeDecisionParams {
             root_id: p.id.clone(),
             main_rel: "main.tex".into(),
             runtime: runtime.into(),
             digest: checked.snapshot.digest,
             decision: crate::widget_approval::RuntimeDecision::Approved,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
 }
 
 #[test]

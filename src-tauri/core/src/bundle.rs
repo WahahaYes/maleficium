@@ -825,10 +825,9 @@ impl Plan<'_> {
         }
         let users = self.users.get(r).cloned().unwrap_or_default();
         let checked = match self.gate {
-            Gate::Approvals | Gate::Article => {
-                crate::widget_approval::check_runtime(self.cx, self.root_id, r, &users)
-                    .map(|c| (c.snapshot, c.status))
-            }
+            Gate::Approvals | Gate::Article => crate::widget_approval::Reader(self.cx)
+                .check(self.root_id, r, &users)
+                .map(|c| (c.snapshot, c.status)),
             Gate::Preview => {
                 crate::widget_approval::snapshot_runtime(self.cx, self.root_id, r, &users.origins)
                     .map(|s| (s, None))

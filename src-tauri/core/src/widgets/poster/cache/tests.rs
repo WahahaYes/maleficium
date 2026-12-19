@@ -622,21 +622,20 @@ fn decide_html(cx: &Core, id: &str, decision: widget_approval::RuntimeDecision) 
         widgets: vec!["fig-demo".into()],
         ..Default::default()
     };
-    let digest = widget_approval::check_runtime(cx, id, "html:widgets/demo", &users)
+    let digest = widget_approval::Reader(cx)
+        .check(id, "html:widgets/demo", &users)
         .unwrap()
         .snapshot
         .digest;
-    widget_approval::decide_runtime(
-        cx,
-        &widget_approval::RuntimeDecisionParams {
+    widget_approval::Writer(cx)
+        .decide(&widget_approval::RuntimeDecisionParams {
             root_id: id.into(),
             main_rel: "main.tex".into(),
             runtime: "html:widgets/demo".into(),
             digest,
             decision,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
 }
 
 /// A renderer that goes through the core's run (approval checked on the
@@ -934,46 +933,42 @@ fn custom_setup(name: &str) -> (Core, String, PathBuf) {
 }
 
 fn custom_check(c: &(Core, String, PathBuf)) -> crate::widget_approval::RuntimeChecked {
-    crate::widget_approval::check_runtime(
-        &c.0,
-        &c.1,
-        "heatmap@1",
-        &crate::widget_approval::Users {
-            widgets: vec!["fig-chart".into()],
-            ..Default::default()
-        },
-    )
-    .unwrap()
+    crate::widget_approval::Reader(&c.0)
+        .check(
+            &c.1,
+            "heatmap@1",
+            &crate::widget_approval::Users {
+                widgets: vec!["fig-chart".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
 }
 
 fn custom_allow(c: &(Core, String, PathBuf)) {
     let digest = custom_check(c).snapshot.digest;
-    crate::widget_approval::decide_runtime(
-        &c.0,
-        &crate::widget_approval::RuntimeDecisionParams {
+    crate::widget_approval::Writer(&c.0)
+        .decide(&crate::widget_approval::RuntimeDecisionParams {
             root_id: c.1.clone(),
             main_rel: "main.tex".into(),
             runtime: "heatmap@1".into(),
             digest,
             decision: crate::widget_approval::RuntimeDecision::Approved,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
 }
 
 fn custom_revoke(c: &(Core, String, PathBuf)) {
     let digest = custom_check(c).snapshot.digest;
-    crate::widget_approval::decide_runtime(
-        &c.0,
-        &crate::widget_approval::RuntimeDecisionParams {
+    crate::widget_approval::Writer(&c.0)
+        .decide(&crate::widget_approval::RuntimeDecisionParams {
             root_id: c.1.clone(),
             main_rel: "main.tex".into(),
             runtime: "heatmap@1".into(),
             digest,
             decision: crate::widget_approval::RuntimeDecision::Revoked,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
 }
 
 fn custom_widget(c: &(Core, String, PathBuf)) -> Widget {

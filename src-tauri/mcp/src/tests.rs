@@ -694,10 +694,11 @@ fn no_tool_can_approve_revoke_or_change_auto_approval() {
             "{extra}"
         );
     }
-    let src = include_str!("lib.rs");
-    for f in ["set_auto_approve", "decide_runtime", "review_runtime"] {
-        let call = format!("widget_approval::{f}(");
-        assert!(!src.contains(&call), "the MCP crate calls {call}");
+    for src in [include_str!("lib.rs"), include_str!("tools.rs")] {
+        for f in ["Writer", "review"] {
+            let name = format!("widget_approval::{f}");
+            assert!(!src.contains(&name), "the MCP crate names {name}");
+        }
     }
 }
 

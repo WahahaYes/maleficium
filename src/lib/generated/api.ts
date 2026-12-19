@@ -256,7 +256,13 @@ after?: string,
  */
 binary: boolean, };
 
-export type WidgetReview = { status: WidgetApprovalStatus, files: Array<ReviewFile>, };
+export type RuntimeReview = { status: WidgetApprovalStatus, files: Array<ReviewFile>, };
+
+export type RuntimeForgetParams = { rootId: string, 
+/**
+ * `<name>@<major>` or `html:<folder>`.
+ */
+runtime: string, };
 
 export type WidgetAutoApproveParams = { rootId: string, on: boolean, };
 

@@ -507,7 +507,8 @@ fn custom_job(
     let users = widget_approval::runtime_users(&list.widgets)
         .remove(&reference)
         .unwrap_or_default();
-    let checked = widget_approval::check_runtime(cx, &req.root_id, &reference, &users)
+    let checked = widget_approval::Reader(cx)
+        .check(&req.root_id, &reference, &users)
         .map_err(|e| format!("widget {id}: {e}"))?;
     let snap = &checked.snapshot;
     let manifest = snap.manifest.as_ref().ok_or_else(|| {

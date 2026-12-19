@@ -8,8 +8,7 @@
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::widget_approval::{
-    RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, check_runtime,
-    decide_runtime, widgets_status,
+    Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
 };
 use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
 use maleficium_core::{Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of};
@@ -452,7 +451,9 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     }
 
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
-    let st = widgets_status(cx, IP, path("html-origins.tex")).map(|s| s.runtimes);
+    let st = Reader(cx)
+        .status(IP, path("html-origins.tex"))
+        .map(|s| s.runtimes);
     let awaiting: Vec<_> = st
         .iter()
         .flatten()
@@ -467,7 +468,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
     // The user approves the runtimes the live papers run; bad-cdn@1 cannot be.
     for (r, _, rel) in RUNTIMES.into_iter().filter(|x| !x.2.is_empty()) {
-        let d = check_runtime(cx, IP, r, &Users::default()).and_then(|k| {
+        let d = Reader(cx).check(IP, r, &Users::default()).and_then(|k| {
             let p = RuntimeDecisionParams {
                 root_id: IP.into(),
                 main_rel: rel.into(),
@@ -475,7 +476,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
                 digest: k.snapshot.digest,
                 decision: RuntimeDecision::Approved,
             };
-            decide_runtime(cx, &p)
+            Writer(cx).decide(&p)
         });
         check! {c, format!("approve {r}"), d.is_ok(), d}
     }
@@ -823,7 +824,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         "fig-html",
     ];
     check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
-    let declaring: Vec<String> = widgets_status(cx, "pg", path("main.tex"))
+    let declaring: Vec<String> = Reader(cx)
+        .status("pg", path("main.tex"))
         .map(|s| s.runtimes)
         .unwrap_or_default()
         .into_iter()
