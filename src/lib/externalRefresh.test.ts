@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import {
-  INITIAL_REFRESH,
-  onAppEvent,
-  onPoll,
-  watchTarget,
-  type OutputStamp,
-} from './externalRefresh';
+import { INITIAL_REFRESH, onAppEvent, onPoll, watchTarget } from './externalRefresh';
+import type { OutputStamp } from './generated/api';
 
-const A: OutputStamp = { mtimeMs: 1, bytes: 10 };
-const B: OutputStamp = { mtimeMs: 2, bytes: 12 };
-const C: OutputStamp = { mtimeMs: 3, bytes: 12 };
+const A: OutputStamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 10 };
+const B: OutputStamp = { path: '/out/main.pdf', mtimeMs: 2, bytes: 12 };
+const C: OutputStamp = { path: '/out/main.pdf', mtimeMs: 3, bytes: 12 };
 
 describe('external refresh', () => {
   it('adopts the first stamp, then reloads when someone else rewrites the pdf', () => {
@@ -61,12 +56,11 @@ describe('watch target', () => {
     expect(watchTarget({ url: '/out/one.pdf', source: other }, main)).toEqual({
       key: 'r1:ch/one.tex',
       source: other,
-      url: '/out/one.pdf',
     });
   });
 
   it('watches the main file, with no pdf yet, while nothing is shown', () => {
-    const want = { key: 'r1:main.tex', source: main, url: null };
+    const want = { key: 'r1:main.tex', source: main };
     expect(watchTarget(null, main)).toEqual(want);
     expect(watchTarget({ url: null, source: other }, main)).toEqual(want);
   });

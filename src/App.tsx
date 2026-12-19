@@ -480,6 +480,7 @@ export default function App({
         preview={
           <PreviewPane
             pdfUrl={pdfUrl}
+            source={previewDoc?.source ?? null}
             stamp={previewDoc?.stamp ?? 0}
             mainSource={mainDoc}
             pageNumber={pageNumber}
