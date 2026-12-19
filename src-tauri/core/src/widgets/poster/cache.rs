@@ -296,7 +296,7 @@ fn custom_keyed(
     let users = widget_approval::runtime_users(&list.widgets)
         .remove(&reference)
         .unwrap_or_default();
-    let checked = widget_approval::check_runtime(cx, root_id, &reference, &users)?;
+    let checked = widget_approval::Reader(cx).check(root_id, &reference, &users)?;
     let approved = matches!(checked.status, Some(WidgetApprovalStatus::Approved(_)));
     if !approved {
         return Ok(match checked.status {
@@ -348,7 +348,8 @@ pub fn approvals_needed(
     widget_approval::runtime_users(&list.widgets)
         .iter()
         .filter_map(|(r, users)| {
-            match widget_approval::check_runtime(cx, root_id, r, users)
+            match widget_approval::Reader(cx)
+                .check(root_id, r, users)
                 .ok()?
                 .status?
             {

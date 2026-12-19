@@ -142,7 +142,7 @@ for extra in ["approve", "approved", "auto_approve", "revoke", "digest"]:
     resp = raw("widget", {"action": "status", "root_id": "ip", "main_rel": "main.tex", extra: True})
     refused = "error" in resp or (resp.get("result") or {}).get("isError")
     check(f"widget status refuses `{extra}`", bool(refused), str(resp)[:200])
-for fake in ["widget_approve", "widget_revoke", "widget_auto_approve", "approve", "set_auto_approve"]:
+for fake in ["runtime_decide", "runtime_forget", "runtime_review", "auto_approve", "approve"]:
     resp = raw(fake, {"root_id": "ip", "main_rel": "main.tex", "widget": "fig-demo", "digest": DIGEST, "on": True})
     refused = "error" in resp or (resp.get("result") or {}).get("isError")
     check(f"there is no `{fake}` tool", bool(refused), str(resp)[:200])
@@ -180,7 +180,7 @@ write_store(False, DIGEST)
 # or restore rewrite approvals.
 for label, d in [("the project's store folder", store_dir), ("the app data dir holding it", DATA)]:
     ok, e = mcp.tool("session", {"root_id": "store", "action": "grant", "root": d})
-    check(f"grant refuses {label}", not ok and "widget approvals" in e, str(e)[:200])
+    check(f"grant refuses {label}", not ok and "runtime approvals" in e, str(e)[:200])
 c = checked()
 check("approved at its digest", c.get("status") == "approved" and c.get("via") == "user" and c.get("digest") == DIGEST, json.dumps(c)[:200])
 _, s = call("widget", {"action": "status", "root_id": "ip", "main_rel": "main.tex"})

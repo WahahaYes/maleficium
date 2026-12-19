@@ -472,7 +472,8 @@ fn an_html_folders_origins_come_from_its_widget_json_beside_the_main_file() {
         assert!(e.contains(want), "{bad}: {e}");
     }
     // The list still reads: the folder is an unavailable runtime.
-    let s = crate::widget_approval::widgets_status(cx, &id, Utf8UnixPath::new("paper/main.tex"))
+    let s = crate::widget_approval::Reader(cx)
+        .status(&id, Utf8UnixPath::new("paper/main.tex"))
         .unwrap();
     assert!(s.runtimes.is_empty());
     assert!(s.unavailable[0].error.contains("not valid JSON"), "{s:?}");
@@ -526,8 +527,9 @@ fn an_html_folder_that_is_missing_or_outside_the_project_is_unavailable() {
                 .len(),
             1
         );
-        let s =
-            crate::widget_approval::widgets_status(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let s = crate::widget_approval::Reader(cx)
+            .status(&id, Utf8UnixPath::new("main.tex"))
+            .unwrap();
         assert!(s.runtimes.is_empty(), "{folder}");
         assert_eq!(s.unavailable[0].widget, "a-1");
         assert!(s.unavailable[0].error.contains(want), "{folder}: {s:?}");

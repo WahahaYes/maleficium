@@ -1,4 +1,5 @@
 use super::*;
+use crate::Dirs;
 
 /// A real compile of e2e/fixtures/interactive: `fig-demo` runs the html
 /// folder `widgets/demo/` beside `main.tex`; the other four are first-party
@@ -24,6 +25,10 @@ impl Drop for Project {
 }
 
 impl Project {
+    /// This project's folder in the approval store.
+    fn project_dir(&self) -> PathBuf {
+        self.cx.approvals().project_dir(&self.root).unwrap()
+    }
     fn demo(&self) -> PathBuf {
         self.root.join("widgets/demo")
     }
@@ -34,30 +39,31 @@ impl Project {
         runtime_users(&list.widgets).remove(HTML).unwrap()
     }
     fn check(&self) -> RuntimeChecked {
-        check_runtime(&self.cx, &self.id, HTML, &self.users()).unwrap()
+        Reader(&self.cx)
+            .check(&self.id, HTML, &self.users())
+            .unwrap()
     }
     /// The verdict on the html folder, which must be valid.
     fn verdict(&self) -> WidgetApprovalStatus {
         self.check().status.expect("a valid html folder is judged")
     }
     fn status(&self) -> WidgetsStatus {
-        widgets_status(&self.cx, &self.id, Utf8UnixPath::new("main.tex")).unwrap()
+        Reader(&self.cx)
+            .status(&self.id, Utf8UnixPath::new("main.tex"))
+            .unwrap()
     }
     fn decide_html(
         &self,
         digest: &str,
         decision: RuntimeDecision,
     ) -> Result<WidgetApprovalStatus, String> {
-        decide_runtime(
-            &self.cx,
-            &RuntimeDecisionParams {
-                root_id: self.id.clone(),
-                main_rel: "main.tex".into(),
-                runtime: HTML.into(),
-                digest: digest.into(),
-                decision,
-            },
-        )
+        Writer(&self.cx).decide(&RuntimeDecisionParams {
+            root_id: self.id.clone(),
+            main_rel: "main.tex".into(),
+            runtime: HTML.into(),
+            digest: digest.into(),
+            decision,
+        })
     }
     fn approve(&self) -> WidgetApprovalStatus {
         let digest = self.check().snapshot.digest;
@@ -65,14 +71,12 @@ impl Project {
             .unwrap()
     }
     fn auto(&self, on: bool) {
-        set_auto_approve(
-            &self.cx,
-            &WidgetAutoApproveParams {
+        Writer(&self.cx)
+            .set_auto(&WidgetAutoApproveParams {
                 root_id: self.id.clone(),
                 on,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
     }
     fn write(&self, rel: &str, text: &str) {
         let p = self.demo().join(rel);
@@ -123,7 +127,7 @@ fn project_on(name: &str, dirs: Dirs) -> Project {
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), REAL_SIDECAR).unwrap();
-    let base = store_dir(cx.dirs());
+    let base = cx.approvals().base.clone();
     Project {
         cx,
         id,
@@ -503,7 +507,7 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
 
     // Once approved, the store sits under the data dir, never the root.
     p.approve();
-    let stored = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
+    let stored = p.project_dir().join(STORE_FILE);
     assert!(stored.is_file());
     assert!(!stored.starts_with(&p.root));
     assert!(stored.starts_with(&p.base));
@@ -512,7 +516,7 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
     // grant the project.
     let inside = Core::with_dirs(Dirs::under(&p.root.join(".local/share")));
     let e = crate::fs::grant_root(&inside, &p.id, &p.root.to_string_lossy()).unwrap_err();
-    assert!(e.contains("widget approvals"), "{e}");
+    assert!(e.contains("runtime approvals"), "{e}");
     assert!(!p.root.join(".local/share/maleficium-widgets").exists());
 }
 
@@ -539,11 +543,13 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
     p.approve();
     p.auto(true);
     let cx = p.restarted();
-    let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
+    let s = Reader(&cx)
+        .status(&p.id, Utf8UnixPath::new("main.tex"))
+        .unwrap();
     assert!(s.auto_approve && s.pending == 0 && s.store_error.is_none());
     assert_eq!(approved(&s.runtimes[0]).via, ApprovedVia::User);
 
-    let file = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
+    let file = p.project_dir().join(STORE_FILE);
     let good = std::fs::read_to_string(&file).unwrap();
     let mut json: serde_json::Value = serde_json::from_str(&good).unwrap();
     json["root"] = "/somewhere/else".into();
@@ -571,7 +577,9 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
         &html_records,
     ] {
         std::fs::write(&file, bad).unwrap();
-        let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
+        let s = Reader(&cx)
+            .status(&p.id, Utf8UnixPath::new("main.tex"))
+            .unwrap();
         assert!(!s.auto_approve, "{bad:?}");
         assert_eq!(s.pending, 1, "{bad:?}");
         assert!(s.store_error.is_some(), "{bad:?}");
@@ -599,7 +607,11 @@ fn review_lists_each_file_against_the_approved_content() {
     p.write("app.js", "two()");
     p.write("new.css", "p{}");
     std::fs::remove_file(p.demo().join("logo.bin")).unwrap();
-    let review = || review_runtime(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), HTML).unwrap();
+    let review = || {
+        Writer(&p.cx)
+            .review(&p.id, Utf8UnixPath::new("main.tex"), HTML)
+            .unwrap()
+    };
     let r = review();
     assert_eq!(
         required(&r.status).cause,
@@ -617,7 +629,7 @@ fn review_lists_each_file_against_the_approved_content() {
     assert_eq!(logo.change, FileChange::Removed);
     assert!(logo.after.is_none());
     // Re-approving drops the blobs no record names any more.
-    let blobs = project_dir(&p.base, &p.root).unwrap().join(BLOBS);
+    let blobs = p.project_dir().join(BLOBS);
     let before = std::fs::read_dir(&blobs).unwrap().count();
     p.approve();
     let after = std::fs::read_dir(&blobs).unwrap().count();
@@ -669,7 +681,7 @@ fn a_digest_change_becomes_a_typed_event_naming_who_saw_it() {
 #[test]
 fn no_session_root_may_reach_the_approval_store() {
     let dirs = Dirs::under(&crate::test_scratch::dir("store-guard/data"));
-    let base = store_dir(&dirs);
+    let base = dirs.approvals();
     std::fs::create_dir_all(base.join("approvals/abc")).unwrap();
     let canon = |p: &Path| dunce::canonicalize(p).unwrap();
     let data = canon(base.parent().unwrap());
@@ -680,34 +692,38 @@ fn no_session_root_may_reach_the_approval_store() {
         data.clone(),
         canon(&data.join("..")),
     ] {
-        let e = refuse_store_overlap(&dirs, &root).unwrap_err();
-        assert!(e.contains("widget approvals"), "{}: {e}", root.display());
+        let e = dirs.refuse_reserved(&root).unwrap_err();
+        assert!(e.contains("runtime approvals"), "{}: {e}", root.display());
     }
     // A sibling of the store, and an unrelated project, are fine.
     std::fs::create_dir_all(data.join("sibling")).unwrap();
-    assert!(refuse_store_overlap(&dirs, &data.join("sibling")).is_ok());
+    assert!(dirs.refuse_reserved(&data.join("sibling")).is_ok());
     let p = project("guard-elsewhere");
-    assert!(refuse_store_overlap(&dirs, &p.root).is_ok());
+    assert!(dirs.refuse_reserved(&p.root).is_ok());
     // A store that does not exist yet still resolves through its existing
     // ancestors.
     let later = Dirs::under(&data.join("not-yet"));
-    assert!(refuse_store_overlap(&later, &data).is_err());
+    assert!(later.refuse_reserved(&data).is_err());
 }
 
-/// The real grant applies it: the core's own store cannot be granted.
+/// Every absolute-path write applies it: the core's own store cannot be
+/// granted, exported into, or made a new project.
 #[test]
-fn grant_refuses_the_approval_store() {
+fn no_write_reaches_the_approval_store() {
     let p = project("store-writes");
     std::fs::create_dir_all(&p.base).unwrap();
     let e = crate::fs::grant_root(&p.cx, "store", &p.base.to_string_lossy()).unwrap_err();
-    assert!(e.contains("widget approvals"), "{e}");
-    // Nor can an export or a new project be written into it.
-    let into = p.base.join("store.json");
-    let e = crate::export::destination(p.cx.dirs(), &p.root, &into.to_string_lossy()).unwrap_err();
-    assert!(e.contains("widget approvals"), "{e}");
+    assert!(e.contains("runtime approvals"), "{e}");
+    let export = crate::api::Request::ExportPdf(crate::api::ExportPdfParams {
+        root_id: p.id.clone(),
+        main_rel: "main.tex".into(),
+        dest: p.base.join("store.pdf").to_string_lossy().into_owned(),
+    });
+    let e = crate::api::dispatch(&p.cx, export).unwrap_err();
+    assert!(e.contains("runtime approvals"), "{e}");
     let e = crate::templates::instantiate(&p.cx, "article", &p.base.to_string_lossy(), "approvals")
         .unwrap_err();
-    assert!(e.contains("widget approvals"), "{e}");
+    assert!(e.contains("runtime approvals"), "{e}");
 }
 
 #[test]
@@ -814,7 +830,9 @@ impl Project {
         std::fs::write(p, v.to_string()).unwrap();
     }
     fn rt_check(&self) -> RuntimeChecked {
-        check_runtime(&self.cx, &self.id, RT, &chart_users()).unwrap()
+        Reader(&self.cx)
+            .check(&self.id, RT, &chart_users())
+            .unwrap()
     }
     fn rt_status(&self) -> WidgetApprovalStatus {
         self.rt_check().status.expect("a valid package is judged")
@@ -824,16 +842,13 @@ impl Project {
         digest: &str,
         decision: RuntimeDecision,
     ) -> Result<WidgetApprovalStatus, String> {
-        decide_runtime(
-            &self.cx,
-            &RuntimeDecisionParams {
-                root_id: self.id.clone(),
-                main_rel: "main.tex".into(),
-                runtime: RT.into(),
-                digest: digest.into(),
-                decision,
-            },
-        )
+        Writer(&self.cx).decide(&RuntimeDecisionParams {
+            root_id: self.id.clone(),
+            main_rel: "main.tex".into(),
+            runtime: RT.into(),
+            digest: digest.into(),
+            decision,
+        })
     }
     fn rt_approve(&self) -> WidgetApprovalStatus {
         let d = self.rt_check().snapshot.digest;
@@ -916,8 +931,8 @@ fn pure_case() -> (RuntimeSnapshot, RuntimeManifest) {
     (snap, m)
 }
 
-fn store_with(auto: bool, rec: Option<RuntimeRecord>) -> Store {
-    let mut s = Store::empty(Path::new("/p"));
+fn store_with(auto: bool, rec: Option<RuntimeRecord>) -> Approvals {
+    let mut s = Approvals::empty(Path::new("/p"));
     s.auto_approve = auto;
     if let Some(r) = rec {
         s.runtimes.insert(RT.into(), r);
@@ -942,7 +957,7 @@ fn rec(
     }
 }
 
-fn verdict(store: &Store) -> WidgetApprovalStatus {
+fn verdict(store: &Approvals) -> WidgetApprovalStatus {
     let (snap, m) = pure_case();
     judge_runtime(store, RT, &snap, &m, &["fig-chart".to_string()])
 }
@@ -1060,7 +1075,7 @@ fn a_format_1_store_reads_as_empty_and_fails_closed() {
     p.rt_approve();
     p.auto(true);
     assert!(p.rt_status().is_approved() && p.verdict().is_approved());
-    let file = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
+    let file = p.project_dir().join(STORE_FILE);
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(v["format"], 2);
     // A format-1 store: the same records under the old format, and the old
@@ -1086,7 +1101,7 @@ fn a_format_1_store_reads_as_empty_and_fails_closed() {
 }
 
 #[test]
-fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
+fn decide_approves_revokes_and_refuses_what_it_cannot_bind() {
     let p = rt_project("rt-decide");
     let d = p.rt_check().snapshot.digest;
     // A stale digest is refused, a revocation too.
@@ -1100,12 +1115,7 @@ fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
             )
         );
     }
-    assert!(
-        !project_dir(&p.base, &p.root)
-            .unwrap()
-            .join(STORE_FILE)
-            .exists()
-    );
+    assert!(!p.project_dir().join(STORE_FILE).exists());
     let s = p.decide(&d, RuntimeDecision::Approved).unwrap();
     assert_eq!(approved(&s).via, ApprovedVia::User);
     // The runtime judged is the snapshot handed back, read once: its files
@@ -1119,22 +1129,35 @@ fn decide_runtime_approves_revokes_and_refuses_what_it_cannot_bind() {
     p.decide(&d, RuntimeDecision::Revoked).unwrap();
     p.rt_write("index.html", b"<!doctype html><p>changed</p>");
     assert_eq!(required(&p.rt_status()).cause, WidgetApprovalCause::Revoked);
-    // Only the user brings it back.
+    // Only the user brings it back: forgetting the decision asks again, as
+    // never approved, and so does approving.
+    let forget = || {
+        Writer(&p.cx)
+            .forget(&RuntimeForgetParams {
+                root_id: p.id.clone(),
+                runtime: RT.into(),
+            })
+            .unwrap()
+    };
+    forget();
+    assert_eq!(
+        required(&p.rt_status()).cause,
+        WidgetApprovalCause::NeverApproved
+    );
+    forget();
     let s = p.rt_approve();
     assert_eq!(approved(&s).via, ApprovedVia::User);
 
     // A runtime the document does not use.
-    let e = decide_runtime(
-        &p.cx,
-        &RuntimeDecisionParams {
+    let e = Writer(&p.cx)
+        .decide(&RuntimeDecisionParams {
             root_id: p.id.clone(),
             main_rel: "main.tex".into(),
             runtime: "stl-viewer@1".into(),
             digest: d.clone(),
             decision: RuntimeDecision::Approved,
-        },
-    )
-    .unwrap_err();
+        })
+        .unwrap_err();
     assert_eq!(e, "main.tex uses no runtime stl-viewer@1");
     // An invalid package and a missing one.
     p.rt_manifest(|v| v["license"] = "GPL-3.0".into());
@@ -1285,19 +1308,23 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
     crate::test_scratch::copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
-    let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &chart_users()).unwrap();
+    let c = Reader(&p.cx)
+        .check(&p.id, "bad-cdn@1", &chart_users())
+        .unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();
     assert!(e.starts_with("runtime bad-cdn@1: index.html:"), "{e}");
 }
 
 #[test]
-fn review_runtime_diffs_against_the_last_decision() {
+fn review_diffs_against_the_last_decision() {
     let p = rt_project("rt-review");
     p.rt_approve();
     p.rt_write("index.html", b"<!doctype html><p>new</p>");
     p.rt_write("extra.js", b"var x;");
-    let r = review_runtime(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), RT).unwrap();
+    let r = Writer(&p.cx)
+        .review(&p.id, Utf8UnixPath::new("main.tex"), RT)
+        .unwrap();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval
@@ -1345,6 +1372,16 @@ fn runtime_events_name_the_runtime_and_the_decision() {
     let v = serde_json::to_value(&e.event).unwrap();
     assert_eq!(v["action"], "runtime.decided");
     assert_eq!(v["decision"], "revoked");
+    let e = runtime_forgotten_event(&RuntimeForgetParams {
+        root_id: p.id.clone(),
+        runtime: RT.into(),
+    });
+    assert_eq!(e.actor, Actor::User);
+    let v = serde_json::to_value(&e.event).unwrap();
+    assert_eq!(
+        (v["action"].as_str(), v["runtime"].as_str()),
+        (Some("runtime.forgotten"), Some(RT))
+    );
     // A licence change after an approval is a digest change too.
     p.rt_approve();
     p.rt_manifest(|v| v["license"] = "ISC".into());

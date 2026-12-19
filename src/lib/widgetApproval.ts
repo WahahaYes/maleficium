@@ -2,15 +2,16 @@
 // runtimes (packages and html folders) and the project's auto-approval.
 //
 // The status read goes through the shared operation contract. Review,
-// decisions and auto-approval are dedicated desktop commands outside it, so
-// no MCP tool can reach them. The model holds the panel state with injected
+// decisions, forgetting a decision and auto-approval are the app's commands
+// outside it, so no MCP tool can reach them. The model holds the panel state with injected
 // IO; the hook binds it to React and the real commands.
 
 import type {
   RuntimeDecisionParams,
+  RuntimeForgetParams,
+  RuntimeReview,
   WidgetApprovalStatus,
   WidgetAutoApproveParams,
-  WidgetReview,
   WidgetsStatus,
 } from './generated/api';
 import type { BusEvent } from './generated/events';
@@ -19,8 +20,9 @@ import { eventOf } from './events';
 export interface WidgetsIo {
   status(rootId: string, mainRel: string): Promise<WidgetsStatus>;
   setAutoApprove(p: WidgetAutoApproveParams): Promise<boolean>;
-  reviewRuntime(rootId: string, mainRel: string, runtime: string): Promise<WidgetReview>;
+  reviewRuntime(rootId: string, mainRel: string, runtime: string): Promise<RuntimeReview>;
   decideRuntime(p: RuntimeDecisionParams): Promise<WidgetApprovalStatus>;
+  forgetRuntime(p: RuntimeForgetParams): Promise<void>;
 }
 
 function msg(e: unknown): string {
@@ -50,7 +52,7 @@ export interface RuntimeState {
   /** Runtime refs with an action in flight. */
   busy: readonly string[];
   /** Loaded reviews by runtime ref. */
-  reviews: Readonly<Record<string, WidgetReview>>;
+  reviews: Readonly<Record<string, RuntimeReview>>;
 }
 
 const EMPTY_RUNTIME: RuntimeState = {
@@ -134,6 +136,19 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await refresh();
   }
 
+  /** Drop the decision on `ref`: it asks again as never approved. */
+  async function forget(ref: string): Promise<void> {
+    await withBusy(ref, async () => {
+      try {
+        await io.forgetRuntime({ rootId, runtime: ref });
+        set({ reviews: dropReview(ref) });
+      } catch (e) {
+        set({ notice: `Could not forget '${ref}': ${msg(e)}` });
+      }
+    });
+    await refresh();
+  }
+
   async function setAutoApprove(on: boolean): Promise<void> {
     set({ notice: null });
     try {
@@ -157,16 +172,18 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     hideReview,
     approve: (ref: string) => decide(ref, 'approved'),
     revoke: (ref: string) => decide(ref, 'revoked'),
+    forget,
     setAutoApprove,
   };
 }
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
 
-/** True when a bus event means the runtime listing is stale: a decision, the auto-approval switch, a digest change, or a runtime found waiting. */
+/** True when a bus event means the runtime listing is stale: a decision or a forgotten one, the auto-approval switch, a digest change, or a runtime found waiting. */
 export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
   for (const a of [
     'runtime.decided',
+    'runtime.forgotten',
     'runtime.approval-required',
     'widgets.auto-approve',
     'widget.digest-changed',

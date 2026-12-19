@@ -463,23 +463,22 @@ impl Html {
             widgets: vec!["fig-demo".into()],
             ..Default::default()
         };
-        widget_approval::check_runtime(&self.cx, &self.id, HTML, &users)
+        widget_approval::Reader(&self.cx)
+            .check(&self.id, HTML, &users)
             .unwrap()
             .snapshot
             .digest
     }
     fn decide(&self, decision: widget_approval::RuntimeDecision) {
-        widget_approval::decide_runtime(
-            &self.cx,
-            &widget_approval::RuntimeDecisionParams {
+        widget_approval::Writer(&self.cx)
+            .decide(&widget_approval::RuntimeDecisionParams {
                 root_id: self.id.clone(),
                 main_rel: "main.tex".into(),
                 runtime: HTML.into(),
                 digest: self.digest(),
                 decision,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
     }
     fn approve(&self) {
         self.decide(widget_approval::RuntimeDecision::Approved);
@@ -631,14 +630,12 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
     // Auto-approval covers the edit, but the request was made for the
     // digest the cache key came from.
     h.approve();
-    widget_approval::set_auto_approve(
-        &h.cx,
-        &widget_approval::WidgetAutoApproveParams {
+    widget_approval::Writer(&h.cx)
+        .set_auto(&widget_approval::WidgetAutoApproveParams {
             root_id: h.id.clone(),
             on: true,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     let asked = h.digest();
     h.write("probe.js", "window.__probe='MARKER-RAN'; /* later */");
     let mut r = h.req();
@@ -662,14 +659,12 @@ fn a_request_for_another_digest_than_the_folder_has_is_refused() {
 #[test]
 fn auto_approval_never_covers_new_declared_origins_and_origins_stay_off() {
     let h = Html::new("html-origins");
-    widget_approval::set_auto_approve(
-        &h.cx,
-        &widget_approval::WidgetAutoApproveParams {
+    widget_approval::Writer(&h.cx)
+        .set_auto(&widget_approval::WidgetAutoApproveParams {
             root_id: h.id.clone(),
             on: true,
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     // Never approved: auto mode does not cover a first run.
     assert_eq!(
         approval(&h.run(&h.req()).0).cause,
@@ -814,30 +809,28 @@ impl CustomRt {
         req(&self.id, "fig-chart", &self.out)
     }
     fn check(&self) -> widget_approval::RuntimeChecked {
-        widget_approval::check_runtime(
-            &self.cx,
-            &self.id,
-            "heatmap@1",
-            &crate::widget_approval::Users {
-                widgets: vec!["fig-chart".into()],
-                ..Default::default()
-            },
-        )
-        .unwrap()
+        widget_approval::Reader(&self.cx)
+            .check(
+                &self.id,
+                "heatmap@1",
+                &crate::widget_approval::Users {
+                    widgets: vec!["fig-chart".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap()
     }
     fn decide(&self, decision: widget_approval::RuntimeDecision) {
         let digest = self.check().snapshot.digest;
-        widget_approval::decide_runtime(
-            &self.cx,
-            &widget_approval::RuntimeDecisionParams {
+        widget_approval::Writer(&self.cx)
+            .decide(&widget_approval::RuntimeDecisionParams {
                 root_id: self.id.clone(),
                 main_rel: "main.tex".into(),
                 runtime: "heatmap@1".into(),
                 digest,
                 decision,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
     }
     fn set_licence(&self, from: &str, to: &str) {
         let m = self.root.join("runtimes/heatmap@1/runtime.json");

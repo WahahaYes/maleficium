@@ -86,9 +86,9 @@ describe('runtime rows', () => {
     expect([auto?.canApprove, auto?.canRevoke]).toEqual([false, true]);
   });
 
-  it('enables Approve and Revoke only where they mean something', () => {
+  it('enables Approve, Revoke and Forget only where they mean something', () => {
     const needs = buildRuntimeRow(RUNTIME_REQ())!;
-    expect([needs.canApprove, needs.canRevoke]).toEqual([true, false]);
+    expect([needs.canApprove, needs.canRevoke, needs.canForget]).toEqual([true, false, false]);
     const changed = buildRuntimeRow(
       RUNTIME_REQ({ cause: 'changed_since_approval', approvedDigest: 'a' }),
     )!;
@@ -98,7 +98,7 @@ describe('runtime rows', () => {
       true,
     ]);
     const revoked = buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))!;
-    expect([revoked.canApprove, revoked.canRevoke]).toEqual([true, false]);
+    expect([revoked.canApprove, revoked.canRevoke, revoked.canForget]).toEqual([true, false, true]);
   });
 
   it('lists an html folder as its anonymous runtime, with the origins it declares', () => {
@@ -173,6 +173,7 @@ describe('runtime model', () => {
       })),
       decideRuntime: vi.fn(async () => current.runtimes[0]),
       setAutoApprove: vi.fn(async (p: { on: boolean }) => p.on),
+      forgetRuntime: vi.fn(async () => undefined),
       ...over,
     } as unknown as WidgetsIo;
     return { io, set: (s: WidgetsStatus) => (current = s) };
@@ -241,6 +242,15 @@ describe('runtime model', () => {
     expect(f.io.status).toHaveBeenCalledTimes(2);
   });
 
+  it('forgets a decision through the command, then refreshes', async () => {
+    const f = fakeIo();
+    const m = createRuntimeModel(f.io, 'r', 'main.tex');
+    await m.refresh();
+    await m.forget('stl-viewer@1');
+    expect(f.io.forgetRuntime).toHaveBeenCalledWith({ rootId: 'r', runtime: 'stl-viewer@1' });
+    expect(f.io.status).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the refusal and drops the stale review when the package changed', async () => {
     const f = fakeIo({
       decideRuntime: vi.fn().mockRejectedValue(new Error('changed since review')),
@@ -298,6 +308,12 @@ describe('runtime bus events', () => {
       autoApproved: true,
     });
     expect(runtimeEventFor(changed, 'r')).toBe(true);
+    expect(
+      runtimeEventFor(
+        ev({ action: 'runtime.forgotten', rootId: 'r', runtime: 'stl-viewer@1' }),
+        'r',
+      ),
+    ).toBe(true);
     expect(
       runtimeEventFor(ev({ action: 'widgets.auto-approve', rootId: 'r', on: true }), 'r'),
     ).toBe(true);

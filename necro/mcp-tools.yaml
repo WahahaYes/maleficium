@@ -98,15 +98,6 @@ rules:
     fix: >-
       rename the tool, parameter or action so it says what it does, not what it permits.
 
-  mcp-no-core-approve-call:
-    command: necro grep 'widget_approval::(approve|revoke|set_auto|decide_runtime|review_runtime)[a-z_]*\(' -- 'src-tauri/mcp/src/*.rs'
-    files: '^src-tauri/mcp/src/.*\.rs$'
-    message: the MCP crate calls a core user-action approval function
-    why: >-
-      this crate never calls the core's user-action functions (twin no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs asserts no widget_approval::{approve, approve_at, revoke, revoke_at, set_auto_approve, set_auto_at, decide_runtime, decide_runtime_at, review_runtime, review_runtime_at} call; the core twin at src-tauri/core/src/api.rs:717 keeps approve/revoke/auto out of the shared Request enum). Reads (widget list/status/check, runtime_read validate, check_runtime) stay allowed.
-    fix: >-
-      return approval_required as a normal result like widget_check does, and let the app's View > Widgets own the click.
-
   mcp-closed-schema:
     command: |-
       python3 -c 'import re

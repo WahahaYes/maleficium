@@ -157,7 +157,7 @@ pub fn instantiate(cx: &Core, template: &str, parent: &str, name: &str) -> Resul
     }
     let (info, files) = load(template)?;
     let dest = parent.join(name);
-    crate::widget_approval::refuse_store_overlap(cx.dirs(), &dest)?;
+    cx.dirs().refuse_reserved(&dest)?;
     write_into(&dest, &files)?;
     Ok(Created {
         root: dest.to_string_lossy().to_string(),

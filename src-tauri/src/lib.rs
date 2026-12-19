@@ -43,8 +43,9 @@ pub fn run() -> tauri::Result<()> {
             commands::compile::cancel_compile,
             commands::preview::preview_in_browser,
             commands::poster::render_poster,
-            commands::widget_approval::widget_auto_approve,
+            commands::widget_approval::auto_approve,
             commands::widget_approval::runtime_decide,
+            commands::widget_approval::runtime_forget,
             commands::widget_approval::runtime_review
         ])
         .build(context())?

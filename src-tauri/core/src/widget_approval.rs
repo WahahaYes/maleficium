@@ -15,19 +15,20 @@
 //! change of licence or vendored libraries, or an origin the last approval
 //! did not cover; a revocation is sticky across digests.
 //!
-//! Who may write: only the app's user actions ([`decide_runtime`],
-//! [`set_auto_approve`]), reached through dedicated desktop commands. They
-//! are not operations of the shared contract (`api::Request`) and no MCP
-//! tool calls them; MCP reads status and the mode only. A malformed or
+//! The [`Store`] lives on the [`Core`]. Core reads it through [`Reader`];
+//! only the app's user actions review or write it ([`Writer`]), through
+//! dedicated desktop commands. They are not
+//! operations of the shared contract (`api::Request`) and no MCP tool
+//! calls them; MCP reads status and the mode only. A malformed or
 //! unreadable store fails closed: nothing is approved and auto is off.
 //!
-//! Check and use share one read: [`check_runtime`] returns the snapshot it
+//! Check and use share one read: [`Reader::check`] returns the snapshot it
 //! judged, and the exporter and the poster renderer fold exactly those
 //! files. An invalid or missing runtime is never judged.
 
+use crate::Core;
 use crate::runtimes::RuntimeManifest;
 use crate::widgets::{Widget, WidgetCsp, WidgetType};
-use crate::{Core, Dirs};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub use maleficium_events::RuntimeDecision;
@@ -36,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use ts_rs::TS;
 
 /// Where the user approves widgets; every approval_required result names it.
@@ -231,7 +232,7 @@ pub struct ReviewFile {
 /// against the last approved content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct WidgetReview {
+pub struct RuntimeReview {
     pub status: WidgetApprovalStatus,
     pub files: Vec<ReviewFile>,
 }
@@ -250,6 +251,16 @@ pub struct RuntimeDecisionParams {
     /// no longer hashes to it (a revocation too).
     pub digest: String,
     pub decision: RuntimeDecision,
+}
+
+/// The custom runtime whose decision the user drops: it asks again as
+/// never approved.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeForgetParams {
+    pub root_id: String,
+    /// `<name>@<major>` or `html:<folder>`.
+    pub runtime: String,
 }
 
 /// The user's auto-approval setting for one project.
@@ -455,7 +466,7 @@ struct RuntimeRecord {
 /// One project's approvals.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Store {
+struct Approvals {
     format: u32,
     /// The canonical project root this store belongs to.
     root: String,
@@ -464,7 +475,7 @@ struct Store {
     runtimes: BTreeMap<String, RuntimeRecord>,
 }
 
-impl Store {
+impl Approvals {
     fn empty(root: &Path) -> Self {
         Self {
             format: STORE_FORMAT,
@@ -475,73 +486,127 @@ impl Store {
     }
 }
 
-/// The approvals home: under the data dir, outside every project.
-fn store_dir(dirs: &Dirs) -> PathBuf {
-    dirs.data().join("maleficium-widgets")
+/// The approval store: every project's approvals under one folder of the
+/// data dir. Reads load fresh from disk; a write reads, changes and writes
+/// a project's approvals whole, one writer at a time.
+#[derive(Debug)]
+pub struct Store {
+    base: PathBuf,
+    write: Mutex<()>,
 }
 
-/// Refuse a project root that overlaps the approval store under `dirs`:
-/// inside it, or containing it. Granting one would let any tool that writes
-/// project files (a replace, a restore) rewrite approvals, so no session
-/// root may reach the store.
-pub(crate) fn refuse_store_overlap(dirs: &Dirs, root: &Path) -> Result<(), String> {
-    let store = crate::guard::resolved(&store_dir(dirs));
-    if root.starts_with(&store) || store.starts_with(root) {
-        return Err(format!(
-            "forbidden path (holds the app's widget approvals): {}",
-            root.display()
-        ));
-    }
-    Ok(())
-}
-
-/// `<base>/approvals/<sha256(root)[..32]>`. Refused when it would sit
-/// inside the project (an app-data dir under the project root): approvals
-/// must never live in the project tree.
-fn project_dir(base: &Path, root: &Path) -> Result<PathBuf, String> {
-    let key = crate::bundle::sha_of(root.as_os_str().as_encoded_bytes());
-    let dir = base.join("approvals").join(&key[..32]);
-    if crate::guard::resolved(base).starts_with(root) || dir.starts_with(root) {
-        return Err(format!(
-            "the approval store ({}) is inside the project: approvals are never kept in a project",
-            base.display()
-        ));
-    }
-    Ok(dir)
-}
-
-/// The project's store. Missing means empty; unreadable, malformed, of
-/// another format or another root means empty too, with the reason: it
-/// fails closed.
-fn load(base: &Path, root: &Path) -> (Store, Option<String>) {
-    let dir = match project_dir(base, root) {
-        Ok(d) => d,
-        Err(e) => return (Store::empty(root), Some(e)),
-    };
-    let raw = match std::fs::read(dir.join(STORE_FILE)) {
-        Ok(raw) => raw,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Store::empty(root), None),
-        Err(e) => {
-            return (
-                Store::empty(root),
-                Some(format!("approval store unreadable: {e}")),
-            );
+impl Store {
+    pub(crate) fn new(base: PathBuf) -> Self {
+        Self {
+            base,
+            write: Mutex::new(()),
         }
-    };
-    match serde_json::from_slice::<Store>(&raw) {
-        Ok(s) if s.format != STORE_FORMAT => (
-            Store::empty(root),
-            Some(format!("approval store has format {}", s.format)),
-        ),
-        Ok(s) if s.root != root.to_string_lossy() => (
-            Store::empty(root),
-            Some("approval store belongs to another project".to_string()),
-        ),
-        Ok(s) => (s, None),
-        Err(e) => (
-            Store::empty(root),
-            Some(format!("approval store is malformed: {e}")),
-        ),
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, ()>, String> {
+        self.write
+            .lock()
+            .map_err(|_| "approval store lock poisoned".to_string())
+    }
+
+    /// `<base>/approvals/<sha256(root)[..32]>`. Refused when it would sit
+    /// inside the project (an app-data dir under the project root):
+    /// approvals must never live in the project tree.
+    fn project_dir(&self, root: &Path) -> Result<PathBuf, String> {
+        let key = crate::bundle::sha_of(root.as_os_str().as_encoded_bytes());
+        let dir = self.base.join("approvals").join(&key[..32]);
+        if crate::guard::resolved(&self.base).starts_with(root) || dir.starts_with(root) {
+            return Err(format!(
+                "the approval store ({}) is inside the project: approvals are never kept in a project",
+                self.base.display()
+            ));
+        }
+        Ok(dir)
+    }
+
+    /// The project's approvals. Missing means empty; unreadable, malformed,
+    /// of another format or another root means empty too, with the reason:
+    /// it fails closed.
+    fn load(&self, root: &Path) -> (Approvals, Option<String>) {
+        let dir = match self.project_dir(root) {
+            Ok(d) => d,
+            Err(e) => return (Approvals::empty(root), Some(e)),
+        };
+        let raw = match std::fs::read(dir.join(STORE_FILE)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Approvals::empty(root), None);
+            }
+            Err(e) => {
+                return (
+                    Approvals::empty(root),
+                    Some(format!("approval store unreadable: {e}")),
+                );
+            }
+        };
+        match serde_json::from_slice::<Approvals>(&raw) {
+            Ok(s) if s.format != STORE_FORMAT => (
+                Approvals::empty(root),
+                Some(format!("approval store has format {}", s.format)),
+            ),
+            Ok(s) if s.root != root.to_string_lossy() => (
+                Approvals::empty(root),
+                Some("approval store belongs to another project".to_string()),
+            ),
+            Ok(s) => (s, None),
+            Err(e) => (
+                Approvals::empty(root),
+                Some(format!("approval store is malformed: {e}")),
+            ),
+        }
+    }
+
+    /// Store the project's approvals and drop blobs no record names.
+    fn save(&self, root: &Path, approvals: &Approvals) -> Result<(), String> {
+        let dir = self.project_dir(root)?;
+        let json = serde_json::to_vec_pretty(approvals).map_err(|e| e.to_string())?;
+        write_atomic(&dir.join(STORE_FILE), &json)?;
+        let keep: std::collections::BTreeSet<&String> = approvals
+            .runtimes
+            .values()
+            .flat_map(|r| r.files.values())
+            .collect();
+        if let Ok(rd) = std::fs::read_dir(dir.join(BLOBS)) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if !keep.contains(&name) {
+                    // necro-allow rust/swallowed-error: best-effort cleanup; an unreferenced blob that stays is pruned again on the next save
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn put_blobs(
+        &self,
+        root: &Path,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let blobs = self.project_dir(root)?.join(BLOBS);
+        let mut out = BTreeMap::new();
+        for (path, bytes) in files {
+            let sha = crate::bundle::sha_of(bytes);
+            let at = blobs.join(&sha);
+            if !at.is_file() {
+                write_atomic(&at, bytes)?;
+            }
+            out.insert(path.clone(), sha);
+        }
+        Ok(out)
+    }
+
+    fn get_blob(&self, root: &Path, sha: &str) -> Option<Vec<u8>> {
+        if !valid_sha(sha) {
+            return None;
+        }
+        let bytes = std::fs::read(self.project_dir(root).ok()?.join(BLOBS).join(sha)).ok()?;
+        (crate::bundle::sha_of(&bytes) == sha).then_some(bytes)
     }
 }
 
@@ -575,62 +640,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result.map_err(|e| format!("approval store unwritable: {e}"))
 }
 
-/// Store the project's approvals and drop blobs no record names.
-fn save(base: &Path, root: &Path, store: &Store) -> Result<(), String> {
-    let dir = project_dir(base, root)?;
-    let json = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
-    write_atomic(&dir.join(STORE_FILE), &json)?;
-    let keep: std::collections::BTreeSet<&String> = store
-        .runtimes
-        .values()
-        .flat_map(|r| r.files.values())
-        .collect();
-    if let Ok(rd) = std::fs::read_dir(dir.join(BLOBS)) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !keep.contains(&name) {
-                // necro-allow rust/swallowed-error: best-effort cleanup; an unreferenced blob that stays is pruned again on the next save
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    Ok(())
-}
-
 fn valid_sha(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
-
-fn put_blobs(
-    base: &Path,
-    root: &Path,
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, String>, String> {
-    let blobs = project_dir(base, root)?.join(BLOBS);
-    let mut out = BTreeMap::new();
-    for (path, bytes) in files {
-        let sha = crate::bundle::sha_of(bytes);
-        let at = blobs.join(&sha);
-        if !at.is_file() {
-            write_atomic(&at, bytes)?;
-        }
-        out.insert(path.clone(), sha);
-    }
-    Ok(out)
-}
-
-fn get_blob(base: &Path, root: &Path, sha: &str) -> Option<Vec<u8>> {
-    if !valid_sha(sha) {
-        return None;
-    }
-    let bytes = std::fs::read(project_dir(base, root).ok()?.join(BLOBS).join(sha)).ok()?;
-    (crate::bundle::sha_of(&bytes) == sha).then_some(bytes)
-}
-
-/// One writer at a time: the store is read, changed and written whole.
-static WRITE: Mutex<()> = Mutex::new(());
 
 // ---- verdict --------------------------------------------------------------
 
@@ -644,57 +658,81 @@ fn agent_must_not(what: &str) -> Vec<String> {
 
 // ---- operations -----------------------------------------------------------
 
-/// Every custom runtime of `main_rel`'s last compile with its approval
-/// state.
-pub fn widgets_status(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Result<WidgetsStatus, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, root_id)?;
-    let list = crate::widgets::widgets(cx, root_id, main_rel)?;
-    let (store, store_error) = load(base, &root);
-    let mut out = WidgetsStatus {
-        auto_approve: store.auto_approve,
-        pending: 0,
-        unavailable: Vec::new(),
-        exempt: list
-            .widgets
-            .iter()
-            .filter(|w| w.kind != WidgetType::Custom)
-            .map(|w| w.id.clone())
-            .collect(),
-        store_error,
-        runtimes: Vec::new(),
-    };
-    for (reference, users) in runtime_users(&list.widgets) {
-        let unavailable = |path: Utf8UnixPathBuf, error: String| WidgetUnavailable {
-            runtime: reference.clone(),
-            widget: users.widgets[0].clone(),
-            path,
-            error,
+/// Reads the approvals: what core judges with (compile, export) and what
+/// the shared contract and MCP report.
+#[derive(Clone, Copy)]
+pub struct Reader<'a>(pub &'a Core);
+
+impl Reader<'_> {
+    /// Every custom runtime of `main_rel`'s last compile with its approval
+    /// state.
+    pub fn status(&self, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetsStatus, String> {
+        let cx = self.0;
+        let root = crate::fs::session_root(cx, root_id)?;
+        let list = crate::widgets::widgets(cx, root_id, main_rel)?;
+        let (store, store_error) = cx.approvals().load(&root);
+        let mut out = WidgetsStatus {
+            auto_approve: store.auto_approve,
+            pending: 0,
+            unavailable: Vec::new(),
+            exempt: list
+                .widgets
+                .iter()
+                .filter(|w| w.kind != WidgetType::Custom)
+                .map(|w| w.id.clone())
+                .collect(),
+            store_error,
+            runtimes: Vec::new(),
         };
-        match snapshot_runtime(cx, root_id, &reference, &users.origins) {
-            Ok(snap) => match &snap.manifest {
-                Some(m) => {
-                    let s = judge_runtime(&store, &reference, &snap, m, &users.widgets);
-                    if !s.is_approved() {
-                        out.pending += 1;
+        for (reference, users) in runtime_users(&list.widgets) {
+            let unavailable = |path: Utf8UnixPathBuf, error: String| WidgetUnavailable {
+                runtime: reference.clone(),
+                widget: users.widgets[0].clone(),
+                path,
+                error,
+            };
+            match snapshot_runtime(cx, root_id, &reference, &users.origins) {
+                Ok(snap) => match &snap.manifest {
+                    Some(m) => {
+                        let s = judge_runtime(&store, &reference, &snap, m, &users.widgets);
+                        if !s.is_approved() {
+                            out.pending += 1;
+                        }
+                        out.runtimes.push(s);
                     }
-                    out.runtimes.push(s);
-                }
-                None => out.unavailable.push(unavailable(
-                    snap.path.clone(),
-                    snap.invalid.clone().unwrap_or_default(),
-                )),
-            },
-            Err(error) => out
-                .unavailable
-                .push(unavailable(runtime_path(&reference), error)),
+                    None => out.unavailable.push(unavailable(
+                        snap.path.clone(),
+                        snap.invalid.clone().unwrap_or_default(),
+                    )),
+                },
+                Err(error) => out
+                    .unavailable
+                    .push(unavailable(runtime_path(&reference), error)),
+            }
         }
+        Ok(out)
     }
-    Ok(out)
+
+    /// Whether runtime `reference` (used by `users` of the document) may
+    /// run, judged on one snapshot of it. The exporter folds
+    /// `snapshot.files` when approved, never a fresh read. `Err` when it is
+    /// not there.
+    pub fn check(
+        &self,
+        root_id: &str,
+        reference: &str,
+        users: &Users,
+    ) -> Result<RuntimeChecked, String> {
+        let cx = self.0;
+        let root = crate::fs::session_root(cx, root_id)?;
+        let snapshot = snapshot_runtime(cx, root_id, reference, &users.origins)?;
+        let (store, _) = cx.approvals().load(&root);
+        let status = snapshot
+            .manifest
+            .as_ref()
+            .map(|m| judge_runtime(&store, reference, &snapshot, m, &users.widgets));
+        Ok(RuntimeChecked { status, snapshot })
+    }
 }
 
 fn text_of(bytes: &[u8]) -> Option<String> {
@@ -706,7 +744,7 @@ fn text_of(bytes: &[u8]) -> Option<String> {
 /// Each file of a folder now against the approved content (`approved`:
 /// path to blob sha).
 fn diff_files(
-    base: &Path,
+    store: &Store,
     root: &Path,
     current: &BTreeMap<String, Vec<u8>>,
     approved: &BTreeMap<String, String>,
@@ -717,7 +755,7 @@ fn diff_files(
     for path in paths {
         let now = current.get(path);
         let then_sha = approved.get(path);
-        let then = then_sha.and_then(|s| get_blob(base, root, s));
+        let then = then_sha.and_then(|s| store.get_blob(root, s));
         let change = match (now, then_sha) {
             (Some(_), None) => FileChange::Added,
             (None, _) => FileChange::Removed,
@@ -737,18 +775,6 @@ fn diff_files(
         });
     }
     files
-}
-
-/// The user turns the project's auto-approval on or off. For the app's
-/// user action only.
-pub fn set_auto_approve(cx: &Core, p: &WidgetAutoApproveParams) -> Result<bool, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, &p.root_id)?;
-    let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
-    let (mut store, _) = load(base, &root);
-    store.auto_approve = p.on;
-    save(base, &root, &store)?;
-    Ok(p.on)
 }
 
 // ---- custom runtimes ------------------------------------------------------
@@ -1025,7 +1051,7 @@ const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the app shows the runtime's wid
 /// The verdict on a valid runtime package against a project's store, one
 /// row of the contract's table per arm. Pure.
 fn judge_runtime(
-    store: &Store,
+    store: &Approvals,
     reference: &str,
     snap: &RuntimeSnapshot,
     m: &RuntimeManifest,
@@ -1107,26 +1133,6 @@ fn judge_runtime(
     }
 }
 
-/// Whether runtime `reference` (used by `users` of the document) may run,
-/// judged on one snapshot of it. The exporter folds `snapshot.files` when
-/// approved, never a fresh read. `Err` when it is not there.
-pub fn check_runtime(
-    cx: &Core,
-    root_id: &str,
-    reference: &str,
-    users: &Users,
-) -> Result<RuntimeChecked, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, root_id)?;
-    let snapshot = snapshot_runtime(cx, root_id, reference, &users.origins)?;
-    let (store, _) = load(base, &root);
-    let status = snapshot
-        .manifest
-        .as_ref()
-        .map(|m| judge_runtime(&store, reference, &snapshot, m, &users.widgets));
-    Ok(RuntimeChecked { status, snapshot })
-}
-
 /// The widgets of a document that use one runtime, in document order, and
 /// the origins their own `framedomains=`/`resourcedomains=` declare (an
 /// html folder's widgets only: a package's options are its own).
@@ -1182,78 +1188,106 @@ fn valid_package<'a>(
     })
 }
 
-/// The user approves or revokes runtime `p.runtime` of `p.main_rel` at
-/// `p.digest`, the digest they reviewed. Refused when the document uses no
-/// such runtime, the package is missing or invalid, or it no longer hashes
-/// to the digest (a revocation too). For the app's user action only: no MCP
-/// tool and no shared-contract operation reach it.
-pub fn decide_runtime(
-    cx: &Core,
-    p: &RuntimeDecisionParams,
-) -> Result<WidgetApprovalStatus, String> {
-    let base = &store_dir(cx.dirs());
-    let r = &p.runtime;
-    let root = crate::fs::session_root(cx, &p.root_id)?;
-    let users = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
-    let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
-    let snap = match snapshot_runtime(cx, &p.root_id, r, &users.origins) {
-        Ok(s) => s,
-        Err(e) => {
-            let reason = e.strip_prefix(&format!("runtime {r}: ")).unwrap_or(&e);
+/// The app's user actions on the approvals: review, decide, forget,
+/// auto-approval. No MCP tool and no shared-contract operation reach it.
+pub struct Writer<'a>(pub &'a Core);
+
+impl Writer<'_> {
+    /// Approve or revoke runtime `p.runtime` of `p.main_rel` at `p.digest`,
+    /// the digest the user reviewed. Refused when the document uses no such
+    /// runtime, the package is missing or invalid, or it no longer hashes to
+    /// the digest (a revocation too).
+    pub fn decide(&self, p: &RuntimeDecisionParams) -> Result<WidgetApprovalStatus, String> {
+        let cx = self.0;
+        let store = cx.approvals();
+        let r = &p.runtime;
+        let root = crate::fs::session_root(cx, &p.root_id)?;
+        let users = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
+        let _w = store.lock()?;
+        let snap = match snapshot_runtime(cx, &p.root_id, r, &users.origins) {
+            Ok(s) => s,
+            Err(e) => {
+                let reason = e.strip_prefix(&format!("runtime {r}: ")).unwrap_or(&e);
+                return Err(format!(
+                    "runtime {r} is not valid ({reason}); fix it before approving it"
+                ));
+            }
+        };
+        let m = valid_package(r, &snap)?;
+        if snap.digest != p.digest {
             return Err(format!(
-                "runtime {r} is not valid ({reason}); fix it before approving it"
+                "runtime {r} changed since it was shown for review (now {}): review it again",
+                &snap.digest[..12]
             ));
         }
-    };
-    let m = valid_package(r, &snap)?;
-    if snap.digest != p.digest {
-        return Err(format!(
-            "runtime {r} changed since it was shown for review (now {}): review it again",
-            &snap.digest[..12]
-        ));
+        let (mut approvals, _) = store.load(&root);
+        let files = store.put_blobs(&root, &snap.files)?;
+        approvals.runtimes.insert(
+            r.clone(),
+            RuntimeRecord {
+                decision: p.decision,
+                digest: snap.digest.clone(),
+                license: m.license.clone(),
+                vendored: vendored_ids(m),
+                origins: m.origins.clone(),
+                files,
+                decided_at: crate::eventlog::now_ms(),
+            },
+        );
+        store.save(&root, &approvals)?;
+        Ok(judge_runtime(&approvals, r, &snap, m, &users.widgets))
     }
-    let (mut store, _) = load(base, &root);
-    let files = put_blobs(base, &root, &snap.files)?;
-    store.runtimes.insert(
-        r.clone(),
-        RuntimeRecord {
-            decision: p.decision,
-            digest: snap.digest.clone(),
-            license: m.license.clone(),
-            vendored: vendored_ids(m),
-            origins: m.origins.clone(),
-            files,
-            decided_at: crate::eventlog::now_ms(),
-        },
-    );
-    save(base, &root, &store)?;
-    Ok(judge_runtime(&store, r, &snap, m, &users.widgets))
-}
 
-/// Runtime `reference`'s state and its files against the content of the
-/// user's last decision.
-pub fn review_runtime(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    reference: &str,
-) -> Result<WidgetReview, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, root_id)?;
-    let users = runtime_in(cx, root_id, main_rel, reference)?;
-    let snap = snapshot_runtime(cx, root_id, reference, &users.origins)?;
-    let m = valid_package(reference, &snap)?;
-    let (store, _) = load(base, &root);
-    let status = judge_runtime(&store, reference, &snap, m, &users.widgets);
-    let decided = store
-        .runtimes
-        .get(reference)
-        .map(|r| r.files.clone())
-        .unwrap_or_default();
-    Ok(WidgetReview {
-        status,
-        files: diff_files(base, &root, &snap.files, &decided),
-    })
+    /// Drop the user's decision on runtime `p.runtime`, a revocation
+    /// included: it asks again as never approved.
+    pub fn forget(&self, p: &RuntimeForgetParams) -> Result<(), String> {
+        let store = self.0.approvals();
+        let root = crate::fs::session_root(self.0, &p.root_id)?;
+        let _w = store.lock()?;
+        let (mut approvals, _) = store.load(&root);
+        if approvals.runtimes.remove(&p.runtime).is_some() {
+            store.save(&root, &approvals)?;
+        }
+        Ok(())
+    }
+
+    /// Turn the project's auto-approval on or off.
+    pub fn set_auto(&self, p: &WidgetAutoApproveParams) -> Result<bool, String> {
+        let store = self.0.approvals();
+        let root = crate::fs::session_root(self.0, &p.root_id)?;
+        let _w = store.lock()?;
+        let (mut approvals, _) = store.load(&root);
+        approvals.auto_approve = p.on;
+        store.save(&root, &approvals)?;
+        Ok(p.on)
+    }
+
+    /// Runtime `reference`'s state and its files against the content of
+    /// the user's last decision, for the user to review before deciding.
+    pub fn review(
+        &self,
+        root_id: &str,
+        main_rel: &Utf8UnixPath,
+        reference: &str,
+    ) -> Result<RuntimeReview, String> {
+        let cx = self.0;
+        let store = cx.approvals();
+        let root = crate::fs::session_root(cx, root_id)?;
+        let users = runtime_in(cx, root_id, main_rel, reference)?;
+        let snap = snapshot_runtime(cx, root_id, reference, &users.origins)?;
+        let m = valid_package(reference, &snap)?;
+        let (approvals, _) = store.load(&root);
+        let status = judge_runtime(&approvals, reference, &snap, m, &users.widgets);
+        let decided = approvals
+            .runtimes
+            .get(reference)
+            .map(|r| r.files.clone())
+            .unwrap_or_default();
+        Ok(RuntimeReview {
+            status,
+            files: diff_files(store, &root, &snap.files, &decided),
+        })
+    }
 }
 
 // ---- events ---------------------------------------------------------------
@@ -1314,6 +1348,19 @@ pub fn runtime_decided_event(root_id: &str, p: &RuntimeDecisionParams) -> BusEve
             runtime: p.runtime.clone(),
             digest: p.digest.clone(),
             decision: p.decision,
+        },
+    )
+}
+
+/// The user dropped their decision on a custom runtime.
+pub fn runtime_forgotten_event(p: &RuntimeForgetParams) -> BusEvent {
+    bus(
+        EventKind::Info,
+        Actor::User,
+        format!("forgot the decision on runtime {}", p.runtime),
+        AppEvent::RuntimeForgotten {
+            root_id: p.root_id.clone(),
+            runtime: p.runtime.clone(),
         },
     )
 }

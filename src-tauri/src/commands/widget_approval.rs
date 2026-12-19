@@ -1,13 +1,14 @@
 //! The user's runtime approval actions: review a custom runtime, approve or
-//! revoke it at the digest they reviewed, and switch a project's
-//! auto-approval. They are dedicated desktop commands on purpose, outside
-//! the shared operation contract, so nothing that dispatches `api::Request`
-//! (and no MCP tool) can reach them. Reading status goes through the
-//! contract.
+//! revoke it at the digest they reviewed, forget a decision, and switch a
+//! project's auto-approval. They are dedicated desktop commands on purpose,
+//! outside the shared operation contract, so nothing that dispatches
+//! `api::Request` (and no MCP tool) can reach them. Reading status goes
+//! through the contract.
 
 use maleficium_core::Core;
 use maleficium_core::widget_approval::{
-    self, RuntimeDecisionParams, WidgetApprovalStatus, WidgetAutoApproveParams, WidgetReview,
+    self, RuntimeDecisionParams, RuntimeForgetParams, RuntimeReview, WidgetApprovalStatus,
+    WidgetAutoApproveParams, Writer,
 };
 use tauri::State;
 use typed_path::Utf8UnixPathBuf;
@@ -20,11 +21,8 @@ fn log(cx: &Core, event: maleficium_events::BusEvent) {
 
 /// Turn the project's auto-approval on or off.
 #[tauri::command(async)]
-pub fn widget_auto_approve(
-    cx: State<'_, Core>,
-    params: WidgetAutoApproveParams,
-) -> Result<bool, String> {
-    let on = widget_approval::set_auto_approve(&cx, &params)?;
+pub fn auto_approve(cx: State<'_, Core>, params: WidgetAutoApproveParams) -> Result<bool, String> {
+    let on = Writer(&cx).set_auto(&params)?;
     log(&cx, widget_approval::auto_event(&params.root_id, on));
     Ok(on)
 }
@@ -47,7 +45,7 @@ pub fn runtime_decide(
     cx: State<'_, Core>,
     params: RuntimeDecisionParams,
 ) -> Result<WidgetApprovalStatus, String> {
-    let status = widget_approval::decide_runtime(&cx, &params)?;
+    let status = Writer(&cx).decide(&params)?;
     log(
         &cx,
         widget_approval::runtime_decided_event(&params.root_id, &params),
@@ -55,11 +53,19 @@ pub fn runtime_decide(
     Ok(status)
 }
 
+/// Drop the user's decision on one custom runtime: it asks again.
+#[tauri::command(async)]
+pub fn runtime_forget(cx: State<'_, Core>, params: RuntimeForgetParams) -> Result<(), String> {
+    Writer(&cx).forget(&params)?;
+    log(&cx, widget_approval::runtime_forgotten_event(&params));
+    Ok(())
+}
+
 /// One custom runtime's state and its files against the last decided content.
 #[tauri::command(async)]
 pub fn runtime_review(
     cx: State<'_, Core>,
     params: RuntimeReviewParams,
-) -> Result<WidgetReview, String> {
-    widget_approval::review_runtime(&cx, &params.root_id, &params.main_rel, &params.runtime)
+) -> Result<RuntimeReview, String> {
+    Writer(&cx).review(&params.root_id, &params.main_rel, &params.runtime)
 }

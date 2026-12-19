@@ -745,6 +745,9 @@ pub enum AppEvent {
         digest: String,
         decision: RuntimeDecision,
     },
+    /// The user dropped their decision on a custom runtime: it asks again.
+    #[serde(rename = "runtime.forgotten")]
+    RuntimeForgotten { root_id: String, runtime: String },
     /// The user turned the project's widget auto-approval on or off.
     #[serde(rename = "widgets.auto-approve")]
     WidgetsAutoApprove { root_id: String, on: bool },

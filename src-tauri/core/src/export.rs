@@ -50,7 +50,7 @@ pub(crate) fn destination(dirs: &crate::Dirs, root: &Path, dest: &str) -> Result
             "export destination is inside the project: choose a folder outside it",
         ));
     }
-    crate::widget_approval::refuse_store_overlap(dirs, &out)?;
+    dirs.refuse_reserved(&out)?;
     Ok(out)
 }
 

@@ -561,7 +561,7 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let s = core::widget_approval::widgets_status(&self.cx, &p.root_id, &p.main_rel)?;
+                let s = core::widget_approval::Reader(&self.cx).status(&p.root_id, &p.main_rel)?;
                 let changed: Vec<_> = s
                     .runtimes
                     .iter()
@@ -596,7 +596,7 @@ impl Maleficium {
                             .remove(r)
                             .unwrap_or_default();
                         let checked =
-                            core::widget_approval::check_runtime(&self.cx, &p.root_id, r, &users)?;
+                            core::widget_approval::Reader(&self.cx).check(&p.root_id, r, &users)?;
                         checked
                             .status
                             .ok_or_else(|| checked.snapshot.invalid.clone().unwrap_or_default())?
@@ -760,14 +760,16 @@ impl Maleficium {
                 &p.reference,
                 p.replace.unwrap_or(false),
             )?;
-            let status = core::widget_approval::check_runtime(
-                &self.cx,
-                &p.root_id,
-                &p.reference,
-                &core::widget_approval::Users::default(),
-            )?
-            .status
-            .ok_or_else(|| format!("{} installed but does not read as a runtime", p.reference))?;
+            let status = core::widget_approval::Reader(&self.cx)
+                .check(
+                    &p.root_id,
+                    &p.reference,
+                    &core::widget_approval::Users::default(),
+                )?
+                .status
+                .ok_or_else(|| {
+                    format!("{} installed but does not read as a runtime", p.reference)
+                })?;
             let next = core::runtime_author::after_install(&p.reference, &status);
             Ok(Json(RuntimeInstallOut {
                 reference: done.reference,

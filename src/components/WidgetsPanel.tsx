@@ -18,7 +18,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { alpha, type Theme } from '@mui/material/styles';
-import type { WidgetReview } from '../lib/generated/api';
+import type { RuntimeReview } from '../lib/generated/api';
 import { typeScale } from '../lib/theme';
 import type { RuntimeModel, RuntimeState } from '../lib/widgetApproval';
 import {
@@ -45,7 +45,7 @@ const LINE_BG: Record<DiffLine['kind'], (t: Theme) => string> = {
 };
 const LINE_MARK: Record<DiffLine['kind'], string> = { same: ' ', add: '+', del: '-', gap: '' };
 
-function Diff({ testId, review }: { testId: string; review: WidgetReview | undefined }) {
+function Diff({ testId, review }: { testId: string; review: RuntimeReview | undefined }) {
   if (!review) return null;
   const files = reviewFiles(review.files);
   if (files.length === 0) {
@@ -203,6 +203,14 @@ function RuntimeRowView({
           onClick={() => void model.revoke(row.ref)}
         >
           Revoke
+        </Button>
+        <Button
+          size="small"
+          disabled={busy || !row.canForget}
+          data-testid={`runtime-forget-${row.ref}`}
+          onClick={() => void model.forget(row.ref)}
+        >
+          Forget
         </Button>
       </Box>
       <RuntimeFacts row={row} />
