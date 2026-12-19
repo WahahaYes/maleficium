@@ -290,6 +290,7 @@ const inspect = (page) =>
               f.querySelector('figcaption') ??
               f.parentElement?.closest('figure')?.querySelector(':scope > figcaption')
             )?.textContent ?? '',
+          alt: f.querySelector('.poster')?.getAttribute('alt') ?? '',
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
           plate: (() => {
             // The plate is the .frame box inside the figure, not the
@@ -431,8 +432,9 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.posters),
   );
   check(
-    `${label}: each widget has a caption (its own or its float's)`,
-    s.frames.every((f) => f.caption.trim().length > 0),
+    `${label}: each widget's poster carries its alt text, which no caption repeats`,
+    s.frames.every((f) => f.alt.trim().length > 0 && !f.caption.includes(f.alt)),
+    JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
   check(
     `${label}: every widget frame sits on the opaque figure plate`,

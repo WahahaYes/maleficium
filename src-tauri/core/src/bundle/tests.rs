@@ -3401,10 +3401,10 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
         let unit = format!("<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"custom\"");
         assert_eq!(main.matches(&unit).count(), 1, "{id} mounts once");
     }
-    // The fallback's note sits after its caption, as text; the live one has none.
+    // The fallback's note sits under its poster, as text; the live one has none.
     let demo = &main[main.find("data-widget=\"fig-demo\"").unwrap()..];
     let demo = &demo[..demo.find("</figure>").unwrap()];
-    assert!(demo.contains("</figcaption><p class=\"m-widget-note\">Interactive version not included in this copy: runtime stl-viewer@1 is not installed.</p>"), "{demo}");
+    assert!(demo.contains("</div><p class=\"m-widget-note\">Interactive version not included in this copy: runtime stl-viewer@1 is not installed.</p>"), "{demo}");
     let chart = &main[main.find("data-widget=\"fig-chart\"").unwrap()..];
     let chart = &chart[..chart.find("</figure>").unwrap()];
     assert!(!chart.contains("m-widget-note"));
