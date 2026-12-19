@@ -2,9 +2,10 @@
 //! reflowed article (built by [`crate::reflow::article`]: title, authors,
 //! abstract, contents, sections, math, figures, bibliography) with each
 //! widget mounted where its figure sits, a sandboxed frame over its poster,
-//! the poster being the pre-load and no-script view. `paper.pdf` is the
-//! version of record, offered as a download. One static page: inline css and
-//! script, no CDN, no request beyond the bundle's own files.
+//! the poster being the pre-load and no-script view. A folder ships
+//! `paper.pdf` beside the page; a single file carries it in a hidden download
+//! link. One static page: inline css and script, no CDN, no request beyond
+//! the bundle's own files.
 //!
 //! Frames are `sandbox="allow-scripts"` and nothing else, never
 //! `allow-same-origin` (the 2026-09-30 browser export spike). A single-file
@@ -57,10 +58,7 @@ pub(super) struct Reader<'a> {
     /// The article column width (`paper.reader.measure`): a closed token,
     /// rendered as a `data-measure` override of the theme's `--m-measure`.
     pub measure: Measure,
-    /// Whether the page opens with the version-of-record line and its PDF
-    /// download link.
-    pub pdf_note: bool,
-    /// The pdf bytes of a single-file bundle (a folder links `paper.pdf`).
+    /// The pdf bytes of a single-file bundle (a folder ships `paper.pdf`).
     pub pdf: Option<&'a [u8]>,
     /// The `<script type="application/json">` islands the page reads.
     pub islands: &'a str,
@@ -147,13 +145,6 @@ fn with_players(policy: String, players: &[&str]) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let policy = with_players(policy(r.folder, r.frames, r.wasm, r.kit), r.players);
-    let href = match r.pdf {
-        Some(b) if !r.folder => format!(
-            "data:application/pdf;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(b)
-        ),
-        _ => "paper.pdf".to_string(),
-    };
     let mut page = String::new();
     page.push_str(&format!(
         "<!doctype html><html lang=\"{}\"><head><title>",
@@ -185,15 +176,11 @@ pub(super) fn render(r: &Reader) -> String {
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures show their posters.</p></noscript>");
-    if r.pdf_note {
+    // A single file carries the PDF only in this hidden download target.
+    if let Some(pdf) = r.pdf {
+        let pdf = base64::engine::general_purpose::STANDARD.encode(pdf);
         page.push_str(&format!(
-            "<p class=\"m-version\"><a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\">paper.pdf</a> is the version of record.</p>"
-        ));
-    } else if !r.folder {
-        // A single file carries the PDF only in this link, so it stays as a
-        // hidden download target when the line is off.
-        page.push_str(&format!(
-            "<a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\" hidden></a>"
+            "<a id=\"pdf-link\" href=\"data:application/pdf;base64,{pdf}\" download=\"paper.pdf\" hidden></a>"
         ));
     }
     page.push_str(r.article);
@@ -226,11 +213,11 @@ mod tests {
     const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" data-type=\"model\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
-        page_with(folder, Measure::Default, true)
+        page_with(folder, Measure::Default)
     }
 
     fn page_wasm(folder: bool, wasm: bool) -> String {
-        render_page(folder, Measure::Default, true, &no_head(), wasm, "")
+        render_page(folder, Measure::Default, &no_head(), wasm, "")
     }
 
     fn no_head() -> Head {
@@ -241,14 +228,13 @@ mod tests {
         }
     }
 
-    fn page_with(folder: bool, measure: Measure, pdf_note: bool) -> String {
-        render_page(folder, measure, pdf_note, &no_head(), false, "")
+    fn page_with(folder: bool, measure: Measure) -> String {
+        render_page(folder, measure, &no_head(), false, "")
     }
 
     fn render_page(
         folder: bool,
         measure: Measure,
-        pdf_note: bool,
         head: &Head,
         wasm: bool,
         author_css: &str,
@@ -260,7 +246,6 @@ mod tests {
             folder,
             article: ARTICLE,
             measure,
-            pdf_note,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
@@ -278,7 +263,7 @@ mod tests {
     #[test]
     fn the_author_stylesheet_comes_after_the_reader_rules() {
         let red = ".m-reader .ltx_title_document{border-bottom:2px solid red}";
-        let page = render_page(false, Measure::Default, true, &no_head(), false, red);
+        let page = render_page(false, Measure::Default, &no_head(), false, red);
         let theme_css = crate::theme::Theme::house().css().unwrap();
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
@@ -293,7 +278,7 @@ mod tests {
             "default is the theme's 68ch"
         );
         for (measure, width) in [(Measure::Narrow, "56ch"), (Measure::Wide, "80ch")] {
-            let h = page_with(false, measure, true);
+            let h = page_with(false, measure);
             let token = measure.token();
             assert!(
                 h.contains(&format!(
@@ -313,30 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pdf_note_flag_drops_the_version_of_record_line() {
-        let shown = page(false);
-        assert!(shown.contains("<p class=\"m-version\">"));
-        assert!(shown.contains("is the version of record."));
-        // A folder bundle keeps paper.pdf on disk, so no link stands in for
-        // the line; a single file carries the PDF only in the link and keeps
-        // it, hidden, so the PDF still ships.
-        let folder = page_with(true, Measure::Default, false);
-        assert!(!folder.contains("<p class=\"m-version\">"));
-        assert!(!folder.contains("is the version of record."));
-        assert!(!folder.contains("id=\"pdf-link\""));
-        let single = page_with(false, Measure::Default, false);
-        assert!(!single.contains("<p class=\"m-version\">"));
-        assert!(!single.contains("is the version of record."));
-        assert!(single.contains("<a id=\"pdf-link\" href=\"data:application/pdf;base64,"));
-        assert!(single.contains("download=\"paper.pdf\" hidden></a>"));
-        assert_eq!(single.matches("data:application/pdf").count(), 1);
-        for h in [&folder, &single] {
-            assert!(h.contains(ARTICLE), "the article still renders");
-        }
-    }
-
-    #[test]
-    fn the_page_is_the_article_with_the_pdf_offered_and_not_embedded() {
+    fn the_page_is_the_article_with_the_pdf_not_embedded() {
         for folder in [false, true] {
             let h = page(folder);
             let main = &h[h.find("<main>").unwrap()..h.find("</main>").unwrap()];
@@ -347,7 +309,6 @@ mod tests {
             // the script carries names one, which must not count.
             let head = &h[..h.find("</head>").unwrap()];
             assert!(head.contains("<meta charset=\"utf-8\">"), "{head}");
-            assert!(main.find("id=\"pdf-link\"").unwrap() < main.find("<article").unwrap());
             assert!(h.contains("<noscript>"));
             for gone in ["<object", "id=\"pdf\"", "id=\"widgets\"", "<embed"] {
                 assert!(!h.contains(gone), "{gone}");
@@ -455,9 +416,7 @@ mod tests {
                 h.contains("Made with Maleficium</span></a></footer></main>"),
                 "{folder}"
             );
-            // 3. The version note, which a host may remove.
-            assert!(h.contains("<p class=\"m-version\">"), "{folder}");
-            // 4. The policy is first in head and allows inline styles, so a
+            // 3. The policy is first in head and allows inline styles, so a
             // host's <style> keeps working (JSON-LD is data, never run).
             assert!(
                 after_head.starts_with("<meta http-equiv=\"Content-Security-Policy\""),
@@ -480,7 +439,7 @@ mod tests {
             canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
         };
         for folder in [false, true] {
-            let h = render_page(folder, Measure::Default, true, &head, false, "");
+            let h = render_page(folder, Measure::Default, &head, false, "");
             assert!(
                 h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
                 "{folder}"
@@ -594,12 +553,16 @@ mod tests {
     }
 
     #[test]
-    fn single_file_carries_the_pdf_once_and_folder_links_it() {
+    fn single_file_carries_the_pdf_once_in_a_hidden_link_and_folder_none() {
         let single = page(false);
-        assert!(single.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
+        assert!(single.contains("<a id=\"pdf-link\" href=\"data:application/pdf;base64,"));
+        assert!(single.contains("download=\"paper.pdf\" hidden></a>"));
         assert_eq!(single.matches("data:application/pdf").count(), 1);
         let folder = page(true);
-        assert!(folder.contains("id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\""));
+        assert!(
+            !folder.contains("id=\"pdf-link\""),
+            "paper.pdf ships beside the page"
+        );
         assert!(
             folder.contains("file:"),
             "the unsupported-over-file message is in the script"

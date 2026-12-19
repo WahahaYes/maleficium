@@ -24,7 +24,6 @@
 % Usage:
 %   \maleficiumtheme{house}                    % optional; house is default
 %   \maleficiumcontents{top}                   % optional: left (default), margin, top, inline or off
-%   \maleficiumreaderpdfnote{off}              % optional; on is default
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
 %   \maleficiumdescription{...}               % optional: the reader page's description;
 %                                              %   the abstract by default
@@ -135,7 +134,6 @@
 \newif\ifmfw@ok
 \def\mfw@theme{house}
 \def\mfw@contents{left}
-\def\mfw@pdfnote{on}
 \def\mfw@measure{default}
 \def\mfw@floatlabel{}
 \newwrite\mfw@sidecar
@@ -229,16 +227,6 @@
     \PackageError{maleficium-interactive}%
       {Contents flag `#1' must be left, margin, top, inline or off}%
       {Pass \protect\maleficiumcontents{left}, \protect\maleficiumcontents{margin}, \protect\maleficiumcontents{top}, \protect\maleficiumcontents{inline} or \protect\maleficiumcontents{off}.}%
-  }%
-}
-\newcommand{\maleficiumreaderpdfnote}[1]{%
-  \def\mfw@flag{#1}%
-  \mfw@ifin{\mfw@flag}{on,off}{%
-    \gdef\mfw@pdfnote{#1}%
-  }{%
-    \PackageError{maleficium-interactive}%
-      {Reader pdf note flag `#1' must be on or off}%
-      {Pass \protect\maleficiumreaderpdfnote{on} or \protect\maleficiumreaderpdfnote{off}.}%
   }%
 }
 \newcommand{\maleficiummeasure}[1]{%

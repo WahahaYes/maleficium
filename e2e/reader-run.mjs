@@ -408,8 +408,8 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.frames.map((f) => f.state)),
   );
   check(
-    `${label}: the pdf is offered as a download and not embedded`,
-    !!s.pdfLink && !s.pdfEmbedded,
+    `${label}: the pdf is not embedded`,
+    !s.pdfEmbedded,
     JSON.stringify([s.pdfLink, s.pdfEmbedded]),
   );
   check(
@@ -537,8 +537,8 @@ await sF.ctx.close();
 
 const fH = await reader('folder over http', `${folder.origin}/`, FOLDER_CSP, folder.requests);
 check(
-  'folder over http: the pdf link points at paper.pdf',
-  fH.s.pdfLink === 'paper.pdf',
+  'folder over http: the page has no pdf link (paper.pdf ships beside it)',
+  fH.s.pdfLink === undefined,
   JSON.stringify(fH.s),
 );
 check(
