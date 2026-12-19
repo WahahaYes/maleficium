@@ -176,6 +176,8 @@ pub struct RuntimeInfo {
     pub license: String,
     pub vendored: Vec<VendoredId>,
     pub webgl: bool,
+    /// The video players it may ask the reader to frame (`youtube`, `vimeo`).
+    pub players: Vec<String>,
     /// The widgets of the document that use it, in document order.
     pub widgets: Vec<String>,
     /// The static scan's warnings (`<file>:<line>: <message>`).
@@ -1292,6 +1294,12 @@ fn runtime_info(
         license: m.license.clone(),
         vendored: vendored_ids(m),
         webgl: m.capabilities.webgl,
+        players: m
+            .capabilities
+            .players
+            .iter()
+            .map(|p| p.name().to_string())
+            .collect(),
         widgets: widgets.to_vec(),
         warnings: warnings.to_vec(),
     }

@@ -58,7 +58,7 @@ fn the_mount_unit_is_the_markup_the_page_script_mounts() {
     let m = &mounts()[0];
     assert_eq!(
         mount_unit(m),
-        "<figure id=\"fig-mesh\" data-widget=\"fig-mesh\" data-type=\"model\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/fig-mesh.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong> Alt &amp; text</figcaption></figure>"
+        "<figure id=\"fig-mesh\" data-widget=\"fig-mesh\" data-type=\"model\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/fig-mesh.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
     );
     let bare = Mount {
         width: 0.0,
@@ -66,7 +66,11 @@ fn the_mount_unit_is_the_markup_the_page_script_mounts() {
         ..mounts().remove(1)
     };
     assert!(mount_unit(&bare).contains("--ar:4 / 3"));
-    assert!(mount_unit(&bare).contains("<figcaption>Alt &amp; text</figcaption>"));
+    assert!(
+        !mount_unit(&bare).contains("<figcaption>"),
+        "{}",
+        mount_unit(&bare)
+    );
 }
 
 #[test]
@@ -145,14 +149,12 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert_eq!(h.matches("class=\"poster\"").count(), 5);
     assert!(!h.contains("m-unplaced") && !h.contains("m-widget"));
     // A captioned float's caption is the widget's caption; a bare widget
-    // keeps its own.
+    // has none, its alt text staying the poster's alt.
     let mesh = &h[pos[0]..h[pos[0]..].find("</figure>").unwrap() + pos[0]];
     assert!(!mesh.contains("<figcaption>"), "{mesh}");
     let table = &h[pos[2]..h[pos[2]..].find("</figure>").unwrap() + pos[2]];
-    assert!(
-        table.contains("<figcaption>Alt &amp; text</figcaption>"),
-        "{table}"
-    );
+    assert!(!table.contains("<figcaption>"), "{table}");
+    assert!(table.contains("alt=\"Alt &amp; text\""), "{table}");
 
     // Figures: the mesh is inline data, the missing file a visible placeholder.
     assert!(h.contains("<img src=\"data:image/png;base64,"), "{h}");

@@ -14,6 +14,7 @@ const INFO = {
   license: 'MIT',
   vendored: [{ name: 'three', version: '0.186.1', license: 'MIT' }],
   webgl: true,
+  players: [],
   widgets: ['fig-part'],
   warnings: [],
 };

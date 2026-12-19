@@ -1073,6 +1073,55 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
     );
 }
 
+#[test]
+fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
+    let sidecar = REAL_SIDECAR.replace(
+        "widget|fig-clip|video|video@1|||house|figures/clip.png|video=media/clip.mp4|height=142.26378pt,remote=,sha256=|",
+        "widget|fig-clip|custom|youtube@1|||house|figures/clip.png|primary=figures/clip.png|height=142.26378pt,video=ANOevQ_9mPg|",
+    );
+    assert_ne!(sidecar, REAL_SIDECAR);
+    let p = project("youtube", &sidecar);
+    let policy_of = |html: &str| {
+        regex::Regex::new(r#"<meta http-equiv="Content-Security-Policy" content="([^"]*)">"#)
+            .unwrap()
+            .captures(html)
+            .unwrap()[1]
+            .to_string()
+    };
+    let d = dest(&p, "folder");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    assert_eq!(m["players"], json!(["youtube"]));
+    assert_eq!(
+        m["runtimes"]["youtube@1"]["capabilities"],
+        json!({"webgl": false, "wasm": false, "players": ["youtube"]})
+    );
+    let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
+    assert!(
+        policy_of(&folder).contains("frame-src 'self' https://www.youtube-nocookie.com;"),
+        "{}",
+        policy_of(&folder)
+    );
+
+    let s = dest(&p, "one.html");
+    export(&p, &s, BundleProfile::SingleFile).unwrap();
+    let html = std::fs::read_to_string(&s).unwrap();
+    assert!(
+        policy_of(&html).ends_with("; frame-src https://www.youtube-nocookie.com"),
+        "{}",
+        policy_of(&html)
+    );
+
+    // The in-app article frames no player: the widget runs, the page refuses.
+    let view = article_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    assert!(
+        island_json(&view.html, "mfw-manifest")
+            .get("players")
+            .is_none()
+    );
+    assert!(!policy_of(&view.html).contains("youtube"));
+}
+
 // ---- the article --------------------------------------------------------
 
 fn reader_html(d: &str, profile: BundleProfile) -> String {
@@ -2751,10 +2800,10 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
         let unit = format!("<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"custom\"");
         assert_eq!(main.matches(&unit).count(), 1, "{id} mounts once");
     }
-    // The fallback's note sits after its caption, as text; the live one has none.
+    // The fallback's note sits under its poster, as text; the live one has none.
     let demo = &main[main.find("data-widget=\"fig-demo\"").unwrap()..];
     let demo = &demo[..demo.find("</figure>").unwrap()];
-    assert!(demo.contains("</figcaption><p class=\"m-widget-note\">Interactive version not included in this copy: runtime stl-viewer@1 is not installed.</p>"), "{demo}");
+    assert!(demo.contains("</div><p class=\"m-widget-note\">Interactive version not included in this copy: runtime stl-viewer@1 is not installed.</p>"), "{demo}");
     let chart = &main[main.find("data-widget=\"fig-chart\"").unwrap()..];
     let chart = &chart[..chart.find("</figure>").unwrap()];
     assert!(!chart.contains("m-widget-note"));

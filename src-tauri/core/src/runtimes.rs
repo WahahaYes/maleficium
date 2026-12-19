@@ -53,7 +53,7 @@ pub const MACRO_KEYS: [&str; 11] = [
     "bind",
 ];
 /// Licences a runtime and every library it vendors may carry.
-pub const LICENSES: [&str; 10] = [
+pub const LICENSES: [&str; 11] = [
     "MIT",
     "MIT-0",
     "BSD-2-Clause",
@@ -64,6 +64,7 @@ pub const LICENSES: [&str; 10] = [
     "0BSD",
     "CC0-1.0",
     "Unlicense",
+    "OFL-1.1",
 ];
 /// A source role's size cap when its manifest gives none, and the largest
 /// it may give.
@@ -282,7 +283,7 @@ pub struct OptionsSchema {
     pub properties: BTreeMap<String, OptionSpec>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     pub webgl: bool,
@@ -290,6 +291,38 @@ pub struct Capabilities {
     /// omit it (they never use WASM), so it defaults to false.
     #[serde(default)]
     pub wasm: bool,
+    /// The video players the runtime may ask the reader to frame over it
+    /// (the bridge's `play`): a widget frame has no origin, so a player
+    /// can only be made by the reader page.
+    #[serde(default)]
+    pub players: Vec<Player>,
+}
+
+/// A video provider whose player the reader frames for a runtime that
+/// declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Player {
+    Youtube,
+    Vimeo,
+}
+
+impl Player {
+    /// The name a manifest and the bridge use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Youtube => "youtube",
+            Self::Vimeo => "vimeo",
+        }
+    }
+
+    /// The origin the reader frames and the page's `frame-src` names.
+    pub fn origin(self) -> &'static str {
+        match self {
+            Self::Youtube => "https://www.youtube-nocookie.com",
+            Self::Vimeo => "https://player.vimeo.com",
+        }
+    }
 }
 
 /// A library a package carries a copy of under `vendor/`.

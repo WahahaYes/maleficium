@@ -276,6 +276,9 @@ var mfwParams = (function () {
   // widget reports painted (`status loaded`): until then the poster covers
   // the frame, so a screenshot never catches a mounted-but-blank widget.
   function fail(fig) {
+    frames.forEach(function (r) {
+      if (r.fig === fig) closePlayer(r);
+    });
     fig.classList.remove('live');
     fig.setAttribute('data-state', 'error');
     // The poster comes back at its own shape.
@@ -374,9 +377,83 @@ var mfwParams = (function () {
       else if (d.type === 'param-set' && frames[i].protocol === 2)
         setParam(frames[i], d.name, d.value);
       else if (d.type === 'select' && frames[i].protocol === 2) select(frames[i], d.name, d.value);
+      else if (d.type === 'player-open') openPlayer(frames[i], d);
+      else if (d.type === 'player-move') movePlayer(frames[i], d.rect);
+      else if (d.type === 'player-close') closePlayer(frames[i]);
       return;
     }
   });
+  // Video players. A widget frame has no origin, so a provider's player
+  // cannot run inside it: a runtime that declares the provider
+  // (capabilities.players) asks with `player-open`, and the page frames the
+  // player over the widget at the rect it gives, in the widget's own
+  // pixels. One player per widget; `player-move` places it again and
+  // `player-close` removes it. The page answers `player` with the state:
+  // `open`, `closed`, or `refused` (a provider the widget or this page does
+  // not allow, such as in the app's Article tab, or an id it does not issue).
+  var PLAYERS = {
+    youtube: {
+      id: /^[A-Za-z0-9_-]{11}$/,
+      url: 'https://www.youtube-nocookie.com/embed/{id}?autoplay=1&rel=0',
+    },
+    vimeo: { id: /^[0-9]{1,12}$/, url: 'https://player.vimeo.com/video/{id}?autoplay=1&dnt=1' },
+  };
+  function tell(rec, state) {
+    rec.win.postMessage({ mfw: 1, type: 'player', state: state }, '*');
+  }
+  function rectOf(r) {
+    if (!Array.isArray(r) || r.length !== 4) return null;
+    for (var i = 0; i < 4; i++) if (typeof r[i] !== 'number' || !isFinite(r[i])) return null;
+    return r[2] > 0 && r[3] > 0 ? r : null;
+  }
+  function place(f, r) {
+    f.style.left = r[0] + 'px';
+    f.style.top = r[1] + 'px';
+    f.style.width = r[2] + 'px';
+    f.style.height = r[3] + 'px';
+  }
+  function openPlayer(rec, d) {
+    var w = widgets[rec.id] || {};
+    var rt = ((manifest.runtimes || {})[w.runtime] || {}).capabilities || {};
+    var p = PLAYERS[d.provider];
+    var r = rectOf(d.rect);
+    var ok =
+      p &&
+      r &&
+      typeof d.video === 'string' &&
+      p.id.test(d.video) &&
+      (rt.players || []).indexOf(d.provider) >= 0 &&
+      (manifest.players || []).indexOf(d.provider) >= 0 &&
+      rec.fig.classList.contains('live');
+    if (!ok) {
+      tell(rec, 'refused');
+      return;
+    }
+    closePlayer(rec, true);
+    var f = document.createElement('iframe');
+    f.className = 'm-player';
+    f.setAttribute('title', w.alt || 'Video');
+    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation');
+    f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+    f.setAttribute('allowfullscreen', '');
+    f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    f.src = p.url.replace('{id}', d.video);
+    place(f, r);
+    rec.fig.querySelector('.frame').appendChild(f);
+    rec.player = f;
+    f.focus();
+    tell(rec, 'open');
+  }
+  function movePlayer(rec, rect) {
+    var r = rectOf(rect);
+    if (rec.player && r) place(rec.player, r);
+  }
+  function closePlayer(rec, quiet) {
+    if (!rec.player) return;
+    rec.player.remove();
+    rec.player = null;
+    if (!quiet) tell(rec, 'closed');
+  }
   // The widget owns its height: it reports its content's (`size`, which
   // every exported widget document sends), and the frame follows, held
   // between SIZE_MIN and the larger of SIZE_CAP and twice the window's

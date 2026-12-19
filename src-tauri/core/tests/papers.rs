@@ -77,7 +77,7 @@ bad-param.tex: camera";
 /// The papers that export, by stem; posters.tex (poster-run's paper, whose
 /// test-only runtimes do not export) only compiles.
 const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
-    runtime-bad kit wasm params extends html-origins";
+    runtime-bad kit wasm params extends html-origins video";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
