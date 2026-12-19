@@ -28,7 +28,7 @@ export type CompileResult = {
   log: string;
   failure: CompileFailure | null;
   missing: MissingDependency | null;
-  /** `widget.approval-required` events for the bus: html widgets awaiting the user. */
+  /** `runtime.approval-required` events for the bus: custom runtimes awaiting the user. */
   approvals: BusEvent[];
 };
 
