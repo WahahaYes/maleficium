@@ -31,8 +31,8 @@ The manifest names the runtime, its licence, the source files it accepts, its op
 - `title`, `description`, `authors`, `license` (from the allowlist).
 - `sources`: the roles the widget binds files to. Each role is `{required, extensions, primary?, maxBytes?, description?}`. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. Under contract 3, `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
 - `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
-- `capabilities`: `{webgl, wasm?}`. `wasm` defaults to false; see [WebAssembly](#webassembly).
-- `vendored`: each third-party library's name, version, allowlist licence, `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
+- `capabilities`: `{webgl, wasm?, players?}`. `wasm` defaults to false; see [WebAssembly](#webassembly). `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
+- `vendored`: each third-party library's name, version, allowlist licence (OFL-1.1 covers web fonts), `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
 
 Contract 3 adds four fields, and lets `sources` be empty:
 
@@ -41,7 +41,7 @@ Contract 3 adds four fields, and lets `sources` be empty:
 - `selections`: up to 8 selections the widget reads and sets, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. It does nothing unless the author binds it (see "Document selections").
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
 
-The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit`, `params` and `selections`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`) and `video@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
+The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit`, `params` and `selections`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`), `video@1` and `youtube@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
 
 ## Bridge messages
 
@@ -54,6 +54,7 @@ Host to runtime:
 - `snapshot-request {requestId}`. Never sent before `init`.
 - Protocol 2: `param {name, value}` when a document param this widget binds changes. Never sent before `init`, and never to the widget whose change it was.
 - Protocol 2: `selection {name, value}` when another widget sets a document selection this widget binds. Never sent before `init`, and never to the widget that set it.
+- `player {state: open|closed|refused}`, the answer to a `player-open` or `player-close`.
 
 Runtime to host:
 
@@ -62,6 +63,7 @@ Runtime to host:
 - `snapshot {requestId, png}`, a PNG data URL under 8 MiB.
 - Protocol 2: `param-set {name, value}` sets a document param the widget owns.
 - Protocol 2: `select {name, value}` sets a document selection the widget binds; `null` clears it.
+- `player-open {provider, video, rect}` asks the page to frame a provider's player over the widget, `rect` being `[left, top, width, height]` in the widget's CSS pixels; `player-move {rect}` places it again and `player-close` removes it. The provider must be in `capabilities.players` ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime)).
 
 ### Document params (protocol 2)
 

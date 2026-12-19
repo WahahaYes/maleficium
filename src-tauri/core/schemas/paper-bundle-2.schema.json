@@ -142,6 +142,12 @@
         "properties": { "kind": { "enum": ["keys", "interval"] } }
       }
     },
+    "players": {
+      "type": "array",
+      "description": "the video players the reader frames when a widget asks, and its frame-src names",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/player" }
+    },
     "runtimes": {
       "type": "object",
       "description": "every runtime a live widget runs, by ref, built-in or custom; omitted when none",
@@ -170,6 +176,7 @@
     }
   },
   "$defs": {
+    "player": { "enum": ["youtube", "vimeo"] },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "kitName": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "kitModule": {
@@ -229,7 +236,8 @@
         "Zlib",
         "0BSD",
         "CC0-1.0",
-        "Unlicense"
+        "Unlicense",
+        "OFL-1.1"
       ]
     },
     "runtime": {
@@ -252,7 +260,15 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["webgl"],
-          "properties": { "webgl": { "type": "boolean" }, "wasm": { "type": "boolean" } }
+          "properties": {
+            "webgl": { "type": "boolean" },
+            "wasm": { "type": "boolean" },
+            "players": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/player" }
+            }
+          }
         },
         "vendored": {
           "type": "array",

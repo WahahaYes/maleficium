@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YouTube video</title>
+    <style>
+      /* an element's own display must never beat the hidden attribute */
+      [hidden] {
+        display: none !important;
+      }
+      /* The host owns the width, the thumbnail's aspect the height. */
+      body {
+        position: relative;
+        min-height: 120px;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      button {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        padding: 0;
+        background: none;
+        cursor: pointer;
+      }
+      svg {
+        width: 68px;
+        height: 48px;
+        filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.4));
+      }
+      svg rect {
+        fill: rgb(0 0 0 / 0.72);
+        transition: fill 120ms;
+      }
+      button:hover svg rect,
+      button:focus-visible svg rect {
+        fill: #c4302b;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--m-figure-ink);
+        outline-offset: -4px;
+      }
+      .msg {
+        position: absolute;
+        inset: auto 0 0;
+        padding: var(--m-space-2, 8px);
+        text-align: center;
+        background: rgb(0 0 0 / 0.72);
+        color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <img id="thumb" alt="" />
+    <button id="play" type="button" aria-label="Play video" hidden>
+      <svg viewBox="0 0 68 48" aria-hidden="true">
+        <rect width="68" height="48" rx="12" />
+        <path d="M27 14v20l18-10z" fill="#fff" />
+      </svg>
+    </button>
+    <div class="msg" id="msg" hidden></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

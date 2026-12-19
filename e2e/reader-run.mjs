@@ -28,6 +28,12 @@
 // single-file reader's frame-src is the union, so a per-widget wrapper
 // policy holds it). Copies of the bundles with each policy removed show
 // which layer holds (red controls).
+//
+// With --video-single and --video-folder it plays fig-clip, a youtube@1
+// widget, in each profile, the provider answered by a stub: nothing is
+// requested before the click, and after it the page frames the player over
+// the widget; it moves, closes, and refuses a provider the runtime does not
+// declare.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
@@ -55,6 +61,8 @@ const kitFolder = arg('--kit-folder');
 const paramsSingle = arg('--params-single');
 const paramsFolder = arg('--params-folder');
 const extendsProof = arg('--extends-proof');
+const videoSingle = arg('--video-single');
+const videoFolder = arg('--video-folder');
 const embedSingle = arg('--embed-single');
 const embedFolder = arg('--embed-folder');
 const embedPorts = arg('--embed-ports');
@@ -297,6 +305,7 @@ const inspect = (page) =>
               f.querySelector('figcaption') ??
               f.parentElement?.closest('figure')?.querySelector(':scope > figcaption')
             )?.textContent ?? '',
+          alt: f.querySelector('.poster')?.getAttribute('alt') ?? '',
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
           plate: (() => {
             // The plate is the .frame box inside the figure, not the
@@ -430,8 +439,9 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.posters),
   );
   check(
-    `${label}: each widget has a caption (its own or its float's)`,
-    s.frames.every((f) => f.caption.trim().length > 0),
+    `${label}: each widget's poster carries its alt text, which no caption repeats`,
+    s.frames.every((f) => f.alt.trim().length > 0 && !f.caption.includes(f.alt)),
+    JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
   check(
     `${label}: every widget frame sits on the opaque figure plate`,
@@ -1149,6 +1159,156 @@ if (paramsSingle && paramsFolder) {
     await ctx.close();
     site.server.close();
   }
+}
+
+// ---- video: a runtime asks the page to frame its player ----
+// --video-single and --video-folder are the video paper exported both ways
+// (tests/papers.rs): fig-clip runs youtube@1. The provider is a
+// stub that records each request; its page marks itself so the cell can see
+// it ran in the frame the page made.
+if (videoSingle && videoFolder) {
+  const PLAYER = 'https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1&rel=0';
+  for (const [profile, root, index] of bothWays(videoSingle, videoFolder)) {
+    const label = `video ${profile}`;
+    const site = await host(root, index);
+    const ctx = await browser.newContext();
+    const provider = [];
+    const elsewhere = [];
+    await ctx.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith('https://www.youtube-nocookie.com/')) {
+        provider.push(url);
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><title>stub</title><script>document.title = "stub ran"</script>',
+        });
+      }
+      // about:, blob: and data: are the page's own, never a network load.
+      if (!url.startsWith(site.origin) && !/^(about|blob|data):/.test(url)) elsewhere.push(url);
+      return route.continue();
+    });
+    await ctx.addInitScript(() => {
+      window.__csp = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        if (e.blockedURI.endsWith('/favicon.ico')) return;
+        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
+      });
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${site.origin}/`);
+    await scrollThrough(page);
+    const fig = page.locator('figure[data-widget="fig-clip"]');
+    await until(async () => (await fig.getAttribute('data-state')) === 'ready' || null);
+    // The runtime's document: in a single-file bundle it sits inside the
+    // widget's policy wrapper, one frame deeper.
+    const runtime = await until(async () => {
+      for (const f of page.frames()) if (await f.$('#play').catch(() => null)) return f;
+      return null;
+    });
+    check(
+      `${label}: the widget shows its play button and no player before a click`,
+      (await runtime.locator('#play').isVisible()) &&
+        (await fig.locator('iframe.m-player').count()) === 0 &&
+        provider.length === 0,
+      provider.join(' '),
+    );
+    await runtime.locator('#play').click();
+    const frame = await until(
+      async () =>
+        page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
+    );
+    const box = async (sel) => fig.locator(sel).first().boundingBox();
+    const [w, pl] = [await box('.frame iframe:not(.m-player)'), await box('iframe.m-player')];
+    const attrs = await fig.locator('iframe.m-player').evaluate((f) => ({
+      src: f.getAttribute('src'),
+      sandbox: f.getAttribute('sandbox'),
+      referrer: f.getAttribute('referrerpolicy'),
+      focused: document.activeElement === f,
+    }));
+    check(
+      `${label}: the click frames the player over the whole widget, focused`,
+      !!w &&
+        !!pl &&
+        Math.abs(w.x - pl.x) < 1 &&
+        Math.abs(w.y - pl.y) < 1 &&
+        Math.abs(w.width - pl.width) < 1 &&
+        Math.abs(w.height - pl.height) < 1 &&
+        attrs.src === PLAYER &&
+        attrs.focused &&
+        attrs.sandbox === 'allow-scripts allow-same-origin allow-popups allow-presentation' &&
+        attrs.referrer === 'strict-origin-when-cross-origin',
+      JSON.stringify({ w, pl, attrs }),
+    );
+    check(
+      `${label}: the provider page loads and runs in that frame`,
+      !!frame &&
+        provider.length === 1 &&
+        (await until(async () => (await frame.title()) === 'stub ran' || null, 10_000)) === true,
+      provider.join(' '),
+    );
+    // The bridge itself, from inside the widget: move, close, and a
+    // provider the runtime does not declare.
+    const ask = (msg) =>
+      runtime.evaluate(
+        (m) =>
+          new Promise((done) => {
+            const on = (e) => {
+              if (e.data && e.data.type === 'player') {
+                removeEventListener('message', on);
+                done(e.data.state);
+              }
+            };
+            addEventListener('message', on);
+            parent.postMessage({ mfw: 1, ...m }, '*');
+            setTimeout(() => done('no answer'), 3000);
+          }),
+        msg,
+      );
+    await runtime.evaluate(() =>
+      parent.postMessage({ mfw: 1, type: 'player-move', rect: [10, 20, 100, 50] }, '*'),
+    );
+    const moved = await until(async () => {
+      const b = await box('iframe.m-player');
+      return b && Math.abs(b.x - w.x - 10) < 1 && Math.abs(b.width - 100) < 1 ? b : null;
+    }, 5_000);
+    check(`${label}: player-move places the player again`, !!moved, JSON.stringify(moved));
+    const closed = await ask({ type: 'player-close' });
+    check(
+      `${label}: player-close removes it and answers closed`,
+      closed === 'closed' && (await fig.locator('iframe.m-player').count()) === 0,
+      closed,
+    );
+    const refused = await ask({
+      type: 'player-open',
+      provider: 'vimeo',
+      video: '76979871',
+      rect: [0, 0, 100, 50],
+    });
+    const badId = await ask({
+      type: 'player-open',
+      provider: 'youtube',
+      video: 'x"><script>',
+      rect: [0, 0, 100, 50],
+    });
+    check(
+      `${label}: an undeclared provider and a bad id are refused`,
+      refused === 'refused' &&
+        badId === 'refused' &&
+        (await fig.locator('iframe.m-player').count()) === 0,
+      `${refused} ${badId}`,
+    );
+    check(
+      `${label}: nothing is requested beyond the bundle and the provider`,
+      elsewhere.length === 0,
+      elsewhere.join(' '),
+    );
+    const csp = await page.evaluate(() => window.__csp);
+    check(`${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
+    await ctx.close();
+    site.server.close();
+  }
+} else if (videoSingle || videoFolder) {
+  check('video cells need --video-single and --video-folder together', false);
 }
 
 // ---- extends: chart@1 with its tooltip replaced ----

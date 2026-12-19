@@ -246,6 +246,37 @@ export interface Handlers {
    * shape `init` gave the selection's kind; check it against your own data.
    */
   onSelection?(name: string, value: SelectionValue): void;
+  /**
+   * The page's answer about this widget's video player: `open`, `closed`
+   * (the page removed it), or `refused` (a provider the runtime does not
+   * declare or this page does not allow, or an id it does not issue).
+   */
+  onPlayer?(state: PlayerState): void;
+}
+
+export type PlayerState = 'open' | 'closed' | 'refused';
+
+/** A box in the widget's own CSS pixels: left, top, width, height. */
+export type Rect = [number, number, number, number];
+
+/**
+ * Asks the page to frame a provider's player over this widget at `rect`,
+ * playing `video`. The runtime declares the provider under
+ * `capabilities.players`; a widget frame has no origin, so the player
+ * cannot run inside it. One player per widget: opening another replaces it.
+ */
+export function openPlayer(provider: 'youtube' | 'vimeo', video: string, rect: Rect): void {
+  post({ type: 'player-open', provider, video, rect });
+}
+
+/** Places this widget's player at `rect` again. */
+export function movePlayer(rect: Rect): void {
+  post({ type: 'player-move', rect });
+}
+
+/** Removes this widget's player. */
+export function closePlayer(): void {
+  post({ type: 'player-close' });
 }
 
 /**
@@ -289,6 +320,11 @@ export function startBridge(h: Handlers): void {
         (selectionValueOk('keys', d.value) || selectionValueOk('interval', d.value))
       ) {
         h.onSelection?.(d.name, d.value as SelectionValue);
+      } else if (
+        d.type === 'player' &&
+        (d.state === 'open' || d.state === 'closed' || d.state === 'refused')
+      ) {
+        h.onPlayer?.(d.state);
       } else if (d.type === 'snapshot-request' && typeof d.requestId === 'string') {
         const png = h.onSnapshot();
         if (png && png.length < 8 * 1024 * 1024) {

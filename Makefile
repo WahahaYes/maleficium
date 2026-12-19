@@ -34,6 +34,7 @@ READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
 	--params-single $(BUNDLES)/params/single.html --params-folder $(BUNDLES)/params/folder \
 	--extends-proof $(BUNDLES)/extends/single.html \
+	--video-single $(BUNDLES)/video/single.html --video-folder $(BUNDLES)/video/folder \
 	--embed-single $(BUNDLES)/html-origins/single.html --embed-folder $(BUNDLES)/html-origins/folder \
 	--embed-ports 47601,47602,47603 --cert $(BUNDLES)/tls.pem --key $(BUNDLES)/tls.key
 
