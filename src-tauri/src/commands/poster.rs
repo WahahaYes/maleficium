@@ -1,8 +1,8 @@
-//! Render one widget's poster: the core prepares the job (checking an html
-//! widget's approval on the snapshot the job is built from), the one-shot
-//! hidden renderer runs it, the core checks the PNG and writes it where the
-//! caller asked. An unapproved html widget comes back as approval_required
-//! and no window opens.
+//! Render one widget's poster: the core prepares the job (checking a custom
+//! widget's runtime approval on the snapshot the job is built from), the
+//! one-shot hidden renderer runs it, the core checks the PNG and writes it
+//! where the caller asked. An unapproved runtime comes back as
+//! approval_required and no window opens.
 //!
 //! A poster seeked from media ([`needs_process`]) renders in the
 //! `--render-posters` subprocess instead, whose overrun the caller kills:

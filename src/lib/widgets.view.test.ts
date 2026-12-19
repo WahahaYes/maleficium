@@ -9,96 +9,14 @@ import type {
 import {
   approvalBannerText,
   AUTO_APPROVE_WARNING,
-  buildRow,
   diffLines,
   originLines,
   pendingRuntimes,
-  pendingWidgets,
   reviewFiles,
   WIDGETS_PANEL_PATH,
 } from './widgets.view';
 
 const NO_ORIGINS = { connectDomains: [], resourceDomains: [], frameDomains: [] };
-
-function required(over: Partial<ApprovalRequired> = {}): WidgetApprovalStatus {
-  return {
-    status: 'approval_required',
-    kind: 'html_widget',
-    widget: 'sim',
-    path: 'figs/sim',
-    digest: 'd'.repeat(64),
-    cause: 'never_approved',
-    declaredOrigins: NO_ORIGINS,
-    autoApprove: false,
-    panel: WIDGETS_PANEL_PATH,
-    whatHappens: '',
-    userAction: '',
-    agentMustNot: [],
-    message: '',
-    ...over,
-  };
-}
-
-describe('row state', () => {
-  it('maps core causes onto the four states the panel shows', () => {
-    expect(buildRow(required()).stateLabel).toBe('pending');
-    expect(
-      buildRow(required({ cause: 'changed_since_approval', approvedDigest: 'a' })).stateLabel,
-    ).toBe('changed since approval');
-    expect(buildRow(required({ cause: 'declared_origins_changed' })).state).toBe('changed');
-    expect(buildRow(required({ cause: 'revoked' })).stateLabel).toBe('revoked');
-    const ok = buildRow({
-      status: 'approved',
-      kind: 'html_widget',
-      widget: 'sim',
-      path: 'figs/sim',
-      digest: 'x',
-      via: 'user',
-      declaredOrigins: NO_ORIGINS,
-      autoApprove: false,
-    });
-    expect(ok.stateLabel).toBe('approved');
-    expect(ok.detail).toBeNull();
-  });
-
-  it('enables Approve and Revoke only where they mean something', () => {
-    const pending = buildRow(required());
-    expect([pending.canApprove, pending.canRevoke]).toEqual([true, false]);
-    const changed = buildRow(required({ cause: 'changed_since_approval', approvedDigest: 'a' }));
-    expect([changed.canApprove, changed.canRevoke, changed.hasApproved]).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    const revoked = buildRow(required({ cause: 'revoked' }));
-    expect([revoked.canApprove, revoked.canRevoke]).toEqual([true, false]);
-  });
-
-  it('marks auto approvals and shows widened origins next to the approved ones', () => {
-    const auto = buildRow({
-      status: 'approved',
-      kind: 'html_widget',
-      widget: 'w',
-      path: 'p',
-      digest: 'x',
-      via: 'auto',
-      declaredOrigins: NO_ORIGINS,
-      autoApprove: true,
-      approvedDigest: 'y',
-    });
-    expect(auto.viaAuto).toBe(true);
-    const widened = buildRow(
-      required({
-        cause: 'declared_origins_changed',
-        declaredOrigins: { ...NO_ORIGINS, connectDomains: ['https://a.example'] },
-        approvedOrigins: NO_ORIGINS,
-      }),
-    );
-    expect(widened.origins).toEqual(['connect: https://a.example']);
-    expect(widened.approvedOrigins).toEqual([]);
-    expect(originLines(NO_ORIGINS)).toEqual([]);
-  });
-});
 
 describe('wording', () => {
   it('names the panel the MCP userAction points at and warns about auto mode', () => {
@@ -163,14 +81,9 @@ function runtimeInfo(over: Partial<RuntimeInfo> = {}): RuntimeInfo {
   };
 }
 
-function heldWidget(over: Partial<ApprovalRequired> = {}): WidgetApprovalStatus {
-  return required({ widget: 'fig-mug', path: 'scratch/coffee', ...over });
-}
-
 function heldRuntime(over: Partial<ApprovalRequired> = {}): WidgetApprovalStatus {
   return {
     status: 'approval_required',
-    kind: 'custom_runtime',
     widget: 'fig-mug',
     path: 'runtimes/coffee-mug@1',
     digest: 'e'.repeat(64),
@@ -187,14 +100,10 @@ function heldRuntime(over: Partial<ApprovalRequired> = {}): WidgetApprovalStatus
   } as WidgetApprovalStatus;
 }
 
-function listing(
-  widgets: WidgetApprovalStatus[] = [],
-  runtimes: WidgetApprovalStatus[] = [],
-): WidgetsStatus {
+function listing(runtimes: WidgetApprovalStatus[] = []): WidgetsStatus {
   return {
     autoApprove: false,
-    pending: widgets.length + runtimes.length,
-    widgets,
+    pending: runtimes.length,
     runtimes,
     unavailable: [],
     exempt: [],
@@ -202,49 +111,49 @@ function listing(
 }
 
 describe('article approval banner', () => {
-  it('lists held widgets and runtimes, skipping approved ones', () => {
+  it('lists held runtimes, skipping approved ones', () => {
     const ok: WidgetApprovalStatus = {
       status: 'approved',
-      kind: 'html_widget',
       widget: 'fig-ok',
       path: 'figs/ok',
       digest: 'x',
       via: 'user',
       declaredOrigins: NO_ORIGINS,
       autoApprove: false,
+      runtime: runtimeInfo({ reference: 'html:figs/ok' }),
     };
-    const s = listing([heldWidget(), ok], [heldRuntime()]);
-    expect(pendingWidgets(s).map((w) => w.id)).toEqual(['fig-mug']);
+    const s = listing([heldRuntime(), ok]);
     expect(pendingRuntimes(s).map((r) => r.ref)).toEqual(['coffee-mug@1']);
   });
 
   it('is empty without a listing or when nothing is held', () => {
-    expect(pendingWidgets(null)).toEqual([]);
     expect(pendingRuntimes(null)).toEqual([]);
-    expect(pendingWidgets(listing())).toEqual([]);
     expect(pendingRuntimes(listing())).toEqual([]);
-    expect(approvalBannerText([], [])).toBeNull();
+    expect(approvalBannerText([])).toBeNull();
   });
 
-  it('names the held widget and runtime in one sentence', () => {
-    const s = listing([heldWidget()], [heldRuntime()]);
-    expect(approvalBannerText(pendingWidgets(s), pendingRuntimes(s))).toBe(
-      'fig-mug and coffee-mug@1 are waiting for approval. The article shows their posters instead.',
-    );
-  });
-
-  it('uses the singular form for one held item', () => {
-    expect(approvalBannerText([{ id: 'fig-mug' }], [])).toBe(
-      'fig-mug is waiting for approval. The article shows its poster instead.',
-    );
-    expect(approvalBannerText([], [{ ref: 'coffee-mug@1' }])).toBe(
+  it('uses the singular form for one held runtime', () => {
+    expect(approvalBannerText([{ ref: 'coffee-mug@1' }])).toBe(
       'coffee-mug@1 is waiting for approval. The article shows its poster instead.',
     );
   });
 
-  it('joins three held items with commas and and', () => {
-    expect(approvalBannerText([{ id: 'a' }, { id: 'b' }], [{ ref: 'c@1' }])).toBe(
-      'a, b and c@1 are waiting for approval. The article shows their posters instead.',
+  it('names two held runtimes with and, three with commas and and', () => {
+    const html = heldRuntime({ runtime: runtimeInfo({ reference: 'html:widgets/mug' }) });
+    expect(approvalBannerText(pendingRuntimes(listing([heldRuntime(), html])))).toBe(
+      'coffee-mug@1 and html:widgets/mug are waiting for approval. The article shows their posters instead.',
     );
+    expect(approvalBannerText([{ ref: 'a@1' }, { ref: 'b@1' }, { ref: 'c@1' }])).toBe(
+      'a@1, b@1 and c@1 are waiting for approval. The article shows their posters instead.',
+    );
+  });
+});
+
+describe('origin lines', () => {
+  it('names each directive with origins, nothing when none', () => {
+    expect(originLines(NO_ORIGINS)).toEqual([]);
+    expect(originLines({ ...NO_ORIGINS, connectDomains: ['https://a.example'] })).toEqual([
+      'connect: https://a.example',
+    ]);
   });
 });

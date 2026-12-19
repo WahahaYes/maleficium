@@ -4,8 +4,8 @@
 //! `bind={<local>=<name>}` exports a widget's own param when `local` is one
 //! of its runtime's `params`, joins selection `name` when `local` is one of
 //! its runtime's `selections`, and follows param `name` otherwise; only the
-//! runtime tells which. Author html has no runtime: every bind of its
-//! follows a param, read-only. [`settle`] decides it for the whole document, once: the
+//! runtime tells which (an html folder's declares neither, so each of its
+//! binds follows a param, read-only). [`settle`] decides it for the whole document, once: the
 //! exporter runs it over the runtimes it will run, and the compile's
 //! diagnostics over the runtimes installed, so a mistake shows in the editor
 //! before an export refuses it.
@@ -34,8 +34,6 @@ pub enum Runs<'a> {
     Poster,
     /// Its manifest cannot be read here (compiling, not installed).
     Unknown,
-    /// Author html: it runs, and follows the params it binds.
-    Html,
 }
 
 /// The settled params.
@@ -137,27 +135,17 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
         })
         .collect();
     for (w, runs) in widgets {
-        let live = match runs {
-            Runs::Live(m) => Some(*m),
-            Runs::Html => None,
-            Runs::Poster | Runs::Unknown => continue,
-        };
+        let Runs::Live(m) = runs else { continue };
         let mut kept = Map::new();
         for b in &w.binds {
-            if live.is_some_and(|m| m.selections.contains_key(&b.local)) {
+            if m.selections.contains_key(&b.local) {
                 continue;
             }
             if kinds.contains_key(b.param.as_str()) {
-                return Err(match live {
-                    Some(_) => format!(
-                        "widget {}: binds selection `{}` under `{}`, which its runtime does not declare as a selection",
-                        w.id, b.param, b.local
-                    ),
-                    None => format!(
-                        "widget {}: binds selection `{}`, and author html reads params only",
-                        w.id, b.param
-                    ),
-                });
+                return Err(format!(
+                    "widget {}: binds selection `{}` under `{}`, which its runtime does not declare as a selection",
+                    w.id, b.param, b.local
+                ));
             }
             if params.contains_key(&b.param) {
                 kept.insert(b.local.clone(), b.param.clone().into());
@@ -243,6 +231,7 @@ pub fn check_compiled(
     let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
     let text = std::fs::read_to_string(crate::widgets::sidecar_file(&o)).ok()?;
     let paper = crate::widgets::parse_sidecar(&text).ok()?.params;
+    let users = crate::widget_approval::runtime_users(&list.widgets);
     let manifests: Vec<Option<RuntimeManifest>> = list
         .widgets
         .iter()
@@ -251,7 +240,8 @@ pub fn check_compiled(
             match w.kind.builtin() {
                 Some(_) => crate::builtins::by_ref(r).map(|b| b.manifest.clone()),
                 None => {
-                    crate::widget_approval::snapshot_runtime(cx, root_id, r)
+                    let origins = users.get(r).map(|u| u.origins.clone()).unwrap_or_default();
+                    crate::widget_approval::snapshot_runtime(cx, root_id, r, &origins)
                         .ok()?
                         .manifest
                 }
@@ -264,7 +254,6 @@ pub fn check_compiled(
         .zip(&manifests)
         .map(|(w, m)| match m {
             Some(m) => (w, Runs::Live(m)),
-            None if w.kind == crate::widgets::WidgetType::Html => (w, Runs::Html),
             None => (w, Runs::Unknown),
         })
         .collect();

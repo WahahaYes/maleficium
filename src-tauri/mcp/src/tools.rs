@@ -521,7 +521,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each html widget and runtime so you can ask the user about all of them at once; `check` reports whether one widget may run: first what the export would refuse about its sources and options, then the approval of its html folder or custom runtime. Read-only: only the user approves, in the app's View > Widgets.",
+        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each custom runtime (a package, or an html folder as html:<folder>) so you can ask the user about all of them at once; `check` reports whether one widget may run: first what the export would refuse about its sources and options, then the approval of its runtime. Read-only: only the user approves, in the app's View > Widgets.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -563,9 +563,8 @@ impl Maleficium {
                 }
                 let s = core::widget_approval::widgets_status(&self.cx, &p.root_id, &p.main_rel)?;
                 let changed: Vec<_> = s
-                    .widgets
+                    .runtimes
                     .iter()
-                    .chain(s.runtimes.iter())
                     .filter_map(|w| {
                         core::widget_approval::digest_changed_event(
                             &p.root_id,
@@ -590,15 +589,12 @@ impl Maleficium {
                     .find(|w| w.id == widget)
                     .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
                 // What the export would refuse comes first, in its words.
-                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, w)?;
+                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, &list.widgets, w)?;
                 let status = match (w.kind, &w.runtime) {
                     (core::widgets::WidgetType::Custom, Some(r)) => {
-                        let users: Vec<String> = list
-                            .widgets
-                            .iter()
-                            .filter(|u| u.runtime.as_ref() == Some(r))
-                            .map(|u| u.id.clone())
-                            .collect();
+                        let users = core::widget_approval::runtime_users(&list.widgets)
+                            .remove(r)
+                            .unwrap_or_default();
                         let checked =
                             core::widget_approval::check_runtime(&self.cx, &p.root_id, r, &users)?;
                         checked
@@ -606,17 +602,9 @@ impl Maleficium {
                             .ok_or_else(|| checked.snapshot.invalid.clone().unwrap_or_default())?
                     }
                     _ => {
-                        let target = core::widget_approval::WidgetTarget::of(
-                            &p.main_rel,
-                            w,
-                        )?
-                        .ok_or_else(|| {
-                            format!(
-                                "widget {widget} runs a first-party runtime: it needs no approval"
-                            )
-                        })?;
-                        core::widget_approval::check_widget_approval(&self.cx, &p.root_id, &target)?
-                            .status
+                        return Err(format!(
+                            "widget {widget} runs a first-party runtime: it needs no approval"
+                        ));
                     }
                 };
                 if let Some(e) = core::widget_approval::digest_changed_event(
@@ -772,12 +760,14 @@ impl Maleficium {
                 &p.reference,
                 p.replace.unwrap_or(false),
             )?;
-            let status =
-                core::widget_approval::check_runtime(&self.cx, &p.root_id, &p.reference, &[])?
-                    .status
-                    .ok_or_else(|| {
-                        format!("{} installed but does not read as a runtime", p.reference)
-                    })?;
+            let status = core::widget_approval::check_runtime(
+                &self.cx,
+                &p.root_id,
+                &p.reference,
+                &core::widget_approval::Users::default(),
+            )?
+            .status
+            .ok_or_else(|| format!("{} installed but does not read as a runtime", p.reference))?;
             let next = core::runtime_author::after_install(&p.reference, &status);
             Ok(Json(RuntimeInstallOut {
                 reference: done.reference,

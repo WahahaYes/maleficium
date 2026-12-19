@@ -1129,6 +1129,79 @@ pub fn check_package(
     Ok(m)
 }
 
+// ---- html folders -------------------------------------------------------------
+
+/// The ref prefix of an html folder's runtime: `html:<folder>`.
+pub const HTML_PREFIX: &str = "html:";
+
+/// The folder an html folder's runtime ref names, without a trailing
+/// slash, or `None` for any other ref.
+pub fn html_folder(reference: &str) -> Option<&str> {
+    reference
+        .strip_prefix(HTML_PREFIX)
+        .map(|f| f.trim_end_matches('/'))
+        .filter(|f| !f.is_empty())
+}
+
+/// The runtime of an html folder: its files run as they are, from
+/// `index.html`, with no params, kit or sources, under the origins its
+/// `widget.json` and its widgets' `framedomains=`/`resourcedomains=`
+/// declare. Those two options are the PDF's only: the runtime never sees
+/// them.
+pub fn anonymous(
+    folder: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    origins: WidgetCsp,
+) -> Result<RuntimeManifest, String> {
+    let name = format!("{HTML_PREFIX}{folder}");
+    if !files.contains_key(crate::bundle::fold::ENTRY) {
+        return Err(format!(
+            "runtime {name}: {} is missing",
+            crate::bundle::fold::ENTRY
+        ));
+    }
+    let origin_option = OptionSpec {
+        kind: OptionType::String,
+        default: None,
+        description: None,
+        choices: None,
+        minimum: None,
+        maximum: None,
+        max_length: None,
+        format: None,
+        pdf: true,
+    };
+    Ok(RuntimeManifest {
+        title: folder.to_string(),
+        name,
+        version: String::new(),
+        description: String::new(),
+        authors: Vec::new(),
+        license: String::new(),
+        sources: BTreeMap::new(),
+        options: Some(OptionsSchema {
+            kind: "object".to_string(),
+            additional_properties: false,
+            properties: origins::ORIGIN_OPTIONS
+                .iter()
+                .map(|k| (k.to_string(), origin_option.clone()))
+                .collect(),
+        }),
+        capabilities: Capabilities {
+            webgl: false,
+            wasm: false,
+            players: Vec::new(),
+        },
+        origins,
+        vendored: Vec::new(),
+        poster: PosterStrategy::Render,
+        kit: None,
+        params: BTreeMap::new(),
+        selections: BTreeMap::new(),
+        extends: None,
+    })
+}
+
 // ---- binding a widget -------------------------------------------------------
 
 /// One widget bound to its runtime: its sources under their role keys (a

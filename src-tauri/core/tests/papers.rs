@@ -8,8 +8,8 @@
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::widget_approval::{
-    RuntimeDecision, RuntimeDecisionParams, WidgetApprovalStatus, check_runtime, decide_runtime,
-    widgets_status,
+    RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, check_runtime,
+    decide_runtime, widgets_status,
 };
 use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
 use maleficium_core::{Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of};
@@ -118,9 +118,9 @@ fig-chart-split chart chart@1 fig:chart-split
 fig-chart-styled chart chart@1 fig:chart-styled
 fig-plotly-tradeoff plotly plotly@1 fig:plotly-tradeoff
 fig-plotly-latency plotly plotly@1 fig:plotly-latency
-fig-html html - fig:html
-fig-bridge html - fig:bridge
-fig-framed html - fig:framed
+fig-html custom html:widgets/demo fig:html
+fig-bridge custom html:widgets/bridge fig:bridge
+fig-framed custom html:widgets/framed fig:framed
 fig-wave custom wave@1 fig:wave
 chart-bare chart chart@1 -
 chart-inline chart chart@1 -
@@ -149,8 +149,7 @@ const PG_LIST: &str = r##"{
 "fig-smooth": {"sources": [{"role": "data", "path": "data/loss.csv"}]},
 "fig-kernel": {"sources": [{"role": "spec", "path": "charts/kernel.vl.json"}]},
 "fig-lag": {"sources": []},
-"fig-html": {"sources": [{"role": "bundle", "path": "widgets/demo/"}], "csp": {"connectDomains": ["https://example.org"], "resourceDomains": [], "frameDomains": []}},
-"fig-framed": {"csp": {"connectDomains": [], "resourceDomains": ["https://cdn.example.org"], "frameDomains": ["https://example.org"]}},
+"fig-html": {"sources": []},
 "fig-bridge": {"poster": "figures/bridge-poster.png"},
 "chart-bare": {"label": null},
 "chart-inline": {"label": null},
@@ -452,16 +451,8 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
     }
 
-    // The declared frame origins reach the widget list, each widget its own.
-    let origins: Vec<_> = list(cx, "html-origins.tex")
-        .map(|l| l.widgets)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|w| w.csp.map(|p| p.frame_domains))
-        .collect();
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
-    check! {c, "the widget list carries each widget's own declared origins", origins == want, origins}
-    let st = widgets_status(cx, IP, path("html-origins.tex")).map(|s| s.widgets);
+    let st = widgets_status(cx, IP, path("html-origins.tex")).map(|s| s.runtimes);
     let awaiting: Vec<_> = st
         .iter()
         .flatten()
@@ -472,11 +463,11 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
             WidgetApprovalStatus::Approved(_) => None,
         })
         .collect();
-    check! {c, "both html widgets await approval with their own declared origins", awaiting == want, st}
+    check! {c, "both html folders await approval with their own declared origins", awaiting == want, st}
 
     // The user approves the runtimes the live papers run; bad-cdn@1 cannot be.
     for (r, _, rel) in RUNTIMES.into_iter().filter(|x| !x.2.is_empty()) {
-        let d = check_runtime(cx, IP, r, &[]).and_then(|k| {
+        let d = check_runtime(cx, IP, r, &Users::default()).and_then(|k| {
             let p = RuntimeDecisionParams {
                 root_id: IP.into(),
                 main_rel: rel.into(),
@@ -600,7 +591,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     check! {c, "sidecar widget ids", ids == want_ids, ids}
     let mut runtimes: Vec<&str> = records.iter().map(|w| w[3]).collect();
     runtimes.sort();
-    check! {c, "sidecar runtimes", runtimes == ["", "chart@1", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
+    check! {c, "sidecar runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
     check! {c, "sidecar alts are non-empty", records.iter().all(|w| w.get(10).is_some_and(|a| !a.trim().is_empty())), records}
     let float = |id: &str| by_id.get(id).map(|w| (w[4], w[5]));
     check! {c, "post-caption float captures label and figure", float("fig-mesh") == Some(("fig:mesh", "1")), float("fig-mesh")}
@@ -640,9 +631,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
             .iter()
             .any(|o| o.key == "pdfrows" && o.value == "2")
     });
-    let demo = wby
-        .get("fig-demo")
-        .is_some_and(|d| d.sources.first().is_some_and(|s| s.role == "bundle"));
+    let demo = wby.get("fig-demo").is_some_and(|d| d.sources.is_empty());
     check! {c, "widget sources and options are typed", mesh && rows && demo, wby}
     let clip = wby.get("fig-clip");
     check! {c, "pre-caption widget takes its float's label and figure number", clip.is_some_and(|w| w.label.as_deref() == Some("fig:clip") && w.figure.as_deref() == Some("2")), clip}
@@ -774,7 +763,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
         .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
-    check! {c, "playground: the widget list covers all seven types", types.into_iter().eq(["chart", "custom", "html", "model", "plotly", "table", "video"]), wl}
+    check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: the widget list follows the pdf, page by page, with well-formed rects", wl.is_sorted_by_key(|w| w.page) && wl.iter().all(|w| w.page >= 1 && w.rect.x0 < w.rect.x1 && w.rect.y0 < w.rect.y1), wl}
     let by: HashMap<&str, serde_json::Value> = wl
         .iter()
@@ -834,12 +823,20 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         "fig-html",
     ];
     check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
-    let csp: Vec<&str> = by
-        .iter()
-        .filter(|(_, w)| !w["csp"].is_null())
-        .map(|(id, _)| *id)
+    let declaring: Vec<String> = widgets_status(cx, "pg", path("main.tex"))
+        .map(|s| s.runtimes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| match s {
+            WidgetApprovalStatus::Approved(a) => {
+                (a.declared_origins != Default::default()).then_some(a.widget)
+            }
+            WidgetApprovalStatus::ApprovalRequired(r) => {
+                (r.declared_origins != Default::default()).then_some(r.widget)
+            }
+        })
         .collect();
-    check! {c, "playground: origins stay with the widgets that declare them", csp.len() == 2, csp}
+    check! {c, "playground: origins stay with the html folders that declare them", declaring.len() == 2, declaring}
     let camera = by.get("fig-model-pose").and_then(|w| {
         w["options"]
             .as_array()?

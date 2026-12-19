@@ -13,11 +13,12 @@
 //! Widgets are folded into one inline document each in every profile (the
 //! 2026-09-30 browser export spike): see [`fold`].
 //!
-//! A custom runtime widget exports live only when its project copy
-//! (`runtimes/<ref>/`) is valid, binds, and is approved; otherwise it
-//! exports as its poster with a note, and the export says why. The export
-//! never asks: it judges and falls back. The browser preview runs custom
-//! runtimes without the approval gate, as it does html widgets.
+//! A custom runtime widget (a package under `runtimes/<ref>/`, or an html
+//! folder) exports live unless its runtime is missing, invalid or revoked;
+//! then it exports as its poster with a note, and the export says why. The
+//! export never asks: it judges and falls back. The browser preview runs
+//! custom runtimes without the approval gate; the in-app article holds back
+//! the unapproved ones for approval.
 
 mod flags;
 pub(crate) mod fold;
@@ -131,7 +132,7 @@ pub struct ArticleAnchor {
 }
 
 /// The in-app article: the single-file reader page's bytes (its own CSP
-/// meta intact) with unapproved html widgets held back, plus the heading
+/// meta intact) with unapproved custom runtimes held back, plus the heading
 /// anchors the editor-to-article sync scrolls to.
 #[derive(Debug)]
 pub struct ArticleView {
@@ -600,26 +601,27 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 }
 
 /// What the export would refuse about runtime widget `w` of `main_rel`'s
-/// last compile, in the export's own words: its record bound to its runtime
-/// (a built-in, or a custom one the project installs and that parses; a
-/// missing or invalid one exports as its poster, so it binds nothing here),
-/// every bound file a regular file inside the project, within its role's
-/// cap for a custom runtime, and a built-in's `remote=` an https url whose
-/// declared `sha256=` its local copy matches. Html widgets and widgets
+/// last compile (whose widgets are `list`), in the export's own words: its
+/// record bound to its runtime (a built-in, or a custom one that is there
+/// and valid; a missing or invalid one exports as its poster, so it binds
+/// nothing here), every bound file a regular file inside the project,
+/// within its role's cap for a custom runtime, and a built-in's `remote=`
+/// an https url whose declared `sha256=` its local copy matches. Widgets
 /// without a runtime pass.
 pub fn check_widget(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
+    list: &[Widget],
     w: &Widget,
 ) -> Result<(), String> {
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
     };
     let (m, custom) = match w.kind {
-        WidgetType::Html => return Ok(()),
-        WidgetType::Custom => match crate::widget_approval::snapshot_runtime(cx, root_id, r)
-            .ok()
+        WidgetType::Custom => match crate::widget_approval::runtime_users(list)
+            .get(r)
+            .and_then(|u| crate::widget_approval::snapshot_runtime(cx, root_id, r, &u.origins).ok())
             .and_then(|s| s.manifest)
         {
             Some(m) => (m, true),
@@ -674,7 +676,7 @@ pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Vec<
     list.widgets
         .iter()
         .filter_map(|w| {
-            check_widget(cx, root_id, main_rel, w)
+            check_widget(cx, root_id, main_rel, &list.widgets, w)
                 .err()
                 .map(|e| (w.id.clone(), e))
         })
@@ -696,8 +698,8 @@ struct Plan<'a> {
     warnings: Vec<BundleWarning>,
     /// Whether custom runtimes are judged (export) or not (preview).
     gate: Gate,
-    /// The widgets using each custom runtime, in document order.
-    users: BTreeMap<String, Vec<String>>,
+    /// The widgets using each custom runtime.
+    users: BTreeMap<String, crate::widget_approval::Users>,
     /// Each custom runtime read and judged once per export.
     runtimes: BTreeMap<String, std::rc::Rc<RuntimeUse>>,
     /// The manifest's `runtimes` map: every runtime a live widget runs.
@@ -724,16 +726,15 @@ struct Plan<'a> {
     players: BTreeSet<crate::runtimes::Player>,
     /// The note a fallback widget's figure carries, by widget id.
     notes: BTreeMap<String, String>,
-    /// Html widgets the in-app article holds back for approval, by widget
-    /// id. Exports and the browser preview never gate html widgets; the
-    /// article view does.
+    /// Widgets the in-app article holds back for approval, by widget id:
+    /// their runtime is not approved.
     gated: BTreeSet<String>,
 }
 
-/// Whether an export judges custom runtimes against the approval store,
-/// runs them unjudged (the browser preview, as html widgets), or renders
-/// the in-app article (judged runtimes, plus html widgets held back for
-/// approval).
+/// Whether an export judges custom runtimes against the approval store
+/// (running all but the revoked), runs them unjudged (the browser
+/// preview), or renders the in-app article (only approved runtimes run; the
+/// others are held back for approval).
 #[derive(Clone, Copy)]
 enum Gate {
     Approvals,
@@ -828,8 +829,10 @@ impl Plan<'_> {
                 crate::widget_approval::check_runtime(self.cx, self.root_id, r, &users)
                     .map(|c| (c.snapshot, c.status))
             }
-            Gate::Preview => crate::widget_approval::snapshot_runtime(self.cx, self.root_id, r)
-                .map(|s| (s, None)),
+            Gate::Preview => {
+                crate::widget_approval::snapshot_runtime(self.cx, self.root_id, r, &users.origins)
+                    .map(|s| (s, None))
+            }
         };
         let used = match checked {
             Err(_) => RuntimeUse::Unusable(Fallback::Missing),
@@ -859,8 +862,8 @@ impl Plan<'_> {
                         }
                         // Approval gates running a runtime inside the app, not
                         // what an export ships: the reader's sandbox holds a
-                        // live widget either way, as it does an html widget. A
-                        // revoked runtime stays a poster, the author's own no.
+                        // live widget either way. A revoked runtime stays a
+                        // poster, the author's own no.
                         (Gate::Approvals, _) => None,
                         (_, _) => Some(Fallback::Unapproved),
                     };
@@ -1020,10 +1023,7 @@ fn json_number_or_string(v: &str) -> Value {
 pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
     w.options
         .iter()
-        .filter(|o| {
-            !matches!(o.key.as_str(), "remote" | "sha256" | "inline")
-                && !crate::runtimes::origins::ORIGIN_OPTIONS.contains(&o.key.as_str())
-        })
+        .filter(|o| !matches!(o.key.as_str(), "remote" | "sha256" | "inline"))
         .map(|o| (o.key.clone(), json_number_or_string(&o.value)))
         .collect()
 }
@@ -1113,11 +1113,10 @@ fn warn_folded(p: &mut Plan, who: &str, sep: &str, folded: &fold::Folded, hint: 
     }
 }
 
-/// A runtime's widget document: a built-in's host under the widget policy,
-/// or a custom package's judged snapshot folded with its own policy (only a
-/// runtime that declared capabilities.wasm carries 'wasm-unsafe-eval') and
-/// its licences. The snapshot's files are folded, never a second read of
-/// the folder.
+/// A custom runtime's widget document: its judged snapshot folded with its
+/// own policy (the origins it declares, and 'wasm-unsafe-eval' only when
+/// it declared capabilities.wasm) and its licences, when it has one. The
+/// snapshot's files are folded, never a second read of the folder.
 fn custom_document(
     p: &mut Plan,
     id: &str,
@@ -1133,10 +1132,19 @@ fn custom_document(
         .collect();
     let folded = fold::fold_bundle(
         &fold_input,
-        &fold::widget_policy_for(None, m.capabilities.wasm),
+        &fold::widget_policy_for(Some(&m.origins), m.capabilities.wasm),
     )
     .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
-    warn_folded(p, &format!("widget {id}: runtime {r}"), " ", &folded, "");
+    warn_folded(
+        p,
+        &format!("widget {id}: runtime {r}"),
+        " ",
+        &folded,
+        " unless the runtime declares the origin",
+    );
+    if m.license.is_empty() {
+        return Ok(folded.html);
+    }
     Ok(folded.html + &licence_block(m, &snap.files))
 }
 
@@ -1178,6 +1186,14 @@ fn plan_runtime(
     let bound = crate::runtimes::bind(w, m)?;
     if let Some(why) = custom.and_then(|v| v.verdict.as_ref()) {
         p.fall_back(&r, &id, why.clone());
+        // The in-app article offers approval in place of the note.
+        if matches!(p.gate, Gate::Article) && *why == Fallback::Unapproved {
+            p.notes.insert(
+                id.clone(),
+                "This interactive figure needs your approval before it runs here.".to_string(),
+            );
+            p.gated.insert(id.clone());
+        }
         return Ok((None, None, Vec::new()));
     }
     p.live.insert(id.clone(), m.clone());
@@ -1238,20 +1254,21 @@ fn plan_runtime(
         ),
         (None, None) => unreachable!("a live widget has a runtime"),
     };
-    p.runtime_entries.insert(
-        r.clone(),
-        json!({
-            "name": m.name,
-            "version": m.version,
-            "builtin": builtin.is_some(),
-            "digest": digest,
-            "license": m.license,
-            "capabilities": capabilities_json(&m.capabilities),
-            "vendored": m.vendored.iter().map(|v| json!({
-                "name": v.name, "version": v.version, "license": v.license
-            })).collect::<Vec<_>>(),
-        }),
-    );
+    let mut entry = json!({
+        "name": m.name,
+        "version": m.version,
+        "builtin": builtin.is_some(),
+        "digest": digest,
+        "capabilities": capabilities_json(&m.capabilities),
+        "vendored": m.vendored.iter().map(|v| json!({
+            "name": v.name, "version": v.version, "license": v.license
+        })).collect::<Vec<_>>(),
+    });
+    // An html folder declares no licence.
+    if !m.license.is_empty() {
+        entry["license"] = m.license.clone().into();
+    }
+    p.runtime_entries.insert(r.clone(), entry);
     Ok((Some(doc), Some(bound.options), kit))
 }
 
@@ -1333,55 +1350,14 @@ fn plan_widget(
     }
 
     let mut sources = Map::new();
-    // A widget's declared origins come from the snapshot whose files are
-    // folded, never from an earlier read: the policy and the code match.
-    let mut csp: Option<crate::widgets::WidgetCsp> = None;
-    // A live runtime widget's bound options.
-    let mut bound_options: Option<Map<String, Value>> = None;
-    let mut widget_kit: Vec<String> = Vec::new();
-
-    let doc: Option<String> = if w.kind == WidgetType::Html {
-        let target = crate::widget_approval::WidgetTarget::of(p.main_rel, w)?
-            .ok_or_else(|| format!("widget {id}: an html widget has no bundle folder"))?;
-        let snap = crate::widget_approval::snapshot(p.cx, p.root_id, &target)?;
-        csp = (!snap.origins.is_empty()).then(|| snap.origins.clone());
-        let policy = fold::widget_policy(csp.as_ref());
-        let folded =
-            fold::fold_bundle(&snap.files, &policy).map_err(|e| format!("widget {id}: {e}"))?;
-        warn_folded(
-            p,
-            &format!("widget {id}"),
-            ": ",
-            &folded,
-            " unless widget.json declares the origin",
-        );
-        // The in-app article holds back what the user has not approved: the
-        // figure keeps its poster with an approval affordance, and the folded
-        // document is left out. Exports and the browser preview run it.
-        let held_back = match p.gate {
-            Gate::Article => {
-                crate::widget_approval::check_widget_approval(p.cx, p.root_id, &target)
-                    .map(|c| !c.status.is_approved())
-                    .unwrap_or(true)
-            }
-            _ => false,
-        };
-        if held_back {
-            p.notes.insert(
-                id.clone(),
-                "This interactive figure needs your approval before it runs here.".to_string(),
-            );
-            p.gated.insert(id.clone());
-            None
-        } else {
-            Some(folded.html)
-        }
-    } else {
-        let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
-        bound_options = options;
-        widget_kit = kit;
-        doc
-    };
+    let (doc, bound_options, widget_kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
+    // A live widget's declared origins are its runtime's, from the snapshot
+    // whose files are folded: the policy and the code match.
+    let csp = p
+        .live
+        .get(&id)
+        .map(|m| m.origins.clone())
+        .filter(|o| !o.is_empty());
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
         .then(|| format!("widgets/{id}/index.html"));
 
@@ -1391,9 +1367,7 @@ fn plan_widget(
         "type".into(),
         serde_json::to_value(w.kind).map_err(|e| e.to_string())?,
     );
-    if w.kind != WidgetType::Html {
-        j.insert("runtime".into(), w.runtime.clone().into());
-    }
+    j.insert("runtime".into(), w.runtime.clone().into());
     if let Some(e) = entry {
         j.insert("entry".into(), e.into());
     }
@@ -1413,25 +1387,15 @@ fn plan_widget(
     }
     j.insert("poster".into(), poster_key.into());
     j.insert("alt".into(), w.alt.clone().into());
-    if w.kind != WidgetType::Html {
-        j.insert("sources".into(), Value::Object(sources));
-    }
-    if w.kind != WidgetType::Html {
-        match bound_options {
-            Some(o) => {
-                j.insert("options".into(), Value::Object(o));
-            }
-            None => {
-                let r = w.runtime.as_deref().unwrap_or("");
-                let why = p.fallbacks.get(r).map_or("", |(f, _)| f.name());
-                j.insert("fallback".into(), why.into());
-            }
+    j.insert("sources".into(), Value::Object(sources));
+    match bound_options {
+        Some(o) => {
+            j.insert("options".into(), Value::Object(o));
         }
-    } else {
-        // Author HTML binds to no runtime.json: its options pass as written.
-        let opts = runtime_options(w);
-        if !opts.is_empty() {
-            j.insert("options".into(), Value::Object(opts));
+        None => {
+            let r = w.runtime.as_deref().unwrap_or("");
+            let why = p.fallbacks.get(r).map_or("", |(f, _)| f.name());
+            j.insert("fallback".into(), why.into());
         }
     }
     if let Some(c) = &csp {
@@ -1566,20 +1530,17 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
     validate_kit(m, &widgets, profile)?;
     // Runtimes: every live runtime widget's runtime is listed and every
     // listed runtime is run by a live widget; a listed runtime's name and
-    // major match its ref; a built-in is flagged, known to this build and
-    // runs widgets of its own kind, a package runs custom widgets under a
-    // name no built-in takes; a fallback widget carries nothing to run; no
-    // custom widget declares origins.
+    // major match its ref (an html folder's name is its ref); a built-in is
+    // flagged, known to this build and runs widgets of its own kind, a
+    // custom runtime runs custom widgets under a name no built-in takes; a
+    // fallback widget carries nothing to run.
     let runtimes = m["runtimes"].as_object().cloned().unwrap_or_default();
     let mut used = BTreeSet::new();
-    for w in widgets.iter().filter(|w| w["type"] != "html") {
+    for w in &widgets {
         let id = w["id"].as_str().unwrap_or("");
         let kind = w["type"].as_str().unwrap_or("");
         let r = w["runtime"].as_str().unwrap_or("");
         let custom = kind == "custom";
-        if custom && w.get("csp").is_some() {
-            return Err(format!("custom widget {id} declares a csp"));
-        }
         if w.get("fallback").is_some() {
             let empty = w["sources"].as_object().is_some_and(|s| s.is_empty());
             if !empty || w.get("entry").is_some() || w.get("options").is_some() {
@@ -1614,11 +1575,16 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             .as_str()
             .and_then(|v| v.split('.').next())
             .unwrap_or("");
-        let named = format!("{}@{major}", e["name"].as_str().unwrap_or(""));
+        let name = e["name"].as_str().unwrap_or("");
+        let named = if crate::runtimes::html_folder(r).is_some() {
+            name.to_string()
+        } else {
+            format!("{name}@{major}")
+        };
         let known = if e["builtin"] == true {
             crate::builtins::by_ref(r).is_some()
         } else {
-            crate::runtimes::valid_ref(r)
+            crate::runtimes::valid_ref(r) || crate::runtimes::html_folder(r).is_some()
         };
         if !known || named != *r {
             return Err(format!(
@@ -1660,7 +1626,7 @@ fn validate_kit(m: &Value, widgets: &[Value], profile: &str) -> Result<(), Strin
         let Some(list) = w.get("kit").and_then(Value::as_array) else {
             continue;
         };
-        if w["type"] == "html" || w.get("fallback").is_some() {
+        if w.get("fallback").is_some() {
             return Err(format!("widget {id} runs no runtime but lists kit modules"));
         }
         let mut seen = BTreeSet::new();
@@ -2124,7 +2090,7 @@ pub fn export_bundle(
 
 /// The browser preview: the single-file bundle of `main_rel`'s last compile.
 /// The caller decides whether to open it. The preview runs custom runtimes
-/// unjudged, as it runs html widgets: the approval gate applies to exports
+/// unjudged: the approval gate applies to exports and the in-app article
 /// only.
 pub fn preview_bundle(
     cx: &Core,
@@ -2136,8 +2102,8 @@ pub fn preview_bundle(
 
 /// The in-app article: the single-file bundle of `main_rel`'s last compile,
 /// beside the browser previews but separate from them. Unlike the browser
-/// preview, the approval gate applies: custom runtimes are judged and
-/// unapproved html widgets are held back to their posters.
+/// preview, the approval gate applies: custom runtimes are judged and the
+/// unapproved ones are held back to their posters.
 pub fn article_page(
     cx: &Core,
     root_id: &str,
@@ -2294,11 +2260,7 @@ fn export_inner(
         notes: BTreeMap::new(),
         gated: BTreeSet::new(),
     };
-    for w in list.widgets.iter().filter(|w| w.kind == WidgetType::Custom) {
-        if let Some(r) = &w.runtime {
-            plan.users.entry(r.clone()).or_default().push(w.id.clone());
-        }
-    }
+    plan.users = crate::widget_approval::runtime_users(&list.widgets);
     // The author's reader stylesheet comes after the theme's tokens and the
     // reader's own rules, so it can restyle both; refused, the page keeps
     // the theme alone.
@@ -2362,7 +2324,6 @@ fn export_inner(
             .iter()
             .map(|w| match plan.live.get(&w.id) {
                 Some(m) => (w, Runs::Live(m)),
-                None if w.kind == WidgetType::Html => (w, Runs::Html),
                 None => (w, Runs::Poster),
             })
             .collect();

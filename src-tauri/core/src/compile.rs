@@ -260,7 +260,7 @@ pub fn report(
     })
 }
 
-/// One `widget.approval-required` event per html widget the finished
+/// One `runtime.approval-required` event per custom runtime the finished
 /// compile found waiting for the user.
 fn approval_events(
     cx: &Core,

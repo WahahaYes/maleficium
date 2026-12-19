@@ -174,8 +174,8 @@ pub struct CompileLine {
 /// why there is none. `missing` names the dependency the run lacked, and is
 /// also set beside a pdf when the pinned bundle changed under it. `message`
 /// is the human-readable failure, empty on success. `approvals` are the
-/// `widget.approval-required` events of the html widgets the compile found
-/// waiting for the user, for the window to publish on its bus.
+/// `runtime.approval-required` events of the custom runtimes the compile
+/// found waiting for the user, for the window to publish on its bus.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileReport {
@@ -203,11 +203,11 @@ pub enum ExportKind {
     Zip,
 }
 
-/// Why an html widget is not approved to run.
+/// Why a custom runtime is not approved to run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum WidgetApprovalCause {
-    /// The user never approved this widget folder in this project.
+    /// The user never approved this runtime in this project.
     NeverApproved,
     /// Its content changed since the user approved it.
     ChangedSinceApproval,
@@ -710,25 +710,8 @@ pub enum AppEvent {
         main: Utf8UnixPathBuf,
         error: String,
     },
-    /// The user approved an html widget folder at this content digest.
-    #[serde(rename = "widget.approved")]
-    WidgetApproved {
-        root_id: String,
-        #[schemars(with = "String")]
-        #[ts(as = "String")]
-        path: Utf8UnixPathBuf,
-        widget: String,
-        digest: String,
-    },
-    /// The user revoked an html widget folder's approval.
-    #[serde(rename = "widget.revoked")]
-    WidgetRevoked {
-        root_id: String,
-        #[schemars(with = "String")]
-        #[ts(as = "String")]
-        path: Utf8UnixPathBuf,
-    },
-    /// An approved html widget folder no longer matches its approved digest.
+    /// An approved runtime no longer matches its approved digest (`path`:
+    /// `runtimes/<ref>` or the html folder; `widget`: its first widget).
     /// `autoApproved`: the project's auto-approval covers the change.
     #[serde(rename = "widget.digest-changed")]
     WidgetDigestChanged {
@@ -742,26 +725,10 @@ pub enum AppEvent {
         cause: WidgetApprovalCause,
         auto_approved: bool,
     },
-    /// A compile found an html widget waiting for the user's approval (never
-    /// approved, changed, revoked, or declaring origins the approval did not
-    /// cover). The window asks about it; the declared origins are the
-    /// domains the widget would be allowed to reach.
-    #[serde(rename = "widget.approval-required")]
-    WidgetApprovalRequired {
-        root_id: String,
-        #[schemars(with = "String")]
-        #[ts(as = "String")]
-        path: Utf8UnixPathBuf,
-        widget: String,
-        digest: String,
-        cause: WidgetApprovalCause,
-        connect_domains: Vec<String>,
-        resource_domains: Vec<String>,
-        frame_domains: Vec<String>,
-    },
-    /// An export found a custom runtime waiting for the user (never
-    /// approved, changed, or its licence or vendored libraries changed). The
-    /// window counts it among those waiting; `widgets` are the ids that use it.
+    /// A compile or an export found a custom runtime waiting for the user
+    /// (never approved, changed, revoked, its licence or vendored libraries
+    /// changed, or declaring origins the approval did not cover). The window
+    /// counts it among those waiting; `widgets` are the ids that use it.
     #[serde(rename = "runtime.approval-required")]
     RuntimeApprovalRequired {
         root_id: String,

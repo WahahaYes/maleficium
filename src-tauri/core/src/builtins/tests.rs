@@ -13,7 +13,7 @@ fn names() -> BTreeSet<String> {
     all().iter().map(|b| b.manifest.name.clone()).collect()
 }
 
-/// The built-in names plus the two kinds no runtime package backs.
+/// The built-in names plus the two reserved names no package may take.
 fn kinds() -> BTreeSet<String> {
     let mut k = names();
     k.extend(["html".to_string(), "custom".to_string()]);
@@ -72,7 +72,7 @@ fn vendored_versions_match_the_lockfile() {
 }
 
 #[test]
-fn reserved_names_are_the_registry_and_its_two_kinds() {
+fn reserved_names_are_the_registry_html_and_custom() {
     for k in kinds() {
         assert!(crate::runtimes::reserved_name(&k), "{k}");
         assert!(!crate::runtimes::valid_name(&k), "{k}");
@@ -101,8 +101,13 @@ fn every_kind_list_matches_the_registry() {
         .captures_iter(RHAI)
         .map(|c| c[1].to_string())
         .collect();
-    // Built-ins go through \interactiveruntime: no constructor per kind.
-    assert_eq!(rhai, unbacked, ".sty.rhai widget constructors");
+    // Built-ins go through \interactiveruntime and an html folder is a
+    // custom runtime: one constructor for every kind.
+    assert_eq!(
+        rhai,
+        ["custom".to_string()].into(),
+        ".sty.rhai widget constructors"
+    );
 
     // vite finds the runtimes the way build.rs does: by their folders.
     assert!(

@@ -76,7 +76,6 @@ params! {
     PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsStatusParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    WidgetReviewParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, widget: String },
     ExportBundleParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
     ExportCancelParams {},
     ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
@@ -162,7 +161,6 @@ operations! {
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
     WidgetsStatus via widgets_status(WidgetsStatusParams) -> WidgetsStatus,
-    WidgetReview via widget_review(WidgetReviewParams) -> Box<WidgetReview>,
     ExportBundle via export_bundle(ExportBundleParams) -> BundleExported,
     ExportCancel via export_cancel(ExportCancelParams) -> String,
     ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
@@ -307,10 +305,6 @@ fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
 /// operations of this contract (see `widget_approval`).
 fn widgets_status(cx: &Core, p: WidgetsStatusParams) -> Result<WidgetsStatus, String> {
     crate::widget_approval::widgets_status(cx, &p.root_id, &p.main_rel)
-}
-
-fn widget_review(cx: &Core, p: WidgetReviewParams) -> Result<Box<WidgetReview>, String> {
-    crate::widget_approval::review(cx, &p.root_id, &p.main_rel, &p.widget).map(Box::new)
 }
 
 fn forward_sync(cx: &Core, p: ForwardSyncParams) -> Result<ForwardHit, String> {
@@ -537,8 +531,6 @@ pub fn typescript() -> String {
         crate::widgets::Widget::decl(&cfg),
         WidgetList::decl(&cfg),
         WidgetsStatusParams::decl(&cfg),
-        WidgetReviewParams::decl(&cfg),
-        crate::widget_approval::ApprovalKind::decl(&cfg),
         crate::widget_approval::ApprovedVia::decl(&cfg),
         crate::widget_approval::VendoredId::decl(&cfg),
         crate::widget_approval::RuntimeInfo::decl(&cfg),
@@ -550,8 +542,6 @@ pub fn typescript() -> String {
         crate::widget_approval::FileChange::decl(&cfg),
         crate::widget_approval::ReviewFile::decl(&cfg),
         WidgetReview::decl(&cfg),
-        crate::widget_approval::WidgetApproveParams::decl(&cfg),
-        crate::widget_approval::WidgetRevokeParams::decl(&cfg),
         crate::widget_approval::WidgetAutoApproveParams::decl(&cfg),
         crate::widget_approval::RuntimeDecisionParams::decl(&cfg),
         crate::widgets::poster::PosterRequest::decl(&cfg),
@@ -688,7 +678,7 @@ mod tests {
         use ts_rs::TS;
         let cfg = ts_rs::Config::new().with_large_int("number");
         let ops = Request::decl(&cfg).to_lowercase();
-        assert!(ops.contains("widgetsstatus") && ops.contains("widgetreview"));
+        assert!(ops.contains("widgetsstatus"));
         for word in ["approve", "revoke", "auto", "grantwidget", "trust"] {
             assert!(!ops.contains(word), "an operation names `{word}`: {ops}");
         }

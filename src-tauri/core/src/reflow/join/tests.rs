@@ -8,8 +8,8 @@ fn span(kind: &str) -> String {
 fn sidecar(rows: &[(&str, &str)]) -> String {
     let mut s = String::from("mfw 1\n");
     for (id, kind) in rows {
-        let rt = if *kind == "html" {
-            String::new()
+        let rt = if *kind == "custom" {
+            format!("html:widgets/{id}")
         } else {
             format!("{kind}@1")
         };
@@ -60,13 +60,13 @@ fn several_widgets_join_in_document_order() {
         "<p>{}</p><p>{}</p><p>{}</p>",
         span("chart"),
         span("table"),
-        span("html")
+        span("custom")
     );
     let html = page(&body);
     let rows = [
         ("a-chart", "chart"),
         ("b-table", "table"),
-        ("c-html", "html"),
+        ("c-html", "custom"),
     ];
     let j = join_sidecar(&html, &sidecar(&rows)).unwrap();
     assert_eq!(ids(&j), ["a-chart", "b-table", "c-html"]);
@@ -146,14 +146,14 @@ fn widgets_inside_figures_nested_blocks_and_inline_markup_count() {
             "<span class=\"ltx_note ltx_role_footnote\"><span class=\"ltx_note_outer\"><span class=\"ltx_note_content\">in note {e}</span></span></span>"
         ),
         a = span("model"),
-        b = span("html"),
+        b = span("custom"),
         c = span("chart"),
         d = span("video"),
         e = span("table"),
     ));
     let rows = [
         ("a", "model"),
-        ("b", "html"),
+        ("b", "custom"),
         ("c", "chart"),
         ("d", "video"),
         ("e", "table"),
@@ -274,7 +274,7 @@ fn the_real_playground_article_and_sidecar_join() {
         span("video"),
         span("table"),
         span("chart"),
-        span("html"),
+        span("custom"),
     );
     let sc = include_str!("../../../testdata/interactive/main.mfw");
     let j = join_sidecar(&page(&body), sc).unwrap();

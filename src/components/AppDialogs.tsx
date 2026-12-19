@@ -121,8 +121,6 @@ export default function AppDialogs({
         onClose={widgets.closePanel}
         model={widgets.model}
         state={widgets.state}
-        runtimeModel={widgets.runtimeModel}
-        runtimeState={widgets.runtimeState}
       />
       {conflicts.labels.length > 0 ? (
         <ExternalChangeDialog

@@ -43,8 +43,6 @@ pub fn run() -> tauri::Result<()> {
             commands::compile::cancel_compile,
             commands::preview::preview_in_browser,
             commands::poster::render_poster,
-            commands::widget_approval::widget_approve,
-            commands::widget_approval::widget_revoke,
             commands::widget_approval::widget_auto_approve,
             commands::widget_approval::runtime_decide,
             commands::widget_approval::runtime_review
@@ -66,7 +64,7 @@ pub fn run() -> tauri::Result<()> {
 /// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
 /// given root), writes one JSON result per stdout line (`{"ok":true,
 /// "result":...}` with the outcome: `status` `rendered` and the written
-/// poster, or `approval_required` for an html widget the user has not
+/// poster, or `approval_required` for a custom runtime the user has not
 /// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
 /// at end of input: 0 when every request rendered, 1 otherwise.
 pub fn render_posters(root: &str) -> anyhow::Result<i32> {

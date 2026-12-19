@@ -150,8 +150,8 @@
     },
     "runtimes": {
       "type": "object",
-      "description": "every runtime a live widget runs, by ref, built-in or custom; omitted when none",
-      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}$" },
+      "description": "every runtime a live widget runs, by ref (<name>@<major>, or html:<folder> for an html folder), built-in or custom; omitted when none",
+      "propertyNames": { "pattern": "^(?:[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}|html:.+)$" },
       "additionalProperties": { "$ref": "#/$defs/runtime" }
     },
     "kit": {
@@ -243,7 +243,7 @@
     "runtime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version", "builtin", "digest", "license", "capabilities", "vendored"],
+      "required": ["name", "version", "builtin", "digest", "capabilities", "vendored"],
       "properties": {
         "name": { "type": "string" },
         "version": { "type": "string" },
@@ -255,7 +255,10 @@
           "$ref": "#/$defs/sha256",
           "description": "a package's approval digest, or a built-in's host document hash"
         },
-        "license": { "$ref": "#/$defs/license" },
+        "license": {
+          "$ref": "#/$defs/license",
+          "description": "absent for an html folder, which declares none"
+        },
         "capabilities": {
           "type": "object",
           "additionalProperties": false,
@@ -400,17 +403,17 @@
     "widget": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "type", "page", "rect", "poster", "alt"],
+      "required": ["id", "type", "runtime", "page", "rect", "poster", "alt", "sources"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$" },
         "type": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]{1,39}$",
-          "description": "html, custom, or the name of the built-in runtime that runs it"
+          "description": "custom, or the name of the built-in runtime that runs it"
         },
         "runtime": {
           "type": "string",
-          "description": "the runtime's ref, <name>@<major>, listed in runtimes when the widget is live; absent for html"
+          "description": "the runtime's ref, <name>@<major> or html:<folder>, listed in runtimes when the widget is live"
         },
         "fallback": {
           "enum": ["runtime-missing", "runtime-invalid", "unapproved", "revoked"],
@@ -464,21 +467,22 @@
           "type": "object",
           "description": "the runtime's options bound to its runtime.json: declared, typed and defaulted; PDF-only options left out"
         },
-        "csp": { "$ref": "#/$defs/csp" }
+        "csp": {
+          "$ref": "#/$defs/csp",
+          "description": "the origins a live custom widget's runtime declares; absent when none"
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "type": { "const": "html" } } },
-          "then": { "not": { "required": ["runtime"] } },
-          "else": {
-            "required": ["runtime", "sources"],
-            "properties": { "runtime": { "pattern": "^[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}$" } }
+          "properties": {
+            "runtime": { "pattern": "^(?:[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}|html:.+)$" }
           }
         },
         {
           "if": { "properties": { "type": { "const": "custom" } } },
-          "then": { "not": { "required": ["csp"] } },
-          "else": { "not": { "required": ["fallback"] } }
+          "else": {
+            "allOf": [{ "not": { "required": ["fallback"] } }, { "not": { "required": ["csp"] } }]
+          }
         },
         {
           "if": { "required": ["fallback"] },

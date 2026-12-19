@@ -30,25 +30,22 @@
 //! the record it is about to write matches, so an edited widget shows its
 //! placeholder until its new poster exists, never a stale one.
 //!
-//! An html widget (author code) takes part only while the user's approval
-//! covers its folder: its key is made from the approval digest of the
-//! folder, so any edit names a poster that does not exist yet, and an
-//! unapproved, revoked or changed widget gets no map entry at all, cached
-//! file or not. A custom widget takes part only while its runtime is
-//! approved, and its key is made from the runtime's digest with the same
-//! effect. The renderer checks the approval again when it runs the
-//! job (see [`super::prepare`]); the check here only decides what to ask
-//! for and what to map.
+//! A custom widget (author code) takes part only while the user's approval
+//! covers its runtime: its key is made from the runtime's digest, so any
+//! edit names a poster that does not exist yet, and an unapproved, revoked
+//! or changed runtime's widget gets no map entry at all, cached file or
+//! not. The renderer checks the approval again when it runs the job (see
+//! [`super::prepare`]); the check here only decides what to ask for and
+//! what to map.
 
 use super::{
-    CUSTOM_TIMEOUT_MS, HTML_RUNTIME, PosterOutcome, PosterRequest, PosterSource, poster_source,
-    read_sources,
+    CUSTOM_TIMEOUT_MS, PosterOutcome, PosterRequest, PosterSource, poster_source, read_sources,
 };
 use crate::Core;
 use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::theme::Theme;
-use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
+use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus};
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,9 +72,6 @@ const README_NAME: &str = "README.md";
 const MAP_EXT: &str = "map";
 /// Process start and window setup on top of the per-render limits.
 const PROCESS_SLACK_MS: u64 = 30_000;
-/// A compile's time limit for one html widget's poster: author code that
-/// never answers the snapshot request costs each compile this long.
-const HTML_TIMEOUT_MS: u64 = 5_000;
 
 /// Renders poster requests. The desktop app renders in-process; elsewhere
 /// the app binary's headless mode does ([`ProcessRenderer`]).
@@ -155,9 +149,9 @@ pub(crate) fn digest(
 }
 
 /// Whether a widget's poster can come from the cache: one the app
-/// [renders](super::renders_poster) (html only while approved, see
-/// [`keyed`]; custom only while its runtime is approved), and never when
-/// the document gives its own poster.
+/// [renders](super::renders_poster) (custom only while its runtime is
+/// approved, see [`keyed`]), and never when the document gives its own
+/// poster.
 fn auto(w: &Widget) -> bool {
     super::renders_poster(w) && !matches!(poster_source(w, None), PosterSource::Explicit(_))
 }
@@ -182,7 +176,7 @@ fn key_tokens(theme: &Theme) -> String {
 }
 
 /// The cache key of one first-party runtime widget of `main_rel`'s last
-/// compile. An html widget has none of its own: see [`html_key`].
+/// compile.
 pub fn poster_key(
     cx: &Core,
     root_id: &str,
@@ -192,12 +186,6 @@ pub fn poster_key(
 ) -> Result<String, String> {
     let kind = match w.kind {
         WidgetType::Builtin(b) => b.manifest.name.as_str(),
-        WidgetType::Html => {
-            return Err(format!(
-                "widget {}: an html widget's poster is keyed by its approval digest",
-                w.id
-            ));
-        }
         WidgetType::Custom => {
             return Err(format!(
                 "widget {}: a custom widget's poster is keyed by its runtime digest",
@@ -220,24 +208,6 @@ pub fn poster_key(
         &sources,
         &key_tokens(&w.theme_for(theme)),
     ))
-}
-
-/// The cache key of an html widget whose folder hashes to `approval_digest`
-/// (every file and the declared origins): any edit changes it.
-pub fn html_key(w: &Widget, folder: &str, approval_digest: &str, theme: &Theme) -> String {
-    let sources: Vec<KeySource> = vec![(
-        "bundle".to_string(),
-        folder.to_string(),
-        approval_digest.as_bytes().to_vec(),
-    )];
-    digest(
-        "html",
-        HTML_RUNTIME,
-        &fold::widget_policy(None),
-        &key_options(w),
-        &sources,
-        &key_tokens(&w.theme_for(theme)),
-    )
 }
 
 /// The cache key material of a custom widget judged approved on `snap`:
@@ -290,10 +260,11 @@ fn custom_material(
 
 /// How a widget stands with the cache.
 enum Keyed {
-    /// Its poster's key, and for an html widget the approval digest the key
+    /// Its poster's key, and for a custom widget the runtime digest the key
     /// was made from.
     Key(String, Option<String>),
-    /// An html widget the user has not approved: no key, no poster.
+    /// A custom widget whose runtime the user has not approved: no key, no
+    /// poster.
     Approval(Box<ApprovalRequired>),
 }
 
@@ -307,20 +278,7 @@ fn keyed(
     if w.kind == WidgetType::Custom {
         return custom_keyed(cx, root_id, main_rel, w, theme);
     }
-    let Some(target) = WidgetTarget::of(main_rel, w)? else {
-        return poster_key(cx, root_id, main_rel, w, theme).map(|k| Keyed::Key(k, None));
-    };
-    let checked = widget_approval::check_widget_approval(cx, root_id, &target)?;
-    Ok(match checked.status {
-        WidgetApprovalStatus::Approved(_) => {
-            let d = checked.snapshot.digest;
-            Keyed::Key(
-                html_key(w, checked.snapshot.path.as_str(), &d, theme),
-                Some(d),
-            )
-        }
-        WidgetApprovalStatus::ApprovalRequired(r) => Keyed::Approval(Box::new(r)),
-    })
+    poster_key(cx, root_id, main_rel, w, theme).map(|k| Keyed::Key(k, None))
 }
 
 /// A custom widget's standing: judged on one snapshot of its runtime
@@ -335,14 +293,9 @@ fn custom_keyed(
 ) -> Result<Keyed, String> {
     let reference = w.runtime.clone().unwrap_or_default();
     let list = read(cx, root_id, main_rel)?.0;
-    let users: Vec<String> = list
-        .widgets
-        .iter()
-        .filter(|v| {
-            v.kind == WidgetType::Custom && v.runtime.as_deref() == Some(reference.as_str())
-        })
-        .map(|v| v.id.clone())
-        .collect();
+    let users = widget_approval::runtime_users(&list.widgets)
+        .remove(&reference)
+        .unwrap_or_default();
     let checked = widget_approval::check_runtime(cx, root_id, &reference, &users)?;
     let approved = matches!(checked.status, Some(WidgetApprovalStatus::Approved(_)));
     if !approved {
@@ -368,7 +321,7 @@ fn custom_keyed(
     Ok(Keyed::Key(key, Some(digest)))
 }
 
-/// The compile line for an html widget that waits for the user.
+/// The compile line for a runtime that waits for the user.
 pub fn approval_line(r: &ApprovalRequired) -> String {
     let cause = serde_json::to_value(r.cause)
         .ok()
@@ -380,10 +333,10 @@ pub fn approval_line(r: &ApprovalRequired) -> String {
     )
 }
 
-/// The html widgets of the last compile's widget list that wait for the
-/// user's approval: the ones the window asks about. A widget whose document
-/// gives its own poster is asked about too: it still runs when the app
-/// renders it, and View > Widgets lists it as pending.
+/// The custom runtimes of the last compile's widget list that wait for the
+/// user's approval: the ones the window asks about. A runtime whose widgets
+/// all give their own posters is asked about too: they still run when the
+/// app renders them, and View > Widgets lists it as pending.
 pub fn approvals_needed(
     cx: &Core,
     root_id: &str,
@@ -392,18 +345,17 @@ pub fn approvals_needed(
     let Ok(list) = widgets(cx, root_id, main_rel) else {
         return Vec::new();
     };
-    list.widgets
+    widget_approval::runtime_users(&list.widgets)
         .iter()
-        .filter_map(|w| WidgetTarget::of(main_rel, w).ok().flatten())
-        .filter_map(
-            |t| match widget_approval::check_widget_approval(cx, root_id, &t) {
-                Ok(c) => match c.status {
-                    WidgetApprovalStatus::ApprovalRequired(r) => Some(r),
-                    WidgetApprovalStatus::Approved(_) => None,
-                },
-                Err(_) => None,
-            },
-        )
+        .filter_map(|(r, users)| {
+            match widget_approval::check_runtime(cx, root_id, r, users)
+                .ok()?
+                .status?
+            {
+                WidgetApprovalStatus::ApprovalRequired(q) => Some(q),
+                WidgetApprovalStatus::Approved(_) => None,
+            }
+        })
         .collect()
 }
 
@@ -681,13 +633,12 @@ struct Wanted<'w> {
     widget: &'w Widget,
     key: String,
     png: PathBuf,
-    /// An html widget's approval digest, or a custom widget's runtime
-    /// digest, which the render must still match.
+    /// A custom widget's runtime digest, which the render must still match.
     digest: Option<String>,
 }
 
-/// The widgets the cache provides for, and the html widgets that wait for
-/// the user's approval (they get no poster and no map entry). `paper` is
+/// The widgets the cache provides for, and the runtimes that wait for the
+/// user's approval (their widgets get no poster and no map entry). `paper` is
 /// the compile's widget list and the theme its posters are keyed by.
 fn wanted<'w>(
     cx: &Core,
@@ -747,7 +698,7 @@ fn job_of(main_file: &str) -> &str {
 /// The first pass: render the posters the previous compile's widgets lack
 /// and write the map. Does nothing before a first compile (no widget list),
 /// and creates the cache only when a widget needs it. Never fails the
-/// compile: problems, and html widgets waiting for approval (each as an
+/// compile: problems, and runtimes waiting for approval (each as an
 /// `approval_required` line), are reported through `say`. Returns how many
 /// posters it rendered: the compile runs the engine again when that is
 /// more than zero after a compile, so the pdf shows them.
@@ -815,13 +766,7 @@ fn before_compile_inner(
                 main_rel: main_rel.to_owned(),
                 widget_id: w.widget.id.clone(),
                 out_path: w.png.to_string_lossy().into_owned(),
-                timeout_ms: w.digest.as_ref().map(|_| {
-                    if w.widget.kind == WidgetType::Custom {
-                        CUSTOM_TIMEOUT_MS
-                    } else {
-                        HTML_TIMEOUT_MS
-                    }
-                }),
+                timeout_ms: w.digest.as_ref().map(|_| CUSTOM_TIMEOUT_MS),
                 digest: w.digest.clone(),
             })
             .collect();
@@ -927,8 +872,8 @@ pub fn after_compile(
 }
 
 /// The poster file of a widget the cache provides, when it exists: for the
-/// bundle export and anything else that wants the PDF's picture. An html
-/// widget's only while it is approved as it is now.
+/// bundle export and anything else that wants the PDF's picture. A custom
+/// widget's only while its runtime is approved as it is now.
 pub fn cached_poster(
     cx: &Core,
     root_id: &str,

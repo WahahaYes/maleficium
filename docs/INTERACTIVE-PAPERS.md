@@ -8,7 +8,7 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 
 ## Widgets
 
-`\interactive[...]{widgets/demo/}` embeds a folder of your own HTML. Every other widget is `\interactiveruntime[runtime=..., ...]{file}`, where `runtime=` names what shows the file:
+`\interactive[...]{widgets/demo/}` embeds a folder of your own HTML, run as the custom runtime `html:widgets/demo`. Every other widget is `\interactiveruntime[runtime=..., ...]{file}`, where `runtime=` names what shows the file:
 
 | `runtime=`       | Shows                                         |
 | ---------------- | --------------------------------------------- |
@@ -81,21 +81,21 @@ Keys are matched by value, so give the widgets' data one shared key field. The P
 
 ## Posters
 
-In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, and HTML widgets). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
+In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, custom runtimes and your own HTML). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
 
 Rendered posters are cached in `.maleficium/` beside your main file. It is safe to delete. Commit it if the paper should compile with its posters without Maleficium.
 
 ## Approving your own widgets
 
-An HTML widget or custom runtime is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. While any wait, the status bar shows how many; click the count to open the panel. An agent cannot approve.
+A custom runtime, your own HTML folder included, is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. While any wait, the status bar shows how many; click the count to open the panel. An agent cannot approve.
 
-Auto-approval is a per-project setting, off by default. It approves content changes and new widgets that declare no origins. It never approves a new origin.
+Auto-approval is a per-project setting, off by default. It approves changes to a runtime you approved before. It never approves a runtime's first run, a new origin, or a change of licence or vendored libraries.
 
 ### Declared origins
 
-An HTML widget may declare `https` origins it frames (`framedomains=`) or loads images, scripts, styles, fonts and media from (`resourcedomains=`), in the macro or as `frameDomains` and `resourceDomains` in the folder's `widget.json`; the two lists are merged. `connectDomains` is declared in `widget.json` only. A YouTube or Vimeo player is not one of these: it will not play inside a widget's frame ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)).
+Your own HTML folder may declare `https` origins it frames (`framedomains=`) or loads images, scripts, styles, fonts and media from (`resourcedomains=`), in the macro or as `frameDomains` and `resourceDomains` in the folder's `widget.json`; the lists are merged. `connectDomains` is declared in `widget.json` only. A custom runtime declares the same three lists as `origins` in its `runtime.json` ([RUNTIMES.md](RUNTIMES.md)). A YouTube or Vimeo player is not one of these: it will not play inside a widget's frame ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)).
 
-- **It covers one widget.** The origins go into that widget's own content security policy; no other widget in the bundle can use them. Chromium, Firefox and WebKit enforce this.
+- **It covers one runtime.** The origins go into the content security policy of that runtime's widgets; no other widget in the bundle can use them. Chromium, Firefox and WebKit enforce this.
 - **Resource and connect origins work only in a folder bundle.** In a single-file bundle each widget runs inside the reader page and is held to its policy too, which allows declared frame origins and nothing else from outside. Export the folder profile, or put the files in the widget's folder.
 - **The origins are part of the approval.** View > Widgets shows them, and changing them asks for approval again. Auto-approval never approves an origin the last approval did not include.
 - **One approval per folder.** If two documents use the same folder with different macro origins, approving one leaves the other unapproved. Give each its own copy, or declare the origins in `widget.json`.

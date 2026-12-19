@@ -1,35 +1,29 @@
-//! Widget approvals. An `html` widget is author code, so it runs only when
-//! the user approved its folder at its current content digest; first-party
-//! runtime widgets (model, video, table, chart) are exempt.
+//! Runtime approvals. A custom runtime is author code: a package the
+//! project installs (`runtimes/<name>@<major>/`) or an html folder
+//! (`html:<folder>`, [`crate::runtimes::anonymous`]). It runs only when the
+//! user approved it at its current digest; first-party runtime widgets
+//! (model, video, table, chart) are exempt.
 //!
-//! An approval binds the project (its canonical root), the widget folder
-//! (canonical, root-relative), the folder's content digest and the origins
-//! it declares. Approvals live in the app data dir, keyed by the project
-//! path, never in the project: a cloned or downloaded project carries none,
-//! and nothing inside a project is read as one. Any edit changes the digest
-//! and the widget is unapproved again.
+//! An approval binds the project (its canonical root), the runtime ref, its
+//! content digest and the origins it declares. Approvals live in the app
+//! data dir, keyed by the project path, never in the project: a cloned or
+//! downloaded project carries none, and nothing inside a project is read as
+//! one. Any edit changes the digest and the runtime is unapproved again.
 //!
 //! Auto-approval is a per-project setting, off by default: content changes
-//! are approved without asking, but an origin the last explicit approval
-//! did not cover still needs the user, and so does a revoked widget.
+//! are approved without asking, but never a first approval, a revocation, a
+//! change of licence or vendored libraries, or an origin the last approval
+//! did not cover; a revocation is sticky across digests.
 //!
-//! Who may write: only the app's user actions ([`approve`], [`revoke`],
+//! Who may write: only the app's user actions ([`decide_runtime`],
 //! [`set_auto_approve`]), reached through dedicated desktop commands. They
 //! are not operations of the shared contract (`api::Request`) and no MCP
 //! tool calls them; MCP reads status and the mode only. A malformed or
 //! unreadable store fails closed: nothing is approved and auto is off.
 //!
-//! Check and use share one read: [`check_widget_approval`] returns the
-//! snapshot whose bytes it hashed, so the caller runs exactly what was
-//! judged, never a second read of the folder.
-//!
-//! Custom runtimes (`runtimes/<name>@<major>/` in the project) are judged
-//! the same way, per runtime ref: approved or revoked by the user at a
-//! digest ([`decide_runtime`], user only, like [`approve`]). Auto-approval
-//! never covers a first approval, a revocation, or a change of licence or
-//! vendored libraries; a revocation is sticky across digests. An invalid or missing
-//! package is never judged. [`check_runtime`] returns the snapshot it
-//! judged, and the exporter folds exactly those files.
+//! Check and use share one read: [`check_runtime`] returns the snapshot it
+//! judged, and the exporter and the poster renderer fold exactly those
+//! files. An invalid or missing runtime is never judged.
 
 use crate::runtimes::RuntimeManifest;
 use crate::widgets::{Widget, WidgetCsp, WidgetType};
@@ -58,16 +52,6 @@ const BLOBS: &str = "blobs";
 /// Review text is shown up to this size; larger or binary files are listed.
 const REVIEW_TEXT_MAX: usize = 256 * 1024;
 
-/// What an approval covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalKind {
-    /// An author-supplied html widget folder.
-    HtmlWidget,
-    /// A custom runtime package of the project (`runtimes/<ref>`).
-    CustomRuntime,
-}
-
 /// How an approved widget got its approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
@@ -79,61 +63,11 @@ pub enum ApprovedVia {
     Auto,
 }
 
-/// One html widget to check: its id (for people), its folder, relative to
-/// the project root (the binding), and the origins its macro options
-/// declare (the folder's `widget.json` adds its own when snapshotted).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetTarget {
-    pub id: String,
-    #[ts(as = "String")]
-    pub path: Utf8UnixPathBuf,
-    #[serde(default)]
-    pub option_origins: WidgetCsp,
-}
-
-impl WidgetTarget {
-    /// The approval target of a listed widget of `main_rel`, or `None` for a
-    /// first-party runtime widget, which needs no approval.
-    pub fn of(main_rel: &Utf8UnixPath, w: &Widget) -> Result<Option<Self>, String> {
-        if w.kind != WidgetType::Html {
-            return Ok(None);
-        }
-        let bundle = w
-            .sources
-            .iter()
-            .find(|s| s.role == "bundle")
-            .ok_or_else(|| format!("widget {}: an html widget records no bundle", w.id))?;
-        let dir = crate::fs::main_dir(main_rel).join(bundle.path.as_str().trim_end_matches('/'));
-        Ok(Some(Self {
-            id: w.id.clone(),
-            path: dir,
-            option_origins: crate::runtimes::origins::option_origins(&w.options),
-        }))
-    }
-}
-
-/// A widget folder read once: the bytes that were hashed, so the caller
-/// uses exactly what was judged.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WidgetSnapshot {
-    /// The canonical folder.
-    pub dir: PathBuf,
-    /// The canonical folder relative to the root, `/`-separated (`.` for the
-    /// root itself): the approval key.
-    pub path: Utf8UnixPathBuf,
-    /// Every regular file, by `/`-separated path relative to the folder.
-    pub files: BTreeMap<String, Vec<u8>>,
-    /// The origins the folder's `widget.json` declares, sorted, deduped.
-    pub origins: WidgetCsp,
-    pub digest: String,
-}
-
 /// Approved: the widget may run, exactly as snapshotted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetApproved {
-    pub kind: ApprovalKind,
+    /// The first widget of the document using the runtime.
     pub widget: String,
     #[schemars(with = "String")]
     #[ts(as = "String")]
@@ -146,10 +80,7 @@ pub struct WidgetApproved {
     #[ts(optional)]
     pub approved_digest: Option<String>,
     pub auto_approve: bool,
-    /// The package, for a custom runtime.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub runtime: Option<Box<RuntimeInfo>>,
+    pub runtime: Box<RuntimeInfo>,
 }
 
 /// One vendored library of a runtime, as an approval records it.
@@ -163,7 +94,8 @@ pub struct VendoredId {
     pub license: String,
 }
 
-/// What the user decides on: a custom runtime package's facts.
+/// What the user decides on: a custom runtime's facts (an html folder's
+/// are its ref, its widgets and its origins: it declares nothing else).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInfo {
@@ -189,7 +121,7 @@ pub struct RuntimeInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequired {
-    pub kind: ApprovalKind,
+    /// The first widget of the document using the runtime.
     pub widget: String,
     #[schemars(with = "String")]
     #[ts(as = "String")]
@@ -214,13 +146,10 @@ pub struct ApprovalRequired {
     pub agent_must_not: Vec<String>,
     /// Plain language an agent can relay to the user.
     pub message: String,
-    /// The package, for a custom runtime.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub runtime: Option<Box<RuntimeInfo>>,
+    pub runtime: Box<RuntimeInfo>,
 }
 
-/// One html widget's approval state.
+/// One runtime's approval state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum WidgetApprovalStatus {
@@ -234,18 +163,13 @@ impl WidgetApprovalStatus {
     }
 }
 
-/// The verdict on a widget and the snapshot it was reached on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Checked {
-    pub status: WidgetApprovalStatus,
-    pub snapshot: WidgetSnapshot,
-}
-
-/// An html widget whose folder cannot be read for approval (a symlink, a
-/// special file, too large, missing): it never runs.
+/// A runtime that cannot be judged (missing, invalid, unreadable): it
+/// never runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetUnavailable {
+    /// `<name>@<major>` or `html:<folder>`.
+    pub runtime: String,
     pub widget: String,
     #[schemars(with = "String")]
     #[ts(as = "String")]
@@ -253,20 +177,20 @@ pub struct WidgetUnavailable {
     pub error: String,
 }
 
-/// Every html widget of a compiled main file with its approval state.
+/// Every custom runtime of a compiled main file with its approval state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetsStatus {
     /// The project's auto-approval setting (only the user changes it).
     pub auto_approve: bool,
-    /// How many widgets wait for the user.
+    /// How many runtimes wait for the user.
     pub pending: u32,
-    pub widgets: Vec<WidgetApprovalStatus>,
     /// Every custom runtime the document uses, one entry per ref (`widget`
-    /// is the first widget using it, `path` is `runtimes/<ref>`).
+    /// is the first widget using it, `path` is `runtimes/<ref>` or the html
+    /// folder).
     pub runtimes: Vec<WidgetApprovalStatus>,
-    /// Widget folders and runtime packages that cannot be judged (missing,
-    /// invalid, unreadable): they never run.
+    /// Runtimes that cannot be judged (missing, invalid, unreadable): they
+    /// never run.
     pub unavailable: Vec<WidgetUnavailable>,
     /// First-party runtime widgets: they need no approval.
     pub exempt: Vec<String>,
@@ -285,7 +209,7 @@ pub enum FileChange {
     Unchanged,
 }
 
-/// One file of a widget folder against the last approved content.
+/// One file of a runtime against the last approved content.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewFile {
@@ -312,30 +236,6 @@ pub struct WidgetReview {
     pub files: Vec<ReviewFile>,
 }
 
-/// The user's approval of one widget at the digest they reviewed.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetApproveParams {
-    pub root_id: String,
-    #[serde(deserialize_with = "crate::fs::de::rel")]
-    #[ts(as = "String")]
-    pub main_rel: Utf8UnixPathBuf,
-    pub widget: String,
-    /// The digest shown for review: approval is refused if the folder no
-    /// longer hashes to it.
-    pub digest: String,
-}
-
-/// The user's revocation of one widget folder (root-relative).
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct WidgetRevokeParams {
-    pub root_id: String,
-    #[serde(deserialize_with = "crate::fs::de::rel")]
-    #[ts(as = "String")]
-    pub path: Utf8UnixPathBuf,
-}
-
 /// The user's decision on one custom runtime at the digest they reviewed.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -344,7 +244,7 @@ pub struct RuntimeDecisionParams {
     #[serde(deserialize_with = "crate::fs::de::rel")]
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
-    /// `<name>@<major>`.
+    /// `<name>@<major>` or `html:<folder>`.
     pub runtime: String,
     /// The digest shown for review: the decision is refused if the package
     /// no longer hashes to it (a revocation too).
@@ -468,7 +368,7 @@ fn read_pinned(
 }
 
 /// What a walk reads, for its messages.
-const WIDGET_FOLDER: &str = "widget folder";
+const HTML_FOLDER: &str = "html folder";
 const RUNTIME_FOLDER: &str = "runtime folder";
 
 fn walk(
@@ -534,64 +434,7 @@ fn rel_key(root: &Path, dir: &Path) -> Result<String, String> {
     })
 }
 
-/// Read `target`'s folder once: confined to the project (no symlink out,
-/// no parent escape), every file hashed with the declared origins (its
-/// `widget.json` and its macro options together, checked again here).
-pub fn snapshot(cx: &Core, root_id: &str, target: &WidgetTarget) -> Result<WidgetSnapshot, String> {
-    let id = &target.id;
-    let root = crate::fs::session_root(cx, root_id)?;
-    let dir = crate::fs::resolve_in(cx, root_id, target.path.as_str())
-        .map_err(|e| format!("widget {id}: folder {}: {e}", target.path))?;
-    if !dir.is_dir() {
-        return Err(format!("widget {id}: {} is not a folder", target.path));
-    }
-    let path = rel_key(&root, &dir).map_err(|e| format!("widget {id}: {e}"))?;
-    let mut files = BTreeMap::new();
-    let mut total = 0;
-    walk(&dir, &dir, "", &mut files, &mut total, WIDGET_FOLDER)
-        .map_err(|e| format!("widget {id}: {e}"))?;
-    let manifest = match files.get(crate::widgets::BUNDLE_MANIFEST) {
-        Some(bytes) => {
-            let text = std::str::from_utf8(bytes).map_err(|_| {
-                format!(
-                    "widget {id}: {} is not UTF-8",
-                    crate::widgets::BUNDLE_MANIFEST
-                )
-            })?;
-            crate::runtimes::origins::manifest_csp(id, text)?.unwrap_or_default()
-        }
-        None => WidgetCsp::default(),
-    };
-    let origins = normalized(&crate::runtimes::origins::declared_origins(
-        &format!("widget {id}"),
-        &manifest,
-        &target.option_origins,
-    )?);
-    let digest = digest(&files, &origins);
-    Ok(WidgetSnapshot {
-        dir,
-        path: Utf8UnixPathBuf::from(path),
-        files,
-        origins,
-        digest,
-    })
-}
-
 // ---- store ----------------------------------------------------------------
-
-/// One approved (or revoked) widget folder of a project.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Record {
-    widget: String,
-    digest: String,
-    origins: WidgetCsp,
-    /// sha256 of each approved file, by path: their bytes sit in the blobs
-    /// folder so a later change can be reviewed against them.
-    files: BTreeMap<String, String>,
-    approved_at: u64,
-    revoked: bool,
-}
 
 /// The user's decision on one custom runtime of a project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -602,6 +445,8 @@ struct RuntimeRecord {
     license: String,
     /// Sorted.
     vendored: Vec<VendoredId>,
+    /// The origins it declared at the decision.
+    origins: WidgetCsp,
     /// sha256 of each file at the decision, by path (blobs, for review).
     files: BTreeMap<String, String>,
     decided_at: u64,
@@ -615,7 +460,6 @@ struct Store {
     /// The canonical project root this store belongs to.
     root: String,
     auto_approve: bool,
-    widgets: BTreeMap<String, Record>,
     /// Custom runtime decisions by ref.
     runtimes: BTreeMap<String, RuntimeRecord>,
 }
@@ -626,7 +470,6 @@ impl Store {
             format: STORE_FORMAT,
             root: root.to_string_lossy().into_owned(),
             auto_approve: false,
-            widgets: BTreeMap::new(),
             runtimes: BTreeMap::new(),
         }
     }
@@ -738,10 +581,9 @@ fn save(base: &Path, root: &Path, store: &Store) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
     write_atomic(&dir.join(STORE_FILE), &json)?;
     let keep: std::collections::BTreeSet<&String> = store
-        .widgets
+        .runtimes
         .values()
         .flat_map(|r| r.files.values())
-        .chain(store.runtimes.values().flat_map(|r| r.files.values()))
         .collect();
     if let Ok(rd) = std::fs::read_dir(dir.join(BLOBS)) {
         for e in rd.flatten() {
@@ -792,127 +634,18 @@ static WRITE: Mutex<()> = Mutex::new(());
 
 // ---- verdict --------------------------------------------------------------
 
-const WHAT_HAPPENS: &str = "Nothing ran: the widget keeps its poster (or a labelled placeholder) until the user approves it. The compile and the PDF are not affected.";
-
 fn agent_must_not(what: &str) -> Vec<String> {
     vec![
         "Do not retry or poll in a loop: this stays approval_required until the user acts in the app.".to_string(),
         format!("Do not try to approve it: no tool approves {what}s or changes auto-approval, and nothing in the project counts as an approval."),
-        format!("Do not rename, copy or rewrite the {what} to get around this: approval follows the folder's content digest and declared origins."),
+        format!("Do not rename, copy or rewrite the {what} to get around this: approval follows its content digest and declared origins."),
     ]
-}
-
-fn required(
-    target_id: &str,
-    snap: &WidgetSnapshot,
-    cause: WidgetApprovalCause,
-    rec: Option<&Record>,
-    auto: bool,
-) -> ApprovalRequired {
-    let id = target_id;
-    let path = &snap.path;
-    let ask = format!(
-        "Ask the user to open {PANEL} in Maleficium, review its source and click Approve; until then its poster is shown."
-    );
-    let message = match cause {
-        WidgetApprovalCause::NeverApproved => {
-            format!("Widget '{id}' ({path}) has not been approved to run in this project. {ask}")
-        }
-        WidgetApprovalCause::ChangedSinceApproval => format!(
-            "Widget '{id}' ({path}) changed since the user approved it, so it needs approval again. {ask}"
-        ),
-        WidgetApprovalCause::DeclaredOriginsChanged => format!(
-            "Widget '{id}' ({path}) now declares network origins its approval did not cover ({}); that always needs the user's approval, even with auto-approval on. {ask}",
-            origin_list(&snap.origins)
-        ),
-        WidgetApprovalCause::Revoked => format!(
-            "The user revoked approval for widget '{id}' ({path}). Only the user can approve it again, in {PANEL}."
-        ),
-        // A runtime's cause; an html widget never has it.
-        WidgetApprovalCause::LicenseOrVendoredChanged => format!(
-            "Widget '{id}' ({path}) changed since the user approved it, so it needs approval again. {ask}"
-        ),
-    };
-    ApprovalRequired {
-        kind: ApprovalKind::HtmlWidget,
-        widget: id.to_string(),
-        path: path.clone(),
-        digest: snap.digest.clone(),
-        cause,
-        declared_origins: snap.origins.clone(),
-        approved_digest: rec
-            .filter(|r| !r.digest.is_empty())
-            .map(|r| r.digest.clone()),
-        approved_origins: rec
-            .filter(|r| !r.digest.is_empty())
-            .map(|r| r.origins.clone()),
-        auto_approve: auto,
-        panel: PANEL.to_string(),
-        what_happens: WHAT_HAPPENS.to_string(),
-        user_action: format!(
-            "In Maleficium open {PANEL}, find '{id}', review the source diff, and click Approve."
-        ),
-        agent_must_not: agent_must_not("widget"),
-        message,
-        runtime: None,
-    }
-}
-
-/// The verdict for a snapshot against a project's store. Pure.
-fn judge(store: &Store, id: &str, snap: &WidgetSnapshot) -> WidgetApprovalStatus {
-    let auto = store.auto_approve;
-    let approved = |via: ApprovedVia, rec: Option<&Record>| {
-        WidgetApprovalStatus::Approved(WidgetApproved {
-            kind: ApprovalKind::HtmlWidget,
-            widget: id.to_string(),
-            path: snap.path.clone(),
-            digest: snap.digest.clone(),
-            via,
-            declared_origins: snap.origins.clone(),
-            approved_digest: rec
-                .filter(|r| r.digest != snap.digest)
-                .map(|r| r.digest.clone()),
-            auto_approve: auto,
-            runtime: None,
-        })
-    };
-    let need =
-        |cause, rec| WidgetApprovalStatus::ApprovalRequired(required(id, snap, cause, rec, auto));
-    match store.widgets.get(snap.path.as_str()) {
-        None if auto && snap.origins.is_empty() => approved(ApprovedVia::Auto, None),
-        None => need(WidgetApprovalCause::NeverApproved, None),
-        Some(r) if r.revoked => need(WidgetApprovalCause::Revoked, Some(r)),
-        Some(r) if r.digest == snap.digest => approved(ApprovedVia::User, Some(r)),
-        Some(r) if widens(&snap.origins, &r.origins) => {
-            need(WidgetApprovalCause::DeclaredOriginsChanged, Some(r))
-        }
-        Some(r) if auto => approved(ApprovedVia::Auto, Some(r)),
-        Some(r) => need(WidgetApprovalCause::ChangedSinceApproval, Some(r)),
-    }
 }
 
 // ---- operations -----------------------------------------------------------
 
-/// Whether `target` may run, judged on one snapshot of its folder. The
-/// renderer calls this and runs `snapshot.files` if approved, never a fresh
-/// read. An error (unreadable folder, symlink, escape, too large) means it
-/// does not run.
-pub fn check_widget_approval(
-    cx: &Core,
-    root_id: &str,
-    target: &WidgetTarget,
-) -> Result<Checked, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, root_id)?;
-    let snapshot = snapshot(cx, root_id, target)?;
-    let (store, _) = load(base, &root);
-    Ok(Checked {
-        status: judge(&store, &target.id, &snapshot),
-        snapshot,
-    })
-}
-
-/// Every html widget of `main_rel`'s last compile with its approval state.
+/// Every custom runtime of `main_rel`'s last compile with its approval
+/// state.
 pub fn widgets_status(
     cx: &Core,
     root_id: &str,
@@ -925,105 +658,49 @@ pub fn widgets_status(
     let mut out = WidgetsStatus {
         auto_approve: store.auto_approve,
         pending: 0,
-        widgets: Vec::new(),
         unavailable: Vec::new(),
-        exempt: Vec::new(),
+        exempt: list
+            .widgets
+            .iter()
+            .filter(|w| w.kind != WidgetType::Custom)
+            .map(|w| w.id.clone())
+            .collect(),
         store_error,
         runtimes: Vec::new(),
     };
-    for w in &list.widgets {
-        if w.kind == WidgetType::Custom {
-            continue;
-        }
-        let Some(target) = WidgetTarget::of(main_rel, w)? else {
-            out.exempt.push(w.id.clone());
-            continue;
-        };
-        match snapshot(cx, root_id, &target) {
-            Ok(snap) => {
-                let s = judge(&store, &target.id, &snap);
-                if !s.is_approved() {
-                    out.pending += 1;
-                }
-                out.widgets.push(s);
-            }
-            Err(error) => out.unavailable.push(WidgetUnavailable {
-                widget: target.id,
-                path: target.path,
-                error,
-            }),
-        }
-    }
-    for (reference, widgets) in runtime_users(&list.widgets) {
-        let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
-        let unavailable = |error: String| WidgetUnavailable {
-            widget: widgets[0].clone(),
-            path: path.clone(),
+    for (reference, users) in runtime_users(&list.widgets) {
+        let unavailable = |path: Utf8UnixPathBuf, error: String| WidgetUnavailable {
+            runtime: reference.clone(),
+            widget: users.widgets[0].clone(),
+            path,
             error,
         };
-        match snapshot_runtime(cx, root_id, &reference) {
+        match snapshot_runtime(cx, root_id, &reference, &users.origins) {
             Ok(snap) => match &snap.manifest {
                 Some(m) => {
-                    let s = judge_runtime(&store, &reference, &snap, m, &widgets);
+                    let s = judge_runtime(&store, &reference, &snap, m, &users.widgets);
                     if !s.is_approved() {
                         out.pending += 1;
                     }
                     out.runtimes.push(s);
                 }
-                None => out
-                    .unavailable
-                    .push(unavailable(snap.invalid.clone().unwrap_or_default())),
+                None => out.unavailable.push(unavailable(
+                    snap.path.clone(),
+                    snap.invalid.clone().unwrap_or_default(),
+                )),
             },
-            Err(error) => out.unavailable.push(unavailable(error)),
+            Err(error) => out
+                .unavailable
+                .push(unavailable(runtime_path(&reference), error)),
         }
     }
     Ok(out)
-}
-
-fn target_in(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    widget: &str,
-) -> Result<WidgetTarget, String> {
-    let list = crate::widgets::widgets(cx, root_id, main_rel)?;
-    let w = list
-        .widgets
-        .iter()
-        .find(|w| w.id == widget)
-        .ok_or_else(|| format!("{main_rel} has no widget {widget}"))?;
-    WidgetTarget::of(main_rel, w)?
-        .ok_or_else(|| format!("widget {widget} runs a first-party runtime: it needs no approval"))
 }
 
 fn text_of(bytes: &[u8]) -> Option<String> {
     (bytes.len() <= REVIEW_TEXT_MAX)
         .then(|| std::str::from_utf8(bytes).ok().map(str::to_string))
         .flatten()
-}
-
-/// One widget's state and its files against the last approved content.
-pub fn review(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    widget: &str,
-) -> Result<WidgetReview, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, root_id)?;
-    let target = target_in(cx, root_id, main_rel, widget)?;
-    let snap = snapshot(cx, root_id, &target)?;
-    let (store, _) = load(base, &root);
-    let status = judge(&store, &target.id, &snap);
-    let approved: BTreeMap<String, String> = store
-        .widgets
-        .get(snap.path.as_str())
-        .map(|r| r.files.clone())
-        .unwrap_or_default();
-    Ok(WidgetReview {
-        status,
-        files: diff_files(base, &root, &snap.files, &approved),
-    })
 }
 
 /// Each file of a folder now against the approved content (`approved`:
@@ -1062,67 +739,6 @@ fn diff_files(
     files
 }
 
-/// The user approves `widget` of `main_rel` at `digest`, the digest they
-/// reviewed. Refused if the folder no longer hashes to it. For the app's
-/// user action only: no MCP tool and no shared-contract operation reach it.
-pub fn approve(cx: &Core, p: &WidgetApproveParams) -> Result<WidgetApprovalStatus, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, &p.root_id)?;
-    let target = target_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), &p.widget)?;
-    let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
-    let snap = snapshot(cx, &p.root_id, &target)?;
-    if snap.digest != p.digest {
-        return Err(format!(
-            "widget {} changed since it was shown for review (now {}): review it again",
-            p.widget,
-            &snap.digest[..12]
-        ));
-    }
-    let (mut store, _) = load(base, &root);
-    let files = put_blobs(base, &root, &snap.files)?;
-    store.widgets.insert(
-        snap.path.to_string(),
-        Record {
-            widget: target.id.clone(),
-            digest: snap.digest.clone(),
-            origins: snap.origins.clone(),
-            files,
-            approved_at: crate::eventlog::now_ms(),
-            revoked: false,
-        },
-    );
-    save(base, &root, &store)?;
-    Ok(judge(&store, &target.id, &snap))
-}
-
-/// The user revokes the widget folder at `path` (root-relative): it stays
-/// unapproved, auto-approval included, until the user approves it again.
-/// For the app's user action only.
-pub fn revoke(cx: &Core, p: &WidgetRevokeParams) -> Result<String, String> {
-    let base = &store_dir(cx.dirs());
-    let root = crate::fs::session_root(cx, &p.root_id)?;
-    let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
-    let (mut store, _) = load(base, &root);
-    // The canonical key when the folder exists; a stored key as written
-    // when the folder is gone.
-    let key = match crate::fs::resolve_in(cx, &p.root_id, p.path.as_str()) {
-        Ok(dir) => rel_key(&root, &dir)?,
-        Err(_) if store.widgets.contains_key(p.path.as_str()) => p.path.to_string(),
-        Err(e) => return Err(e),
-    };
-    let rec = store.widgets.entry(key.clone()).or_insert_with(|| Record {
-        widget: String::new(),
-        digest: String::new(),
-        origins: WidgetCsp::default(),
-        files: BTreeMap::new(),
-        approved_at: 0,
-        revoked: true,
-    });
-    rec.revoked = true;
-    save(base, &root, &store)?;
-    Ok(key)
-}
-
 /// The user turns the project's auto-approval on or off. For the app's
 /// user action only.
 pub fn set_auto_approve(cx: &Core, p: &WidgetAutoApproveParams) -> Result<bool, String> {
@@ -1137,14 +753,15 @@ pub fn set_auto_approve(cx: &Core, p: &WidgetAutoApproveParams) -> Result<bool, 
 
 // ---- custom runtimes ------------------------------------------------------
 
-/// A runtime package read once: every file that was hashed, the manifest
-/// [`crate::runtimes::check_package`] checked on those bytes, or why the
-/// package is invalid. The exporter folds exactly these files.
+/// A runtime read once: every file that was hashed, the manifest checked
+/// on those bytes ([`crate::runtimes::check_package`], or
+/// [`crate::runtimes::anonymous`] for an html folder), or why it is
+/// invalid. The exporter folds exactly these files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeSnapshot {
     /// The canonical folder.
     pub dir: PathBuf,
-    /// `runtimes/<ref>`, root-relative: the approval path.
+    /// `runtimes/<ref>`, or the html folder, root-relative.
     pub path: Utf8UnixPathBuf,
     pub files: BTreeMap<String, Vec<u8>>,
     pub digest: String,
@@ -1158,24 +775,55 @@ pub struct RuntimeSnapshot {
 
 /// The message of a runtime folder that is not there.
 pub fn not_installed(reference: &str) -> String {
-    format!(
-        "runtime {reference}: not installed in this project (no {}/{reference}/{})",
-        crate::runtimes::RUNTIMES_DIR,
-        crate::runtimes::MANIFEST
-    )
+    match crate::runtimes::html_folder(reference) {
+        Some(folder) => format!("runtime {reference}: {folder} is not a folder of the project"),
+        None => format!(
+            "runtime {reference}: not installed in this project (no {}/{reference}/{})",
+            crate::runtimes::RUNTIMES_DIR,
+            crate::runtimes::MANIFEST
+        ),
+    }
 }
 
-/// Read `runtimes/<ref>` of the project once: the same confined walk as an
-/// html widget folder, then the package check and the static scan. `Err`
-/// only when the package is not installed; a package that cannot be read
-/// or does not pass is a snapshot with `invalid` set.
+/// Where runtime `reference` lives, root-relative: `runtimes/<ref>`, or
+/// the html folder it names.
+fn runtime_path(reference: &str) -> Utf8UnixPathBuf {
+    match crate::runtimes::html_folder(reference) {
+        Some(folder) => Utf8UnixPathBuf::from(folder),
+        None => Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR)),
+    }
+}
+
+/// An invalid runtime's snapshot: nothing hashed, never approvable.
+fn invalid_snapshot(dir: PathBuf, path: Utf8UnixPathBuf, why: String) -> RuntimeSnapshot {
+    RuntimeSnapshot {
+        dir,
+        path,
+        files: BTreeMap::new(),
+        digest: digest(&BTreeMap::new(), &WidgetCsp::default()),
+        manifest: None,
+        invalid: Some(why),
+        warnings: Vec::new(),
+    }
+}
+
+/// Read runtime `reference` of the project once: `runtimes/<ref>` (the
+/// confined walk, then the package check and the static scan) or an html
+/// folder ([`snapshot_html`]). `macro_origins` are the origins its widgets'
+/// own options declare (an html folder's only). `Err` only when it is not
+/// there; one that cannot be read or does not pass is a snapshot with
+/// `invalid` set.
 pub fn snapshot_runtime(
     cx: &Core,
     root_id: &str,
     reference: &str,
+    macro_origins: &WidgetCsp,
 ) -> Result<RuntimeSnapshot, String> {
+    if let Some(folder) = crate::runtimes::html_folder(reference) {
+        return snapshot_html(cx, root_id, reference, folder, macro_origins);
+    }
     let root = crate::fs::session_root(cx, root_id)?;
-    let path = Utf8UnixPathBuf::from(format!("{}/{reference}", crate::runtimes::RUNTIMES_DIR));
+    let path = runtime_path(reference);
     if !crate::runtimes::valid_ref(reference) {
         return Err(format!(
             "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
@@ -1187,14 +835,8 @@ pub fn snapshot_runtime(
     {
         return Err(not_installed(reference));
     }
-    let invalid = |dir: PathBuf, e: String| RuntimeSnapshot {
-        dir,
-        path: path.clone(),
-        files: BTreeMap::new(),
-        digest: digest(&BTreeMap::new(), &WidgetCsp::default()),
-        manifest: None,
-        invalid: Some(format!("runtime {reference}: {e}")),
-        warnings: Vec::new(),
+    let invalid = |dir: PathBuf, e: String| {
+        invalid_snapshot(dir, path.clone(), format!("runtime {reference}: {e}"))
     };
     let dir = match crate::fs::resolve_in(cx, root_id, path.as_str()) {
         Ok(d) => d,
@@ -1219,11 +861,7 @@ pub fn snapshot_runtime(
     let files = match crate::runtimes::layered(reference, &files) {
         Ok(Some(l)) => l,
         Ok(None) => files,
-        Err(e) => {
-            let mut s = invalid(dir, String::new());
-            s.invalid = Some(e);
-            return Ok(s);
-        }
+        Err(e) => return Ok(invalid_snapshot(dir, path.clone(), e)),
     };
     let (manifest, mut invalid_msg, mut warnings) =
         match crate::runtimes::check_package(reference, &files) {
@@ -1249,13 +887,89 @@ pub fn snapshot_runtime(
     };
     Ok(RuntimeSnapshot {
         dir,
-        path: Utf8UnixPathBuf::from(path),
+        path,
         files,
         digest,
         manifest,
         invalid: invalid_msg,
         warnings,
     })
+}
+
+/// An html folder read once: confined to the project (no symlink out, no
+/// parent escape), every file hashed with the origins its `widget.json`
+/// and `macro_origins` declare, checked again here. `Err` when the folder
+/// is not there, lies outside the project or is the project itself.
+fn snapshot_html(
+    cx: &Core,
+    root_id: &str,
+    reference: &str,
+    folder: &str,
+    macro_origins: &WidgetCsp,
+) -> Result<RuntimeSnapshot, String> {
+    let root = crate::fs::session_root(cx, root_id)?;
+    if std::fs::symlink_metadata(root.join(folder)).is_err() {
+        return Err(not_installed(reference));
+    }
+    let dir = crate::fs::resolve_in(cx, root_id, folder)
+        .map_err(|e| format!("runtime {reference}: {e}"))?;
+    if !dir.is_dir() {
+        return Err(not_installed(reference));
+    }
+    let path = Utf8UnixPathBuf::from(rel_key(&root, &dir)?);
+    if path == "." {
+        return Err(format!(
+            "runtime {reference}: the project itself is not an html folder"
+        ));
+    }
+    let invalid = |e: String| {
+        invalid_snapshot(
+            dir.clone(),
+            path.clone(),
+            format!("runtime {reference}: {e}"),
+        )
+    };
+    let mut files = BTreeMap::new();
+    let mut total = 0;
+    if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total, HTML_FOLDER) {
+        return Ok(invalid(e));
+    }
+    let declared = match files.get(crate::widgets::BUNDLE_MANIFEST) {
+        Some(bytes) => {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return Ok(invalid(format!(
+                    "{} is not UTF-8",
+                    crate::widgets::BUNDLE_MANIFEST
+                )));
+            };
+            match crate::runtimes::origins::manifest_csp(reference, text) {
+                Ok(c) => c.unwrap_or_default(),
+                Err(e) => return Ok(invalid_snapshot(dir, path, e)),
+            }
+        }
+        None => WidgetCsp::default(),
+    };
+    let origins = match crate::runtimes::origins::declared_origins(
+        &format!("runtime {reference}"),
+        &declared,
+        macro_origins,
+    ) {
+        Ok(o) => normalized(&o),
+        Err(e) => return Ok(invalid_snapshot(dir, path, e)),
+    };
+    let digest = digest(&files, &origins);
+    match crate::runtimes::anonymous(folder, &files, origins) {
+        Ok(m) => Ok(RuntimeSnapshot {
+            dir,
+            path,
+            files,
+            digest,
+            manifest: Some(m),
+            invalid: None,
+            warnings: Vec::new(),
+        }),
+        Err(e) => Ok(invalid_snapshot(dir, path, e)),
+    }
 }
 
 /// A runtime package judged on one snapshot: `status` is `None` when the
@@ -1306,7 +1020,7 @@ fn runtime_info(
     }
 }
 
-const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the runtime's widgets export as posters only until the user approves it. The compile and the PDF are not affected.";
+const RUNTIME_WHAT_HAPPENS: &str = "Nothing ran: the app shows the runtime's widgets as posters until the user approves it. An export still ships them live, except a runtime the user revoked, whose widgets export as posters. The compile and the PDF are not affected.";
 
 /// The verdict on a valid runtime package against a project's store, one
 /// row of the contract's table per arm. Pure.
@@ -1323,22 +1037,21 @@ fn judge_runtime(
     let rec = store.runtimes.get(reference);
     let approved = |via: ApprovedVia| {
         WidgetApprovalStatus::Approved(WidgetApproved {
-            kind: ApprovalKind::CustomRuntime,
             widget: first.clone(),
             path: snap.path.clone(),
             digest: snap.digest.clone(),
             via,
-            declared_origins: WidgetCsp::default(),
+            declared_origins: m.origins.clone(),
             approved_digest: rec
                 .filter(|r| r.digest != snap.digest)
                 .map(|r| r.digest.clone()),
             auto_approve: auto,
-            runtime: Some(Box::new(info.clone())),
+            runtime: Box::new(info.clone()),
         })
     };
     let need = |cause: WidgetApprovalCause| {
         let ask = format!(
-            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+            "Ask the user to open {PANEL} in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
         );
         let message = match cause {
             WidgetApprovalCause::NeverApproved => format!(
@@ -1351,22 +1064,23 @@ fn judge_runtime(
             WidgetApprovalCause::Revoked => format!(
                 "The user revoked runtime '{reference}' in this project. Only the user can approve it again, in {PANEL}."
             ),
-            WidgetApprovalCause::ChangedSinceApproval
-            | WidgetApprovalCause::DeclaredOriginsChanged => format!(
+            WidgetApprovalCause::DeclaredOriginsChanged => format!(
+                "Runtime '{reference}' now declares network origins its approval did not cover ({}); that always needs the user's approval, even with auto-approval on. {ask}",
+                origin_list(&m.origins)
+            ),
+            WidgetApprovalCause::ChangedSinceApproval => format!(
                 "Runtime '{reference}' changed since the user approved it, so it needs approval again. {ask}"
             ),
         };
+        let approval = rec.filter(|r| r.decision == RuntimeDecision::Approved);
         WidgetApprovalStatus::ApprovalRequired(ApprovalRequired {
-            kind: ApprovalKind::CustomRuntime,
             widget: first.clone(),
             path: snap.path.clone(),
             digest: snap.digest.clone(),
             cause,
-            declared_origins: WidgetCsp::default(),
-            approved_digest: rec
-                .filter(|r| r.decision == RuntimeDecision::Approved)
-                .map(|r| r.digest.clone()),
-            approved_origins: None,
+            declared_origins: m.origins.clone(),
+            approved_digest: approval.map(|r| r.digest.clone()),
+            approved_origins: approval.map(|r| r.origins.clone()),
             auto_approve: auto,
             panel: PANEL.to_string(),
             what_happens: RUNTIME_WHAT_HAPPENS.to_string(),
@@ -1375,7 +1089,7 @@ fn judge_runtime(
             ),
             agent_must_not: agent_must_not("runtime"),
             message,
-            runtime: Some(Box::new(info.clone())),
+            runtime: Box::new(info.clone()),
         })
     };
     match rec {
@@ -1385,51 +1099,69 @@ fn judge_runtime(
         Some(r) if r.license != m.license || r.vendored != vendored_ids(m) => {
             need(WidgetApprovalCause::LicenseOrVendoredChanged)
         }
+        Some(r) if widens(&m.origins, &r.origins) => {
+            need(WidgetApprovalCause::DeclaredOriginsChanged)
+        }
         Some(_) if auto => approved(ApprovedVia::Auto),
         Some(_) => need(WidgetApprovalCause::ChangedSinceApproval),
     }
 }
 
-/// Whether runtime `reference` (used by `widgets` of the document) may run,
-/// judged on one snapshot of its package. The exporter folds
-/// `snapshot.files` when approved, never a fresh read. `Err` when it is not
-/// installed.
+/// Whether runtime `reference` (used by `users` of the document) may run,
+/// judged on one snapshot of it. The exporter folds `snapshot.files` when
+/// approved, never a fresh read. `Err` when it is not there.
 pub fn check_runtime(
     cx: &Core,
     root_id: &str,
     reference: &str,
-    widgets: &[String],
+    users: &Users,
 ) -> Result<RuntimeChecked, String> {
     let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
-    let snapshot = snapshot_runtime(cx, root_id, reference)?;
+    let snapshot = snapshot_runtime(cx, root_id, reference, &users.origins)?;
     let (store, _) = load(base, &root);
     let status = snapshot
         .manifest
         .as_ref()
-        .map(|m| judge_runtime(&store, reference, &snapshot, m, widgets));
+        .map(|m| judge_runtime(&store, reference, &snapshot, m, &users.widgets));
     Ok(RuntimeChecked { status, snapshot })
 }
 
-/// The custom runtimes `list` uses, by ref, with the widgets using each in
-/// document order.
-fn runtime_users(list: &[Widget]) -> BTreeMap<String, Vec<String>> {
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+/// The widgets of a document that use one runtime, in document order, and
+/// the origins their own `framedomains=`/`resourcedomains=` declare (an
+/// html folder's widgets only: a package's options are its own).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Users {
+    pub widgets: Vec<String>,
+    pub origins: WidgetCsp,
+}
+
+/// The custom runtimes `list` uses, by ref, with their [`Users`].
+pub fn runtime_users(list: &[Widget]) -> BTreeMap<String, Users> {
+    let mut out: BTreeMap<String, Users> = BTreeMap::new();
     for w in list.iter().filter(|w| w.kind == WidgetType::Custom) {
-        if let Some(r) = &w.runtime {
-            out.entry(r.clone()).or_default().push(w.id.clone());
+        let Some(r) = &w.runtime else { continue };
+        let u = out.entry(r.clone()).or_default();
+        u.widgets.push(w.id.clone());
+        if crate::runtimes::html_folder(r).is_some() {
+            let o = crate::runtimes::origins::option_origins(&w.options);
+            u.origins.resource_domains.extend(o.resource_domains);
+            u.origins.frame_domains.extend(o.frame_domains);
         }
+    }
+    for u in out.values_mut() {
+        u.origins = normalized(&u.origins);
     }
     out
 }
 
-/// A runtime the document uses, and the widgets that use it.
+/// A runtime the document uses, and its [`Users`].
 fn runtime_in(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     reference: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Users, String> {
     let list = crate::widgets::widgets(cx, root_id, main_rel)?;
     runtime_users(&list.widgets)
         .remove(reference)
@@ -1462,9 +1194,9 @@ pub fn decide_runtime(
     let base = &store_dir(cx.dirs());
     let r = &p.runtime;
     let root = crate::fs::session_root(cx, &p.root_id)?;
-    let widgets = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
+    let users = runtime_in(cx, &p.root_id, Utf8UnixPath::new(&p.main_rel), r)?;
     let _w = WRITE.lock().map_err(|_| "approval store lock poisoned")?;
-    let snap = match snapshot_runtime(cx, &p.root_id, r) {
+    let snap = match snapshot_runtime(cx, &p.root_id, r, &users.origins) {
         Ok(s) => s,
         Err(e) => {
             let reason = e.strip_prefix(&format!("runtime {r}: ")).unwrap_or(&e);
@@ -1489,12 +1221,13 @@ pub fn decide_runtime(
             digest: snap.digest.clone(),
             license: m.license.clone(),
             vendored: vendored_ids(m),
+            origins: m.origins.clone(),
             files,
             decided_at: crate::eventlog::now_ms(),
         },
     );
     save(base, &root, &store)?;
-    Ok(judge_runtime(&store, r, &snap, m, &widgets))
+    Ok(judge_runtime(&store, r, &snap, m, &users.widgets))
 }
 
 /// Runtime `reference`'s state and its files against the content of the
@@ -1507,11 +1240,11 @@ pub fn review_runtime(
 ) -> Result<WidgetReview, String> {
     let base = &store_dir(cx.dirs());
     let root = crate::fs::session_root(cx, root_id)?;
-    let widgets = runtime_in(cx, root_id, main_rel, reference)?;
-    let snap = snapshot_runtime(cx, root_id, reference)?;
+    let users = runtime_in(cx, root_id, main_rel, reference)?;
+    let snap = snapshot_runtime(cx, root_id, reference, &users.origins)?;
     let m = valid_package(reference, &snap)?;
     let (store, _) = load(base, &root);
-    let status = judge_runtime(&store, reference, &snap, m, &widgets);
+    let status = judge_runtime(&store, reference, &snap, m, &users.widgets);
     let decided = store
         .runtimes
         .get(reference)
@@ -1536,37 +1269,6 @@ fn bus(kind: EventKind, actor: Actor, message: String, event: AppEvent) -> BusEv
     }
 }
 
-/// The user approved a widget.
-pub fn approved_event(root_id: &str, s: &WidgetApprovalStatus) -> Option<BusEvent> {
-    let WidgetApprovalStatus::Approved(a) = s else {
-        return None;
-    };
-    Some(bus(
-        EventKind::Success,
-        Actor::User,
-        format!("approved widget {}", a.widget),
-        AppEvent::WidgetApproved {
-            root_id: root_id.to_string(),
-            path: a.path.clone(),
-            widget: a.widget.clone(),
-            digest: a.digest.clone(),
-        },
-    ))
-}
-
-/// The user revoked a widget folder.
-pub fn revoked_event(root_id: &str, path: &str) -> BusEvent {
-    bus(
-        EventKind::Info,
-        Actor::User,
-        format!("revoked widget approval for {path}"),
-        AppEvent::WidgetRevoked {
-            root_id: root_id.to_string(),
-            path: Utf8UnixPathBuf::from(path),
-        },
-    )
-}
-
 /// The user changed the project's auto-approval.
 pub fn auto_event(root_id: &str, on: bool) -> BusEvent {
     bus(
@@ -1580,36 +1282,19 @@ pub fn auto_event(root_id: &str, on: bool) -> BusEvent {
     )
 }
 
-/// A compile found an html widget, or an export a custom runtime, waiting
-/// for the user: the window refreshes its count of waiting widgets from this.
+/// A compile or an export found a runtime waiting for the user: the window
+/// refreshes its count of waiting runtimes from this.
 pub fn approval_required_event(root_id: &str, r: &ApprovalRequired, actor: Actor) -> BusEvent {
-    if let Some(rt) = &r.runtime {
-        return bus(
-            EventKind::Warn,
-            actor,
-            format!("runtime {} needs approval", rt.reference),
-            AppEvent::RuntimeApprovalRequired {
-                root_id: root_id.to_string(),
-                runtime: rt.reference.clone(),
-                digest: r.digest.clone(),
-                cause: r.cause,
-                widgets: rt.widgets.clone(),
-            },
-        );
-    }
     bus(
         EventKind::Warn,
         actor,
-        format!("widget {} needs approval", r.widget),
-        AppEvent::WidgetApprovalRequired {
+        format!("runtime {} needs approval", r.runtime.reference),
+        AppEvent::RuntimeApprovalRequired {
             root_id: root_id.to_string(),
-            path: r.path.clone(),
-            widget: r.widget.clone(),
+            runtime: r.runtime.reference.clone(),
             digest: r.digest.clone(),
             cause: r.cause,
-            connect_domains: r.declared_origins.connect_domains.clone(),
-            resource_domains: r.declared_origins.resource_domains.clone(),
-            frame_domains: r.declared_origins.frame_domains.clone(),
+            widgets: r.runtime.widgets.clone(),
         },
     )
 }

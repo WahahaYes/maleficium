@@ -460,7 +460,7 @@ mod tests {
         // Placeholders name kinds only; the widgets tool owns ids and rects.
         assert_eq!(p.widgets.len(), 5);
         let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
-        assert_eq!(kinds, ["model", "video", "table", "chart", "html"]);
+        assert_eq!(kinds, ["model", "video", "table", "chart", "custom"]);
         for (i, w) in p.widgets.iter().enumerate() {
             assert_eq!(w.index, i as u32);
         }

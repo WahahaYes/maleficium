@@ -95,7 +95,7 @@ export function useArticleSync({
   useEffect(() => {
     if (!projectId) return;
     return transport().subscribe((e) => {
-      const acted = eventOf(e, 'widget.approved') ?? eventOf(e, 'widget.revoked');
+      const acted = eventOf(e, 'runtime.decided');
       if (acted && acted.rootId === projectId) reload();
     });
   }, [projectId, reload]);

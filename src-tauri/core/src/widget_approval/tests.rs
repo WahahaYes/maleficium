@@ -1,10 +1,12 @@
 use super::*;
 
-/// A real compile of e2e/fixtures/interactive: `fig-demo` is the html
-/// widget, bundle `widgets/demo/` beside `main.tex`; the other four are
-/// first-party runtime widgets.
+/// A real compile of e2e/fixtures/interactive: `fig-demo` runs the html
+/// folder `widgets/demo/` beside `main.tex`; the other four are first-party
+/// runtime widgets.
 const REAL_PDF: &[u8] = include_bytes!("../../testdata/interactive/main.pdf");
 const REAL_SIDECAR: &str = include_str!("../../testdata/interactive/main.mfw");
+/// fig-demo's runtime.
+const HTML: &str = "html:widgets/demo";
 
 struct Project {
     cx: Core,
@@ -25,30 +27,42 @@ impl Project {
     fn demo(&self) -> PathBuf {
         self.root.join("widgets/demo")
     }
-    fn target(&self) -> WidgetTarget {
-        WidgetTarget {
-            id: "fig-demo".into(),
-            path: "widgets/demo".into(),
-            option_origins: Default::default(),
-        }
+    /// The html folder's users as the compiled document has them.
+    fn users(&self) -> Users {
+        let list =
+            crate::widgets::widgets(&self.cx, &self.id, Utf8UnixPath::new("main.tex")).unwrap();
+        runtime_users(&list.widgets).remove(HTML).unwrap()
     }
-    fn check(&self) -> Checked {
-        check_widget_approval(&self.cx, &self.id, &self.target()).unwrap()
+    fn check(&self) -> RuntimeChecked {
+        check_runtime(&self.cx, &self.id, HTML, &self.users()).unwrap()
+    }
+    /// The verdict on the html folder, which must be valid.
+    fn verdict(&self) -> WidgetApprovalStatus {
+        self.check().status.expect("a valid html folder is judged")
     }
     fn status(&self) -> WidgetsStatus {
         widgets_status(&self.cx, &self.id, Utf8UnixPath::new("main.tex")).unwrap()
     }
+    fn decide_html(
+        &self,
+        digest: &str,
+        decision: RuntimeDecision,
+    ) -> Result<WidgetApprovalStatus, String> {
+        decide_runtime(
+            &self.cx,
+            &RuntimeDecisionParams {
+                root_id: self.id.clone(),
+                main_rel: "main.tex".into(),
+                runtime: HTML.into(),
+                digest: digest.into(),
+                decision,
+            },
+        )
+    }
     fn approve(&self) -> WidgetApprovalStatus {
         let digest = self.check().snapshot.digest;
-        approve(&self.cx, &self.approve_params(&digest)).unwrap()
-    }
-    fn approve_params(&self, digest: &str) -> WidgetApproveParams {
-        WidgetApproveParams {
-            root_id: self.id.clone(),
-            main_rel: "main.tex".into(),
-            widget: "fig-demo".into(),
-            digest: digest.into(),
-        }
+        self.decide_html(&digest, RuntimeDecision::Approved)
+            .unwrap()
     }
     fn auto(&self, on: bool) {
         set_auto_approve(
@@ -70,6 +84,14 @@ impl Project {
         let cx = Core::with_dirs(self.cx.dirs().clone());
         crate::fs::grant_root(&cx, &self.id, &self.root.to_string_lossy()).unwrap();
         cx
+    }
+    /// Rewrite fig-demo's sidecar options, as a recompile with other macro
+    /// options would.
+    fn demo_options(&self, extra: &str) {
+        let line = "||height=227.62204pt|Live demo";
+        assert!(REAL_SIDECAR.contains(line));
+        let side = REAL_SIDECAR.replace(line, &format!("||height=227.62204pt{extra}|Live demo"));
+        std::fs::write(self.out.join("main.mfw"), side).unwrap();
     }
 }
 
@@ -183,7 +205,7 @@ fn the_digest_covers_every_path_byte_and_origin_without_ambiguity() {
 }
 
 #[test]
-fn a_snapshot_reads_the_folder_once_and_names_it_canonically() {
+fn an_html_folder_is_read_once_as_its_anonymous_runtime() {
     let p = project("snapshot");
     p.write("js/app.js", "run()");
     let c = p.check();
@@ -193,22 +215,36 @@ fn a_snapshot_reads_the_folder_once_and_names_it_canonically() {
         s.files.keys().map(String::as_str).collect::<Vec<_>>(),
         ["index.html", "js/app.js"]
     );
-    assert_eq!(s.digest, digest(&s.files, &s.origins));
+    let m = s.manifest.as_ref().unwrap();
+    assert_eq!(m.name, HTML);
+    assert!(m.sources.is_empty() && m.params.is_empty() && m.kit.is_none());
+    assert_eq!(s.digest, digest(&s.files, &m.origins));
     // The status carries the same digest the snapshot was hashed to.
-    assert_eq!(required(&c.status).digest, s.digest);
-    // Another spelling of the same folder is the same key.
-    let via = WidgetTarget {
-        id: "fig-demo".into(),
-        path: "widgets/../widgets/demo/".into(),
-        option_origins: Default::default(),
-    };
-    let again = check_widget_approval(&p.cx, &p.id, &via).unwrap().snapshot;
+    assert_eq!(required(c.status.as_ref().unwrap()).digest, s.digest);
+    // Another spelling of the same folder reads the same files.
+    let again = snapshot_runtime(
+        &p.cx,
+        &p.id,
+        "html:widgets/../widgets/demo/",
+        &WidgetCsp::default(),
+    )
+    .unwrap();
     assert_eq!(again.path, "widgets/demo");
     assert_eq!(again.digest, s.digest);
+    // A folder without index.html is no runtime.
+    std::fs::remove_file(p.demo().join("index.html")).unwrap();
+    let gone = p.check();
+    assert!(gone.status.is_none());
+    assert!(
+        gone.snapshot
+            .invalid
+            .unwrap()
+            .contains("index.html is missing")
+    );
 }
 
 #[test]
-fn a_widget_path_outside_the_project_is_refused() {
+fn an_html_folder_outside_the_project_is_refused() {
     let p = project("escape");
     let outside = crate::test_scratch::dir("approval-escape-outside");
     std::fs::create_dir_all(&outside).unwrap();
@@ -231,30 +267,32 @@ fn a_widget_path_outside_the_project_is_refused() {
         bad.push("widgets/linked".to_string());
     }
     for path in bad {
-        let t = WidgetTarget {
-            id: "fig-demo".into(),
-            path: Utf8UnixPathBuf::from(path.as_str()),
-            option_origins: Default::default(),
-        };
-        assert!(check_widget_approval(&p.cx, &p.id, &t).is_err(), "{path:?}");
+        let r = format!("html:{path}");
+        let s = snapshot_runtime(&p.cx, &p.id, &r, &WidgetCsp::default());
+        assert!(s.is_err(), "{path:?}");
     }
 }
 
 #[cfg(unix)]
 #[test]
-fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
+fn an_html_folder_with_a_symlink_or_special_file_is_never_approvable() {
     let p = project("links");
+    let invalid = || {
+        let c = p.check();
+        assert!(c.status.is_none(), "an invalid folder is never judged");
+        c.snapshot.invalid.unwrap()
+    };
     // A link to a file inside the folder: still refused (one rule, no
     // target bookkeeping).
     std::os::unix::fs::symlink("index.html", p.demo().join("alias.html")).unwrap();
-    let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
+    let e = invalid();
     assert!(e.contains("symlink") && e.contains("alias.html"), "{e}");
     std::fs::remove_file(p.demo().join("alias.html")).unwrap();
 
     std::fs::create_dir_all(p.demo().join("sub")).unwrap();
     for (to, at) in [("/etc/hostname", "secret.txt"), ("/etc", "sub/etc")] {
         std::os::unix::fs::symlink(to, p.demo().join(at)).unwrap();
-        let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
+        let e = invalid();
         assert!(e.contains("symlink"), "{at}: {e}");
         std::fs::remove_file(p.demo().join(at)).unwrap();
     }
@@ -262,20 +300,26 @@ fn a_folder_with_a_symlink_or_special_file_is_never_approvable() {
     let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
     // SAFETY: a plain mkfifo on a path we own.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    let e = check_widget_approval(&p.cx, &p.id, &p.target()).unwrap_err();
+    let e = invalid();
     assert!(e.contains("not a regular file"), "{e}");
     std::fs::remove_file(p.demo().join("pipe")).unwrap();
 
     // And the status lists it as unavailable rather than failing the list.
     std::os::unix::fs::symlink("index.html", p.demo().join("alias.html")).unwrap();
     let s = p.status();
-    assert!(s.widgets.is_empty());
+    assert!(s.runtimes.is_empty());
     assert_eq!(s.unavailable.len(), 1);
-    assert_eq!(s.unavailable[0].widget, "fig-demo");
+    assert_eq!(
+        (
+            s.unavailable[0].widget.as_str(),
+            s.unavailable[0].path.as_str()
+        ),
+        ("fig-demo", "widgets/demo")
+    );
 }
 
 #[test]
-fn a_never_approved_widget_requires_approval_with_everything_an_agent_needs() {
+fn a_never_approved_html_folder_requires_approval_with_everything_an_agent_needs() {
     let p = project("fresh");
     let s = p.status();
     assert!(!s.auto_approve);
@@ -284,13 +328,13 @@ fn a_never_approved_widget_requires_approval_with_everything_an_agent_needs() {
         s.exempt,
         ["fig-mesh", "tab-results", "fig-clip", "fig-chart"]
     );
-    let r = required(&s.widgets[0]);
+    let r = required(&s.runtimes[0]);
     assert_eq!(r.cause, WidgetApprovalCause::NeverApproved);
     assert_approval_required_is_complete(r, "fig-demo", "widgets/demo");
-    let json = serde_json::to_value(&s.widgets[0]).unwrap();
+    let json = serde_json::to_value(&s.runtimes[0]).unwrap();
     assert_eq!(json["status"], "approval_required");
     assert_eq!(json["cause"], "never_approved");
-    assert_eq!(json["kind"], "html_widget");
+    assert_eq!(json["runtime"]["reference"], HTML);
     for key in [
         "widget",
         "path",
@@ -306,22 +350,23 @@ fn a_never_approved_widget_requires_approval_with_everything_an_agent_needs() {
     }
 }
 
-/// Every approval_required result carries the widget id, digest, the panel
-/// to open and the cause, in the fields and in the text relayed.
+/// Every approval_required result of the html folder carries the widget
+/// id, the runtime, the digest, the panel to open and the cause, in the
+/// fields and in the text relayed.
 fn assert_approval_required_is_complete(r: &ApprovalRequired, id: &str, path: &str) {
-    assert_eq!(r.kind, ApprovalKind::HtmlWidget);
     assert_eq!(r.widget, id);
     assert_eq!(r.path, path);
+    assert_eq!(r.runtime.reference, HTML);
     assert_eq!(r.digest.len(), 64);
     assert_eq!(r.panel, PANEL);
     assert_eq!(
         r.user_action,
         format!(
-            "In Maleficium open View > Widgets, find '{id}', review the source diff, and click Approve."
+            "In Maleficium open View > Widgets, find runtime '{HTML}', review its files, and click Approve."
         )
     );
     assert!(
-        r.message.contains(id) && r.message.contains(PANEL),
+        r.message.contains(HTML) && r.message.contains(PANEL),
         "{}",
         r.message
     );
@@ -336,13 +381,13 @@ fn approval_binds_the_digest_and_any_edit_drops_it() {
     let p = project("edit");
     let a = p.approve();
     assert_eq!(approved(&a).via, ApprovedVia::User);
-    assert!(p.check().status.is_approved());
+    assert!(p.verdict().is_approved());
     assert_eq!(p.status().pending, 0);
 
     // A content edit, an added file, a removed file: each unapproves.
     let first = p.check().snapshot.digest;
     p.write("index.html", "<!doctype html><p>demo!</p>");
-    let r = p.check().status;
+    let r = p.verdict();
     let r = required(&r);
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(r.approved_digest.as_deref(), Some(first.as_str()));
@@ -350,13 +395,11 @@ fn approval_binds_the_digest_and_any_edit_drops_it() {
     assert_approval_required_is_complete(r, "fig-demo", "widgets/demo");
 
     p.write("index.html", "<!doctype html><p>demo</p>");
-    assert!(p.check().status.is_approved(), "back to the approved bytes");
+    assert!(p.verdict().is_approved(), "back to the approved bytes");
     p.write("extra.js", "");
-    assert!(!p.check().status.is_approved());
+    assert!(!p.verdict().is_approved());
     std::fs::remove_file(p.demo().join("extra.js")).unwrap();
-    assert!(p.check().status.is_approved());
-    std::fs::remove_file(p.demo().join("index.html")).unwrap();
-    assert!(!p.check().status.is_approved());
+    assert!(p.verdict().is_approved());
 }
 
 #[test]
@@ -364,16 +407,11 @@ fn approving_a_digest_other_than_the_current_one_is_refused() {
     let p = project("stale");
     let shown = p.check().snapshot.digest;
     p.write("index.html", "changed after review");
-    let e = approve(&p.cx, &p.approve_params(&shown)).unwrap_err();
+    let e = p
+        .decide_html(&shown, RuntimeDecision::Approved)
+        .unwrap_err();
     assert!(e.contains("review it again"), "{e}");
-    assert!(!p.check().status.is_approved());
-    // A first-party widget and an unknown id cannot be approved.
-    for (widget, want) in [("fig-mesh", "needs no approval"), ("nope", "no widget")] {
-        let mut params = p.approve_params(&shown);
-        params.widget = widget.into();
-        let e = approve(&p.cx, &params).unwrap_err();
-        assert!(e.contains(want), "{widget}: {e}");
-    }
+    assert!(!p.verdict().is_approved());
 }
 
 #[test]
@@ -384,7 +422,7 @@ fn auto_mode_approves_a_content_edit_but_not_new_declared_origins() {
     assert!(p.status().auto_approve);
 
     p.write("index.html", "edited under auto");
-    let s = p.check().status;
+    let s = p.verdict();
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
     assert!(a.approved_digest.is_some());
@@ -394,7 +432,7 @@ fn auto_mode_approves_a_content_edit_but_not_new_declared_origins() {
         "widget.json",
         r#"{"csp":{"frameDomains":["https://www.youtube-nocookie.com"]}}"#,
     );
-    let s = p.check().status;
+    let s = p.verdict();
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::DeclaredOriginsChanged);
     assert_eq!(
@@ -409,15 +447,15 @@ fn auto_mode_approves_a_content_edit_but_not_new_declared_origins() {
     // a narrower set too, a different origin is not.
     p.approve();
     p.write("index.html", "edited again");
-    assert_eq!(approved(&p.check().status).via, ApprovedVia::Auto);
+    assert_eq!(approved(&p.verdict()).via, ApprovedVia::Auto);
     p.write("widget.json", r#"{"csp":{}}"#);
-    assert_eq!(approved(&p.check().status).via, ApprovedVia::Auto);
+    assert_eq!(approved(&p.verdict()).via, ApprovedVia::Auto);
     p.write(
         "widget.json",
         r#"{"csp":{"connectDomains":["https://www.youtube-nocookie.com"]}}"#,
     );
     assert_eq!(
-        required(&p.check().status).cause,
+        required(&p.verdict()).cause,
         WidgetApprovalCause::DeclaredOriginsChanged,
         "the same origin under another directive is a widening"
     );
@@ -429,67 +467,9 @@ fn auto_mode_approves_a_content_edit_but_not_new_declared_origins() {
     );
     p.auto(false);
     assert_eq!(
-        required(&p.check().status).cause,
+        required(&p.verdict()).cause,
         WidgetApprovalCause::ChangedSinceApproval
     );
-}
-
-#[test]
-fn auto_mode_approves_a_new_widget_only_when_it_declares_no_origins() {
-    let p = project("auto-new");
-    p.auto(true);
-    assert_eq!(approved(&p.check().status).via, ApprovedVia::Auto);
-    p.write(
-        "widget.json",
-        r#"{"csp":{"connectDomains":["https://api.example.org"]}}"#,
-    );
-    assert_eq!(
-        required(&p.check().status).cause,
-        WidgetApprovalCause::NeverApproved
-    );
-}
-
-#[test]
-fn a_revoked_widget_stays_unapproved_even_under_auto_mode() {
-    let p = project("revoke");
-    p.approve();
-    let key = revoke(
-        &p.cx,
-        &WidgetRevokeParams {
-            root_id: p.id.clone(),
-            path: "widgets/./demo".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(key, "widgets/demo");
-    assert_eq!(
-        required(&p.check().status).cause,
-        WidgetApprovalCause::Revoked
-    );
-    p.auto(true);
-    assert_eq!(
-        required(&p.check().status).cause,
-        WidgetApprovalCause::Revoked
-    );
-    // Revoking a widget auto mode had approved, before any approval.
-    let q = project("revoke-auto");
-    q.auto(true);
-    assert!(q.check().status.is_approved());
-    revoke(
-        &q.cx,
-        &WidgetRevokeParams {
-            root_id: q.id.clone(),
-            path: "widgets/demo".into(),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        required(&q.check().status).cause,
-        WidgetApprovalCause::Revoked
-    );
-    // Only an explicit approval brings it back.
-    p.approve();
-    assert_eq!(approved(&p.check().status).via, ApprovedVia::User);
 }
 
 #[test]
@@ -498,9 +478,9 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
     // Files a cloned repository could ship, claiming approval.
     let digest = p.check().snapshot.digest;
     let claim = serde_json::json!({
-        "format": 2, "root": p.root.to_string_lossy(), "autoApprove": true, "runtimes": {},
-        "widgets": {"widgets/demo": {"widget": "fig-demo", "digest": digest,
-            "origins": {}, "files": {}, "approvedAt": 1, "revoked": false}}
+        "format": 2, "root": p.root.to_string_lossy(), "autoApprove": true,
+        "runtimes": {HTML: {"decision": "approved", "digest": digest, "license": "",
+            "vendored": [], "origins": {}, "files": {}, "decidedAt": 1}}
     })
     .to_string();
     for rel in [
@@ -514,14 +494,10 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(at, &claim).unwrap();
     }
-    p.write(
-        "widget.json",
-        r#"{"approved": true, "autoApprove": true, "digest": "x"}"#,
-    );
     let s = p.status();
     assert!(!s.auto_approve);
     assert_eq!(
-        required(&s.widgets[0]).cause,
+        required(&s.runtimes[0]).cause,
         WidgetApprovalCause::NeverApproved
     );
 
@@ -548,17 +524,13 @@ fn a_moved_or_cloned_project_carries_no_approvals() {
     // A second checkout of the same content at another path, on the same
     // data dir.
     let q = project_on("clone-dst", p.cx.dirs().clone());
-    let s = check_widget_approval(&q.cx, &q.id, &q.target()).unwrap();
-    assert_eq!(s.snapshot.digest, p.check().snapshot.digest);
+    let c = q.check();
+    assert_eq!(c.snapshot.digest, p.check().snapshot.digest);
     assert_eq!(
-        required(&s.status).cause,
+        required(&c.status.unwrap()).cause,
         WidgetApprovalCause::NeverApproved
     );
-    assert!(
-        !widgets_status(&q.cx, &q.id, Utf8UnixPath::new("main.tex"))
-            .unwrap()
-            .auto_approve
-    );
+    assert!(!q.status().auto_approve);
 }
 
 #[test]
@@ -569,7 +541,7 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
     let cx = p.restarted();
     let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
     assert!(s.auto_approve && s.pending == 0 && s.store_error.is_none());
-    assert_eq!(approved(&s.widgets[0]).via, ApprovedVia::User);
+    assert_eq!(approved(&s.runtimes[0]).via, ApprovedVia::User);
 
     let file = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
     let good = std::fs::read_to_string(&file).unwrap();
@@ -582,6 +554,10 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
     json["format"] = 2.into();
     json["approver"] = "agent".into();
     let unknown_field = json.to_string();
+    json.as_object_mut().unwrap().remove("approver");
+    // A store from before html folders were runtimes: its `widgets` key.
+    json["widgets"] = serde_json::json!({});
+    let html_records = json.to_string();
     for bad in [
         "",
         "{",
@@ -592,24 +568,25 @@ fn the_store_survives_a_restart_and_fails_closed_when_corrupt() {
         &other_root,
         &other_format,
         &unknown_field,
+        &html_records,
     ] {
         std::fs::write(&file, bad).unwrap();
         let s = widgets_status(&cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
         assert!(!s.auto_approve, "{bad:?}");
         assert_eq!(s.pending, 1, "{bad:?}");
         assert!(s.store_error.is_some(), "{bad:?}");
-        assert!(!p.check().status.is_approved(), "{bad:?}");
+        assert!(!p.verdict().is_approved(), "{bad:?}");
     }
     // A store that is a folder: unreadable, closed.
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir_all(&file).unwrap();
-    assert!(!p.check().status.is_approved());
+    assert!(!p.verdict().is_approved());
     std::fs::remove_dir_all(&file).unwrap();
 
     // The user can approve again over a corrupt store.
     std::fs::write(&file, "{").unwrap();
     p.approve();
-    assert!(p.check().status.is_approved());
+    assert!(p.verdict().is_approved());
     assert!(p.status().store_error.is_none());
 }
 
@@ -622,7 +599,8 @@ fn review_lists_each_file_against_the_approved_content() {
     p.write("app.js", "two()");
     p.write("new.css", "p{}");
     std::fs::remove_file(p.demo().join("logo.bin")).unwrap();
-    let r = review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), "fig-demo").unwrap();
+    let review = || review_runtime(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), HTML).unwrap();
+    let r = review();
     assert_eq!(
         required(&r.status).cause,
         WidgetApprovalCause::ChangedSinceApproval
@@ -649,24 +627,20 @@ fn review_lists_each_file_against_the_approved_content() {
     let sha = crate::bundle::sha_of(b"two()");
     std::fs::write(blobs.join(&sha), "tampered").unwrap();
     p.write("app.js", "three()");
-    let r = review(&p.cx, &p.id, Utf8UnixPath::new("main.tex"), "fig-demo").unwrap();
+    let r = review();
     let app = r.files.iter().find(|f| f.path == "app.js").unwrap();
     assert_eq!(app.change, FileChange::Modified);
     assert_eq!(app.before, None);
 }
 
 #[test]
-fn digest_changes_and_user_actions_become_typed_events() {
+fn a_digest_change_becomes_a_typed_event_naming_who_saw_it() {
     let p = project("events");
     let a = p.approve();
-    let e = approved_event(&p.id, &a).unwrap();
-    assert_eq!(e.actor, Actor::User);
-    assert!(matches!(e.event, AppEvent::WidgetApproved { ref widget, .. } if widget == "fig-demo"));
     assert!(digest_changed_event(&p.id, &a, Actor::Agent).is_none());
 
     p.write("index.html", "changed");
-    let s = p.check().status;
-    let e = digest_changed_event(&p.id, &s, Actor::Agent).unwrap();
+    let e = digest_changed_event(&p.id, &p.verdict(), Actor::Agent).unwrap();
     assert_eq!(e.actor, Actor::Agent);
     assert!(matches!(
         e.event,
@@ -677,9 +651,8 @@ fn digest_changes_and_user_actions_become_typed_events() {
         }
     ));
     p.auto(true);
-    let s = p.check().status;
     assert!(matches!(
-        digest_changed_event(&p.id, &s, Actor::System)
+        digest_changed_event(&p.id, &p.verdict(), Actor::System)
             .unwrap()
             .event,
         AppEvent::WidgetDigestChanged {
@@ -688,53 +661,9 @@ fn digest_changes_and_user_actions_become_typed_events() {
         }
     ));
     let never = project("events-never");
-    assert!(digest_changed_event(&never.id, &never.check().status, Actor::User).is_none());
-    let WidgetApprovalStatus::ApprovalRequired(r) = never.check().status else {
-        panic!("never approved must need approval");
-    };
-    let e = approval_required_event(&never.id, &r, Actor::System);
-    assert_eq!(e.actor, Actor::System);
-    let AppEvent::WidgetApprovalRequired {
-        ref widget,
-        ref digest,
-        cause,
-        ..
-    } = e.event
-    else {
-        panic!("{e:?}");
-    };
-    assert_eq!((widget, digest), (&r.widget, &r.digest));
-    assert_eq!(cause, WidgetApprovalCause::NeverApproved);
-    let line = crate::eventlog::serialize(&e);
-    assert!(line.contains("\"widget.approval-required\""), "{line}");
-
-    let line = crate::eventlog::serialize(&revoked_event(&p.id, "widgets/demo"));
-    assert!(line.contains("\"widget.revoked\""), "{line}");
+    assert!(digest_changed_event(&never.id, &never.verdict(), Actor::User).is_none());
     let line = crate::eventlog::serialize(&auto_event(&p.id, true));
     assert!(line.contains("\"widgets.auto-approve\""), "{line}");
-}
-
-#[test]
-fn the_target_of_a_listed_widget_is_its_bundle_folder_from_the_main_file() {
-    let p = project("target");
-    let list = crate::widgets::widgets(&p.cx, &p.id, Utf8UnixPath::new("main.tex")).unwrap();
-    let demo = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    assert_eq!(
-        WidgetTarget::of(Utf8UnixPath::new("main.tex"), demo).unwrap(),
-        Some(p.target())
-    );
-    assert_eq!(
-        WidgetTarget::of(Utf8UnixPath::new("paper/main.tex"), demo)
-            .unwrap()
-            .unwrap()
-            .path,
-        "paper/widgets/demo"
-    );
-    let mesh = list.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
-    assert_eq!(
-        WidgetTarget::of(Utf8UnixPath::new("main.tex"), mesh).unwrap(),
-        None
-    );
 }
 
 #[test]
@@ -781,43 +710,17 @@ fn grant_refuses_the_approval_store() {
     assert!(e.contains("widget approvals"), "{e}");
 }
 
-impl Project {
-    /// Rewrite fig-demo's sidecar options, as a recompile with other macro
-    /// options would.
-    fn demo_options(&self, extra: &str) {
-        let line = "|bundle=widgets/demo/|height=227.62204pt|";
-        assert!(REAL_SIDECAR.contains(line));
-        let side = REAL_SIDECAR.replace(
-            line,
-            &format!("|bundle=widgets/demo/|height=227.62204pt{extra}|"),
-        );
-        std::fs::write(self.out.join("main.mfw"), side).unwrap();
-    }
-    fn demo_status(&self) -> WidgetApprovalStatus {
-        let s = self.status();
-        assert!(s.unavailable.is_empty(), "{:?}", s.unavailable);
-        s.widgets.into_iter().next().unwrap()
-    }
-    fn approve_listed(&self) -> WidgetApprovalStatus {
-        let digest = match self.demo_status() {
-            WidgetApprovalStatus::Approved(a) => a.digest,
-            WidgetApprovalStatus::ApprovalRequired(r) => r.digest,
-        };
-        approve(&self.cx, &self.approve_params(&digest)).unwrap()
-    }
-}
-
 #[test]
 fn origins_declared_in_macro_options_are_part_of_the_digest_and_never_auto_approved() {
     let p = project("macro-origins");
-    p.approve_listed();
+    p.approve();
     p.auto(true);
-    assert_eq!(approved(&p.demo_status()).via, ApprovedVia::User);
+    assert_eq!(approved(&p.verdict()).via, ApprovedVia::User);
 
     // A recompile that adds a frame origin through the macro alone: the
-    // folder is unchanged, the widget is not.
+    // folder is unchanged, its runtime is not.
     p.demo_options(",framedomains=https://www.youtube-nocookie.com");
-    let s = p.demo_status();
+    let s = p.verdict();
     let r = required(&s);
     assert_eq!(r.cause, WidgetApprovalCause::DeclaredOriginsChanged);
     assert_eq!(
@@ -828,29 +731,29 @@ fn origins_declared_in_macro_options_are_part_of_the_digest_and_never_auto_appro
 
     // The user approves it; the same origin moved into widget.json is the
     // same policy but other content: approved again only by auto mode.
-    assert!(p.approve_listed().is_approved());
+    assert!(p.approve().is_approved());
     p.demo_options("");
     p.write(
         "widget.json",
         r#"{"csp":{"frameDomains":["https://www.youtube-nocookie.com"]}}"#,
     );
-    assert_eq!(approved(&p.demo_status()).via, ApprovedVia::Auto);
+    assert_eq!(approved(&p.verdict()).via, ApprovedVia::Auto);
     p.auto(false);
     assert_eq!(
-        required(&p.demo_status()).cause,
+        required(&p.verdict()).cause,
         WidgetApprovalCause::ChangedSinceApproval
     );
 
     // Declared in both places at once: one origin, one digest.
-    p.approve_listed();
+    p.approve();
     p.demo_options(",framedomains=https://www.youtube-nocookie.com");
-    assert_eq!(approved(&p.demo_status()).via, ApprovedVia::User);
+    assert_eq!(approved(&p.verdict()).via, ApprovedVia::User);
 
     // A second origin through the macro, even with auto on: the user's.
     p.auto(true);
     p.demo_options(",framedomains=https://www.youtube-nocookie.com https://player.vimeo.com");
     assert_eq!(
-        required(&p.demo_status()).cause,
+        required(&p.verdict()).cause,
         WidgetApprovalCause::DeclaredOriginsChanged
     );
 }
@@ -858,23 +761,25 @@ fn origins_declared_in_macro_options_are_part_of_the_digest_and_never_auto_appro
 #[test]
 fn the_digest_covers_macro_origins_on_top_of_the_files() {
     let p = project("macro-digest");
-    let plain = p.check().snapshot;
-    let mut t = p.target();
-    t.option_origins.frame_domains = vec!["https://a.org".into()];
-    let framed = check_widget_approval(&p.cx, &p.id, &t).unwrap().snapshot;
+    let snap = |o: &WidgetCsp| snapshot_runtime(&p.cx, &p.id, HTML, o).unwrap();
+    let plain = snap(&WidgetCsp::default());
+    let framed = snap(&csp(&[], &["https://a.org"]));
     assert_eq!(plain.files, framed.files);
     assert_ne!(plain.digest, framed.digest);
-    assert_eq!(framed.origins.frame_domains, ["https://a.org"]);
+    assert_eq!(
+        framed.manifest.unwrap().origins.frame_domains,
+        ["https://a.org"]
+    );
     // The same origin as a resource is another policy and another digest.
-    let mut r = p.target();
-    r.option_origins.resource_domains = vec!["https://a.org".into()];
-    let res = check_widget_approval(&p.cx, &p.id, &r).unwrap().snapshot;
+    let res = snap(&WidgetCsp {
+        resource_domains: vec!["https://a.org".into()],
+        ..WidgetCsp::default()
+    });
     assert_ne!(res.digest, framed.digest);
-    // A target carrying an origin the list would have refused is refused
-    // here too: the snapshot checks again.
-    let mut bad = p.target();
-    bad.option_origins.frame_domains = vec!["https://*.a.org".into()];
-    assert!(check_widget_approval(&p.cx, &p.id, &bad).is_err());
+    // Origins the list would have refused are refused here too: the
+    // snapshot checks again.
+    let bad = snap(&csp(&[], &["https://*.a.org"]));
+    assert!(bad.manifest.is_none() && bad.invalid.is_some());
 }
 
 // ---- custom runtimes ------------------------------------------------------
@@ -909,7 +814,7 @@ impl Project {
         std::fs::write(p, v.to_string()).unwrap();
     }
     fn rt_check(&self) -> RuntimeChecked {
-        check_runtime(&self.cx, &self.id, RT, &["fig-chart".into()]).unwrap()
+        check_runtime(&self.cx, &self.id, RT, &chart_users()).unwrap()
     }
     fn rt_status(&self) -> WidgetApprovalStatus {
         self.rt_check().status.expect("a valid package is judged")
@@ -933,6 +838,13 @@ impl Project {
     fn rt_approve(&self) -> WidgetApprovalStatus {
         let d = self.rt_check().snapshot.digest;
         self.decide(&d, RuntimeDecision::Approved).unwrap()
+    }
+}
+
+fn chart_users() -> Users {
+    Users {
+        widgets: vec!["fig-chart".into()],
+        origins: WidgetCsp::default(),
     }
 }
 
@@ -968,7 +880,8 @@ fn the_runtime_digest_is_the_widget_digest_over_every_file_and_pinned() {
         "39363733529653b52fd5f7212f54880d6053e3f7f0002828825011fa110b6a59"
     );
     let p = rt_project("rt-digest");
-    let snap = snapshot_runtime(&p.cx, &p.id, RT).unwrap();
+    let none = WidgetCsp::default();
+    let snap = snapshot_runtime(&p.cx, &p.id, RT, &none).unwrap();
     assert_eq!(snap.path, "runtimes/heatmap@1");
     // Every file, metadata included (runtime.json, LICENSE, samples/).
     for f in ["runtime.json", "index.html", "LICENSE", "samples/data.csv"] {
@@ -977,7 +890,15 @@ fn the_runtime_digest_is_the_widget_digest_over_every_file_and_pinned() {
     assert_eq!(snap.digest, digest(&snap.files, &WidgetCsp::default()));
     let before = snap.digest.clone();
     p.rt_write("samples/data.csv", b"9,9\n");
-    assert_ne!(snapshot_runtime(&p.cx, &p.id, RT).unwrap().digest, before);
+    let edited = snapshot_runtime(&p.cx, &p.id, RT, &none).unwrap().digest;
+    assert_ne!(edited, before);
+    // The origins runtime.json declares are hashed on top of the files.
+    p.rt_manifest(|v| v["origins"] = serde_json::json!({"connectDomains": ["https://a.org"]}));
+    let declared = snapshot_runtime(&p.cx, &p.id, RT, &none).unwrap();
+    let m = declared.manifest.as_ref().unwrap();
+    assert_eq!(m.origins.connect_domains, ["https://a.org"]);
+    assert_eq!(declared.digest, digest(&declared.files, &m.origins));
+    assert_ne!(declared.digest, digest(&declared.files, &none));
 }
 
 fn pure_case() -> (RuntimeSnapshot, RuntimeManifest) {
@@ -1015,6 +936,7 @@ fn rec(
         digest: digest.into(),
         license: license.into(),
         vendored,
+        origins: WidgetCsp::default(),
         files: BTreeMap::new(),
         decided_at: 1,
     }
@@ -1022,7 +944,7 @@ fn rec(
 
 fn verdict(store: &Store) -> WidgetApprovalStatus {
     let (snap, m) = pure_case();
-    judge_runtime(store, RT, &snap, &m, &["fig-chart".into()])
+    judge_runtime(store, RT, &snap, &m, &["fig-chart".to_string()])
 }
 
 #[test]
@@ -1031,7 +953,6 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
         let s = verdict(&store_with(auto, None));
         let r = required(&s);
         assert_eq!(r.cause, WidgetApprovalCause::NeverApproved);
-        assert_eq!(r.kind, ApprovalKind::CustomRuntime);
         assert_eq!(
             (r.widget.as_str(), r.path.as_str()),
             ("fig-chart", "runtimes/heatmap@1")
@@ -1039,10 +960,10 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
         assert!(r.declared_origins.is_empty() && r.approved_digest.is_none());
         assert_eq!(
             r.message,
-            "Runtime 'heatmap@1' (used by fig-chart) has not been approved in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+            "Runtime 'heatmap@1' (used by fig-chart) has not been approved in this project. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
         );
         assert!(r.agent_must_not[1].contains("no tool approves runtimes"));
-        let info = r.runtime.as_ref().unwrap();
+        let info = &r.runtime;
         assert_eq!(
             (info.reference.as_str(), info.version.as_str()),
             (RT, "1.0.0")
@@ -1116,11 +1037,9 @@ fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_anothe
     };
     let s = approved_at(false, &snap.digest);
     let a = approved(&s);
-    assert_eq!(
-        (a.via, a.kind),
-        (ApprovedVia::User, ApprovalKind::CustomRuntime)
-    );
-    assert!(a.approved_digest.is_none() && a.runtime.is_some());
+    assert_eq!(a.via, ApprovedVia::User);
+    assert!(a.approved_digest.is_none());
+    assert_eq!(a.runtime.reference, RT);
     let s = approved_at(true, &other);
     let a = approved(&s);
     assert_eq!(a.via, ApprovedVia::Auto);
@@ -1130,7 +1049,7 @@ fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_anothe
     assert_eq!(r.cause, WidgetApprovalCause::ChangedSinceApproval);
     assert_eq!(
         r.message,
-        "Runtime 'heatmap@1' changed since the user approved it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve; until then its widgets export as posters only."
+        "Runtime 'heatmap@1' changed since the user approved it, so it needs approval again. Ask the user to open View > Widgets in Maleficium, review the runtime and click Approve. Until then the app shows its widgets as posters."
     );
 }
 
@@ -1140,7 +1059,7 @@ fn a_format_1_store_reads_as_empty_and_fails_closed() {
     p.approve();
     p.rt_approve();
     p.auto(true);
-    assert!(p.rt_status().is_approved() && p.check().status.is_approved());
+    assert!(p.rt_status().is_approved() && p.verdict().is_approved());
     let file = project_dir(&p.base, &p.root).unwrap().join(STORE_FILE);
     let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(v["format"], 2);
@@ -1158,12 +1077,12 @@ fn a_format_1_store_reads_as_empty_and_fails_closed() {
         required(&s.runtimes[0]).cause,
         WidgetApprovalCause::NeverApproved
     );
-    assert!(!p.check().status.is_approved());
+    assert!(!p.verdict().is_approved());
     v.as_object_mut().unwrap().remove("runtimes");
     std::fs::write(&file, v.to_string()).unwrap();
     let s = p.status();
     assert!(s.store_error.is_some());
-    assert!(!p.rt_status().is_approved() && !p.check().status.is_approved());
+    assert!(!p.rt_status().is_approved() && !p.verdict().is_approved());
 }
 
 #[test]
@@ -1240,8 +1159,8 @@ fn status_lists_runtimes_and_counts_them_and_never_exempts_them() {
     let p = rt_project("rt-status");
     let s = p.status();
     assert!(!s.exempt.contains(&"fig-chart".to_string()));
-    assert_eq!(s.runtimes.len(), 1);
-    // fig-demo (html) and heatmap@1 both wait.
+    // fig-demo's html folder and heatmap@1 both wait, in ref order.
+    assert_eq!(s.runtimes.len(), 2);
     assert_eq!(s.pending, 2);
     p.rt_approve();
     let s = p.status();
@@ -1250,7 +1169,7 @@ fn status_lists_runtimes_and_counts_them_and_never_exempts_them() {
     // Invalid and missing packages are unavailable, never judged.
     p.rt_manifest(|v| v["name"] = "other".into());
     let s = p.status();
-    assert!(s.runtimes.is_empty());
+    assert_eq!(s.runtimes.len(), 1);
     assert_eq!(s.unavailable.len(), 1);
     assert_eq!(s.unavailable[0].path, "runtimes/heatmap@1");
     assert_eq!(s.unavailable[0].widget, "fig-chart");
@@ -1347,7 +1266,11 @@ fn hostile_packages_are_invalid_and_never_judged() {
         let e = invalid_of(&p);
         assert!(e.starts_with(want), "want `{want}`, got: {e}");
         let s = p.status();
-        assert!(s.runtimes.is_empty() && s.unavailable[0].error.starts_with(want));
+        assert!(s.runtimes.iter().all(|r| match r {
+            WidgetApprovalStatus::Approved(a) => a.runtime.reference != "heatmap@1",
+            WidgetApprovalStatus::ApprovalRequired(a) => a.runtime.reference != "heatmap@1",
+        }));
+        assert!(s.unavailable[0].error.starts_with(want));
     }
 }
 
@@ -1362,7 +1285,7 @@ fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
     );
     std::fs::write(p.out.join("main.mfw"), side).unwrap();
     crate::test_scratch::copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
-    let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &["fig-chart".into()]).unwrap();
+    let c = check_runtime(&p.cx, &p.id, "bad-cdn@1", &chart_users()).unwrap();
     assert!(c.status.is_none());
     let e = c.snapshot.invalid.unwrap();
     assert!(e.starts_with("runtime bad-cdn@1: index.html:"), "{e}");

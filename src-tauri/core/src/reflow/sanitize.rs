@@ -417,7 +417,7 @@ fn kept_attrs(
             ("a", "href") => safe_href(value),
             ("img", "src") => safe_src(value),
             ("figure", "data-widget" | "data-type") => mount,
-            // The in-app article marks html widgets held back for approval;
+            // The in-app article marks custom widgets held back for approval;
             // only the exact marker passes, never author text.
             ("figure", "data-approval") => mount && value == "required",
             ("figure", "style") => mount && aspect_style(value),

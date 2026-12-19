@@ -1,9 +1,10 @@
-// WidgetsPanel.tsx — View > Widgets: the project's html widgets, whether the
-// user has approved the code they run, a read-only diff against the last
-// approved version, and the project's auto-approval switch.
+// WidgetsPanel.tsx — View > Widgets: the document's custom runtimes
+// (packages and html folders), whether the user has approved the code they
+// run, a read-only diff against the last approved version, and the
+// project's auto-approval switch.
 //
 // Presentational: the model decides what each action does. Approve passes
-// the digest that was reviewed and is refused if the folder changed since.
+// the digest that was reviewed and is refused if the runtime changed since.
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -19,10 +20,9 @@ import Typography from '@mui/material/Typography';
 import { alpha, type Theme } from '@mui/material/styles';
 import type { WidgetReview } from '../lib/generated/api';
 import { typeScale } from '../lib/theme';
-import type { RuntimeModel, RuntimeState, WidgetsModel, WidgetsState } from '../lib/widgetApproval';
+import type { RuntimeModel, RuntimeState } from '../lib/widgetApproval';
 import {
   AUTO_APPROVE_WARNING,
-  buildRows,
   buildRuntimeRows,
   reviewFiles,
   RUNTIME_SECTION_LABEL,
@@ -32,19 +32,10 @@ import {
   WIDGETS_NEEDS_MAIN,
   WIDGETS_PANEL_TITLE,
   type DiffLine,
-  type RowState,
   type RuntimeRow,
   type RuntimeSection,
   type RuntimeUnavailable,
-  type WidgetRow,
 } from '../lib/widgets.view';
-
-const CHIP_COLOR: Record<RowState, 'success' | 'warning' | 'default' | 'error'> = {
-  approved: 'success',
-  changed: 'warning',
-  pending: 'default',
-  revoked: 'error',
-};
 
 const LINE_BG: Record<DiffLine['kind'], (t: Theme) => string> = {
   same: () => 'transparent',
@@ -108,78 +99,6 @@ function Diff({ testId, review }: { testId: string; review: WidgetReview | undef
   );
 }
 
-function Row({ row, model, state }: { row: WidgetRow; model: WidgetsModel; state: WidgetsState }) {
-  const busy = state.busy.includes(row.id);
-  // A review is open exactly while its source is loaded; approving, revoking
-  // or a change on disk drops it.
-  const open = state.reviews[row.id] !== undefined;
-  return (
-    <Box
-      data-testid={`widget-row-${row.id}`}
-      data-state={row.state}
-      sx={{ py: 1.5, borderBottom: 1, borderColor: 'divider' }}
-    >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Typography sx={{ fontWeight: 600 }}>{row.id}</Typography>
-        <Chip size="small" label={row.type} variant="outlined" />
-        <Chip
-          size="small"
-          color={CHIP_COLOR[row.state]}
-          label={row.viaAuto ? `${row.stateLabel} (auto)` : row.stateLabel}
-          data-testid={`widget-state-${row.id}`}
-        />
-        <Box sx={{ flex: 1 }} />
-        {row.hasApproved || row.canApprove ? (
-          <Button
-            size="small"
-            disabled={busy}
-            data-testid={`widget-review-${row.id}`}
-            onClick={() => {
-              if (open) model.hideReview(row.id);
-              else void model.loadReview(row.id);
-            }}
-          >
-            {open ? 'Hide source' : row.hasApproved ? 'Review changes' : 'Review source'}
-          </Button>
-        ) : null}
-        <Button
-          size="small"
-          variant="contained"
-          disabled={busy || !row.canApprove}
-          data-testid={`widget-approve-${row.id}`}
-          onClick={() => void model.approve(row.id)}
-        >
-          Approve
-        </Button>
-        <Button
-          size="small"
-          color="error"
-          disabled={busy || !row.canRevoke}
-          data-testid={`widget-revoke-${row.id}`}
-          onClick={() => void model.revoke(row.id)}
-        >
-          Revoke
-        </Button>
-      </Box>
-      <Typography variant="caption" color="text.secondary" component="div">
-        {row.path} · digest <span title={row.digest}>{shortDigest(row.digest)}</span>
-      </Typography>
-      {row.detail ? (
-        <Typography variant="caption" component="div">
-          {row.detail}
-        </Typography>
-      ) : null}
-      <Typography variant="caption" component="div" data-testid={`widget-origins-${row.id}`}>
-        Declared origins: {row.origins.length ? row.origins.join('; ') : 'none'}
-        {row.approvedOrigins
-          ? ` (approved for: ${row.approvedOrigins.length ? row.approvedOrigins.join('; ') : 'none'})`
-          : ''}
-      </Typography>
-      {open ? <Diff testId={`widget-diff-${row.id}`} review={state.reviews[row.id]} /> : null}
-    </Box>
-  );
-}
-
 const RUNTIME_CHIP_COLOR: Record<RuntimeSection, 'success' | 'warning' | 'default' | 'error'> = {
   needs: 'default',
   approved: 'success',
@@ -199,6 +118,12 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
       </Typography>
       <Typography variant="caption" component="div">
         Used by: {row.widgets.join(', ')}
+      </Typography>
+      <Typography variant="caption" component="div" data-testid={`runtime-origins-${row.ref}`}>
+        Declared origins: {row.origins.length ? row.origins.join('; ') : 'none'}
+        {row.approvedOrigins
+          ? ` (approved for: ${row.approvedOrigins.length ? row.approvedOrigins.join('; ') : 'none'})`
+          : ''}
       </Typography>
       {row.vendored.length ? (
         <Typography variant="caption" component="div">
@@ -294,7 +219,7 @@ function UnavailableRuntime({ row }: { row: RuntimeUnavailable }) {
       sx={{ mt: 1 }}
       data-testid={`runtime-unavailable-${row.ref}`}
     >
-      {row.ref} ({row.widget}): {row.notInstalled ? 'Not installed' : `Invalid: ${row.error}`}
+      {row.widget}: {row.error}
     </Alert>
   );
 }
@@ -304,21 +229,16 @@ export default function WidgetsPanel({
   onClose,
   model,
   state,
-  runtimeModel,
-  runtimeState,
 }: {
   open: boolean;
   onClose: () => void;
   /** Null without a project and a main file. */
-  model: WidgetsModel | null;
-  state: WidgetsState | null;
-  runtimeModel: RuntimeModel | null;
-  runtimeState: RuntimeState | null;
+  model: RuntimeModel | null;
+  state: RuntimeState | null;
 }) {
-  const rows = state?.status ? buildRows(state.status) : [];
   const status = state?.status ?? null;
-  const runtimeRows = runtimeState?.status ? buildRuntimeRows(runtimeState.status) : [];
-  const runtimeMissing = runtimeState?.status ? runtimeUnavailable(runtimeState.status) : [];
+  const rows = status ? buildRuntimeRows(status) : [];
+  const missing = status ? runtimeUnavailable(status) : [];
   const sections: RuntimeSection[] = ['needs', 'approved', 'approved-auto', 'changed', 'revoked'];
   return (
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth data-testid="widgets-panel">
@@ -354,57 +274,30 @@ export default function WidgetsPanel({
                 {state.notice}
               </Alert>
             ) : null}
-            {status && rows.length === 0 && status.unavailable.length === 0 ? (
+            {status && rows.length === 0 && missing.length === 0 ? (
               <Typography data-testid="widgets-empty">{WIDGETS_EMPTY}</Typography>
             ) : null}
-            {rows.map((r) => (
-              <Row key={r.id} row={r} model={model} state={state} />
+            {sections.map((s) => {
+              const inSection = rows.filter((r) => r.section === s);
+              if (inSection.length === 0) return null;
+              return (
+                <Box key={s} data-testid={`runtime-section-${s}`} sx={{ mt: 1 }}>
+                  <Typography variant="subtitle2">
+                    {RUNTIME_SECTION_LABEL[s]} ({inSection.length})
+                  </Typography>
+                  {inSection.map((r) => (
+                    <RuntimeRowView key={r.ref} row={r} model={model} state={state} />
+                  ))}
+                </Box>
+              );
+            })}
+            {missing.map((r) => (
+              <UnavailableRuntime key={r.ref} row={r} />
             ))}
-            {status?.unavailable
-              .filter((u) => !u.path.startsWith('runtimes/'))
-              .map((u) => (
-                <Alert key={u.widget} severity="warning" sx={{ mt: 1 }}>
-                  {u.widget} ({u.path}): {u.error}
-                </Alert>
-              ))}
             {status && status.exempt.length > 0 ? (
               <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
                 No approval needed (built-in): {status.exempt.join(', ')}
               </Typography>
-            ) : null}
-            {runtimeModel && runtimeState ? (
-              <>
-                <Typography variant="h6" sx={{ mt: 2 }}>
-                  Custom runtimes
-                </Typography>
-                {runtimeState.notice ? (
-                  <Alert severity="error" sx={{ mb: 1 }} data-testid="runtimes-notice">
-                    {runtimeState.notice}
-                  </Alert>
-                ) : null}
-                {sections.map((s) => {
-                  const inSection = runtimeRows.filter((r) => r.section === s);
-                  if (inSection.length === 0) return null;
-                  return (
-                    <Box key={s} data-testid={`runtime-section-${s}`} sx={{ mt: 1 }}>
-                      <Typography variant="subtitle2">
-                        {RUNTIME_SECTION_LABEL[s]} ({inSection.length})
-                      </Typography>
-                      {inSection.map((r) => (
-                        <RuntimeRowView
-                          key={r.ref}
-                          row={r}
-                          model={runtimeModel}
-                          state={runtimeState}
-                        />
-                      ))}
-                    </Box>
-                  );
-                })}
-                {runtimeMissing.map((r) => (
-                  <UnavailableRuntime key={r.ref} row={r} />
-                ))}
-              </>
             ) : null}
           </>
         )}

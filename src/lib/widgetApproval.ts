@@ -1,17 +1,16 @@
-// widgetApproval.ts — the Widgets panel's model.
+// widgetApproval.ts — the Widgets panel's model: the document's custom
+// runtimes (packages and html folders) and the project's auto-approval.
 //
-// Reads (status, review) go through the shared operation contract. Approve,
-// revoke and auto-approval are dedicated desktop commands outside it, so no
-// MCP tool can reach them. The model holds the panel state with injected IO;
-// the hook binds it to React and the real commands.
+// The status read goes through the shared operation contract. Review,
+// decisions and auto-approval are dedicated desktop commands outside it, so
+// no MCP tool can reach them. The model holds the panel state with injected
+// IO; the hook binds it to React and the real commands.
 
 import type {
   RuntimeDecisionParams,
   WidgetApprovalStatus,
-  WidgetApproveParams,
   WidgetAutoApproveParams,
   WidgetReview,
-  WidgetRevokeParams,
   WidgetsStatus,
 } from './generated/api';
 import type { BusEvent } from './generated/events';
@@ -19,26 +18,10 @@ import { eventOf } from './events';
 
 export interface WidgetsIo {
   status(rootId: string, mainRel: string): Promise<WidgetsStatus>;
-  review(rootId: string, mainRel: string, widget: string): Promise<WidgetReview>;
-  approve(p: WidgetApproveParams): Promise<WidgetApprovalStatus>;
-  revoke(p: WidgetRevokeParams): Promise<string>;
   setAutoApprove(p: WidgetAutoApproveParams): Promise<boolean>;
   reviewRuntime(rootId: string, mainRel: string, runtime: string): Promise<WidgetReview>;
   decideRuntime(p: RuntimeDecisionParams): Promise<WidgetApprovalStatus>;
 }
-
-export interface WidgetsState {
-  status: WidgetsStatus | null;
-  loading: boolean;
-  /** Last failure to show (a refused approval, an unreadable project). */
-  notice: string | null;
-  /** Widget ids with an action in flight. */
-  busy: readonly string[];
-  /** Loaded reviews by widget id. */
-  reviews: Readonly<Record<string, WidgetReview>>;
-}
-
-const EMPTY: WidgetsState = { status: null, loading: false, notice: null, busy: [], reviews: {} };
 
 function msg(e: unknown): string {
   return String(e instanceof Error ? e.message : e).slice(0, 300);
@@ -58,142 +41,6 @@ function readNotices(current: () => string | null) {
     return fresh ?? kept;
   };
 }
-
-/** Panel state for one project and main file. */
-export function createWidgetsModel(io: WidgetsIo, rootId: string, mainRel: string) {
-  let state: WidgetsState = EMPTY;
-  const readNotice = readNotices(() => state.notice);
-  const subs = new Set<() => void>();
-  const set = (patch: Partial<WidgetsState>) => {
-    state = { ...state, ...patch };
-    subs.forEach((f) => f());
-  };
-  const withBusy = async (id: string, fn: () => Promise<void>) => {
-    set({ busy: [...state.busy, id], notice: null });
-    try {
-      await fn();
-    } finally {
-      set({ busy: state.busy.filter((b) => b !== id) });
-    }
-  };
-  const dropReview = (id: string) => {
-    return Object.fromEntries(Object.entries(state.reviews).filter(([k]) => k !== id));
-  };
-
-  async function refresh(): Promise<void> {
-    set({ loading: true });
-    try {
-      const status = await io.status(rootId, mainRel);
-      // A review for a digest the folder no longer has would mislead.
-      const reviews = Object.fromEntries(
-        Object.entries(state.reviews).filter(([id, r]) =>
-          status.widgets.some((w) => w.widget === id && w.digest === r.status.digest),
-        ),
-      );
-      set({ status, loading: false, notice: readNotice(status.storeError ?? null), reviews });
-    } catch (e) {
-      set({ loading: false, notice: readNotice(`Could not read the widgets: ${msg(e)}`) });
-    }
-  }
-
-  async function loadReview(id: string): Promise<void> {
-    await withBusy(id, async () => {
-      try {
-        const r = await io.review(rootId, mainRel, id);
-        set({ reviews: { ...state.reviews, [id]: r } });
-      } catch (e) {
-        set({ notice: `Could not load the source of '${id}': ${msg(e)}` });
-      }
-    });
-  }
-
-  function hideReview(id: string): void {
-    set({ reviews: dropReview(id) });
-  }
-
-  /** The digest the user last looked at: the loaded review, else the listing. */
-  function reviewedDigest(id: string): string | null {
-    return (
-      state.reviews[id]?.status.digest ??
-      state.status?.widgets.find((w) => w.widget === id)?.digest ??
-      null
-    );
-  }
-
-  async function approve(id: string): Promise<void> {
-    const digest = reviewedDigest(id);
-    if (!digest) return;
-    await withBusy(id, async () => {
-      try {
-        await io.approve({ rootId, mainRel, widget: id, digest });
-        set({ reviews: dropReview(id) });
-      } catch (e) {
-        // The folder moved under the review: show the new state, not the old.
-        set({ notice: `Not approved: ${msg(e)}`, reviews: dropReview(id) });
-      }
-    });
-    await refresh();
-  }
-
-  async function revoke(id: string): Promise<void> {
-    const path = state.status?.widgets.find((w) => w.widget === id)?.path;
-    if (!path) return;
-    await withBusy(id, async () => {
-      try {
-        await io.revoke({ rootId, path });
-        set({ reviews: dropReview(id) });
-      } catch (e) {
-        set({ notice: `Could not revoke '${id}': ${msg(e)}` });
-      }
-    });
-    await refresh();
-  }
-
-  async function setAutoApprove(on: boolean): Promise<void> {
-    set({ notice: null });
-    try {
-      await io.setAutoApprove({ rootId, on });
-    } catch (e) {
-      set({ notice: `Could not change auto-approval: ${msg(e)}` });
-    }
-    await refresh();
-  }
-
-  return {
-    get: () => state,
-    subscribe(cb: () => void) {
-      subs.add(cb);
-      return () => {
-        subs.delete(cb);
-      };
-    },
-    refresh,
-    loadReview,
-    hideReview,
-    approve,
-    revoke,
-    setAutoApprove,
-  };
-}
-
-export type WidgetsModel = ReturnType<typeof createWidgetsModel>;
-
-/** True when a bus event means the listing is stale: an approval changed, or a widget now waits for one. */
-export function widgetEventFor(e: BusEvent, rootId: string): boolean {
-  for (const a of [
-    'widget.approved',
-    'widget.revoked',
-    'widgets.auto-approve',
-    'widget.approval-required',
-    'widget.digest-changed',
-  ] as const) {
-    const ev = eventOf(e, a);
-    if (ev && ev.rootId === rootId) return true;
-  }
-  return false;
-}
-
-// ---- Custom runtimes ---------------------------------------------------
 
 export interface RuntimeState {
   status: WidgetsStatus | null;
@@ -234,21 +81,15 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
   const dropReview = (ref: string) => {
     return Object.fromEntries(Object.entries(state.reviews).filter(([k]) => k !== ref));
   };
-  const digestOf = (ref: string): string | null => {
-    const live = state.status?.runtimes.find(
-      (s) => s.kind === 'custom_runtime' && s.runtime?.reference === ref,
-    );
-    return live?.digest ?? state.status?.runtimes.find((s) => s.widget === ref)?.digest ?? null;
-  };
+  const digestOf = (ref: string): string | null =>
+    state.status?.runtimes.find((s) => s.runtime.reference === ref)?.digest ?? null;
 
   async function refresh(): Promise<void> {
     set({ loading: true });
     try {
       const status = await io.status(rootId, mainRel);
       // A review for a digest the package no longer has would mislead.
-      const digests = new Map(
-        status.runtimes.map((s) => [s.runtime?.reference ?? s.widget, s.digest]),
-      );
+      const digests = new Map(status.runtimes.map((s) => [s.runtime.reference, s.digest]));
       const reviews = Object.fromEntries(
         Object.entries(state.reviews).filter(([ref, r]) => digests.get(ref) === r.status.digest),
       );
@@ -293,6 +134,16 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await refresh();
   }
 
+  async function setAutoApprove(on: boolean): Promise<void> {
+    set({ notice: null });
+    try {
+      await io.setAutoApprove({ rootId, on });
+    } catch (e) {
+      set({ notice: `Could not change auto-approval: ${msg(e)}` });
+    }
+    await refresh();
+  }
+
   return {
     get: () => state,
     subscribe(cb: () => void) {
@@ -306,13 +157,22 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     hideReview,
     approve: (ref: string) => decide(ref, 'approved'),
     revoke: (ref: string) => decide(ref, 'revoked'),
+    setAutoApprove,
   };
 }
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
 
-/** True when a bus event means the runtime listing is stale: a decision, or an export found one waiting. */
+/** True when a bus event means the runtime listing is stale: a decision, the auto-approval switch, a digest change, or a runtime found waiting. */
 export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
-  const ev = eventOf(e, 'runtime.decided') ?? eventOf(e, 'runtime.approval-required');
-  return ev?.rootId === rootId;
+  for (const a of [
+    'runtime.decided',
+    'runtime.approval-required',
+    'widgets.auto-approve',
+    'widget.digest-changed',
+  ] as const) {
+    const ev = eventOf(e, a);
+    if (ev && ev.rootId === rootId) return true;
+  }
+  return false;
 }

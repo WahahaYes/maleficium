@@ -906,9 +906,6 @@ body.m-reader {
 .m-reader .m-widget-chart:empty::before {
   content: 'Interactive chart';
 }
-.m-reader .m-widget-html:empty::before {
-  content: 'Interactive figure';
-}
 
 /* Contents: the article's own nav; reader.js adds the collapse and the marker */
 .m-reader .m-colophon {

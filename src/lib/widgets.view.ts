@@ -21,28 +21,11 @@ export const WIDGETS_PANEL_PATH = `View > ${WIDGETS_PANEL_TITLE}`;
 export const AUTO_APPROVE_WARNING =
   'Agents can then change widget code that runs when the app renders it; origin changes still need approval.';
 
-export const WIDGETS_EMPTY = 'This project has no HTML widgets that need approval.';
+export const WIDGETS_EMPTY = 'This document runs no custom runtimes that need approval.';
 export const WIDGETS_NEEDS_MAIN = 'Choose a main file and compile it to list its widgets.';
 
-export type RowState = 'approved' | 'changed' | 'pending' | 'revoked';
-
-export const STATE_LABEL: Record<RowState, string> = {
-  approved: 'approved',
-  changed: 'changed since approval',
-  pending: 'pending',
-  revoked: 'revoked',
-};
-
-const CAUSE_STATE: Record<WidgetApprovalCause, RowState> = {
-  never_approved: 'pending',
-  changed_since_approval: 'changed',
-  declared_origins_changed: 'changed',
-  revoked: 'revoked',
-  license_or_vendored_changed: 'changed',
-};
-
 const CAUSE_DETAIL: Record<WidgetApprovalCause, string> = {
-  never_approved: 'You have not approved this widget yet.',
+  never_approved: 'You have not approved this runtime yet.',
   changed_since_approval: 'Its files changed after you approved it.',
   declared_origins_changed: 'It now declares origins your approval did not cover.',
   revoked: 'You revoked it; auto-approval does not bring it back.',
@@ -53,10 +36,6 @@ export function causeDetail(c: WidgetApprovalCause): string {
   return CAUSE_DETAIL[c];
 }
 
-export function stateOf(s: WidgetApprovalStatus): RowState {
-  return s.status === 'approved' ? 'approved' : CAUSE_STATE[s.cause];
-}
-
 /** Declared origins as `directive: a, b` strings; empty when none. */
 export function originLines(csp: WidgetCsp): string[] {
   const out: string[] = [];
@@ -64,62 +43,6 @@ export function originLines(csp: WidgetCsp): string[] {
   if (csp.resourceDomains.length) out.push(`resources: ${csp.resourceDomains.join(', ')}`);
   if (csp.frameDomains.length) out.push(`frames: ${csp.frameDomains.join(', ')}`);
   return out;
-}
-
-export interface WidgetRow {
-  /** The widget id, as the document names it. */
-  id: string;
-  /** Widget type; only html widgets are gated. */
-  type: 'html';
-  path: string;
-  state: RowState;
-  stateLabel: string;
-  /** Why it is in this state, in a sentence; null when approved. */
-  detail: string | null;
-  /** Approved by the app's auto mode rather than by the user. */
-  viaAuto: boolean;
-  origins: string[];
-  /** Origins the last approval covered, when they differ from the declared. */
-  approvedOrigins: string[] | null;
-  /** The digest the user would approve: what core last hashed. */
-  digest: string;
-  canApprove: boolean;
-  canRevoke: boolean;
-  /** There is an earlier approved version to diff against. */
-  hasApproved: boolean;
-}
-
-export function buildRow(s: WidgetApprovalStatus): WidgetRow {
-  const state = stateOf(s);
-  const origins = originLines(s.declaredOrigins);
-  const approvedOrigins =
-    s.status === 'approval_required' && s.approvedOrigins ? originLines(s.approvedOrigins) : null;
-  return {
-    id: s.widget,
-    type: 'html',
-    path: s.path,
-    state,
-    stateLabel: STATE_LABEL[state],
-    detail: s.status === 'approved' ? null : causeDetail(s.cause),
-    viaAuto: s.status === 'approved' && s.via === 'auto',
-    origins,
-    approvedOrigins:
-      approvedOrigins && approvedOrigins.join('|') !== origins.join('|') ? approvedOrigins : null,
-    digest: s.digest,
-    canApprove: state !== 'approved',
-    canRevoke: state === 'approved' || state === 'changed',
-    hasApproved: s.status === 'approval_required' && s.approvedDigest != null,
-  };
-}
-
-export function buildRows(status: WidgetsStatus): WidgetRow[] {
-  return status.widgets.map(buildRow);
-}
-
-/** Held html widgets: every listing the store has not approved. */
-export function pendingWidgets(status: WidgetsStatus | null): WidgetRow[] {
-  if (!status) return [];
-  return status.widgets.filter((s) => s.status === 'approval_required').map(buildRow);
 }
 
 /** Short digest for display; the full one is the title. */
@@ -253,8 +176,8 @@ export function reviewFiles(files: readonly ReviewFile[]): FileReviewView[] {
 
 // ---- Custom runtimes --------------------------------------------------
 // Panel sections and the export pop-up read the `runtimes` entries of the
-// status (one per `<name>@<major>` the document uses) plus the
-// `runtimes/<ref>` rows of `unavailable` (missing or invalid packages).
+// status (one per `<name>@<major>` or `html:<folder>` the document uses)
+// plus its `unavailable` rows (missing or invalid runtimes).
 
 export type RuntimeSection = 'needs' | 'approved' | 'approved-auto' | 'changed' | 'revoked';
 
@@ -267,19 +190,23 @@ export const RUNTIME_SECTION_LABEL: Record<RuntimeSection, string> = {
 };
 
 export interface RuntimeRow {
-  /** `<name>@<major>`, the key the user approves or revokes. */
+  /** `<name>@<major>` or `html:<folder>`, the key the user approves or revokes. */
   ref: string;
   title: string;
   version: string;
   license: string;
   digest: string;
-  /** `runtimes/<ref>` inside the project. */
+  /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
   widgets: string[];
   warnings: string[];
   webgl: boolean;
   /** The video players it may have the reader frame. */
   players: string[];
+  /** Declared origins as `directive: a, b` lines; empty when none. */
+  origins: string[];
+  /** Origins the last approval covered, when they differ from the declared. */
+  approvedOrigins: string[] | null;
   vendored: VendoredId[];
   section: RuntimeSection;
   sectionLabel: string;
@@ -300,23 +227,26 @@ function runtimeSectionOf(s: WidgetApprovalStatus): RuntimeSection {
   return 'changed';
 }
 
-export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow | null {
-  if (s.kind !== 'custom_runtime') return null;
+export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
   const info = s.runtime;
-  const ref = info?.reference ?? s.path.replace(/^runtimes\//, '');
   const section = runtimeSectionOf(s);
+  const origins = originLines(s.declaredOrigins);
+  const approved =
+    s.status === 'approval_required' && s.approvedOrigins ? originLines(s.approvedOrigins) : null;
   return {
-    ref,
-    title: info?.title ?? ref,
-    version: info?.version ?? '',
-    license: info?.license ?? '',
+    ref: info.reference,
+    title: info.title,
+    version: info.version,
+    license: info.license,
     digest: s.digest,
     path: s.path,
-    widgets: info?.widgets ?? [s.widget],
-    warnings: info?.warnings ?? [],
-    webgl: info?.webgl ?? false,
-    players: info?.players ?? [],
-    vendored: info?.vendored ?? [],
+    widgets: info.widgets,
+    warnings: info.warnings,
+    webgl: info.webgl,
+    players: info.players,
+    vendored: info.vendored,
+    origins,
+    approvedOrigins: approved && approved.join('|') !== origins.join('|') ? approved : null,
     section,
     sectionLabel: RUNTIME_SECTION_LABEL[section],
     detail: s.status === 'approved' ? null : causeDetail(s.cause),
@@ -328,32 +258,18 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow | null {
 }
 
 export function buildRuntimeRows(status: WidgetsStatus): RuntimeRow[] {
-  const out: RuntimeRow[] = [];
-  for (const s of status.runtimes) {
-    const row = buildRuntimeRow(s);
-    if (row) out.push(row);
-  }
-  return out;
+  return status.runtimes.map(buildRuntimeRow);
 }
 
-/** Held custom runtimes: every package the store has not approved. */
+/** Held custom runtimes: every one the store has not approved. */
 export function pendingRuntimes(status: WidgetsStatus | null): RuntimeRow[] {
   if (!status) return [];
-  const out: RuntimeRow[] = [];
-  for (const s of status.runtimes) {
-    if (s.status !== 'approval_required') continue;
-    const row = buildRuntimeRow(s);
-    if (row) out.push(row);
-  }
-  return out;
+  return status.runtimes.filter((s) => s.status === 'approval_required').map(buildRuntimeRow);
 }
 
-/** One sentence naming the held widgets and runtimes, or null when none. */
-export function approvalBannerText(
-  widgets: readonly Pick<WidgetRow, 'id'>[],
-  runtimes: readonly Pick<RuntimeRow, 'ref'>[],
-): string | null {
-  const names = [...widgets.map((w) => w.id), ...runtimes.map((r) => r.ref)];
+/** One sentence naming the held runtimes, or null when none. */
+export function approvalBannerText(runtimes: readonly Pick<RuntimeRow, 'ref'>[]): string | null {
+  const names = runtimes.map((r) => r.ref);
   if (names.length === 0) return null;
   const who =
     names.length === 1
@@ -369,24 +285,17 @@ export function approvalBannerText(
 export interface RuntimeUnavailable {
   ref: string;
   widget: string;
+  /** The core's reason, naming the runtime. */
   error: string;
-  /** No `runtimes/<ref>/` copy in the project, so nothing to review. */
-  notInstalled: boolean;
 }
 
-/** Missing or invalid packages: never approvable, never asked about. */
+/** Missing or invalid runtimes: never approvable, never asked about. */
 export function runtimeUnavailable(status: WidgetsStatus): RuntimeUnavailable[] {
-  const out: RuntimeUnavailable[] = [];
-  for (const u of status.unavailable) {
-    if (!u.path.startsWith('runtimes/')) continue;
-    out.push({
-      ref: u.path.slice('runtimes/'.length),
-      widget: u.widget,
-      error: u.error,
-      notInstalled: /not installed/i.test(u.error),
-    });
-  }
-  return out;
+  return status.unavailable.map((u) => ({
+    ref: u.runtime,
+    widget: u.widget,
+    error: u.error,
+  }));
 }
 
 // ---- The export pop-up -------------------------------------------------

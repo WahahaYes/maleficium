@@ -1,9 +1,9 @@
 #!/bin/bash
 # Widget approval run over stdio MCP. Spawns `maleficium-cli --mcp`,
 # compiles a scratch copy of e2e/fixtures/interactive/, then checks the
-# approval boundary end to end: widget status and check report the
-# html widget as approval_required (a normal result, never an error) with
-# everything an agent needs; no tool or parameter can approve, revoke or set
+# approval boundary end to end: widget status and check report the html
+# folder's runtime html:widgets/demo as approval_required (a normal result,
+# never an error) with everything an agent needs; no tool or parameter can approve, revoke or set
 # auto-approval; files in the project that claim approval are ignored; and
 # the approval store in the app data dir (written here the way the desktop's
 # Approve writes it) is what counts: approved, edited, auto mode, a widened
@@ -105,21 +105,23 @@ for n in ["widget"]:
 
 # --- never approved ----------------------------------------------------------
 before = porcelain()
-REQUIRED = ["status", "kind", "widget", "path", "digest", "cause", "declaredOrigins", "whatHappens",
+HTML = "html:widgets/demo"
+REQUIRED = ["status", "runtime", "widget", "path", "digest", "cause", "declaredOrigins", "whatHappens",
             "userAction", "agentMustNot", "message", "panel", "autoApprove"]
 def complete(w, cause):
     missing = [k for k in REQUIRED if k not in w]
     return (not missing and w["status"] == "approval_required" and w["cause"] == cause
+            and w["runtime"]["reference"] == HTML and w["runtime"]["widgets"] == ["fig-demo"]
             and w["widget"] == "fig-demo" and w["path"] == "widgets/demo" and len(w["digest"]) == 64
             and w["panel"] == "View > Widgets"
-            and w["userAction"] == "In Maleficium open View > Widgets, find 'fig-demo', review the source diff, and click Approve."
-            and "fig-demo" in w["message"] and len(w["agentMustNot"]) >= 3), missing
+            and w["userAction"] == f"In Maleficium open View > Widgets, find runtime '{HTML}', review its files, and click Approve."
+            and HTML in w["message"] and len(w["agentMustNot"]) >= 3), missing
 
 res, s = call("widget", {"action": "status", "root_id": "ip", "main_rel": "main.tex"})
 check("widget status is a normal result", res.get("isError") is not True and bool(s), str(res)[:300])
-check("one html widget pending, auto-approval off", s.get("pending") == 1 and s.get("autoApprove") is False, str(s)[:300])
+check("one html folder pending, auto-approval off", s.get("pending") == 1 and s.get("autoApprove") is False, str(s)[:300])
 check("first-party widgets are exempt", sorted(s.get("exempt", [])) == ["fig-chart", "fig-clip", "fig-mesh", "fig-plotly", "tab-results"], str(s.get("exempt")))
-w = (s.get("widgets") or [{}])[0]
+w = (s.get("runtimes") or [{}])[0]
 good, missing = complete(w, "never_approved")
 check("the pending item carries id, path, digest, cause, panel, user action and message", good, f"missing {missing}: {json.dumps(w)[:400]}")
 DIGEST = w.get("digest", "")
@@ -147,9 +149,10 @@ for fake in ["widget_approve", "widget_revoke", "widget_auto_approve", "approve"
 check("checking wrote nothing into the project", porcelain() == before, porcelain())
 
 # --- a cloned project's claims count for nothing -----------------------------
-claim = {"format": 2, "root": ROOT, "autoApprove": True, "runtimes": {},
-         "widgets": {"widgets/demo": {"widget": "fig-demo", "digest": DIGEST, "origins": {},
-                                      "files": {}, "approvedAt": 1, "revoked": False}}}
+def record(digest, origins=None):
+    return {"decision": "approved", "digest": digest, "license": "", "vendored": [],
+            "origins": origins or {}, "files": {}, "decidedAt": 1}
+claim = {"format": 2, "root": ROOT, "autoApprove": True, "runtimes": {HTML: record(DIGEST)}}
 for rel in [".maleficium/approvals.json", ".maleficium/widgets/approvals.json", "store.json"]:
     os.makedirs(os.path.dirname(os.path.join(ROOT, rel)) or ROOT, exist_ok=True)
     json.dump(claim, open(os.path.join(ROOT, rel), "w"))
@@ -159,17 +162,16 @@ for rel in [".maleficium", "store.json"]:
     subprocess.run(["rm", "-rf", os.path.join(ROOT, rel)], check=True)
 
 # --- the store in the app data dir is what counts ----------------------------
-# Written the way the desktop's Approve writes it (MCP cannot): keyed by the
-# canonical project path, outside the project.
+# Written the way the desktop's runtime decision writes it (MCP cannot):
+# keyed by the canonical project path, outside the project.
 key = hashlib.sha256(ROOT.encode()).hexdigest()[:32]
 store_dir = os.path.join(DATA, "maleficium-widgets", "approvals", key)
 store = os.path.join(store_dir, "store.json")
 check("the approval store home is outside the project", not os.path.realpath(store_dir).startswith(ROOT + os.sep))
 def write_store(auto, digest, origins=None):
     os.makedirs(store_dir, exist_ok=True)
-    json.dump({"format": 2, "root": ROOT, "autoApprove": auto, "runtimes": {},
-               "widgets": {"widgets/demo": {"widget": "fig-demo", "digest": digest, "origins": origins or {},
-                                            "files": {}, "approvedAt": 1, "revoked": False}}}, open(store, "w"))
+    json.dump({"format": 2, "root": ROOT, "autoApprove": auto,
+               "runtimes": {HTML: record(digest, origins)}}, open(store, "w"))
 def checked():
     return call("widget", {"action": "check", "root_id": "ip", "main_rel": "main.tex", "widget": "fig-demo"})[1]
 
@@ -225,7 +227,7 @@ def recompile():
 main = os.path.join(ROOT, "main.tex")
 main_orig = open(main).read()
 open(main, "w").write(main_orig.replace("id=fig-demo,", "id=fig-demo, framedomains=https://player.vimeo.com,"))
-check("a recompile with framedomains= on the html widget succeeds", recompile())
+check("a recompile with framedomains= on the html folder's widget succeeds", recompile())
 c = checked()
 good, missing = complete(c, "declared_origins_changed")
 check("an origin added by macro option alone is not auto-approved", good and c["declaredOrigins"]["frameDomains"] == ["https://player.vimeo.com"]
@@ -234,18 +236,20 @@ open(main, "w").write(main_orig)
 check("...and the recompile without it is approved again", recompile() and checked().get("status") == "approved")
 
 # A corrupt store fails closed.
-for bad in ["{", "", '{"format": 1}', json.dumps({"format": 2, "root": ROOT, "autoApprove": True, "widgets": {}})]:
+# A store from before html folders were runtimes (a `widgets` map) is one.
+for bad in ["{", "", '{"format": 1}', json.dumps({"format": 2, "root": ROOT, "autoApprove": True, "runtimes": {}, "widgets": {}})]:
     open(store, "w").write(bad)
     _, s = call("widget", {"action": "status", "root_id": "ip", "main_rel": "main.tex"})
-    w = (s.get("widgets") or [{}])[0]
+    w = (s.get("runtimes") or [{}])[0]
     check(f"a corrupt store ({bad[:12]!r}) counts as no approvals and auto off",
           w.get("cause") == "never_approved" and s.get("autoApprove") is False and s.get("storeError"), json.dumps(s)[:200])
 
-# A symlink in the widget folder: never approvable, listed as unavailable.
+# A symlink in the html folder: never approvable, listed as unavailable.
 os.symlink("/etc/hostname", os.path.join(ROOT, "widgets/demo/leak.txt"))
 _, s = call("widget", {"action": "status", "root_id": "ip", "main_rel": "main.tex"})
-check("a symlink in the widget folder makes it unavailable, not approved",
-      not s.get("widgets") and s.get("unavailable") and "symlink" in s["unavailable"][0]["error"], json.dumps(s)[:300])
+check("a symlink in the html folder makes it unavailable, not approved",
+      not s.get("runtimes") and s.get("unavailable") and s["unavailable"][0]["runtime"] == HTML
+      and "symlink" in s["unavailable"][0]["error"], json.dumps(s)[:300])
 ok, e = mcp.tool("widget", {"action": "check", "root_id": "ip", "main_rel": "main.tex", "widget": "fig-demo"})
 check("widget check on it is an error", not ok and "symlink" in e, str(e)[:200])
 os.remove(os.path.join(ROOT, "widgets/demo/leak.txt"))

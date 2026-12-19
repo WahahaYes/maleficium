@@ -12,22 +12,19 @@
 //! `at=`); a table's poster is its typeset rows. A moment's job seeks
 //! there and snapshots the frame ([`PosterJob::seek`]): the app runs it in
 //! the `--render-posters` subprocess with hardware acceleration off in the
-//! view, and [`finish`] refuses a blank frame. An `html` widget is author
-//! code: it renders only when [`crate::widget_approval`] approves its
-//! folder, and the check is made here, at execution time, on one snapshot
-//! of the folder whose bytes are folded into the job's document; nothing
-//! reads the folder again. Not
-//! approved, the request comes back as `approval_required` and nothing
-//! runs. An approved html widget runs under the strict widget policy: its
-//! declared origins are not reachable from a poster render.
+//! view, and [`finish`] refuses a blank frame.
 //!
-//! A `custom` widget may propose its poster: when its runtime is approved
-//! (approved at this digest, or an auto-covered change; never when missing,
-//! invalid, unapproved, revoked or licence-changed) the judged snapshot's
-//! files are folded like an export and the runtime renders them twice,
-//! once per colour mode. Both snapshots must be sane, non-blank PNGs that
-//! differ (the runtime answers the theme); the light one is the poster.
-//! Failure writes nothing.
+//! A `custom` widget is author code and may propose its poster: when
+//! [`crate::widget_approval`] approves its runtime (approved at this
+//! digest, or an auto-covered change; never when missing, invalid,
+//! unapproved, revoked or licence-changed) the judged snapshot's files are
+//! folded like an export, checked here at execution time on that one
+//! snapshot; nothing reads the runtime again. Not approved, the request
+//! comes back as `approval_required` and nothing runs. Its declared origins
+//! are not reachable from a poster render. A package renders twice, once
+//! per colour mode: both snapshots must be sane, non-blank PNGs that differ
+//! (the runtime answers the theme), and the light one is the poster. An
+//! html folder renders once. Failure writes nothing.
 //!
 //! Poster precedence for a widget is [`poster_source`]: an explicit
 //! `poster=` always wins, then a cached auto-poster, then a placeholder.
@@ -37,7 +34,7 @@ use crate::Core;
 use crate::bundle::{fold, runtime_options, sha_of};
 use crate::runtimes::{OptionFormat, PosterStrategy};
 use crate::theme::{Mode, Theme};
-use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus, WidgetTarget};
+use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -100,8 +97,8 @@ pub struct PosterRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub timeout_ms: Option<u64>,
-    /// An html widget only: render it only while its folder hashes to this
-    /// approval digest (the one the poster's cache key was made from).
+    /// A custom widget only: render it only while its runtime hashes to
+    /// this approval digest (the one the poster's cache key was made from).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub digest: Option<String>,
@@ -118,9 +115,8 @@ pub struct PosterRendered {
     pub sha256: String,
 }
 
-/// What a poster request came to: a written poster, or an html widget the
-/// user has not approved (a normal result: nothing ran and nothing was
-/// written).
+/// What a poster request came to: a written poster, or a runtime the user
+/// has not approved (a normal result: nothing ran and nothing was written).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PosterOutcome {
@@ -295,10 +291,9 @@ fn read_sources(
     Ok(out)
 }
 
-/// Builds the render job for one widget of a compiled main file. An html
-/// widget's approval is checked here, on the snapshot the job is built from;
-/// a custom widget's runtime decision is checked the same way, and only an
-/// approved runtime is rendered.
+/// Builds the render job for one widget of a compiled main file. A custom
+/// widget's runtime decision is checked here, on the snapshot the job is
+/// built from, and only an approved runtime is rendered.
 pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
     let out = out_path(&req.out_path)?;
     let timeout = Duration::from_millis(
@@ -319,7 +314,6 @@ pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
         })?;
     let id = &w.id;
     match w.kind {
-        WidgetType::Html => return html_job(cx, req, w, &theme, out, timeout),
         WidgetType::Custom => return custom_job(cx, req, w, &theme, out, timeout),
         WidgetType::Builtin(b) => match b.manifest.poster {
             PosterStrategy::Render => {}
@@ -343,7 +337,7 @@ pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
     }
     if req.digest.is_some() {
         return Err(format!(
-            "widget {id}: a digest applies to html and custom widgets only"
+            "widget {id}: a digest applies to custom widgets only"
         ));
     }
     let runtime = w.runtime.as_deref().unwrap_or("");
@@ -489,60 +483,6 @@ fn bridge_init(
     })
 }
 
-/// The runtime name an html widget's job announces.
-pub const HTML_RUNTIME: &str = "html";
-
-/// An html widget's job, built only when its folder is approved, from the
-/// one snapshot the approval was judged on: the document is the folded
-/// snapshot, so the bytes that run are the bytes that were approved. A
-/// folder that cannot be snapshotted (a symlink, a special file, too
-/// large, outside the project) fails; an unapproved one comes back as
-/// approval_required.
-fn html_job(
-    cx: &Core,
-    req: &PosterRequest,
-    w: &Widget,
-    theme: &Theme,
-    out: PathBuf,
-    timeout: Duration,
-) -> Result<Prepared, String> {
-    let id = &w.id;
-    let target = WidgetTarget::of(Utf8UnixPath::new(&req.main_rel), w)?
-        .ok_or_else(|| format!("widget {id}: an html widget has no bundle folder"))?;
-    let checked = widget_approval::check_widget_approval(cx, &req.root_id, &target)?;
-    if let Some(want) = &req.digest
-        && *want != checked.snapshot.digest
-    {
-        return Err(format!(
-            "widget {id}: its folder changed since the poster was asked for; the next compile renders it"
-        ));
-    }
-    match checked.status {
-        WidgetApprovalStatus::ApprovalRequired(r) => Ok(Prepared::ApprovalRequired(Box::new(r))),
-        WidgetApprovalStatus::Approved(_) => {
-            let folded = fold::fold_bundle(&checked.snapshot.files, &fold::widget_policy(None))
-                .map_err(|e| format!("widget {id}: {e}"))?;
-            let rect_css = rect_css(w);
-            let mut options = runtime_options(w);
-            options
-                .entry("scale")
-                .or_insert_with(|| DEFAULT_DENSITY.into());
-            Ok(Prepared::Job(PosterJob {
-                widget_id: id.clone(),
-                document: folded.html,
-                init: init(w, HTML_RUNTIME, options, Map::new(), theme, Mode::Light),
-                dark_init: None,
-                sources: Vec::new(),
-                frame: (clamp_side(rect_css.0), clamp_side(rect_css.1)),
-                expect: None,
-                seek: false,
-                timeout,
-                out,
-            }))
-        }
-    }
-}
-
 /// A custom widget's proposal job, built only while its runtime is
 /// approved: approved at this digest, or an auto-covered content change. A
 /// missing, invalid, unapproved, revoked or licence-changed runtime renders
@@ -564,14 +504,9 @@ fn custom_job(
         return Err(format!("widget {id}: a custom widget records no runtime"));
     }
     let list = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?.0;
-    let users: Vec<String> = list
-        .widgets
-        .iter()
-        .filter(|v| {
-            v.kind == WidgetType::Custom && v.runtime.as_deref() == Some(reference.as_str())
-        })
-        .map(|v| v.id.clone())
-        .collect();
+    let users = widget_approval::runtime_users(&list.widgets)
+        .remove(&reference)
+        .unwrap_or_default();
     let checked = widget_approval::check_runtime(cx, &req.root_id, &reference, &users)
         .map_err(|e| format!("widget {id}: {e}"))?;
     let snap = &checked.snapshot;
@@ -653,18 +588,21 @@ fn custom_job(
                 ),
                 // The theme probe: the paper's dark set, never the widget's
                 // plate (a plate is the same in both modes, so the pair
-                // would match and the proposal would be refused).
-                dark_init: Some(init(
-                    &Widget {
-                        plate: None,
-                        ..w.clone()
-                    },
-                    &reference,
-                    bound.options,
-                    meta,
-                    theme,
-                    Mode::Dark,
-                )),
+                // would match and the proposal would be refused). An html
+                // folder's code owes the theme nothing: it renders once.
+                dark_init: crate::runtimes::html_folder(&reference).is_none().then(|| {
+                    init(
+                        &Widget {
+                            plate: None,
+                            ..w.clone()
+                        },
+                        &reference,
+                        bound.options,
+                        meta,
+                        theme,
+                        Mode::Dark,
+                    )
+                }),
                 sources,
                 frame: (clamp_side(rect_css.0), clamp_side(rect_css.1)),
                 expect: None,
@@ -678,10 +616,9 @@ fn custom_job(
 
 /// Prepares, executes and finishes one request. `exec` runs a job and
 /// returns the runtime's PNG data URL; it is reached only with a job that
-/// may run (a first-party runtime, an approved html widget, or an approved
-/// custom runtime, each at the snapshot the job holds). A custom proposal
-/// runs twice, once per colour mode, and only differing sane non-blank
-/// snapshots are written.
+/// may run (a first-party runtime, or an approved custom runtime at the
+/// snapshot the job holds). A package's proposal runs twice, once per
+/// colour mode, and only differing sane non-blank snapshots are written.
 pub fn run(
     cx: &Core,
     req: &PosterRequest,

@@ -104,7 +104,8 @@ export type WidgetCsp = { connectDomains: Array<string>, resourceDomains: Array<
 export type Widget = { id: string, type: WidgetType, 
 /**
  * Runtime and major version: built-in (`model@1`) or, for `custom`,
- * the project's `<name>@<major>`; absent for `html`.
+ * the project's `<name>@<major>` or an html folder's `html:<folder>`
+ * (root-relative).
  */
 runtime?: string, 
 /**
@@ -125,10 +126,6 @@ poster?: string, sources: Array<WidgetSource>, options: Array<WidgetOption>, alt
  */
 page: number, rect: WidgetRect, 
 /**
- * Declared extra origins; absent when the widget declares none.
- */
-csp?: WidgetCsp, 
-/**
  * The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
  * modes instead of the paper's. Absent: the paper's plate.
  */
@@ -147,10 +144,6 @@ binds?: Array<WidgetBind>, };
 export type WidgetList = { widgets: Array<Widget>, };
 
 export type WidgetsStatusParams = { rootId: string, mainRel: string, };
-
-export type WidgetReviewParams = { rootId: string, mainRel: string, widget: string, };
-
-export type ApprovalKind = "html_widget" | "custom_runtime";
 
 export type ApprovedVia = "user" | "auto";
 
@@ -174,17 +167,21 @@ widgets: Array<string>,
  */
 warnings: Array<string>, };
 
-export type WidgetApproved = { kind: ApprovalKind, widget: string, path: string, digest: string, via: ApprovedVia, declaredOrigins: WidgetCsp, 
+export type WidgetApproved = { 
+/**
+ * The first widget of the document using the runtime.
+ */
+widget: string, path: string, digest: string, via: ApprovedVia, declaredOrigins: WidgetCsp, 
 /**
  * The digest the user last approved, when it differs (auto-approved).
  */
-approvedDigest?: string, autoApprove: boolean, 
-/**
- * The package, for a custom runtime.
- */
-runtime?: RuntimeInfo, };
+approvedDigest?: string, autoApprove: boolean, runtime: RuntimeInfo, };
 
-export type ApprovalRequired = { kind: ApprovalKind, widget: string, path: string, digest: string, cause: WidgetApprovalCause, declaredOrigins: WidgetCsp, 
+export type ApprovalRequired = { 
+/**
+ * The first widget of the document using the runtime.
+ */
+widget: string, path: string, digest: string, cause: WidgetApprovalCause, declaredOrigins: WidgetCsp, 
 /**
  * The digest the user last approved, if any.
  */
@@ -204,15 +201,15 @@ whatHappens: string, userAction: string, agentMustNot: Array<string>,
 /**
  * Plain language an agent can relay to the user.
  */
-message: string, 
-/**
- * The package, for a custom runtime.
- */
-runtime?: RuntimeInfo, };
+message: string, runtime: RuntimeInfo, };
 
 export type WidgetApprovalStatus = { "status": "approved" } & WidgetApproved | { "status": "approval_required" } & ApprovalRequired;
 
-export type WidgetUnavailable = { widget: string, path: string, error: string, };
+export type WidgetUnavailable = { 
+/**
+ * `<name>@<major>` or `html:<folder>`.
+ */
+runtime: string, widget: string, path: string, error: string, };
 
 export type WidgetsStatus = { 
 /**
@@ -220,17 +217,18 @@ export type WidgetsStatus = {
  */
 autoApprove: boolean, 
 /**
- * How many widgets wait for the user.
+ * How many runtimes wait for the user.
  */
-pending: number, widgets: Array<WidgetApprovalStatus>, 
+pending: number, 
 /**
  * Every custom runtime the document uses, one entry per ref (`widget`
- * is the first widget using it, `path` is `runtimes/<ref>`).
+ * is the first widget using it, `path` is `runtimes/<ref>` or the html
+ * folder).
  */
 runtimes: Array<WidgetApprovalStatus>, 
 /**
- * Widget folders and runtime packages that cannot be judged (missing,
- * invalid, unreadable): they never run.
+ * Runtimes that cannot be judged (missing, invalid, unreadable): they
+ * never run.
  */
 unavailable: Array<WidgetUnavailable>, 
 /**
@@ -260,20 +258,11 @@ binary: boolean, };
 
 export type WidgetReview = { status: WidgetApprovalStatus, files: Array<ReviewFile>, };
 
-export type WidgetApproveParams = { rootId: string, mainRel: string, widget: string, 
-/**
- * The digest shown for review: approval is refused if the folder no
- * longer hashes to it.
- */
-digest: string, };
-
-export type WidgetRevokeParams = { rootId: string, path: string, };
-
 export type WidgetAutoApproveParams = { rootId: string, on: boolean, };
 
 export type RuntimeDecisionParams = { rootId: string, mainRel: string, 
 /**
- * `<name>@<major>`.
+ * `<name>@<major>` or `html:<folder>`.
  */
 runtime: string, 
 /**
@@ -296,8 +285,8 @@ outPath: string,
  */
 timeoutMs?: number, 
 /**
- * An html widget only: render it only while its folder hashes to this
- * approval digest (the one the poster's cache key was made from).
+ * A custom widget only: render it only while its runtime hashes to
+ * this approval digest (the one the poster's cache key was made from).
  */
 digest?: string, };
 
@@ -409,9 +398,9 @@ export type EventRotateParams = Record<symbol, never>;
 
 export type RotateReport = { path: string, kept: number, dropped: number, };
 
-export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileDiagnostics", "params": CompileDiagnosticsParams } | { "op": "precompileChecks", "params": PrecompileChecksParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "widgets", "params": WidgetsParams } | { "op": "widgetsStatus", "params": WidgetsStatusParams } | { "op": "widgetReview", "params": WidgetReviewParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportCancel", "params": ExportCancelParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
+export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileDiagnostics", "params": CompileDiagnosticsParams } | { "op": "precompileChecks", "params": PrecompileChecksParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "widgets", "params": WidgetsParams } | { "op": "widgetsStatus", "params": WidgetsStatusParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportCancel", "params": ExportCancelParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
 
-export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileDiagnostics", "result": Array<Diagnostic> } | { "op": "precompileChecks", "result": Precheck } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "widgets", "result": WidgetList } | { "op": "widgetsStatus", "result": WidgetsStatus } | { "op": "widgetReview", "result": WidgetReview } | { "op": "exportBundle", "result": BundleExported } | { "op": "exportCancel", "result": string } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
+export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileDiagnostics", "result": Array<Diagnostic> } | { "op": "precompileChecks", "result": Precheck } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "widgets", "result": WidgetList } | { "op": "widgetsStatus", "result": WidgetsStatus } | { "op": "exportBundle", "result": BundleExported } | { "op": "exportCancel", "result": string } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
 
 export type BlobRequest = { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyGet", "params": HistoryGetParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
 

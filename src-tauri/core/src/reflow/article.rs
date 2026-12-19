@@ -49,7 +49,7 @@ pub struct Mount<'a> {
     /// Why the widget shows only its poster (a custom runtime left out of
     /// this copy), shown as text under the caption.
     pub note: Option<String>,
-    /// An html widget the in-app article holds back for approval: its figure
+    /// A custom widget the in-app article holds back for approval: its figure
     /// carries `data-approval="required"` so the page can offer approval
     /// without running the widget.
     pub approval_required: bool,
