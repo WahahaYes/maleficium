@@ -564,7 +564,6 @@ pub fn typescript() -> String {
         crate::bundle::BundleWarning::decl(&cfg),
         BundleExported::decl(&cfg),
         crate::bundle::ArticleAnchor::decl(&cfg),
-        crate::bundle::ArticleView::decl(&cfg),
         crate::article_shelf::ArticleServed::decl(&cfg),
         ForwardSyncParams::decl(&cfg),
         InverseSyncParams::decl(&cfg),

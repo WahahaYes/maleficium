@@ -133,8 +133,7 @@ pub struct ArticleAnchor {
 /// The in-app article: the single-file reader page's bytes (its own CSP
 /// meta intact) with unapproved html widgets held back, plus the heading
 /// anchors the editor-to-article sync scrolls to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct ArticleView {
     pub html: String,
     pub anchors: Vec<ArticleAnchor>,

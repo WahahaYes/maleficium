@@ -327,8 +327,6 @@ bytes: number, widgets: number, assets: number, warnings: Array<BundleWarning>, 
 
 export type ArticleAnchor = { id: string, text: string, };
 
-export type ArticleView = { html: string, anchors: Array<ArticleAnchor>, };
-
 export type ArticleServed = { token: string, anchors: Array<ArticleAnchor>, };
 
 export type ForwardSyncParams = { rootId: string, mainRel: string, texRel: string, line: number, };
