@@ -66,7 +66,6 @@ bad-liveeq-noparam.tex: declares or uses no param
 bad-liveeq-outside.tex: \liveresult is only allowed inside liveequation
 bad-liveeq-undefined.tex: is undefined at the defaults: `ln(k)'
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
-bad-pdfnote.tex: Reader pdf note flag `sideways' must be on or off
 bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
 /// The papers that compile but whose widget list refuses them:
 /// `<paper>: <words>|<words>`, every part in the refusal.

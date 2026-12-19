@@ -1151,10 +1151,14 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
             "<nav class=\"m-contents\"",
             "<a href=\"#bib.bib1\"",
             "<math ",
-            "id=\"pdf-link\"",
         ] {
             assert!(html.contains(want), "{name}: {want}");
         }
+        assert_eq!(
+            html.contains("id=\"pdf-link\""),
+            profile == BundleProfile::SingleFile,
+            "{name}: only a single file carries the pdf in a link"
+        );
         assert!(
             !html.contains("<object") && !html.contains("id=\"widgets\""),
             "{name}"
@@ -1204,7 +1208,6 @@ fn flagged_conversion() -> String {
         "<span class=\"ltx_text m-flag m-flag-contents-top\"></span>",
         "<span class=\"ltx_text m-flag m-flag-measure-narrow\"></span>",
         "<span class=\"ltx_text m-flag m-flag-contents-off\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-pdfnote-off\"></span>",
         "<span class=\"ltx_text m-flag m-flag-measure-wide\"></span>",
         "<span class=\"ltx_text m-flag m-flag-contents-sideways\"></span>",
     );
@@ -1234,10 +1237,6 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
         assert!(
             !html.contains("<nav class=\"m-contents\""),
             "{name}: contents:off omits the nav"
-        );
-        assert!(
-            !html.contains("<p class=\"m-version\">"),
-            "{name}: pdfnote:false omits the version-of-record line"
         );
         assert!(
             html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
