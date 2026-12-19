@@ -108,7 +108,7 @@ impl WidgetTarget {
         Ok(Some(Self {
             id: w.id.clone(),
             path: dir,
-            option_origins: crate::widgets::option_origins(&w.options),
+            option_origins: crate::runtimes::origins::option_origins(&w.options),
         }))
     }
 }
@@ -558,11 +558,11 @@ pub fn snapshot(cx: &Core, root_id: &str, target: &WidgetTarget) -> Result<Widge
                     crate::widgets::BUNDLE_MANIFEST
                 )
             })?;
-            crate::widgets::manifest_csp(id, text)?.unwrap_or_default()
+            crate::runtimes::origins::manifest_csp(id, text)?.unwrap_or_default()
         }
         None => WidgetCsp::default(),
     };
-    let origins = normalized(&crate::widgets::declared_origins(
+    let origins = normalized(&crate::runtimes::origins::declared_origins(
         id,
         &manifest,
         &target.option_origins,

@@ -9,6 +9,7 @@
 //! each widget with [`bind`] against the manifest of that same snapshot.
 
 pub mod layer;
+pub mod origins;
 pub mod scan;
 pub use layer::layered;
 

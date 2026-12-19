@@ -279,7 +279,7 @@ pub fn canonical(kind: WidgetType, key: &str, value: &str) -> Result<String, Str
     }
     let origins = matches!(key, "framedomains" | "resourcedomains");
     if origins && kind == WidgetType::Html {
-        return super::canonical_origins(key, value);
+        return crate::runtimes::origins::canonical_origins(key, value);
     }
     Ok(value.to_string())
 }
