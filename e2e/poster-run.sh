@@ -10,11 +10,13 @@
 # and VP9 clips render the exact frame their at= asks for (mid-GOP and past
 # the end included); a table and a video with no at= get none. The html
 # gate: a probe folder whose script paints its snapshot magenta gets an
-# approval_required line and no map entry until its runtime
-# html:widgets/probe is approved in the app data store (as the desktop's
-# decision writes it); approved, its magenta poster is rendered and mapped;
-# edited, it asks again and its cached poster is unmapped. The project is
-# untouched outside .maleficium.
+# approval_required line, a runtime.approval-required event logged by the
+# agent, and no map entry until its runtime html:widgets/probe is approved
+# in the app data store (as the desktop's decision writes it); approved, its
+# magenta poster is rendered and mapped; edited, it asks again and its
+# cached poster is unmapped. With no display and the cache cleared, a
+# compile's poster lines carry the child's desktop-session text and nothing
+# is mapped. The project is untouched outside .maleficium.
 #
 # The poster child itself (`maleficium --render-posters --webview-dir
 # <dir>`, one JSON job per stdin line, one reply per stdout line): a job
@@ -89,7 +91,7 @@ export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
 export XDG_DATA_HOME="$SCRATCH/data"
 
 python3 - <<'EOF'
-import base64, hashlib, json, os, re, subprocess, sys, time, zlib
+import base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, zlib
 ROOT, OUT = os.environ["ROOT"], os.environ["OUT"]
 fails = []
 def check(name, cond, detail=""):
@@ -318,7 +320,8 @@ LOG = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-log", "ev
 def asked(runtime):
     """The runtime.approval-required events the compiles logged for `runtime`."""
     events = [json.loads(x) for x in open(LOG)] if os.path.isfile(LOG) else []
-    return [e["event"] for e in events if (e.get("event") or {}).get("action") == "runtime.approval-required"
+    return [dict(e["event"], actor=e.get("actor")) for e in events
+            if (e.get("event") or {}).get("action") == "runtime.approval-required"
             and e["event"].get("runtime") == runtime]
 def approve(digest, runtime="html:widgets/probe"):
     """The decision the desktop's Approve writes (MCP and the poster child cannot)."""
@@ -336,6 +339,7 @@ first = asked("html:widgets/probe")
 DIGEST = first[-1].get("digest", "") if first else ""
 check("...and is logged for the app with the digest to approve",
       len(DIGEST) == 64 and first[-1].get("widgets") == ["html-probe"], str(first)[:300])
+check("...as asked by the agent", first and first[-1].get("actor") == "agent", str(first)[-1:])
 
 approve(DIGEST)
 rec = compile_lines()
@@ -361,6 +365,25 @@ check("...and the app is asked again, with the approved digest gone stale",
       any(e.get("cause") == "changed_since_approval" and e.get("digest") not in ("", DIGEST)
           for e in asked("html:widgets/probe")), str(asked("html:widgets/probe"))[-1:])
 open(js, "w").write(orig)
+mcp.p.kill()
+
+# With no display, a compile's missing posters get the child's text saying
+# what it needs and what to do instead. The cache is cleared so every
+# built-in is missing again.
+HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+def no_display_text(text):
+    return all(p in text for p in ("needs a desktop session", "xvfb-run", "validate still checks the runtime",
+                                    "exports live", "ask the user to render or approve it"))
+shutil.rmtree(POSTERS)
+mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile-headless", env=HEADLESS)
+check("grant project root, no display", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
+rec = compile_lines()
+lines = poster_lines(rec)
+check("compile: with no display a missing poster gets the desktop-session text",
+      rec.get("status") == "success"
+      and any(l.startswith("poster cam-front: ") and no_display_text(l) for l in lines)
+      and not any(" rendered " in l for l in lines), str(lines)[:500])
+check("...and nothing is mapped", not mapped(), str(sorted(mapped())))
 mcp.p.kill()
 after = {k: v for k, v in tree(ROOT).items() if not k.startswith(".maleficium/")}
 check("the project is untouched outside .maleficium, explicit posters included",
@@ -469,7 +492,6 @@ check("...and that child exits 0 at end of input", bare.wait(timeout=15) == 0)
 # A draft in a folder outside the project validates in place and installs from
 # there. Installing never approves, so the result asks the user; a folder that
 # fails the scan is refused and nothing is written.
-import shutil, tempfile
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "runtime-install")
 check("grant project root for install", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 DRAFTS = tempfile.mkdtemp(prefix="mfw-drafts-")
@@ -492,75 +514,6 @@ shutil.rmtree(os.path.join(ROOT, "runtimes") if not had_runtimes else os.path.jo
 shutil.rmtree(DRAFTS)
 mcp.p.kill()
 
-# --- the two-pass compile ------------------------------------------------------
-# maleficium-cli renders missing auto-posters through the app binary beside it;
-# the probe is approved at its current (edited) digest.
-mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile")
-check("grant project root again", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
-MAP = os.path.join(ROOT, ".maleficium", "posters", "posters.map")
-def mapped():
-    return os.path.isfile(MAP) and "\\mfw@postermap{html-probe}" in open(MAP).read()
-rec = compile_lines()
-lines = rec.get("lines") or []
-check("compile: the approved probe is rendered before the engine runs",
-      rec.get("status") == "success" and any(l.startswith("poster html-probe: rendered") for l in lines),
-      str([l for l in lines if "poster" in l])[:400])
-check("...and mapped", mapped())
-pngs = [f for f in os.listdir(os.path.dirname(MAP)) if f.endswith(".png")] if os.path.isfile(MAP) else []
-check("...its cached poster is the probe's magenta snapshot",
-      len(pngs) == 1 and (png_info(os.path.join(os.path.dirname(MAP), pngs[0])) or [0] * 5)[4][:3] == MAGENTA, str(pngs))
-open(js, "w").write(orig + "// edited again\n")
-rec = compile_lines()
-lines = rec.get("lines") or []
-check("compile: an edited probe gets an approval_required line, not a render",
-      rec.get("status") == "success"
-      and any(l.startswith("poster html-probe: approval_required (changed_since_approval)") for l in lines)
-      and not any(l.startswith("poster html-probe: rendered") for l in lines),
-      str([l for l in lines if "poster" in l])[:400])
-check("...and no map entry: its cached poster does not stand in for the approval", not mapped())
-# An at= video with no poster=: the compile renders frame 100 into the cache
-# through the subprocess renderer and maps it.
-tex = os.path.join(ROOT, "posters.tex")
-text = open(tex).read().replace(
-    "\\interactiveruntime[runtime=table@1",
-    "\\interactiveruntime[runtime=video@1, height=2cm, id=vid-auto, at=3.35, alt={An auto-poster}]{media/frames.mp4}\n\n\\interactiveruntime[runtime=table@1", 1)
-open(tex, "w").write(text)
-# With no display the poster renderer says what it needs and what to do instead.
-HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-def no_display_text(text):
-    return all(p in text for p in ("needs a desktop session", "xvfb-run", "validate still checks the runtime",
-                                    "exports live", "ask the user to render or approve it"))
-shown = mcp
-mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters-compile-headless", env=HEADLESS)
-check("grant project root, no display", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
-rec = compile_lines()
-lines = rec.get("lines") or []
-check("compile: with no display a missing poster gets the same desktop-session text",
-      rec.get("status") == "success"
-      and any(l.startswith("poster vid-auto: ") and no_display_text(l) for l in lines),
-      str([l for l in lines if "vid-auto" in l])[:500])
-mcp.p.kill()
-mcp = shown
-rec = compile_lines()
-lines = rec.get("lines") or []
-check("compile: an at= video with no poster= is rendered",
-      rec.get("status") == "success" and any(l == "poster vid-auto: rendered 96x54" for l in lines),
-      str([l for l in lines if "poster" in l])[:400])
-entry = next((l for l in open(MAP).read().splitlines() if "{vid-auto}" in l), "") if os.path.isfile(MAP) else ""
-key = re.search(r"[0-9a-f]{64}", entry)
-png = os.path.join(os.path.dirname(MAP), key.group(0) + ".png") if key else ""
-check("...mapped, with the frame asked for", bool(key) and os.path.isfile(png) and frame_of(png) == (100, (96, 54)),
-      entry[:300])
-# The finished compile also asked the app: a typed event in the log, which the
-# window turns into its Approve | Skip prompt.
-log = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-log", "events.jsonl")
-asked = [l for l in (json.loads(x) for x in open(log)) if (l.get("event") or {}).get("action") == "runtime.approval-required"] if os.path.isfile(log) else []
-check("compile: the unapproved html folder is logged as runtime.approval-required for the app",
-      any(l["event"].get("runtime") == "html:widgets/probe" and l["event"].get("widgets") == ["html-probe"]
-          and l["event"].get("cause") == "changed_since_approval"
-          and l["event"].get("digest") and l["actor"] == "agent" for l in asked),
-      str(asked)[:400])
-mcp.p.kill()
 sys.exit(1 if fails else 0)
 EOF
 echo ""
