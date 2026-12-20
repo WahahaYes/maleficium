@@ -14,8 +14,6 @@ import type {
   WidgetAutoApproveParams,
   WidgetsStatus,
 } from './generated/api';
-import type { BusEvent } from './generated/events';
-import { eventOf } from './events';
 
 export interface WidgetsIo {
   status(rootId: string, mainRel: string): Promise<WidgetsStatus>;
@@ -53,6 +51,8 @@ export interface RuntimeState {
   busy: readonly string[];
   /** Loaded reviews by runtime ref. */
   reviews: Readonly<Record<string, RuntimeReview>>;
+  /** Decisions this model has settled (approve, revoke, forget, the auto switch); the article reloads when it grows. */
+  decided: number;
 }
 
 const EMPTY_RUNTIME: RuntimeState = {
@@ -61,6 +61,7 @@ const EMPTY_RUNTIME: RuntimeState = {
   notice: null,
   busy: [],
   reviews: {},
+  decided: 0,
 };
 
 /** Panel state for the document's custom runtimes, one entry per ref. */
@@ -127,7 +128,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await withBusy(ref, async () => {
       try {
         await io.decideRuntime({ rootId, mainRel, runtime: ref, digest, decision });
-        set({ reviews: dropReview(ref) });
+        set({ reviews: dropReview(ref), decided: state.decided + 1 });
       } catch (e) {
         // The package moved under the review: show the new state, not the old.
         set({ notice: `Not ${decision}: ${msg(e)}`, reviews: dropReview(ref) });
@@ -141,7 +142,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await withBusy(ref, async () => {
       try {
         await io.forgetRuntime({ rootId, runtime: ref });
-        set({ reviews: dropReview(ref) });
+        set({ reviews: dropReview(ref), decided: state.decided + 1 });
       } catch (e) {
         set({ notice: `Could not forget '${ref}': ${msg(e)}` });
       }
@@ -153,6 +154,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     set({ notice: null });
     try {
       await io.setAutoApprove({ rootId, on });
+      set({ decided: state.decided + 1 });
     } catch (e) {
       set({ notice: `Could not change auto-approval: ${msg(e)}` });
     }
@@ -178,17 +180,3 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
 }
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
-
-/** True when a bus event means the runtime listing is stale: a decision or a forgotten one, the auto-approval switch, or a digest change. */
-export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
-  for (const a of [
-    'runtime.decided',
-    'runtime.forgotten',
-    'widgets.auto-approve',
-    'widget.digest-changed',
-  ] as const) {
-    const ev = eventOf(e, a);
-    if (ev && ev.rootId === rootId) return true;
-  }
-  return false;
-}
