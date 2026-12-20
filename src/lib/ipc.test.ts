@@ -107,9 +107,9 @@ describe('compile job adapter', () => {
       }
       // The job runs to its end before its start answers.
       const send = (e: SessionEvent) => channel!.onmessage(e);
-      send(event('job-2', { kind: 'line', stream: 'stdout', text: 'other' }));
-      send(event('job-1', { kind: 'line', stream: 'stdout', text: 'mine' }));
-      send(event('job-1', { kind: 'done', ...outcome }));
+      send(event('job-2', { type: 'line', stream: 'stdout', text: 'other' }));
+      send(event('job-1', { type: 'line', stream: 'stdout', text: 'mine' }));
+      send(event('job-1', { type: 'done', ...outcome }));
       return Promise.resolve({
         op: 'compileStart',
         result: { job: 'job-1', joined: false, prechecks: [] },

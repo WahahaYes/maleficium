@@ -47,7 +47,7 @@ export async function compileJob(
     settle = resolve;
   });
   const take = ({ update }: SessionEvent) => {
-    if (update.kind === 'line') on.line(update);
+    if (update.type === 'line') on.line(update);
     else settle(update);
   };
   // Subscribed before the start: a short job can end before it answers.

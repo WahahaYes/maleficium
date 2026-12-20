@@ -131,7 +131,7 @@ export type SessionEvent = { "event": "job", job: string, kind: JobKind, root: s
 
 export type JobKind = "compile";
 
-export type JobUpdate = { "kind": "line" } & CompileLine | { "kind": "done" } & CompileOutcome;
+export type JobUpdate = { "type": "line" } & CompileLine | { "type": "done" } & CompileOutcome;
 
 export type OutputStampParams = { rootId: string, mainRel: string, };
 

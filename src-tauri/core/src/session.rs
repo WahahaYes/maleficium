@@ -32,7 +32,7 @@ pub enum JobKind {
 
 /// How a job moved on: a line it printed, or its outcome.
 #[derive(Debug, Clone, Serialize, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase")]
 pub enum JobUpdate {
     Line(CompileLine),
     Done(CompileOutcome),
