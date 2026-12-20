@@ -127,9 +127,12 @@ def tree(root):
 
 # Auto-posters for the built-ins: drop their explicit poster= in this copy.
 tex = os.path.join(ROOT, "posters.tex")
-open(tex, "w").write(re.sub(r"(\\interactiveruntime\[runtime=(?:model|chart|youtube|plotly|video)@1, )poster=figures/[a-z.]+, ",
-                            r"\1", open(tex).read()))
-check("the built-ins give no poster= in the copy", "runtime=model@1, poster=" not in open(tex).read())
+source = open(tex).read()
+stripped = re.sub(r"(\\interactiveruntime\[runtime=(?:model|chart|youtube|plotly|video)@1, )poster=figures/[a-z.]+, ",
+                  r"\1", source)
+open(tex, "w").write(stripped)
+check("the built-ins give no poster= in the copy",
+      "runtime=model@1, poster=" not in stripped and "runtime=model@1, " in stripped and "\\end{document}" in stripped)
 
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters")
 def call(name, args):
