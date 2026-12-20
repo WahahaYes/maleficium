@@ -130,7 +130,6 @@ pub(crate) fn export_cli(
         main_rel,
         &out_dir.to_string_lossy(),
         profile,
-        None, // size_cap_bytes: use default
     );
 
     match result {

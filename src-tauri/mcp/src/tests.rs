@@ -313,17 +313,7 @@ fn export_read_is_read_only_and_export_write_is_destructive() {
         .map(String::as_str)
         .collect();
     props.sort();
-    assert_eq!(
-        props,
-        [
-            "action",
-            "dest",
-            "main_rel",
-            "profile",
-            "root_id",
-            "size_cap_bytes"
-        ]
-    );
+    assert_eq!(props, ["action", "dest", "main_rel", "profile", "root_id"]);
     assert_eq!(schema["additionalProperties"], false);
 }
 
@@ -432,7 +422,6 @@ fn export_write_validates_per_action_and_refuses_inside_project_dest() {
         main_rel: None,
         dest: None,
         profile: None,
-        size_cap_bytes: None,
     };
     let mut pdf = base(ExportWriteAction::Pdf);
     let err = write(pdf.clone()).err().expect("pdf without fields fails");
@@ -494,8 +483,8 @@ fn export_write_validates_per_action_and_refuses_inside_project_dest() {
         .expect("open without a main file fails");
     assert!(err.contains("main_rel"), "{err}");
     open.main_rel = Some("main.tex".into());
-    open.size_cap_bytes = Some(1);
-    let err = write(open).err().expect("open rejects a size cap");
+    open.profile = Some(maleficium_events::BundleProfile::Folder);
+    let err = write(open).err().expect("open rejects a profile");
     assert!(err.contains("open takes only `main_rel`"), "{err}");
 
     let err = serde_json::from_value::<ExportWriteParams>(serde_json::json!({
@@ -997,7 +986,6 @@ fn every_registered_tool_has_a_case_and_runs() {
             main_rel: Some("main.tex".into()),
             dest: Some(pdf_dest),
             profile: None,
-            size_cap_bytes: None,
         }))
         .is_err()
     );
@@ -1012,7 +1000,6 @@ fn every_registered_tool_has_a_case_and_runs() {
             main_rel: None,
             dest: Some(zip_dest.clone()),
             profile: None,
-            size_cap_bytes: None,
         }))
         .unwrap();
     let ExportWriteOut::Exported(zip) = zip.0 else {
@@ -1316,7 +1303,6 @@ fn every_registered_tool_has_a_case_and_runs() {
                 main_rel: Some("main.tex".into()),
                 dest: dest.map(Into::into),
                 profile,
-                size_cap_bytes: None,
             }))
             .unwrap();
         let ExportWriteOut::Started(started) = started.0 else {

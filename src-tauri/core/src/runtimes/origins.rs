@@ -5,8 +5,6 @@
 
 use crate::widgets::{BUNDLE_MANIFEST, MAX_MANIFEST_BYTES, WidgetCsp, WidgetOption};
 
-/// The most origins one runtime may declare, all directives together.
-pub const MAX_ORIGINS: usize = 16;
 /// The longest origin accepted: `https://`, a full-length DNS name, a port.
 const MAX_ORIGIN_LEN: usize = 8 + 253 + 6;
 
@@ -67,12 +65,6 @@ pub(crate) fn canonical_origins(key: &str, value: &str) -> Result<String, String
     }
     list.sort_unstable();
     list.dedup();
-    if list.len() > MAX_ORIGINS {
-        return Err(format!(
-            "{key}= names {} origins; at most {MAX_ORIGINS}",
-            list.len()
-        ));
-    }
     Ok(list.join(" "))
 }
 
@@ -94,10 +86,9 @@ pub(crate) fn option_origins(options: &[WidgetOption]) -> WidgetCsp {
 }
 
 /// The origins `who` declares (an html folder's `widget.json` and its
-/// widgets' macro options, or a package's manifest): every origin checked again, each directive
-/// sorted and deduplicated, and at most [`MAX_ORIGINS`] in all. The one
-/// check every declaration passes, for the approval snapshot and
-/// `runtime.json` alike.
+/// widgets' macro options, or a package's manifest): every origin checked
+/// again, each directive sorted and deduplicated. The one check every
+/// declaration passes, for the approval snapshot and `runtime.json` alike.
 pub(crate) fn declared_origins(
     who: &str,
     manifest: &WidgetCsp,
@@ -123,12 +114,6 @@ pub(crate) fn declared_origins(
     if let Some(bad) = all.iter().find(|o| !origin_ok(o)) {
         return Err(format!(
             "{who}: declares `{bad}`; only https origins (lowercase host and optional port) are allowed"
-        ));
-    }
-    if all.len() > MAX_ORIGINS {
-        return Err(format!(
-            "{who}: declares {} origins; at most {MAX_ORIGINS}",
-            all.len()
         ));
     }
     Ok(out)

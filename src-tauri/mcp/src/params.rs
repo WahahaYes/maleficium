@@ -797,8 +797,6 @@ pub(crate) struct ExportWriteParams {
     pub(crate) dest: Option<String>,
     /// Required iff action is bundle.
     pub(crate) profile: Option<maleficium_events::BundleProfile>,
-    /// Single-file warning threshold in bytes; default 50 MiB (bundle only).
-    pub(crate) size_cap_bytes: Option<u64>,
 }
 
 /// The `export_write` result for one action, verbatim: `pdf` and `zip` the

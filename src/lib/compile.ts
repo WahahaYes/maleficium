@@ -223,9 +223,8 @@ export async function exportBundle(
   mainRel: string,
   dest: string,
   profile: BundleProfile,
-  sizeCapBytes: number | null = null,
 ): Promise<JobStarted> {
-  return await request('exportBundle', { rootId, mainRel, dest, profile, sizeCapBytes });
+  return await request('exportBundle', { rootId, mainRel, dest, profile });
 }
 
 /**
