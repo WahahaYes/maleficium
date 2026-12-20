@@ -32,6 +32,7 @@ impl core::reflow::convert::Converter for FixedHtml {
         _cx: &core::Core,
         _main: &std::path::Path,
         _work: &std::path::Path,
+        _cancel: &core::proc::CancelToken,
     ) -> core::reflow::convert::Conversion {
         core::reflow::convert::Conversion {
             html: Ok(self.0.clone()),
@@ -356,11 +357,10 @@ fn export_write_cannot_be_given_an_approval_and_fails_closed() {
     assert!(!err.is_empty());
 }
 
-/// Grouped `export_read` validates per action: `stamp` and `status` need
-/// `main_rel`, `cancel` takes nothing else, and an unknown action names
-/// the valid list with a did-you-mean hint. Nothing is written either
-/// way: the stamp of a never-compiled project is null, and cancelling
-/// with no conversion running is an error, not silence.
+/// Grouped `export_read` validates per action: `stamp` and `status` read
+/// main_rel, and an unknown action names the valid list with a
+/// did-you-mean hint. Nothing is written: the stamp of a never-compiled
+/// project is null.
 #[test]
 fn export_read_validates_per_action() {
     let m = Maleficium::default();
@@ -371,54 +371,29 @@ fn export_read_validates_per_action() {
     let root = dunce::canonicalize(&dir).unwrap();
     core::grant_root(&m.cx, "expr", &root.to_string_lossy()).unwrap();
 
-    let read = |action: ExportReadAction, main_rel: Option<&str>| {
+    let read = |action: ExportReadAction| {
         m.export_read(Parameters(ExportReadParams {
             root_id: "expr".into(),
             action,
-            main_rel: main_rel.map(Into::into),
+            main_rel: "main.tex".into(),
         }))
     };
-    let stamp = read(ExportReadAction::Stamp, Some("main.tex"))
-        .expect("a stamp reads")
-        .0;
+    let stamp = read(ExportReadAction::Stamp).expect("a stamp reads").0;
     let ExportReadOut::Stamp(stamp) = stamp else {
         panic!("stamp returns its stamp");
     };
     assert!(stamp.stamp.is_none());
-    let status = read(ExportReadAction::Status, Some("main.tex"))
-        .expect("a status reads")
-        .0;
+    let status = read(ExportReadAction::Status).expect("a status reads").0;
     let ExportReadOut::Status(status) = status else {
         panic!("status returns whether a pdf waits");
     };
     assert!(!status.fresh);
 
-    let err = read(ExportReadAction::Stamp, None)
-        .err()
-        .expect("stamp without a main file fails");
-    assert!(err.contains("main_rel"), "{err}");
-    let err = read(ExportReadAction::Status, None)
-        .err()
-        .expect("status without a main file fails");
-    assert!(err.contains("main_rel"), "{err}");
-    let err = read(ExportReadAction::Cancel, Some("main.tex"))
-        .err()
-        .expect("cancel rejects a main file");
-    assert!(err.contains("takes no `main_rel`"), "{err}");
-    let err = m
-        .export_read(Parameters(ExportReadParams {
-            root_id: "expr".into(),
-            action: ExportReadAction::Cancel,
-            main_rel: None,
-        }))
-        .err()
-        .expect("cancelling with no conversion running fails");
-    assert!(err.contains("no conversion is running"), "{err}");
     assert!(
         m.export_read(Parameters(ExportReadParams {
             root_id: "nope".into(),
             action: ExportReadAction::Stamp,
-            main_rel: Some("main.tex".into()),
+            main_rel: "main.tex".into(),
         }))
         .is_err()
     );
@@ -427,7 +402,7 @@ fn export_read_validates_per_action() {
         "root_id": "r", "action": "stomp", "main_rel": "m.tex",
     }))
     .expect_err("an unknown action fails");
-    assert!(err.to_string().contains("[stamp, status, cancel]"), "{err}");
+    assert!(err.to_string().contains("[stamp, status]"), "{err}");
     let err = serde_json::from_value::<ExportReadParams>(serde_json::json!({
         "root_id": "r", "action": "stats", "main_rel": "m.tex",
     }))
@@ -1050,7 +1025,7 @@ fn every_registered_tool_has_a_case_and_runs() {
         .export_read(Parameters(ExportReadParams {
             root_id: "cov".into(),
             action: ExportReadAction::Stamp,
-            main_rel: Some("main.tex".into()),
+            main_rel: "main.tex".into(),
         }))
         .unwrap();
     let ExportReadOut::Stamp(stamp) = stamp.0 else {
@@ -1061,18 +1036,10 @@ fn every_registered_tool_has_a_case_and_runs() {
         .export_read(Parameters(ExportReadParams {
             root_id: "cov".into(),
             action: ExportReadAction::Status,
-            main_rel: Some("main.tex".into()),
+            main_rel: "main.tex".into(),
         }))
         .unwrap();
     assert!(matches!(status.0, ExportReadOut::Status(ref s) if !s.fresh));
-    assert!(
-        m.export_read(Parameters(ExportReadParams {
-            root_id: "cov".into(),
-            action: ExportReadAction::Cancel,
-            main_rel: None,
-        }))
-        .is_err()
-    );
 
     let listed = m
         .scaffold(Parameters(ScaffoldParams {
@@ -1339,28 +1306,43 @@ fn every_registered_tool_has_a_case_and_runs() {
     assert!(widget(WidgetAction::List, None).is_err());
     assert!(widget(WidgetAction::Status, None).is_err());
     assert!(widget(WidgetAction::Check, Some("w")).is_err());
-    assert!(
-        m.export_write(Parameters(ExportWriteParams {
-            root_id: "cov".into(),
-            action: ExportWriteAction::Preview,
-            main_rel: Some("main.tex".into()),
-            dest: None,
-            profile: None,
-            size_cap_bytes: None,
-        }))
-        .is_err()
+    // Bundle and preview start jobs that poll and cancel through paper;
+    // with no compile behind them they fail.
+    let exported = |action, dest: Option<&str>, profile| {
+        let started = m
+            .export_write(Parameters(ExportWriteParams {
+                root_id: "cov".into(),
+                action,
+                main_rel: Some("main.tex".into()),
+                dest: dest.map(Into::into),
+                profile,
+                size_cap_bytes: None,
+            }))
+            .unwrap();
+        let ExportWriteOut::Started(started) = started.0 else {
+            panic!("{action:?} returns its job");
+        };
+        let mut poll = base(PaperAction::Poll);
+        poll.job_id = Some(started.job_id.clone());
+        poll.wait_ms = Some(30_000);
+        let PaperOut::Polled(polled) = paper(poll).unwrap().0 else {
+            panic!("poll returns the export job's record");
+        };
+        let mut cancel = base(PaperAction::Cancel);
+        cancel.job_id = Some(started.job_id);
+        assert_eq!(paper(cancel).err(), Some("nothing to cancel".to_string()));
+        polled
+    };
+    let polled = exported(ExportWriteAction::Preview, None, None);
+    assert_eq!(polled.status, "failed");
+    assert!(polled.log.contains("compile"), "{}", polled.log);
+    assert!(polled.bundle.is_none());
+    let polled = exported(
+        ExportWriteAction::Bundle,
+        Some("/tmp/maleficium-cov-bundle"),
+        Some(maleficium_events::BundleProfile::Folder),
     );
-    assert!(
-        m.export_write(Parameters(ExportWriteParams {
-            root_id: "cov".into(),
-            action: ExportWriteAction::Bundle,
-            main_rel: Some("main.tex".into()),
-            dest: Some("/tmp/maleficium-cov-bundle".into()),
-            profile: Some(maleficium_events::BundleProfile::Folder),
-            size_cap_bytes: None,
-        }))
-        .is_err()
-    );
+    assert_eq!(polled.status, "failed");
 
     // The runtime read fails closed on an ungranted root and on a
     // missing folder. It writes nothing, and cannot approve.

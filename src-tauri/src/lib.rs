@@ -36,7 +36,6 @@ pub fn run() -> tauri::Result<()> {
             commands::api::core_request,
             commands::api::blob,
             commands::api::subscribe,
-            commands::preview::preview_in_browser,
             commands::widget_approval::auto_approve,
             commands::widget_approval::runtime_decide,
             commands::widget_approval::runtime_forget,
@@ -48,7 +47,6 @@ pub fn run() -> tauri::Result<()> {
                 && let Some(cx) = app.try_state::<maleficium_core::Core>()
             {
                 maleficium_core::compile::shutdown(&cx);
-                maleficium_core::reflow::convert::shutdown(&cx);
             }
         });
     Ok(())

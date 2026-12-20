@@ -30,7 +30,6 @@ mfw-cli = { path = "cli" }
 maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }
-open = "5.4.4"
 
 # The poster renderer kills a render window's web process on timeout.
 [target.'cfg(target_os = "linux")'.dependencies]
