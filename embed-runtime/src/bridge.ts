@@ -103,7 +103,12 @@ function balanced(v: string): boolean {
  * brackets all close (the check src-tauri/core/src/theme.rs makes).
  */
 export function tokenValueOk(v: string): boolean {
-  return v.trim() !== '' && !/[;{}<\\\n\r\f]/.test(v) && !/url\(|\/\*|\*\//i.test(v) && balanced(v);
+  return (
+    !/^[ \t\n\r\f]*$/.test(v) &&
+    !/[;{}<\\\n\r\f]/.test(v) &&
+    !/url\(|\/\*|\*\//i.test(v) &&
+    balanced(v)
+  );
 }
 
 /** Keeps only `--m-*` tokens whose values pass [tokenValueOk]; anything else is dropped. */

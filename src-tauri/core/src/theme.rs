@@ -118,7 +118,7 @@ fn token(name: &str) -> Option<&'static Token> {
 /// no `;`, brace, `<`, backslash, newline, `url(`, `/*` or `*/`, and its
 /// strings, parentheses and brackets all close.
 pub fn value_ok(v: &str) -> bool {
-    !v.trim().is_empty()
+    !v.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty()
         && !v.contains([';', '{', '}', '<', '\\', '\n', '\r', '\x0c'])
         && !v.contains("/*")
         && !v.contains("*/")

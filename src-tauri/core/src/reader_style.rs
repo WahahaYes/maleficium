@@ -236,7 +236,7 @@ pub fn tokens(css: &str) -> StyleTokens {
             if !name.starts_with("--m-") {
                 continue;
             }
-            let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+            let value = value.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
             match crate::theme::check(name, &value) {
                 Ok(()) => {
                     for (on, map) in [(light, &mut out.light), (dark, &mut out.dark)] {
