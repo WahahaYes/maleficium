@@ -561,7 +561,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         }
         if let Some(dir) = line.strip_prefix("graphics|") {
             // `graphics|<dir>`: one `\graphicspath` entry, `|` and all.
-            graphics_paths.push(dir.replace("##", "#"));
+            graphics_paths.push(dir.to_string());
             continue;
         }
         if f[0] == "plate" {
