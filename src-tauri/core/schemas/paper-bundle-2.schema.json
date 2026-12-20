@@ -340,17 +340,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "connectDomains": {
-          "type": "array",
-          "maxItems": 16,
-          "items": { "$ref": "#/$defs/origin" }
-        },
-        "resourceDomains": {
-          "type": "array",
-          "maxItems": 16,
-          "items": { "$ref": "#/$defs/origin" }
-        },
-        "frameDomains": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/origin" } }
+        "connectDomains": { "type": "array", "items": { "$ref": "#/$defs/origin" } },
+        "resourceDomains": { "type": "array", "items": { "$ref": "#/$defs/origin" } },
+        "frameDomains": { "type": "array", "items": { "$ref": "#/$defs/origin" } }
       }
     },
     "equation": {
