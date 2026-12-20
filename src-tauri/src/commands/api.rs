@@ -21,10 +21,11 @@ pub async fn blob(cx: State<'_, Core>, req: BlobRequest) -> Result<tauri::ipc::R
     maleficium_core::api::blob(&cx, req).map(tauri::ipc::Response::new)
 }
 
-/// Send every later session event down `channel`, until it closes.
+/// Send every later session event down `channel`, until it closes or this
+/// webview subscribes again (after a reload).
 #[tauri::command]
-pub fn subscribe(cx: State<'_, Core>, channel: Channel<SessionEvent>) {
-    let events = cx.subscribe();
+pub fn subscribe(cx: State<'_, Core>, webview: tauri::Webview, channel: Channel<SessionEvent>) {
+    let events = cx.subscribe(webview.label());
     std::thread::spawn(move || {
         for e in events {
             if channel.send(e).is_err() {

@@ -3,6 +3,7 @@
 use crate::compile::CompileOutcome;
 use maleficium_events::{Actor, CompileLine};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, PoisonError};
 use ts_rs::TS;
@@ -37,23 +38,40 @@ pub enum JobUpdate {
     Done(CompileOutcome),
 }
 
-/// The subscribers' channels; one whose receiver is gone is dropped at the
-/// next publish.
+/// The subscribers' channels by subscriber; one whose receiver is gone is
+/// dropped at the next publish.
 #[derive(Default)]
-pub(crate) struct Bus(Mutex<Vec<Sender<SessionEvent>>>);
+pub(crate) struct Bus(Mutex<HashMap<String, Sender<SessionEvent>>>);
 
 impl Bus {
-    fn senders(&self) -> std::sync::MutexGuard<'_, Vec<Sender<SessionEvent>>> {
+    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<String, Sender<SessionEvent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn publish(&self, event: &SessionEvent) {
-        self.senders().retain(|s| s.send(event.clone()).is_ok());
+        self.senders().retain(|_, s| s.send(event.clone()).is_ok());
     }
 
-    pub(crate) fn subscribe(&self) -> Receiver<SessionEvent> {
+    /// A channel for subscriber `key`; its earlier channel, if any, ends.
+    pub(crate) fn subscribe(&self, key: &str) -> Receiver<SessionEvent> {
         let (tx, rx) = channel();
-        self.senders().push(tx);
+        self.senders().insert(key.to_string(), tx);
         rx
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subscriber_that_subscribes_again_ends_its_earlier_channel() {
+        let bus = Bus::default();
+        let old = bus.subscribe("main");
+        let other = bus.subscribe("other");
+        let new = bus.subscribe("main");
+        assert!(old.recv().is_err(), "the old channel ends");
+        drop((new, other));
+        assert_eq!(bus.senders().len(), 2);
     }
 }

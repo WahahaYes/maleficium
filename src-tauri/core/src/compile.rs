@@ -1095,7 +1095,7 @@ mod tests {
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
         let cx = &fake_core();
-        let events = cx.subscribe();
+        let events = cx.subscribe("test");
         let id = scripted(
             cx,
             "stream",

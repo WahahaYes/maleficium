@@ -300,9 +300,10 @@ impl Core {
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.0.bus
     }
-    /// Every later [`session::SessionEvent`], until the receiver is dropped.
-    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.0.bus.subscribe()
+    /// Every later [`session::SessionEvent`] for subscriber `key`, until the
+    /// receiver is dropped or `key` subscribes again.
+    pub fn subscribe(&self, key: &str) -> std::sync::mpsc::Receiver<session::SessionEvent> {
+        self.0.bus.subscribe(key)
     }
     pub(crate) fn indexes(&self) -> &index::Indexes {
         &self.0.indexes
