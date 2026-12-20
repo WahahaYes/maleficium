@@ -2,9 +2,9 @@
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
-import type { BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
+import type { BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
 import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
-import type { Diagnostic, Finding, Outline } from './structure';
+import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';
 
 export type ProjectGrant = { path: string, rootId: string, };
 
@@ -62,6 +62,81 @@ export type MainResolution = { main: string | null, source: MainSource, candidat
 export type MainSource = "config" | "magic" | "scan" | "single" | "none";
 
 export type GrantProjectParams = { root: string, };
+
+export type CompileStartParams = { rootId: string, mainRel: string, };
+
+export type JobPollParams = { job: string, waitMs: number | null, tail: number | null, };
+
+export type JobCancelParams = { job: string, };
+
+export type JobStarted = { job: string, joined: boolean, prechecks: Array<Finding>, };
+
+export type JobStatus = "running" | "success" | "failed" | "timed-out" | "cancelled";
+
+export type Progress = { 
+/**
+ * `None` until the engine reports a phase.
+ */
+phase: CompilePhase | null, 
+/**
+ * What the phase is about (a rerun's reason, a tool or file name).
+ */
+detail?: string, 
+/**
+ * Files downloaded so far.
+ */
+fetched: number, 
+/**
+ * Downloads that failed so far.
+ */
+fetchFailed: number, };
+
+export type PosterCause = "timeout" | "blank" | "no-display" | "crashed" | "updated" | "invalid";
+
+export type PosterFailure = { widget: string, cause: PosterCause, };
+
+export type PapersNotes = { 
+/**
+ * The custom runtimes the paper uses that wait for the user's approval.
+ */
+approvals: Array<ApprovalRequired>, 
+/**
+ * The widgets whose poster failed to render after the last run.
+ */
+postersFailed: Array<PosterFailure>, };
+
+export type CompileOutcome = { 
+/**
+ * Never [`JobStatus::Running`].
+ */
+status: JobStatus, 
+/**
+ * Why there is no pdf; `None` on success and on a cancel.
+ */
+failure: CompileFailure | null, 
+/**
+ * The failure (or cancel) in a sentence; empty on success.
+ */
+message: string, 
+/**
+ * The dependency the run lacked, when that is why it failed (or the
+ * bundle changed under a clean run).
+ */
+missing: MissingDependency | null, 
+/**
+ * The structure and papers diagnostics read after the compile.
+ */
+diagnostics: Array<Diagnostic>, 
+/**
+ * The pdf's absolute path, on success.
+ */
+pdfPath: string | null, papers: PapersNotes, };
+
+export type JobRecord = { 
+/**
+ * Every line once finished; the last few while running.
+ */
+lines: Array<string>, progress: Progress, outcome: CompileOutcome | null, };
 
 export type CompileDiagnosticsParams = { rootId: string, mainRel: string, };
 
@@ -381,9 +456,9 @@ export type EventRotateParams = Record<symbol, never>;
 
 export type RotateReport = { path: string, kept: number, dropped: number, };
 
-export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileDiagnostics", "params": CompileDiagnosticsParams } | { "op": "precompileChecks", "params": PrecompileChecksParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "widgets", "params": WidgetsParams } | { "op": "widgetsStatus", "params": WidgetsStatusParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportCancel", "params": ExportCancelParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
+export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "compileDiagnostics", "params": CompileDiagnosticsParams } | { "op": "precompileChecks", "params": PrecompileChecksParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "widgets", "params": WidgetsParams } | { "op": "widgetsStatus", "params": WidgetsStatusParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportCancel", "params": ExportCancelParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
 
-export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileDiagnostics", "result": Array<Diagnostic> } | { "op": "precompileChecks", "result": Precheck } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "widgets", "result": WidgetList } | { "op": "widgetsStatus", "result": WidgetsStatus } | { "op": "exportBundle", "result": BundleExported } | { "op": "exportCancel", "result": string } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
+export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "compileDiagnostics", "result": Array<Diagnostic> } | { "op": "precompileChecks", "result": Precheck } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "widgets", "result": WidgetList } | { "op": "widgetsStatus", "result": WidgetsStatus } | { "op": "exportBundle", "result": BundleExported } | { "op": "exportCancel", "result": string } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
 
 export type BlobRequest = { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyGet", "params": HistoryGetParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
 

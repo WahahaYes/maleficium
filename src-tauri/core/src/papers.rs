@@ -37,7 +37,7 @@ pub struct Prepared {
 }
 
 /// What a finished compile tells its caller about the paper.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, schemars::JsonSchema, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PapersNotes {
     /// The custom runtimes the paper uses that wait for the user's approval.

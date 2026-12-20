@@ -228,6 +228,17 @@ pub fn file_graph(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<F
     })
 }
 
+/// Every file a main file's graph reaches, root-relative and uncapped.
+pub(crate) fn graph_rels(
+    cx: &Core,
+    root_id: &str,
+    main: &Utf8UnixPath,
+) -> Result<Vec<String>, String> {
+    super::index::with(cx, root_id, |l| {
+        Document::walk(&l.index, main.as_str()).files
+    })
+}
+
 /// Label definitions and reference uses across the document.
 pub fn labels_refs(
     cx: &Core,
