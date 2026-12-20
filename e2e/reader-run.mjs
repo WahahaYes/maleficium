@@ -529,11 +529,11 @@ const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
 const SINGLE_CSP = constant('SINGLE_FILE_READER_POLICY');
 // The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
-// widgets as srcdoc, so its reader policy carries their media.
-const FOLDER_CSP = constant('FOLDER_READER_POLICY').replace(
-  'font-src',
-  'media-src data: blob:; font-src',
-);
+// widgets as srcdoc, so its reader policy carries what they inherit: their
+// media and the WebAssembly token every widget policy has.
+const FOLDER_CSP = constant('FOLDER_READER_POLICY')
+  .replace('font-src', 'media-src data: blob:; font-src')
+  .replace("'unsafe-inline'; style-src", "'unsafe-inline' 'wasm-unsafe-eval'; style-src");
 
 // ---- the three loads ----
 const sH = await reader('single-file over http', `${single.origin}/`, SINGLE_CSP);
