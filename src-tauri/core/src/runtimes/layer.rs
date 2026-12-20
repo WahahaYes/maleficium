@@ -5,7 +5,8 @@
 //! built-in's, a new path adds), and the built-in's manifest with its own
 //! top-level fields on top: each field it gives replaces the built-in's
 //! whole, except `vendored`, whose entries add to the built-in's. Its
-//! identity is always its own. A built-in whose PDF side runs hooks by name
+//! identity and licence are always its own: the built-in's licence is never
+//! inherited. A built-in whose PDF side runs hooks by name
 //! (a `pdf` option or a `remote` role) cannot be a base. [`layered`] makes
 //! the package the checks, the fold and the approval digest then see, so
 //! approval covers the layered result.
@@ -15,14 +16,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The fields a package extending a built-in always gives itself.
-pub const OWN: [&str; 6] = [
-    "name",
-    "version",
-    "title",
-    "description",
-    "authors",
-    "license",
-];
+pub const OWN: [&str; 5] = ["name", "version", "title", "description", "authors"];
 
 /// The package `reference` runs: `files` layered on the built-in its
 /// manifest extends, or `None` when it extends nothing (or its manifest is
@@ -61,6 +55,7 @@ pub fn layered(
 
     let mut manifest: Map<String, Value> = serde_json::from_str(base.manifest_text)
         .map_err(|e| fail(format!("{base_ref}'s runtime.json: {e}")))?;
+    manifest.remove("license");
     for (k, v) in &own {
         if k == "vendored" {
             let mut all = manifest

@@ -224,21 +224,6 @@
         }
       }
     },
-    "license": {
-      "enum": [
-        "MIT",
-        "MIT-0",
-        "BSD-2-Clause",
-        "BSD-3-Clause",
-        "Apache-2.0",
-        "ISC",
-        "Zlib",
-        "0BSD",
-        "CC0-1.0",
-        "Unlicense",
-        "OFL-1.1"
-      ]
-    },
     "runtime": {
       "type": "object",
       "additionalProperties": false,
@@ -255,8 +240,8 @@
           "description": "a package's approval digest, or a built-in's host document hash"
         },
         "license": {
-          "$ref": "#/$defs/license",
-          "description": "absent for an html folder, which declares none"
+          "type": "string",
+          "description": "the licence the runtime names, free text; absent when it names none"
         },
         "capabilities": {
           "type": "object",
@@ -282,7 +267,7 @@
             "properties": {
               "name": { "type": "string" },
               "version": { "type": "string" },
-              "license": { "$ref": "#/$defs/license" }
+              "license": { "type": "string" }
             }
           }
         }

@@ -755,7 +755,7 @@ impl CustomRt {
             })
             .unwrap();
     }
-    fn set_licence(&self, from: &str, to: &str) {
+    fn edit_manifest(&self, from: &str, to: &str) {
         let m = self.root.join("runtimes/heatmap@1/runtime.json");
         let text = std::fs::read_to_string(&m).unwrap().replace(from, to);
         assert_ne!(text, std::fs::read_to_string(&m).unwrap());
@@ -802,18 +802,18 @@ fn a_missing_runtime_is_an_error_not_a_proposal() {
 #[test]
 fn an_invalid_runtime_is_an_error() {
     let c = CustomRt::new("custom-invalid", HEAT_CUSTOM);
-    c.set_licence("\"MIT-0\"", "\"GPL-3.0\"");
+    c.edit_manifest("\"heatmap\"", "\"heatmop\"");
     let e = c.prepared().unwrap_err();
-    assert!(e.contains("GPL-3.0"), "{e}");
+    assert!(e.contains("heatmop"), "{e}");
 }
 
 #[test]
 fn a_licence_change_after_approval_asks_again() {
     let c = CustomRt::new("custom-licence", HEAT_CUSTOM);
     c.decide(widget_approval::RuntimeDecision::Approved);
-    // MIT and Apache-2.0 are both allowlisted: the package stays valid,
+    // A new licence keeps the package valid,
     // but the verdict lapses until the user allows the new licence.
-    c.set_licence("\"MIT-0\"", "\"Apache-2.0\"");
+    c.edit_manifest("\"MIT-0\"", "\"Apache-2.0\"");
     assert_eq!(
         c.approval().cause,
         maleficium_events::WidgetApprovalCause::LicenseOrVendoredChanged

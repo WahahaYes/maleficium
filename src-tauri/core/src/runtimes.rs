@@ -41,20 +41,6 @@ pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
     "bind",
 ];
-/// Licences a runtime and every library it vendors may carry.
-pub const LICENSES: [&str; 11] = [
-    "MIT",
-    "MIT-0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "Apache-2.0",
-    "ISC",
-    "Zlib",
-    "0BSD",
-    "CC0-1.0",
-    "Unlicense",
-    "OFL-1.1",
-];
 /// A source role's size cap when its manifest gives none, and the largest
 /// it may give.
 pub const DEFAULT_MAX_BYTES: u64 = 104_857_600;
@@ -119,14 +105,6 @@ pub fn valid_option_key(k: &str) -> bool {
 /// A relative path inside a package: plain segments, never `.` or `..`.
 pub fn valid_path(p: &str) -> bool {
     patterns::PACKAGE_PATH.is_match(p) && p.split('/').all(|s| s != "." && s != "..")
-}
-
-fn allowed_license(l: &str) -> bool {
-    LICENSES.contains(&l)
-}
-
-fn license_list() -> String {
-    LICENSES.join(", ")
 }
 
 fn plain_text(s: &str, min: usize, max: usize) -> bool {
@@ -417,6 +395,8 @@ pub struct RuntimeManifest {
     pub title: String,
     pub description: String,
     pub authors: Vec<String>,
+    /// The licence the package names, for attribution: free text, empty
+    /// when it names none.
     pub license: String,
     pub sources: BTreeMap<String, SourceRole>,
     pub options: Option<OptionsSchema>,
@@ -450,6 +430,7 @@ struct ManifestFile {
     title: String,
     description: String,
     authors: Vec<String>,
+    #[serde(default)]
     license: String,
     sources: BTreeMap<String, SourceRole>,
     #[serde(default)]
@@ -723,13 +704,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     {
         return Err("authors: each name must be 1 to 100 characters".to_string());
     }
-    if !allowed_license(&f.license) {
-        return Err(format!(
-            "license `{}` is not on the allowlist ({})",
-            f.license,
-            license_list()
-        ));
-    }
     if f.sources.len() > MAX_ROLES {
         return Err("sources: a runtime takes at most 8 roles".to_string());
     }
@@ -819,12 +793,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             return Err(format!(
                 "vendored {n}: version `{}` is not plain",
                 v.version
-            ));
-        }
-        if !allowed_license(&v.license) {
-            return Err(format!(
-                "vendored {n}: license `{}` is not on the allowlist",
-                v.license
             ));
         }
         if v.source.chars().count() > 2048 {

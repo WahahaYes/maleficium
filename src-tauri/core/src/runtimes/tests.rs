@@ -231,10 +231,6 @@ fn every_manifest_rule_has_its_message() {
             "each name must be 1 to 100",
         ),
         (
-            with(good(), &["license"], json!("GPL-3.0")),
-            "license `GPL-3.0` is not on the allowlist (MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib, 0BSD, CC0-1.0, Unlicense, OFL-1.1)",
-        ),
-        (
             with(good(), &["capabilities", "webgl"], json!("yes")),
             "runtime.json: invalid type",
         ),
@@ -498,14 +494,6 @@ fn every_manifest_rule_has_its_message() {
         })
     };
     for (v, want) in [
-        (
-            vend("license", json!("GPL-2.0")),
-            "vendored tiny-lib: license `GPL-2.0` is not on the allowlist",
-        ),
-        (
-            vend("license", json!("AGPL-3.0-only")),
-            "is not on the allowlist",
-        ),
         (
             vend("name", json!("Tiny Lib")),
             "vendored `Tiny Lib` is not a plain library name",
@@ -929,11 +917,9 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
     let mut m: Value = serde_json::from_slice(&no_licence["runtime.json"]).unwrap();
     m.as_object_mut().unwrap().remove("license");
     no_licence.insert("runtime.json".into(), m.to_string().into_bytes());
-    let e = layered("tip@1", &no_licence).unwrap_err();
-    assert!(
-        e.contains("`license` is missing: a runtime extending chart@1 gives its own"),
-        "{e}"
-    );
+    // The built-in's licence is not the extender's: it names none.
+    let files = layered("tip@1", &no_licence).unwrap().unwrap();
+    assert_eq!(check_package("tip@1", &files).unwrap().license, "");
 }
 
 fn builtin() -> Value {

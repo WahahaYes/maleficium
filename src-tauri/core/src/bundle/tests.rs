@@ -1969,13 +1969,13 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
     let m = c.rt().join("runtime.json");
     let text = std::fs::read_to_string(&m)
         .unwrap()
-        .replace("\"MIT-0\"", "\"GPL-3.0\"");
+        .replace("\"heatmap\"", "\"heatmop\"");
     std::fs::write(&m, text).unwrap();
     let (why, warns, index) = run("invalid");
     assert_eq!(why, "runtime-invalid");
     assert!(
         warns[0]
-            .starts_with("runtime heatmap@1 is invalid (license `GPL-3.0` is not on the allowlist"),
+            .starts_with("runtime heatmap@1 is invalid (name `heatmop` does not match its folder"),
         "{}",
         warns[0]
     );
@@ -2191,7 +2191,7 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
             "schema",
         ),
         (
-            &|m| m["runtimes"]["heatmap@1"]["license"] = "GPL-3.0".into(),
+            &|m| m["runtimes"]["heatmap@1"]["license"] = 1.into(),
             "schema",
         ),
         (

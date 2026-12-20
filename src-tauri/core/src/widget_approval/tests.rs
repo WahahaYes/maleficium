@@ -1159,11 +1159,11 @@ fn decide_approves_revokes_and_refuses_what_it_cannot_bind() {
         .unwrap_err();
     assert_eq!(e, "main.tex uses no runtime stl-viewer@1");
     // An invalid package and a missing one.
-    p.rt_manifest(|v| v["license"] = "GPL-3.0".into());
+    p.rt_manifest(|v| v["name"] = "heatmop".into());
     let d = p.rt_check().snapshot.digest;
     let e = p.decide(&d, RuntimeDecision::Approved).unwrap_err();
     assert!(
-        e.starts_with("runtime heatmap@1 is not valid (license `GPL-3.0` is not on the allowlist"),
+        e.starts_with("runtime heatmap@1 is not valid (name `heatmop` does not match its folder"),
         "{e}"
     );
     assert!(e.ends_with("; fix it before approving it"), "{e}");
@@ -1242,10 +1242,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
             "runtime heatmap@1: runtime.json is larger than 64 KiB",
         ),
         (
-            Box::new(|p| p.rt_manifest(|v| v["license"] = "SSPL-1.0".into())),
-            "runtime heatmap@1: license `SSPL-1.0` is not on the allowlist",
-        ),
-        (
             Box::new(|p| p.rt_manifest(|v| v["name"] = "heatmop".into())),
             "runtime heatmap@1: name `heatmop` does not match its folder",
         ),
@@ -1257,15 +1253,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
             })
             }),
             "runtime heatmap@1: path `vendor/../../../main.tex` is not a plain relative path",
-        ),
-        (
-            Box::new(|p| {
-                p.rt_manifest(|v| {
-                v["vendored"] = serde_json::json!([{"name": "x", "version": "1", "license": "GPL-3.0", "source": "s",
-                    "files": ["vendor/x/x.js"], "licenseFile": "vendor/x/LICENSE"}])
-            })
-            }),
-            "runtime heatmap@1: vendored x: license `GPL-3.0` is not on the allowlist",
         ),
         (
             Box::new(|p| p.rt_write("vendor/big.bin", &vec![0u8; (MAX_BYTES + 1) as usize])),
