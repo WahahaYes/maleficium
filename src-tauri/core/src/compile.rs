@@ -1,7 +1,8 @@
 //! Compile and export jobs against explicit session roots: one slot per
 //! `(root, main)` runs the one compile sequence on a worker thread, under
 //! the outputs flock, and one slot per `(root, dest)` runs bundle exports
-//! and browser previews, each with at most one run queued behind it. A
+//! and browser previews, which take the flock only to read the compiled
+//! outputs. Each slot has at most one run queued behind it. A
 //! compile start joins the running job only when nothing changed since it
 //! began; jobs are polled or cancelled by id.
 
@@ -869,13 +870,53 @@ fn work(cx: &Core, key: &SlotKey, first: Run) {
 
 /// Where the outputs flock of one main lives: beside its outdir, so
 /// cleaning the outputs never removes it.
-fn lock_path(out: &super::MainOutputs) -> std::path::PathBuf {
+pub(crate) fn lock_path(out: &super::MainOutputs) -> std::path::PathBuf {
     out.outdir.with_extension(format!("{}.lock", out.main_file))
 }
 
-/// The compile sequence under the outputs flock of `(root, main)`, which
-/// serialises compiles of one main across processes. Waiting for it is
-/// cancellable.
+/// Takes the outputs flock of `out`, which serialises writes and reads of
+/// one main's outputs across processes; held until the file drops.
+/// `on_wait` runs once if another holder makes it wait; a fired `cancel`
+/// ends the wait with `Ok(None)`.
+pub(crate) fn lock_outputs(
+    out: &super::MainOutputs,
+    cancel: &CancelToken,
+    on_wait: &mut dyn FnMut(),
+) -> Result<Option<std::fs::File>, String> {
+    let path = lock_path(out);
+    let failed = |e: std::io::Error| format!("outputs lock {}: {e}", path.display());
+    let file = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        })
+        .map_err(failed)?;
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                if !told {
+                    on_wait();
+                    told = true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(failed(e)),
+        }
+    }
+}
+
+/// The compile sequence under the outputs flock of `(root, main)`. Waiting
+/// for it is cancellable.
 fn locked(
     cx: &Core,
     root_id: &str,
@@ -885,46 +926,17 @@ fn locked(
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let path = lock_path(out);
-    let failed = |e: std::io::Error| {
-        CompileOutcome::failed(
-            CompileFailure::SpawnFailed,
-            format!("outputs lock {}: {e}", path.display()),
-        )
+    let wait = &mut || {
+        on_line(&status(format!(
+            "waiting for another compile of {main} to finish"
+        )));
     };
-    let file = match path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&path)
-        }) {
-        Ok(f) => f,
-        Err(e) => return failed(e),
+    // The lock goes with `_lock` when this returns.
+    let _lock = match lock_outputs(out, cancel, wait) {
+        Ok(Some(f)) => f,
+        Ok(None) => return CompileOutcome::cancelled(),
+        Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    let mut told = false;
-    loop {
-        match file.try_lock() {
-            Ok(()) => break,
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if cancel.is_cancelled() {
-                    return CompileOutcome::cancelled();
-                }
-                if !told {
-                    on_line(&status(format!(
-                        "waiting for another compile of {main} to finish"
-                    )));
-                    told = true;
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(std::fs::TryLockError::Error(e)) => return failed(e),
-        }
-    }
-    // The lock goes with `file` when this returns.
     sequence(cx, root_id, main, out, cancel, timeout_secs, on_line)
 }
 

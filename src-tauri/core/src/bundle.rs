@@ -2210,15 +2210,21 @@ fn export_inner(
     let out = check_destination(cx.dirs(), &root, dest, profile)?;
 
     // The compiled paper is the join of sidecar and pdf; it also fails when
-    // the main file was never compiled.
-    let compiled = crate::widgets::read(cx, root_id, main_rel)?;
+    // the main file was never compiled. Both are read under the outputs
+    // flock, so a compile of the same main cannot write them mid-read.
+    let o = crate::outputs::outputs_of(cx, root_id, main_rel)?;
+    let (compiled, pdf_bytes) = {
+        let _lock = crate::compile::lock_outputs(&o, &opts.cancel, &mut || {})?
+            .ok_or_else(|| String::from("export cancelled"))?;
+        let compiled = crate::widgets::read(cx, root_id, main_rel)?;
+        let pdf_bytes = std::fs::read(o.outdir.join(&o.pdf_name))
+            .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
+        (compiled, pdf_bytes)
+    };
     let (list, theme) = (compiled.list(), &compiled.theme);
     // The page's CSS and the widgets' tokens come from this one theme;
     // its values are checked again as the CSS is written.
     let theme_css = theme.css()?;
-    let o = crate::outputs::outputs_of(cx, root_id, main_rel)?;
-    let pdf_bytes = std::fs::read(o.outdir.join(&o.pdf_name))
-        .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
     let pdf = hayro::hayro_syntax::Pdf::new(pdf_bytes.clone())
         .map_err(|e| format!("cannot read the pdf of {main_rel}: {e:?}"))?;
     let pages = u32::try_from(pdf.pages().len())
