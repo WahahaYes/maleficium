@@ -46,14 +46,6 @@ pub const MACRO_KEYS: [&str; 11] = [
 pub const DEFAULT_MAX_BYTES: u64 = 104_857_600;
 pub const MAX_MAX_BYTES: u64 = 536_870_912;
 
-const MAX_ROLES: usize = 8;
-const MAX_EXTENSIONS: usize = 16;
-const MAX_OPTIONS: usize = 32;
-const MAX_ENUM: usize = 32;
-const MAX_STRING: usize = 200;
-const MAX_AUTHORS: usize = 16;
-const MAX_PARAMS: usize = 16;
-const MAX_SELECTIONS: usize = 8;
 const SAMPLES_DIR: &str = "samples/";
 
 /// Metadata every package may carry, whatever its manifest says: the
@@ -102,11 +94,6 @@ pub fn valid_option_key(k: &str) -> bool {
 /// A relative path inside a package: plain segments, never `.` or `..`.
 pub fn valid_path(p: &str) -> bool {
     patterns::PACKAGE_PATH.is_match(p) && p.split('/').all(|s| s != "." && s != "..")
-}
-
-fn plain_text(s: &str, min: usize, max: usize) -> bool {
-    let n = s.chars().count();
-    n >= min && n <= max && !s.chars().any(char::is_control)
 }
 
 // ---- runtime.json -----------------------------------------------------------
@@ -293,7 +280,8 @@ impl Player {
 pub struct Kit {
     /// `m-kit@<major>`.
     pub version: String,
-    /// The modules spliced into the widget, each once.
+    /// The modules spliced into the widget (each once, however often
+    /// listed).
     pub modules: Vec<String>,
 }
 
@@ -452,11 +440,6 @@ impl RuntimeManifest {
 /// `options.<k>`'s rules, the default included.
 fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
     let bad = |rule: &str| Err(format!("options.{k}: {rule}"));
-    if let Some(d) = &o.description
-        && !plain_text(d, 0, MAX_STRING)
-    {
-        return bad("description must be at most 200 characters, no control characters");
-    }
     if let Some(f) = o.format.filter(|f| f.kind() != o.kind) {
         let applies = match f.kind() {
             OptionType::Number => "format applies to number options only",
@@ -474,10 +457,8 @@ fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
     if (o.minimum.is_some() || o.maximum.is_some()) && !numeric {
         return bad("minimum and maximum apply to number and integer options only");
     }
-    if let Some(n) = o.max_length
-        && !(1..=MAX_STRING).contains(&n)
-    {
-        return bad("maxLength must be 1 to 200");
+    if o.max_length == Some(0) {
+        return bad("maxLength must be at least 1");
     }
     for v in [o.minimum, o.maximum].into_iter().flatten() {
         if !v.is_finite() || (o.kind == OptionType::Integer && v.fract() != 0.0) {
@@ -490,8 +471,8 @@ fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
         return bad("minimum is above maximum");
     }
     if let Some(c) = &o.choices {
-        if c.is_empty() || c.len() > MAX_ENUM {
-            return bad("enum must list 1 to 32 values");
+        if c.is_empty() {
+            return bad("enum lists no value");
         }
         let distinct: BTreeSet<&String> = c.iter().collect();
         if distinct.len() != c.len() {
@@ -532,8 +513,7 @@ fn check_value(k: &str, o: &OptionSpec, v: &Value, raw: &str) -> Result<(), Stri
             if !string_ok(s) {
                 return Err(format!("option {k}=`{s}` is not a string"));
             }
-            let max = o.max_length.unwrap_or(MAX_STRING);
-            if s.chars().count() > max {
+            if let Some(max) = o.max_length.filter(|max| s.chars().count() > *max) {
                 return Err(format!("option {k} is longer than {max} characters"));
             }
             if let Some(c) = &o.choices
@@ -621,9 +601,6 @@ pub(crate) fn parse_builtin(reference: &str, text: &str) -> Result<RuntimeManife
 }
 
 fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeManifest, String> {
-    if text.len() > crate::widgets::MAX_MANIFEST_BYTES {
-        return Err(format!("{MANIFEST} is larger than 64 KiB"));
-    }
     let split = match origin {
         Origin::Package => split_ref(reference),
         Origin::Builtin => {
@@ -649,32 +626,12 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             f.version
         ));
     }
-    if !plain_text(&f.title, 1, 80) {
-        return Err("title must be 1 to 80 characters, no control characters".to_string());
-    }
-    if !plain_text(&f.description, 0, 500) {
-        return Err(
-            "description must be at most 500 characters, no control characters".to_string(),
-        );
-    }
-    if f.authors.is_empty() || f.authors.len() > MAX_AUTHORS {
-        return Err("authors must list 1 to 16 names".to_string());
-    }
-    if f.authors
-        .iter()
-        .any(|a| !(1..=100).contains(&a.chars().count()))
-    {
-        return Err("authors: each name must be 1 to 100 characters".to_string());
-    }
-    if f.sources.len() > MAX_ROLES {
-        return Err("sources: a runtime takes at most 8 roles".to_string());
-    }
     for (r, s) in &f.sources {
         if !valid_role(r) {
             return Err(format!("sources: `{r}` is not a role name"));
         }
-        if s.extensions.is_empty() || s.extensions.len() > MAX_EXTENSIONS {
-            return Err(format!("sources.{r}: extensions must list 1 to 16 values"));
+        if s.extensions.is_empty() {
+            return Err(format!("sources.{r}: extensions lists no value"));
         }
         if let Some(e) = s
             .extensions
@@ -686,13 +643,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         if !(1..=MAX_MAX_BYTES).contains(&s.max_bytes) {
             return Err(format!(
                 "sources.{r}: maxBytes must be 1 to {MAX_MAX_BYTES}"
-            ));
-        }
-        if let Some(d) = &s.description
-            && !plain_text(d, 0, MAX_STRING)
-        {
-            return Err(format!(
-                "sources.{r}: description must be at most 200 characters, no control characters"
             ));
         }
     }
@@ -722,9 +672,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         }
         if o.additional_properties {
             return Err("options: additionalProperties must be false".to_string());
-        }
-        if o.properties.len() > MAX_OPTIONS {
-            return Err("options: at most 32 properties".to_string());
         }
         for (k, spec) in &o.properties {
             if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
@@ -783,27 +730,19 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
             }
             Some(_) => {}
         }
-        if kit.modules.is_empty() || kit.modules.len() > KIT_MODULES.len() {
+        if kit.modules.is_empty() {
+            return Err("kit.modules lists no module".to_string());
+        }
+        if let Some(m) = kit
+            .modules
+            .iter()
+            .find(|m| !KIT_MODULES.contains(&m.as_str()))
+        {
             return Err(format!(
-                "kit.modules must list 1 to {} modules",
-                KIT_MODULES.len()
+                "kit.modules: `{m}` is not a kit module ({})",
+                KIT_MODULES.join(", ")
             ));
         }
-        let mut seen = BTreeSet::new();
-        for m in &kit.modules {
-            if !KIT_MODULES.contains(&m.as_str()) {
-                return Err(format!(
-                    "kit.modules: `{m}` is not a kit module ({})",
-                    KIT_MODULES.join(", ")
-                ));
-            }
-            if !seen.insert(m) {
-                return Err(format!("kit.modules lists `{m}` twice"));
-            }
-        }
-    }
-    if f.params.len() > MAX_PARAMS {
-        return Err(format!("params: at most {MAX_PARAMS} params"));
     }
     let options = f.options.as_ref().map(|o| &o.properties);
     for (k, p) in &f.params {
@@ -834,10 +773,7 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
             }
         }
     }
-    if f.selections.len() > MAX_SELECTIONS {
-        return Err(format!("selections: at most {MAX_SELECTIONS} selections"));
-    }
-    for (k, sel) in &f.selections {
+    for k in f.selections.keys() {
         if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
             return Err(format!(
                 "selections: `{k}` is not an allowed selection name"
@@ -851,13 +787,6 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
         }
         if crate::widgets::params::vocabulary_format(k).is_some() {
             return Err(format!("selections: `{k}` is the package's {k} option"));
-        }
-        if let Some(d) = &sel.description
-            && !plain_text(d, 0, MAX_STRING)
-        {
-            return Err(format!(
-                "selections.{k}: description must be at most 200 characters, no control characters"
-            ));
         }
     }
     if let Some(e) = &f.extends {
@@ -892,9 +821,6 @@ pub fn check_package(
     let bytes = files
         .get(MANIFEST)
         .ok_or_else(|| fail(format!("{MANIFEST} is missing")))?;
-    if bytes.len() > crate::widgets::MAX_MANIFEST_BYTES {
-        return Err(fail(format!("{MANIFEST} is larger than 64 KiB")));
-    }
     let text = std::str::from_utf8(bytes)
         .map_err(|e| fail(format!("{MANIFEST} is not valid JSON: {e}")))?;
     let m = parse_manifest(reference, text)?;

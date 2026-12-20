@@ -1193,10 +1193,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
 
     let cases: Vec<(Hurt, &str)> = vec![
         (
-            Box::new(|p| p.rt_write("runtime.json", &vec![b' '; 64 * 1024 + 1])),
-            "runtime heatmap@1: runtime.json is larger than 64 KiB",
-        ),
-        (
             Box::new(|p| p.rt_manifest(|v| v["name"] = "heatmop".into())),
             "runtime heatmap@1: name `heatmop` does not match its folder",
         ),

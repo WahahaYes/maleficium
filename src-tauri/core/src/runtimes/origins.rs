@@ -3,7 +3,7 @@
 //! `widget.json`, and its widgets' `framedomains`/`resourcedomains` macro
 //! options. Every origin lands verbatim in a content security policy.
 
-use crate::widgets::{BUNDLE_MANIFEST, MAX_MANIFEST_BYTES, WidgetCsp, WidgetOption};
+use crate::widgets::{BUNDLE_MANIFEST, WidgetCsp, WidgetOption};
 
 /// The longest origin accepted: `https://`, a full-length DNS name, a port.
 const MAX_ORIGIN_LEN: usize = 8 + 253 + 6;
@@ -119,20 +119,9 @@ pub(crate) fn declared_origins(
     Ok(out)
 }
 
-fn too_big(id: &str) -> String {
-    format!(
-        "widget {id}: {BUNDLE_MANIFEST} is larger than {} KiB",
-        MAX_MANIFEST_BYTES / 1024
-    )
-}
-
 /// The `csp` an html folder's `widget.json` text declares, validated, as
-/// the runtime snapshot reads it. Text over
-/// [`MAX_MANIFEST_BYTES`] is refused before it is parsed.
+/// the runtime snapshot reads it.
 pub(crate) fn manifest_csp(id: &str, text: &str) -> Result<Option<WidgetCsp>, String> {
-    if text.len() > MAX_MANIFEST_BYTES {
-        return Err(too_big(id));
-    }
     let json: serde_json::Value = serde_json::from_str(text)
         .map_err(|e| format!("widget {id}: {BUNDLE_MANIFEST} is not valid JSON: {e}"))?;
     let Some(csp) = json.get("csp") else {

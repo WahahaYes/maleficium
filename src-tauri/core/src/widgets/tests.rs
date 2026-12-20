@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtimes::origins::{manifest_csp, origin_ok};
+use crate::runtimes::origins::origin_ok;
 use std::path::PathBuf;
 
 /// A real compile of e2e/fixtures/interactive (Tectonic, the shipped
@@ -472,26 +472,6 @@ fn an_html_folders_origins_come_from_its_widget_json_beside_the_main_file() {
         .unwrap();
     assert!(s.runtimes.is_empty());
     assert!(s.unavailable[0].error.contains("not valid JSON"), "{s:?}");
-
-    // A manifest is small: at the cap it is read, one byte over it is
-    // refused by name, before any parse.
-    let padded = |len: usize| {
-        let shell = r#"{"csp":{"frameDomains":["https://x.org"]},"name":""}"#;
-        let mut s = shell.replace(
-            r#""name":"""#,
-            &format!(r#""name":"{}""#, "a".repeat(len - shell.len())),
-        );
-        s.truncate(len);
-        s
-    };
-    put(&padded(MAX_MANIFEST_BYTES));
-    let csp = folder_origins(cx, &id, "paper/main.tex").unwrap().unwrap();
-    assert_eq!(csp.frame_domains, ["https://x.org"]);
-    put(&padded(MAX_MANIFEST_BYTES + 1));
-    let e = folder_origins(cx, &id, "paper/main.tex").unwrap_err();
-    assert!(e.contains("widget.json is larger than 64 KiB"), "{e}");
-    let e = manifest_csp("a-1", &padded(MAX_MANIFEST_BYTES + 1)).unwrap_err();
-    assert!(e.contains("larger than 64 KiB"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 }
 

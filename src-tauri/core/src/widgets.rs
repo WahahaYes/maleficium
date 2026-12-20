@@ -28,8 +28,6 @@ const SIDECAR_HEADER: &str = "mfw 1";
 const SIDECAR_FIELDS: usize = 11;
 /// The optional declaration beside an html folder's `index.html`.
 pub(crate) const BUNDLE_MANIFEST: &str = "widget.json";
-/// The largest `widget.json` read: it declares a few origins, nothing more.
-pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// What runs a widget: a built-in runtime this build embeds
 /// ([`crate::builtins`]), or a custom runtime: a package the project

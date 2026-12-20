@@ -195,31 +195,6 @@ fn every_manifest_rule_has_its_message() {
             with(good(), &["version"], json!("1.01.0")),
             "is not MAJOR.MINOR.PATCH",
         ),
-        (with(good(), &["title"], json!("")), "title must be 1 to 80"),
-        (
-            with(good(), &["title"], json!("x".repeat(81))),
-            "title must be 1 to 80",
-        ),
-        (
-            with(good(), &["title"], json!("a\u{7}b")),
-            "title must be 1 to 80",
-        ),
-        (
-            with(good(), &["description"], json!("x".repeat(501))),
-            "description must be at most 500",
-        ),
-        (
-            with(good(), &["authors"], json!([])),
-            "authors must list 1 to 16",
-        ),
-        (
-            with(good(), &["authors"], json!(vec!["a"; 17])),
-            "authors must list 1 to 16",
-        ),
-        (
-            with(good(), &["authors"], json!(["x".repeat(101)])),
-            "each name must be 1 to 100",
-        ),
         (
             with(good(), &["capabilities", "webgl"], json!("yes")),
             "runtime.json: invalid type",
@@ -258,7 +233,7 @@ fn every_manifest_rule_has_its_message() {
         ),
         (
             with(good(), &["sources", "data", "extensions"], json!([])),
-            "sources.data: extensions must list 1 to 16",
+            "sources.data: extensions lists no value",
         ),
         (
             with(good(), &["sources", "data", "maxBytes"], json!(0)),
@@ -347,7 +322,7 @@ fn every_manifest_rule_has_its_message() {
                 &["options", "properties", "scheme", "enum"],
                 json!([]),
             ),
-            "options.scheme: enum must list 1 to 32",
+            "options.scheme: enum lists no value",
         ),
         (
             with(
@@ -371,15 +346,7 @@ fn every_manifest_rule_has_its_message() {
                 &["options", "properties", "caption", "maxLength"],
                 json!(0),
             ),
-            "options.caption: maxLength must be 1 to 200",
-        ),
-        (
-            with(
-                good(),
-                &["options", "properties", "caption", "maxLength"],
-                json!(201),
-            ),
-            "options.caption: maxLength must be 1 to 200",
+            "options.caption: maxLength must be at least 1",
         ),
         (
             with(
@@ -445,42 +412,13 @@ fn every_manifest_rule_has_its_message() {
             ),
             "option grid=`false` is not a boolean",
         ),
-        (
-            with(
-                good(),
-                &["options", "properties", "caption", "description"],
-                json!("x".repeat(201)),
-            ),
-            "options.caption: description must be at most 200",
-        ),
     ];
     for (v, want) in cases {
         let e = err(v);
         assert!(e.starts_with("runtime heat@1: "), "{e}");
         assert!(e.contains(want), "want `{want}` in: {e}");
     }
-    let mut big = good();
-    let props = big["options"]["properties"].as_object_mut().unwrap();
-    for i in 0..30 {
-        props.insert(format!("k{i}"), json!({"type": "boolean"}));
-    }
-    assert!(err(big).contains("options: at most 32 properties"));
-    let mut many = good();
-    let roles = many["sources"].as_object_mut().unwrap();
-    for i in 0..7 {
-        roles.insert(
-            format!("r{i}"),
-            json!({"required": false, "extensions": ["a"]}),
-        );
-    }
-    assert!(err(many).contains("sources: a runtime takes at most 8 roles"));
-
-    // Size and syntax come before anything else.
-    let huge = format!("{{\"pad\":\"{}\"}}", "x".repeat(64 * 1024));
-    assert_eq!(
-        parse_manifest("heat@1", &huge).unwrap_err(),
-        "runtime heat@1: runtime.json is larger than 64 KiB"
-    );
+    // Syntax comes before anything else.
     assert!(
         parse_manifest("heat@1", "{")
             .unwrap_err()
@@ -588,15 +526,11 @@ fn every_composable_rule_has_its_message() {
         ),
         (
             with(v.clone(), &["kit", "modules"], json!([])),
-            "kit.modules must list 1 to",
+            "kit.modules lists no module",
         ),
         (
             with(v.clone(), &["kit", "modules"], json!(["charts"])),
             "kit.modules: `charts` is not a kit module",
-        ),
-        (
-            with(v.clone(), &["kit", "modules"], json!(["layout", "layout"])),
-            "kit.modules lists `layout` twice",
         ),
         (
             with(v.clone(), &["kit", "extra"], json!(1)),
@@ -657,18 +591,6 @@ fn every_composable_rule_has_its_message() {
             "params: `scale` is the package's scale option",
         ),
         (
-            with(
-                v.clone(),
-                &["params"],
-                Value::Object(
-                    (0..17)
-                        .map(|i| (format!("p{i}"), json!({"type": "boolean", "default": true})))
-                        .collect(),
-                ),
-            ),
-            "params: at most 16 params",
-        ),
-        (
             with(v.clone(), &["selections", "pick"], json!({"kind": "range"})),
             "unknown variant `range`",
         ),
@@ -699,26 +621,6 @@ fn every_composable_rule_has_its_message() {
                 json!({"kind": "interval"}),
             ),
             "selections: `scale` is the package's scale option",
-        ),
-        (
-            with(
-                v.clone(),
-                &["selections", "pick", "description"],
-                json!("x".repeat(201)),
-            ),
-            "selections.pick: description must be at most 200 characters",
-        ),
-        (
-            with(
-                v.clone(),
-                &["selections"],
-                Value::Object(
-                    (0..9)
-                        .map(|i| (format!("s{i}"), json!({"kind": "keys"})))
-                        .collect(),
-                ),
-            ),
-            "selections: at most 8 selections",
         ),
         (
             with(v.clone(), &["extends"], json!("heat@1")),
@@ -967,11 +869,6 @@ fn every_package_rule_has_its_message() {
         );
     }
     let mut f = package(&m);
-    f.insert("runtime.json".into(), vec![b' '; 64 * 1024 + 1]);
-    assert_eq!(
-        check_package("heat@1", &f).unwrap_err(),
-        "runtime heat@1: runtime.json is larger than 64 KiB"
-    );
     f.insert("runtime.json".into(), vec![0xff, 0xfe]);
     assert!(
         check_package("heat@1", &f)
