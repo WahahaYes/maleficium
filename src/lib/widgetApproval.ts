@@ -53,6 +53,8 @@ export interface RuntimeState {
   busy: readonly string[];
   /** Loaded reviews by runtime ref. */
   reviews: Readonly<Record<string, RuntimeReview>>;
+  /** Decisions this model has settled (approve, revoke, forget, the auto switch); the article reloads when it grows. */
+  decided: number;
 }
 
 const EMPTY_RUNTIME: RuntimeState = {
@@ -61,6 +63,7 @@ const EMPTY_RUNTIME: RuntimeState = {
   notice: null,
   busy: [],
   reviews: {},
+  decided: 0,
 };
 
 /** Panel state for the document's custom runtimes, one entry per ref. */
@@ -127,7 +130,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await withBusy(ref, async () => {
       try {
         await io.decideRuntime({ rootId, mainRel, runtime: ref, digest, decision });
-        set({ reviews: dropReview(ref) });
+        set({ reviews: dropReview(ref), decided: state.decided + 1 });
       } catch (e) {
         // The package moved under the review: show the new state, not the old.
         set({ notice: `Not ${decision}: ${msg(e)}`, reviews: dropReview(ref) });
@@ -141,7 +144,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     await withBusy(ref, async () => {
       try {
         await io.forgetRuntime({ rootId, runtime: ref });
-        set({ reviews: dropReview(ref) });
+        set({ reviews: dropReview(ref), decided: state.decided + 1 });
       } catch (e) {
         set({ notice: `Could not forget '${ref}': ${msg(e)}` });
       }
@@ -153,6 +156,7 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
     set({ notice: null });
     try {
       await io.setAutoApprove({ rootId, on });
+      set({ decided: state.decided + 1 });
     } catch (e) {
       set({ notice: `Could not change auto-approval: ${msg(e)}` });
     }

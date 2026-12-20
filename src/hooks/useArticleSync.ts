@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { anchorForLine, shouldRefreshArticle } from '../lib/article';
-import { transport } from '../lib/event-transport';
-import { emit, eventOf } from '../lib/events';
+import { emit } from '../lib/events';
 import { sourceFor } from '../lib/preview-bus';
 import { useArticle } from './useArticle';
 import type { useWidgetApproval } from './useWidgetApproval';
 
-type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'awaiting' | 'openPanel'>;
+type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'awaiting' | 'openPanel' | 'state'>;
 
 // The Article tab kept in step with the project: reloads after a newer
 // compile, follows the caret's section, names held widgets, and
@@ -92,13 +91,13 @@ export function useArticleSync({
     },
     [openPanel],
   );
+  // A decision settled in the Widgets panel (approve, revoke, forget, the
+  // auto switch) reloads the shown page the way Reload does: the frame
+  // drops while the page re-exports, so revoked code stops at once.
+  const decided = widgets.state?.decided ?? 0;
   useEffect(() => {
-    if (!projectId) return;
-    return transport().subscribe((e) => {
-      const acted = eventOf(e, 'runtime.decided');
-      if (acted && acted.rootId === projectId) reload();
-    });
-  }, [projectId, reload]);
+    if (decided > 0) reload();
+  }, [decided, reload]);
 
   return { article, mainDoc, loadNow, anchor, onSync, approvalText, onApproveRequest };
 }

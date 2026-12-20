@@ -197,6 +197,7 @@ describe('runtime model', () => {
     await m.setAutoApprove(true);
     expect(f.io.setAutoApprove).toHaveBeenCalledWith({ rootId: 'r', on: true });
     expect(m.get().status?.autoApprove).toBe(true);
+    expect(m.get().decided).toBe(1);
   });
 
   it('hides a review on request and drops one whose digest the runtime no longer has', async () => {
@@ -212,10 +213,11 @@ describe('runtime model', () => {
     expect(m.get().reviews['stl-viewer@1']).toBeUndefined();
   });
 
-  it('decides the digest that was reviewed, then refreshes', async () => {
+  it('decides the digest that was reviewed, counts the decision for the article, then refreshes', async () => {
     const f = fakeIo();
     const m = createRuntimeModel(f.io, 'r', 'main.tex');
     await m.refresh();
+    expect(m.get().decided).toBe(0);
     await m.loadReview('stl-viewer@1');
     expect(m.get().reviews['stl-viewer@1'].files).toHaveLength(1);
     await m.approve('stl-viewer@1');
@@ -227,6 +229,9 @@ describe('runtime model', () => {
       decision: 'approved',
     });
     expect(f.io.status).toHaveBeenCalledTimes(2);
+    expect(m.get().decided).toBe(1);
+    await m.revoke('stl-viewer@1');
+    expect(m.get().decided).toBe(2);
   });
 
   it('forgets a decision through the command, then refreshes', async () => {
@@ -236,6 +241,7 @@ describe('runtime model', () => {
     await m.forget('stl-viewer@1');
     expect(f.io.forgetRuntime).toHaveBeenCalledWith({ rootId: 'r', runtime: 'stl-viewer@1' });
     expect(f.io.status).toHaveBeenCalledTimes(2);
+    expect(m.get().decided).toBe(1);
   });
 
   it('shows the refusal and drops the stale review when the package changed', async () => {
@@ -248,6 +254,7 @@ describe('runtime model', () => {
     await m.revoke('stl-viewer@1');
     expect(m.get().notice).toContain('Not revoked: changed since review');
     expect(m.get().reviews['stl-viewer@1']).toBeUndefined();
+    expect(m.get().decided).toBe(0);
   });
 });
 
