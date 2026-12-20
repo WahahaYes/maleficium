@@ -1,5 +1,6 @@
 use super::*;
 use crate::reflow::figures::FigureReason;
+use crate::widgets::PdfLink;
 use std::path::PathBuf;
 
 /// A latexml-shaped conversion of e2e/fixtures/interactive (placeholders as
@@ -48,6 +49,7 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
         paper: &paper,
         mounts: &m,
         contents: ContentsAt::AfterAbstract,
+        pdf_link: PdfLink::Off,
     })
     .unwrap()
 }
@@ -301,7 +303,7 @@ fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
 fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_abstract\"><p>A.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
     let at = |c| {
-        let (h, _) = post_process(html, &[], c);
+        let (h, _) = post_process(html, &[], c, PdfLink::Off);
         let nav = h.find("<nav class=\"m-contents\"");
         (h.clone(), nav, h.find("ltx_abstract").unwrap())
     };
@@ -316,21 +318,32 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     assert!(abs < nav && nav < h.find("id=\"S1\"").unwrap(), "{h}");
     let (h, nav, _) = at(ContentsAt::Nowhere);
     assert!(nav.is_none() && !h.contains("m-contents"), "{h}");
+    // The PDF link's slot goes under the title, before a top list.
+    let (h, _) = post_process(html, &[], ContentsAt::BeforeAbstract, PdfLink::Top);
+    let slot = h.find(PDF_LINK_SLOT).unwrap();
+    let nav = h.find("<nav class=\"m-contents\"").unwrap();
+    assert!(
+        h.find("ltx_title_document").unwrap() < slot && slot < nav,
+        "{h}"
+    );
     // No abstract: before the opening text, under the authors, or before the
     // first section.
     let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_authors\">A</div><div class=\"ltx_para\"><p>Hi.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
-    let (h, _) = post_process(html, &[], ContentsAt::BeforeAbstract);
+    let (h, _) = post_process(html, &[], ContentsAt::BeforeAbstract, PdfLink::Top);
     let nav = h.find("<nav class=\"m-contents\"").unwrap();
+    let slot = h.find(PDF_LINK_SLOT).unwrap();
     assert!(
-        h.find("ltx_authors").unwrap() < nav && nav < h.find("Hi.").unwrap(),
+        h.find("ltx_authors").unwrap() < slot && slot < nav && nav < h.find("Hi.").unwrap(),
         "{h}"
     );
-    let (h, _) = post_process(html, &[], ContentsAt::AfterAbstract);
+    let (h, _) = post_process(html, &[], ContentsAt::AfterAbstract, PdfLink::End);
     let nav = h.find("<nav class=\"m-contents\"").unwrap();
     assert!(
         h.find("Hi.").unwrap() < nav && nav < h.find("id=\"S1\"").unwrap(),
         "{h}"
     );
+    // End: the slot closes the article.
+    assert!(h.ends_with(&format!("{PDF_LINK_SLOT}</article>")), "{h}");
 }
 
 #[test]
@@ -385,6 +398,7 @@ fn a_proofs_end_mark_becomes_one_drawn_mark_after_any_formula() {
             ),
             &[],
             ContentsAt::AfterAbstract,
+            PdfLink::Off,
         );
         assert_eq!(html.matches(QED).count(), usize::from(drawn), "{html}");
         assert_eq!(html.contains('∎'), !drawn, "{html}");
@@ -455,6 +469,7 @@ fn a_proof_folds_into_open_details_with_its_title_as_the_summary() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof of Theorem 3.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Jensen gives it.\n∎</p></div></div></article>",
         &[],
         ContentsAt::AfterAbstract,
+        PdfLink::Off,
     );
     assert!(
         html.contains("<details class=\"ltx_proof\" open=\"\"><summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof of Theorem 3.</h6></summary><div class=\"ltx_para\">"),
@@ -472,6 +487,7 @@ fn a_proof_without_a_title_gets_the_plain_one() {
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Obvious.</p></div></div></article>",
         &[],
         ContentsAt::AfterAbstract,
+        PdfLink::Off,
     );
     assert!(
         html.contains("<summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof.</h6></summary><div class=\"ltx_para\">"),

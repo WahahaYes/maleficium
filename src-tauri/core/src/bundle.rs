@@ -2334,6 +2334,7 @@ fn export_inner(
             }
             Contents::Off => reflow::article::ContentsAt::Nowhere,
         },
+        pdf_link: reader_flags.pdf_link,
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
@@ -2368,6 +2369,7 @@ fn export_inner(
         json!({
             "contents": reader_flags.contents.token(),
             "measure": reader_flags.measure.token(),
+            "pdfLink": reader_flags.pdf_link.token(),
         }),
     );
     let mut manifest = Map::new();
@@ -2498,10 +2500,10 @@ fn export_inner(
         reader::render(&reader::Reader {
             title: &front.title,
             head: &head,
-            folder: pdf.is_none(),
             article: &article.html,
             measure: reader_flags.measure,
             pdf,
+            pdf_link: reader_flags.pdf_link,
             islands,
             frames: &frames,
             players: &players,

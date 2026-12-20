@@ -25,6 +25,7 @@ use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
 use super::sanitize;
 use crate::bundle::fold;
+use crate::widgets::PdfLink;
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -136,7 +137,15 @@ pub struct Input<'a> {
     pub mounts: &'a [Mount<'a>],
     /// Where the contents list goes, if anywhere.
     pub contents: ContentsAt,
+    /// Where the article holds [`PDF_LINK_SLOT`], for the reader to fill
+    /// with the PDF download link: under the title block or at its end.
+    pub pdf_link: PdfLink,
 }
+
+/// The empty paragraph the reader replaces with the PDF download link: the
+/// link's `id` and `data:` href would not pass the sanitizer, so the article
+/// only marks the spot.
+pub const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
 
 /// Where the article's contents list sits in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,7 +294,7 @@ pub fn build(input: Input) -> Result<Article, String> {
         }
     };
 
-    let (post, undefined) = post_process(&html, &unplaced, input.contents);
+    let (post, undefined) = post_process(&html, &unplaced, input.contents, input.pdf_link);
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
@@ -302,6 +311,7 @@ fn post_process(
     html: &str,
     unplaced: &[&Mount],
     contents_at: ContentsAt,
+    pdf_link: PdfLink,
 ) -> (String, Vec<UndefinedMacro>) {
     let doc = dom_query::Document::from(html);
     let found = doc.select("article.ltx_document").first();
@@ -317,6 +327,7 @@ fn post_process(
                 &format!("<article class=\"ltx_document\">{body}</article>"),
                 unplaced,
                 contents_at,
+                pdf_link,
             );
         }
     };
@@ -385,6 +396,14 @@ fn post_process(
             .collect(),
     );
 
+    // The title block: the title, then the authors and the date.
+    let title_block = doc
+        .select(
+            "article.ltx_document > .ltx_title_document, \
+             article.ltx_document > .ltx_authors, \
+             article.ltx_document > .ltx_dates",
+        )
+        .last();
     let entries = contents(&article, 0);
     if entries.len() > 1 && contents_at != ContentsAt::Nowhere {
         let mut nav = String::from(
@@ -394,14 +413,6 @@ fn post_process(
         nav.push_str("</nav>");
         let abstract_ = doc.select("article.ltx_document > .ltx_abstract").first();
         let first_section = doc.select("article.ltx_document > section").first();
-        // The title block: the title, then the authors and the date.
-        let title_block = doc
-            .select(
-                "article.ltx_document > .ltx_title_document, \
-                 article.ltx_document > .ltx_authors, \
-                 article.ltx_document > .ltx_dates",
-            )
-            .last();
         if contents_at == ContentsAt::BeforeAbstract && abstract_.exists() {
             abstract_.before_html(nav);
         } else if contents_at == ContentsAt::BeforeAbstract && title_block.exists() {
@@ -414,6 +425,15 @@ fn post_process(
             article.append_html(nav);
         }
     }
+    // Top: right under the title block, so before the abstract and a top
+    // list.
+    if pdf_link == PdfLink::Top {
+        if title_block.exists() {
+            title_block.after_html(PDF_LINK_SLOT);
+        } else {
+            article.prepend_html(PDF_LINK_SLOT);
+        }
+    }
 
     if !unplaced.is_empty() {
         let mut s = String::from(
@@ -424,6 +444,9 @@ fn post_process(
         }
         s.push_str("</section>");
         article.append_html(s);
+    }
+    if pdf_link == PdfLink::End {
+        article.append_html(PDF_LINK_SLOT);
     }
     (article.html().to_string(), undefined)
 }

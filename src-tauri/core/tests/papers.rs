@@ -11,7 +11,7 @@ use maleficium_core::widget_approval::{
     Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
 };
 use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, ReaderFlags, Widget, WidgetList, WidgetRect,
+    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList, WidgetRect,
 };
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
@@ -686,6 +686,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
         ReaderFlags {
             contents: Contents::Off,
             measure: Measure::Wide,
+            pdf_link: PdfLink::End,
         },
         Meta {
             description: Some("Reader flags, checked. #1".into()),
@@ -701,7 +702,8 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
     let head = page.contains("<html lang=\"de\">")
         && page.contains("<meta name=\"description\" content=\"Reader flags, checked. #1\">")
         && page.contains("<link rel=\"canonical\" href=\"https://example.org/flags/?q=1%#top\">");
-    check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide"}) && head, (&manifest["paper"], page.get(..600))}
+    let link = page.contains("<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p></article><footer class=\"m-colophon\">");
+    check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide", "pdfLink": "end"}) && head && link, (&manifest["paper"], page.get(..600))}
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
