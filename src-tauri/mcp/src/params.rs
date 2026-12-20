@@ -741,7 +741,6 @@ pub(crate) struct RuntimeValidateOut {
     pub(crate) path: String,
     pub(crate) valid: bool,
     pub(crate) errors: Vec<String>,
-    pub(crate) warnings: Vec<String>,
     pub(crate) manifest: Option<serde_json::Value>,
 }
 

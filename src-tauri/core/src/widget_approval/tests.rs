@@ -926,7 +926,6 @@ fn pure_case() -> (RuntimeSnapshot, RuntimeManifest) {
         files,
         manifest: Some(m.clone()),
         invalid: None,
-        warnings: Vec::new(),
     };
     (snap, m)
 }
@@ -1269,15 +1268,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
             "runtime heatmap@1: vendored x: license `GPL-3.0` is not on the allowlist",
         ),
         (
-            Box::new(|p| {
-                p.rt_write(
-                    "index.html",
-                    b"<script src=\"https://cdn.example.com/x.js\"></script>",
-                )
-            }),
-            "runtime heatmap@1: index.html:1: ",
-        ),
-        (
             Box::new(|p| p.rt_write("vendor/big.bin", &vec![0u8; (MAX_BYTES + 1) as usize])),
             "runtime heatmap@1: the runtime folder is larger than 64 MiB",
         ),
@@ -1295,25 +1285,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
         }));
         assert!(s.unavailable[0].error.starts_with(want));
     }
-}
-
-#[test]
-fn the_documented_bad_cdn_sample_is_invalid_on_its_script_line() {
-    let p = project("rt-cdn");
-    let side = REAL_SIDECAR.replace(
-        CHART_LINE,
-        &CUSTOM_LINE
-            .replace("heatmap@1", "bad-cdn@1")
-            .replace(",scheme=div", ""),
-    );
-    std::fs::write(p.out.join("main.mfw"), side).unwrap();
-    crate::test_scratch::copy_dir(&sample_dir("bad-cdn@1"), &p.root.join("runtimes/bad-cdn@1"));
-    let c = Reader(&p.cx)
-        .check(&p.id, "bad-cdn@1", &chart_users())
-        .unwrap();
-    assert!(c.status.is_none());
-    let e = c.snapshot.invalid.unwrap();
-    assert!(e.starts_with("runtime bad-cdn@1: index.html:"), "{e}");
 }
 
 #[test]

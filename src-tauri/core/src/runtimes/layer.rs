@@ -9,7 +9,7 @@
 //! built-in gives them (contract 2's repeated roles, option formats, poster
 //! strategy); fields it gives are checked as a package's. A built-in whose
 //! PDF side runs hooks by name (a `pdf` option or a `remote` role) cannot be
-//! a base. [`layered`] makes the package the checks, the scan, the fold and
+//! a base. [`layered`] makes the package the checks, the fold and
 //! the approval digest then see, so approval covers the layered result.
 
 use super::MANIFEST;

@@ -59,7 +59,7 @@ pub(crate) fn cluster_docs(cluster: &str) -> Option<(String, String)> {
     match cluster {
         "runtime_read" => Some((
             format!(
-                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, selections, layout, tokens, scan rules, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
+                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, params, selections, layout, tokens, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactiveruntime, \\maleficiumparam, bind=) is describe widget's docs, INTERACTIVE-PAPERS.md.",
                 core::runtimes::KIT_NAME,
                 core::runtimes::KIT_MAJOR,
                 core::runtimes::KIT_MODULES.join(", ")

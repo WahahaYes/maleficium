@@ -30,7 +30,7 @@ BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
 # The reader run: main's bundles, then the papers its cells drive by name.
 # The embed ports are fixed (html-origins.tex names them): two runs at once collide.
 READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
-	--custom-proof $(BUNDLES)/runtime/single.html --custom-proof-bad $(BUNDLES)/runtime-bad/single.html \
+	--custom-proof $(BUNDLES)/runtime/single.html \
 	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
 	--params-single $(BUNDLES)/params/single.html --params-folder $(BUNDLES)/params/folder \
 	--extends-proof $(BUNDLES)/extends/single.html \

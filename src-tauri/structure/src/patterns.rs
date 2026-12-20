@@ -147,8 +147,6 @@ patterns! {
 
     /// A `<meta>` that declares a charset.
     META_CHARSET = r#"(?i)<meta[^>]*\bcharset\s*="#;
-    /// A `<meta http-equiv="refresh">`.
-    META_REFRESH = r#"(?i)<meta\b[^>]*?http-equiv\s*=\s*["']?\s*refresh"#;
     /// A `<head>` start tag.
     HEAD_START = r"(?i)<head(\s[^>]*)?>";
     /// An `<html>` start tag.
@@ -157,12 +155,8 @@ patterns! {
     DOCTYPE = r"(?i)^\s*<!doctype[^>]*>";
     /// A `<script>` with an empty body: (1) its attributes.
     EMPTY_SCRIPT = r"(?is)<script\b([^>]*)>\s*</script\s*>";
-    /// A `<script>` element: `attrs` and `body`.
-    SCRIPT_ELEMENT = r"(?is)<script(?P<attrs>[^>]*)>(?P<body>.*?)</script\s*>";
     /// A `<style>` element: (1) its attributes, (2) its body.
     STYLE_ELEMENT = r"(?is)<style\b([^>]*)>(.*?)</style\s*>";
-    /// A `<style>` element: `body`.
-    STYLE_BODY = r"(?is)<style[^>]*>(?P<body>.*?)</style\s*>";
     /// A `<link>` tag: (1) its attributes.
     LINK_TAG = r"(?is)<link\b([^>]*)>";
     /// A media element's start tag: (1) the element, (2) its attributes.
@@ -172,25 +166,14 @@ patterns! {
     /// A quoted attribute: (1) the name, then the value double (2) or
     /// single (3) quoted.
     QUOTED_ATTR = r#"(?s)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#;
-    /// An attribute that loads or links (`src href srcset poster data
-    /// action`): (1) the name, then the value double (2) or single (3)
-    /// quoted or bare (4).
-    LOADING_ATTR = r#"(?i)[\s>](src|href|srcset|poster|data|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#;
-    /// A `src=` attribute.
-    SRC_ATTR = r"(?i)\bsrc\s*=";
 
     // CSS.
 
     /// A `url(...)` reference: the target double (1) or single (2) quoted,
     /// or bare (3), possibly empty.
     CSS_URL = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#;
-    /// A `url(...)` reference: the target double (1) or single (2) quoted,
-    /// or bare without quotes (3), not empty.
-    CSS_URL_NONEMPTY = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)"#;
     /// An `@import`.
     CSS_IMPORT = r"(?i)@import";
-    /// An `@import` of a quoted target: (1) the quoted target.
-    CSS_IMPORT_QUOTED = r#"(?i)@import\s+("[^"]*"|'[^']*')"#;
     /// A CSS length: `0` or a number with a unit.
     CSS_LENGTH = &format!(r"^(?:0|{CSS_NUMBER}{CSS_UNIT})$");
     /// `min(a, b)` of two CSS lengths.
@@ -204,68 +187,10 @@ patterns! {
     /// A unitless number up to three digits before the point.
     UNITLESS_NUMBER = r"^(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})$";
 
-    // URLs.
-
-    /// An absolute remote URL: any scheme plus `://`, or protocol-relative.
-    ABSOLUTE_URL = r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)";
-
     // JavaScript.
 
-    /// A quoted absolute or protocol-relative URL: (1) the URL.
-    JS_QUOTED_URL = r#"['"]((?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)[^'"]*)['"]"#;
     /// A module `import` of something (a binding, a list or a path).
     JS_MODULE_IMPORT = r#"(?m)\bimport\s*(?:[\w{*]|["'(])"#;
-    /// A static `import ... from` or `export ... from` path: (1) and (3)
-    /// the quotes, (2) the path.
-    JS_FROM_PATH = r#"(?m)\b(?:import\s+(?:[^;'"]*?\bfrom\s+)?|export\s+[^;]*?\bfrom\s+)(['"])([^'"]+)(['"])"#;
-    /// A dynamic `import("...")` path: (1) and (3) the quotes, (2) the path.
-    JS_DYNAMIC_IMPORT_PATH = r#"\bimport\s*\(\s*(['"])([^'"]+)(['"])"#;
-    /// An `eval(` call.
-    JS_EVAL = r"\beval\s*\(";
-    /// A `new Function(` call.
-    JS_NEW_FUNCTION = r"\bnew\s+Function\s*\(";
-    /// `setTimeout(` with a string first argument.
-    JS_SET_TIMEOUT_STRING = r#"\bsetTimeout\s*\(\s*['"`]"#;
-    /// `setInterval(` with a string first argument.
-    JS_SET_INTERVAL_STRING = r#"\bsetInterval\s*\(\s*['"`]"#;
-    /// An `import` at the start of a line.
-    JS_IMPORT_STATEMENT = r"(?m)^\s*import\b";
-    /// A dynamic `import(`.
-    JS_DYNAMIC_IMPORT = r"\bimport\s*\(";
-    /// An `export` at the start of a line or statement.
-    JS_EXPORT_STATEMENT = r"(?m)(?:^|[;{}])\s*export\b";
-    /// A `fetch(` call.
-    JS_FETCH = r"\bfetch\s*\(";
-    /// `XMLHttpRequest`.
-    JS_XML_HTTP_REQUEST = r"\bXMLHttpRequest\b";
-    /// `WebSocket`.
-    JS_WEB_SOCKET = r"\bWebSocket\b";
-    /// `EventSource`.
-    JS_EVENT_SOURCE = r"\bEventSource\b";
-    /// A `new Worker(` call.
-    JS_NEW_WORKER = r"\bnew\s+Worker\s*\(";
-    /// An `importScripts(` call.
-    JS_IMPORT_SCRIPTS = r"\bimportScripts\s*\(";
-    /// `SharedWorker`.
-    JS_SHARED_WORKER = r"\bSharedWorker\b";
-    /// `serviceWorker`.
-    JS_SERVICE_WORKER = r"\bserviceWorker\b";
-    /// `localStorage`.
-    JS_LOCAL_STORAGE = r"\blocalStorage\b";
-    /// `sessionStorage`.
-    JS_SESSION_STORAGE = r"\bsessionStorage\b";
-    /// `indexedDB`.
-    JS_INDEXED_DB = r"\bindexedDB\b";
-    /// `document.cookie`.
-    JS_DOCUMENT_COOKIE = r"\bdocument\s*\.\s*cookie\b";
-    /// `WebAssembly`.
-    JS_WEB_ASSEMBLY = r"\bWebAssembly\b";
-    /// A `.wasm` reference.
-    JS_WASM_FILE = r"\.wasm\b";
-    /// A `window.__` property.
-    JS_WINDOW_DUNDER = r"window\s*\.\s*__[A-Za-z0-9_$]*";
-    /// A `window["__` index.
-    JS_WINDOW_DUNDER_INDEX = r#"window\s*\[\s*['"]__"#;
 
     // Runtime manifests.
 

@@ -199,7 +199,6 @@ export interface RuntimeRow {
   /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
   widgets: string[];
-  warnings: string[];
   webgl: boolean;
   /** The video players it may have the reader frame. */
   players: string[];
@@ -243,7 +242,6 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
     digest: s.digest,
     path: s.path,
     widgets: info.widgets,
-    warnings: info.warnings,
     webgl: info.webgl,
     players: info.players,
     vendored: info.vendored,

@@ -573,8 +573,8 @@ fn runtime_read_cannot_approve() {
     .expect_err("a relative from is refused");
     assert!(err.contains("absolute path"), "{err}");
 
-    // A folder anywhere validates in place; the scan's refusals come back
-    // as a normal result.
+    // A folder anywhere validates in place; a refusal comes back as a
+    // normal result.
     let samples =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples");
     let from = |r: &str| samples.join(r).to_string_lossy().into_owned();
@@ -582,9 +582,9 @@ fn runtime_read_cannot_approve() {
         .unwrap();
     assert!(ok.valid, "{:?}", ok.errors);
     let bad =
-        read(serde_json::json!({"action": "validate", "reference": "bad-cdn@1", "from": from("bad-cdn@1")}))
+        read(serde_json::json!({"action": "validate", "reference": "Caption@1", "from": from("caption-overlay@1")}))
             .unwrap();
-    assert!(!bad.valid && bad.errors.iter().any(|e| e.contains("url-load")));
+    assert!(!bad.valid && bad.errors.iter().any(|e| e.contains("<name>@<major>")));
 
     // An ungranted project: nothing to install into.
     assert!(

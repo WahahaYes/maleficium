@@ -24,7 +24,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## HTML folders
 
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref, without the scan; it need not answer the bridge, and is shown once its frame has loaded.
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and is shown once its frame has loaded.
 
 ## runtime.json
 
@@ -126,22 +126,6 @@ The plate is the widget's default backdrop. It is the page colour in the PDF pos
 
 Fonts do not cross origins: the frame gets the font token's family names, not the font files.
 
-## Scan rules
-
-Before a package can be approved, `runtimes::scan::scan` (`src-tauri/core/src/runtimes/scan.rs`) checks its code statically. The sandbox's content security policy is the real boundary; the scan catches honest mistakes early. Each rule's id, message and hint are in that file.
-
-Errors make the package invalid: it exports as its poster and cannot be approved. They cover:
-
-- loading anything remote (absolute or `//` URLs in markup, CSS or quoted JS strings) or a `<meta>` refresh;
-- dynamic code (`eval`, `new Function`, string timers) and module `import`/`export`;
-- network, worker and storage APIs;
-- WebAssembly without `capabilities.wasm`;
-- a reference to a file not in the package.
-
-Warnings let export proceed and are shown at approval: remote URLs inside vendored files, inlined files nothing references, `window.__` globals, and a package over the size budget.
-
-Vendored files are checked only for remote URLs. Metadata is not scanned. The checks are regexes over `.html`, `.css` and `.js`, inline blocks included, so a match inside a comment is flagged and a split string slips through. In HTML, the attribute checks (`src`, `href`, `srcset`, `poster`, `data`, `action`) read only the markup: inline `<script>` and `<style>` bodies get the JS and CSS checks instead, so `var src = x;` is not a file reference. XML namespace names (`http://www.w3.org/2000/svg`, `/1999/xlink`, `/1999/xhtml`, `/XML/1998/namespace`, `/2000/xmlns/`, `/1998/Math/MathML`) are exempt from the remote-load check, since `createElementNS` loads nothing.
-
 ## Worked example: caption-overlay@1
 
 `embed-runtime/samples/caption-overlay@1/` draws an image with a caption bar. It shows a manifest with one required source role and two options, an `index.html` that answers `init`, `theme` and `snapshot-request`, and a sample file. Copy it to start a plain draft. To try it, copy the folder to `runtimes/caption-overlay@1/` in a project and write:
@@ -153,11 +137,9 @@ Vendored files are checked only for remote URLs. Metadata is not scanned. The ch
 
 The main argument fills the primary role, `image`, so `sources=` does not name it again.
 
-`bad-cdn@1` beside it is the negative example: one CDN `<script src>`, which fails the scan with `url-load`.
-
 ## WebAssembly
 
-WebAssembly is opt-in. A runtime that compiles a module declares `"wasm": true` under `capabilities`. Undeclared use (the `WebAssembly` identifier, or a `.wasm` string or file reference) is a scan error. Vendored files are not checked for it; the policy catches what the scan misses.
+WebAssembly is opt-in. A runtime that compiles a module declares `"wasm": true` under `capabilities`.
 
 Only a declaring runtime's document adds `'wasm-unsafe-eval'` to `script-src`. Every other directive is unchanged, and runtimes that do not declare never get it. Approving a runtime vouches for its WebAssembly as for the rest of its code. The bundle manifest records the declaration under the runtime's `capabilities`.
 
@@ -179,14 +161,14 @@ The parts are the extension points. Each runs in order and they share only globa
 - `model@1`: `viewer.js`, the whole viewer.
 - `plotly@1`: `main.js`, the whole runtime.
 
-`embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. The scan, approval and export cover the layered result, so an app update that changes the built-in asks for approval again.
+`embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. Approval and export cover the layered result, so an app update that changes the built-in asks for approval again.
 
 ## Authoring flow: write, validate, install, approve, export
 
 An agent drafts and installs the package through the app's MCP tools. Approval is the user's alone.
 
 1. **Write.** Start a draft in any folder: copy caption-overlay for a plain package, or write a `runtime.json` with `"extends": "chart@1"` (or `model@1`, `plotly@1`) and a `LICENSE`, which validates untouched since every part, sample and field is the built-in's until you replace one ([Extending a built-in](#extending-a-built-in)). A package on the kit gives contract 3 and pins `m-kit@1` with the [kit modules](KIT.md) it uses. `describe` with `cluster: runtime_read` returns this document, the kit's API and the sources of the worked examples series@1 and chart-tip@1, and with `cluster: widget` the paper side ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md)), so an agent with only the MCP tools has the whole reference.
-2. **Validate.** `runtime_read` with the `validate` action reports the manifest and scan findings for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
+2. **Validate.** `runtime_read` with the `validate` action reports the manifest, or why the package does not pass, for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
 3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to approve it in View > Widgets. A first install always needs this.
 4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers only an update to an approved runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
 5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy. Only a revoked, invalid or missing runtime exports as its poster, with a warning.
