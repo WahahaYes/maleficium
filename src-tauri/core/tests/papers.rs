@@ -196,15 +196,14 @@ fn read(p: &Path, ext: &str) -> String {
 fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
     let job = compile::run(cx, id, path(rel), compile::COMPILE_TIMEOUT_SECS)
         .unwrap_or_else(|e| panic!("{rel}: {e}"));
-    let rec = loop {
+    let (r, lines) = loop {
         let rec = compile::poll(cx, &job, 1).unwrap_or_else(|e| panic!("{rel}: {e}"));
-        if rec.outcome.is_some() {
-            break rec;
+        if let Some(outcome) = rec.outcome {
+            break (outcome, rec.lines);
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    let r = rec.outcome.unwrap_or_else(|| panic!("{rel}: no outcome"));
-    let mut text: String = rec.lines.iter().map(|l| format!("{l}\n")).collect();
+    let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     text.push_str(&r.message);
     (r, text)
 }
