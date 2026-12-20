@@ -901,7 +901,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
     let m = meta(concat!(
         "meta|description|How gaze \\emph {picks} objects | fast\n",
         "meta|language|pt-BR\n",
-        "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x\n"
+        "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x##sec\n"
     ));
     let h = head(&m, Some("Long."), &mut w);
     assert!(w.is_empty(), "{w:?}");
@@ -912,7 +912,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
     assert_eq!(h.language, "pt-BR");
     assert_eq!(
         h.canonical.as_deref(),
-        Some("https://example.org/p/~gaze/?q=50%_x")
+        Some("https://example.org/p/~gaze/?q=50%_x#sec")
     );
 
     // A value outside its form is dropped with a warning, never passed on.

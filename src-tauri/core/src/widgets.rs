@@ -538,7 +538,8 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             continue;
         }
         if f[0] == "meta" {
-            // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all.
+            // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
+            // `\detokenize` doubles a `#`, so `##` reads as one.
             let mut kv = line.splitn(3, '|').skip(1);
             let slot = match kv.next() {
                 Some("description") => &mut meta.description,
@@ -550,7 +551,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
                     ));
                 }
             };
-            *slot = kv.next().map(str::to_string);
+            *slot = kv.next().map(|v| v.replace("##", "#"));
             continue;
         }
         if f[0] == "plate" {
