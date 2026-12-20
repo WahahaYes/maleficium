@@ -485,7 +485,7 @@ fn sequence(
             posters_failed,
         };
     }
-    match crate::structure::diagnostics_of(cx, root_id, main_rel, usize::MAX, paper.as_ref()) {
+    match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX, paper.as_ref()) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }

@@ -451,19 +451,9 @@ pub fn precompile_checks(
 /// TeX's transcript. Before any compile there is no engine log yet, so this
 /// returns `compiled: false` with empty diagnostics instead of failing with
 /// a filesystem error: run `start` then `poll` before reading diagnostics.
+/// The compiled paper's widgets are checked when `paper` is given (it is
+/// `None` when the paper does not read).
 pub fn diagnostics(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    max: usize,
-) -> Result<Diagnostics, String> {
-    let paper = crate::widgets::read(cx, root_id, main_rel).ok();
-    diagnostics_of(cx, root_id, main_rel, max, paper.as_ref())
-}
-
-/// [`diagnostics`] with the compiled paper already read; without one
-/// (it does not read) nothing is said about its widgets.
-pub fn diagnostics_of(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -641,7 +631,7 @@ mod tests {
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }
-        let d = diagnostics(cx, id, paper_main(), max).unwrap();
+        let d = diagnostics(cx, id, paper_main(), max, None).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         d
     }
