@@ -690,18 +690,18 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
             measure: Measure::Wide,
         },
         Meta {
-            description: Some(r"Reader flags, \emph {checked}.".into()),
+            description: Some("Reader flags, checked. #1".into()),
             language: Some("de".into()),
             canonical: Some(r"https://example.org/flags/?q=1\%#top".into()),
         },
     );
-    check! {c, "reader-flags: the paper records the last flags and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
+    check! {c, "reader-flags: the paper records the last flags, the description as plain text and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).unwrap_or_default())
             .unwrap_or_default();
     let page = std::fs::read_to_string(folder.join("index.html")).unwrap_or_default();
     let head = page.contains("<html lang=\"de\">")
-        && page.contains("<meta name=\"description\" content=\"Reader flags, checked.\">")
+        && page.contains("<meta name=\"description\" content=\"Reader flags, checked. #1\">")
         && page.contains("<link rel=\"canonical\" href=\"https://example.org/flags/?q=1%#top\">");
     check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide"}) && head, (&manifest["paper"], page.get(..600))}
 }
@@ -798,8 +798,10 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let mut listed: Vec<&str> = wl.iter().map(|w| w.id.as_str()).collect();
     listed.sort();
     check! {c, "playground: the widget list holds every widget and no other", listed == want, listed}
-    let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
-        .map(|d| json!(d.diagnostics));
+    let paper = widgets::read(cx, "pg", path("main.tex")).ok();
+    let d =
+        maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500, paper.as_ref())
+            .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: the widget list follows the pdf, page by page, with well-formed rects", wl.is_sorted_by_key(|w| w.page) && wl.iter().all(|w| w.page >= 1 && w.rect.x0 < w.rect.x1 && w.rect.y0 < w.rect.y1), wl}
@@ -925,6 +927,12 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         None,
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
+    let figures: Vec<_> = e
+        .iter()
+        .flat_map(|e| &e.warnings)
+        .filter(|w| w.kind == BundleWarningKind::Figure)
+        .collect();
+    check! {c, "playground: every figure resolves, one through the \\graphicspath of an \\input file", figures.is_empty(), figures}
     let poster_cache = root.join(".maleficium");
     let mut after = walk(root, None);
     after.retain(|p, _| !p.starts_with(&poster_cache));

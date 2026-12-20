@@ -72,9 +72,11 @@
 % Reader and head lines (also written at the end of the document):
 %   reader|contents|<left|margin|top|inline|off>
 %   reader|measure|<narrow|default|wide|full>
-%   meta|description|<TeX>        each only when the document gives it,
-%   meta|language|<tag>           its argument detokenized (a # comes out
-%   meta|canonical|<url>          doubled; the parser halves it)
+%   meta|description|<text>       each only when the document gives it:
+%   meta|language|<tag>           the description as plain text, the others
+%   meta|canonical|<url>          detokenized; in every meta line a # comes
+%                                 out doubled and the parser halves it
+%   graphics|<dir>                each \graphicspath entry, in order
 % Every widget declares its text alternative with alt= (used as the HTML
 % img alt); there is no caption fallback because the exporter cannot read
 % caption text back.
@@ -247,9 +249,9 @@
   }%
 }
 
-% The reader page's head: recorded as meta lines, ignored by the PDF.
+% The reader page's head: recorded as meta lines, ignored by the PDF. The
+% description is defined with the string layer below.
 \def\mfw@m@description{}\def\mfw@m@language{}\def\mfw@m@canonical{}
-\newcommand{\maleficiumdescription}[1]{\xdef\mfw@m@description{\detokenize{#1}}}
 \newcommand{\maleficiumlanguage}[1]{\xdef\mfw@m@language{\detokenize{#1}}}
 \newcommand{\maleficiumcanonical}[1]{\xdef\mfw@m@canonical{\detokenize{#1}}}
 % #1 key, #2 the macro holding its value: a meta line unless it is empty.
@@ -1120,6 +1122,26 @@
     }
 }
 \prg_generate_conditional_variant:Nnn \tl_if_head_eq_charcode:nN { VN } { T }
+
+% The description as plain text: notes and labels dropped, other commands
+% reduced to their text.
+\newcommand{\maleficiumdescription}[1]{
+  \group_begin:
+    \text_declare_expand_equivalent:Nn \footnote { \use_none:n }
+    \text_declare_purify_equivalent:Nn \thanks { \use_none:n }
+    \text_declare_purify_equivalent:Nn \label { \use_none:n }
+    \text_declare_purify_equivalent:Nn \# { \c_hash_str \c_hash_str }
+    \str_gset:Nx \mfw@m@description { \text_purify:n {#1} }
+  \group_end:
+}
+% One graphics line per \graphicspath entry in force at the end.
+\cs_new_protected:Npn \mfw@write@graphics {
+  \cs_if_exist:NT \Ginput@path
+    {
+      \tl_map_inline:Nn \Ginput@path
+        { \iow_now:Nx \mfw@sidecar { graphics | \tl_to_str:n {##1} } }
+    }
+}
 \ExplSyntaxOff
 
 % The float's own label, and only that: entering a float clears it, labels
@@ -1447,6 +1469,7 @@
   \mfw@meta{description}\mfw@m@description
   \mfw@meta{language}\mfw@m@language
   \mfw@meta{canonical}\mfw@m@canonical
+  \mfw@write@graphics
   \ifx\mfw@r@style\empty\else
     \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi
   \mfw@usefont{\rmdefault}{\mfw@font@body}%

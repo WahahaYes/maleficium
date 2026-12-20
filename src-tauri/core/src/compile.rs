@@ -610,13 +610,19 @@ fn sequence(
         settle(out, c);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
+    // One read of the paper for its notes and its diagnostics. One that does
+    // not read gets neither; the widget list reports why.
+    let paper = crate::widgets::read(cx, root_id, main_rel).ok();
     if outcome.status == JobStatus::Success {
         outcome.papers = PapersNotes {
-            approvals: papers::finished(cx, root_id, main_rel, &mut |t| on_line(&status(t))),
+            approvals: paper
+                .as_ref()
+                .map(|p| papers::finished(cx, root_id, main_rel, p, &mut |t| on_line(&status(t))))
+                .unwrap_or_default(),
             posters_failed,
         };
     }
-    match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX) {
+    match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX, paper.as_ref()) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }

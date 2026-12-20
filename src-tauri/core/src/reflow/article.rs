@@ -130,13 +130,10 @@ pub struct Input<'a> {
     /// project. A figure outside it becomes a placeholder; it is never widened.
     pub root: &'a Path,
     pub mode: figures::Mode,
-    /// `\graphicspath` entries, relative to `root`.
-    pub graphics_paths: Vec<String>,
-    /// The compiled paper: its widgets, live equations and document params.
+    /// The compiled paper: its widgets, live equations, document params and
+    /// `\graphicspath` entries (relative to `root`).
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
-    /// The page title, shown when the article has none of its own.
-    pub title: &'a str,
     /// Where the contents list goes, if anywhere.
     pub contents: ContentsAt,
 }
@@ -239,7 +236,7 @@ pub fn mount_unit(m: &Mount) -> String {
 pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
     let opts = figures::Options {
-        graphics_paths: input.graphics_paths.clone(),
+        graphics_paths: input.paper.graphics_paths.clone(),
         ..figures::Options::default()
     };
     let embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
@@ -289,7 +286,7 @@ pub fn build(input: Input) -> Result<Article, String> {
         }
     };
 
-    let (post, undefined) = post_process(&html, input.title, &unplaced, input.contents);
+    let (post, undefined) = post_process(&html, &unplaced, input.contents);
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
@@ -304,7 +301,6 @@ pub fn build(input: Input) -> Result<Article, String> {
 /// grouped by macro name.
 fn post_process(
     html: &str,
-    title: &str,
     unplaced: &[&Mount],
     contents_at: ContentsAt,
 ) -> (String, Vec<UndefinedMacro>) {
@@ -320,22 +316,11 @@ fn post_process(
                 .unwrap_or_default();
             return post_process(
                 &format!("<article class=\"ltx_document\">{body}</article>"),
-                title,
                 unplaced,
                 contents_at,
             );
         }
     };
-
-    if !doc
-        .select("article.ltx_document .ltx_title_document")
-        .exists()
-    {
-        article.prepend_html(format!(
-            "<h1 class=\"ltx_title ltx_title_document\">{}</h1>",
-            fold::text(title)
-        ));
-    }
 
     // The page colour is the reader theme's (`--m-paper`), not latexml's.
     page_background(&article);

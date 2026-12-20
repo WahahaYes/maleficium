@@ -451,11 +451,14 @@ pub fn precompile_checks(
 /// TeX's transcript. Before any compile there is no engine log yet, so this
 /// returns `compiled: false` with empty diagnostics instead of failing with
 /// a filesystem error: run `start` then `poll` before reading diagnostics.
+/// The compiled paper's widgets are checked when `paper` is given (it is
+/// `None` when the paper does not read).
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     max: usize,
+    paper: Option<&crate::widgets::Paper>,
 ) -> Result<Diagnostics, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
@@ -476,7 +479,9 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
-    let refusals = crate::papers::diagnostics(cx, root_id, main_rel);
+    let refusals = paper
+        .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
+        .unwrap_or_default();
     if !refusals.is_empty() {
         let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
         diagnostics.extend(refusals.into_iter().map(|w| ms::Diagnostic {
@@ -626,7 +631,7 @@ mod tests {
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }
-        let d = diagnostics(cx, id, paper_main(), max).unwrap();
+        let d = diagnostics(cx, id, paper_main(), max, None).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         d
     }

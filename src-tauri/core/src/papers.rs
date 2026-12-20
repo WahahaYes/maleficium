@@ -6,6 +6,7 @@
 use crate::Core;
 use crate::proc::CancelToken;
 use crate::widget_approval::ApprovalRequired;
+use crate::widgets::Paper;
 use crate::widgets::poster::PosterFailure;
 use crate::widgets::poster::cache;
 use maleficium_structure::Severity;
@@ -80,31 +81,29 @@ pub fn prepare(
 
 /// After the last successful run: rewrites the map from the new widget list,
 /// collects the cache's garbage, and returns the runtimes the paper uses
-/// that wait for the user's approval. Nothing when the paper does not read
-/// (that failure is reported where the widgets are listed).
+/// that wait for the user's approval.
 pub fn finished(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
+    paper: &Paper,
     say: &mut dyn FnMut(String),
 ) -> Vec<ApprovalRequired> {
-    let Ok(paper) = crate::widgets::read(cx, root_id, main_rel) else {
-        return Vec::new();
-    };
-    cache::after_compile(cx, root_id, main_rel, &paper, say);
-    cache::approvals_needed(cx, root_id, &paper)
+    cache::after_compile(cx, root_id, main_rel, paper, say);
+    cache::approvals_needed(cx, root_id, paper)
 }
 
 /// What the export would refuse about the compiled paper's widgets (their
-/// sources and options) and about who owns a document param. Nothing when
-/// the document has not compiled or its paper does not read.
-pub fn diagnostics(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Vec<WidgetDiagnostic> {
-    let Ok(paper) = crate::widgets::read(cx, root_id, main_rel) else {
-        return Vec::new();
-    };
-    crate::bundle::check_compiled(cx, root_id, main_rel, &paper)
+/// sources and options) and about who owns a document param.
+pub fn diagnostics(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: &Paper,
+) -> Vec<WidgetDiagnostic> {
+    crate::bundle::check_compiled(cx, root_id, main_rel, paper)
         .into_iter()
-        .chain(crate::param_owners::check_compiled(cx, root_id, &paper))
+        .chain(crate::param_owners::check_compiled(cx, root_id, paper))
         .map(|(widget, message)| WidgetDiagnostic {
             widget,
             message,

@@ -910,7 +910,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
     };
     let mut w = Vec::new();
     let m = meta(concat!(
-        "meta|description|How gaze \\emph {picks} objects | fast\n",
+        "meta|description|How gaze picks  objects | fast\n",
         "meta|language|pt-BR\n",
         "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x##sec\n"
     ));
@@ -1600,15 +1600,6 @@ fn a_conversion_with_no_html_refuses_the_export_and_writes_nothing() {
         assert!(!PathBuf::from(&d).exists());
     }
     assert_eq!(std::fs::read_dir(&p.out).unwrap().count(), 0);
-}
-
-#[test]
-fn graphicspath_entries_are_read_in_order() {
-    assert_eq!(
-        graphics_paths("\\graphicspath{{figs/}{./img/} }\n% \\graphicspath{{no/}}"),
-        ["figs/", "./img/"]
-    );
-    assert!(graphics_paths("\\documentclass{article}").is_empty());
 }
 
 const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
