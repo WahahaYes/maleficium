@@ -1,9 +1,9 @@
 //! `maleficium-engine convert`: latexml turns the main file into one HTML5
 //! document, run as a killable child with the compile's discipline.
 //!
-//! The child runs under a timeout, Cancel ([`cancel`]) and the app's exit
-//! hook ([`shutdown`]) reach it through the registry on [`Core`], and a crash
-//! or hang costs the export its article, never the editor. The engine
+//! The child runs under a timeout and dies when the caller's cancel token
+//! fires (an export job's cancel), and a crash or hang costs the export its
+//! article, never the editor. The engine
 //! resolves every TeX file from the pinned bundle in the app-owned cache, the
 //! one the compile filled. An export never fetches, so the child always runs
 //! cached-only (`-C` and `MALEFICIUM_CACHED_ONLY=1`). Its stderr is noisy and
@@ -25,9 +25,8 @@ use crate::{Core, EngineCfg};
 use std::ffi::OsString;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// How long one conversion may run before it is killed.
 pub const CONVERT_TIMEOUT_SECS: u64 = 300;
@@ -49,8 +48,9 @@ pub struct Conversion {
 /// installs its own with [`Core::set_converter`].
 pub trait Converter: Send + Sync {
     /// Convert `main` (a canonical `.tex` path), writing anything the
-    /// converter needs under `work`, an empty app-owned scratch directory.
-    fn convert(&self, cx: &Core, main: &Path, work: &Path) -> Conversion;
+    /// converter needs under `work`, an empty app-owned scratch directory;
+    /// `cancel` stops it.
+    fn convert(&self, cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion;
 }
 
 /// The bundled `maleficium-engine`.
@@ -59,48 +59,6 @@ pub struct Engine;
 /// The converter exports use: the one a test installed, else [`Engine`].
 pub fn converter(cx: &Core) -> Arc<dyn Converter> {
     cx.converter().unwrap_or_else(|| Arc::new(Engine))
-}
-
-/// The running conversions' cancel tokens, so Cancel and exit reach them.
-#[derive(Default)]
-pub(crate) struct Running {
-    live: Mutex<Vec<(u64, CancelToken)>>,
-    next: AtomicU64,
-}
-
-/// Cancel every running conversion; the export it belongs to reads as
-/// cancelled.
-pub fn cancel(cx: &Core) -> Result<String, String> {
-    let live = cx
-        .converts()
-        .live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if live.is_empty() {
-        return Err(String::from("no conversion is running"));
-    }
-    for (_, token) in live.iter() {
-        token.cancel();
-    }
-    Ok(String::from("cancelled"))
-}
-
-/// The exit hook: cancel every running conversion and give each a second
-/// to kill its child.
-pub fn shutdown(cx: &Core) {
-    // necro-allow rust/swallowed-error: cancel's only error is that no conversion is running, which leaves nothing to shut down
-    let _ = cancel(cx);
-    let until = Instant::now() + Duration::from_secs(1);
-    let running = || {
-        !cx.converts()
-            .live
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
-    };
-    while running() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(10));
-    }
 }
 
 const OUT: &str = "article.html";
@@ -115,14 +73,21 @@ fn binding_bytes() -> &'static [u8] {
 }
 
 impl Converter for Engine {
-    fn convert(&self, cx: &Core, main: &Path, work: &Path) -> Conversion {
-        convert_within(cx, main, work, Duration::from_secs(CONVERT_TIMEOUT_SECS))
+    fn convert(&self, cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
+        let deadline = Duration::from_secs(CONVERT_TIMEOUT_SECS);
+        convert_within(cx, main, work, deadline, cancel)
     }
 }
 
 /// Run the engine's conversion of `main` into `work`, killed after
-/// `deadline` or on [`cancel`].
-fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Conversion {
+/// `deadline` or when `cancel` fires.
+fn convert_within(
+    cx: &Core,
+    main: &Path,
+    work: &Path,
+    deadline: Duration,
+    cancel: &CancelToken,
+) -> Conversion {
     let failed = |why: String| Conversion {
         html: Err(why),
         errors: Vec::new(),
@@ -143,18 +108,11 @@ fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Co
     {
         return failed(format!("cannot write the converter binding: {e}"));
     }
-    let reg = cx.converts();
-    let id = reg.next.fetch_add(1, Ordering::Relaxed);
-    let token = CancelToken::new();
-    reg.live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push((id, token.clone()));
     let mut reason = None;
     let ended = proc::run(
         &spec(engine, main, work, &cache, cfg),
         deadline,
-        &token,
+        cancel,
         &mut |stream, line| {
             if stream == Stream::Stderr
                 && let Some(why) = line.strip_prefix("error:")
@@ -164,10 +122,6 @@ fn convert_within(cx: &Core, main: &Path, work: &Path, deadline: Duration) -> Co
             ControlFlow::Continue(())
         },
     );
-    reg.live
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(|(i, _)| *i != id);
     let status = match ended {
         Ended::Exited(s) if s.success() => JobStatus::Success,
         Ended::Exited(_) => JobStatus::Failed,
@@ -323,6 +277,7 @@ fn summary_list(log: &str, singular: &str, plural: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn the_run_is_cached_only_with_its_own_log_and_the_pinned_bundle() {
@@ -477,28 +432,8 @@ mod tests {
     fn a_hung_conversion_is_killed_at_the_deadline() {
         let (cx, main, w) = scripted("hang", HANG);
         let t = Instant::now();
-        let c = convert_within(&cx, &main, &w, Duration::from_secs(1));
+        let c = convert_within(&cx, &main, &w, Duration::from_secs(1), &CancelToken::new());
         assert!(c.html.unwrap_err().contains("was stopped"));
-        assert!(t.elapsed().as_secs() < 10);
-        assert!(cx.converts().live.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn cancel_reaches_a_running_conversion() {
-        let (cx, main, w) = scripted("cancel", HANG);
-        assert!(cancel(&cx).is_err(), "nothing runs yet");
-        let c2 = cx.clone();
-        let h = std::thread::spawn(move || Engine.convert(&c2, &main, &w));
-        let t = Instant::now();
-        while cx.converts().live.lock().unwrap().is_empty() {
-            assert!(
-                t.elapsed().as_secs() < 10,
-                "the conversion never registered"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(cancel(&cx).unwrap(), "cancelled");
-        assert!(h.join().unwrap().html.unwrap_err().contains("cancelled"));
         assert!(t.elapsed().as_secs() < 10);
     }
 
@@ -512,7 +447,7 @@ mod tests {
                 r#"{"convert": [{"abort": true}]}"#,
             ),
         );
-        let c = Engine.convert(&cx, &main, &w);
+        let c = Engine.convert(&cx, &main, &w, &CancelToken::new());
         assert_eq!(
             c.html.unwrap_err(),
             "conversion failed (Status:conversion:3)"
@@ -521,7 +456,10 @@ mod tests {
         let binding = std::fs::read(w.join("bindings").join(BINDING)).unwrap();
         assert_eq!(binding, binding_bytes());
         assert!(
-            Engine.convert(&cx, &main, &w).html.is_err(),
+            Engine
+                .convert(&cx, &main, &w, &CancelToken::new())
+                .html
+                .is_err(),
             "a crash is a failure, not a hang"
         );
     }

@@ -49,28 +49,23 @@ pub(crate) fn mcp_event<T>(tool: &str, r: &Result<T, String>) -> maleficium_even
 }
 
 impl Maleficium {
-    /// The bundle domain event is best-effort observability: the export
-    /// already ran, so a dropped log write is noted here and never fails
-    /// the tool.
-    fn log_bundle_event(
+    /// Start an export job for the agent; the job logs its bundle event.
+    fn start_export(
         &self,
+        root_id: &str,
         main_rel: &Utf8UnixPath,
-        profile: maleficium_events::BundleProfile,
-        r: &Result<core::bundle::BundleExported, String>,
-    ) {
-        if core::eventlog::append(
+        export: core::bundle::Export,
+    ) -> Result<Json<ExportWriteOut>, String> {
+        let started = core::compile::start_export(
             &self.cx,
-            std::slice::from_ref(&core::bundle::event(
-                main_rel,
-                profile,
-                r,
-                maleficium_events::Actor::Agent,
-            )),
-        )
-        .is_err()
-        {
-            // Nothing to fall back to: the log line is lost, the export stands.
-        }
+            root_id,
+            main_rel,
+            export,
+            maleficium_events::Actor::Agent,
+        )?;
+        Ok(Json(ExportWriteOut::Started(JobOut {
+            job_id: started.job,
+        })))
     }
 
     fn tool<T>(&self, name: &str, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -172,7 +167,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Compile main_rel and read back everything about the run, in one place. `start` begins a job (defaulting to the app's main file when main_rel is absent) and returns its job id; `poll` waits for or reports the running job's lines so far; `cancel` stops a running job. `diagnostics`, `prechecks`, `output` and `log` read the last run's errors, pre-compile blockers, pdf stamp and engine log tail without compiling. `diagnostics` before any compile returns compiled:false with empty diagnostics; run `start` then `poll` first.",
+        description = "Compile main_rel and read back everything about the run, in one place. `start` begins a job (defaulting to the app's main file when main_rel is absent) and returns its job id; `poll` waits for or reports a job's lines so far, and `cancel` stops it, for compile and export_write jobs alike. `diagnostics`, `prechecks`, `output` and `log` read the last run's errors, pre-compile blockers, pdf stamp and engine log tail without compiling. `diagnostics` before any compile returns compiled:false with empty diagnostics; run `start` then `poll` first.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -250,7 +245,7 @@ impl Maleficium {
                         }
                     }
                     let job_id = p.job_id.ok_or_else(|| {
-                        "poll requires `job_id`: the job id from `start`".to_string()
+                        "poll requires `job_id`: the job id from `start` or export_write".to_string()
                     })?;
                     let cx = self.cx.clone();
                     let (wait, tail) = (p.wait_ms.unwrap_or(0), p.tail_lines.unwrap_or(50));
@@ -259,14 +254,22 @@ impl Maleficium {
                     })
                     .await
                     .map_err(|e| format!("poll failed: {e}"))??;
-                    let o = r.outcome.as_ref();
-                    Ok(Json(PaperOut::Polled(CompilePollOut {
-                        status: r.status().as_str().to_string(),
-                        pdf_url: o.and_then(|o| o.pdf_path.clone()),
-                        log: o.map(|o| o.message.clone()).unwrap_or_default(),
-                        missing: o.and_then(|o| o.missing.clone()),
-                        diagnostics: o.map(|o| o.diagnostics.clone()).unwrap_or_default(),
-                        papers: o.map(|o| o.papers.clone()),
+                    let status = r.status().as_str().to_string();
+                    let log = r.outcome.as_ref().map(|o| o.message().to_string());
+                    let (compiled, bundle) = match r.outcome {
+                        Some(core::compile::JobOutcome::Compile(c)) => (Some(c), None),
+                        Some(core::compile::JobOutcome::Export(e)) => (None, e.exported),
+                        None => (None, None),
+                    };
+                    let c = compiled.as_ref();
+                    Ok(Json(PaperOut::Polled(JobPollOut {
+                        status,
+                        pdf_url: c.and_then(|c| c.pdf_path.clone()),
+                        log: log.unwrap_or_default(),
+                        missing: c.and_then(|c| c.missing.clone()),
+                        diagnostics: c.map(|c| c.diagnostics.clone()).unwrap_or_default(),
+                        papers: c.map(|c| c.papers.clone()),
+                        bundle,
                         lines: r.lines,
                         progress: r.progress,
                     })))
@@ -286,7 +289,7 @@ impl Maleficium {
                         }
                     }
                     let job_id = p.job_id.as_deref().ok_or_else(|| {
-                        "cancel requires `job_id`: the job id from `start`".to_string()
+                        "cancel requires `job_id`: the job id from `start` or export_write".to_string()
                     })?;
                     core::compile::cancel(&self.cx, job_id)?;
                     Ok(Json(PaperOut::Cancelled(CancelOut {
@@ -397,7 +400,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Read export state without writing anything: `stamp` reports main_rel's compiled-pdf stamp (path, mtimeMs, bytes; null before any compile), `status` reports whether a previous compile left a pdf for main_rel, `cancel` stops a running bundle export's conversion. Needs main_rel except for cancel, which takes nothing else.",
+        description = "Read export state without writing anything: `stamp` reports main_rel's compiled-pdf stamp (path, mtimeMs, bytes; null before any compile). `status` reports whether a previous compile left a pdf for main_rel.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -410,35 +413,12 @@ impl Maleficium {
         Parameters(p): Parameters<ExportReadParams>,
     ) -> Result<Json<ExportReadOut>, String> {
         self.tool("export_read", || match p.action {
-            ExportReadAction::Stamp => {
-                let main_rel = p.main_rel.as_deref().ok_or_else(|| {
-                    "stamp requires `main_rel`: the main file whose compiled pdf to stamp"
-                        .to_string()
-                })?;
-                Ok(Json(ExportReadOut::Stamp(OutputStampOut {
-                    stamp: core::output_stamp(&self.cx, &p.root_id, main_rel)?,
-                })))
-            }
-            ExportReadAction::Status => {
-                let main_rel = p.main_rel.as_deref().ok_or_else(|| {
-                    "status requires `main_rel`: the main file whose compiled pdf to look for"
-                        .to_string()
-                })?;
-                Ok(Json(ExportReadOut::Status(ExportStatusOut {
-                    fresh: core::outputs_fresh(&self.cx, &p.root_id, main_rel)?,
-                })))
-            }
-            ExportReadAction::Cancel => {
-                if p.main_rel.is_some() {
-                    return Err(
-                        "cancel takes no `main_rel`: it stops the running bundle export's conversion"
-                            .to_string(),
-                    );
-                }
-                Ok(Json(ExportReadOut::Cancelled(CancelOut {
-                    status: core::reflow::convert::cancel(&self.cx)?,
-                })))
-            }
+            ExportReadAction::Stamp => Ok(Json(ExportReadOut::Stamp(OutputStampOut {
+                stamp: core::output_stamp(&self.cx, &p.root_id, &p.main_rel)?,
+            }))),
+            ExportReadAction::Status => Ok(Json(ExportReadOut::Status(ExportStatusOut {
+                fresh: core::outputs_fresh(&self.cx, &p.root_id, &p.main_rel)?,
+            }))),
         })
     }
 
@@ -789,7 +769,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Write an export outside the project, never into it: `pdf` copies main_rel's compiled pdf to dest, `zip` packs the sources to dest, `bundle` writes a paper bundle at dest, `preview` writes the single-file bundle to a scratch folder and returns its path without opening anything, `open` previews then opens that path in the OS browser. Every dest is absolute and outside the project; re-exporting over an earlier bundle replaces it, a foreign folder is refused.",
+        description = "Write an export outside the project, never into it: `pdf` copies main_rel's compiled pdf to dest, `zip` packs the sources to dest, `bundle` starts a job writing a paper bundle at dest, `preview` a job writing the single-file bundle to a scratch folder without opening anything, `open` a preview job that then opens it in the OS browser; poll or cancel those jobs with paper. Every dest is absolute and outside the project; re-exporting over an earlier bundle replaces it, a foreign folder is refused.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -858,16 +838,12 @@ impl Maleficium {
                 let profile = p.profile.ok_or_else(|| {
                     "bundle requires `profile`: folder or single-file".to_string()
                 })?;
-                let r = core::bundle::export_bundle(
-                    &self.cx,
-                    &p.root_id,
-                    main_rel,
-                    dest,
+                let export = core::bundle::Export::Bundle {
+                    dest: dest.to_string(),
                     profile,
-                    p.size_cap_bytes,
-                );
-                self.log_bundle_event(main_rel, profile, &r);
-                Ok(Json(ExportWriteOut::Bundle(r?)))
+                    size_cap_bytes: p.size_cap_bytes,
+                };
+                self.start_export(&p.root_id, main_rel, export)
             }
             ExportWriteAction::Preview => {
                 let main_rel = p.main_rel.as_deref().ok_or_else(|| {
@@ -885,20 +861,8 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
-                self.log_bundle_event(
-                    main_rel,
-                    core::bundle::BundleProfile::SingleFile,
-                    &r,
-                );
-                let r = r?;
-                Ok(Json(ExportWriteOut::Preview(PreviewBundleOut {
-                    hint: format!("open {} in a browser to view it", r.path),
-                    path: r.path,
-                    bytes: r.bytes,
-                    widgets: r.widgets,
-                    warnings: r.warnings,
-                })))
+                let export = core::bundle::Export::Preview { open: false };
+                self.start_export(&p.root_id, main_rel, export)
             }
             ExportWriteAction::Open => {
                 let main_rel = p.main_rel.as_deref().ok_or_else(|| {
@@ -916,16 +880,8 @@ impl Maleficium {
                         ));
                     }
                 }
-                let r = core::bundle::preview_bundle(&self.cx, &p.root_id, main_rel);
-                self.log_bundle_event(
-                    main_rel,
-                    core::bundle::BundleProfile::SingleFile,
-                    &r,
-                );
-                let r = r?;
-                open::that_detached(&r.path)
-                    .map_err(|e| format!("cannot open {} in the browser: {e}", r.path))?;
-                Ok(Json(ExportWriteOut::Bundle(r)))
+                let export = core::bundle::Export::Preview { open: true };
+                self.start_export(&p.root_id, main_rel, export)
             }
         })
     }

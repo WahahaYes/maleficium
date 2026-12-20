@@ -1,6 +1,6 @@
 //! Session events: what the core pushes to its subscribers as it happens.
 
-use crate::compile::CompileOutcome;
+use crate::compile::JobOutcome;
 use maleficium_events::{Actor, CompileLine};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -28,6 +28,8 @@ pub enum SessionEvent {
 #[serde(rename_all = "camelCase")]
 pub enum JobKind {
     Compile,
+    Bundle,
+    Preview,
 }
 
 /// How a job moved on: a line it printed, or its outcome.
@@ -35,7 +37,7 @@ pub enum JobKind {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum JobUpdate {
     Line(CompileLine),
-    Done(CompileOutcome),
+    Done(JobOutcome),
 }
 
 /// The subscribers' channels by subscriber; one whose receiver is gone is

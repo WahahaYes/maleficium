@@ -1,11 +1,11 @@
-import { openPreview } from './compile.tauri';
 import { blob, request, subscribe } from './core-request.tauri';
 import type { CompileLine, EventKind } from './generated/events';
 import type { Finding, MissingDependency } from './generated/structure';
 import type {
-  BundleExported,
   CompileOutcome,
+  ExportOutcome,
   Exported,
+  JobOutcome,
   JobStarted,
   OutputStamp,
   SessionEvent,
@@ -30,26 +30,25 @@ export function compiledOk(o: CompileOutcome): boolean {
   return o.status === 'success' && o.pdfPath !== null;
 }
 
+/** What a job's follower hears before its outcome. */
+export type JobFollow = {
+  /** The start's answer: the job and, for a compile, its prechecks. */
+  started: (s: JobStarted) => void;
+  /** Each line heard after the start. */
+  line: (l: CompileLine) => void;
+  /** A cancel asked before the start answered stops the job once it has an id. */
+  cancelAsked: () => boolean;
+};
+
 /**
- * Compile main_rel and follow its job on the session's events to its
- * outcome: `started` gets the start's answer (the job and the prechecks),
- * `line` each line heard after. A cancel asked before the start answered
- * (`cancelAsked`) stops the job once it has an id. Rejects when the start
- * is refused.
+ * Start a job with `start` and follow it on the session's events to its
+ * outcome. Rejects when the start is refused.
  */
-export async function compileJob(
-  rootId: string,
-  mainRel: string,
-  on: {
-    started: (s: JobStarted) => void;
-    line: (l: CompileLine) => void;
-    cancelAsked: () => boolean;
-  },
-): Promise<CompileOutcome> {
+async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promise<JobOutcome> {
   let job: string | null = null;
   const early: SessionEvent[] = [];
-  let settle: (o: CompileOutcome) => void = () => {};
-  const done = new Promise<CompileOutcome>((resolve) => {
+  let settle: (o: JobOutcome) => void = () => {};
+  const done = new Promise<JobOutcome>((resolve) => {
     settle = resolve;
   });
   const take = ({ update }: SessionEvent) => {
@@ -62,7 +61,7 @@ export async function compileJob(
     else if (e.job === job) take(e);
   });
   try {
-    const started = await request('compileStart', { rootId, mainRel });
+    const started = await start();
     job = started.job;
     on.started(started);
     for (const e of early) if (e.job === job) take(e);
@@ -77,7 +76,28 @@ export async function compileJob(
   }
 }
 
-/** Stop a compile job, for everyone following it. */
+/** Compile main_rel and follow its job to its outcome. */
+export async function compileJob(
+  rootId: string,
+  mainRel: string,
+  on: JobFollow,
+): Promise<CompileOutcome> {
+  const o = await followJob(() => request('compileStart', { rootId, mainRel }), on);
+  if (o.kind !== 'compile') throw new Error(`job for ${mainRel} is not a compile`);
+  return o;
+}
+
+/** Start an export job with `start` and follow it to its outcome. */
+export async function exportJob(
+  start: () => Promise<JobStarted>,
+  on: JobFollow,
+): Promise<ExportOutcome> {
+  const o = await followJob(start, on);
+  if (o.kind !== 'export') throw new Error('the job is not an export');
+  return o;
+}
+
+/** Stop a job, for everyone following it. */
 export async function cancelJob(job: string): Promise<void> {
   await request('jobCancel', { job });
 }
@@ -194,9 +214,9 @@ export async function exportZip(rootId: string, dest: string): Promise<Exported>
 }
 
 /**
- * Write main_rel's paper bundle to `dest` (absolute, outside the project):
- * a folder for `folder`, one file for `single-file`. The core refuses
- * remote assets it cannot hash locally.
+ * Start writing main_rel's paper bundle to `dest` (absolute, outside the
+ * project): a folder for `folder`, one file for `single-file`. The core
+ * refuses remote assets it cannot hash locally.
  */
 export async function exportBundle(
   rootId: string,
@@ -204,22 +224,17 @@ export async function exportBundle(
   dest: string,
   profile: BundleProfile,
   sizeCapBytes: number | null = null,
-): Promise<BundleExported> {
+): Promise<JobStarted> {
   return await request('exportBundle', { rootId, mainRel, dest, profile, sizeCapBytes });
 }
 
-/** Stop a running bundle export: it fails as cancelled and writes nothing. */
-export async function exportCancel(): Promise<string> {
-  return await request('exportCancel', {});
-}
-
 /**
- * Export the single-file bundle of main_rel's last compile to the app's
- * scratch folder for this project and open it in the OS default browser.
- * Desktop only; the previous preview is replaced.
+ * Start exporting the single-file bundle of main_rel's last compile to the
+ * app's scratch folder for this project, then opening it in the OS default
+ * browser. The previous preview is replaced.
  */
-export async function previewInBrowser(rootId: string, mainRel: string): Promise<BundleExported> {
-  return await openPreview(rootId, mainRel);
+export async function exportPreview(rootId: string, mainRel: string): Promise<JobStarted> {
+  return await request('exportPreview', { rootId, mainRel, open: true });
 }
 
 /** Whether a previous compile left a pdf. Never throws. */

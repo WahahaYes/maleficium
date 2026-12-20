@@ -1,18 +1,17 @@
-// exportProgress.ts — the state of a running paper export, for its Cancel button.
-//
-// Only the bundle export can be cancelled (it is the one that converts the
-// paper); a cancelled export fails with a message naming the cancellation
-// and writes nothing, so that failure is told apart from a real one.
+// exportProgress.ts — the state of a running paper export job, for its
+// Cancel button. A cancelled export ends cancelled and writes nothing.
 
 export type ExportRun = {
   /** What is being made, e.g. `single-file bundle` or `browser preview`. */
   label: string;
+  /** The export job, to cancel. */
+  job: string;
   /** Cancel was asked and the export has not yet stopped. */
   cancelling: boolean;
 };
 
-export function startRun(label: string): ExportRun {
-  return { label, cancelling: false };
+export function startRun(label: string, job: string): ExportRun {
+  return { label, job, cancelling: false };
 }
 
 /** The run after Cancel was pressed; a finished run (null) stays finished. */
@@ -21,15 +20,10 @@ export function cancelRun(run: ExportRun | null): ExportRun | null {
 }
 
 /** Cancel can be pressed once per run. */
-export function canCancel(run: ExportRun | null): boolean {
+export function canCancel(run: ExportRun | null): run is ExportRun {
   return run != null && !run.cancelling;
 }
 
 export function statusText(run: ExportRun): string {
   return run.cancelling ? `Cancelling the ${run.label} export...` : `Exporting the ${run.label}...`;
-}
-
-/** Whether an export's failure is the user's own cancellation. */
-export function isCancelled(err: unknown): boolean {
-  return /\bcancel(l)?ed\b/i.test(String(err));
 }

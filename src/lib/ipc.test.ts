@@ -7,8 +7,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
-import { compileJob, exportBundle, previewInBrowser, refusedOutcome } from './compile';
-import type { JobUpdate, SessionEvent } from './generated/api';
+import { compileJob, exportBundle, exportJob, exportPreview, refusedOutcome } from './compile';
+import type { JobKind, JobUpdate, SessionEvent } from './generated/api';
 
 describe('main-file adapter', () => {
   it('resolves through the core contract', async () => {
@@ -40,16 +40,9 @@ describe('main-file adapter', () => {
 });
 
 describe('paper bundle export adapter', () => {
-  it('sends the profile and cap and nothing that could approve a download', async () => {
-    const done = {
-      path: '/out/p',
-      profile: 'folder',
-      bytes: 10,
-      widgets: 1,
-      assets: 2,
-      warnings: [],
-    };
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: done });
+  it('starts a job with the profile and cap and nothing that could approve a download', async () => {
+    const started = { job: 'job-1', joined: false, prechecks: [] };
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
     const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
@@ -63,7 +56,7 @@ describe('paper bundle export adapter', () => {
         },
       },
     });
-    expect(r).toEqual(done);
+    expect(r).toEqual(started);
     // Red control: the core, not the adapter, refuses a destination inside
     // the project, so a refusal comes back as a rejected call.
     vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
@@ -74,27 +67,24 @@ describe('paper bundle export adapter', () => {
 });
 
 describe('preview in browser', () => {
-  it('asks the desktop command for a project and main file only', async () => {
-    const done = { path: '/data/previews/ab/index.html', profile: 'single-file' };
-    vi.mocked(invoke).mockResolvedValueOnce(done);
-    expect(await previewInBrowser('1a2b3c4d', 'main.tex')).toEqual(done);
-    expect(invoke).toHaveBeenLastCalledWith('preview_in_browser', {
-      rootId: '1a2b3c4d',
-      mainRel: 'main.tex',
+  it('starts a preview job for a project and main file only, opened by the core', async () => {
+    const started = { job: 'job-2', joined: false, prechecks: [] };
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportPreview', result: started });
+    expect(await exportPreview('1a2b3c4d', 'main.tex')).toEqual(started);
+    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+      req: { op: 'exportPreview', params: { rootId: '1a2b3c4d', mainRel: 'main.tex', open: true } },
     });
-    vi.mocked(invoke).mockRejectedValueOnce('main.tex has no compiled pdf');
-    await expect(previewInBrowser('1a2b3c4d', 'main.tex')).rejects.toMatch(/compiled pdf/);
   });
 });
 
-describe('compile job adapter', () => {
+describe('job adapter', () => {
   // The session channel is subscribed once per window and kept.
   let channel: Channel<SessionEvent> | null = null;
-  const send = (job: string, update: JobUpdate) =>
+  const send = (job: string, update: JobUpdate, kind: JobKind = 'compile') =>
     channel!.onmessage({
       event: 'job',
       job,
-      kind: 'compile',
+      kind,
       root: '1a2b3c4d',
       main: 'main.tex',
       actor: 'user',
@@ -110,7 +100,7 @@ describe('compile job adapter', () => {
         return Promise.resolve(null);
       }
       const { op } = (args as { req: { op: string } }).req;
-      if (op === 'compileStart') {
+      if (op === 'compileStart' || op === 'exportBundle') {
         onStart();
         return Promise.resolve({ op, result: startedJob });
       }
@@ -121,7 +111,7 @@ describe('compile job adapter', () => {
     backend(() => {
       send('job-2', { type: 'line', stream: 'stdout', text: 'other' });
       send('job-1', { type: 'line', stream: 'stdout', text: 'mine' });
-      send('job-1', { type: 'done', ...outcome });
+      send('job-1', { type: 'done', kind: 'compile', ...outcome });
     });
     const lines: string[] = [];
     const started = vi.fn();
@@ -140,7 +130,7 @@ describe('compile job adapter', () => {
     const cancelled = { ...refusedOutcome('compile cancelled'), status: 'cancelled' as const };
     backend(() => {}, {
       jobCancel: () => {
-        send('job-1', { type: 'done', ...cancelled, failure: null });
+        send('job-1', { type: 'done', kind: 'compile', ...cancelled, failure: null });
         return null;
       },
     });
@@ -153,6 +143,20 @@ describe('compile job adapter', () => {
       req: { op: 'jobCancel', params: { job: 'job-1' } },
     });
     expect(r).toMatchObject({ status: 'cancelled' });
+    vi.mocked(invoke).mockReset();
+  });
+
+  it('follows an export job to its outcome on the same channel', async () => {
+    const exported = { status: 'success' as const, message: '', exported: null };
+    backend(() => send('job-1', { type: 'done', kind: 'export', ...exported }, 'bundle'));
+    const started = vi.fn();
+    const r = await exportJob(() => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder'), {
+      started,
+      line: () => {},
+      cancelAsked: () => false,
+    });
+    expect(started).toHaveBeenCalledWith(startedJob);
+    expect(r).toMatchObject({ kind: 'export', ...exported });
     vi.mocked(invoke).mockReset();
   });
 });

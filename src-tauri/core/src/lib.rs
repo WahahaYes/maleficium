@@ -247,9 +247,9 @@ struct State {
     watchers: watch::Watchers,
     queues: watch::Queues,
     owns: watch::OwnWrites,
-    converts: reflow::convert::Running,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     approvals: widget_approval::Store,
+    exit: proc::CancelToken,
 }
 
 impl Core {
@@ -278,8 +278,8 @@ impl Core {
             watchers: Default::default(),
             queues: Default::default(),
             owns: Default::default(),
-            converts: Default::default(),
             converter: Default::default(),
+            exit: Default::default(),
         }))
     }
     pub fn dirs(&self) -> &Dirs {
@@ -296,6 +296,11 @@ impl Core {
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
+    }
+    /// Fired once on exit ([`compile::shutdown`]): stops the children of
+    /// work outside jobs (the in-app article, the document structure).
+    pub(crate) fn exit_token(&self) -> &proc::CancelToken {
+        &self.0.exit
     }
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.0.bus
@@ -325,9 +330,6 @@ impl Core {
     }
     pub fn poster_exe(&self) -> Option<&Path> {
         self.0.config.poster_exe.as_deref()
-    }
-    pub(crate) fn converts(&self) -> &reflow::convert::Running {
-        &self.0.converts
     }
     /// The converter exports use instead of the bundled engine: tests
     /// install one that needs no engine.
@@ -384,6 +386,7 @@ pub struct FileEntry {
 
 /// Where the engine writes for one main file: it compiles inside the file's
 /// own directory, into an app-cache outdir keyed by that directory.
+#[derive(Clone, PartialEq)]
 pub struct MainOutputs {
     pub dir: PathBuf,
     pub main_file: String,

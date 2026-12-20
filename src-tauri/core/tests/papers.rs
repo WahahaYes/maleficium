@@ -208,8 +208,10 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
     let (r, lines) = loop {
         let rec = compile::poll(cx, &job, compile::MAX_POLL_WAIT_MS, 1)
             .unwrap_or_else(|e| panic!("{rel}: {e}"));
-        if let Some(outcome) = rec.outcome {
-            break (outcome, rec.lines);
+        match rec.outcome {
+            Some(compile::JobOutcome::Compile(outcome)) => break (outcome, rec.lines),
+            Some(other) => panic!("{rel}: not a compile: {other:?}"),
+            None => {}
         }
     };
     let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
