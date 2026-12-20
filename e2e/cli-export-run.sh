@@ -53,10 +53,11 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" export "$ROOT" --main main.tex --out "$
   || fail "single-file profile export failed"
 
 [ -f "$OUT_SINGLE" ] || fail "single-file: output file missing"
-# Check it's a single HTML file containing the manifest and pdf
+# Check it's a single HTML file with the manifest inlined and, with no
+# \maleficiumpdflink, no pdf
 grep -q 'id="mfw-manifest"' "$OUT_SINGLE" || fail "single-file: manifest not inlined"
-grep -q 'id="pdf-link"' "$OUT_SINGLE" || fail "single-file: pdf link not inlined"
-pass "single-file profile: self-contained index.html with manifest and pdf"
+! grep -q 'data:application/pdf' "$OUT_SINGLE" || fail "single-file: pdf carried with no link"
+pass "single-file profile: self-contained index.html with the manifest and no pdf"
 
 # Test 3: --deny-warnings on a clean fixture (should succeed, no warnings)
 OUT_CLEAN="$SCRATCH/out-clean"

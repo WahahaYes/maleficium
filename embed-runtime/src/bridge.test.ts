@@ -29,43 +29,40 @@ describe('bridge parsing', () => {
     expect(cleanTokens(theme.tokens)).toEqual({ '--m-color-text': '#fff' });
     expect(cleanTokens(null)).toEqual({});
   });
-  it('keeps the allowed value forms', () => {
+  it('keeps any value that cannot break out', () => {
     for (const v of [
-      '#fff',
-      '#1E1B24',
-      '#1e1b2480',
-      'rgb(1, 2, 3)',
-      'rgba(1,2,3,0.5)',
-      'hsl(210 50% 40%)',
-      '"Libertinus Serif", Georgia, serif',
-      '1.0625rem',
-      'min(100%, 64rem)',
-      '1.2',
-      '0 2px 8px rgba(30, 27, 36, 0.16)',
+      'oklch(70% 0.1 200)',
+      '"Noto Serif 明朝", serif',
+      '"Noto Sans", system-ui',
+      `"Rock 'n' Roll", serif`,
+      '"a(b", serif',
+      'clamp(1rem, calc(2vw + [x]), 2rem)',
     ]) {
       expect(tokenValueOk(v), v).toBe(true);
     }
   });
-  it('drops hostile values', () => {
+  it('drops values that could break out', () => {
     const hostile = [
-      'url(https://example.org/x)',
-      'url(#x)',
-      'expression(alert(1))',
       '#fff;}body{display:none',
       '#fff}',
-      "'Libertinus'",
-      '"a";x:y',
-      '"</style><script>alert(1)</script>"',
+      '{',
       '</style>',
+      '\\74 omato',
       '#fff\n.x{}',
-      '1rem\n',
-      'rgb(1,2,url(x))',
-      'var(--m-color-bg)',
-      'calc(1px + 1px)',
-      '/* */',
-      '@import',
+      '1\rrem',
+      'url(https://example.org/x)',
+      'URL(#x)',
+      '/* x',
+      'x */',
+      '"Noto Sans, serif',
+      "'Noto Sans, serif",
+      `"a' "b'`,
+      'x(',
+      'a[',
+      ')',
+      '(]',
       '',
-      '1'.repeat(201),
+      '  ',
     ];
     for (const v of hostile) expect(tokenValueOk(v), v).toBe(false);
     const tokens = Object.fromEntries(hostile.map((v, i) => [`--m-x-${i}`, v]));

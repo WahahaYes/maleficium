@@ -907,7 +907,14 @@ body.m-reader {
   content: 'Interactive chart';
 }
 
-/* Contents: the article's own nav; reader.js adds the collapse and the marker */
+/* The PDF download link (\maleficiumpdflink): under the title, or ending the
+   article. */
+.m-reader .m-pdf-link {
+  margin: var(--m-space-3) 0;
+  text-align: start;
+  font-family: var(--m-font-heading);
+  font-size: var(--m-size-small);
+}
 .m-reader .m-colophon {
   margin: var(--m-space-5) auto 0;
   text-align: center;
@@ -928,6 +935,7 @@ body.m-reader {
   height: 1.4em;
   width: auto;
 }
+/* Contents: the article's own nav; reader.js adds the collapse and the marker */
 .m-reader .m-contents {
   margin: 0 0 var(--m-space-4);
   padding: 0 0 0 var(--m-space-3);

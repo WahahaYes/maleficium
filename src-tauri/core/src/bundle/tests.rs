@@ -362,7 +362,7 @@ fn a_widget_whose_runtime_is_not_built_in_is_refused() {
 
 #[test]
 fn the_single_file_profile_is_one_file_with_everything_inline() {
-    let p = project("single", REAL_SIDECAR);
+    let p = project("single", &format!("{REAL_SIDECAR}reader|pdflink|top\n"));
     let d = dest(&p, "paper.html");
     let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
     assert!(PathBuf::from(&d).is_file());
@@ -718,7 +718,7 @@ fn the_schema_rejects_what_the_note_forbids() {
     validate_manifest(&good).unwrap();
     assert_eq!(
         good["paper"]["reader"],
-        json!({"contents": "left", "measure": "default"})
+        json!({"contents": "left", "measure": "default", "pdfLink": "off"})
     );
     // A bundle from before flags existed still validates.
     let mut old = good.clone();
@@ -768,6 +768,7 @@ fn the_schema_rejects_what_the_note_forbids() {
             &|m| m["paper"]["reader"]["measure"] = "huge".into(),
             "not narrow, default, wide or full",
         ),
+        (&|m| m["paper"]["reader"]["pdfLink"] = "on".into(), "schema"),
         (&|m| m["paper"]["reader"]["extra"] = true.into(), "schema"),
     ] {
         let mut m = good.clone();
@@ -804,6 +805,10 @@ fn the_committed_schema_is_the_one_the_note_describes() {
     assert_eq!(
         s["properties"]["paper"]["properties"]["reader"]["properties"]["contents"]["enum"],
         json!(["left", "margin", "top", "inline", "off"])
+    );
+    assert_eq!(
+        s["properties"]["paper"]["properties"]["reader"]["properties"]["pdfLink"]["enum"],
+        json!(["off", "top", "end"])
     );
 }
 
@@ -1291,10 +1296,9 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
         ] {
             assert!(html.contains(want), "{name}: {want}");
         }
-        assert_eq!(
-            html.contains("id=\"pdf-link\""),
-            profile == BundleProfile::SingleFile,
-            "{name}: only a single file carries the pdf in a link"
+        assert!(
+            !html.contains("id=\"pdf-link\"") && !html.contains("data:application/pdf"),
+            "{name}: no pdf link by default, and no pdf bytes"
         );
         assert!(
             !html.contains("<object") && !html.contains("id=\"widgets\""),
@@ -1339,8 +1343,13 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
 
 #[test]
 fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
-    let flagged = format!("{REAL_SIDECAR}reader|contents|off\nreader|measure|wide\n");
+    let flagged =
+        format!("{REAL_SIDECAR}reader|contents|off\nreader|measure|wide\nreader|pdflink|end\n");
     let p = project("flags", &flagged);
+    let link = regex::Regex::new(
+        r#"<p class="m-pdf-link"><a id="pdf-link" href="([^"]+)" download="paper.pdf">Download PDF</a></p></article><footer class="m-colophon">"#,
+    )
+    .unwrap();
     converts_to(&p, Ok(clean_conversion()), &[]);
     for (name, profile) in [
         ("one.html", BundleProfile::SingleFile),
@@ -1352,7 +1361,7 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             let m = manifest_of(Path::new(&d));
             assert_eq!(
                 m["paper"]["reader"],
-                json!({"contents": "off", "measure": "wide"})
+                json!({"contents": "off", "measure": "wide", "pdfLink": "end"})
             );
         }
         let html = reader_html(&d, profile);
@@ -1364,11 +1373,22 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
             "{name}: the wide token overrides the column"
         );
+        let href = link.captures(&html).map(|c| c[1].to_string());
+        let want = if profile == BundleProfile::SingleFile {
+            "data:application/pdf;base64,"
+        } else {
+            "paper.pdf"
+        };
+        assert!(
+            href.as_ref().is_some_and(|h| h.starts_with(want)),
+            "{name}: pdflink end ends the article with the link: {href:?}"
+        );
     }
     // A token outside the closed sets is a malformed sidecar, never coerced.
     for bad in [
         "reader|contents|sideways",
         "reader|measure|huge",
+        "reader|pdflink|on",
         "reader|width|wide",
     ] {
         let e = crate::widgets::Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
@@ -1623,7 +1643,7 @@ fn the_reader_stylesheets_tokens_reach_every_widget() {
     );
     std::fs::write(
         p.root.join("reader.css"),
-        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:tomato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
+        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:t\\6fmato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
     )
     .unwrap();
     let d = dest(&p, "paper.html");
@@ -1637,7 +1657,7 @@ fn the_reader_stylesheets_tokens_reach_every_widget() {
         r.warnings
             .iter()
             .any(|w| w.kind == BundleWarningKind::ReaderStyle
-                && w.message.contains("--m-cat-2: `tomato`")),
+                && w.message.contains("--m-cat-2: `t\\6fmato`")),
         "{:?}",
         r.warnings
     );
@@ -2894,9 +2914,22 @@ fn demo_figure(html: &str) -> &str {
 
 #[test]
 fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
-    let p = project("article-gate", REAL_SIDECAR);
+    let p = project(
+        "article-gate",
+        &format!("{REAL_SIDECAR}reader|pdflink|top\n"),
+    );
 
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
+    // The article's frame cannot download: no link and no pdf bytes, though
+    // the manifest keeps the author's flag.
+    assert!(
+        !view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"),
+        "the article carries no pdf"
+    );
+    assert_eq!(
+        island_json(&view.html, "mfw-manifest")["paper"]["reader"]["pdfLink"],
+        "top"
+    );
     let demo = demo_figure(&view.html);
     assert!(demo.contains("data-approval=\"required\""), "{demo}");
     assert!(demo.contains("class=\"poster\""), "the poster stays");
@@ -2928,6 +2961,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));
+    assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
     assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
 }
 

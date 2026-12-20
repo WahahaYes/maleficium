@@ -67,7 +67,7 @@
         "reader": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["contents", "measure"],
+          "required": ["contents", "measure", "pdfLink"],
           "properties": {
             "contents": {
               "enum": ["left", "margin", "top", "inline", "off"],
@@ -78,6 +78,11 @@
               "enum": ["narrow", "default", "wide", "full"],
               "default": "default",
               "description": "the article column width: narrow 56ch, default 68ch (the theme's --m-measure), wide 80ch, full the whole window less the page gutters"
+            },
+            "pdfLink": {
+              "enum": ["off", "top", "end"],
+              "default": "off",
+              "description": "where the page offers the PDF as a download link (#pdf-link): top under the title block, before the abstract; end at the end of the article, before the colophon; off no link, and a single-file page carries no PDF"
             }
           }
         },
@@ -102,7 +107,7 @@
       "properties": {
         "path": {
           "type": ["string", "null"],
-          "description": "paper.pdf; null when inlined (single-file)"
+          "description": "paper.pdf beside the page in a folder; null in a single file, which carries the PDF only in #pdf-link, when paper.reader.pdfLink is not off"
         },
         "sha256": { "$ref": "#/$defs/sha256" },
         "bytes": { "type": "integer", "minimum": 1 },

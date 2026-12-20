@@ -3,9 +3,9 @@
 //! abstract, contents, sections, math, figures, bibliography) with each
 //! widget mounted where its figure sits, a sandboxed frame over its poster,
 //! the poster being the pre-load and no-script view. A folder ships
-//! `paper.pdf` beside the page; a single file carries it in a hidden download
-//! link. One static page: inline css and script, no CDN, no request beyond
-//! the bundle's own files.
+//! `paper.pdf` beside the page; a single file carries it only when the paper
+//! asks for the download link (`\\maleficiumpdflink`). One static page:
+//! inline css and script, no CDN, no request beyond the bundle's own files.
 //!
 //! Frames are `sandbox="allow-scripts"` and nothing else, never
 //! `allow-same-origin` (the 2026-09-30 browser export spike). A single-file
@@ -16,7 +16,8 @@
 //! the page is visible, and only then does its frame get its document.
 
 use super::fold;
-use crate::widgets::Measure;
+use crate::reflow::article::PDF_LINK_SLOT;
+use crate::widgets::{Measure, PdfLink};
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
@@ -52,14 +53,17 @@ pub(super) struct Head {
 pub(super) struct Reader<'a> {
     pub title: &'a str,
     pub head: &'a Head,
-    pub folder: bool,
-    /// The sanitized `<article>`, mount units in place.
+    /// The sanitized `<article>`, mount units in place; unless the link is
+    /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
     pub article: &'a str,
     /// The article column width (`paper.reader.measure`): a closed token,
     /// rendered as a `data-measure` override of the theme's `--m-measure`.
     pub measure: Measure,
-    /// The pdf bytes of a single-file bundle (a folder ships `paper.pdf`).
+    /// The pdf bytes of a single-file bundle; `None` is a folder, which
+    /// ships `paper.pdf` beside the page.
     pub pdf: Option<&'a [u8]>,
+    /// Where the page offers the PDF as a download (`paper.reader.pdfLink`).
+    pub pdf_link: PdfLink,
     /// The `<script type="application/json">` islands the page reads.
     pub islands: &'a str,
     /// Every frame origin a widget declared, sorted and deduplicated.
@@ -139,8 +143,24 @@ fn with_players(policy: String, players: &[&str]) -> String {
     parts.join("; ")
 }
 
+/// The download link paragraph: the PDF inline as a `data:` url in a single
+/// file, `paper.pdf` beside the page in a folder.
+fn pdf_link(pdf: Option<&[u8]>) -> String {
+    let href = match pdf {
+        Some(pdf) => format!(
+            "data:application/pdf;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(pdf)
+        ),
+        None => "paper.pdf".to_string(),
+    };
+    format!(
+        "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\">Download PDF</a></p>"
+    )
+}
+
 pub(super) fn render(r: &Reader) -> String {
-    let policy = with_players(policy(r.folder, r.frames, r.kit), r.players);
+    let folder = r.pdf.is_none();
+    let policy = with_players(policy(folder, r.frames, r.kit), r.players);
     let mut page = String::new();
     page.push_str(&format!(
         "<!doctype html><html lang=\"{}\"><head><title>",
@@ -172,14 +192,12 @@ pub(super) fn render(r: &Reader) -> String {
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures show their posters.</p></noscript>");
-    // A single file carries the PDF only in this hidden download target.
-    if let Some(pdf) = r.pdf {
-        let pdf = base64::engine::general_purpose::STANDARD.encode(pdf);
-        page.push_str(&format!(
-            "<a id=\"pdf-link\" href=\"data:application/pdf;base64,{pdf}\" download=\"paper.pdf\" hidden></a>"
-        ));
+    match r.pdf_link {
+        PdfLink::Off => page.push_str(r.article),
+        PdfLink::Top | PdfLink::End => {
+            page.push_str(&r.article.replacen(PDF_LINK_SLOT, &pdf_link(r.pdf), 1));
+        }
     }
-    page.push_str(r.article);
     // The colophon mirrors the PDF footer mark. It ends the paper, inside
     // main, so a host's chrome after main follows it; it holds in every
     // profile and prints.
@@ -194,7 +212,7 @@ pub(super) fn render(r: &Reader) -> String {
         theme["plates"] = serde_json::Value::Object(r.plates.clone());
     }
     page.push_str(&super::island("mfw-theme", &theme));
-    let js = JS.replace("__FOLDER__", if r.folder { "true" } else { "false" });
+    let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
     if r.expr {
         page.push_str(&format!("<script>{EXPR}</script>"));
     }
@@ -221,18 +239,34 @@ mod tests {
     }
 
     fn page_with(folder: bool, measure: Measure) -> String {
-        render_page(folder, measure, &no_head(), "")
+        render_page(folder, measure, &no_head(), "", PdfLink::Off)
     }
 
-    fn render_page(folder: bool, measure: Measure, head: &Head, author_css: &str) -> String {
+    fn page_link(folder: bool, pdf_link: PdfLink) -> String {
+        render_page(folder, Measure::Default, &no_head(), "", pdf_link)
+    }
+
+    fn render_page(
+        folder: bool,
+        measure: Measure,
+        head: &Head,
+        author_css: &str,
+        pdf_link: PdfLink,
+    ) -> String {
         let theme = crate::theme::Theme::house();
+        // The article builder marks the spot: under the title, or at its end.
+        let article = match pdf_link {
+            PdfLink::Top => ARTICLE.replace("</h1>", &format!("</h1>{PDF_LINK_SLOT}")),
+            PdfLink::End => ARTICLE.replace("</article>", &format!("{PDF_LINK_SLOT}</article>")),
+            PdfLink::Off => ARTICLE.to_string(),
+        };
         render(&Reader {
             title: "T & <title>",
             head,
-            folder,
-            article: ARTICLE,
+            article: &article,
             measure,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
+            pdf_link,
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
             players: &[],
@@ -248,7 +282,7 @@ mod tests {
     #[test]
     fn the_author_stylesheet_comes_after_the_reader_rules() {
         let red = ".m-reader .ltx_title_document{border-bottom:2px solid red}";
-        let page = render_page(false, Measure::Default, &no_head(), red);
+        let page = render_page(false, Measure::Default, &no_head(), red, PdfLink::Off);
         let theme_css = crate::theme::Theme::house().css().unwrap();
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
@@ -424,7 +458,7 @@ mod tests {
             canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
         };
         for folder in [false, true] {
-            let h = render_page(folder, Measure::Default, &head, "");
+            let h = render_page(folder, Measure::Default, &head, "", PdfLink::Off);
             assert!(
                 h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
                 "{folder}"
@@ -525,18 +559,37 @@ mod tests {
     }
 
     #[test]
-    fn single_file_carries_the_pdf_once_in_a_hidden_link_and_folder_none() {
-        let single = page(false);
-        assert!(single.contains("<a id=\"pdf-link\" href=\"data:application/pdf;base64,"));
-        assert!(single.contains("download=\"paper.pdf\" hidden></a>"));
-        assert_eq!(single.matches("data:application/pdf").count(), 1);
-        let folder = page(true);
+    fn the_pdf_link_is_opt_in_under_the_title_or_before_the_colophon() {
+        for folder in [false, true] {
+            let off = page_link(folder, PdfLink::Off);
+            assert!(!off.contains("id=\"pdf-link\""), "{folder}");
+            assert!(!off.contains("data:application/pdf"), "{folder}: no bytes");
+            let href = if folder {
+                "paper.pdf".to_string()
+            } else {
+                format!(
+                    "data:application/pdf;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4 x")
+                )
+            };
+            let link = format!(
+                "<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"{href}\" download=\"paper.pdf\">Download PDF</a></p>"
+            );
+            let top = page_link(folder, PdfLink::Top);
+            assert_eq!(top.matches("id=\"pdf-link\"").count(), 1, "{folder}");
+            assert!(
+                top.contains(&format!("T</h1>{link}<figure")),
+                "{folder}: under the title"
+            );
+            let end = page_link(folder, PdfLink::End);
+            assert_eq!(end.matches("id=\"pdf-link\"").count(), 1, "{folder}");
+            assert!(
+                end.contains(&format!("{link}</article><footer class=\"m-colophon\">")),
+                "{folder}: ending the article, before the colophon"
+            );
+        }
         assert!(
-            !folder.contains("id=\"pdf-link\""),
-            "paper.pdf ships beside the page"
-        );
-        assert!(
-            folder.contains("file:"),
+            page(true).contains("file:"),
             "the unsupported-over-file message is in the script"
         );
     }

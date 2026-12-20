@@ -6,9 +6,10 @@
 // is mounted once inside the reflowed article, sandbox="allow-scripts" exactly,
 // every widget reaches ready (its poster is then replaced), the poster is
 // shown with scripts off, the article itself (title, headings, one contents
-// nav, footnotes collected into a list, the pdf offered as a download and not
-// embedded), the reader's meta CSP, no request beyond the
-// bundle's own files, and the spike's controls: an unsandboxed and an
+// nav, footnotes collected into a list, the pdf offered as a download link
+// under the title, as main.tex's \maleficiumpdflink{top} asks, and not
+// embedded; the folder's link is followed once), the reader's meta CSP, no
+// request beyond the bundle's own files, and the spike's controls: an unsandboxed and an
 // allow-same-origin frame read their parent (red), a widget that navigates its
 // own frame off-site is stopped by the reader's CSP but not by a copy of the
 // page with the CSP removed (red).
@@ -318,6 +319,15 @@ const inspect = (page) =>
         };
       }),
       pdfLink: document.getElementById('pdf-link')?.getAttribute('href')?.slice(0, 30),
+      pdfLinkTop: (() => {
+        const a = document.getElementById('pdf-link');
+        const h = document.querySelector('article h2.ltx_title');
+        return (
+          !!a?.closest('article') &&
+          !!h &&
+          !!(a.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING)
+        );
+      })(),
       pdfEmbedded: !!document.querySelector('object, embed, #pdf'),
       title: document.querySelector('article h1')?.textContent?.trim() ?? '',
       headings: [...document.querySelectorAll('article h2.ltx_title')].length,
@@ -411,6 +421,11 @@ async function reader(label, url, expectCsp, requests = null) {
     `${label}: the pdf is not embedded`,
     !s.pdfEmbedded,
     JSON.stringify([s.pdfLink, s.pdfEmbedded]),
+  );
+  check(
+    `${label}: the pdf link sits in the article, before the first section`,
+    s.pdfLinkTop,
+    JSON.stringify(s.pdfLink),
   );
   check(
     `${label}: the article has its title and section headings`,
@@ -539,9 +554,9 @@ await sF.ctx.close();
 
 const fH = await reader('folder over http', `${folder.origin}/`, FOLDER_CSP, folder.requests);
 check(
-  'folder over http: the page has no pdf link (paper.pdf ships beside it)',
-  fH.s.pdfLink === undefined,
-  JSON.stringify(fH.s),
+  'folder over http: the pdf link is paper.pdf beside the page',
+  fH.s.pdfLink === 'paper.pdf',
+  JSON.stringify(fH.s.pdfLink),
 );
 check(
   'folder over http: only bundle files were requested',
@@ -550,6 +565,21 @@ check(
   ),
   folder.requests.join(','),
 );
+{
+  const [download] = await Promise.all([
+    fH.page.waitForEvent('download', { timeout: 15000 }),
+    fH.page.click('#pdf-link'),
+  ]);
+  const saved = await download.path();
+  const head = saved ? readFileSync(saved).subarray(0, 5).toString() : '';
+  check(
+    'folder over http: following the pdf link downloads paper.pdf',
+    download.suggestedFilename() === 'paper.pdf' &&
+      head === '%PDF-' &&
+      folder.requests.includes('/paper.pdf'),
+    JSON.stringify([download.suggestedFilename(), head, folder.requests.slice(-3)]),
+  );
+}
 await fH.ctx.close();
 
 // ---- a host page that sets the colour mode itself ----
