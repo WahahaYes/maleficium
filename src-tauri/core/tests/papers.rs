@@ -39,7 +39,6 @@ const IP: &str = "ip";
 const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
 bad-missing.tex: not found
-bad-noalt.tex: alt= is required
 bad-builtin-option.tex: table widgets take no option `zoom'
 bad-builtin-comma.tex: character `,' is not allowed in columns
 bad-origins.tex: framedomains= `http://a.example.org' is malformed
@@ -49,7 +48,6 @@ bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
 bad-runtime-reserved-prefix.tex: runtime name `maleficium-x' is reserved
-bad-runtime-noalt.tex: alt= is required
 bad-runtime-missing-file.tex: File `figures/no-such.png' not found
 bad-runtime-source.tex: sources= entry `figures/runtime-texture.png' must be role=path
 bad-runtime-role.tex: source role `Tex' must be a lowercase letter then up to 15 letters or digits, and not primary
@@ -492,6 +490,12 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
+    let page = std::fs::read_to_string(bundles.join("main/folder/index.html")).unwrap_or_default();
+    let alt = page
+        .split_once("<figure id=\"fig-plotly\"")
+        .and_then(|(_, f)| f.split_once("</figure>"))
+        .is_some_and(|(f, _)| f.contains(" alt=\"\">"));
+    check! {c, "main: a widget without alt= has an empty img alt", alt, ""}
     reader_flags(c, cx, &bundles.join("reader-flags/folder"));
     framed(c, &bundles.join("html-origins"));
 
@@ -601,7 +605,9 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
         .collect();
     runtimes.sort();
     check! {c, "the paper's runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
-    check! {c, "the paper's alts are non-empty", records.iter().all(|w| !w.alt.trim().is_empty()), records}
+    check! {c, "the paper's alts are as given, fig-plotly's empty", records.iter().all(|w| w.alt.is_empty() == (w.id == "fig-plotly")), records}
+    let log = read(&out, "log");
+    check! {c, "a widget without alt= warns", log.contains("widget fig-plotly has no alt="), ""}
     let float = |id: &str| {
         by_id
             .get(id)

@@ -427,8 +427,7 @@
         "poster": { "$ref": "#/$defs/assetRef" },
         "alt": {
           "type": "string",
-          "minLength": 1,
-          "description": "text alternative; defaults to the caption"
+          "description": "text alternative, empty when the author gave none"
         },
         "sources": {
           "type": "object",

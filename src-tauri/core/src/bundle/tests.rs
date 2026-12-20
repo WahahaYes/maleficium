@@ -740,7 +740,6 @@ fn the_schema_rejects_what_the_note_forbids() {
         (&|m| m["extra"] = true.into(), "schema"),
         (&|m| m["pdf"]["sha256"] = "XYZ".into(), "schema"),
         (&|m| m["widgets"][0]["id"] = "Bad_Id".into(), "schema"),
-        (&|m| m["widgets"][0]["alt"] = "".into(), "schema"),
         // A remote asset needs a url.
         (
             &|m| m["assets"]["fig-clip-video"]["mode"] = "remote".into(),

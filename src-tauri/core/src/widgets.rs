@@ -712,9 +712,6 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         if let Some(b) = unhooked {
             kind = WidgetType::Builtin(b);
         }
-        if f[10].trim().is_empty() {
-            return Err(format!("widget {id}: the sidecar records no alt text"));
-        }
         guards.insert(id.to_string(), format!("{}|{}|{}", f[3], f[8], f[9]));
         let record = Widget {
             id: id.to_string(),
