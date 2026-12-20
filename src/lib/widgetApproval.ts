@@ -14,8 +14,6 @@ import type {
   WidgetAutoApproveParams,
   WidgetsStatus,
 } from './generated/api';
-import type { BusEvent } from './generated/events';
-import { eventOf } from './events';
 
 export interface WidgetsIo {
   status(rootId: string, mainRel: string): Promise<WidgetsStatus>;
@@ -182,17 +180,3 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
 }
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
-
-/** True when a bus event means the runtime listing is stale: a decision or a forgotten one, the auto-approval switch, or a digest change. */
-export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
-  for (const a of [
-    'runtime.decided',
-    'runtime.forgotten',
-    'widgets.auto-approve',
-    'widget.digest-changed',
-  ] as const) {
-    const ev = eventOf(e, a);
-    if (ev && ev.rootId === rootId) return true;
-  }
-  return false;
-}
