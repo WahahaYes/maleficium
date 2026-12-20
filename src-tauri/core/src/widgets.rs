@@ -457,10 +457,10 @@ impl Paper {
     /// Parses a `<jobname>.mfw` sidecar and joins its widgets with the
     /// `/NM (mfw:<id>)` annotations of `pdf`: an id on one side only is an
     /// error. Without a pdf the widgets keep page 0 and an empty rect.
-    pub fn parse(text: &str, pdf: Option<&[u8]>) -> Result<Paper, String> {
+    pub fn parse(text: &str, pdf: Option<Vec<u8>>) -> Result<Paper, String> {
         let mut paper = parse_sidecar(text)?;
         if let Some(pdf) = pdf {
-            place(&mut paper.widgets, marks(pdf.to_vec())?)?;
+            place(&mut paper.widgets, marks(pdf)?)?;
         }
         Ok(paper)
     }
@@ -925,13 +925,10 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
         .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
     let text = match std::fs::read_to_string(sidecar_file(&o)) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Paper::parse(SIDECAR_HEADER, Some(&pdf))
-                .map_err(|e| format!("{main_rel}: the compile left no widget sidecar: {e}"));
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SIDECAR_HEADER.to_string(),
         Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
     };
-    let mut paper = Paper::parse(&text, Some(&pdf)).map_err(|e| format!("{main_rel}: {e}"))?;
+    let mut paper = Paper::parse(&text, Some(pdf)).map_err(|e| format!("{main_rel}: {e}"))?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
     // The reader stylesheet's tokens reach the widgets and their posters as
     // they reach the page; one the page refuses changes nothing here either.

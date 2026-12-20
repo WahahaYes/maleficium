@@ -589,7 +589,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let out = out(cx, IP, "main.tex");
     let text = read(&out, "mfw");
     let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
-    let paper = Paper::parse(&text, Some(&pdf));
+    let paper = Paper::parse(&text, Some(pdf));
     check! {c, "the sidecar and the pdf parse as one paper", paper.is_ok(), paper}
     let records = paper.map(|p| p.widgets).unwrap_or_default();
     let by_id: HashMap<&str, &Widget> = records.iter().map(|w| (w.id.as_str(), w)).collect();
@@ -662,7 +662,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     check! {c, "stale sidecar is an error naming the id", ws.as_ref().is_err_and(|e| e.contains("ghost") && e.contains("recompile")), ws}
     std::fs::remove_file(&sidecar).unwrap();
     let wm = list(cx, "main.tex");
-    check! {c, "missing sidecar beside an annotated pdf is an error", wm.as_ref().is_err_and(|e| e.contains("no widget sidecar")), wm}
+    check! {c, "missing sidecar beside an annotated pdf is an error", wm.as_ref().is_err_and(|e| e.contains("in the pdf but not the sidecar")), wm}
     std::fs::write(&sidecar, &text).unwrap();
 
     let drawn = std::process::Command::new("mutool")

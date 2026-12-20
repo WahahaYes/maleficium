@@ -185,7 +185,7 @@ fn a_plain_pdf_without_a_sidecar_lists_nothing_but_an_annotated_one_fails() {
     let (id, _r, out) = compiled(cx, "nosidecar", "main.tex", Some(REAL_PDF), None);
     let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(
-        e.contains("no widget sidecar") && e.contains("fig-mesh"),
+        e.contains("in the pdf but not the sidecar") && e.contains("fig-mesh"),
         "{e}"
     );
     let _ = std::fs::remove_dir_all(out);
