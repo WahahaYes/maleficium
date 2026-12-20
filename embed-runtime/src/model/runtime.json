@@ -34,6 +34,5 @@
       }
     }
   },
-  "capabilities": { "webgl": true },
   "kit": { "version": "m-kit@1", "modules": ["scene3d"] }
 }

@@ -29,6 +29,5 @@
         "description": "Which edge the caption sits on."
       }
     }
-  },
-  "capabilities": { "webgl": false }
+  }
 }

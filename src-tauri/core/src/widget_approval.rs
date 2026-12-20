@@ -96,7 +96,6 @@ pub struct RuntimeInfo {
     pub description: String,
     pub authors: Vec<String>,
     pub license: String,
-    pub webgl: bool,
     /// The video players it may ask the reader to frame (`youtube`, `vimeo`).
     pub players: Vec<String>,
     /// The widgets of the document that use it, in document order.
@@ -976,7 +975,6 @@ fn runtime_info(reference: &str, m: &RuntimeManifest, widgets: &[String]) -> Run
         description: m.description.clone(),
         authors: m.authors.clone(),
         license: m.license.clone(),
-        webgl: m.capabilities.webgl,
         players: m
             .capabilities
             .players

@@ -221,10 +221,9 @@ pub struct OptionsSchema {
     pub properties: BTreeMap<String, OptionSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
-    pub webgl: bool,
     /// Whether the runtime may compile WebAssembly: contract 1 packages
     /// omit it (they never use WASM), so it defaults to false.
     #[serde(default)]
@@ -392,6 +391,7 @@ struct ManifestFile {
     sources: BTreeMap<String, SourceRole>,
     #[serde(default)]
     options: Option<OptionsSchema>,
+    #[serde(default)]
     capabilities: Capabilities,
     #[serde(default)]
     origins: WidgetCsp,
@@ -843,7 +843,6 @@ pub fn anonymous(
                 .collect(),
         }),
         capabilities: Capabilities {
-            webgl: false,
             wasm: false,
             players: Vec::new(),
         },

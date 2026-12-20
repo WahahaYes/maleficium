@@ -233,7 +233,7 @@ export type RuntimeInfo = {
 /**
  * `<name>@<major>`.
  */
-reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, webgl: boolean, 
+reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, 
 /**
  * The video players it may ask the reader to frame (`youtube`, `vimeo`).
  */

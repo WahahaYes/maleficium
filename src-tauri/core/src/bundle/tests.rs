@@ -276,7 +276,6 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         assert_eq!(e["digest"], sha_of(b.host.as_bytes()), "{r}");
         assert_eq!(e["license"], "MIT-0", "{r}");
     }
-    assert_eq!(runtimes["model@1"]["capabilities"]["webgl"], true);
     assert_eq!(m["widgets"][0]["rect"].as_array().unwrap().len(), 4);
     let digest = source_digest(&p.root, main_tex(), BundleProfile::Folder).unwrap();
     assert_eq!(m["source"], json!({ "digest": digest }));
@@ -1227,7 +1226,7 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
     assert_eq!(m["players"], json!(["youtube"]));
     assert_eq!(
         m["runtimes"]["youtube@1"]["capabilities"],
-        json!({"webgl": false, "wasm": false, "players": ["youtube"]})
+        json!({"wasm": false, "players": ["youtube"]})
     );
     let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
     assert!(
@@ -1773,7 +1772,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert_eq!(
         m["runtimes"]["heatmap@1"],
         json!({"name": "heatmap", "version": "1.0.0", "builtin": false, "digest": judged,
-            "license": "MIT-0", "capabilities": {"webgl": false, "wasm": false}})
+            "license": "MIT-0", "capabilities": {"wasm": false}})
     );
     // The missing runtime is not listed; the built-ins the paper runs are.
     assert!(m["runtimes"].get("stl-viewer@1").is_none());
@@ -1853,11 +1852,11 @@ fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
     // The manifest records each runtime's declaration.
     assert_eq!(
         m["runtimes"]["heatmap@1"]["capabilities"],
-        json!({"webgl": false, "wasm": false})
+        json!({"wasm": false})
     );
     assert_eq!(
         m["runtimes"]["wasm-sum@1"]["capabilities"],
-        json!({"webgl": false, "wasm": true})
+        json!({"wasm": true})
     );
 
     // Only the declaring runtime's document carries the token: the plain

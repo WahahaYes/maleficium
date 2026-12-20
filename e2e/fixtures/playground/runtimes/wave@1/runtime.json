@@ -11,6 +11,5 @@
       "required": true,
       "description": "The bubble's opening line, plain text."
     }
-  },
-  "capabilities": { "webgl": false }
+  }
 }

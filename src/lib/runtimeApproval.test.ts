@@ -12,7 +12,6 @@ const INFO = {
   description: 'Orbits meshes',
   authors: ['Example'],
   license: 'MIT',
-  webgl: true,
   players: [],
   widgets: ['fig-part'],
   warnings: [],

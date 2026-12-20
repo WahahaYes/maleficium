@@ -12,6 +12,5 @@
       "description": "Any CSV; the runtime never reads it."
     }
   },
-  "options": { "type": "object", "additionalProperties": false, "properties": {} },
-  "capabilities": { "webgl": false }
+  "options": { "type": "object", "additionalProperties": false, "properties": {} }
 }

@@ -30,6 +30,5 @@
       }
     }
   },
-  "capabilities": { "webgl": false },
   "kit": { "version": "m-kit@1", "modules": ["plotly", "layout"] }
 }

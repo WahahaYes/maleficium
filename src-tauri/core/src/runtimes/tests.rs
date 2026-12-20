@@ -25,8 +25,7 @@ fn good() -> Value {
                 "gain": {"type": "number", "minimum": -1.5, "maximum": 2.5},
                 "grid": {"type": "boolean", "default": false}
             }
-        },
-        "capabilities": {"webgl": false}
+        }
     })
 }
 
@@ -135,7 +134,6 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    assert!(!m.capabilities.webgl);
     assert!(!m.capabilities.wasm, "contract 1 packages omit wasm");
     for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
         assert!(is_package_metadata(p), "{p}");
@@ -153,20 +151,20 @@ fn a_good_manifest_parses_with_its_defaults() {
 #[test]
 fn wasm_capability_parses_true_false_and_defaults_off() {
     assert!(
-        parse(&with(good(), &["capabilities", "wasm"], json!(true)))
+        parse(&with(good(), &["capabilities"], json!({"wasm": true})))
             .unwrap()
             .capabilities
             .wasm
     );
     assert!(
-        !parse(&with(good(), &["capabilities", "wasm"], json!(false)))
+        !parse(&with(good(), &["capabilities"], json!({"wasm": false})))
             .unwrap()
             .capabilities
             .wasm
     );
     // Contract 1 packages omit the flag: they parse with WASM off.
     assert!(!parse(&good()).unwrap().capabilities.wasm);
-    let e = err(with(good(), &["capabilities", "wasm"], json!("yes")));
+    let e = err(with(good(), &["capabilities"], json!({"wasm": "yes"})));
     assert!(e.contains("invalid type"), "{e}");
 }
 
@@ -182,7 +180,7 @@ fn every_manifest_rule_has_its_message() {
             "name `other` does not match its folder",
         ),
         (
-            with(good(), &["capabilities", "webgl"], json!("yes")),
+            with(good(), &["capabilities"], json!({"players": "yes"})),
             "runtime.json: invalid type",
         ),
         (

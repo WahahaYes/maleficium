@@ -246,9 +246,7 @@
         "capabilities": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["webgl"],
           "properties": {
-            "webgl": { "type": "boolean" },
             "wasm": { "type": "boolean" },
             "players": {
               "type": "array",

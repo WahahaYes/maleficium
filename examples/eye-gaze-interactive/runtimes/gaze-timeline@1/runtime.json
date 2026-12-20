@@ -38,6 +38,5 @@
         "description": "The context size shown first."
       }
     }
-  },
-  "capabilities": { "webgl": false }
+  }
 }

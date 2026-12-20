@@ -192,7 +192,6 @@ export interface RuntimeRow {
   /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
   widgets: string[];
-  webgl: boolean;
   /** The video players it may have the reader frame. */
   players: string[];
   /** Declared origins as `directive: a, b` lines; empty when none. */
@@ -234,7 +233,6 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
     digest: s.digest,
     path: s.path,
     widgets: info.widgets,
-    webgl: info.webgl,
     players: info.players,
     origins,
     approvedOrigins: approved && approved.join('|') !== origins.join('|') ? approved : null,

@@ -1168,7 +1168,7 @@ fn plan_runtime(
 /// A runtime's capabilities as the manifest records them: `players` only
 /// when it declares some.
 fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
-    let mut j = json!({ "webgl": c.webgl, "wasm": c.wasm });
+    let mut j = json!({ "wasm": c.wasm });
     if !c.players.is_empty() {
         j["players"] = json!(c.players.iter().map(|p| p.name()).collect::<Vec<_>>());
     }

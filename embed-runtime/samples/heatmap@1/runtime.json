@@ -23,6 +23,5 @@
         "description": "Colour ramp: one-sided or diverging."
       }
     }
-  },
-  "capabilities": { "webgl": false }
+  }
 }

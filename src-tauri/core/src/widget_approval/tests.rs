@@ -975,7 +975,7 @@ fn judge_row_no_record_needs_the_user_even_with_auto_on() {
             (RT, "1.0.0")
         );
         assert_eq!(info.widgets, ["fig-chart"]);
-        assert_eq!((info.license.as_str(), info.webgl), ("MIT-0", false));
+        assert_eq!(info.license, "MIT-0");
     }
 }
 
