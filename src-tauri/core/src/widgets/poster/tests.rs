@@ -1,4 +1,5 @@
 use super::*;
+use crate::widget_approval::{self, ApprovalRequired};
 use crate::widgets::{WidgetRect, WidgetSource, widgets};
 
 const REAL_PDF: &[u8] = include_bytes!("../../../testdata/interactive/main.pdf");
@@ -8,10 +9,14 @@ const SPEC: &[u8] =
     include_bytes!("../../../../../e2e/fixtures/interactive/charts/ablation.vl.json");
 const CLIP: &[u8] = include_bytes!("../../../../../e2e/fixtures/interactive/media/clip.mp4");
 
+fn main_tex() -> &'static Utf8UnixPath {
+    Utf8UnixPath::new("main.tex")
+}
+
 /// The real compile's pdf and sidecar (fig-mesh's options replaced by
 /// `mesh_opts`) in a fresh project holding the widgets' files. Returns the
-/// root id, the root and a scratch folder for posters.
-fn project(cx: &Core, name: &str, mesh_opts: &str) -> (String, PathBuf, PathBuf) {
+/// root id and the root.
+fn project(cx: &Core, name: &str, mesh_opts: &str) -> (String, PathBuf) {
     let dir = crate::test_scratch::dir(&format!("poster-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     for (rel, bytes) in [
@@ -20,7 +25,6 @@ fn project(cx: &Core, name: &str, mesh_opts: &str) -> (String, PathBuf, PathBuf)
         ("charts/ablation.vl.json", SPEC),
         ("media/clip.mp4", CLIP),
         ("widgets/demo/index.html", b"<p>hi</p>"),
-        ("out/.keep", b""),
     ] {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -29,24 +33,13 @@ fn project(cx: &Core, name: &str, mesh_opts: &str) -> (String, PathBuf, PathBuf)
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("poster-{name}");
     crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let o = crate::outputs::outputs_of(cx, &id, main_tex()).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
     let side = REAL_SIDECAR.replace("|height=170.71652pt|", &format!("|{mesh_opts}|"));
     std::fs::write(o.outdir.join("main.mfw"), side).unwrap();
-    (id, root.clone(), root.join("out"))
-}
-
-fn req(id: &str, widget: &str, out: &Path) -> PosterRequest {
-    PosterRequest {
-        root_id: id.into(),
-        main_rel: "main.tex".into(),
-        widget_id: widget.into(),
-        out_path: out.join(format!("{widget}.png")).to_string_lossy().into(),
-        timeout_ms: None,
-        digest: None,
-    }
+    (id, root)
 }
 
 /// Dirs no test shares, so each starts with an empty approval store.
@@ -56,26 +49,50 @@ fn dirs(name: &str) -> crate::Dirs {
     crate::Dirs::under(&base)
 }
 
-/// The job a request builds, against an empty approval store.
-fn job_of(cx: &Core, r: &PosterRequest) -> PosterJob {
-    match prepare(cx, r).unwrap() {
-        Prepared::Job(j) => j,
-        Prepared::ApprovalRequired(a) => panic!("expected a job, got {a:?}"),
+/// What the cache makes of one widget of the last compile: its jobs, or
+/// the approval its runtime waits for.
+fn prepared(
+    cx: &Core,
+    id: &str,
+    widget: &str,
+) -> Result<Result<Vec<PosterJob>, ApprovalRequired>, String> {
+    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
+    match cache::keyed(cx, id, main_tex(), w, &theme)? {
+        cache::Keyed::Approval(r) => Ok(Err(*r)),
+        cache::Keyed::Key(key, judged) => {
+            jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
+        }
     }
+}
+
+/// A built-in widget's jobs, under a stand-in key.
+fn builtin_jobs(cx: &Core, id: &str, widget: &str) -> Result<Vec<PosterJob>, String> {
+    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
+    jobs(cx, id, main_tex(), (w, &theme), "k", None)
+}
+
+/// A built-in widget's one job.
+fn job_of(cx: &Core, id: &str, widget: &str) -> PosterJob {
+    let mut j = builtin_jobs(cx, id, widget).unwrap();
+    assert_eq!(j.len(), 1);
+    j.remove(0)
 }
 
 #[test]
 fn a_model_job_carries_its_camera_size_sources_theme_and_policy() {
     let cx = &Core::default();
-    let (id, _root, out) = project(
+    let (id, _root) = project(
         cx,
         "model",
         "height=170.71652pt,camera=pos=0 0 3 target=0 0 0,size=320x240,background=fff",
     );
-    let job = job_of(cx, &req(&id, "fig-mesh", &out));
-    assert_eq!(job.frame, (320, 240));
-    assert_eq!(job.expect, Some((320, 240)));
-    assert_eq!(job.timeout, Duration::from_millis(DEFAULT_TIMEOUT_MS));
+    let job = job_of(cx, &id, "fig-mesh");
+    assert_eq!(job.size, (320, 240));
+    assert!(job.exact);
+    assert_eq!(job.timeout_ms, DEFAULT_TIMEOUT_MS);
+    assert_eq!(job.key, "k");
     let o = &job.init["options"];
     assert_eq!(o["camera"], "1 0 0 0 0 1 0 0 0 0 1 0 0 0 3 1");
     assert_eq!(o["size"], "320x240");
@@ -88,38 +105,40 @@ fn a_model_job_carries_its_camera_size_sources_theme_and_policy() {
     assert_eq!(job.init["theme"]["tokens"]["--m-figure-bg"], "#FFFFFF");
     assert_eq!(job.init["sources"]["model"]["name"], "mesh.glb");
     assert_eq!(job.init["sources"]["model"]["mime"], "model/gltf-binary");
-    assert_eq!(job.sources.len(), 1);
-    assert_eq!(job.sources[0].key, "model");
-    assert_eq!(job.sources[0].bytes, GLB);
+    assert_eq!(job.sources, vec![("model".to_string(), GLB.to_vec())]);
     assert!(
         job.document
             .contains("Content-Security-Policy\" content=\"default-src 'none'")
     );
     assert!(job.document.contains("connect-src 'none'"));
+    // The wire form: one JSON line, the bytes as base64, read back whole.
+    let line = serde_json::to_string(&job).unwrap();
+    assert!(!line.contains('\n'));
+    assert_eq!(serde_json::from_str::<PosterJob>(&line).unwrap(), job);
 }
 
 #[test]
 fn a_model_without_size_gets_one_from_its_box_and_a_chart_gets_scale_2() {
     let cx = &Core::default();
-    let (id, _root, out) = project(cx, "defaults", "height=170.71652pt");
-    let w = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let (id, _root) = project(cx, "defaults", "height=170.71652pt");
+    let w = widgets(cx, &id, main_tex()).unwrap();
     let mesh = w.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
-    let job = job_of(cx, &req(&id, "fig-mesh", &out));
+    let job = job_of(cx, &id, "fig-mesh");
     let want = (
         clamp_side((mesh.rect.x1 - mesh.rect.x0) * CSS_PER_PT * 2.0),
         clamp_side((mesh.rect.y1 - mesh.rect.y0) * CSS_PER_PT * 2.0),
     );
-    assert_eq!(job.frame, want);
-    assert_eq!(job.expect, Some(want));
+    assert_eq!(job.size, want);
+    assert!(job.exact);
     assert_eq!(
         job.init["options"]["size"],
         format!("{}x{}", want.0, want.1)
     );
     assert!(job.init["options"].get("camera").is_none());
 
-    let chart = job_of(cx, &req(&id, "fig-chart", &out));
+    let chart = job_of(cx, &id, "fig-chart");
     assert_eq!(chart.init["options"]["scale"], 2);
-    assert_eq!(chart.expect, None);
+    assert!(!chart.exact);
     assert_eq!(chart.init["sources"]["spec"]["mime"], "application/json");
     // chart@1 runs on m-kit chart: the job's document carries its modules,
     // spliced ahead of the shell's own script as the reader would.
@@ -131,77 +150,82 @@ fn a_model_without_size_gets_one_from_its_box_and_a_chart_gets_scale_2() {
         at("chart") < shell,
         "the modules come before the shell's script"
     );
-    assert!(chart.frame.0 >= params::MIN_SIDE && chart.frame.1 >= params::MIN_SIDE);
+    assert!(chart.size.0 >= params::MIN_SIDE && chart.size.1 >= params::MIN_SIDE);
 }
 
 #[test]
 fn table_and_video_widgets_are_never_rendered() {
     let cx = &Core::default();
-    let (id, _root, out) = project(cx, "refused", "height=170.71652pt");
+    let (id, _root) = project(cx, "refused", "height=170.71652pt");
     for (w, want) in [
         ("tab-results", "table@1 posters are cropped from the PDF"),
         (
             "fig-clip",
             "video@1 posters come from the document; give it poster= or at=",
         ),
-        ("ghost", "no widget `ghost`"),
     ] {
-        let e = prepare(cx, &req(&id, w, &out)).unwrap_err();
+        let e = builtin_jobs(cx, &id, w).unwrap_err();
         assert!(e.contains(want), "{w}: {e}");
     }
 }
 
 /// `from` replaced by `to` in the sidecar (fig-clip's recorded options).
 fn edit_sidecar(cx: &Core, id: &str, from: &str, to: &str) {
-    let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
+    let o = crate::outputs::outputs_of(cx, id, main_tex()).unwrap();
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     assert!(side.contains(from));
     std::fs::write(o.outdir.join("main.mfw"), side.replace(from, to)).unwrap();
 }
 
 #[test]
-fn a_video_with_a_moment_renders_that_frame_in_the_poster_subprocess() {
+fn a_video_with_a_moment_renders_that_frame() {
     let cx = &Core::default();
-    let (id, _root, out) = project(cx, "video-at", "height=170.71652pt");
-    let r = req(&id, "fig-clip", &out);
-    assert!(!needs_process(cx, &r), "no at=: nothing to seek");
+    let (id, _root) = project(cx, "video-at", "height=170.71652pt");
     edit_sidecar(cx, &id, "remote=,sha256=|", "remote=,sha256=,at=1.50|");
-    let list = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let list = widgets(cx, &id, main_tex()).unwrap();
     let clip = list.widgets.iter().find(|w| w.id == "fig-clip").unwrap();
     assert_eq!(poster_moment(clip), Some(1.5));
     assert!(renders_poster(clip));
-    assert!(needs_process(cx, &r));
     let mesh = list.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     assert_eq!(poster_moment(mesh), None, "only an author runtime seeks");
-    assert!(!needs_process(cx, &req(&id, "fig-mesh", &out)));
-    let job = job_of(cx, &r);
-    assert!(job.seek);
+    let job = job_of(cx, &id, "fig-clip");
+    assert_eq!(job.moment, Some(1.5));
     assert_eq!(job.init["runtime"], "video@1");
     assert_eq!(job.init["options"]["at"], serde_json::json!(1.5));
     assert_eq!(job.init["sources"]["video"]["name"], "clip.mp4");
-    assert_eq!(job.sources[0].bytes, CLIP);
+    assert_eq!(job.sources[0].1, CLIP);
     // The PNG takes the video's own size; the frame is the widget's box.
-    assert_eq!(job.expect, None);
+    assert!(!job.exact);
     let rect = (clip.rect.x1 - clip.rect.x0) * CSS_PER_PT;
-    assert_eq!(job.frame.0, clamp_side(rect));
-    let e = prepare(cx, &req(&id, "fig-clip", &out));
-    assert!(e.is_ok(), "{e:?}");
+    assert_eq!(job.size.0, clamp_side(rect));
     edit_sidecar(cx, &id, "at=1.50", "at=soon");
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+    let e = widgets(cx, &id, main_tex()).unwrap_err();
     assert!(e.contains("at= is a time in seconds"), "{e}");
+}
+
+/// A job of `size` for checks, `exact` when it fixes the PNG size.
+fn test_job(exact: bool) -> PosterJob {
+    PosterJob {
+        widget: "w".into(),
+        key: "k".into(),
+        document: String::new(),
+        init: Value::Null,
+        sources: vec![],
+        size: (4, 3),
+        exact,
+        moment: None,
+        pair: None,
+        timeout_ms: 1000,
+    }
 }
 
 #[test]
 fn a_seek_job_refuses_a_blank_frame() {
-    let dir = crate::test_scratch::dir("poster-seek-blank");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut job = pair_job(&dir, None);
+    let mut job = test_job(false);
     let flat = rgb_png(4, 3, [30, 30, 30], [30, 30, 30]);
     // Not a seek: a flat snapshot is still a poster (a model's empty view).
-    assert!(finish(&job, &data_url(&flat)).is_ok());
-    std::fs::remove_file(&job.out).unwrap();
-    job.seek = true;
+    assert!(job.finish(&flat).is_ok());
+    job.moment = Some(1.0);
     // Fully transparent, as WebKitGTK's GL video sink reads a frame back.
     let clear = {
         use png::{BitDepth, ColorType, Encoder};
@@ -218,68 +242,20 @@ fn a_seek_job_refuses_a_blank_frame() {
         buf
     };
     for blank in [flat, clear, png(4, 3)] {
-        let e = finish(&job, &data_url(&blank)).unwrap_err();
+        let e = job.finish(&blank).unwrap_err();
         assert!(e.contains("frame came back blank"), "{e}");
-        assert!(!job.out.exists());
     }
     let frame = rgb_png(4, 3, [30, 30, 30], [200, 200, 200]);
-    assert_eq!(finish(&job, &data_url(&frame)).unwrap().width, 4);
-    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(job.finish(&frame).unwrap(), (4, 3));
 }
 
 #[test]
-fn bad_output_paths_and_timeouts_are_handled() {
+fn only_shipped_runtimes_render() {
     let cx = &Core::default();
-    let (id, _root, out) = project(cx, "paths", "height=170.71652pt");
-    let mut r = req(&id, "fig-mesh", &out);
-    for (path, want) in [
-        ("rel/poster.png".to_string(), "absolute"),
-        (
-            out.join("poster.jpg").to_string_lossy().into_owned(),
-            ".png",
-        ),
-        (
-            out.join("nope/poster.png").to_string_lossy().into_owned(),
-            "folder does not exist",
-        ),
-    ] {
-        r.out_path = path;
-        let e = prepare(cx, &r).unwrap_err();
-        assert!(e.contains(want), "{e}");
-    }
-    let mut r = req(&id, "fig-mesh", &out);
-    r.timeout_ms = Some(1);
-    assert_eq!(
-        job_of(cx, &r).timeout,
-        Duration::from_millis(MIN_TIMEOUT_MS)
-    );
-    r.timeout_ms = Some(10_000_000);
-    assert_eq!(
-        job_of(cx, &r).timeout,
-        Duration::from_millis(MAX_TIMEOUT_MS)
-    );
-}
-
-#[test]
-fn only_shipped_runtimes_render_and_the_hang_runtime_is_debug_only() {
-    let cx = &Core::default();
-    let (id, _root, out) = project(cx, "runtimes", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-    let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
-    std::fs::write(
-        o.outdir.join("main.mfw"),
-        side.replace("|model|model@1|", "|model|mystery@9|"),
-    )
-    .unwrap();
-    let e = prepare(cx, &req(&id, "fig-mesh", &out)).unwrap_err();
+    let (id, _root) = project(cx, "runtimes", "height=170.71652pt");
+    edit_sidecar(cx, &id, "|model|model@1|", "|model|mystery@9|");
+    let e = builtin_jobs(cx, &id, "fig-mesh").unwrap_err();
     assert!(e.contains("no mystery@9 runtime"), "{e}");
-    std::fs::write(
-        o.outdir.join("main.mfw"),
-        side.replace("|model|model@1|", &format!("|model|{TEST_HANG_RUNTIME}|")),
-    )
-    .unwrap();
-    let job = job_of(cx, &req(&id, "fig-mesh", &out));
-    assert!(job.document.contains("for (;;) {}"));
 }
 
 fn png(w: u32, h: u32) -> Vec<u8> {
@@ -290,45 +266,37 @@ fn png(w: u32, h: u32) -> Vec<u8> {
     b
 }
 
-fn data_url(b: &[u8]) -> String {
-    use base64::Engine;
-    format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(b)
-    )
+#[test]
+fn finish_checks_the_png_the_child_sent() {
+    let mut job = test_job(true);
+    let e = job.finish(&png(5, 3)).unwrap_err();
+    assert!(e.contains("is 5x3, expected 4x3"), "{e}");
+    assert!(job.finish(b"not a png at all, no").is_err());
+    assert_eq!(job.finish(&png(4, 3)).unwrap(), (4, 3));
+    job.exact = false;
+    assert_eq!(job.finish(&png(9, 9)).unwrap(), (9, 9));
 }
 
 #[test]
-fn finish_checks_the_snapshot_and_writes_it_in_one_step() {
-    let dir = crate::test_scratch::dir("poster-finish");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut job = PosterJob {
-        widget_id: "w".into(),
-        document: String::new(),
-        init: Value::Null,
-        dark_init: None,
-        sources: vec![],
-        frame: (4, 3),
-        expect: Some((4, 3)),
-        seek: false,
-        timeout: Duration::from_secs(1),
-        out: dir.join("w.png"),
+fn a_reply_carries_the_snapshot_png_or_why_not() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(png(4, 3));
+    let ok = PosterReply::of("w", Ok(format!("data:image/png;base64,{b64}")));
+    assert_eq!(ok.png_base64.as_deref(), Some(b64.as_str()));
+    assert_eq!(ok.png().unwrap(), png(4, 3));
+    let jpeg = PosterReply::of("w", Ok("data:image/jpeg;base64,AAAA".into()));
+    assert!(jpeg.png().unwrap_err().contains("not a PNG data URL"));
+    let failed = PosterReply::of("w", Err("widget w: no poster within 3000 ms".into()));
+    assert_eq!(
+        serde_json::to_string(&failed).unwrap(),
+        r#"{"widget":"w","error":"widget w: no poster within 3000 ms"}"#
+    );
+    let garbled = PosterReply {
+        widget: "w".into(),
+        png_base64: Some("***".into()),
+        error: None,
     };
-    let e = finish(&job, &data_url(&png(5, 3))).unwrap_err();
-    assert!(e.contains("is 5x3, expected 4x3"), "{e}");
-    assert!(finish(&job, "data:image/jpeg;base64,AAAA").is_err());
-    assert!(finish(&job, &data_url(b"not a png at all, no")).is_err());
-    assert!(finish(&job, "data:image/png;base64,***").is_err());
-    assert!(!job.out.exists());
-    let r = finish(&job, &data_url(&png(4, 3))).unwrap();
-    assert_eq!((r.width, r.height), (4, 3));
-    assert_eq!(std::fs::read(&job.out).unwrap(), png(4, 3));
-    assert_eq!(r.sha256, sha_of(&png(4, 3)));
-    assert!(!dir.join("w.png.part").exists());
-    job.expect = None;
-    assert_eq!(finish(&job, &data_url(&png(9, 9))).unwrap().width, 9);
-    let _ = std::fs::remove_dir_all(dir);
+    assert!(garbled.png().unwrap_err().contains("not valid base64"));
 }
 
 fn widget(poster: Option<&str>) -> Widget {
@@ -387,13 +355,13 @@ fn an_explicit_poster_wins_over_a_cached_one_and_a_placeholder_comes_last() {
 #[test]
 fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
     let cx = &Core::default();
-    let (id, _root, out) = project(cx, "themed", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let (id, _root) = project(cx, "themed", "height=170.71652pt");
+    let o = crate::outputs::outputs_of(cx, &id, main_tex()).unwrap();
     let cream = include_str!("../../../testdata/theme/cream-times.mfw");
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
     let themed = format!("{side}{}", cream.strip_prefix("mfw 1\n").unwrap());
     std::fs::write(o.outdir.join("main.mfw"), themed).unwrap();
-    let job = job_of(cx, &req(&id, "fig-chart", &out));
+    let job = job_of(cx, &id, "fig-chart");
     assert_eq!(job.init["theme"]["mode"], "light");
     assert_eq!(job.init["theme"]["tokens"]["--m-figure-bg"], "#FFF8E7");
     assert_eq!(job.init["theme"]["tokens"]["--m-cat-1"], "#2A78D6");
@@ -418,7 +386,7 @@ fn a_poster_renders_with_the_papers_light_tokens() {
 /// The fixture's html folder, as its widget names it.
 const HTML: &str = "html:widgets/demo";
 
-/// The probe's script: if a renderer ever runs it, it leaves its marker.
+/// The probe's script, as an approved snapshot would carry it.
 const PROBE_JS: &str = "window.__probe='MARKER-RAN';";
 
 /// A project whose html folder `widgets/demo` loads the probe script, with
@@ -427,22 +395,15 @@ struct Html {
     cx: Core,
     id: String,
     root: PathBuf,
-    out: PathBuf,
 }
 
 impl Html {
     fn new(name: &str) -> Self {
         let cx = Core::with_dirs(dirs(name));
-        let (id, root, out) = project(&cx, name, "height=170.71652pt");
+        let (id, root) = project(&cx, name, "height=170.71652pt");
         // No poster= of its own: the auto-poster is the only picture.
-        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-        let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
-        std::fs::write(
-            o.outdir.join("main.mfw"),
-            side.replace("|figures/demo.png|", "||"),
-        )
-        .unwrap();
-        let h = Html { cx, id, root, out };
+        edit_sidecar(&cx, &id, "|figures/demo.png|", "||");
+        let h = Html { cx, id, root };
         h.write(
             "index.html",
             "<!doctype html><title>probe</title><script src=\"probe.js\"></script>",
@@ -454,9 +415,6 @@ impl Html {
         let p = self.root.join("widgets/demo").join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
-    }
-    fn req(&self) -> PosterRequest {
-        req(&self.id, "fig-demo", &self.out)
     }
     fn digest(&self) -> String {
         let users = widget_approval::Users {
@@ -483,26 +441,26 @@ impl Html {
     fn approve(&self) {
         self.decide(widget_approval::RuntimeDecision::Approved);
     }
-    fn marker(&self) -> PathBuf {
-        self.out.join("probe.marker")
+    fn auto(&self) {
+        widget_approval::Writer(&self.cx)
+            .set_auto(&widget_approval::WidgetAutoApproveParams {
+                root_id: self.id.clone(),
+                on: true,
+            })
+            .unwrap();
     }
-    fn png(&self) -> PathBuf {
-        self.out.join("fig-demo.png")
+    fn prepared(&self) -> Result<Result<Vec<PosterJob>, ApprovalRequired>, String> {
+        prepared(&self.cx, &self.id, "fig-demo")
     }
-    /// Runs the request through a stand-in renderer that executes what it
-    /// is given: a document carrying the probe's script writes the marker
-    /// (the webview would run it). Returns the outcome and the document
-    /// the renderer received, if it was reached at all.
-    fn run(&self, r: &PosterRequest) -> (Result<PosterOutcome, String>, Option<String>) {
-        let mut seen = None;
-        let res = run(&self.cx, r, |job| {
-            seen = Some(job.document.clone());
-            if job.document.contains("MARKER-RAN") {
-                std::fs::write(self.marker(), "ran").unwrap();
-            }
-            Ok(data_url(&png(4, 3)))
-        });
-        (res, seen)
+    /// The approval the demo waits for; panics when it has jobs.
+    fn approval(&self) -> ApprovalRequired {
+        self.prepared().unwrap().unwrap_err()
+    }
+    /// The demo's one job's document; panics when it waits for approval.
+    fn document(&self) -> String {
+        let jobs = self.prepared().unwrap().unwrap();
+        assert_eq!(jobs.len(), 1, "an html folder renders once");
+        jobs[0].document.clone()
     }
 }
 
@@ -513,62 +471,38 @@ impl Drop for Html {
     }
 }
 
-fn approval(o: &Result<PosterOutcome, String>) -> &ApprovalRequired {
-    match o {
-        Ok(PosterOutcome::ApprovalRequired(r)) => r,
-        other => panic!("expected approval_required, got {other:?}"),
-    }
-}
-
 #[test]
-fn an_unapproved_html_folder_never_reaches_the_renderer() {
+fn an_unapproved_html_folder_gets_no_job() {
     let h = Html::new("html-unapproved");
-    let (res, seen) = h.run(&h.req());
-    let r = approval(&res);
+    let r = h.approval();
     assert_eq!(r.widget, "fig-demo");
     assert_eq!(
         r.cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
     assert_eq!(r.digest, h.digest());
-    assert!(seen.is_none(), "the renderer was reached");
-    assert!(!h.marker().exists(), "the probe ran");
-    assert!(!h.png().exists(), "a poster was written");
-    // prepare alone says the same and builds no job.
-    assert!(matches!(
-        prepare(&h.cx, &h.req()).unwrap(),
-        Prepared::ApprovalRequired(_)
-    ));
 }
 
 #[test]
-fn an_approved_html_folder_renders_the_bytes_that_were_approved() {
+fn an_approved_html_folder_runs_the_bytes_that_were_approved() {
     let h = Html::new("html-approved");
     h.approve();
-    let (res, seen) = h.run(&h.req());
-    match res {
-        Ok(PosterOutcome::Rendered(p)) => assert_eq!((p.width, p.height), (4, 3)),
-        other => panic!("expected rendered, got {other:?}"),
-    }
-    assert!(h.marker().exists(), "the approved probe ran");
-    assert!(h.png().is_file());
-    let doc = seen.unwrap();
+    let jobs = h.prepared().unwrap().unwrap();
+    let j = &jobs[0];
     assert!(
-        doc.contains(&format!("<script>{PROBE_JS}</script>")),
-        "{doc}"
+        j.document.contains(&format!("<script>{PROBE_JS}</script>")),
+        "{}",
+        j.document
     );
     assert!(
-        doc.contains("connect-src 'none'"),
-        "a poster render never reaches the network: {doc}"
+        j.document.contains("connect-src 'none'"),
+        "a poster render never reaches the network"
     );
-    let j = match prepare(&h.cx, &h.req()).unwrap() {
-        Prepared::Job(j) => j,
-        Prepared::ApprovalRequired(a) => panic!("{a:?}"),
-    };
     assert_eq!(j.init["runtime"], HTML);
     assert_eq!(j.init["widgetId"], "fig-demo");
-    assert!(j.sources.is_empty() && j.expect.is_none());
-    assert!(j.dark_init.is_none(), "an html folder renders once");
+    assert!(j.sources.is_empty() && !j.exact);
+    assert_eq!(j.pair, None, "an html folder renders once");
+    assert_eq!(j.timeout_ms, CUSTOM_TIMEOUT_MS);
 }
 
 #[test]
@@ -576,121 +510,76 @@ fn an_edit_after_approval_stops_rendering_until_it_is_approved_again() {
     let h = Html::new("html-edited");
     h.approve();
     h.write("probe.js", "window.__probe='MARKER-RAN'; /* edited */");
-    let (res, seen) = h.run(&h.req());
-    let r = approval(&res);
     assert_eq!(
-        r.cause,
+        h.approval().cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
-    assert!(seen.is_none() && !h.marker().exists() && !h.png().exists());
     h.approve();
-    let (res, seen) = h.run(&h.req());
-    assert!(matches!(res, Ok(PosterOutcome::Rendered(_))), "{res:?}");
-    assert!(seen.unwrap().contains("/* edited */"));
-    assert!(h.marker().exists());
+    assert!(h.document().contains("/* edited */"));
     // Revoked: nothing runs, auto-approval included.
-    std::fs::remove_file(h.marker()).unwrap();
     h.decide(widget_approval::RuntimeDecision::Revoked);
-    let (res, seen) = h.run(&h.req());
     assert_eq!(
-        approval(&res).cause,
+        h.approval().cause,
         maleficium_events::WidgetApprovalCause::Revoked
     );
-    assert!(seen.is_none() && !h.marker().exists());
 }
 
 #[test]
-fn the_renderer_runs_the_snapshot_it_was_judged_on() {
+fn the_jobs_run_the_snapshot_it_was_judged_on() {
     let h = Html::new("html-snapshot");
     h.approve();
-    // The folder changes once the job is built: what runs is still the
-    // approved snapshot, never a second read.
-    let mut seen = None;
-    let res = run(&h.cx, &h.req(), |job| {
-        h.write("probe.js", "window.__probe='SWAPPED';");
-        seen = Some(job.document.clone());
-        Ok(data_url(&png(4, 3)))
-    });
-    assert!(matches!(res, Ok(PosterOutcome::Rendered(_))), "{res:?}");
-    let doc = seen.unwrap();
+    let (list, theme) = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
+    let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
+    let cache::Keyed::Key(key, judged) = cache::keyed(&h.cx, &h.id, main_tex(), w, &theme).unwrap()
+    else {
+        panic!("approved, keyed");
+    };
+    // The folder changes once it is judged: the jobs still run the approved
+    // snapshot, never a second read.
+    h.write("probe.js", "window.__probe='SWAPPED';");
+    let jobs = jobs(
+        &h.cx,
+        &h.id,
+        main_tex(),
+        (w, &theme),
+        &key,
+        judged.as_deref(),
+    )
+    .unwrap();
     assert!(
-        doc.contains("MARKER-RAN") && !doc.contains("SWAPPED"),
-        "{doc}"
+        jobs[0].document.contains("MARKER-RAN") && !jobs[0].document.contains("SWAPPED"),
+        "{}",
+        jobs[0].document
     );
-    // And the swapped folder is unapproved for the next render.
-    assert!(matches!(
-        h.run(&h.req()).0,
-        Ok(PosterOutcome::ApprovalRequired(_))
-    ));
-}
-
-#[test]
-fn a_request_for_another_digest_than_the_folder_has_is_refused() {
-    let h = Html::new("html-digest");
-    // Auto-approval covers the edit, but the request was made for the
-    // digest the cache key came from.
-    h.approve();
-    widget_approval::Writer(&h.cx)
-        .set_auto(&widget_approval::WidgetAutoApproveParams {
-            root_id: h.id.clone(),
-            on: true,
-        })
-        .unwrap();
-    let asked = h.digest();
-    h.write("probe.js", "window.__probe='MARKER-RAN'; /* later */");
-    let mut r = h.req();
-    r.digest = Some(asked);
-    let (res, seen) = h.run(&r);
-    assert!(res.unwrap_err().contains("changed since"), "refused");
-    assert!(seen.is_none() && !h.marker().exists());
-    // At the current digest, auto-approval lets it render.
-    r.digest = Some(h.digest());
-    assert!(matches!(h.run(&r).0, Ok(PosterOutcome::Rendered(_))));
-    // A digest on a first-party widget is a mistake, not ignored.
-    let mut m = req(&h.id, "fig-mesh", &h.out);
-    m.digest = Some("0".repeat(64));
-    assert!(
-        prepare(&h.cx, &m)
-            .unwrap_err()
-            .contains("custom widgets only")
-    );
+    // And the swapped folder is unapproved for the next pass.
+    h.approval();
 }
 
 #[test]
 fn auto_approval_never_covers_new_declared_origins_and_origins_stay_off() {
     let h = Html::new("html-origins");
-    widget_approval::Writer(&h.cx)
-        .set_auto(&widget_approval::WidgetAutoApproveParams {
-            root_id: h.id.clone(),
-            on: true,
-        })
-        .unwrap();
+    h.auto();
     // Never approved: auto mode does not cover a first run.
     assert_eq!(
-        approval(&h.run(&h.req()).0).cause,
+        h.approval().cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
     h.approve();
     h.write("probe.js", "window.__probe='MARKER-RAN'; /* edited */");
     // An edit without new origins: auto mode lets it run.
-    assert!(matches!(h.run(&h.req()).0, Ok(PosterOutcome::Rendered(_))));
-    std::fs::remove_file(h.marker()).unwrap();
+    assert!(h.document().contains("/* edited */"));
     h.write(
         "widget.json",
         r#"{"csp":{"connectDomains":["https://api.example.org"],"frameDomains":["https://embed.example.org"]}}"#,
     );
-    let (res, seen) = h.run(&h.req());
     assert_eq!(
-        approval(&res).cause,
+        h.approval().cause,
         maleficium_events::WidgetApprovalCause::DeclaredOriginsChanged
     );
-    assert!(seen.is_none() && !h.marker().exists());
     // The user approves it with its origins: a poster render still gets
     // none of them.
     h.approve();
-    let (res, seen) = h.run(&h.req());
-    assert!(matches!(res, Ok(PosterOutcome::Rendered(_))), "{res:?}");
-    let doc = seen.unwrap();
+    let doc = h.document();
     assert!(
         doc.contains("connect-src 'none'")
             && !doc.contains("api.example.org")
@@ -707,48 +596,31 @@ fn symlinks_special_files_and_oversize_folders_never_run() {
     h.approve();
     let demo = h.root.join("widgets/demo");
     std::os::unix::fs::symlink("/etc/hostname", demo.join("leak.txt")).unwrap();
-    let (res, seen) = h.run(&h.req());
-    assert!(res.unwrap_err().contains("symlink"));
-    assert!(seen.is_none() && !h.marker().exists());
+    assert!(h.prepared().unwrap_err().contains("symlink"));
     std::fs::remove_file(demo.join("leak.txt")).unwrap();
 
     let fifo = std::ffi::CString::new(demo.join("pipe").to_string_lossy().as_bytes()).unwrap();
     // SAFETY: a plain mkfifo on a path we own.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    let (res, seen) = h.run(&h.req());
-    assert!(res.unwrap_err().contains("not a regular file"));
-    assert!(seen.is_none() && !h.marker().exists());
+    assert!(h.prepared().unwrap_err().contains("not a regular file"));
     std::fs::remove_file(demo.join("pipe")).unwrap();
 
     std::fs::create_dir_all(demo.join("many")).unwrap();
     for i in 0..widget_approval::MAX_FILES {
         std::fs::write(demo.join(format!("many/{i}")), "").unwrap();
     }
-    let (res, seen) = h.run(&h.req());
-    assert!(res.unwrap_err().contains("more than"));
-    assert!(seen.is_none() && !h.marker().exists());
+    assert!(h.prepared().unwrap_err().contains("more than"));
     std::fs::remove_dir_all(demo.join("many")).unwrap();
 
     // Back as approved: it runs again.
-    assert!(matches!(h.run(&h.req()).0, Ok(PosterOutcome::Rendered(_))));
-    assert!(h.marker().exists());
+    assert!(h.document().contains("MARKER-RAN"));
 }
 
 #[test]
 fn first_party_runtime_widgets_render_without_any_approval() {
     let h = Html::new("html-exempt");
     for w in ["fig-mesh", "fig-chart"] {
-        let mut ran = false;
-        let res = run(&h.cx, &req(&h.id, w, &h.out), |job| {
-            ran = true;
-            let (pw, ph) = job.expect.unwrap_or((4, 3));
-            Ok(data_url(&png(pw, ph)))
-        });
-        assert!(ran, "{w}");
-        assert!(
-            matches!(res, Ok(PosterOutcome::Rendered(_))),
-            "{w}: {res:?}"
-        );
+        assert!(prepared(&h.cx, &h.id, w).unwrap().is_ok(), "{w}");
     }
 }
 
@@ -757,7 +629,6 @@ fn first_party_runtime_widgets_render_without_any_approval() {
 /// fig-chart as a custom widget on the heatmap sample, with no poster= of
 /// its own: the runtime may propose one. Mirrors the bundle tests' project.
 const HEAT_CUSTOM: &str = "widget|fig-chart|custom|heatmap@1|||house||primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
-const HEAT_POSTER: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
 const GRID: &str = "0,1,2,3,4,5\n1,2,3,4,5,4\n2,3,4,5,4,3\n3,4,5,4,3,2\n4,5,4,3,2,1\n";
 
 /// A real 8-bit RGB PNG: the top half one colour, the bottom half another
@@ -781,6 +652,31 @@ fn rgb_png(w: u32, h: u32, top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
     buf
 }
 
+fn copy_sample(to: &Path) {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples/heatmap@1");
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_sample_dir(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), &t).unwrap();
+        }
+    }
+}
+
+fn copy_sample_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let t = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_sample_dir(&e.path(), &t);
+        } else {
+            std::fs::copy(e.path(), &t).unwrap();
+        }
+    }
+}
+
 /// A custom widget project with its own approval store: the heatmap sample
 /// installed, its grid source present, fig-chart on `heat` (no poster=
 /// unless the line says so).
@@ -788,25 +684,24 @@ struct CustomRt {
     cx: Core,
     id: String,
     root: PathBuf,
-    out: PathBuf,
 }
 
 impl CustomRt {
     fn new(name: &str, heat: &str) -> Self {
         let cx = Core::with_dirs(dirs(name));
-        let (id, root, out) = project(&cx, name, "height=170.71652pt");
-        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-        let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
+        let (id, root) = project(&cx, name, "height=170.71652pt");
         let chart = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
-        assert!(side.contains(chart), "the fixture sidecar changed shape");
-        std::fs::write(o.outdir.join("main.mfw"), side.replace(chart, heat)).unwrap();
+        edit_sidecar(&cx, &id, chart, heat);
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::write(root.join("data/grid.csv"), GRID).unwrap();
         copy_sample(&root.join("runtimes/heatmap@1"));
-        CustomRt { cx, id, root, out }
+        CustomRt { cx, id, root }
     }
-    fn req(&self) -> PosterRequest {
-        req(&self.id, "fig-chart", &self.out)
+    fn prepared(&self) -> Result<Result<Vec<PosterJob>, ApprovalRequired>, String> {
+        prepared(&self.cx, &self.id, "fig-chart")
+    }
+    fn approval(&self) -> ApprovalRequired {
+        self.prepared().unwrap().unwrap_err()
     }
     fn check(&self) -> widget_approval::RuntimeChecked {
         widget_approval::Reader(&self.cx)
@@ -840,95 +735,48 @@ impl CustomRt {
     }
 }
 
-fn copy_sample(to: &Path) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples/heatmap@1");
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_sample_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), &t).unwrap();
-        }
-    }
-}
-
-fn copy_sample_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
-        let t = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_sample_dir(&e.path(), &t);
-        } else {
-            std::fs::copy(e.path(), &t).unwrap();
-        }
-    }
-}
-
 #[test]
 fn a_custom_widget_proposes_only_while_its_runtime_is_approved() {
     let c = CustomRt::new("custom-unapproved", HEAT_CUSTOM);
-    let mut ran = false;
-    let res = run(&c.cx, &c.req(), |_job| {
-        ran = true;
-        Ok(data_url(&png(4, 3)))
-    });
-    let r = approval(&res);
+    let r = c.approval();
     assert_eq!(r.widget, "fig-chart");
     assert_eq!(
         r.cause,
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
     assert_eq!(r.digest, c.check().snapshot.digest);
-    assert!(!ran, "the unapproved runtime ran");
-    assert!(!c.out.join("fig-chart.png").exists());
-    // prepare alone says the same and builds no job.
-    assert!(matches!(
-        prepare(&c.cx, &c.req()).unwrap(),
-        Prepared::ApprovalRequired(_)
-    ));
 }
 
 #[test]
 fn a_revoked_runtime_proposes_nothing() {
     let c = CustomRt::new("custom-revoked", HEAT_CUSTOM);
     c.decide(widget_approval::RuntimeDecision::Revoked);
-    let mut ran = false;
-    let res = run(&c.cx, &c.req(), |_job| {
-        ran = true;
-        Ok(data_url(&png(4, 3)))
-    });
-    let r = approval(&res);
-    assert_eq!(r.cause, maleficium_events::WidgetApprovalCause::Revoked);
-    assert!(!ran && !c.out.join("fig-chart.png").exists());
+    assert_eq!(
+        c.approval().cause,
+        maleficium_events::WidgetApprovalCause::Revoked
+    );
 }
 
 #[test]
 fn a_missing_runtime_is_an_error_not_a_proposal() {
     let cx = Core::default();
-    let (id, _root, out) = project(&cx, "custom-missing", "height=170.71652pt");
-    let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-    let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
-    std::fs::write(
-        o.outdir.join("main.mfw"),
-        side.replace(
-            "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart",
-            "widget|fig-chart|custom|nope@1|||house||primary=data/grid.csv|height=142.26378pt|Ablation chart",
-        ),
-    )
-    .unwrap();
-    let e = run(&cx, &req(&id, "fig-chart", &out), |_job| Ok(String::new())).unwrap_err();
+    let (id, _root) = project(&cx, "custom-missing", "height=170.71652pt");
+    edit_sidecar(
+        &cx,
+        &id,
+        "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart",
+        "widget|fig-chart|custom|nope@1|||house||primary=data/grid.csv|height=142.26378pt|Ablation chart",
+    );
+    let e = prepared(&cx, &id, "fig-chart").unwrap_err();
     assert!(e.contains("not installed"), "{e}");
-    assert!(!out.join("fig-chart.png").exists());
 }
 
 #[test]
 fn an_invalid_runtime_is_an_error() {
     let c = CustomRt::new("custom-invalid", HEAT_CUSTOM);
     c.set_licence("\"MIT-0\"", "\"GPL-3.0\"");
-    let e = run(&c.cx, &c.req(), |_job| Ok(String::new())).unwrap_err();
-    assert!(e.contains("is invalid"), "{e}");
-    assert!(!c.out.join("fig-chart.png").exists());
+    let e = c.prepared().unwrap_err();
+    assert!(e.contains("GPL-3.0"), "{e}");
 }
 
 #[test]
@@ -938,172 +786,81 @@ fn a_licence_change_after_approval_asks_again() {
     // MIT and Apache-2.0 are both allowlisted: the package stays valid,
     // but the verdict lapses until the user allows the new licence.
     c.set_licence("\"MIT-0\"", "\"Apache-2.0\"");
-    let mut ran = false;
-    let res = run(&c.cx, &c.req(), |_job| {
-        ran = true;
-        Ok(String::new())
-    });
-    let r = approval(&res);
     assert_eq!(
-        r.cause,
+        c.approval().cause,
         maleficium_events::WidgetApprovalCause::LicenseOrVendoredChanged
     );
-    assert!(!ran, "the licence-changed runtime ran");
-    assert!(!c.out.join("fig-chart.png").exists());
 }
 
 #[test]
-fn an_approved_runtime_renders_the_judged_bytes_in_both_modes() {
+fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
     let c = CustomRt::new("custom-approved", HEAT_CUSTOM);
     c.decide(widget_approval::RuntimeDecision::Approved);
-    let light = rgb_png(4, 3, [200, 10, 10], [10, 10, 200]);
-    let dark = rgb_png(4, 3, [10, 10, 200], [200, 10, 10]);
-    let mut modes = Vec::new();
-    let res = run(&c.cx, &c.req(), |job| {
-        modes.push(job.init["theme"]["mode"].as_str().unwrap().to_string());
-        if modes.len() == 1 {
-            assert!(
-                job.dark_init.is_some(),
-                "the light run carries its dark twin"
-            );
-        } else {
-            assert!(job.dark_init.is_none(), "the dark run is a single shot");
-        }
-        let bytes = if job.init["theme"]["mode"] == "light" {
-            &light
-        } else {
-            &dark
-        };
-        Ok(data_url(bytes))
-    });
-    match res {
-        Ok(PosterOutcome::Rendered(p)) => assert_eq!((p.width, p.height), (4, 3)),
-        other => panic!("expected rendered, got {other:?}"),
-    }
-    assert_eq!(modes, ["light", "dark"], "the proposal runs once per mode");
-    assert_eq!(std::fs::read(c.out.join("fig-chart.png")).unwrap(), light);
-    // The job the renderer ran: the judged snapshot's files folded (the
-    // package's own page), core-built inits in each mode, the bound source
-    // as bytes beside the init (never inside it).
-    let job = match prepare(&c.cx, &c.req()).unwrap() {
-        Prepared::Job(j) => j,
-        Prepared::ApprovalRequired(a) => panic!("expected a job, got {a:?}"),
+    let jobs = c.prepared().unwrap().unwrap();
+    let [light, dark] = jobs.as_slice() else {
+        panic!("a proposal is a light and a dark job: {jobs:?}");
     };
-    assert!(
-        job.document.contains("Heatmap"),
-        "the package's page is the document"
+    assert_eq!(
+        (light.pair, dark.pair),
+        (Some(Mode::Light), Some(Mode::Dark))
     );
-    assert_eq!(job.init["theme"]["mode"], "light");
-    let dark_init = job
-        .dark_init
-        .clone()
-        .expect("a proposal carries its dark init");
-    assert_eq!(dark_init["theme"]["mode"], "dark");
+    assert_eq!(light.init["theme"]["mode"], "light");
+    assert_eq!(dark.init["theme"]["mode"], "dark");
     assert_ne!(
-        job.init["theme"]["tokens"], dark_init["theme"]["tokens"],
+        light.init["theme"]["tokens"], dark.init["theme"]["tokens"],
         "the two modes answer different tokens"
     );
-    assert_eq!(job.init["runtime"], "heatmap@1");
-    assert_eq!(job.init["options"]["scheme"], "div");
+    assert_eq!(light.key, dark.key);
+    assert_eq!(light.document, dark.document);
+    assert!(
+        light.document.contains("Heatmap"),
+        "the package's page is the document"
+    );
+    assert_eq!(light.init["runtime"], "heatmap@1");
+    assert_eq!(light.init["options"]["scheme"], "div");
     assert_eq!(
-        job.init["sources"]["data"]["sha256"],
+        light.init["sources"]["data"]["sha256"],
         Value::from(sha_of(GRID.as_bytes()))
     );
-    let init_text = serde_json::to_string(&job.init).unwrap();
+    let init_text = serde_json::to_string(&light.init).unwrap();
     assert!(
         !init_text.contains("bytes"),
         "source bytes never ride the init"
     );
-    assert_eq!(job.sources.len(), 1);
-    assert_eq!(job.sources[0].key, "data");
-    assert_eq!(job.sources[0].bytes, GRID.as_bytes());
-    assert!(job.expect.is_none());
-}
-
-#[test]
-fn a_custom_widget_with_its_own_poster_still_gates_the_render() {
-    // D1: an explicit poster= wins the picture, but author code still runs
-    // only while approved.
-    let c = CustomRt::new("custom-explicit", HEAT_POSTER);
-    let res = run(&c.cx, &c.req(), |_job| Ok(String::new()));
-    let r = approval(&res);
     assert_eq!(
-        r.cause,
-        maleficium_events::WidgetApprovalCause::NeverApproved
+        light.sources,
+        vec![("data".to_string(), GRID.as_bytes().to_vec())]
     );
-    c.decide(widget_approval::RuntimeDecision::Approved);
-    assert!(matches!(
-        prepare(&c.cx, &c.req()).unwrap(),
-        Prepared::Job(_)
-    ));
-}
-
-#[test]
-fn a_digest_the_runtime_no_longer_has_is_refused() {
-    let c = CustomRt::new("custom-stale", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Approved);
-    let at = c.check().snapshot.digest;
-    std::fs::write(
-        c.root.join("runtimes/heatmap@1/index.html"),
-        std::fs::read_to_string(c.root.join("runtimes/heatmap@1/index.html")).unwrap()
-            + "<!-- edit -->",
-    )
-    .unwrap();
-    let mut r = c.req();
-    r.digest = Some(at);
-    let e = run(&c.cx, &r, |_job| Ok(String::new())).unwrap_err();
-    assert!(e.contains("changed since"), "{e}");
-    assert!(!c.out.join("fig-chart.png").exists());
-}
-
-fn pair_job(dir: &Path, expect: Option<(u32, u32)>) -> PosterJob {
-    PosterJob {
-        widget_id: "w".into(),
-        document: String::new(),
-        init: Value::Null,
-        dark_init: None,
-        sources: vec![],
-        frame: (4, 3),
-        expect,
-        seek: false,
-        timeout: Duration::from_secs(1),
-        out: dir.join("w.png"),
-    }
+    assert!(!light.exact);
+    assert_eq!(light.timeout_ms, CUSTOM_TIMEOUT_MS);
 }
 
 #[test]
 fn proposals_must_be_sane_non_blank_pngs_that_answer_the_theme() {
-    let dir = crate::test_scratch::dir("poster-pair");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let job = pair_job(&dir, None);
+    let job = PosterJob {
+        pair: Some(Mode::Light),
+        ..test_job(false)
+    };
     let red = rgb_png(4, 3, [200, 10, 10], [200, 10, 10]);
     let split = rgb_png(4, 3, [200, 10, 10], [10, 10, 200]);
     let other = rgb_png(4, 3, [10, 10, 200], [200, 10, 10]);
-    let e = finish_pair(&job, &data_url(b"not a png at all"), &data_url(&split)).unwrap_err();
+    let e = finish_pair(&job, b"not a png at all", &split).unwrap_err();
     assert!(e.contains("light snapshot is not a PNG"), "{e}");
-    let e = finish_pair(&job, &data_url(&red), &data_url(&split)).unwrap_err();
+    let e = finish_pair(&job, &red, &split).unwrap_err();
     assert!(e.contains("light snapshot is blank"), "{e}");
-    let e = finish_pair(&job, &data_url(&split), &data_url(&red)).unwrap_err();
+    let e = finish_pair(&job, &split, &red).unwrap_err();
     assert!(e.contains("dark snapshot is blank"), "{e}");
-    let e = finish_pair(&job, &data_url(&split), &data_url(&split)).unwrap_err();
+    let e = finish_pair(&job, &split, &split).unwrap_err();
     assert!(e.contains("match"), "{e}");
     let wide = rgb_png(4097, 1, [1, 2, 3], [1, 2, 3]);
-    let e = finish_pair(&job, &data_url(&wide), &data_url(&other)).unwrap_err();
+    let e = finish_pair(&job, &wide, &other).unwrap_err();
     assert!(e.contains("4097x1"), "{e}");
-    let sized = pair_job(&dir, Some((4, 3)));
+    let sized = PosterJob {
+        exact: true,
+        ..job.clone()
+    };
     let big = rgb_png(5, 3, [200, 10, 10], [10, 10, 200]);
-    let e = finish_pair(&sized, &data_url(&big), &data_url(&other)).unwrap_err();
+    let e = finish_pair(&sized, &big, &other).unwrap_err();
     assert!(e.contains("is 5x3, expected 4x3"), "{e}");
-    assert!(!job.out.exists(), "a refused proposal writes nothing");
-    let r = finish_pair(&job, &data_url(&split), &data_url(&other)).unwrap();
-    assert_eq!((r.width, r.height), (4, 3));
-    assert_eq!(
-        std::fs::read(&job.out).unwrap(),
-        split,
-        "the light one is the poster"
-    );
-    assert_eq!(r.sha256, sha_of(&split));
-    assert!(!dir.join("w.png.part").exists());
-    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(finish_pair(&job, &split, &other).unwrap(), (4, 3));
 }

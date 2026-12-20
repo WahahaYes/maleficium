@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use tauri::Manager;
 
 mod article;
@@ -16,13 +17,12 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
-        // to them.
+        // to them. Posters render in this binary's `--render-posters` child.
         .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
             dirs: maleficium_core::app_dirs(),
             engine: maleficium_core::EngineCfg::from_env(),
+            poster_exe: std::env::current_exe().ok(),
         }))
-        .manage(poster::Renders::default())
-        .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
         .setup(|app| {
             // The editor window from the config: it loads no widget or
@@ -30,10 +30,6 @@ pub fn run() -> tauri::Result<()> {
             for win in app.webview_windows().values() {
                 speculative::off(win);
             }
-            // Compiles render missing auto-posters in this process.
-            let renderer = commands::poster::AppRenderer(app.handle().clone());
-            app.state::<maleficium_core::Core>()
-                .set_poster_renderer(std::sync::Arc::new(renderer));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -42,7 +38,6 @@ pub fn run() -> tauri::Result<()> {
             commands::compile::compile_tex,
             commands::compile::cancel_compile,
             commands::preview::preview_in_browser,
-            commands::poster::render_poster,
             commands::widget_approval::auto_approve,
             commands::widget_approval::runtime_decide,
             commands::widget_approval::runtime_forget,
@@ -60,57 +55,52 @@ pub fn run() -> tauri::Result<()> {
     Ok(())
 }
 
-/// `maleficium --render-posters <project root>`: renders posters with no
-/// editor window. Reads one JSON request per stdin line (`mainRel`,
-/// `widgetId`, `outPath`, optional `timeoutMs` and `digest`, against the
-/// given root), writes one JSON result per stdout line (`{"ok":true,
-/// "result":...}` with the outcome: `status` `rendered` and the written
-/// poster, or `approval_required` for a custom runtime the user has not
-/// approved, which ran nothing; or `{"ok":false,"error":...}`), and exits
-/// at end of input: 0 when every request rendered, 1 otherwise.
-pub fn render_posters(root: &str) -> anyhow::Result<i32> {
-    use maleficium_core::widgets::poster::{PosterOutcome, PosterRequest};
-    use std::io::{BufRead, Write};
-    const ROOT_ID: &str = "project";
-    let cx = maleficium_core::Core::new(maleficium_core::CoreConfig::from_env());
-    maleficium_core::fs::grant_root(&cx, ROOT_ID, root).map_err(anyhow::Error::msg)?;
+/// `maleficium --render-posters --webview-dir <dir>`: the poster child.
+/// Reads one JSON `PosterJob` per stdin line, renders it in a hidden window
+/// whose webview keeps its data in `webview_dir`, and writes one
+/// `PosterReply` per stdout line, in order; exits once stdin closes. With no
+/// display it renders nothing and answers every job with why.
+pub fn render_posters(webview_dir: std::path::PathBuf) -> anyhow::Result<()> {
+    use maleficium_core::widgets::poster::cache::{NO_DISPLAY, display_available};
+    use maleficium_core::widgets::poster::{PosterJob, PosterReply};
+    use std::io::BufRead;
+    if !display_available() {
+        for line in std::io::stdin().lock().lines() {
+            let line = line?;
+            if !line.trim().is_empty() {
+                let widget = serde_json::from_str::<PosterJob>(&line).map(|j| j.widget);
+                answer(&PosterReply::of(
+                    &widget.unwrap_or_default(),
+                    Err(NO_DISPLAY.to_string()),
+                ));
+            }
+        }
+        return Ok(());
+    }
     let mut ctx = context();
     // No editor window: every window here is a poster render.
     ctx.config_mut().app.windows.clear();
-    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let seen = failed.clone();
     let app = tauri::Builder::default()
-        .manage(cx.clone())
-        .manage(poster::Renders::default())
+        .manage(poster::Renders::new(webview_dir))
         .register_asynchronous_uri_scheme_protocol(poster::SCHEME, poster::protocol)
         .setup(move |app| {
+            // No Dock icon per compile.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let stdin = std::io::stdin();
-                for line in stdin.lock().lines() {
+                for line in std::io::stdin().lock().lines() {
                     let Ok(line) = line else { break };
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let res = serde_json::from_str::<serde_json::Value>(&line)
-                        .map_err(|e| format!("bad request line: {e}"))
-                        .and_then(|mut v| {
-                            v["rootId"] = ROOT_ID.into();
-                            let req = serde_json::from_value::<PosterRequest>(v)
-                                .map_err(|e| format!("bad request: {e}"))?;
-                            commands::poster::run_here(&handle, &cx, &req)
-                        });
-                    if !matches!(res, Ok(PosterOutcome::Rendered(_))) {
-                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    let out = match res {
-                        Ok(r) => serde_json::json!({ "ok": true, "result": r }),
-                        Err(e) => serde_json::json!({ "ok": false, "error": e }),
-                    };
-                    let mut o = std::io::stdout().lock();
-                    let _ = writeln!(o, "{out}");
-                    // necro-allow rust/swallowed-error: stdout is the parent's pipe; a failed flush means the parent stopped reading and no longer waits for this answer
-                    let _ = o.flush();
+                    answer(&match serde_json::from_str::<PosterJob>(&line) {
+                        Ok(job) => {
+                            let widget = job.widget.clone();
+                            PosterReply::of(&widget, poster::render(&handle, Arc::new(job)))
+                        }
+                        Err(e) => PosterReply::of("", Err(format!("bad job line: {e}"))),
+                    });
                 }
                 handle.exit(0);
             });
@@ -128,5 +118,14 @@ pub fn render_posters(root: &str) -> anyhow::Result<i32> {
             api.prevent_exit();
         }
     });
-    Ok(i32::from(seen.load(std::sync::atomic::Ordering::Relaxed)))
+    Ok(())
+}
+
+/// Writes one reply line to stdout, the parent's pipe.
+fn answer(reply: &maleficium_core::widgets::poster::PosterReply) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{}", serde_json::to_string(reply).unwrap_or_default());
+    // necro-allow rust/swallowed-error: stdout is the parent's pipe; a failed flush means the parent stopped reading and no longer waits for this answer
+    let _ = o.flush();
 }

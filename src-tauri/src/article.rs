@@ -29,7 +29,7 @@ pub fn protocol<R: Runtime>(
     ctx: UriSchemeContext<'_, R>,
     req: Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
-    if ctx.webview_label().starts_with(crate::poster::LABEL_PREFIX) || req.method() != "GET" {
+    if req.method() != "GET" {
         return reply(404, "text/plain", Vec::new());
     }
     let token = req.uri().path().trim_start_matches('/');

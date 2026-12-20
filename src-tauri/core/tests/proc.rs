@@ -55,7 +55,7 @@ fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
         Path::new(FAKE),
         r#"[{"out": "one"}, {"err": "two"}, {"error": "no poster"}, {"exit": 3}]"#,
     );
-    spec.stdin = Some(b"{\"widgetId\": \"w\"}\n".to_vec());
+    spec.stdin = Some(b"{\"widget\": \"w\"}\n".to_vec());
     let (ended, lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
     let Ended::Exited(status) = ended else {
         panic!("{ended:?}");
@@ -74,7 +74,7 @@ fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
     let answer: serde_json::Value = serde_json::from_str(out[1]).unwrap();
     assert_eq!(
         answer,
-        serde_json::json!({"ok": false, "error": "no poster"})
+        serde_json::json!({"widget": "w", "error": "no poster"})
     );
 }
 

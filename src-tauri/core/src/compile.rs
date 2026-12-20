@@ -879,7 +879,10 @@ mod tests {
             ("models/mesh.glb", POSTER_GLB),
             ("charts/ablation.vl.json", POSTER_SPEC),
             ("widgets/demo/index.html", b"<p>hi</p>"),
-            ("fake-engine.jsonl", br#"{"compile": [{"exit": 0}]}"#),
+            (
+                "fake-engine.jsonl",
+                b"{\"compile\": [{\"exit\": 0}]}\n{\"render-posters\": [{\"hang\": \"pipes-open\"}]}",
+            ),
         ] {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -899,88 +902,20 @@ mod tests {
         (id, root)
     }
 
-    /// A poster phase that only a cancel ends early.
-    struct SlowPoster {
-        entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
-        exit: Mutex<String>,
-    }
-
-    impl SlowPoster {
-        fn new() -> (Self, std::sync::mpsc::Receiver<()>) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            (
-                SlowPoster {
-                    entered: Mutex::new(Some(tx)),
-                    exit: Mutex::new(String::new()),
-                },
-                rx,
-            )
-        }
-    }
-
-    impl crate::widgets::poster::cache::PosterRenderer for SlowPoster {
-        fn render(
-            &self,
-            _cx: &Core,
-            reqs: &[crate::widgets::poster::PosterRequest],
-        ) -> Vec<Result<crate::widgets::poster::PosterOutcome, String>> {
-            reqs.iter()
-                .map(|_| Err(String::from("slow poster: no cancel handle")))
-                .collect()
-        }
-
-        fn render_cancel(
-            &self,
-            _cx: &Core,
-            reqs: &[crate::widgets::poster::PosterRequest],
-            cancel: &CancelToken,
-        ) -> Vec<Result<crate::widgets::poster::PosterOutcome, String>> {
-            if let Some(tx) = self.entered.lock().unwrap().take() {
-                let _ = tx.send(());
-            }
-            let start = std::time::Instant::now();
-            while !cancel.is_cancelled() && start.elapsed() < std::time::Duration::from_secs(30) {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            if cancel.is_cancelled() {
-                *self.exit.lock().unwrap() = String::from("cancelled");
-                return reqs
-                    .iter()
-                    .map(|_| Err(String::from("compile cancelled")))
-                    .collect();
-            }
-            *self.exit.lock().unwrap() = String::from("finished");
-            reqs.iter()
-                .map(|r| {
-                    std::fs::write(&r.out_path, b"\x89PNG slow").map_err(|e| e.to_string())?;
-                    Ok(crate::widgets::poster::PosterOutcome::Rendered(
-                        crate::widgets::poster::PosterRendered {
-                            widget_id: r.widget_id.clone(),
-                            path: r.out_path.clone(),
-                            width: 4,
-                            height: 3,
-                            sha256: String::new(),
-                        },
-                    ))
-                })
-                .collect()
-        }
-    }
-
     /// A cancel in the poster phase is accepted and runs no engine: the job
     /// settles cancelled, and the fake engine never counted a run.
     #[test]
     fn cancel_in_the_poster_window_runs_no_engine() {
         let cx = &fake_core();
         let (id, root) = poster_project(cx, "window");
-        let (poster, entered) = SlowPoster::new();
-        let poster = Arc::new(poster);
-        cx.set_poster_renderer(poster.clone());
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
-        entered
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("the worker reached its poster phase");
+        // The poster child (the fake, hanging) has started.
+        let started = root.join("fake-engine.count-render-posters");
+        while !started.exists() && t0.elapsed() < std::time::Duration::from_secs(30) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(started.exists(), "the worker reached its poster phase");
         assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
         let mut rec = poll(cx, &job, 5).unwrap();
         while rec.status == JobStatus::Running && t0.elapsed() < std::time::Duration::from_secs(30)
@@ -991,7 +926,6 @@ mod tests {
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert!(rec.pdf_url.is_none());
         assert_eq!(rec.log, "compile cancelled");
-        assert_eq!(poster.exit.lock().unwrap().as_str(), "cancelled");
         assert!(!root.join("fake-engine.count-compile").exists());
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(30),
@@ -1013,6 +947,7 @@ mod tests {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
             },
+            poster_exe: Some(crate::testing::fake_engine()),
         })
     }
 

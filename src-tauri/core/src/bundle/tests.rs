@@ -2930,49 +2930,37 @@ fn pair_png(top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
     buf
 }
 
-/// A poster renderer that lands an approved custom runtime's proposal: the
-/// light snapshot on the first run, the dark one on the second.
-struct Proposer {
-    light: Vec<u8>,
-    dark: Vec<u8>,
-}
-
-impl crate::widgets::poster::cache::PosterRenderer for Proposer {
-    fn render(
-        &self,
-        cx: &Core,
-        reqs: &[crate::widgets::poster::PosterRequest],
-    ) -> Vec<Result<crate::widgets::poster::PosterOutcome, String>> {
-        reqs.iter()
-            .map(|r| {
-                crate::widgets::poster::run(cx, r, |job| {
-                    use base64::Engine;
-                    let bytes = if job.dark_init.is_some() {
-                        &self.light
-                    } else {
-                        &self.dark
-                    };
-                    Ok(format!(
-                        "data:image/png;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(bytes)
-                    ))
-                })
-            })
-            .collect()
-    }
-}
-
-/// The compile's poster pass over a custom project with the proposer
-/// installed. Returns the lines it said.
+/// The compile's poster pass over a custom project, its poster child the
+/// fake engine answering the proposal with `light`, then `dark`. Returns
+/// the lines it said.
 fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
-    c.p.cx.set_poster_renderer(std::sync::Arc::new(Proposer {
-        light: light.to_vec(),
-        dark: dark.to_vec(),
-    }));
-    let mut lines = Vec::new();
-    crate::widgets::poster::cache::before_compile(&c.p.cx, &c.p.id, main_tex(), &mut |l| {
-        lines.push(l)
+    let cx = Core::new(crate::CoreConfig {
+        dirs: c.p.cx.dirs().clone(),
+        engine: crate::EngineCfg::default(),
+        poster_exe: Some(crate::testing::fake_engine()),
     });
+    crate::fs::grant_root(&cx, &c.p.id, &c.p.root.to_string_lossy()).unwrap();
+    let files = [
+        ("light.png", light),
+        ("dark.png", dark),
+        (
+            "fake-engine.jsonl",
+            br#"{"render-posters": [{"png": "light.png"}, {"png": "dark.png"}]}"#,
+        ),
+    ];
+    for (name, bytes) in files {
+        std::fs::write(c.p.root.join(name), bytes).unwrap();
+    }
+    let mut lines = Vec::new();
+    crate::widgets::poster::cache::before_compile(&cx, &c.p.id, main_tex(), &mut |l| lines.push(l));
+    for name in [
+        "light.png",
+        "dark.png",
+        "fake-engine.jsonl",
+        "fake-engine.count-render-posters",
+    ] {
+        let _ = std::fs::remove_file(c.p.root.join(name));
+    }
     lines
 }
 

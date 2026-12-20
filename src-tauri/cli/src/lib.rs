@@ -25,7 +25,7 @@ pub enum Entry {
 const APP_USAGE: &str = "\
 usage: maleficium                          open the editor
        maleficium [options] --mcp          serve MCP over stdio
-       maleficium --render-posters <root>  render posters over stdin/stdout
+       maleficium --render-posters --webview-dir <dir>  the poster child: jobs over stdin/stdout
        maleficium [options] export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]
        maleficium --version                print the version
        maleficium --help                   print this help
@@ -60,8 +60,9 @@ impl Options {
         self.data_dir.is_none() && self.engine.is_none() && self.dumps.is_none()
     }
 
-    /// The environment's config with these options over it.
-    fn config(self) -> CoreConfig {
+    /// The environment's config with these options over it, the poster
+    /// child being `entry`'s app binary.
+    fn config(self, entry: Entry) -> CoreConfig {
         let env = EngineCfg::from_env();
         CoreConfig {
             dirs: maleficium_core::os_dirs(self.data_dir.as_deref()),
@@ -70,7 +71,22 @@ impl Options {
                 dumps: self.dumps.or(env.dumps),
                 precheck: None,
             },
+            poster_exe: poster_exe(entry),
         }
+    }
+}
+
+/// The app binary that renders posters: `maleficium` itself, or the one
+/// beside `maleficium-cli`; none when `maleficium-cli` stands alone.
+fn poster_exe(entry: Entry) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    match entry {
+        Entry::App => Some(exe),
+        Entry::Cli => Some(
+            exe.parent()?
+                .join(format!("maleficium{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .filter(|p| p.is_file()),
     }
 }
 
@@ -149,8 +165,8 @@ fn dispatch(
         return Ok(ExitCode::from(2));
     }
     match mode.as_ref() {
-        "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config()))?,
-        "export" => export::export_cli(args, options.config())?,
+        "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config(entry)))?,
+        "export" => export::export_cli(args, options.config(entry))?,
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,
         other => {
@@ -245,7 +261,12 @@ mod tests {
             engine: Some(PathBuf::from("/e")),
             dumps: Some(PathBuf::from("/u")),
         }
-        .config();
+        .config(Entry::App);
+        assert_eq!(
+            cfg.poster_exe,
+            std::env::current_exe().ok(),
+            "the app renders its own posters"
+        );
         assert_eq!(
             cfg.dirs,
             maleficium_core::Dirs::under(std::path::Path::new("/d"))
