@@ -1,30 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { compileLogText, compileLogTitle, missingLine, type CompileResult } from './compile';
+import { compileLogText, compileLogTitle, missingLine, refusedOutcome } from './compile';
+import type { CompileOutcome } from './generated/api';
 import { emit } from './events';
 import { parseEventLog, eventsFor, serializeEvent } from './eventlog';
 import { setEventTransport, createLocalTransport, transport } from './event-transport';
 
-const DRIFTED_RUN: CompileResult = {
-  ok: true,
-  pdfUrl: '/paper/out.pdf',
-  log: '',
+const CLEAN_RUN: CompileOutcome = {
+  ...refusedOutcome(''),
+  status: 'success',
   failure: null,
-  missing: { reason: 'bundle-changed' },
-  approvals: [],
+  pdfPath: '/paper/out.pdf',
 };
 
-const CLEAN_RUN: CompileResult = {
-  ok: true,
-  pdfUrl: '/paper/out.pdf',
-  log: '',
-  failure: null,
-  missing: null,
-  approvals: [],
-};
+const DRIFTED_RUN: CompileOutcome = { ...CLEAN_RUN, missing: { reason: 'bundle-changed' } };
 
 describe('bundle drift is loud', () => {
   it('ranks a drifted missing event as an error even beside a pdf', () => {
-    const line = missingLine(DRIFTED_RUN.missing!, DRIFTED_RUN.ok);
+    const line = missingLine(DRIFTED_RUN.missing!, true);
     expect(line).not.toBeNull();
     expect(line!.kind).toBe('error');
     expect(line!.message).toMatch(/may not match/i);
@@ -46,14 +38,7 @@ describe('bundle drift is loud', () => {
   });
 
   it('keeps the failure message as the line', () => {
-    const failed: CompileResult = {
-      ok: false,
-      pdfUrl: null,
-      log: 'bundled tectonic failed: boom',
-      failure: 'engine-error',
-      missing: null,
-      approvals: [],
-    };
+    const failed = refusedOutcome('bundled tectonic failed: boom');
     expect(compileLogText(failed, 'main.tex')).toBe('bundled tectonic failed: boom');
     const text = compileLogText({ ...failed, missing: { reason: 'bundle-changed' } }, 'main.tex');
     expect(text).toMatch(/may not match/i);
@@ -70,7 +55,7 @@ describe('bundle drift is loud', () => {
   it('leaves a drifted run loud in the event log', () => {
     setEventTransport(createLocalTransport());
     try {
-      const drift = missingLine(DRIFTED_RUN.missing!, DRIFTED_RUN.ok)!;
+      const drift = missingLine(DRIFTED_RUN.missing!, true)!;
       emit({
         scope: 'compile',
         kind: drift.kind,
@@ -94,6 +79,6 @@ describe('bundle drift is loud', () => {
   });
 
   it('leaves no drift trace for a clean run', () => {
-    expect(missingLine(CLEAN_RUN.missing, CLEAN_RUN.ok)).toBeNull();
+    expect(missingLine(CLEAN_RUN.missing, true)).toBeNull();
   });
 });

@@ -7,7 +7,6 @@
 // in it depends on render state.
 
 import { blocked, type ActionGroups } from './actionGroups';
-import { cancelCompile } from './compile';
 import type { MenuContext } from './commands';
 import { emitFailure } from './events';
 import { baseName } from './paths';
@@ -600,10 +599,12 @@ export const COMMANDS = [
     group: 'compile',
     label: 'Cancel Compile',
     enabled: (ctx) => ctx.compiling,
-    run: () => {
-      void cancelCompile().catch((e) =>
-        emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
-      );
+    run: (g) => {
+      void g.compile
+        .cancel()
+        .catch((e) =>
+          emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
+        );
     },
   },
   {

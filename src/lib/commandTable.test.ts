@@ -1,13 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./events', () => ({ emit: vi.fn(), emitFailure: vi.fn() }));
-vi.mock('./compile', () => ({ cancelCompile: vi.fn(() => Promise.resolve()) }));
 vi.mock('./recentProjects', () => ({ pruneRecentProjects: vi.fn() }));
 
 import { fakeGroups } from './actionGroups.fake';
 import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
-import { cancelCompile } from './compile';
 import { emit, emitFailure } from './events';
 import { chordCommand, chordLabel, currentPlatform, gestures, shortcutRows } from './keymap';
 import { pruneRecentProjects } from './recentProjects';
@@ -166,7 +164,7 @@ describe('command table', () => {
       ['appearance.settings', ({ g }) => g.dialogs.show, ['settings']],
       ['tools.compile', ({ g }) => g.compile.compile, []],
       ['tools.compile-file', ({ g }) => g.compile.handleCompileFile, ['/p/a.tex']],
-      ['tools.cancel', () => cancelCompile, []],
+      ['tools.cancel', ({ g }) => g.compile.cancel, []],
       ['tools.auto-compile', ({ g }) => g.compile.setAutoCompile, [false]],
       ['tools.precheck-warnings', ({ g }) => g.compile.openPrecheck, []],
       ['tools.forward-sync', ({ g }) => g.compile.forwardSync, []],
@@ -217,8 +215,9 @@ describe('command table', () => {
 
   it('reports a Cancel Compile that fails', async () => {
     const failure = new Error('gone');
-    vi.mocked(cancelCompile).mockRejectedValueOnce(failure);
-    run('tools.cancel');
+    const fake = fakeGroups();
+    vi.mocked(fake.g.compile.cancel).mockRejectedValueOnce(failure);
+    run('tools.cancel', fake);
     await vi.waitFor(() => expect(emitFailure).toHaveBeenCalledOnce());
     expect(vi.mocked(emitFailure).mock.calls[0]).toEqual([
       'compile',

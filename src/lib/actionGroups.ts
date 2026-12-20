@@ -62,9 +62,10 @@ export interface ActionGroups {
     pickSection: (line: number) => void;
     togglePick: (line: number) => void;
   };
-  /** useCompileRunner plus the preview's SyncTeX and zoom. */
+  /** useCompile plus the preview's SyncTeX and zoom. */
   compile: {
     compile: Run;
+    cancel: () => Promise<void>;
     handleCompileFile: (path: string) => unknown;
     openPrecheck: Run;
     autoCompile: boolean;

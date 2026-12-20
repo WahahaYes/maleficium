@@ -1,8 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-import { invoke } from '@tauri-apps/api/core';
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage: (e: unknown) => void = () => {};
+  },
+}));
+import { invoke, type Channel } from '@tauri-apps/api/core';
 import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
-import { exportBundle, previewInBrowser } from './compile';
+import { compileJob, exportBundle, previewInBrowser, refusedOutcome } from './compile';
+import type { JobUpdate, SessionEvent } from './generated/api';
 
 describe('main-file adapter', () => {
   it('resolves through the core contract', async () => {
@@ -78,5 +84,46 @@ describe('preview in browser', () => {
     });
     vi.mocked(invoke).mockRejectedValueOnce('main.tex has no compiled pdf');
     await expect(previewInBrowser('1a2b3c4d', 'main.tex')).rejects.toMatch(/compiled pdf/);
+  });
+});
+
+describe('compile job adapter', () => {
+  it('follows its own job to the outcome, even one that ends before the start answers', async () => {
+    let channel: Channel<SessionEvent> | null = null;
+    const event = (job: string, update: JobUpdate): SessionEvent => ({
+      event: 'job',
+      job,
+      kind: 'compile',
+      root: '1a2b3c4d',
+      main: 'main.tex',
+      actor: 'user',
+      update,
+    });
+    const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
+    vi.mocked(invoke).mockImplementation((cmd, args) => {
+      if (cmd === 'subscribe') {
+        channel = (args as { channel: Channel<SessionEvent> }).channel;
+        return Promise.resolve(null);
+      }
+      // The job runs to its end before its start answers.
+      const send = (e: SessionEvent) => channel!.onmessage(e);
+      send(event('job-2', { kind: 'line', stream: 'stdout', text: 'other' }));
+      send(event('job-1', { kind: 'line', stream: 'stdout', text: 'mine' }));
+      send(event('job-1', { kind: 'done', ...outcome }));
+      return Promise.resolve({
+        op: 'compileStart',
+        result: { job: 'job-1', joined: false, prechecks: [] },
+      });
+    });
+    const lines: string[] = [];
+    const started = vi.fn();
+    const r = await compileJob('1a2b3c4d', 'main.tex', {
+      started,
+      line: (l) => lines.push(l.text),
+    });
+    expect(started).toHaveBeenCalledWith({ job: 'job-1', joined: false, prechecks: [] });
+    expect(lines).toEqual(['mine']);
+    expect(r).toMatchObject({ status: 'success' });
+    vi.mocked(invoke).mockReset();
   });
 });

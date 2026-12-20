@@ -1,31 +1,31 @@
-// useCompileRunner.ts — the compile flow and its status.
+// useCompile.ts — the window's compiles and their status.
 //
 // One run at a time: `phaseRef` gates reentrancy and leads `compilePhase` by
 // a tick, so a second trigger is rejected before React re-renders. Dirty
-// buffers are persisted before the engine reads the tree, and a run that
-// does not own its target aborts rather than clobbering another buffer.
+// buffers are persisted before the engine reads the tree. Each run is a core
+// compile job, followed on the session's events and cancelled by id.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  cancelCompile,
+  cancelJob,
+  compiledOk,
+  compileJob,
   compileLogText,
   failureLine,
   type CompiledOutput,
-  compileTex,
   describeFinding,
-  compileDiagnostics,
   missingLine,
-  precompileChecks,
   outputsFresh,
-  type CompileResult,
+  refusedOutcome,
 } from '../lib/compile';
-import { emit, errorText } from '../lib/events';
-import { detach, forwardCompileLines, startFrameProbe, startHeartbeat } from '../lib/compileRun';
+import { emit } from '../lib/events';
+import { lineForwarder, startFrameProbe } from '../lib/compileRun';
 import { foldProgress, IDLE_PROGRESS, progressLabel } from '../lib/compileProgress';
 import { INITIAL_AUTO, parseAutoCompile, stepAuto, type AutoInput } from '../lib/autoCompile';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
 import { transport } from '../lib/event-transport';
 import type { Actor, CompileBlockedReason, PrecheckPanelVia } from '../lib/generated/events';
+import type { CompileOutcome } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
 import { saveTex } from '../lib/files';
@@ -44,12 +44,12 @@ export interface PrecheckFindings {
   findings: Finding[];
 }
 
-export interface UseCompileRunnerDeps {
+export interface UseCompileDeps {
   mainFile: string | null;
   setLogCollapsed: (v: boolean) => void;
 }
 
-export function useCompileRunner(deps: UseCompileRunnerDeps) {
+export function useCompile(deps: UseCompileDeps) {
   const { mainFile, setLogCollapsed } = deps;
 
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
@@ -71,11 +71,18 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     setProgress((p) => foldProgress(p, e.event));
   };
 
+  /** The running compile's job, once its start answered. */
+  const jobRef = useRef<string | null>(null);
+  /** Stop the running compile; nothing to do before its start answered. */
+  const cancel = async () => {
+    if (jobRef.current) await cancelJob(jobRef.current);
+  };
   useEffect(() => {
     const h = () => {
-      cancelCompile().catch(() => {
-        /* exiting — nothing to report */
-      });
+      if (jobRef.current)
+        cancelJob(jobRef.current).catch(() => {
+          /* exiting — nothing to report */
+        });
     };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
@@ -85,10 +92,9 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
    * diagnostics (engine errors plus TeX's warnings, as agents see them over
    * MCP).
    */
-  const publishProblems = async (src: PreviewSource | null, actor: Actor) => {
+  const publishProblems = (src: PreviewSource | null, r: CompileOutcome, actor: Actor) => {
     if (!src) return;
-    const entries = (await compileDiagnostics(src.rootId, src.mainRel)) ?? [];
-    for (const d of entries.slice(0, 100)) {
+    for (const d of r.diagnostics.slice(0, 100)) {
       emit({
         scope: 'compile',
         kind: d.external || d.severity === 'warning' ? 'warn' : 'error',
@@ -161,8 +167,6 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     setCompileStart(t0);
     setCompileTimer(0);
     workspace.setStatus('compiling...');
-    const unlisten = await forwardCompileLines(actor, emitProgress);
-    const stopHeartbeat = startHeartbeat(actor, target, t0);
     const stopProbe = startFrameProbe();
     // Write-then-compile: the engine reads from disk, so every dirty buffer
     // goes to its own file first and \input parts compile from disk. A
@@ -184,56 +188,45 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
     const src = sourceFor(target, project ? [project] : []);
-    // Pre-compile checks list every dependency problem at once; the compile
-    // itself stops at the first. They inform, never block.
-    if (src) {
+    let r: CompileOutcome;
+    if (!src) r = refusedOutcome('compile target is outside the project: ' + target);
+    else {
       try {
-        const findings = await precompileChecks(src.rootId, src.mainRel);
-        for (const f of findings) {
-          emit({
-            scope: 'compile',
-            kind: 'warn',
-            actor,
-            message: describeFinding(f),
-            event: { action: 'compile.precheck', target, ...f },
-          });
-        }
-        showFindings(
-          { target, rootPath: src.rootPath, findings },
-          opts?.popup ?? !opts?.skipPersist,
-          actor,
-        );
-      } catch (e) {
-        setPrecheck(null);
-        emit({
-          scope: 'compile',
-          kind: 'warn',
-          actor,
-          message: 'pre-compile checks unavailable: ' + errorText(e),
-          event: {
-            action: 'compile.precheck-failed',
-            target,
-            error: errorText(e),
+        r = await compileJob(src.rootId, src.mainRel, {
+          // Pre-compile checks list every dependency problem at once; the
+          // compile itself stops at the first. They inform, never block.
+          started: ({ job, prechecks }) => {
+            jobRef.current = job;
+            for (const f of prechecks) {
+              emit({
+                scope: 'compile',
+                kind: 'warn',
+                actor,
+                message: describeFinding(f),
+                event: { action: 'compile.precheck', target, ...f },
+              });
+            }
+            showFindings(
+              { target, rootPath: src.rootPath, findings: prechecks },
+              opts?.popup ?? !opts?.skipPersist,
+              actor,
+            );
           },
+          line: lineForwarder(actor, emitProgress),
         });
+      } catch (e) {
+        // Refused before the engine ran (target outside the root).
+        r = refusedOutcome(String(e));
       }
     }
-    const r: CompileResult = src
-      ? await compileTex(src.rootId, src.mainRel)
-      : {
-          ok: false,
-          pdfUrl: null,
-          log: 'compile target is outside the project: ' + target,
-          failure: 'engine-error',
-          missing: null,
-          approvals: [],
-        };
+    jobRef.current = null;
     const logText = compileLogText(r, src?.mainRel);
     workspace.setStatus(logText);
-    setCompiled(r.ok && r.pdfUrl ? { text: logText, pdfUrl: String(r.pdfUrl) } : null);
+    const ok = compiledOk(r);
+    setCompiled(ok && r.pdfPath ? { text: logText, pdfUrl: r.pdfPath } : null);
     if (r.missing) {
       const m = r.missing;
-      const line = missingLine(m, r.ok)!;
+      const line = missingLine(m, ok)!;
       emit({
         scope: 'compile',
         kind: line.kind,
@@ -247,10 +240,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         },
       });
     }
-    // The widgets this compile found waiting for the user reach the bus, where
-    // the approval prompt queue picks them up.
-    for (const e of r.approvals) emit(e);
-    if (r.ok && r.pdfUrl) {
+    if (ok && r.pdfPath) {
       finish('success');
       setCompileStart(null);
       setLogCollapsed(false);
@@ -258,30 +248,30 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
         scope: 'compile',
         kind: 'success',
         actor,
-        message: 'compiled ' + String(r.pdfUrl),
+        message: 'compiled ' + r.pdfPath,
         event: {
           action: 'compile.finish',
           ok: true,
           target,
-          pdfUrl: String(r.pdfUrl),
+          pdfUrl: r.pdfPath,
           ms: elapsedMs(),
         },
       });
-      emitPdf({ url: r.pdfUrl, source: src, revision: null });
-      await publishProblems(src, actor);
+      emitPdf({ url: r.pdfPath, source: src, revision: null });
+      publishProblems(src, r, actor);
       emit({
         scope: 'preview',
         kind: 'success',
         actor,
-        message: 'preview ' + String(r.pdfUrl),
-        event: { action: 'preview.update', pdfUrl: String(r.pdfUrl) },
+        message: 'preview ' + r.pdfPath,
+        event: { action: 'preview.update', pdfUrl: r.pdfPath },
       });
-    } else if (!r.ok) {
+    } else {
       const spawnFailed = r.failure === 'spawn-failed';
       finish('failure');
       setCompileStart(null);
       setLogCollapsed(false);
-      if (spawnFailed) workspace.setStatus(r.log + ' (engine sidecar failed to start)');
+      if (spawnFailed) workspace.setStatus(r.message + ' (engine sidecar failed to start)');
       emit({
         scope: 'compile',
         kind: 'error',
@@ -295,10 +285,8 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
           ms: elapsedMs(),
         },
       });
-      await publishProblems(src, actor);
+      publishProblems(src, r, actor);
     }
-    stopHeartbeat();
-    detach(unlisten);
     const maxGap = stopProbe();
     emit({
       scope: 'compile',
@@ -512,6 +500,7 @@ export function useCompileRunner(deps: UseCompileRunnerDeps) {
 
   return {
     compile,
+    cancel,
     compilePhase,
     compileTimer,
     compiled,

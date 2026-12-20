@@ -3,7 +3,7 @@ import type { Dialogs } from '../hooks/useDialogs';
 import type { useExport } from '../hooks/useExport';
 import type { useRevisionHistory } from '../hooks/useRevisionHistory';
 import type { useWidgetApproval } from '../hooks/useWidgetApproval';
-import type { PrecheckFindings } from '../hooks/useCompileRunner';
+import type { PrecheckFindings } from '../hooks/useCompile';
 import type { AppearancePrefs } from '../lib/appearance';
 import { baseName } from '../lib/paths';
 import ExportProgress from './ExportProgress';
