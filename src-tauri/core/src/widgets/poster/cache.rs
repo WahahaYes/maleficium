@@ -919,7 +919,11 @@ fn render_missing(
             Err(e) => say(format!("poster {}: {e}", w.widget.id)),
         }
     }
-    let mut pngs = render(cx, exe, cwd, &all, cancel).into_iter();
+    let pngs = render(cx, exe, cwd, &all, cancel);
+    if cancel.is_cancelled() {
+        return (0, Vec::new());
+    }
+    let mut pngs = pngs.into_iter();
     let (mut at, mut rendered, mut failed) = (0, 0, Vec::new());
     for (w, n) in owners {
         let checked = check(&all[at..at + n], pngs.by_ref().take(n).collect());
@@ -980,7 +984,7 @@ fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
 /// <cache>/poster-webview` in `cwd`: one JSON job per stdin line, one
 /// [`PosterReply`] per stdout line, other stdout lines skipped. The child is
 /// killed past the jobs' summed time limits plus [`PROCESS_SLACK_MS`], or on
-/// `cancel`. One PNG or error per job, in order.
+/// `cancel`. One PNG or error per job, in order; fewer once cancelled.
 fn render(
     cx: &Core,
     exe: &Path,
@@ -1057,7 +1061,8 @@ fn render(
     let unanswered = match ended {
         Ended::SpawnFailed(e) => return all(PosterCause::Crashed, &e),
         Ended::Updated(_) => return all(PosterCause::Updated, proc::UPDATED),
-        Ended::Cancelled => PosterError::new(PosterCause::Crashed, "compile cancelled".into()),
+        // The pass reports nothing once cancelled.
+        Ended::Cancelled => return out,
         Ended::TimedOut => PosterError::new(
             PosterCause::Timeout,
             format!("the poster child gave no answer within {budget} ms and was killed"),
