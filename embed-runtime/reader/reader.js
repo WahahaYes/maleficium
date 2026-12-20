@@ -9,7 +9,7 @@
 /** @typedef {import('../schemas/types').BridgeInit} BridgeInit */
 /** @typedef {import('../schemas/types').SourceMeta} SourceMeta */
 /** @typedef {ParamRecord['default']} ParamValue */
-/** @typedef {(string | number)[] | null} SelectionValue */
+/** @typedef {import('../schemas/types').BoundSelection['value']} SelectionValue */
 /** @typedef {(name: string, value: ParamValue, source: string) => void} ParamListener */
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} TokenSets */
 /** @typedef {TokenSets & {plates?: Record<string, TokenSets & {mode: ColorMode}>}} ThemeIsland */
