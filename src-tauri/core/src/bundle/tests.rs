@@ -1003,8 +1003,12 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
-/// A converter that runs until its cancel fires, as the engine's child does.
-struct UntilCancelled;
+/// A converter that runs until its cancel fires, as the engine's child
+/// does; `started` once it runs.
+#[derive(Default)]
+struct UntilCancelled {
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
 
 impl reflow::convert::Converter for UntilCancelled {
     fn convert(
@@ -1014,6 +1018,8 @@ impl reflow::convert::Converter for UntilCancelled {
         _work: &Path,
         cancel: &CancelToken,
     ) -> reflow::convert::Conversion {
+        self.started
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         let t0 = std::time::Instant::now();
         while !cancel.is_cancelled() && t0.elapsed() < std::time::Duration::from_secs(30) {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1038,7 +1044,9 @@ fn exported(p: &Project, job: &str) -> crate::compile::ExportOutcome {
 /// second start queues behind the running export and a third joins the
 /// queued one running the same export, another export supersedes the
 /// queued one, and a cancel stops a queued job at once and a running one
-/// through its conversion.
+/// through its conversion. An export reads the compiled outputs under the
+/// outputs flock, waiting (cancellably) for a compile holding it, and
+/// converts without it.
 #[test]
 fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     use crate::compile::{JobStatus, cancel, start_export};
@@ -1070,7 +1078,31 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     let path = preview.exported.unwrap().path;
     assert!(path.ends_with("index.html") && !Path::new(&path).starts_with(&p.root));
 
-    p.cx.set_converter(std::sync::Arc::new(UntilCancelled));
+    let converter = UntilCancelled::default();
+    let started = converter.started.clone();
+    p.cx.set_converter(std::sync::Arc::new(converter));
+    let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
+    let lock = std::fs::File::create(crate::compile::lock_path(&o)).unwrap();
+    lock.lock().unwrap();
+    let waiting = start(bundle());
+    cancel(&p.cx, &waiting.job).unwrap();
+    assert_eq!(exported(&p, &waiting.job).status, JobStatus::Cancelled);
+    let held = start(bundle());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let is_started = || started.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(!is_started(), "the read waits for the compile");
+    lock.unlock().unwrap();
+    let t0 = std::time::Instant::now();
+    while !is_started() && t0.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(is_started(), "released, the export reads and converts");
+    lock.try_lock()
+        .expect("no export holds the flock while it converts");
+    drop(lock);
+    cancel(&p.cx, &held.job).unwrap();
+    assert_eq!(exported(&p, &held.job).status, JobStatus::Cancelled);
+
     let running = start(bundle());
     let queued = start(bundle());
     let joined = start(bundle());

@@ -112,13 +112,14 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       event: { action: 'bundle.failed', main, profile, error: error.slice(0, 300) },
     });
 
-  const cancelled = (main: string, profile: BundleProfile) =>
+  /** A bundle or preview cancelled or superseded: `reason` is the outcome's message. */
+  const cancelled = (main: string, profile: BundleProfile, label: string, reason: string) =>
     emit({
       scope: 'app',
       kind: 'warn',
       actor: 'user',
-      message: 'paper bundle export cancelled; nothing was written',
-      event: { action: 'bundle.failed', main, profile, error: 'cancelled' },
+      message: `${label}: ${reason}; nothing was written`,
+      event: { action: 'bundle.failed', main, profile, error: reason },
     });
 
   /** The folder profiles ask for a parent folder and make `<name>-bundle` in it. */
@@ -146,7 +147,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       exportBundle(src.rootId, src.mainRel, dest, profile),
     );
     if (o.status === 'cancelled') {
-      cancelled(src.mainRel, profile);
+      cancelled(src.mainRel, profile, label, o.message);
       return;
     }
     const r = o.exported;
@@ -185,7 +186,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     }
     const o = await runJob('browser preview', () => exportPreview(src.rootId, src.mainRel));
     if (o.status === 'cancelled') {
-      cancelled(src.mainRel, profile);
+      cancelled(src.mainRel, profile, 'preview', o.message);
       return;
     }
     const r = o.exported;
