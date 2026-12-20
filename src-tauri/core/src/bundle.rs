@@ -31,7 +31,6 @@ use crate::widgets::{Contents, Widget, WidgetType};
 pub use maleficium_events::BundleProfile;
 
 use base64::Engine;
-use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -374,27 +373,6 @@ fn command_arg(tex: &str, name: &str) -> Option<String> {
     None
 }
 
-/// Plain text of a small LaTeX fragment: footnote-like groups dropped, `\\`
-/// and `~` as spaces, other commands reduced to their argument.
-fn plain(s: &str) -> String {
-    let mut s = s.to_string();
-    for drop in ["thanks", "footnote", "label"] {
-        let needle = format!("\\{drop}");
-        while let Some(p) = s.find(&needle) {
-            let rest = &s[p + needle.len()..];
-            let off = rest.len() - rest.trim_start().len();
-            match brace_group(&s, p + needle.len() + off) {
-                Some((_, end)) => s.replace_range(p..end, ""),
-                None => s.replace_range(p..p + needle.len(), ""),
-            }
-        }
-    }
-    let s = s.replace("\\\\", " ").replace("\\&", "&").replace('~', " ");
-    let s = patterns::STARRED_COMMAND.replace_all(&s, "");
-    let s: String = s.chars().filter(|c| *c != '{' && *c != '}').collect();
-    words(&s)
-}
-
 /// The paper's front matter, as the converted article shows it.
 struct FrontMatter {
     title: String,
@@ -514,7 +492,7 @@ fn head(
     let description = meta
         .description
         .as_deref()
-        .map(plain)
+        .map(words)
         .filter(|d| !d.is_empty())
         .or_else(|| abstract_text.map(str::to_string));
     let language = match meta.language.as_deref().map(str::trim) {

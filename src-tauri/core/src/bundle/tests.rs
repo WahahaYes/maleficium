@@ -904,7 +904,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
     };
     let mut w = Vec::new();
     let m = meta(concat!(
-        "meta|description|How gaze \\emph {picks} objects | fast\n",
+        "meta|description|How gaze picks  objects | fast\n",
         "meta|language|pt-BR\n",
         "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x##sec\n"
     ));

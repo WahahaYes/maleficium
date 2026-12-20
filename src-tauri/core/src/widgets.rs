@@ -425,7 +425,8 @@ pub struct ReaderFlags {
 }
 
 /// The reader page's head as the document gives it, from its `meta|`
-/// lines: each argument as TeX wrote it, absent when not given.
+/// lines: the description as plain text, the others as TeX wrote them,
+/// each absent when not given.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Meta {
     pub description: Option<String>,

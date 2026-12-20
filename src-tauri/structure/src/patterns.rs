@@ -58,8 +58,6 @@ patterns! {
     INLINE_MATH = r"\$[^$]*\$";
     /// A command name with letters only, and one following whitespace.
     COMMAND_AND_SPACE = r"\\[a-zA-Z]+\s?";
-    /// A command name with letters only, starred or not.
-    STARRED_COMMAND = r"\\[A-Za-z]+\*?";
     /// A command name with letters and `@`.
     MACRO_NAME = r"\\[A-Za-z@]+";
     /// A run of whitespace.

@@ -682,12 +682,12 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
             measure: Measure::Wide,
         },
         Meta {
-            description: Some(r"Reader flags, \emph {checked}.".into()),
+            description: Some("Reader flags, checked.".into()),
             language: Some("de".into()),
             canonical: Some(r"https://example.org/flags/?q=1\%#top".into()),
         },
     );
-    check! {c, "reader-flags: the paper records the last flags and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
+    check! {c, "reader-flags: the paper records the last flags, the description as plain text and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).unwrap_or_default())
             .unwrap_or_default();
