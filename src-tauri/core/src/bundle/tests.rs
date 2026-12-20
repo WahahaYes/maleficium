@@ -1051,8 +1051,20 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         size_cap_bytes: None,
     };
     let start = |e: Export| start_export(&p.cx, &p.id, main_tex(), e, Actor::User).unwrap();
+    let events = p.cx.subscribe("test");
     let done = exported(&p, &start(bundle()).job);
     assert_eq!(done.status, JobStatus::Success, "{done:?}");
+    // Its outcome reaches subscribers under the main it exports.
+    let crate::session::SessionEvent::Job {
+        kind, main, update, ..
+    } = events.try_iter().last().unwrap();
+    assert_eq!(
+        (kind, main.as_str()),
+        (crate::session::JobKind::Bundle, "main.tex")
+    );
+    assert!(
+        matches!(update, crate::session::JobUpdate::Done(crate::compile::JobOutcome::Export(ref o)) if *o == done)
+    );
     assert!(Path::new(&done.exported.unwrap().path).is_file());
     let preview = exported(&p, &start(Export::Preview { open: false }).job);
     let path = preview.exported.unwrap().path;

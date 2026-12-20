@@ -224,6 +224,7 @@ impl Maleficium {
                         root_id,
                         &rel,
                         core::compile::COMPILE_TIMEOUT_SECS,
+                        maleficium_events::Actor::Agent,
                     )?;
                     Ok(Json(PaperOut::Started(CompileRunOut {
                         job_id: started.job,

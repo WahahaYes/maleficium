@@ -179,12 +179,11 @@ export function createRuntimeModel(io: WidgetsIo, rootId: string, mainRel: strin
 
 export type RuntimeModel = ReturnType<typeof createRuntimeModel>;
 
-/** True when a bus event means the runtime listing is stale: a decision or a forgotten one, the auto-approval switch, a digest change, or a runtime found waiting. */
+/** True when a bus event means the runtime listing is stale: a decision or a forgotten one, the auto-approval switch, or a digest change. */
 export function runtimeEventFor(e: BusEvent, rootId: string): boolean {
   for (const a of [
     'runtime.decided',
     'runtime.forgotten',
-    'runtime.approval-required',
     'widgets.auto-approve',
     'widget.digest-changed',
   ] as const) {

@@ -1,57 +1,105 @@
-import { cancelCompileRun, runCompileTex, subscribeCompileLines } from './compile.tauri';
-import { blob, request } from './core-request.tauri';
-import type { BusEvent, CompileFailure, CompileLine, EventKind } from './generated/events';
-import type { Diagnostic, Finding, MissingDependency } from './generated/structure';
-import type { ExportOutcome, Exported, JobStarted, OutputStamp } from './generated/api';
+import { blob, request, subscribe } from './core-request.tauri';
+import type { CompileLine, EventKind } from './generated/events';
+import type { Finding, MissingDependency } from './generated/structure';
+import type {
+  CompileOutcome,
+  ExportOutcome,
+  Exported,
+  JobOutcome,
+  JobStarted,
+  OutputStamp,
+  SessionEvent,
+} from './generated/api';
 import type { BundleProfile } from './generated/events';
 
-/**
- * Compile backend contract, addressed by session root and the main file's
- * root-relative path. The backend owns where outputs live: callers never
- * name or derive the outdir.
- *
- * `ok:true` → `pdfUrl` locates the pdf (desktop: an absolute path; hosted:
- * an opaque URL), `log` is empty. `ok:false` → `pdfUrl` is null, `log` is
- * the error message, `failure` says why. `missing` names the dependency the
- * run lacked (beside a pdf only when the pinned bundle changed). Engine
- * lines stream via `compile-line` during the run.
- */
-export type CompileResult = {
-  ok: boolean;
-  pdfUrl: string | null;
-  log: string;
-  failure: CompileFailure | null;
-  missing: MissingDependency | null;
-  /** `runtime.approval-required` events for the bus: custom runtimes awaiting the user. */
-  approvals: BusEvent[];
-};
-
-export function onCompileLine(cb: (line: CompileLine) => void): Promise<() => void> {
-  return subscribeCompileLines(cb);
+/** A compile that never ran: refused at its start, or with nothing to start. */
+export function refusedOutcome(message: string): CompileOutcome {
+  return {
+    status: 'failed',
+    failure: 'engine-error',
+    message,
+    missing: null,
+    diagnostics: [],
+    pdfPath: null,
+    papers: { approvals: [], postersFailed: [] },
+  };
 }
 
-export async function compileTex(rootId: string, mainRel: string): Promise<CompileResult> {
+/** Whether a compile left its pdf. */
+export function compiledOk(o: CompileOutcome): boolean {
+  return o.status === 'success' && o.pdfPath !== null;
+}
+
+/** What a job's follower hears before its outcome. */
+export type JobFollow = {
+  /** The start's answer: the job and, for a compile, its prechecks. */
+  started: (s: JobStarted) => void;
+  /** Each line heard after the start. */
+  line: (l: CompileLine) => void;
+  /** A cancel asked before the start answered stops the job once it has an id. */
+  cancelAsked: () => boolean;
+};
+
+/**
+ * Start a job with `start` and follow it on the session's events to its
+ * outcome. Rejects when the start is refused.
+ */
+async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promise<JobOutcome> {
+  let job: string | null = null;
+  const early: SessionEvent[] = [];
+  let settle: (o: JobOutcome) => void = () => {};
+  const done = new Promise<JobOutcome>((resolve) => {
+    settle = resolve;
+  });
+  const take = ({ update }: SessionEvent) => {
+    if (update.type === 'line') on.line(update);
+    else settle(update);
+  };
+  // Subscribed before the start: a short job can end before it answers.
+  const off = await subscribe((e) => {
+    if (job === null) early.push(e);
+    else if (e.job === job) take(e);
+  });
   try {
-    const r = await runCompileTex(rootId, mainRel);
-    return {
-      ok: r.pdfUrl != null,
-      pdfUrl: r.pdfUrl,
-      log: r.message,
-      failure: r.failure,
-      missing: r.missing,
-      approvals: r.approvals,
-    };
-  } catch (e) {
-    // Refused before the engine ran (target outside the root) or cancelled.
-    return {
-      ok: false,
-      pdfUrl: null,
-      log: String(e),
-      failure: 'engine-error',
-      missing: null,
-      approvals: [],
-    };
+    const started = await start();
+    job = started.job;
+    on.started(started);
+    for (const e of early) if (e.job === job) take(e);
+    if (on.cancelAsked()) {
+      await cancelJob(job).catch(() => {
+        /* already settled: its outcome is on its way */
+      });
+    }
+    return await done;
+  } finally {
+    off();
   }
+}
+
+/** Compile main_rel and follow its job to its outcome. */
+export async function compileJob(
+  rootId: string,
+  mainRel: string,
+  on: JobFollow,
+): Promise<CompileOutcome> {
+  const o = await followJob(() => request('compileStart', { rootId, mainRel }), on);
+  if (o.kind !== 'compile') throw new Error(`job for ${mainRel} is not a compile`);
+  return o;
+}
+
+/** Start an export job with `start` and follow it to its outcome. */
+export async function exportJob(
+  start: () => Promise<JobStarted>,
+  on: JobFollow,
+): Promise<ExportOutcome> {
+  const o = await followJob(start, on);
+  if (o.kind !== 'export') throw new Error('the job is not an export');
+  return o;
+}
+
+/** Stop a job, for everyone following it. */
+export async function cancelJob(job: string): Promise<void> {
+  await request('jobCancel', { job });
 }
 
 /** The interactive-widget package the app carries and can add to a project. */
@@ -111,9 +159,9 @@ export function missingLine(
   };
 }
 
-/** Whether a failed compile's log already carries the sentence for its missing dependency. */
-function logNamesMissing(r: CompileResult): boolean {
-  return !r.ok && r.missing !== null && r.log.includes(describeMissing(r.missing));
+/** Whether a failed compile's message already carries the sentence for its missing dependency. */
+function logNamesMissing(r: CompileOutcome): boolean {
+  return !compiledOk(r) && r.missing !== null && r.message.includes(describeMissing(r.missing));
 }
 
 /**
@@ -123,18 +171,18 @@ function logNamesMissing(r: CompileResult): boolean {
  * it stays out of the line (see `compileLogTitle`); the event log still
  * records it.
  */
-export function compileLogText(r: CompileResult, mainRel?: string | null): string {
-  const body = r.ok ? (mainRel ? 'compiled ' + mainRel : 'compiled') : r.log;
+export function compileLogText(r: CompileOutcome, mainRel?: string | null): string {
+  const body = compiledOk(r) ? (mainRel ? 'compiled ' + mainRel : 'compiled') : r.message;
   if (!r.missing || logNamesMissing(r)) return body;
   return `${describeMissing(r.missing)}\n${body}`;
 }
 
 /**
- * The message of a failed compile's finish row: the log, or a short line when
- * the log is the sentence the `compile.missing` row above it already shows.
+ * The message of a failed compile's finish row: its message, or a short line
+ * when that is the sentence the `compile.missing` row above it already shows.
  */
-export function failureLine(r: CompileResult): string {
-  return logNamesMissing(r) ? 'compile failed' : r.log;
+export function failureLine(r: CompileOutcome): string {
+  return logNamesMissing(r) ? 'compile failed' : r.message;
 }
 
 /** The latest successful run: its status line and the pdf it wrote. */
@@ -143,27 +191,6 @@ export type CompiledOutput = { text: string; pdfUrl: string };
 /** The tooltip for a status line: the pdf path while it shows that run's line. */
 export function compileLogTitle(log: string, out: CompiledOutput | null): string | undefined {
   return out && log === out.text ? out.pdfUrl : undefined;
-}
-
-export async function cancelCompile(): Promise<string> {
-  return await cancelCompileRun();
-}
-
-/**
- * The last compile's problems from the core: the engine's errors plus TeX's
- * warnings (undefined references and citations, duplicate labels), the same
- * records the MCP diagnostics tool returns. Null when no log was kept.
- */
-export async function compileDiagnostics(
-  rootId: string,
-  mainRel: string,
-): Promise<Diagnostic[] | null> {
-  try {
-    return await request('compileDiagnostics', { rootId, mainRel });
-  } catch {
-    // No log kept for this main file yet: no diagnostics to show.
-    return null;
-  }
 }
 
 /** Stamp of the main file's pdf, or null before any compile. */
@@ -210,20 +237,6 @@ export async function exportPreview(rootId: string, mainRel: string): Promise<Jo
   return await request('exportPreview', { rootId, mainRel, open: true });
 }
 
-/** Wait for export job `job` to finish: how it ended. */
-export async function exportOutcome(job: string): Promise<ExportOutcome> {
-  for (;;) {
-    const { outcome } = await request('jobPoll', { job, waitMs: 60_000, tail: 0 });
-    if (outcome?.kind === 'export') return outcome;
-    if (outcome) throw new Error(`job ${job} is not an export`);
-  }
-}
-
-/** Stop export job `job`: it ends cancelled and writes nothing. */
-export async function exportCancel(job: string): Promise<void> {
-  await request('jobCancel', { job });
-}
-
 /** Whether a previous compile left a pdf. Never throws. */
 export async function outputsFresh(rootId: string, mainRel: string): Promise<boolean> {
   try {
@@ -244,16 +257,6 @@ export async function cleanOutputs(rootId: string, mainRel: string): Promise<Cle
   } catch (e) {
     return { ok: false, removed: 0, error: String(e) };
   }
-}
-
-/**
- * Dependency findings over the saved document, before compiling: every
- * package the bundle and project lack (all at once), biber, shell escape,
- * missing fonts. Rejects when the checks cannot run.
- */
-export async function precompileChecks(rootId: string, mainRel: string): Promise<Finding[]> {
-  const r = await request('precompileChecks', { rootId, mainRel });
-  return r.findings;
 }
 
 /** One sentence for a pre-compile finding, with where the document asks. */

@@ -4,9 +4,9 @@
 import { useState } from 'react';
 import { dialog } from '../lib/fs-provider';
 import {
+  cancelJob,
   exportBundle,
-  exportCancel,
-  exportOutcome,
+  exportJob,
   exportPdf,
   exportPreview,
   exportZip,
@@ -33,18 +33,21 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     if (!canCancel(run)) return;
     setRun(cancelRun);
     try {
-      await exportCancel(run.job);
+      await cancelJob(run.job);
     } catch {
       // The job already finished: its own outcome stands.
     }
   }
 
   /** Run one export job under the progress bar: how it ended. */
-  async function runJob(label: string, start: Promise<JobStarted>): Promise<ExportOutcome> {
+  async function runJob(label: string, start: () => Promise<JobStarted>): Promise<ExportOutcome> {
     try {
-      const { job } = await start;
-      setRun(startRun(label, job));
-      return await exportOutcome(job);
+      return await exportJob(start, {
+        started: ({ job }) => setRun(startRun(label, job)),
+        line: () => {},
+        // Cancel shows only once the job has started.
+        cancelAsked: () => false,
+      });
     } catch (err) {
       return { status: 'failed', message: errorText(err, 300), exported: null };
     } finally {
@@ -139,8 +142,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     // No approval gate: approval decides what runs inside the app, and an
     // export ships every widget live under the reader's sandbox (a revoked
     // or invalid runtime as its poster, with a warning).
-    const o = await runJob(
-      `${profile} bundle`,
+    const o = await runJob(`${profile} bundle`, () =>
       exportBundle(src.rootId, src.mainRel, dest, profile),
     );
     if (o.status === 'cancelled') {
@@ -181,7 +183,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       failed('', profile, 'preview', 'no compiled pdf to preview: compile first');
       return;
     }
-    const o = await runJob('browser preview', exportPreview(src.rootId, src.mainRel));
+    const o = await runJob('browser preview', () => exportPreview(src.rootId, src.mainRel));
     if (o.status === 'cancelled') {
       cancelled(src.mainRel, profile);
       return;
