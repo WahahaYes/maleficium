@@ -45,10 +45,8 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
         html,
         root: &root,
         mode,
-        graphics_paths: Vec::new(),
         paper: &paper,
         mounts: &m,
-        title: "Fallback <Title>",
         contents: ContentsAt::AfterAbstract,
     })
     .unwrap()
@@ -303,7 +301,7 @@ fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
 fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_abstract\"><p>A.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
     let at = |c| {
-        let (h, _) = post_process(html, "T", &[], c);
+        let (h, _) = post_process(html, &[], c);
         let nav = h.find("<nav class=\"m-contents\"");
         (h.clone(), nav, h.find("ltx_abstract").unwrap())
     };
@@ -321,13 +319,13 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     // No abstract: before the opening text, under the authors, or before the
     // first section.
     let html = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><div class=\"ltx_authors\">A</div><div class=\"ltx_para\"><p>Hi.</p></div><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2></section><section id=\"S2\" class=\"ltx_section\"><h2>2 Two</h2></section></article>";
-    let (h, _) = post_process(html, "T", &[], ContentsAt::BeforeAbstract);
+    let (h, _) = post_process(html, &[], ContentsAt::BeforeAbstract);
     let nav = h.find("<nav class=\"m-contents\"").unwrap();
     assert!(
         h.find("ltx_authors").unwrap() < nav && nav < h.find("Hi.").unwrap(),
         "{h}"
     );
-    let (h, _) = post_process(html, "T", &[], ContentsAt::AfterAbstract);
+    let (h, _) = post_process(html, &[], ContentsAt::AfterAbstract);
     let nav = h.find("<nav class=\"m-contents\"").unwrap();
     assert!(
         h.find("Hi.").unwrap() < nav && nav < h.find("id=\"S1\"").unwrap(),
@@ -336,13 +334,10 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
 }
 
 #[test]
-fn an_article_without_a_title_gets_the_page_title_and_no_contents_for_one_section() {
+fn an_article_without_a_title_gets_no_heading_and_no_contents_for_one_section() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 Only</h2><p>x</p></section></article></body></html>";
     let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
-    assert!(
-        a.html
-            .contains("<h1 class=\"ltx_title ltx_title_document\">Fallback &lt;Title&gt;</h1>")
-    );
+    assert!(!a.html.contains("ltx_title_document"));
     assert!(!a.html.contains("m-contents"));
     // Widgets the article has no placeholders for are still on the page.
     assert_eq!(a.html.matches("data-widget=").count(), 5);
@@ -355,7 +350,10 @@ fn a_document_that_is_not_latexml_is_wrapped_as_the_article() {
         "mfw 1\n",
         figures::Mode::SingleFile,
     );
-    assert!(a.html.starts_with("<article class=\"ltx_document\"><h1"));
+    assert!(
+        a.html
+            .starts_with("<article class=\"ltx_document\"><p>plain")
+    );
     assert!(a.html.contains("<p>plain <b>text</b></p>"));
 }
 
@@ -385,7 +383,6 @@ fn a_proofs_end_mark_becomes_one_drawn_mark_after_any_formula() {
             &format!(
                 "<article class=\"ltx_document\"><div class=\"ltx_proof\">{body}</div></article>"
             ),
-            "T",
             &[],
             ContentsAt::AfterAbstract,
         );
@@ -456,7 +453,6 @@ fn a_mount_unit_held_back_for_approval_carries_the_marker_and_its_note() {
 fn a_proof_folds_into_open_details_with_its_title_as_the_summary() {
     let (html, _) = post_process(
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof of Theorem 3.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Jensen gives it.\n∎</p></div></div></article>",
-        "T",
         &[],
         ContentsAt::AfterAbstract,
     );
@@ -474,7 +470,6 @@ fn a_proof_folds_into_open_details_with_its_title_as_the_summary() {
 fn a_proof_without_a_title_gets_the_plain_one() {
     let (html, _) = post_process(
         "<article class=\"ltx_document\"><div class=\"ltx_proof\"><div class=\"ltx_para\"><p class=\"ltx_p\">Obvious.</p></div></div></article>",
-        "T",
         &[],
         ContentsAt::AfterAbstract,
     );

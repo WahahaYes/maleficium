@@ -31,7 +31,6 @@ use crate::widgets::{Contents, Widget, WidgetType};
 pub use maleficium_events::BundleProfile;
 
 use base64::Engine;
-use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -299,102 +298,6 @@ fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
 
 // ---- paper metadata -----------------------------------------------------
 
-/// The text of the brace group that starts at `s[i]` (a `{`), and the index
-/// after its closing brace.
-fn brace_group(s: &str, i: usize) -> Option<(String, usize)> {
-    let b = s.as_bytes();
-    if b.get(i) != Some(&b'{') {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut j = i;
-    while j < b.len() {
-        match b[j] {
-            b'\\' => j += 1,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some((s[i + 1..j].to_string(), j + 1));
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    }
-    None
-}
-
-fn strip_comments(tex: &str) -> String {
-    tex.lines()
-        .map(|l| {
-            let b = l.as_bytes();
-            let mut i = 0;
-            while i < b.len() {
-                if b[i] == b'\\' {
-                    i += 2;
-                    continue;
-                }
-                if b[i] == b'%' {
-                    return &l[..i];
-                }
-                i += 1;
-            }
-            l
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The first `\name{...}` (with an optional `[..]`) in `tex`.
-fn command_arg(tex: &str, name: &str) -> Option<String> {
-    let needle = format!("\\{name}");
-    let mut from = 0;
-    while let Some(p) = tex[from..].find(&needle) {
-        let mut i = from + p + needle.len();
-        from = i;
-        let next = tex[i..].chars().next();
-        if next.is_some_and(|c| c.is_ascii_alphabetic()) {
-            continue;
-        }
-        let rest = tex[i..].trim_start();
-        i = tex.len() - rest.len();
-        let mut j = i;
-        if tex[j..].starts_with('[') {
-            match tex[j..].find(']') {
-                Some(e) => j += e + 1,
-                None => continue,
-            }
-            j = tex.len() - tex[j..].trim_start().len();
-        }
-        if let Some((g, _)) = brace_group(tex, j) {
-            return Some(g);
-        }
-    }
-    None
-}
-
-/// Plain text of a small LaTeX fragment: footnote-like groups dropped, `\\`
-/// and `~` as spaces, other commands reduced to their argument.
-fn plain(s: &str) -> String {
-    let mut s = s.to_string();
-    for drop in ["thanks", "footnote", "label"] {
-        let needle = format!("\\{drop}");
-        while let Some(p) = s.find(&needle) {
-            let rest = &s[p + needle.len()..];
-            let off = rest.len() - rest.trim_start().len();
-            match brace_group(&s, p + needle.len() + off) {
-                Some((_, end)) => s.replace_range(p..end, ""),
-                None => s.replace_range(p..p + needle.len(), ""),
-            }
-        }
-    }
-    let s = s.replace("\\\\", " ").replace("\\&", "&").replace('~', " ");
-    let s = patterns::STARRED_COMMAND.replace_all(&s, "");
-    let s: String = s.chars().filter(|c| *c != '{' && *c != '}').collect();
-    words(&s)
-}
-
 /// The paper's front matter, as the converted article shows it.
 struct FrontMatter {
     title: String,
@@ -514,7 +417,7 @@ fn head(
     let description = meta
         .description
         .as_deref()
-        .map(plain)
+        .map(words)
         .filter(|d| !d.is_empty())
         .or_else(|| abstract_text.map(str::to_string));
     let language = match meta.language.as_deref().map(str::trim) {
@@ -542,26 +445,6 @@ fn head(
         description,
         canonical,
     }
-}
-
-/// The directories of the main file's `\graphicspath{{a/}{b/}}`, in order.
-fn graphics_paths(tex: &str) -> Vec<String> {
-    let tex = strip_comments(tex);
-    let Some(arg) = command_arg(&tex, "graphicspath") else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while let Some(off) = arg[i..].find('{') {
-        match brace_group(&arg, i + off) {
-            Some((dir, end)) => {
-                out.push(dir.trim().to_string());
-                i = end;
-            }
-            None => break,
-        }
-    }
-    out
 }
 
 /// A project file named relative to the main file's folder: resolved
@@ -2327,8 +2210,6 @@ fn export_inner(
         .strip_suffix(".tex")
         .unwrap_or(&o.main_file)
         .to_string();
-    let tex = std::fs::read_to_string(o.dir.join(&o.main_file))
-        .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
 
     let mut planned = Vec::new();
     for w in &list.widgets {
@@ -2400,10 +2281,8 @@ fn export_inner(
                 dir: scratch.0.clone(),
             }
         },
-        graphics_paths: graphics_paths(&tex),
         paper: &compiled,
         mounts: &mount_units,
-        title: &front.title,
         // `contents: off` omits the nav (not-emit), rather than hiding it.
         contents: match reader_flags.contents {
             Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
