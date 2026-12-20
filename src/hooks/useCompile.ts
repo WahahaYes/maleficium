@@ -286,7 +286,7 @@ export function useCompile(deps: UseCompileDeps) {
           action: 'compile.finish',
           ok: false,
           target,
-          reason: spawnFailed ? 'spawn-failed' : (r.failure ?? 'engine-error'),
+          reason: r.failure ?? 'engine-error',
           ms: elapsedMs(),
         },
       });
