@@ -3,13 +3,21 @@
 
 import { useState } from 'react';
 import { dialog } from '../lib/fs-provider';
-import { exportBundle, exportCancel, exportPdf, exportZip, previewInBrowser } from '../lib/compile';
+import {
+  exportBundle,
+  exportCancel,
+  exportOutcome,
+  exportPdf,
+  exportPreview,
+  exportZip,
+} from '../lib/compile';
 import { emit, errorText } from '../lib/events';
 import type { BundleProfile, ExportKind } from '../lib/generated/events';
+import type { ExportOutcome, JobStarted } from '../lib/generated/api';
 import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath } from '../lib/paths';
-import { cancelRun, canCancel, isCancelled, startRun, type ExportRun } from '../lib/exportProgress';
+import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
 /** The last path segment without a `.tex` suffix, for default file names. */
 function stem(path: string): string {
@@ -25,9 +33,22 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     if (!canCancel(run)) return;
     setRun(cancelRun);
     try {
-      await exportCancel();
+      await exportCancel(run.job);
     } catch {
-      // Nothing was converting any more: the export is finishing on its own.
+      // The job already finished: its own outcome stands.
+    }
+  }
+
+  /** Run one export job under the progress bar: how it ended. */
+  async function runJob(label: string, start: Promise<JobStarted>): Promise<ExportOutcome> {
+    try {
+      const { job } = await start;
+      setRun(startRun(label, job));
+      return await exportOutcome(job);
+    } catch (err) {
+      return { status: 'failed', message: errorText(err, 300), exported: null };
+    } finally {
+      setRun(null);
     }
   }
   const report = (kind: ExportKind, r: Promise<{ path: string; bytes: number }>) =>
@@ -115,34 +136,38 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     // No approval gate: approval decides what runs inside the app, and an
     // export ships every widget live under the reader's sandbox (a revoked
     // or invalid runtime as its poster, with a warning).
-    setRun(startRun(`${profile} bundle`));
-    try {
-      const r = await exportBundle(src.rootId, src.mainRel, dest, profile);
-      const notes = r.warnings.map((w) => w.message).join('; ');
-      if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
-      emit({
-        scope: 'app',
-        kind: r.warnings.length > 0 ? 'warn' : 'success',
-        actor: 'user',
-        message:
-          `exported a ${profile} bundle to ${r.path} (${r.bytes} bytes)` +
-          (notes ? `: ${notes}` : '').slice(0, 400),
-        event: {
-          action: 'bundle.exported',
-          main: src.mainRel,
-          profile,
-          path: r.path,
-          bytes: r.bytes,
-          widgets: r.widgets,
-          warnings: r.warnings.length,
-        },
-      });
-    } catch (err) {
-      if (isCancelled(err)) cancelled(src.mainRel, profile);
-      else fail(errorText(err, 300));
-    } finally {
-      setRun(null);
+    const o = await runJob(
+      `${profile} bundle`,
+      exportBundle(src.rootId, src.mainRel, dest, profile),
+    );
+    if (o.status === 'cancelled') {
+      cancelled(src.mainRel, profile);
+      return;
     }
+    const r = o.exported;
+    if (!r) {
+      fail(o.message.slice(0, 300));
+      return;
+    }
+    const notes = r.warnings.map((w) => w.message).join('; ');
+    if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
+    emit({
+      scope: 'app',
+      kind: r.warnings.length > 0 ? 'warn' : 'success',
+      actor: 'user',
+      message:
+        `exported a ${profile} bundle to ${r.path} (${r.bytes} bytes)` +
+        (notes ? `: ${notes}` : '').slice(0, 400),
+      event: {
+        action: 'bundle.exported',
+        main: src.mainRel,
+        profile,
+        path: r.path,
+        bytes: r.bytes,
+        widgets: r.widgets,
+        warnings: r.warnings.length,
+      },
+    });
   }
 
   /** One command: export the single-file bundle to a scratch folder and open it. */
@@ -159,41 +184,43 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       });
       return;
     }
-    setRun(startRun('browser preview'));
-    try {
-      const r = await previewInBrowser(src.rootId, src.mainRel);
-      if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
-      emit({
-        scope: 'app',
-        kind: r.warnings.length > 0 ? 'warn' : 'success',
-        actor: 'user',
-        message: `opened a preview of ${src.mainRel} in the browser (${r.path})`.slice(0, 400),
-        event: {
-          action: 'bundle.exported',
-          main: src.mainRel,
-          profile,
-          path: r.path,
-          bytes: r.bytes,
-          widgets: r.widgets,
-          warnings: r.warnings.length,
-        },
-      });
-    } catch (err) {
-      if (isCancelled(err)) {
-        cancelled(src.mainRel, profile);
-        return;
-      }
-      const error = errorText(err, 300);
+    const o = await runJob('browser preview', exportPreview(src.rootId, src.mainRel));
+    if (o.status === 'cancelled') {
+      cancelled(src.mainRel, profile);
+      return;
+    }
+    const r = o.exported;
+    if (!r) {
       emit({
         scope: 'app',
         kind: 'error',
         actor: 'user',
-        message: `preview failed: ${error}`.slice(0, 240),
-        event: { action: 'bundle.failed', main: src.mainRel, profile, error },
+        message: `preview failed: ${o.message}`.slice(0, 240),
+        event: {
+          action: 'bundle.failed',
+          main: src.mainRel,
+          profile,
+          error: o.message.slice(0, 300),
+        },
       });
-    } finally {
-      setRun(null);
+      return;
     }
+    if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
+    emit({
+      scope: 'app',
+      kind: r.warnings.length > 0 ? 'warn' : 'success',
+      actor: 'user',
+      message: `opened a preview of ${src.mainRel} in the browser (${r.path})`.slice(0, 400),
+      event: {
+        action: 'bundle.exported',
+        main: src.mainRel,
+        profile,
+        path: r.path,
+        bytes: r.bytes,
+        widgets: r.widgets,
+        warnings: r.warnings.length,
+      },
+    });
   }
 
   return {

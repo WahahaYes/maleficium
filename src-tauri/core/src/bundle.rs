@@ -24,6 +24,7 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::Core;
+use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
 use crate::widgets::{Contents, Widget, WidgetType};
@@ -55,13 +56,85 @@ const FORMAT: &str = "maleficium-paper-bundle";
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// Per-export settings: the single-file size cap and the kit.
+/// Per-export settings: the single-file size cap, the kit and the cancel.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
     /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
     pub size_cap_bytes: Option<u64>,
     /// The kit modules a runtime may list; this build's own when absent.
     pub kit: Option<&'a crate::kit::KitSet>,
+    /// Kills the HTML conversion; the export then fails as cancelled.
+    pub cancel: CancelToken,
+}
+
+/// What an export job writes.
+#[derive(Debug, Clone)]
+pub enum Export {
+    /// A paper bundle at `dest`, outside the project.
+    Bundle {
+        dest: String,
+        profile: BundleProfile,
+        size_cap_bytes: Option<u64>,
+    },
+    /// The browser preview, opened in the default browser when `open`.
+    Preview { open: bool },
+}
+
+impl Export {
+    pub fn profile(&self) -> BundleProfile {
+        match self {
+            Export::Bundle { profile, .. } => *profile,
+            Export::Preview { .. } => BundleProfile::SingleFile,
+        }
+    }
+
+    /// Where the export writes in `root_id`'s session (checked): its jobs
+    /// share this destination's slot.
+    pub(crate) fn dest(&self, cx: &Core, root_id: &str) -> Result<PathBuf, String> {
+        let root = crate::fs::session_root(cx, root_id)?;
+        match self {
+            Export::Bundle { dest, profile, .. } => {
+                check_destination(cx.dirs(), &root, dest, *profile)
+            }
+            Export::Preview { .. } => Ok(scratch_dir(cx, &root, Gate::Preview).join("index.html")),
+        }
+    }
+
+    /// Write `main_rel`'s export; `cancel` kills its conversion.
+    pub(crate) fn run(
+        &self,
+        cx: &Core,
+        root_id: &str,
+        main_rel: &Utf8UnixPath,
+        cancel: &CancelToken,
+    ) -> Result<BundleExported, String> {
+        match self {
+            Export::Bundle {
+                dest,
+                profile,
+                size_cap_bytes,
+            } => export_bundle_with(
+                cx,
+                root_id,
+                main_rel,
+                dest,
+                *profile,
+                &BundleOptions {
+                    size_cap_bytes: *size_cap_bytes,
+                    cancel: cancel.clone(),
+                    ..BundleOptions::default()
+                },
+            ),
+            Export::Preview { open } => {
+                let r = preview_bundle(cx, root_id, main_rel, cancel)?;
+                if *open {
+                    open::that_detached(&r.path)
+                        .map_err(|e| format!("cannot open {} in the browser: {e}", r.path))?;
+                }
+                Ok(r)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -2122,8 +2195,13 @@ pub fn preview_bundle(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
+    cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    scratch_export(cx, root_id, main_rel, Gate::Preview).map(|(r, _)| r)
+    let opts = BundleOptions {
+        cancel: cancel.clone(),
+        ..BundleOptions::default()
+    };
+    scratch_export(cx, root_id, main_rel, Gate::Preview, &opts).map(|(r, _)| r)
 }
 
 /// The in-app article: the single-file bundle of `main_rel`'s last compile,
@@ -2135,7 +2213,13 @@ pub fn article_page(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<ArticleView, String> {
-    let (_, dest) = scratch_export(cx, root_id, main_rel, Gate::Article)?;
+    let (_, dest) = scratch_export(
+        cx,
+        root_id,
+        main_rel,
+        Gate::Article,
+        &BundleOptions::default(),
+    )?;
     let html = std::fs::read_to_string(&dest)
         .map_err(|e| format!("cannot read the article {}: {e}", dest.display()))?;
     let anchors = reflow::article::anchors_of(&html)
@@ -2156,13 +2240,14 @@ fn scratch_export(
     root_id: &str,
     main_rel: &Utf8UnixPath,
     gate: Gate,
+    opts: &BundleOptions,
 ) -> Result<(BundleExported, PathBuf), String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let (what, base) = match gate {
-        Gate::Preview => ("preview", "bundle-previews"),
-        _ => ("article", "article-previews"),
+    let what = match gate {
+        Gate::Preview => "preview",
+        _ => "article",
     };
-    let dir = preview_dir(&cx.dirs().data().join(base), &root);
+    let dir = scratch_dir(cx, &root, gate);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
             "the {what} folder {} overlaps the project: refusing to write there",
@@ -2182,7 +2267,7 @@ fn scratch_export(
         main_rel,
         &dest.to_string_lossy(),
         BundleProfile::SingleFile,
-        &BundleOptions::default(),
+        opts,
         gate,
     );
     if r.is_err() {
@@ -2190,6 +2275,15 @@ fn scratch_export(
         let _ = std::fs::remove_dir_all(&dir);
     }
     Ok((r?, dest))
+}
+
+/// The scratch folder of `root`'s browser previews or in-app articles.
+fn scratch_dir(cx: &Core, root: &Path, gate: Gate) -> PathBuf {
+    let base = match gate {
+        Gate::Preview => "bundle-previews",
+        _ => "article-previews",
+    };
+    preview_dir(&cx.dirs().data().join(base), root)
 }
 
 /// `<base>/<first 16 hex of sha256(project root)>`: stable per project.
@@ -2377,8 +2471,12 @@ fn export_inner(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion =
-        reflow::convert::converter(cx).convert(cx, &main_canon, &scratch.0.join("convert"));
+    let conversion = reflow::convert::converter(cx).convert(
+        cx,
+        &main_canon,
+        &scratch.0.join("convert"),
+        &opts.cancel,
+    );
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;

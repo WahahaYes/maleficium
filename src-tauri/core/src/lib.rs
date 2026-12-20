@@ -245,7 +245,6 @@ struct State {
     watchers: watch::Watchers,
     queues: watch::Queues,
     owns: watch::OwnWrites,
-    converts: reflow::convert::Running,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     approvals: widget_approval::Store,
 }
@@ -275,7 +274,6 @@ impl Core {
             watchers: Default::default(),
             queues: Default::default(),
             owns: Default::default(),
-            converts: Default::default(),
             converter: Default::default(),
         }))
     }
@@ -314,9 +312,6 @@ impl Core {
     }
     pub fn poster_exe(&self) -> Option<&Path> {
         self.0.config.poster_exe.as_deref()
-    }
-    pub(crate) fn converts(&self) -> &reflow::convert::Running {
-        &self.0.converts
     }
     /// The converter exports use instead of the bundled engine: tests
     /// install one that needs no engine.
@@ -373,6 +368,7 @@ pub struct FileEntry {
 
 /// Where the engine writes for one main file: it compiles inside the file's
 /// own directory, into an app-cache outdir keyed by that directory.
+#[derive(Clone)]
 pub struct MainOutputs {
     pub dir: PathBuf,
     pub main_file: String,

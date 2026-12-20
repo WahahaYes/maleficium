@@ -336,7 +336,8 @@ pub(crate) struct PaperParams {
     pub(crate) action: PaperAction,
     /// Required iff action is start, diagnostics, prechecks or output.
     pub(crate) root_id: Option<String>,
-    /// Required iff action is poll or cancel: the job id from `start`.
+    /// Required iff action is poll or cancel: the job id from `start` or
+    /// export_write.
     pub(crate) job_id: Option<String>,
     /// Iff action is start: the main file; absent resolves the same main
     /// file the app would. Required iff action is diagnostics, prechecks,
@@ -369,7 +370,7 @@ pub(crate) struct CompileRunOut {
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct CompilePollOut {
+pub(crate) struct JobPollOut {
     pub(crate) status: String,
     pub(crate) pdf_url: Option<String>,
     pub(crate) log: String,
@@ -385,6 +386,9 @@ pub(crate) struct CompilePollOut {
     /// widgets whose poster failed to render.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) papers: Option<core::papers::PapersNotes>,
+    /// A finished export job's bundle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) bundle: Option<core::bundle::BundleExported>,
 }
 
 /// The `paper` result for one action, verbatim: `start` the job id and main
@@ -397,7 +401,7 @@ pub(crate) struct CompilePollOut {
 #[serde(untagged)]
 pub(crate) enum PaperOut {
     Started(CompileRunOut),
-    Polled(CompilePollOut),
+    Polled(JobPollOut),
     Cancelled(CancelOut),
     Diagnostics(core::structure::Diagnostics),
     Prechecks(core::structure::Precheck),
@@ -429,7 +433,6 @@ pub(crate) struct OutputStampOut {
 pub(crate) enum ExportReadAction {
     Stamp,
     Status,
-    Cancel,
 }
 
 impl<'de> Deserialize<'de> for ExportReadAction {
@@ -438,10 +441,9 @@ impl<'de> Deserialize<'de> for ExportReadAction {
         match s.as_str() {
             "stamp" => Ok(Self::Stamp),
             "status" => Ok(Self::Status),
-            "cancel" => Ok(Self::Cancel),
             other => Err(serde::de::Error::custom(unknown_action(
                 other,
-                &["stamp", "status", "cancel"],
+                &["stamp", "status"],
             ))),
         }
     }
@@ -454,14 +456,10 @@ impl<'de> Deserialize<'de> for ExportReadAction {
 pub(crate) struct ExportReadParams {
     pub(crate) root_id: String,
     pub(crate) action: ExportReadAction,
-    /// Required iff action is stamp or status.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "core::fs::de::rel_opt"
-    )]
-    #[schemars(with = "Option<String>")]
-    pub(crate) main_rel: Option<Utf8UnixPathBuf>,
+    /// The main file whose compiled pdf to read.
+    #[serde(deserialize_with = "core::fs::de::rel")]
+    #[schemars(with = "String")]
+    pub(crate) main_rel: Utf8UnixPathBuf,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -471,13 +469,12 @@ pub(crate) struct ExportStatusOut {
 }
 
 /// The `export_read` result for one action, verbatim: `stamp` the pdf's
-/// stamp (or null), `status` whether a pdf waits, `cancel` what stopped.
+/// stamp (or null), `status` whether a pdf waits.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum ExportReadOut {
     Stamp(OutputStampOut),
     Status(ExportStatusOut),
-    Cancelled(CancelOut),
 }
 
 // An untagged union has no object schema of its own; name the object shape
@@ -489,7 +486,7 @@ impl schemars::JsonSchema for ExportReadOut {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "object",
-            "description": "Per-action result, verbatim: `stamp` returns the pdf's stamp or null, `status` whether a pdf waits, `cancel` what stopped.",
+            "description": "Per-action result, verbatim: `stamp` returns the pdf's stamp or null, `status` whether a pdf waits.",
         })
     }
 }
@@ -806,14 +803,12 @@ pub(crate) struct ExportWriteParams {
 }
 
 /// The `export_write` result for one action, verbatim: `pdf` and `zip` the
-/// file written, `bundle` and `open` the bundle written, `preview` the
-/// scratch path to open.
+/// file written, `bundle`, `preview` and `open` the job to poll.
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub(crate) enum ExportWriteOut {
     Exported(core::export::Exported),
-    Bundle(core::bundle::BundleExported),
-    Preview(PreviewBundleOut),
+    Started(JobOut),
 }
 
 // Same object-shape naming as `SearchOut`: the union serializes as the
@@ -825,20 +820,15 @@ impl schemars::JsonSchema for ExportWriteOut {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "type": "object",
-            "description": "Per-action result, verbatim: `pdf` and `zip` return the file written, `bundle` and `open` the bundle written, `preview` the scratch path.",
+            "description": "Per-action result, verbatim: `pdf` and `zip` return the file written, `bundle`, `preview` and `open` the job id to poll with paper.",
         })
     }
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct PreviewBundleOut {
-    /// Absolute path of the single-file bundle's index.html, outside the project.
-    pub(crate) path: String,
-    pub(crate) bytes: u64,
-    pub(crate) widgets: u32,
-    pub(crate) warnings: Vec<core::bundle::BundleWarning>,
-    /// How to view it: nothing was opened.
-    pub(crate) hint: String,
+pub(crate) struct JobOut {
+    /// Poll or cancel it with paper.
+    pub(crate) job_id: String,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]

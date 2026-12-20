@@ -86,7 +86,7 @@ pub(crate) fn export_cli(
         let Some(outcome) = &record.outcome else {
             continue;
         };
-        match outcome.status {
+        match outcome.status() {
             JobStatus::Success => {
                 eprintln!("compile succeeded");
                 break;

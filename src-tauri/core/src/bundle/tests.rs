@@ -36,7 +36,13 @@ struct Fixed {
 }
 
 impl reflow::convert::Converter for Fixed {
-    fn convert(&self, _cx: &Core, main: &Path, work: &Path) -> reflow::convert::Conversion {
+    fn convert(
+        &self,
+        _cx: &Core,
+        main: &Path,
+        work: &Path,
+        _cancel: &CancelToken,
+    ) -> reflow::convert::Conversion {
         assert!(main.is_absolute() && main.is_file(), "{}", main.display());
         assert!(work.is_dir(), "an empty scratch folder");
         reflow::convert::Conversion {
@@ -964,10 +970,18 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     let base = p.cx.dirs().data().join("bundle-previews");
     let before = files_under(&p.root);
     // A failed run leaves no folder behind.
-    assert!(preview_bundle(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex")).is_err());
+    assert!(
+        preview_bundle(
+            &p.cx,
+            &p.id,
+            Utf8UnixPath::new("nothere.tex"),
+            &CancelToken::new()
+        )
+        .is_err()
+    );
     assert_eq!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0), 0);
 
-    let r = preview_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = PathBuf::from(&r.path);
     assert_eq!(html.file_name().unwrap(), "index.html");
     assert!(html.is_file());
@@ -983,10 +997,80 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     // A stray file in the project's scratch folder is gone after the next run.
     let dir = html.parent().unwrap().to_path_buf();
     std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    let again = preview_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let again = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     assert_eq!(again.path, r.path, "same folder per project");
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+/// A converter that runs until its cancel fires, as the engine's child does.
+struct UntilCancelled;
+
+impl reflow::convert::Converter for UntilCancelled {
+    fn convert(
+        &self,
+        _cx: &Core,
+        _main: &Path,
+        _work: &Path,
+        cancel: &CancelToken,
+    ) -> reflow::convert::Conversion {
+        let t0 = std::time::Instant::now();
+        while !cancel.is_cancelled() && t0.elapsed() < std::time::Duration::from_secs(30) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        reflow::convert::Conversion {
+            html: Err(String::from("the conversion was cancelled")),
+            errors: Vec::new(),
+            log: String::new(),
+        }
+    }
+}
+
+/// The export's outcome once its job finished.
+fn exported(p: &Project, job: &str) -> crate::compile::ExportOutcome {
+    match crate::compile::poll(&p.cx, job, 30_000, 0).unwrap().outcome {
+        Some(crate::compile::JobOutcome::Export(o)) => o,
+        other => panic!("not a finished export: {other:?}"),
+    }
+}
+
+/// Bundle and preview exports run as jobs in one slot per destination: a
+/// second start queues behind the running export and a third joins the
+/// queued one, and a cancel stops a queued job at once and a running one
+/// through its conversion.
+#[test]
+fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
+    use crate::compile::{JobStatus, cancel, start_export};
+    use maleficium_events::Actor;
+    let p = project("jobs", REAL_SIDECAR);
+    let d = dest(&p, "job.html");
+    let bundle = || Export::Bundle {
+        dest: d.clone(),
+        profile: BundleProfile::SingleFile,
+        size_cap_bytes: None,
+    };
+    let start = |e: Export| start_export(&p.cx, &p.id, main_tex(), e, Actor::User).unwrap();
+    let done = exported(&p, &start(bundle()).job);
+    assert_eq!(done.status, JobStatus::Success, "{done:?}");
+    assert!(Path::new(&done.exported.unwrap().path).is_file());
+    let preview = exported(&p, &start(Export::Preview { open: false }).job);
+    let path = preview.exported.unwrap().path;
+    assert!(path.ends_with("index.html") && !Path::new(&path).starts_with(&p.root));
+
+    p.cx.set_converter(std::sync::Arc::new(UntilCancelled));
+    let running = start(bundle());
+    let queued = start(bundle());
+    let joined = start(bundle());
+    assert!(!queued.joined && queued.job != running.job, "{queued:?}");
+    assert!(joined.joined && joined.job == queued.job, "{joined:?}");
+    cancel(&p.cx, &queued.job).unwrap();
+    assert_eq!(exported(&p, &queued.job).status, JobStatus::Cancelled);
+    let t0 = std::time::Instant::now();
+    cancel(&p.cx, &running.job).unwrap();
+    let stopped = exported(&p, &running.job);
+    assert_eq!(stopped.status, JobStatus::Cancelled, "{stopped:?}");
+    assert_eq!(stopped.message, "export cancelled");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(10));
 }
 
 #[test]
@@ -994,8 +1078,8 @@ fn previews_of_different_projects_do_not_share_a_folder() {
     let a = project("preview-a", REAL_SIDECAR);
     let b = project_on("preview-b", REAL_SIDECAR, a.cx.dirs().clone());
     let base = a.cx.dirs().data().join("bundle-previews");
-    let ra = preview_bundle(&a.cx, &a.id, main_tex()).unwrap();
-    let rb = preview_bundle(&b.cx, &b.id, main_tex()).unwrap();
+    let ra = preview_bundle(&a.cx, &a.id, main_tex(), &CancelToken::new()).unwrap();
+    let rb = preview_bundle(&b.cx, &b.id, main_tex(), &CancelToken::new()).unwrap();
     assert!(PathBuf::from(&rb.path).starts_with(&base));
     assert_ne!(ra.path, rb.path);
     assert!(PathBuf::from(&ra.path).is_file(), "b did not clear a");
@@ -2021,7 +2105,7 @@ fn a_single_file_export_carries_only_live_documents() {
 fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     let c = custom_project("rt-preview", HEAT_LINE);
     // No decision at all: the export gates it, the preview does not.
-    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex()).unwrap();
+    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
@@ -2030,7 +2114,7 @@ fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
     // Invalid stays invalid in the preview too.
     let mf = c.rt().join("runtime.json");
     std::fs::write(&mf, "{").unwrap();
-    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex()).unwrap();
+    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     let m = island_json(&html, "mfw-manifest");
     assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
@@ -2885,7 +2969,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     assert!(island_json(&view.html, "mfw-widgets")["fig-demo"].is_string());
 
     // The browser preview never holds an html folder back.
-    let r = preview_bundle(&p.cx, &p.id, main_tex()).unwrap();
+    let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));
     assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
@@ -2918,7 +3002,7 @@ fn an_article_for_an_unknown_root_fails_without_naming_a_path() {
     let cx = Core::default();
     let e = article_page(&cx, "no-such-root", main_tex()).unwrap_err();
     assert!(!e.is_empty() && !e.contains('/'), "{e}");
-    assert!(preview_bundle(&cx, "no-such-root", main_tex()).is_err());
+    assert!(preview_bundle(&cx, "no-such-root", main_tex(), &CancelToken::new()).is_err());
 }
 
 // ---- custom runtimes: proposed posters in the export ------------------------

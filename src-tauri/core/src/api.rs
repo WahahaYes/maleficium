@@ -11,7 +11,7 @@
 use crate::Core;
 
 use maleficium_events::{
-    BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision,
+    Actor, BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision,
 };
 use maleficium_index::ProjectMacro;
 use maleficium_index::definition::Lookup;
@@ -23,7 +23,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
-use crate::bundle::BundleExported;
+use crate::bundle::Export;
 use crate::compile::{JobRecord, JobStarted};
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
@@ -76,7 +76,7 @@ params! {
     WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     WidgetsStatusParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     ExportBundleParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile, size_cap_bytes: Option<u64> },
-    ExportCancelParams {},
+    ExportPreviewParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, open: bool },
     ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
     InverseSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
     StructureOutlineParams { text: String },
@@ -163,8 +163,8 @@ operations! {
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
     Widgets via widgets(WidgetsParams) -> WidgetList,
     WidgetsStatus via widgets_status(WidgetsStatusParams) -> WidgetsStatus,
-    ExportBundle via export_bundle(ExportBundleParams) -> BundleExported,
-    ExportCancel via export_cancel(ExportCancelParams) -> String,
+    ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
+    ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
     ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
     ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
     InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
@@ -295,21 +295,19 @@ fn template_welcome(cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, Str
     crate::templates::welcome(cx)
 }
 
-fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<BundleExported, String> {
-    crate::bundle::export_bundle(
-        cx,
-        &p.root_id,
-        &p.main_rel,
-        &p.dest,
-        p.profile,
-        p.size_cap_bytes,
-    )
+/// The window's exports: it logs them itself.
+fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<JobStarted, String> {
+    let export = Export::Bundle {
+        dest: p.dest,
+        profile: p.profile,
+        size_cap_bytes: p.size_cap_bytes,
+    };
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
 }
 
-/// Stop the HTML conversion of a running bundle export: that export then
-/// fails as cancelled and writes nothing.
-fn export_cancel(cx: &Core, _p: ExportCancelParams) -> Result<String, String> {
-    crate::reflow::convert::cancel(cx)
+fn export_preview(cx: &Core, p: ExportPreviewParams) -> Result<JobStarted, String> {
+    let export = Export::Preview { open: p.open };
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
 }
 
 /// The in-app article, shelved for the app's frame: its token and heading
@@ -540,6 +538,8 @@ pub fn typescript() -> String {
         crate::widgets::poster::PosterFailure::decl(&cfg),
         crate::papers::PapersNotes::decl(&cfg),
         crate::compile::CompileOutcome::decl(&cfg),
+        crate::compile::ExportOutcome::decl(&cfg),
+        crate::compile::JobOutcome::decl(&cfg),
         JobRecord::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
@@ -578,11 +578,11 @@ pub fn typescript() -> String {
         crate::widget_approval::WidgetAutoApproveParams::decl(&cfg),
         crate::widget_approval::RuntimeDecisionParams::decl(&cfg),
         ExportBundleParams::decl(&cfg),
-        ExportCancelParams::decl(&cfg),
+        ExportPreviewParams::decl(&cfg),
         ArticleBuildParams::decl(&cfg),
         crate::bundle::BundleWarningKind::decl(&cfg),
         crate::bundle::BundleWarning::decl(&cfg),
-        BundleExported::decl(&cfg),
+        crate::bundle::BundleExported::decl(&cfg),
         crate::bundle::ArticleAnchor::decl(&cfg),
         crate::article_shelf::ArticleServed::decl(&cfg),
         ForwardSyncParams::decl(&cfg),

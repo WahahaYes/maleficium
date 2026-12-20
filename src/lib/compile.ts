@@ -1,13 +1,8 @@
-import {
-  cancelCompileRun,
-  openPreview,
-  runCompileTex,
-  subscribeCompileLines,
-} from './compile.tauri';
+import { cancelCompileRun, runCompileTex, subscribeCompileLines } from './compile.tauri';
 import { blob, request } from './core-request.tauri';
 import type { BusEvent, CompileFailure, CompileLine, EventKind } from './generated/events';
 import type { Diagnostic, Finding, MissingDependency } from './generated/structure';
-import type { BundleExported, Exported, OutputStamp } from './generated/api';
+import type { ExportOutcome, Exported, JobStarted, OutputStamp } from './generated/api';
 import type { BundleProfile } from './generated/events';
 
 /**
@@ -192,9 +187,9 @@ export async function exportZip(rootId: string, dest: string): Promise<Exported>
 }
 
 /**
- * Write main_rel's paper bundle to `dest` (absolute, outside the project):
- * a folder for `folder`, one file for `single-file`. The core refuses
- * remote assets it cannot hash locally.
+ * Start writing main_rel's paper bundle to `dest` (absolute, outside the
+ * project): a folder for `folder`, one file for `single-file`. The core
+ * refuses remote assets it cannot hash locally.
  */
 export async function exportBundle(
   rootId: string,
@@ -202,22 +197,31 @@ export async function exportBundle(
   dest: string,
   profile: BundleProfile,
   sizeCapBytes: number | null = null,
-): Promise<BundleExported> {
+): Promise<JobStarted> {
   return await request('exportBundle', { rootId, mainRel, dest, profile, sizeCapBytes });
 }
 
-/** Stop a running bundle export: it fails as cancelled and writes nothing. */
-export async function exportCancel(): Promise<string> {
-  return await request('exportCancel', {});
+/**
+ * Start exporting the single-file bundle of main_rel's last compile to the
+ * app's scratch folder for this project, then opening it in the OS default
+ * browser. The previous preview is replaced.
+ */
+export async function exportPreview(rootId: string, mainRel: string): Promise<JobStarted> {
+  return await request('exportPreview', { rootId, mainRel, open: true });
 }
 
-/**
- * Export the single-file bundle of main_rel's last compile to the app's
- * scratch folder for this project and open it in the OS default browser.
- * Desktop only; the previous preview is replaced.
- */
-export async function previewInBrowser(rootId: string, mainRel: string): Promise<BundleExported> {
-  return await openPreview(rootId, mainRel);
+/** Wait for export job `job` to finish: how it ended. */
+export async function exportOutcome(job: string): Promise<ExportOutcome> {
+  for (;;) {
+    const { outcome } = await request('jobPoll', { job, waitMs: 60_000, tail: 0 });
+    if (outcome?.kind === 'export') return outcome;
+    if (outcome) throw new Error(`job ${job} is not an export`);
+  }
+}
+
+/** Stop export job `job`: it ends cancelled and writes nothing. */
+export async function exportCancel(job: string): Promise<void> {
+  await request('jobCancel', { job });
 }
 
 /** Whether a previous compile left a pdf. Never throws. */

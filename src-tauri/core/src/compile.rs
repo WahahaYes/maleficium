@@ -1,13 +1,14 @@
-//! Compile jobs against explicit session roots: one slot per `(root,
-//! main)` runs the one compile sequence on a worker thread, under the
-//! outputs flock, with at most one run queued behind it. A start joins the
-//! running job only when nothing changed since it began; jobs are polled
-//! or cancelled by id.
+//! Compile and export jobs against explicit session roots: one slot per
+//! `(root, main)` runs the one compile sequence on a worker thread, under
+//! the outputs flock, and one slot per `(root, dest)` runs bundle exports
+//! and browser previews, each with at most one run queued behind it. A
+//! compile start joins the running job only when nothing changed since it
+//! began; jobs are polled or cancelled by id.
 
 use crate::Core;
 use serde::Serialize;
 use ts_rs::TS;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +22,7 @@ use maleficium_structure::{
 use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
 
 use super::engine;
+use crate::bundle::{BundleExported, Export};
 use crate::papers::{self, PapersNotes, Pass, Rerun};
 use crate::proc::CancelToken;
 
@@ -101,6 +103,68 @@ impl CompileOutcome {
     }
 }
 
+/// How a finished export ended.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportOutcome {
+    /// Never [`JobStatus::Running`].
+    pub status: JobStatus,
+    /// Why nothing was exported; empty on success.
+    pub message: String,
+    /// What the export wrote, on success.
+    pub exported: Option<BundleExported>,
+}
+
+impl ExportOutcome {
+    fn of(result: Result<BundleExported, String>, cancelled: bool) -> Self {
+        match result {
+            Ok(b) => Self {
+                status: JobStatus::Success,
+                message: String::new(),
+                exported: Some(b),
+            },
+            Err(_) if cancelled => Self::cancelled(),
+            Err(message) => Self {
+                status: JobStatus::Failed,
+                message,
+                exported: None,
+            },
+        }
+    }
+
+    fn cancelled() -> Self {
+        Self {
+            status: JobStatus::Cancelled,
+            message: String::from("export cancelled"),
+            exported: None,
+        }
+    }
+}
+
+/// How a finished job ended, by its kind.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobOutcome {
+    Compile(CompileOutcome),
+    Export(ExportOutcome),
+}
+
+impl JobOutcome {
+    pub fn status(&self) -> JobStatus {
+        match self {
+            JobOutcome::Compile(o) => o.status,
+            JobOutcome::Export(o) => o.status,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            JobOutcome::Compile(o) => &o.message,
+            JobOutcome::Export(o) => &o.message,
+        }
+    }
+}
+
 /// What a poll returns: the job's lines and progress so far, and its
 /// outcome once it finished.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -109,7 +173,7 @@ pub struct JobRecord {
     /// Every line once finished; the last few while running.
     pub lines: Vec<String>,
     pub progress: Progress,
-    pub outcome: Option<CompileOutcome>,
+    pub outcome: Option<JobOutcome>,
 }
 
 impl JobRecord {
@@ -117,7 +181,7 @@ impl JobRecord {
     pub fn status(&self) -> JobStatus {
         self.outcome
             .as_ref()
-            .map_or(JobStatus::Running, |o| o.status)
+            .map_or(JobStatus::Running, JobOutcome::status)
     }
 }
 
@@ -169,29 +233,55 @@ pub struct JobStarted {
     pub prechecks: Vec<Finding>,
 }
 
-/// A slot's key: the session root and the main file, root-relative.
+/// A slot's key: the session root and, for a compile, the main file
+/// (root-relative) or, for an export, the absolute destination.
 type SlotKey = (String, String);
+
+/// What a job runs.
+#[derive(Clone)]
+enum Task {
+    Compile {
+        main: Utf8UnixPathBuf,
+        out: super::MainOutputs,
+        timeout_secs: u64,
+    },
+    Export {
+        main: Utf8UnixPathBuf,
+        export: Export,
+        actor: Actor,
+    },
+}
+
+impl Task {
+    /// The outcome of a run that never started.
+    fn cancelled(&self) -> JobOutcome {
+        match self {
+            Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::cancelled()),
+            Task::Export { .. } => JobOutcome::Export(ExportOutcome::cancelled()),
+        }
+    }
+}
 
 struct Job {
     slot: SlotKey,
-    /// Fired by cancel: the running engine or poster child is killed, and
-    /// no later run spawns.
+    task: Task,
+    /// Fired by cancel: the running engine, poster or convert child is
+    /// killed, and no later run spawns.
     cancel: CancelToken,
     /// When the job was started (queued: when it left the queue).
     started_at: SystemTime,
-    timeout_secs: u64,
     lines: Vec<String>,
     progress: Progress,
-    outcome: Option<CompileOutcome>,
+    outcome: Option<JobOutcome>,
 }
 
 impl Job {
-    fn new(slot: SlotKey, timeout_secs: u64) -> Self {
+    fn new(slot: SlotKey, task: Task) -> Self {
         Self {
             slot,
+            task,
             cancel: CancelToken::new(),
             started_at: SystemTime::now(),
-            timeout_secs,
             lines: Vec::new(),
             progress: Progress::default(),
             outcome: None,
@@ -212,7 +302,7 @@ impl Job {
     }
 }
 
-/// One `(root, main)`'s jobs: the running one, the one queued behind it,
+/// One slot's jobs: the running one, the one queued behind it,
 /// and the last finished one (the only finished job kept).
 #[derive(Default)]
 struct Slot {
@@ -236,7 +326,7 @@ impl Registry {
 
     /// Settle `id` with `outcome`: it leaves its slot's running or queued
     /// place and becomes the slot's last job, dropping the one before.
-    fn finish(&mut self, id: &str, outcome: CompileOutcome) {
+    fn finish(&mut self, id: &str, outcome: JobOutcome) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
@@ -261,12 +351,13 @@ impl Registry {
         };
         job.cancel.cancel();
         if self.slots.get(&job.slot).and_then(|s| s.queued.as_deref()) == Some(id) {
-            self.finish(id, CompileOutcome::cancelled());
+            let outcome = job.task.cancelled();
+            self.finish(id, outcome);
         }
     }
 }
 
-/// Compile jobs by id and slot. `settled` wakes polls when a job finishes.
+/// Jobs by id and slot. `settled` wakes polls when a job finishes.
 #[derive(Default)]
 pub(crate) struct Jobs {
     reg: Mutex<Registry>,
@@ -469,7 +560,7 @@ fn sequence(
     outcome
 }
 
-/// Cancel every unfinished compile and give the workers a second to kill
+/// Cancel every unfinished job and give the workers a second to kill
 /// their children: the process exit hook calls this.
 pub fn shutdown(cx: &Core) {
     let jobs = cx.jobs();
@@ -547,32 +638,12 @@ pub fn start(
     let fresh = running
         .filter(|(t, _)| joinable(cx, root_id, &main, *t))
         .map(|(_, id)| id);
-
-    let mut reg = cx.jobs().reg();
-    let Registry { jobs, slots } = &mut *reg;
-    let slot = slots.entry(key.clone()).or_default();
-    let live = |id: &String| jobs.get(id).is_some_and(|j| !j.cancel.is_cancelled());
-    let join = match (&slot.running, &slot.queued) {
-        (Some(r), _) if fresh.as_ref() == Some(r) && live(r) => Some(r.clone()),
-        (_, Some(q)) => Some(q.clone()),
-        _ => None,
+    let task = Task::Compile {
+        main: main.clone(),
+        out,
+        timeout_secs,
     };
-    let joined = join.is_some();
-    let job = join.unwrap_or_else(|| {
-        let job = cx.jobs().next_id();
-        let new = Job::new(key, timeout_secs);
-        if slot.running.is_some() {
-            slot.queued = Some(job.clone());
-        } else {
-            slot.running = Some(job.clone());
-            let first = (job.clone(), new.cancel.clone(), timeout_secs);
-            let (cx, root_id, main) = (cx.clone(), root_id.to_string(), main.clone());
-            std::thread::spawn(move || work(&cx, &root_id, &main, &out, first));
-        }
-        jobs.insert(job.clone(), new);
-        job
-    });
-    drop(reg);
+    let (job, joined) = enqueue(cx, key, fresh, task);
     let prechecks = crate::structure::precompile_checks(cx, root_id, &main)
         .map(|p| p.findings)
         .unwrap_or_default();
@@ -583,18 +654,113 @@ pub fn start(
     })
 }
 
-/// A slot's worker: runs `first` (its id, cancel and timeout), then each
-/// run queued behind it, until the queue is empty.
-fn work(
+/// Start exporting `main_rel` of `root_id` as `export` for `actor`: joins
+/// the run queued on its destination's slot, else queues one behind the
+/// running export, else starts one on a worker thread.
+pub fn start_export(
     cx: &Core,
     root_id: &str,
-    main: &Utf8UnixPath,
-    out: &super::MainOutputs,
-    first: (String, CancelToken, u64),
-) {
-    let key: SlotKey = (root_id.to_string(), main.to_string());
+    main_rel: &Utf8UnixPath,
+    export: Export,
+    actor: Actor,
+) -> Result<JobStarted, String> {
+    let dest = export.dest(cx, root_id)?;
+    let key: SlotKey = (root_id.to_string(), dest.to_string_lossy().into_owned());
+    let task = Task::Export {
+        main: main_rel.to_owned(),
+        export,
+        actor,
+    };
+    let (job, joined) = enqueue(cx, key, None, task);
+    Ok(JobStarted {
+        job,
+        joined,
+        prechecks: Vec::new(),
+    })
+}
+
+/// Put `task` in `key`'s slot: join the running job when it is `fresh`
+/// and not cancelled, else the queued one, else queue a new job behind the
+/// running one, else start it on a worker. Returns the job and whether it
+/// was joined.
+fn enqueue(cx: &Core, key: SlotKey, fresh: Option<String>, task: Task) -> (String, bool) {
+    let mut reg = cx.jobs().reg();
+    let Registry { jobs, slots } = &mut *reg;
+    let slot = slots.entry(key.clone()).or_default();
+    let live = |id: &String| jobs.get(id).is_some_and(|j| !j.cancel.is_cancelled());
+    let join = match (&slot.running, &slot.queued) {
+        (Some(r), _) if fresh.as_ref() == Some(r) && live(r) => Some(r.clone()),
+        (_, Some(q)) => Some(q.clone()),
+        _ => None,
+    };
+    if let Some(job) = join {
+        return (job, true);
+    }
+    let job = cx.jobs().next_id();
+    let new = Job::new(key.clone(), task.clone());
+    if slot.running.is_some() {
+        slot.queued = Some(job.clone());
+    } else {
+        slot.running = Some(job.clone());
+        let first = (job.clone(), new.cancel.clone(), task);
+        let cx = cx.clone();
+        std::thread::spawn(move || work(&cx, &key, first));
+    }
+    jobs.insert(job.clone(), new);
+    (job, false)
+}
+
+/// Run one job's task to its outcome, streaming its lines to `on_line`.
+fn run_task(
+    cx: &Core,
+    root_id: &str,
+    task: &Task,
+    cancel: &CancelToken,
+    on_line: &mut dyn FnMut(&CompileLine),
+) -> JobOutcome {
+    match task {
+        Task::Compile {
+            main,
+            out,
+            timeout_secs,
+        } => {
+            let outcome = locked(cx, root_id, main, out, cancel, *timeout_secs, on_line);
+            // No window hears this run: the log carries the approval requests.
+            let requests: Vec<BusEvent> = outcome
+                .papers
+                .approvals
+                .iter()
+                .map(|r| crate::widget_approval::approval_required_event(root_id, r, Actor::Agent))
+                .collect();
+            if let Err(e) = crate::eventlog::append(cx, &requests) {
+                eprintln!("approval request not logged: {e}");
+            }
+            JobOutcome::Compile(outcome)
+        }
+        Task::Export {
+            main,
+            export,
+            actor,
+        } => {
+            let r = export.run(cx, root_id, main, cancel);
+            // A window logs its own exports.
+            if *actor == Actor::Agent {
+                let event = crate::bundle::event(main, export.profile(), &r, *actor);
+                if let Err(e) = crate::eventlog::append(cx, std::slice::from_ref(&event)) {
+                    eprintln!("export not logged: {e}");
+                }
+            }
+            JobOutcome::Export(ExportOutcome::of(r, cancel.is_cancelled()))
+        }
+    }
+}
+
+/// A slot's worker: runs `first` (its id, cancel and task), then each run
+/// queued behind it, until the queue is empty.
+fn work(cx: &Core, key: &SlotKey, first: (String, CancelToken, Task)) {
+    let root_id = key.0.as_str();
     let mut next = Some(first);
-    while let Some((job, cancel, timeout_secs)) = next {
+    while let Some((job, cancel, task)) = next {
         let mut on_line = |l: &CompileLine| {
             if let Some(j) = cx.jobs().reg().jobs.get_mut(&job) {
                 j.lines.push(l.text.clone());
@@ -602,36 +768,36 @@ fn work(
             }
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            locked(cx, root_id, main, out, &cancel, timeout_secs, &mut on_line)
+            run_task(cx, root_id, &task, &cancel, &mut on_line)
         }))
-        .unwrap_or_else(|_| {
-            CompileOutcome::failed(
-                CompileFailure::EngineError,
-                String::from("compile worker lost"),
-            )
-        });
-        // No window hears this run: the log carries the approval requests.
-        let requests: Vec<BusEvent> = outcome
-            .papers
-            .approvals
-            .iter()
-            .map(|r| crate::widget_approval::approval_required_event(root_id, r, Actor::Agent))
-            .collect();
-        if let Err(e) = crate::eventlog::append(cx, &requests) {
-            eprintln!("approval request not logged: {e}");
-        }
+        .unwrap_or_else(|_| lost(&task));
         let mut reg = cx.jobs().reg();
         reg.finish(&job, outcome);
-        let queued = reg.slots.get_mut(&key).and_then(|s| s.queued.take());
+        let queued = reg.slots.get_mut(key).and_then(|s| s.queued.take());
         next = queued.and_then(|id| {
             let j = reg.jobs.get_mut(&id)?;
             j.started_at = SystemTime::now();
-            Some((id, j.cancel.clone(), j.timeout_secs))
+            Some((id, j.cancel.clone(), j.task.clone()))
         });
-        if let Some(slot) = reg.slots.get_mut(&key) {
+        if let Some(slot) = reg.slots.get_mut(key) {
             slot.running = next.as_ref().map(|(id, ..)| id.clone());
         }
         cx.jobs().settled.notify_all();
+    }
+}
+
+/// The outcome of a worker that panicked mid-task.
+fn lost(task: &Task) -> JobOutcome {
+    match task {
+        Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::failed(
+            CompileFailure::EngineError,
+            String::from("compile worker lost"),
+        )),
+        Task::Export { .. } => JobOutcome::Export(ExportOutcome {
+            status: JobStatus::Failed,
+            message: String::from("export worker lost"),
+            exported: None,
+        }),
     }
 }
 
@@ -718,7 +884,7 @@ pub fn poll(cx: &Core, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord
 }
 
 /// Cancel a job, for every caller polling it: the worker kills the
-/// running engine or poster renderer and spawns nothing after. A settled
+/// running engine, poster renderer or converter and spawns nothing after. A settled
 /// job has "nothing to cancel".
 pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     let mut reg = cx.jobs().reg();
@@ -733,6 +899,16 @@ pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl JobRecord {
+        /// The finished compile's outcome.
+        fn compiled(self) -> CompileOutcome {
+            match self.outcome {
+                Some(JobOutcome::Compile(o)) => o,
+                other => panic!("not a finished compile: {other:?}"),
+            }
+        }
+    }
 
     fn failed(missing: Option<MissingDependency>) -> engine::Compiled {
         engine::Compiled {
@@ -944,7 +1120,7 @@ mod tests {
         }
         assert!(started.exists(), "the worker reached its poster phase");
         cancel(cx, &job).unwrap();
-        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).compiled();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert!(rec.pdf_path.is_none());
         assert_eq!(rec.message, "compile cancelled");
@@ -992,7 +1168,7 @@ mod tests {
         // The edit gives the chart its own poster: its map entry goes.
         let next = POSTER_SIDECAR.replace("|figures/mesh.png|", "||");
         std::fs::write(root.join("next.mfw"), next).unwrap();
-        let rec = compile(cx, &id).outcome.unwrap();
+        let rec = compile(cx, &id).compiled();
         assert_eq!(rec.status, JobStatus::Success, "{rec:?}");
         assert_eq!(runs(&root, "compile"), 2, "the map changed: one rerun");
         assert_eq!(runs(&root, "render-posters"), 1, "nothing rendered");
@@ -1016,7 +1192,7 @@ mod tests {
         assert_eq!(runs(&root, "render-posters"), 2, "both chart states cached");
         std::fs::write(root.join("next.mfw"), &short).unwrap();
         let rec = compile(cx, &id);
-        let outcome = rec.outcome.unwrap();
+        let outcome = rec.clone().compiled();
         assert_eq!(outcome.status, JobStatus::Success, "{:?}", rec.lines);
         assert_eq!(runs(&root, "render-posters"), 2, "nothing rendered");
         assert_eq!(
@@ -1076,7 +1252,7 @@ mod tests {
         let live = poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "second"));
         assert_eq!(live.status(), JobStatus::Running, "{live:?}");
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
-        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
     }
 
@@ -1096,7 +1272,7 @@ mod tests {
             "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
             "bundled tectonic failed: the engine exited with code 3 and printed nothing",
         ] {
-            let rec = compile(cx, &id).outcome.unwrap();
+            let rec = compile(cx, &id).compiled();
             assert_eq!(rec.failure, Some(CompileFailure::EngineError));
             assert_eq!(rec.message, message);
         }
@@ -1127,7 +1303,7 @@ mod tests {
         let job = run(cx, &id, 60).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
         cancel(cx, &job).unwrap();
-        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).compiled();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert_eq!(rec.message, "compile cancelled");
         assert!(

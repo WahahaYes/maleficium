@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 import { invoke } from '@tauri-apps/api/core';
 import { resolveMainFileTauri, setMainFile } from './mainFile.tauri';
-import { exportBundle, previewInBrowser } from './compile';
+import { exportBundle, exportCancel, exportOutcome, exportPreview } from './compile';
 
 describe('main-file adapter', () => {
   it('resolves through the core contract', async () => {
@@ -34,16 +34,9 @@ describe('main-file adapter', () => {
 });
 
 describe('paper bundle export adapter', () => {
-  it('sends the profile and cap and nothing that could approve a download', async () => {
-    const done = {
-      path: '/out/p',
-      profile: 'folder',
-      bytes: 10,
-      widgets: 1,
-      assets: 2,
-      warnings: [],
-    };
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: done });
+  it('starts a job with the profile and cap and nothing that could approve a download', async () => {
+    const started = { job: 'job-1', joined: false, prechecks: [] };
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
     const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
@@ -57,7 +50,7 @@ describe('paper bundle export adapter', () => {
         },
       },
     });
-    expect(r).toEqual(done);
+    expect(r).toEqual(started);
     // Red control: the core, not the adapter, refuses a destination inside
     // the project, so a refusal comes back as a rejected call.
     vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
@@ -65,18 +58,37 @@ describe('paper bundle export adapter', () => {
       /inside the project/,
     );
   });
+
+  it('polls the job until it ends and cancels it by id', async () => {
+    const outcome = {
+      kind: 'export',
+      status: 'cancelled',
+      message: 'export cancelled',
+      exported: null,
+    };
+    const progress = { phase: null, fetched: 0, fetchFailed: 0 };
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({ op: 'jobPoll', result: { lines: [], progress, outcome: null } })
+      .mockResolvedValueOnce({ op: 'jobPoll', result: { lines: [], progress, outcome } });
+    expect(await exportOutcome('job-1')).toEqual(outcome);
+    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+      req: { op: 'jobPoll', params: { job: 'job-1', waitMs: 60_000, tail: 0 } },
+    });
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'jobCancel', result: null });
+    await exportCancel('job-1');
+    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+      req: { op: 'jobCancel', params: { job: 'job-1' } },
+    });
+  });
 });
 
 describe('preview in browser', () => {
-  it('asks the desktop command for a project and main file only', async () => {
-    const done = { path: '/data/previews/ab/index.html', profile: 'single-file' };
-    vi.mocked(invoke).mockResolvedValueOnce(done);
-    expect(await previewInBrowser('1a2b3c4d', 'main.tex')).toEqual(done);
-    expect(invoke).toHaveBeenLastCalledWith('preview_in_browser', {
-      rootId: '1a2b3c4d',
-      mainRel: 'main.tex',
+  it('starts a preview job for a project and main file only, opened by the core', async () => {
+    const started = { job: 'job-2', joined: false, prechecks: [] };
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportPreview', result: started });
+    expect(await exportPreview('1a2b3c4d', 'main.tex')).toEqual(started);
+    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+      req: { op: 'exportPreview', params: { rootId: '1a2b3c4d', mainRel: 'main.tex', open: true } },
     });
-    vi.mocked(invoke).mockRejectedValueOnce('main.tex has no compiled pdf');
-    await expect(previewInBrowser('1a2b3c4d', 'main.tex')).rejects.toMatch(/compiled pdf/);
   });
 });

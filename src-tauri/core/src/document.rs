@@ -376,8 +376,12 @@ pub fn document_structure(
     let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
     let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
     let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
-    let conversion =
-        super::reflow::convert::converter(cx).convert(cx, &abs, &scratch.0.join("convert"));
+    let conversion = super::reflow::convert::converter(cx).convert(
+        cx,
+        &abs,
+        &scratch.0.join("convert"),
+        &crate::proc::CancelToken::new(),
+    );
     let html = conversion
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;
@@ -531,6 +535,7 @@ mod tests {
             _cx: &Core,
             main: &Path,
             work: &Path,
+            _cancel: &crate::proc::CancelToken,
         ) -> super::super::reflow::convert::Conversion {
             assert!(main.is_absolute() && main.is_file(), "{}", main.display());
             assert!(work.is_dir(), "an empty scratch folder");
