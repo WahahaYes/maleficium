@@ -237,7 +237,6 @@ pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
     let opts = figures::Options {
         graphics_paths: input.paper.graphics_paths.clone(),
-        ..figures::Options::default()
     };
     let embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));

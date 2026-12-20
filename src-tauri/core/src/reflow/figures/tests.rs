@@ -137,7 +137,6 @@ fn graphicspath_is_searched_after_the_root_in_order() {
     write(&root, "img2/only.jpg", JPG);
     let o = Options {
         graphics_paths: vec!["./img/".into(), "img2".into()],
-        ..Options::default()
     };
     let e = single(&img("a"), &root, &o);
     assert!(
@@ -161,7 +160,6 @@ fn a_hostile_graphicspath_entry_is_dropped_with_a_warning() {
     write(&other, "a.png", PNG);
     let o = Options {
         graphics_paths: vec!["../other/".into(), "/etc/".into()],
-        ..Options::default()
     };
     let e = single(&img("a"), &root, &o);
     assert_eq!(e.warnings.len(), 3, "{:?}", e.warnings);
@@ -359,54 +357,6 @@ fn real_latexml_output_has_no_path_and_every_figure_is_flagged() {
     let e = single(EYE, &root, &Options::default());
     assert_eq!(e.warnings.len(), 1);
     assert!(e.html.contains("Illustration of eye tracking"));
-}
-
-#[test]
-fn the_per_file_limit_is_enforced_by_size() {
-    let (root, _) = project("cap-file");
-    write(&root, "big.png", &[PNG, &[0u8; 600]].concat());
-    let o = Options {
-        max_file_bytes: 512,
-        ..Options::default()
-    };
-    let e = single(&img("big.png"), &root, &o);
-    assert_placeholder(&e);
-    assert!(matches!(only_warning(&e).reason, FigureReason::TooLarge(n) if n > 512));
-}
-
-#[test]
-fn the_total_limit_stops_further_figures_not_earlier_ones() {
-    let (root, _) = project("cap-total");
-    write(&root, "a.png", &[PNG, &[0u8; 300]].concat());
-    write(&root, "b.png", &[PNG, &[1u8; 300]].concat());
-    let o = Options {
-        max_total_bytes: 500,
-        ..Options::default()
-    };
-    let html = format!("{}{}", img("a.png"), img("b.png"));
-    let e = single(&html, &root, &o);
-    assert!(e.html.contains("data:image/png"));
-    assert!(e.html.contains("ltx_missing_figure"));
-    let w = only_warning(&e);
-    assert_eq!(
-        (w.file.as_str(), &w.reason),
-        ("b.png", &FigureReason::TotalCap)
-    );
-}
-
-#[test]
-fn single_file_counts_every_inlined_copy_but_folder_counts_a_file_once() {
-    let (root, other) = project("cap-dup");
-    write(&root, "a.png", &[PNG, &[0u8; 300]].concat());
-    let o = Options {
-        max_total_bytes: 500,
-        ..Options::default()
-    };
-    let html = format!("{}{}", img("a.png"), img("a.png"));
-    let e = single(&html, &root, &o);
-    assert_eq!(only_warning(&e).reason, FigureReason::TotalCap);
-    let e = embed(&html, &root, &Mode::Folder { dir: other }, &o).unwrap();
-    assert!(e.warnings.is_empty(), "{:?}", e.warnings);
 }
 
 #[test]

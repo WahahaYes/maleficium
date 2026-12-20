@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtimes::origins::{MAX_ORIGINS, manifest_csp, origin_ok};
+use crate::runtimes::origins::{manifest_csp, origin_ok};
 use std::path::PathBuf;
 
 /// A real compile of e2e/fixtures/interactive (Tectonic, the shipped
@@ -674,7 +674,7 @@ fn the_manifest_schema_accepts_exactly_the_origins_the_product_does() {
     let schema: serde_json::Value = serde_json::from_str(crate::bundle::MANIFEST_SCHEMA).unwrap();
     let defs = schema["$defs"].clone();
     let origin = jsonschema::validator_for(&serde_json::json!({
-        "$defs": defs.clone(), "$ref": "#/$defs/origin"
+        "$defs": defs, "$ref": "#/$defs/origin"
     }))
     .unwrap();
     for good in good_origins() {
@@ -687,22 +687,6 @@ fn the_manifest_schema_accepts_exactly_the_origins_the_product_does() {
         assert!(
             !origin.is_valid(&bad.clone().into()),
             "schema accepts {bad:?}"
-        );
-    }
-    // Each directive lists at most MAX_ORIGINS, as the product caps them.
-    let csp = jsonschema::validator_for(&serde_json::json!({
-        "$defs": defs, "$ref": "#/$defs/csp"
-    }))
-    .unwrap();
-    let list = |n: usize| -> Vec<String> { (0..n).map(|i| format!("https://o{i}.org")).collect() };
-    for key in ["connectDomains", "resourceDomains", "frameDomains"] {
-        assert!(
-            csp.is_valid(&serde_json::json!({ key: list(MAX_ORIGINS) })),
-            "{key}"
-        );
-        assert!(
-            !csp.is_valid(&serde_json::json!({ key: list(MAX_ORIGINS + 1) })),
-            "{key}"
         );
     }
 }
@@ -764,17 +748,13 @@ fn macro_options_declare_frame_and_resource_origins_joined_with_widget_json() {
 }
 
 #[test]
-fn bad_origin_options_and_too_many_origins_are_refused() {
-    let many: Vec<String> = (0..MAX_ORIGINS + 1)
-        .map(|i| format!("https://h{i}.org"))
-        .collect();
+fn bad_origin_options_are_refused() {
     for (i, (opts, want)) in [
         (",framedomains=http://a.org", "only https origins"),
         (",framedomains=https://*.a.org", "only https origins"),
         (",resourcedomains=https://a.org/x", "only https origins"),
         (",framedomains=data:", "only https origins"),
         (",framedomains=https://u@a.org", "only https origins"),
-        (&format!(",framedomains={}", many.join(" ")), "at most"),
     ]
     .into_iter()
     .enumerate()
@@ -785,24 +765,6 @@ fn bad_origin_options_and_too_many_origins_are_refused() {
         assert!(e.contains(want), "{opts}: {e}");
         let _ = std::fs::remove_dir_all(out);
     }
-    // Over the cap only together: options and widget.json share one budget.
-    let half: Vec<String> = (0..MAX_ORIGINS / 2 + 1)
-        .map(|i| format!("https://o{i}.org"))
-        .collect();
-    let cx = &Core::default();
-    let (id, root, out) = embed_project(cx, "budget", &format!(",framedomains={}", half.join(" ")));
-    assert!(folder_origins(cx, &id, "main.tex").is_ok());
-    let more: Vec<String> = (0..MAX_ORIGINS / 2)
-        .map(|i| format!("\"https://m{i}.org\""))
-        .collect();
-    std::fs::write(
-        root.join("w/demo/widget.json"),
-        format!(r#"{{"csp":{{"resourceDomains":[{}]}}}}"#, more.join(",")),
-    )
-    .unwrap();
-    let e = folder_origins(cx, &id, "main.tex").unwrap_err();
-    assert!(e.contains("at most"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]

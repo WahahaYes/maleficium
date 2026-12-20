@@ -1,6 +1,6 @@
 // bundleReport.ts — the export warnings as the report dialog shows them.
 //
-// Kinds grow on the Rust side (size, fold, convert, join, figure ...), so the
+// Kinds grow on the Rust side (fold, convert, join, figure ...), so the
 // label is derived from the kind string and nothing here lists them: a new
 // kind needs no change in this file or the dialog.
 
@@ -11,7 +11,7 @@ export interface ReportWarning {
 
 export interface ReportGroup {
   kind: string;
-  /** The kind as a sentence-case label: `size-cap` becomes `Size cap`. */
+  /** The kind as a sentence-case label: `unfolded-files` becomes `Unfolded files`. */
   label: string;
   messages: string[];
 }

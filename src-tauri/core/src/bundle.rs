@@ -45,21 +45,15 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 /// points here.
 pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/paper-bundle-2.schema.json");
 
-/// The single-file profile warns above this many bytes unless the caller
-/// configures another cap.
-pub const DEFAULT_SIZE_CAP_BYTES: u64 = 50 * 1024 * 1024;
-
 const FORMAT: &str = "maleficium-paper-bundle";
 /// The manifest format this build writes: 2 binds built-ins through their
 /// `runtime.json` and lists them in `runtimes`.
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// Per-export settings: the single-file size cap, the kit and the cancel.
+/// Per-export settings: the kit and the cancel.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
-    /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
-    pub size_cap_bytes: Option<u64>,
     /// The kit modules a runtime may list; this build's own when absent.
     pub kit: Option<&'a crate::kit::KitSet>,
     /// Kills the HTML conversion; the export then fails as cancelled.
@@ -73,7 +67,6 @@ pub enum Export {
     Bundle {
         dest: String,
         profile: BundleProfile,
-        size_cap_bytes: Option<u64>,
     },
     /// The browser preview, opened in the default browser when `open`.
     Preview { open: bool },
@@ -108,18 +101,13 @@ impl Export {
         cancel: &CancelToken,
     ) -> Result<BundleExported, String> {
         match self {
-            Export::Bundle {
-                dest,
-                profile,
-                size_cap_bytes,
-            } => export_bundle_with(
+            Export::Bundle { dest, profile } => export_bundle_with(
                 cx,
                 root_id,
                 main_rel,
                 dest,
                 *profile,
                 &BundleOptions {
-                    size_cap_bytes: *size_cap_bytes,
                     cancel: cancel.clone(),
                     ..BundleOptions::default()
                 },
@@ -139,8 +127,6 @@ impl Export {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
-    /// The single-file output is larger than its cap.
-    SizeCap,
     /// Files of an author bundle that nothing inlined and so cannot load.
     UnfoldedFiles,
     /// An author bundle references another origin.
@@ -439,30 +425,6 @@ fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Fr
     }
 }
 
-/// A language tag as `<html lang>` takes it: a 2 or 3 letter primary
-/// subtag, then subtags of 1 to 8 letters or digits.
-fn language_tag(s: &str) -> bool {
-    let mut parts = s.split('-');
-    let primary = parts.next().unwrap_or_default();
-    (2..=3).contains(&primary.len())
-        && primary.bytes().all(|b| b.is_ascii_alphabetic())
-        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
-/// An absolute `http` or `https` url with a host and no whitespace.
-fn canonical_url(s: &str) -> bool {
-    let rest = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"));
-    match rest {
-        Some(r) => {
-            let host = r.split(['/', '?', '#']).next().unwrap_or_default();
-            !host.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
-        }
-        None => false,
-    }
-}
-
 /// A url as written in a TeX argument: the escapes TeX needs (`\%`, `\#`,
 /// `\_`, `\&`) undone, nothing else touched.
 fn tex_url(s: &str) -> String {
@@ -474,45 +436,27 @@ fn tex_url(s: &str) -> String {
 }
 
 /// The reader page's head from the paper's meta lines: the description
-/// as plain text, else the abstract; a value outside its form is dropped
-/// with a warning.
-fn head(
-    meta: &crate::widgets::Meta,
-    abstract_text: Option<&str>,
-    warnings: &mut Vec<BundleWarning>,
-) -> reader::Head {
-    let mut warn = |m: String| {
-        warnings.push(BundleWarning {
-            kind: BundleWarningKind::Metadata,
-            message: m,
-        })
-    };
+/// as plain text, else the abstract; the language and canonical url as
+/// written, an empty one as absent.
+fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Head {
     let description = meta
         .description
         .as_deref()
         .map(words)
         .filter(|d| !d.is_empty())
         .or_else(|| abstract_text.map(str::to_string));
-    let language = match meta.language.as_deref().map(str::trim) {
-        Some(l) if language_tag(l) => l.to_string(),
-        Some(l) => {
-            warn(format!(
-                "\\maleficiumlanguage{{{l}}} is not a language tag such as en or pt-BR: the page says en"
-            ));
-            "en".to_string()
-        }
-        None => "en".to_string(),
-    };
-    let canonical = match meta.canonical.as_deref().map(tex_url) {
-        Some(c) if canonical_url(&c) => Some(c),
-        Some(c) => {
-            warn(format!(
-                "\\maleficiumcanonical{{{c}}} is not an absolute http or https url: the page has no canonical link"
-            ));
-            None
-        }
-        None => None,
-    };
+    let language = meta
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .unwrap_or("en")
+        .to_string();
+    let canonical = meta
+        .canonical
+        .as_deref()
+        .map(tex_url)
+        .filter(|c| !c.is_empty());
     reader::Head {
         language,
         description,
@@ -2055,7 +1999,6 @@ pub fn export_bundle(
     main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
-    size_cap_bytes: Option<u64>,
 ) -> Result<BundleExported, String> {
     export_bundle_with(
         cx,
@@ -2063,10 +2006,7 @@ pub fn export_bundle(
         main_rel,
         dest,
         profile,
-        &BundleOptions {
-            size_cap_bytes,
-            ..BundleOptions::default()
-        },
+        &BundleOptions::default(),
     )
 }
 
@@ -2371,11 +2311,7 @@ fn export_inner(
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
     let front = front_matter(&converted, &stem, &mut plan.warnings);
-    let head = head(
-        &compiled.meta,
-        front.abstract_text.as_deref(),
-        &mut plan.warnings,
-    );
+    let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
@@ -2434,7 +2370,6 @@ fn export_inner(
             "measure": reader_flags.measure.token(),
         }),
     );
-    let cap = opts.size_cap_bytes.unwrap_or(DEFAULT_SIZE_CAP_BYTES);
     let mut manifest = Map::new();
     manifest.insert("format".into(), FORMAT.into());
     manifest.insert("formatVersion".into(), FORMAT_VERSION.into());
@@ -2450,9 +2385,6 @@ fn export_inner(
         "profile".into(),
         serde_json::to_value(profile).map_err(|e| e.to_string())?,
     );
-    if single {
-        manifest.insert("sizeCapBytes".into(), cap.into());
-    }
     manifest.insert("paper".into(), Value::Object(paper));
     manifest.insert(
         "pdf".into(),
@@ -2727,15 +2659,6 @@ fn export_inner(
         let _ = clear_stage(&stage);
         return Err(e);
     }
-    if single && total > cap {
-        plan.warn(
-            BundleWarningKind::SizeCap,
-            format!(
-                "the single-file bundle is {total} bytes, over the {cap} byte cap; it was written anyway"
-            ),
-        );
-    }
-
     Ok(BundleExported {
         path: out.to_string_lossy().to_string(),
         profile,

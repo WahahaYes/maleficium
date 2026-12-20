@@ -518,7 +518,7 @@ fn export_to(
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
-    bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile, None)
+    bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile)
 }
 
 /// The first content security policy in `html`.
@@ -922,7 +922,6 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         path("main.tex"),
         &single.to_string_lossy(),
         BundleProfile::SingleFile,
-        None,
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
     let figures: Vec<_> = e
