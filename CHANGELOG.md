@@ -30,7 +30,7 @@
 - **A compile no longer checks formula syntax in the sidecar;** the package fails the compile on what it refuses, and the exported paper's reader refuses the rest (a function given the wrong number of arguments, chained comparisons).
 - **`--mcp` and `export` take a data dir and an engine.** `--data-dir <dir>` (or `MFW_DATA_DIR`) keeps their state in `<dir>` and their cache in `<dir>/cache`, and `MFW_CACHE_DIR` moves the cache alone. `--engine <path>` (or `MFW_ENGINE`) names the engine binary, which is otherwise the one installed beside the app, and `--dumps <dir>` (or `MFW_DUMPS`) the engine's format dumps. The editor window takes none of the options: `maleficium --data-dir <dir>` with no mode exits with code 2. A compile with no engine says so and names `MFW_ENGINE`.
 - **The version-of-record line is gone.** The exported page no longer opens with "paper.pdf is the version of record." and its download link, and `\maleficiumreaderpdfnote` is gone: a paper that still writes it fails to compile. `paper.pdf` still ships in the bundle.
-- **Theme tokens accept any CSS value that cannot break out of its declaration.** A value without `;`, braces, `<`, a backslash, a newline or `url(` passes, in the package's record, a reader stylesheet and a widget's bridge: `oklch()`, `clamp()` and non-ASCII font names work, with no length or family-count cap.
+- **Theme tokens accept any CSS value that cannot break out of its declaration.** A value without `;`, braces, `<`, a backslash, a newline, `url(`, `/*`, `*/` or an unclosed quote passes, in the package's record, a reader stylesheet and a widget's bridge: `oklch()`, `clamp()` and non-ASCII font names work, with no length or family-count cap.
 
 ### Fixes
 
