@@ -30,6 +30,7 @@ pub mod replace;
 pub mod runtime_author;
 pub mod runtimes;
 pub mod search;
+pub mod session;
 pub mod structure;
 pub mod synctex;
 pub mod templates;
@@ -240,6 +241,7 @@ struct State {
     sessions: fs::Sessions,
     articles: article_shelf::Shelf,
     jobs: compile::Jobs,
+    bus: session::Bus,
     indexes: index::Indexes,
     plans: replace::Plans,
     watchers: watch::Watchers,
@@ -270,6 +272,7 @@ impl Core {
             sessions: Default::default(),
             articles: Default::default(),
             jobs: Default::default(),
+            bus: Default::default(),
             indexes: Default::default(),
             plans: Default::default(),
             watchers: Default::default(),
@@ -293,6 +296,13 @@ impl Core {
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
+    }
+    pub(crate) fn bus(&self) -> &session::Bus {
+        &self.0.bus
+    }
+    /// Every later [`session::SessionEvent`], until the receiver is dropped.
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
+        self.0.bus.subscribe()
     }
     pub(crate) fn indexes(&self) -> &index::Indexes {
         &self.0.indexes

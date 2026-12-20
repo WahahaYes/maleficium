@@ -18,11 +18,13 @@ use maleficium_structure::{
     CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
 };
 
-use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
+pub use maleficium_events::Actor;
+use maleficium_events::{BusEvent, CompileFailure, CompileLine};
 
 use super::engine;
 use crate::papers::{self, PapersNotes, Pass, Rerun};
 use crate::proc::CancelToken;
+use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 
 /// One compile timeout for every adapter: the MCP job service and the CLI
 /// export both give the engine this long before killing it.
@@ -180,18 +182,20 @@ struct Job {
     /// When the job was started (queued: when it left the queue).
     started_at: SystemTime,
     timeout_secs: u64,
+    actor: Actor,
     lines: Vec<String>,
     progress: Progress,
     outcome: Option<CompileOutcome>,
 }
 
 impl Job {
-    fn new(slot: SlotKey, timeout_secs: u64) -> Self {
+    fn new(slot: SlotKey, timeout_secs: u64, actor: Actor) -> Self {
         Self {
             slot,
             cancel: CancelToken::new(),
             started_at: SystemTime::now(),
             timeout_secs,
+            actor,
             lines: Vec::new(),
             progress: Progress::default(),
             outcome: None,
@@ -208,6 +212,18 @@ impl Job {
             lines: self.lines[start..].to_vec(),
             progress: self.progress.clone(),
             outcome: self.outcome.clone(),
+        }
+    }
+
+    /// The session event of job `id` moving on by `update`.
+    fn event(&self, id: &str, update: JobUpdate) -> SessionEvent {
+        SessionEvent::Job {
+            job: id.to_string(),
+            kind: JobKind::Compile,
+            root: self.slot.0.clone(),
+            main: self.slot.1.clone(),
+            actor: self.actor,
+            update,
         }
     }
 }
@@ -234,12 +250,14 @@ impl Registry {
             .ok_or_else(|| format!("unknown job: {id}"))
     }
 
-    /// Settle `id` with `outcome`: it leaves its slot's running or queued
-    /// place and becomes the slot's last job, dropping the one before.
-    fn finish(&mut self, id: &str, outcome: CompileOutcome) {
+    /// Settle `id` with `outcome`, published on `bus`: it leaves its slot's
+    /// running or queued place and becomes the slot's last job, dropping
+    /// the one before.
+    fn finish(&mut self, id: &str, outcome: CompileOutcome, bus: &Bus) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
+        bus.publish(&job.event(id, JobUpdate::Done(outcome.clone())));
         job.outcome = Some(outcome);
         let Some(slot) = self.slots.get_mut(&job.slot) else {
             return;
@@ -255,13 +273,13 @@ impl Registry {
     }
 
     /// Fire `id`'s cancel; a queued job settles at once, as it never ran.
-    fn stop(&mut self, id: &str) {
+    fn stop(&mut self, id: &str, bus: &Bus) {
         let Some(job) = self.jobs.get(id) else {
             return;
         };
         job.cancel.cancel();
         if self.slots.get(&job.slot).and_then(|s| s.queued.as_deref()) == Some(id) {
-            self.finish(id, CompileOutcome::cancelled());
+            self.finish(id, CompileOutcome::cancelled(), bus);
         }
     }
 }
@@ -481,7 +499,7 @@ pub fn shutdown(cx: &Core) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in &open {
-        reg.stop(id);
+        reg.stop(id, cx.bus());
     }
     let until = Instant::now() + Duration::from_secs(1);
     while open
@@ -524,13 +542,14 @@ fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTim
 
 /// Start compiling `rel` of `root_id`: joins the slot's running job if it
 /// is not cancelled and [`joinable`], else joins the run queued behind it,
-/// else queues one, else starts one on a worker thread. Then runs the
-/// prechecks (a failed one reports nothing).
+/// else queues one, else starts one on a worker thread, on behalf of
+/// `actor`. Then runs the prechecks (a failed one reports nothing).
 pub fn start(
     cx: &Core,
     root_id: &str,
     rel: &Utf8UnixPath,
     timeout_secs: u64,
+    actor: Actor,
 ) -> Result<JobStarted, String> {
     let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
     if !abs.is_file() {
@@ -560,12 +579,12 @@ pub fn start(
     let joined = join.is_some();
     let job = join.unwrap_or_else(|| {
         let job = cx.jobs().next_id();
-        let new = Job::new(key, timeout_secs);
+        let new = Job::new(key, timeout_secs, actor);
         if slot.running.is_some() {
             slot.queued = Some(job.clone());
         } else {
             slot.running = Some(job.clone());
-            let first = (job.clone(), new.cancel.clone(), timeout_secs);
+            let first = (job.clone(), new.cancel.clone(), timeout_secs, actor);
             let (cx, root_id, main) = (cx.clone(), root_id.to_string(), main.clone());
             std::thread::spawn(move || work(&cx, &root_id, &main, &out, first));
         }
@@ -583,22 +602,24 @@ pub fn start(
     })
 }
 
-/// A slot's worker: runs `first` (its id, cancel and timeout), then each
-/// run queued behind it, until the queue is empty.
+/// A slot's worker: runs `first` (its id, cancel, timeout and actor), then
+/// each run queued behind it, until the queue is empty. Each line and
+/// outcome is published as it comes.
 fn work(
     cx: &Core,
     root_id: &str,
     main: &Utf8UnixPath,
     out: &super::MainOutputs,
-    first: (String, CancelToken, u64),
+    first: (String, CancelToken, u64, Actor),
 ) {
     let key: SlotKey = (root_id.to_string(), main.to_string());
     let mut next = Some(first);
-    while let Some((job, cancel, timeout_secs)) = next {
+    while let Some((job, cancel, timeout_secs, actor)) = next {
         let mut on_line = |l: &CompileLine| {
             if let Some(j) = cx.jobs().reg().jobs.get_mut(&job) {
                 j.lines.push(l.text.clone());
                 j.progress.note(l.signal.as_ref());
+                cx.bus().publish(&j.event(&job, JobUpdate::Line(l.clone())));
             }
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -610,23 +631,23 @@ fn work(
                 String::from("compile worker lost"),
             )
         });
-        // No window hears this run: the log carries the approval requests.
+        // The log carries the approval requests, as the run's actor.
         let requests: Vec<BusEvent> = outcome
             .papers
             .approvals
             .iter()
-            .map(|r| crate::widget_approval::approval_required_event(root_id, r, Actor::Agent))
+            .map(|r| crate::widget_approval::approval_required_event(root_id, r, actor))
             .collect();
         if let Err(e) = crate::eventlog::append(cx, &requests) {
             eprintln!("approval request not logged: {e}");
         }
         let mut reg = cx.jobs().reg();
-        reg.finish(&job, outcome);
+        reg.finish(&job, outcome, cx.bus());
         let queued = reg.slots.get_mut(&key).and_then(|s| s.queued.take());
         next = queued.and_then(|id| {
             let j = reg.jobs.get_mut(&id)?;
             j.started_at = SystemTime::now();
-            Some((id, j.cancel.clone(), j.timeout_secs))
+            Some((id, j.cancel.clone(), j.timeout_secs, j.actor))
         });
         if let Some(slot) = reg.slots.get_mut(&key) {
             slot.running = next.as_ref().map(|(id, ..)| id.clone());
@@ -725,7 +746,7 @@ pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     if reg.job(job)?.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
-    reg.stop(job);
+    reg.stop(job, cx.bus());
     cx.jobs().settled.notify_all();
     Ok(())
 }
@@ -793,10 +814,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
-        assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5).is_err());
+        assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
         for bad in crate::test_scratch::escapes() {
             assert!(
-                start(cx, "job-escape", Utf8UnixPath::new(bad), 5).is_err(),
+                start(cx, "job-escape", Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
                 "{bad}"
             );
         }
@@ -917,7 +938,14 @@ mod tests {
 
     /// Starts a compile of `main.tex` of `id`.
     fn run(cx: &Core, id: &str, timeout_secs: u64) -> JobStarted {
-        start(cx, id, Utf8UnixPath::new("main.tex"), timeout_secs).unwrap()
+        start(
+            cx,
+            id,
+            Utf8UnixPath::new("main.tex"),
+            timeout_secs,
+            Actor::User,
+        )
+        .unwrap()
     }
 
     /// Compiles `main.tex` of `id` to the end.
@@ -1065,8 +1093,9 @@ mod tests {
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
 
     #[test]
-    fn engine_lines_reach_the_job_while_it_runs() {
+    fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
         let cx = &fake_core();
+        let events = cx.subscribe();
         let id = scripted(
             cx,
             "stream",
@@ -1078,6 +1107,28 @@ mod tests {
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
         let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
+        let heard: Vec<JobUpdate> = events
+            .try_iter()
+            .map(|SessionEvent::Job { job: j, update, .. }| {
+                assert_eq!(j, job);
+                update
+            })
+            .collect();
+        let lines: Vec<&str> = heard
+            .iter()
+            .filter_map(|u| match u {
+                JobUpdate::Line(l) => Some(l.text.as_str()),
+                JobUpdate::Done(_) => None,
+            })
+            .collect();
+        assert!(
+            lines.contains(&"first") && lines.contains(&"second"),
+            "{lines:?}"
+        );
+        assert!(
+            matches!(heard.last(), Some(JobUpdate::Done(o)) if *o == rec),
+            "the outcome comes last: {heard:?}"
+        );
     }
 
     #[test]

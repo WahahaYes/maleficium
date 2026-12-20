@@ -232,12 +232,15 @@ fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant
     })
 }
 
+/// The window is this contract's one caller, and its compiles are the
+/// user's.
 fn compile_start(cx: &Core, p: CompileStartParams) -> Result<JobStarted, String> {
     crate::compile::start(
         cx,
         &p.root_id,
         &p.main_rel,
         crate::compile::COMPILE_TIMEOUT_SECS,
+        maleficium_events::Actor::User,
     )
 }
 
@@ -541,6 +544,9 @@ pub fn typescript() -> String {
         crate::papers::PapersNotes::decl(&cfg),
         crate::compile::CompileOutcome::decl(&cfg),
         JobRecord::decl(&cfg),
+        crate::session::SessionEvent::decl(&cfg),
+        crate::session::JobKind::decl(&cfg),
+        crate::session::JobUpdate::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
@@ -633,7 +639,7 @@ pub fn typescript() -> String {
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
+         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
          import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';\n",
     );

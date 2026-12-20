@@ -2,7 +2,7 @@
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
-import type { BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
+import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
 import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';
 
@@ -137,6 +137,12 @@ export type JobRecord = {
  * Every line once finished; the last few while running.
  */
 lines: Array<string>, progress: Progress, outcome: CompileOutcome | null, };
+
+export type SessionEvent = { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, };
+
+export type JobKind = "compile";
+
+export type JobUpdate = { "kind": "line" } & CompileLine | { "kind": "done" } & CompileOutcome;
 
 export type CompileDiagnosticsParams = { rootId: string, mainRel: string, };
 
