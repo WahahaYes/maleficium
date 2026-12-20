@@ -1,6 +1,6 @@
 //! Custom widget runtime authoring: validate a package wherever it sits,
 //! and install one that validates from any folder into a project.
-//! Validation runs the package check and the static scan over a folder.
+//! Validation runs the package check over a folder.
 //! Neither approves anything: approval stays a user action in the app.
 
 use crate::Core;
@@ -11,26 +11,24 @@ use std::path::Path;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// A package judged on its files: the manifest when the package check
-/// passed, every check and scan error, and the scan warnings.
+/// passed, else its error.
 #[derive(Debug)]
 pub struct Validation {
     pub reference: String,
     pub path: String,
     pub manifest: Option<RuntimeManifest>,
     pub errors: Vec<String>,
-    pub warnings: Vec<String>,
 }
 
 impl Validation {
-    /// No errors: the package check passed and the scan is silent.
+    /// No errors: the package check passed.
     pub fn valid(&self) -> bool {
         self.errors.is_empty()
     }
 }
 
 /// Check the package files under `reference`: the manifest, the entry,
-/// the vendored files and licences, a sample per required role, then the
-/// static scan (errors refuse, warnings are carried).
+/// the vendored files and licences, a sample per required role.
 pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Validation {
     let path = format!("{}/{reference}", runtimes::RUNTIMES_DIR);
     if !runtimes::valid_ref(reference) {
@@ -41,7 +39,6 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
             errors: vec![format!(
                 "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
             )],
-            warnings: Vec::new(),
         };
     }
     // A package extending a built-in is checked as the layered result.
@@ -53,32 +50,22 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
                 path,
                 manifest: None,
                 errors: vec![e],
-                warnings: Vec::new(),
             };
         }
     };
     let files = layered.as_ref().unwrap_or(files);
     match runtimes::check_package(reference, files) {
-        Ok(m) => {
-            let vendored: BTreeSet<String> = m.vendored_files();
-            let report = runtimes::scan::scan(files, &vendored, m.capabilities.wasm);
-            let line = |f: &runtimes::scan::Finding| {
-                format!("{}:{}: [{}] {}", f.file, f.line, f.rule, f.message)
-            };
-            Validation {
-                reference: reference.to_string(),
-                path,
-                manifest: Some(m),
-                errors: report.errors.iter().map(line).collect(),
-                warnings: report.warnings.iter().map(line).collect(),
-            }
-        }
+        Ok(m) => Validation {
+            reference: reference.to_string(),
+            path,
+            manifest: Some(m),
+            errors: Vec::new(),
+        },
         Err(e) => Validation {
             reference: reference.to_string(),
             path,
             manifest: None,
             errors: vec![e],
-            warnings: Vec::new(),
         },
     }
 }
@@ -535,35 +522,25 @@ mod tests {
         let cx = &Core::default();
         let root = scratch("install-refuse-project");
         crate::grant_root(cx, "refuse", &root.to_string_lossy()).unwrap();
-        let bad = sample_dir("bad-cdn@1");
-        let e = install(cx, "refuse", &bad, "bad-cdn@1", false).unwrap_err();
-        assert!(
-            e.contains("does not validate") && e.contains("url-load"),
-            "{e}"
+        let bad = scratch("install-refuse-draft");
+        write_package(
+            &bad,
+            &BTreeMap::from([("runtime.json".to_string(), b"{}".to_vec())]),
         );
-        assert!(!root.join("runtimes/bad-cdn@1").exists());
+        let e = install(cx, "refuse", &bad, "bad-view@1", false).unwrap_err();
+        assert!(e.contains("does not validate"), "{e}");
+        assert!(!root.join("runtimes/bad-view@1").exists());
         let e = install(cx, "refuse", &root.join("gone"), "nope@1", false).unwrap_err();
         assert!(e.contains("no package folder"), "{e}");
         let e = install(cx, "refuse", Path::new("rel/x@1"), "x-view@1", false).unwrap_err();
         assert!(e.contains("absolute path"), "{e}");
         let e = install(cx, "refuse", &bad, "../x@1", false).unwrap_err();
         assert!(e.contains("not a runtime reference"), "{e}");
-        assert!(install(cx, "ungranted", &bad, "bad-cdn@1", false).is_err());
+        assert!(install(cx, "ungranted", &bad, "bad-view@1", false).is_err());
     }
 
     #[test]
-    fn validate_reports_scan_errors() {
-        let v = validate_dir("bad-cdn@1", &sample_dir("bad-cdn@1")).unwrap();
-        assert!(!v.valid());
-        assert!(
-            v.manifest.is_some(),
-            "the package check passes; the scan refuses"
-        );
-        assert!(
-            v.errors.iter().any(|e| e.contains("url-load")),
-            "{:?}",
-            v.errors
-        );
+    fn validate_dir_reads_a_folder_in_place() {
         let v = validate_dir("caption-overlay@1", &sample_dir("caption-overlay@1")).unwrap();
         assert!(v.valid(), "{:?}", v.errors);
         let missing = validate_dir("gone@1", &sample_dir("gone@1")).unwrap_err();

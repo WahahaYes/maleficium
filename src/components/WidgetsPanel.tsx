@@ -130,11 +130,6 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
           Vendored: {row.vendored.map((v) => `${v.name} ${v.version} (${v.license})`).join('; ')}
         </Typography>
       ) : null}
-      {row.warnings.length ? (
-        <Typography variant="caption" component="div">
-          Validator warnings: {row.warnings.join('; ')}
-        </Typography>
-      ) : null}
       {row.detail ? (
         <Typography variant="caption" component="div">
           {row.detail}

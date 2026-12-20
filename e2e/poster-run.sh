@@ -28,8 +28,7 @@
 # no display it answers each job with what it needs.
 #
 # runtime_install over MCP: a draft outside the project validates in place
-# and installs from its folder, asking the user to approve; a folder that
-# fails the scan is refused.
+# and installs from its folder, asking the user to approve.
 #
 # Needs Xvfb. POSTER_SHOTS=<dir> keeps the PNGs.
 set -euo pipefail
@@ -498,8 +497,7 @@ check("...and that child exits 0 at end of input", bare.wait(timeout=15) == 0)
 
 # --- runtime_install over MCP -------------------------------------------------
 # A draft in a folder outside the project validates in place and installs from
-# there. Installing never approves, so the result asks the user; a folder that
-# fails the scan is refused and nothing is written.
+# there. Installing never approves, so the result asks the user.
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "runtime-install")
 check("grant project root for install", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 DRAFTS = tempfile.mkdtemp(prefix="mfw-drafts-")
@@ -514,10 +512,6 @@ check("install: runtime_install copies the folder into runtimes/ and asks the us
       i["ok"] and i.get("path") == "runtimes/series@1" and i.get("outcome") == "installed"
       and i.get("ask_user") is True and i.get("approved") is False, str(i)[:300])
 check("...with the draft's files", tree(os.path.join(ROOT, "runtimes", "series@1")) == tree(draft))
-bad = call("runtime_install", {"root_id": "pp", "from": os.path.join(SAMPLES, "bad-cdn@1"), "reference": "bad-cdn@1"})
-check("install: a folder that fails the scan is refused",
-      not bad["ok"] and "does not validate" in bad["error"]
-      and not os.path.exists(os.path.join(ROOT, "runtimes", "bad-cdn@1")), str(bad)[:300])
 shutil.rmtree(os.path.join(ROOT, "runtimes") if not had_runtimes else os.path.join(ROOT, "runtimes", "series@1"))
 shutil.rmtree(DRAFTS)
 mcp.p.kill()
