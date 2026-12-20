@@ -41,6 +41,7 @@
 
 - **A widget with no caption shows no caption.** In the exported page, a widget outside a captioned figure showed its `alt=` text as a visible caption under it. Alt text is now only the poster's alt, for screen readers, and a numbered or labelled widget shows its number or label alone. The note that a widget failed to load now shows under the figure whether or not it has a caption.
 - **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.
+- **A cancelled compile is logged as cancelled.** Its `compile.finish` event gave the reason `engine-error`; it now gives `cancelled`, and a cancelled or superseded run's outcome names `cancelled` as its failure.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
 
 ## 0.5.0 - 2026-12-04
