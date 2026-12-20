@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "lag-readout",
   "version": "1.0.0",
   "title": "Moving-average lag",

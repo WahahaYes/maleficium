@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "chart-kernel",
   "version": "1.0.0",
   "title": "Chart with a kernel tooltip",

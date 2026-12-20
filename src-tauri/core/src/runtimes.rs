@@ -26,15 +26,6 @@ pub const MANIFEST: &str = "runtime.json";
 /// The sidecar role the macro's mandatory argument is recorded under; bind
 /// maps it to the runtime's primary role.
 pub const PRIMARY: &str = "primary";
-/// The base contract of a package.
-pub const CONTRACT: u64 = 1;
-/// The contract of the built-in runtimes this build embeds
-/// ([`crate::builtins`]): contract 1 plus repeatable and remote roles,
-/// option formats, PDF-only options and a poster strategy.
-pub const BUILTIN_CONTRACT: u64 = 2;
-/// The composable contract: its owner's contract plus `kit`, `params`,
-/// `selections` and, for a package, `extends`. Contract 2's additions stay built-in only.
-pub const COMPOSABLE_CONTRACT: u64 = 3;
 /// The kit a manifest may pin: `m-kit@<major>`, this major only.
 pub const KIT_NAME: &str = "m-kit";
 pub const KIT_MAJOR: u32 = 1;
@@ -157,11 +148,11 @@ pub struct SourceRole {
     pub max_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Contract 2: the role may be given more than once.
+    /// The role may be given more than once.
     #[serde(default, skip_serializing_if = "is_false")]
     pub repeat: bool,
-    /// Contract 2: a `remote=` https URL with its `sha256=` may stand in
-    /// for the local file.
+    /// A `remote=` https URL with its `sha256=` may stand in for the local
+    /// file (a built-in's macro records them).
     #[serde(default, skip_serializing_if = "is_false")]
     pub remote: bool,
 }
@@ -194,7 +185,7 @@ impl OptionType {
     }
 }
 
-/// Contract 2: the canonical form an option's value is checked and
+/// The canonical form an option's value is checked and
 /// rewritten to, by the poster parameters' rules ([`crate::widgets::params`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -228,7 +219,7 @@ impl OptionFormat {
     }
 }
 
-/// Contract 2: where a widget's poster comes from when the document gives
+/// Where a widget's poster comes from when the document gives
 /// none. `render` snapshots the live runtime, `crop` cuts the widget's
 /// typeset area from the PDF, `author` requires `poster=`, or a moment of
 /// the media when the runtime declares a `time` option and the widget
@@ -260,10 +251,10 @@ pub struct OptionSpec {
     pub maximum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<usize>,
-    /// Contract 2: the value's canonical form.
+    /// The value's canonical form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<OptionFormat>,
-    /// Contract 2: for the PDF only (the LaTeX package and the exporter
+    /// For the PDF only (the LaTeX package and the exporter
     /// read it), never the runtime.
     #[serde(default, skip_serializing_if = "is_false")]
     pub pdf: bool,
@@ -338,7 +329,7 @@ pub struct Vendored {
     pub license_file: String,
 }
 
-/// Contract 3: the kit a runtime runs on, one pin for every module it lists.
+/// The kit a runtime runs on, one pin for every module it lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kit {
@@ -348,7 +339,7 @@ pub struct Kit {
     pub modules: Vec<String>,
 }
 
-/// Contract 3: a value the widget owns and draws its own control for,
+/// A value the widget owns and draws its own control for,
 /// private unless the document exports it under a document name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -388,7 +379,7 @@ impl ParamSpec {
     }
 }
 
-/// Contract 3: what a selection holds. `keys` is a set of data keys
+/// What a selection holds. `keys` is a set of data keys
 /// (strings or numbers), `interval` one numeric range `[low, high]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -406,7 +397,7 @@ impl SelectionKind {
     }
 }
 
-/// Contract 3: a selection the widget reads and sets (a brush, a picked
+/// A selection the widget reads and sets (a brush, a picked
 /// set of points), shared under a document name with every widget that
 /// binds the same name. Any of them may set it; none owns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,7 +445,6 @@ fn is_default_poster(p: &PosterStrategy) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManifestFile {
-    contract: u64,
     name: String,
     version: String,
     title: String,
@@ -480,9 +470,10 @@ struct ManifestFile {
     extends: Option<String>,
 }
 
-/// Who wrote a manifest: a project's package (contract 1), this build (a
-/// built-in, contract 2), or a package layered on a built-in ([`layered`]),
-/// whose inherited fields keep the built-in's meaning.
+/// Who wrote a manifest: a project's package, this build (a built-in), or
+/// a package layered on a built-in ([`layered`]). Every one is checked
+/// against the same contract; a built-in takes a reserved name and extends
+/// nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Package,
@@ -679,8 +670,8 @@ pub fn parse_manifest(reference: &str, text: &str) -> Result<RuntimeManifest, St
     parse_inner(reference, text, origin).map_err(|e| format!("runtime {reference}: {e}"))
 }
 
-/// Parse and check a built-in's embedded `runtime.json` (contract 2): its
-/// name is a reserved one, and its vendored libraries list no files.
+/// Parse and check a built-in's embedded `runtime.json`: its name is a
+/// reserved one, and its vendored libraries list no files.
 pub(crate) fn parse_builtin(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
     parse_inner(reference, text, Origin::Builtin)
         .map_err(|e| format!("built-in runtime {reference}: {e}"))
@@ -700,23 +691,8 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
     let raw: Value =
         serde_json::from_str(text).map_err(|e| format!("{MANIFEST} is not valid JSON: {e}"))?;
-    let base = match origin {
-        Origin::Package | Origin::Layered => CONTRACT,
-        Origin::Builtin => BUILTIN_CONTRACT,
-    };
-    if let Some(c) = raw.get("contract")
-        && c.as_u64() != Some(base)
-        && c.as_u64() != Some(COMPOSABLE_CONTRACT)
-    {
-        return Err(format!(
-            "contract must be {base} or {COMPOSABLE_CONTRACT}, found {c}"
-        ));
-    }
     let f: ManifestFile = serde_json::from_value(raw).map_err(|e| format!("{MANIFEST}: {e}"))?;
     check_composable(&f, origin)?;
-    if origin == Origin::Package {
-        check_contract_1(&f)?;
-    }
     if f.name != folder_name {
         return Err(format!("name `{}` does not match its folder", f.name));
     }
@@ -756,12 +732,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     }
     if f.sources.len() > MAX_ROLES {
         return Err("sources: a runtime takes at most 8 roles".to_string());
-    }
-    // A runtime that only follows params may take no sources (contract 3).
-    if f.sources.is_empty() && f.contract != COMPOSABLE_CONTRACT {
-        return Err(format!(
-            "sources: a runtime with no sources needs contract {COMPOSABLE_CONTRACT}"
-        ));
     }
     for (r, s) in &f.sources {
         if !valid_role(r) {
@@ -824,8 +794,8 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
                 return Err(format!("options: `{k}` is not an allowed option name"));
             }
-            // A vocabulary key has its one format; a package (contract 1)
-            // states none and gets it.
+            // A vocabulary key has its one format; a manifest that states
+            // none gets it.
             if let Some(f) = crate::widgets::params::vocabulary_format(k)
                 && (spec.format.is_some_and(|g| g != f) || spec.kind != f.kind())
             {
@@ -910,21 +880,9 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     })
 }
 
-/// Contract 3's fields: only under contract 3, and each well formed. A
+/// `kit`, `params`, `selections` and `extends`, each well formed. A
 /// param's name is an option key no option of this runtime uses.
 fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
-    let used = [
-        ("kit", f.kit.is_some()),
-        ("params", !f.params.is_empty()),
-        ("selections", !f.selections.is_empty()),
-        ("extends", f.extends.is_some()),
-    ];
-    if f.contract != COMPOSABLE_CONTRACT {
-        if let Some((k, _)) = used.iter().find(|(_, on)| *on) {
-            return Err(format!("`{k}` needs contract {COMPOSABLE_CONTRACT}"));
-        }
-        return Ok(());
-    }
     if let Some(kit) = &f.kit {
         let major = split_any_ref(&kit.version)
             .filter(|(n, _)| *n == KIT_NAME)
@@ -1026,32 +984,6 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
         }
         if crate::builtins::by_ref(e).is_none() {
             return Err(format!("extends: `{e}` is not a built-in runtime"));
-        }
-    }
-    Ok(())
-}
-
-/// A package's manifest uses none of contract 2's additions.
-fn check_contract_1(f: &ManifestFile) -> Result<(), String> {
-    let only = |what: String| Err(format!("{what} needs contract 2, which only built-ins use"));
-    if f.poster.is_some() {
-        return only("poster".to_string());
-    }
-    for (r, s) in &f.sources {
-        if s.repeat {
-            return only(format!("sources.{r}.repeat"));
-        }
-        if s.remote {
-            return only(format!("sources.{r}.remote"));
-        }
-    }
-    let empty = BTreeMap::new();
-    for (k, o) in f.options.as_ref().map_or(&empty, |o| &o.properties) {
-        if o.format.is_some() {
-            return only(format!("options.{k}.format"));
-        }
-        if o.pdf {
-            return only(format!("options.{k}.pdf"));
         }
     }
     Ok(())

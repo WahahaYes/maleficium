@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "wasm-sum",
   "version": "1.0.0",
   "title": "WASM sum",

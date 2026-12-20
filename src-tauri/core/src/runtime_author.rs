@@ -411,7 +411,6 @@ mod tests {
     /// A draft extending model@1: its identity and licence only.
     fn spin_view(dir: &Path) {
         let manifest = serde_json::json!({
-            "contract": runtimes::COMPOSABLE_CONTRACT,
             "name": "spin-view",
             "version": "1.0.0",
             "title": "spin-view",

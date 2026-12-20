@@ -5,7 +5,6 @@ use typed_path::Utf8UnixPathBuf;
 
 fn good() -> Value {
     json!({
-        "contract": 1,
         "name": "heat",
         "version": "1.2.3",
         "title": "Heat",
@@ -189,32 +188,6 @@ fn every_manifest_rule_has_its_message() {
             with(good(), &["extra"], json!(1)),
             "runtime.json: unknown field `extra`",
         ),
-        (
-            with(good(), &["contract"], json!(2)),
-            "contract must be 1 or 3, found 2",
-        ),
-        (
-            with(good(), &["contract"], json!("1")),
-            "contract must be 1 or 3, found \"1\"",
-        ),
-        (with(good(), &["kit"], kit()), "`kit` needs contract 3"),
-        (
-            with(
-                good(),
-                &["params"],
-                json!({"k": {"type": "integer", "default": 1}}),
-            ),
-            "`params` needs contract 3",
-        ),
-        (
-            with(good(), &["selections"], json!({"pick": {"kind": "keys"}})),
-            "`selections` needs contract 3",
-        ),
-        (
-            with(good(), &["extends"], json!("chart@1")),
-            "`extends` needs contract 3",
-        ),
-        (without(good(), &["contract"]), "missing field `contract`"),
         (without(good(), &["vendored"]), "missing field `vendored`"),
         (
             with(good(), &["name"], json!("other")),
@@ -264,10 +237,6 @@ fn every_manifest_rule_has_its_message() {
         (
             with(good(), &["capabilities", "webgl"], json!("yes")),
             "runtime.json: invalid type",
-        ),
-        (
-            with(good(), &["sources"], json!({})),
-            "sources: a runtime with no sources needs contract 3",
         ),
         (
             with(
@@ -586,35 +555,18 @@ fn every_manifest_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_stays_on_contract_1() {
-    let v = good();
-    for (path, x, msg) in [
-        (&["poster"][..], json!("crop"), "poster needs contract 2"),
-        (
-            &["sources", "labels", "repeat"][..],
-            json!(true),
-            "sources.labels.repeat needs contract 2",
-        ),
-        (
-            &["sources", "data", "remote"][..],
-            json!(true),
-            "sources.data.remote needs contract 2",
-        ),
-        (
-            &["options", "properties", "gain", "format"][..],
-            json!("scale"),
-            "options.gain.format needs contract 2",
-        ),
-        (
-            &["options", "properties", "rows", "pdf"][..],
-            json!(true),
-            "options.rows.pdf needs contract 2",
-        ),
-    ] {
-        let e = err(with(v.clone(), path, x));
-        assert!(e.contains(msg), "{e}");
-    }
-    assert!(err(with(v, &["contract"], json!(2))).contains("contract must be 1 or 3, found 2"));
+fn a_package_takes_what_a_builtin_takes() {
+    let v = with(good(), &["poster"], json!("crop"));
+    let v = with(v, &["sources", "labels", "repeat"], json!(true));
+    let v = with(
+        v,
+        &["options", "properties", "gain", "format"],
+        json!("scale"),
+    );
+    let v = with(v, &["options", "properties", "rows", "pdf"], json!(true));
+    let m = parse(&v).unwrap();
+    assert_eq!(m.poster, PosterStrategy::Crop);
+    assert!(m.sources["labels"].repeat);
 }
 
 #[test]
@@ -633,8 +585,7 @@ fn kit() -> Value {
 }
 
 fn composable() -> Value {
-    let v = with(good(), &["contract"], json!(3));
-    let v = with(v, &["kit"], kit());
+    let v = with(good(), &["kit"], kit());
     let v = with(
         v,
         &["params"],
@@ -649,7 +600,7 @@ fn composable() -> Value {
 }
 
 #[test]
-fn contract_3_adds_kit_params_and_extends() {
+fn kit_params_selections_and_extends_parse() {
     let m = parse(&composable()).unwrap();
     let pin = m.kit.as_ref().unwrap();
     assert_eq!(pin.version, "m-kit@1");
@@ -663,23 +614,16 @@ fn contract_3_adds_kit_params_and_extends() {
     assert_eq!(out["kit"], kit());
     assert_eq!(out["selections"]["span"], json!({"kind": "interval"}));
     assert_eq!(out["extends"], "chart@1");
-    // Contract 1 manifests serialize as before: no composable keys.
+    // A manifest without them serializes none of them.
     let plain = serde_json::to_value(parse(&good()).unwrap()).unwrap();
     for k in ["kit", "params", "selections", "extends"] {
         assert!(plain.get(k).is_none(), "{k}");
     }
-    // Contract 3 with none of them is contract 1's manifest.
-    let bare = parse(&with(good(), &["contract"], json!(3))).unwrap();
-    assert_eq!(bare, parse(&good()).unwrap());
 }
 
 #[test]
-fn a_contract_3_runtime_may_take_no_sources() {
-    let v = with(
-        with(good(), &["contract"], json!(3)),
-        &["sources"],
-        json!({}),
-    );
+fn a_runtime_may_take_no_sources() {
+    let v = with(good(), &["sources"], json!({}));
     let m = parse(&v).unwrap();
     assert!(m.sources.is_empty());
     assert_eq!(m.primary_role(), "");
@@ -872,9 +816,9 @@ fn every_composable_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_runs_contract_3_params() {
+fn a_package_runs_params() {
     let v = with(
-        with(good(), &["contract"], json!(3)),
+        good(),
         &["params"],
         json!({"k": {"type": "boolean", "default": true}}),
     );
@@ -886,7 +830,7 @@ fn a_package_runs_contract_3_params() {
 /// its licence. Its sample is chart@1's.
 fn extender(more: Value) -> BTreeMap<String, Vec<u8>> {
     let mut m = json!({
-        "contract": 3, "name": "tip", "version": "1.0.0", "title": "Tip",
+        "name": "tip", "version": "1.0.0", "title": "Tip",
         "description": "chart@1 with its own tooltip.", "authors": ["A"],
         "license": "MIT-0", "extends": "chart@1",
     });
@@ -918,8 +862,7 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
     }
     assert_eq!(files["tooltip.js"], own["tooltip.js"]);
     assert_eq!(files["extra.js"], own["extra.js"]);
-    // The built-in's manifest under its own identity: contract 2's fields
-    // inherited with their meaning, and it checks as a package.
+    // The built-in's manifest under its own identity, checked as a package.
     let m = check_package("tip@1", &files).unwrap();
     assert_eq!(
         (m.name.as_str(), m.extends.as_deref()),
@@ -972,18 +915,6 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
             "extends: `nope@1` is not a built-in runtime",
         ),
         (
-            json!({"poster": "crop"}),
-            "poster needs contract 2, which only built-ins use; inherit it from chart@1",
-        ),
-        (
-            json!({"sources": {"spec": {"primary": true, "required": true, "repeat": true, "extensions": ["json"]}}}),
-            "sources.spec.repeat needs contract 2",
-        ),
-        (
-            json!({"options": {"type": "object", "properties": {"scale": {"type": "number", "format": "scale"}}}}),
-            "options.scale.format needs contract 2",
-        ),
-        (
             json!({"vendored": [{"name": "tiny", "version": "1", "license": "ISC", "source": "x"}]}),
             "vendored tiny: a library the package adds lists its files and licenseFile",
         ),
@@ -1006,8 +937,7 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
 }
 
 fn builtin() -> Value {
-    let v = with(good(), &["contract"], json!(2));
-    let v = with(v, &["name"], json!("chart"));
+    let v = with(good(), &["name"], json!("chart"));
     let v = with(v, &["version"], json!("1.0.0"));
     with(
         v,
@@ -1021,7 +951,7 @@ fn builtin_err(v: Value) -> String {
 }
 
 #[test]
-fn a_builtin_takes_contract_2_and_a_reserved_name() {
+fn a_builtin_takes_a_reserved_name() {
     let v = with(builtin(), &["poster"], json!("crop"));
     let v = with(v, &["sources", "labels", "repeat"], json!(true));
     let v = with(
@@ -1043,7 +973,7 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
         PosterStrategy::Render
     );
     assert!(parse_manifest("chart@1", &builtin().to_string()).is_err());
-    let v = with(with(builtin(), &["contract"], json!(3)), &["kit"], kit());
+    let v = with(builtin(), &["kit"], kit());
     let m = parse_builtin("chart@1", &v.to_string()).unwrap();
     assert_eq!(m.kit.unwrap().modules, ["controls", "layout"]);
 }
@@ -1052,10 +982,6 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
 fn every_builtin_rule_has_its_message() {
     let v = builtin();
     let cases = [
-        (
-            with(v.clone(), &["contract"], json!(1)),
-            "contract must be 2 or 3, found 1",
-        ),
         (
             with(v.clone(), &["sources", "data", "repeat"], json!(true)),
             "the primary role data cannot repeat",
@@ -1093,13 +1019,8 @@ fn every_builtin_rule_has_its_message() {
             ),
             "vendored vega: a built-in lists no files",
         ),
-        (with(v.clone(), &["kit"], kit()), "`kit` needs contract 3"),
         (
-            with(
-                with(v, &["contract"], json!(3)),
-                &["extends"],
-                json!("table@1"),
-            ),
+            with(v, &["extends"], json!("table@1")),
             "extends: a built-in extends nothing",
         ),
     ];

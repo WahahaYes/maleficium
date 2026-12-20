@@ -2361,7 +2361,6 @@ fn heat_wasm_project(name: &str, kit: bool) -> Project {
         }
         let path = dir.join("runtime.json");
         let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        m["contract"] = 3.into();
         m["kit"] = json!({"version": "m-kit@1", "modules": modules});
         std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     }

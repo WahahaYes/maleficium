@@ -130,12 +130,6 @@ describe('runtime rows', () => {
         error: 'runtime stl-viewer@1: not installed in this project',
       },
       {
-        runtime: 'heatmap@1',
-        widget: 'fig-heat',
-        path: 'runtimes/heatmap@1',
-        error: 'runtime heatmap@1: contract must be 1, found 2',
-      },
-      {
         runtime: 'html:figs/sim',
         widget: 'sim',
         path: 'figs/sim',
@@ -145,7 +139,6 @@ describe('runtime rows', () => {
     expect(buildRuntimeRows(s)).toEqual([]);
     expect(runtimeUnavailable(s)).toMatchObject([
       { ref: 'stl-viewer@1', error: 'runtime stl-viewer@1: not installed in this project' },
-      { ref: 'heatmap@1', error: 'runtime heatmap@1: contract must be 1, found 2' },
       {
         ref: 'html:figs/sim',
         error: 'runtime html:figs/sim: figs/sim is not a folder of the project',

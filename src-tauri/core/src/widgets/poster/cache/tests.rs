@@ -1100,7 +1100,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     // posters, so update this only when the material intentionally changes.
     // (Renderer 2 folds a declaring runtime with 'wasm-unsafe-eval'.)
     assert_eq!(
-        k0, "6e82d8d81e96daf1b832353d567ba9552ff5f53066c2754dd56ed8c381341ad9",
+        k0, "f241a2a02a9b31688116cfeb4e9671b9f99aba1aa453301adb3e57d666ecebeb",
         "the key composition changed"
     );
     // A new page colour renders a new poster.

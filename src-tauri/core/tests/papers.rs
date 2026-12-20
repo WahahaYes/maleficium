@@ -348,7 +348,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
             let json = dir.join("runtime.json");
             let mut m: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
-            m["contract"] = 3.into();
             m["kit"] = json!({"version": "m-kit@1", "modules": kit});
             std::fs::write(&json, m.to_string()).unwrap();
         }
