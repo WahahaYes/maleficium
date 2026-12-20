@@ -856,7 +856,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
         "<span class=\"ltx_author_before\">  </span><span class=\"ltx_creator ltx_role_author\">\n<span class=\"ltx_personname\">Alan Turing\n</span>",
         "<span class=\"ltx_note ltx_note_frontmatter ltx_thanks_note ltx_role_thanks\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_outer\"><span class=\"ltx_note_content\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_type\">thanks: </span>x</span></span></span>",
         "<span class=\"ltx_author_notes\"><span class=\"ltx_author_notes_content\">\n<span class=\"ltx_contact ltx_role_affiliation\"><span class=\"ltx_contact_name\">Affiliation: </span>University B\n</span></span></span></span></div>\n",
-        "<div id=\"abstract1\" class=\"ltx_abstract\"><h6 class=\"ltx_title ltx_title_abstract\">Abstract</h6>\n<p class=\"ltx_p\">We study 50% of it.</p>\n</div>\n</article>"
+        "<div id=\"abstract1\" class=\"ltx_abstract\"><h6 class=\"ltx_title ltx_title_abstract\">Abstract</h6>\n<p class=\"ltx_p\">We study 50% of <math alttext=\"f(x)\"><mi>f</mi><mo>\u{2061}</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>.</p>\n</div>\n</article>"
     );
     let mut w = Vec::new();
     let f = front_matter(html, "main", &mut w);
@@ -868,7 +868,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
             ("Alan Turing".to_string(), vec!["University B".to_string()])
         ]
     );
-    assert_eq!(f.abstract_text.as_deref(), Some("We study 50% of it."));
+    assert_eq!(f.abstract_text.as_deref(), Some("We study 50% of f(x)."));
     // No meta lines: the description is the abstract, the language en.
     let h = head(
         &crate::widgets::Meta::default(),

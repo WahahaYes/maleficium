@@ -402,9 +402,13 @@ struct FrontMatter {
     abstract_text: Option<String>,
 }
 
-/// Runs of whitespace as one space, trimmed.
+/// Runs of whitespace as one space, trimmed, without MathML's invisible
+/// operators (U+2061 to U+2064).
 fn words(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    s.replace(|c| ('\u{2061}'..='\u{2064}').contains(&c), "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Title, authors and abstract of the converted article (latexml's
