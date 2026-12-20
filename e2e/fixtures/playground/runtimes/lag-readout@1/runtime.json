@@ -7,6 +7,5 @@
   "license": "MIT-0",
   "sources": {},
   "capabilities": { "webgl": false },
-  "vendored": [],
   "kit": { "version": "m-kit@1", "modules": ["layout"] }
 }

@@ -51,7 +51,7 @@ export type ZoomKind = "fit-width" | "fit-page" | "percent";
 
 export type ExportKind = "pdf" | "zip";
 
-export type WidgetApprovalCause = "never_approved" | "changed_since_approval" | "declared_origins_changed" | "revoked" | "license_or_vendored_changed";
+export type WidgetApprovalCause = "never_approved" | "changed_since_approval" | "declared_origins_changed" | "revoked";
 
 export type RuntimeDecision = "approved" | "revoked";
 

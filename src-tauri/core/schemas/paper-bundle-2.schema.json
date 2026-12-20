@@ -227,7 +227,7 @@
     "runtime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version", "builtin", "digest", "capabilities", "vendored"],
+      "required": ["name", "version", "builtin", "digest", "capabilities"],
       "properties": {
         "name": { "type": "string" },
         "version": { "type": "string" },
@@ -254,20 +254,6 @@
               "type": "array",
               "uniqueItems": true,
               "items": { "$ref": "#/$defs/player" }
-            }
-          }
-        },
-        "vendored": {
-          "type": "array",
-          "maxItems": 64,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "version", "license"],
-            "properties": {
-              "name": { "type": "string" },
-              "version": { "type": "string" },
-              "license": { "type": "string" }
             }
           }
         }

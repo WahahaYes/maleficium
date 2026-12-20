@@ -26,15 +26,7 @@ fn good() -> Value {
                 "grid": {"type": "boolean", "default": false}
             }
         },
-        "capabilities": {"webgl": false},
-        "vendored": [{
-            "name": "tiny-lib",
-            "version": "2.0.1",
-            "license": "ISC",
-            "source": "https://example.org/tiny-lib",
-            "files": ["vendor/tiny/tiny.js"],
-            "licenseFile": "vendor/tiny/LICENSE"
-        }]
+        "capabilities": {"webgl": false}
     })
 }
 
@@ -70,8 +62,6 @@ fn package(manifest: &Value) -> BTreeMap<String, Vec<u8>> {
     [
         ("runtime.json", manifest.to_string()),
         ("index.html", "<!doctype html><p>x</p>".to_string()),
-        ("vendor/tiny/tiny.js", "var t=1;".to_string()),
-        ("vendor/tiny/LICENSE", "ISC licence text".to_string()),
         ("samples/grid.csv", "1,2\n3,4\n".to_string()),
         ("LICENSE", "MIT licence text".to_string()),
     ]
@@ -149,9 +139,10 @@ fn a_good_manifest_parses_with_its_defaults() {
     assert_eq!(m.sources["labels"].max_bytes, 10);
     assert!(!m.capabilities.webgl);
     assert!(!m.capabilities.wasm, "contract 1 packages omit wasm");
-    assert!(m.is_metadata("runtime.json") && m.is_metadata("samples/a.csv"));
-    assert!(m.is_metadata("vendor/tiny/LICENSE") && m.is_metadata("README.md"));
-    assert!(!m.is_metadata("vendor/tiny/tiny.js") && !m.is_metadata("index.html"));
+    for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
+        assert!(is_package_metadata(p), "{p}");
+    }
+    assert!(!is_package_metadata("vendor/tiny/LICENSE") && !is_package_metadata("index.html"));
     // No options at all is fine.
     assert!(
         parse(&without(good(), &["options"]))
@@ -188,7 +179,6 @@ fn every_manifest_rule_has_its_message() {
             with(good(), &["extra"], json!(1)),
             "runtime.json: unknown field `extra`",
         ),
-        (without(good(), &["vendored"]), "missing field `vendored`"),
         (
             with(good(), &["name"], json!("other")),
             "name `other` does not match its folder",
@@ -485,50 +475,6 @@ fn every_manifest_rule_has_its_message() {
     }
     assert!(err(many).contains("sources: a runtime takes at most 8 roles"));
 
-    // Vendored entries.
-    let vend = |field: &str, x: Value| {
-        with(good(), &["vendored"], {
-            let mut e = good()["vendored"][0].clone();
-            e.as_object_mut().unwrap().insert(field.into(), x);
-            json!([e])
-        })
-    };
-    for (v, want) in [
-        (
-            vend("name", json!("Tiny Lib")),
-            "vendored `Tiny Lib` is not a plain library name",
-        ),
-        (
-            vend("version", json!("1 0")),
-            "vendored tiny-lib: version `1 0` is not plain",
-        ),
-        (
-            vend("source", json!("x".repeat(2049))),
-            "source is longer than 2048",
-        ),
-        (vend("files", json!([])), "files must list 1 to 256"),
-        (
-            vend("files", json!(["vendor/../index.html"])),
-            "path `vendor/../index.html` is not a plain relative path",
-        ),
-        (
-            vend("files", json!(["/etc/passwd"])),
-            "path `/etc/passwd` is not a plain relative path",
-        ),
-        (
-            vend("files", json!(["lib/tiny.js"])),
-            "vendored tiny-lib: lib/tiny.js is not under vendor/",
-        ),
-        (
-            vend("licenseFile", json!("../LICENSE")),
-            "path `../LICENSE` is not a plain relative path",
-        ),
-        (vend("homepage", json!("x")), "unknown field `homepage`"),
-    ] {
-        let e = err(v);
-        assert!(e.contains(want), "want `{want}` in: {e}");
-    }
-
     // Size and syntax come before anything else.
     let huge = format!("{{\"pad\":\"{}\"}}", "x".repeat(64 * 1024));
     assert_eq!(
@@ -555,17 +501,6 @@ fn a_package_takes_what_a_builtin_takes() {
     let m = parse(&v).unwrap();
     assert_eq!(m.poster, PosterStrategy::Crop);
     assert!(m.sources["labels"].repeat);
-}
-
-#[test]
-fn a_package_names_each_vendored_licence() {
-    let v = good();
-    let lib = without(v["vendored"][0].clone(), &["licenseFile"]);
-    let e = err(with(v, &["vendored"], json!([lib])));
-    assert!(
-        e.ends_with("vendored tiny-lib: licenseFile is missing"),
-        "{e}"
-    );
 }
 
 fn kit() -> Value {
@@ -619,8 +554,6 @@ fn a_runtime_may_take_no_sources() {
     let files = BTreeMap::from([
         ("runtime.json".to_string(), v.to_string().into_bytes()),
         ("index.html".to_string(), b"<p>x</p>".to_vec()),
-        ("vendor/tiny/tiny.js".to_string(), b"x".to_vec()),
-        ("vendor/tiny/LICENSE".to_string(), b"x".to_vec()),
     ]);
     assert!(check_package("heat@1", &files).is_ok());
     // Its widget gives no main argument; one that does is told to leave it
@@ -862,18 +795,12 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
         (m.poster, m.kit.clone()),
         (base.manifest.poster, base.manifest.kit.clone())
     );
-    assert_eq!(m.vendored, base.manifest.vendored);
     assert!(layered("heat@1", &package(&good())).unwrap().is_none());
 
-    // A field it gives replaces the built-in's whole; vendored adds.
-    let tiny = json!([{"name": "tiny", "version": "1.0.0", "license": "ISC",
-        "source": "https://example.org/tiny", "files": ["vendor/tiny/tiny.js"],
-        "licenseFile": "vendor/tiny/LICENSE"}]);
+    // A field it gives replaces the built-in's whole.
     let opts = json!({"type": "object", "additionalProperties": false,
         "properties": {"bars": {"type": "integer", "default": 3}}});
-    let mut own = extender(json!({"options": opts, "vendored": tiny}));
-    own.insert("vendor/tiny/tiny.js".into(), b"var t=1;".to_vec());
-    own.insert("vendor/tiny/LICENSE".into(), b"ISC licence text".to_vec());
+    let own = extender(json!({"options": opts}));
     let files = layered("tip@1", &own).unwrap().unwrap();
     let m = check_package("tip@1", &files).unwrap();
     let keys: Vec<_> = m
@@ -885,7 +812,6 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
         .cloned()
         .collect();
     assert_eq!(keys, ["bars"]);
-    assert_eq!(m.vendored.len(), base.manifest.vendored.len() + 1);
 
     // What cannot be layered says why.
     let refused = |more: Value| layered("tip@1", &extender(more)).unwrap_err();
@@ -901,10 +827,6 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
         (
             json!({"extends": "nope@1"}),
             "extends: `nope@1` is not a built-in runtime",
-        ),
-        (
-            json!({"vendored": [{"name": "tiny", "version": "1", "license": "ISC", "source": "x"}]}),
-            "vendored tiny: a library the package adds lists its files and licenseFile",
         ),
     ] {
         let e = refused(more);
@@ -924,12 +846,7 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
 
 fn builtin() -> Value {
     let v = with(good(), &["name"], json!("chart"));
-    let v = with(v, &["version"], json!("1.0.0"));
-    with(
-        v,
-        &["vendored"],
-        json!([{"name": "vega", "version": "6.4.0", "license": "BSD-3-Clause", "source": "npm"}]),
-    )
+    with(v, &["version"], json!("1.0.0"))
 }
 
 fn builtin_err(v: Value) -> String {
@@ -997,15 +914,6 @@ fn every_builtin_rule_has_its_message() {
             "`poster` is not an allowed option name",
         ),
         (
-            with(
-                v.clone(),
-                &["vendored"],
-                json!([{"name": "vega", "version": "6.4.0", "license": "BSD-3-Clause",
-                        "source": "npm", "files": ["vendor/v.js"]}]),
-            ),
-            "vendored vega: a built-in lists no files",
-        ),
-        (
             with(v, &["extends"], json!("table@1")),
             "extends: a built-in extends nothing",
         ),
@@ -1030,14 +938,6 @@ fn every_package_rule_has_its_message() {
     assert_eq!(
         drop("runtime.json"),
         "runtime heat@1: runtime.json is missing"
-    );
-    assert_eq!(
-        drop("vendor/tiny/tiny.js"),
-        "runtime heat@1: vendored tiny-lib: vendor/tiny/tiny.js is missing"
-    );
-    assert_eq!(
-        drop("vendor/tiny/LICENSE"),
-        "runtime heat@1: vendored tiny-lib: vendor/tiny/LICENSE is missing"
     );
     assert_eq!(
         drop("samples/grid.csv"),
@@ -1121,7 +1021,6 @@ fn every_documented_sample_passes_the_package_check() {
     ] {
         let m = check_package(r, &sample(r)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(format!("{}@1", m.name), r);
-        assert!(m.vendored.is_empty());
     }
 }
 

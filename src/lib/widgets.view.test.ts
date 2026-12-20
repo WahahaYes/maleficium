@@ -72,7 +72,6 @@ function runtimeInfo(over: Partial<RuntimeInfo> = {}): RuntimeInfo {
     description: 'Renders the mug',
     authors: ['Example'],
     license: 'MIT',
-    vendored: [],
     webgl: false,
     players: [],
     widgets: ['fig-mug'],

@@ -953,35 +953,18 @@ pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
         .collect()
 }
 
-/// The licence notice a folded runtime document ends with: the runtime and
-/// each vendored library, name, version, licence and licence text, in one
-/// HTML comment that no text can close (every `--` is split).
+/// The licence notice a folded runtime document ends with: the runtime's
+/// name, version, licence and its `LICENSE` text, in one HTML comment that
+/// no text can close (every `--` is split).
 fn licence_block(
     m: &crate::runtimes::RuntimeManifest,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> String {
-    let text = |p: &str| {
-        files
-            .get(p)
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_default()
-    };
-    let mut body = format!(
-        "\n{} {} ({})\n{}",
-        m.name,
-        m.version,
-        m.license,
-        text("LICENSE")
-    );
-    for v in &m.vendored {
-        body.push_str(&format!(
-            "\n{} {} ({})\n{}",
-            v.name,
-            v.version,
-            v.license,
-            text(&v.license_file)
-        ));
-    }
+    let licence = files
+        .get("LICENSE")
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    let body = format!("\n{} {} ({})\n{licence}", m.name, m.version, m.license);
     let mut safe = String::with_capacity(body.len());
     for c in body.chars() {
         if c == '-' && safe.ends_with('-') {
@@ -1052,7 +1035,7 @@ fn custom_document(
     let fold_input: BTreeMap<String, Vec<u8>> = snap
         .files
         .iter()
-        .filter(|(path, _)| !m.is_metadata(path))
+        .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let folded = fold::fold_bundle(
@@ -1185,9 +1168,6 @@ fn plan_runtime(
         "builtin": builtin.is_some(),
         "digest": digest,
         "capabilities": capabilities_json(&m.capabilities),
-        "vendored": m.vendored.iter().map(|v| json!({
-            "name": v.name, "version": v.version, "license": v.license
-        })).collect::<Vec<_>>(),
     });
     // An html folder declares no licence.
     if !m.license.is_empty() {

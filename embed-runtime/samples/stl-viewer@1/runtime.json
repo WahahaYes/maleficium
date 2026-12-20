@@ -24,6 +24,5 @@
       }
     }
   },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  "capabilities": { "webgl": false }
 }

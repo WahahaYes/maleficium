@@ -27,8 +27,8 @@ impl Validation {
     }
 }
 
-/// Check the package files under `reference`: the manifest, the entry,
-/// the vendored files and licences, a sample per required role.
+/// Check the package files under `reference`: the manifest, the entry, a
+/// sample per required role.
 pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Validation {
     let path = format!("{}/{reference}", runtimes::RUNTIMES_DIR);
     if !runtimes::valid_ref(reference) {
@@ -327,8 +327,8 @@ pub struct AfterInstall {
 /// The agent's next step once `reference` is installed: nothing when the
 /// user approved these exact files or auto-approval covers the change, else
 /// ask the user. Auto-approval covers only an update to a runtime the user
-/// already approved (same licence and vendored libraries), never a first
-/// install or a revoked runtime, so the setting alone does not decide.
+/// already approved, never a first install or a revoked runtime, so the
+/// setting alone does not decide.
 pub fn after_install(
     reference: &str,
     status: &crate::widget_approval::WidgetApprovalStatus,
@@ -358,9 +358,6 @@ pub fn after_install(
                 Cause::NeverApproved => format!("{r} is new to this project."),
                 Cause::Revoked => format!(
                     "The user revoked {r} in this project; tell them it is installed, and leave it to them."
-                ),
-                Cause::LicenseOrVendoredChanged => format!(
-                    "{r} changed its licence or vendored libraries since the user approved it, which always needs the user, even with auto-approval on."
                 ),
                 Cause::DeclaredOriginsChanged => format!(
                     "{r} now declares origins the user's approval did not cover, which always needs the user, even with auto-approval on."

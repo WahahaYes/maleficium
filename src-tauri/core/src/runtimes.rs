@@ -52,11 +52,8 @@ const MAX_OPTIONS: usize = 32;
 const MAX_ENUM: usize = 32;
 const MAX_STRING: usize = 200;
 const MAX_AUTHORS: usize = 16;
-const MAX_VENDORED: usize = 64;
-const MAX_VENDORED_FILES: usize = 256;
 const MAX_PARAMS: usize = 16;
 const MAX_SELECTIONS: usize = 8;
-const VENDOR_DIR: &str = "vendor/";
 const SAMPLES_DIR: &str = "samples/";
 
 /// Metadata every package may carry, whatever its manifest says: the
@@ -290,23 +287,6 @@ impl Player {
     }
 }
 
-/// A library a package carries a copy of under `vendor/`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Vendored {
-    pub name: String,
-    pub version: String,
-    pub license: String,
-    /// Where the copy came from: a claim shown to the user, never fetched.
-    pub source: String,
-    /// The copy's files and licence; empty for a built-in, whose build
-    /// bundles the library.
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub license_file: String,
-}
-
 /// The kit a runtime runs on, one pin for every module it lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -404,7 +384,6 @@ pub struct RuntimeManifest {
     /// The origins the runtime's frames may reach, checked like a widget's.
     #[serde(skip_serializing_if = "WidgetCsp::is_empty")]
     pub origins: WidgetCsp,
-    pub vendored: Vec<Vendored>,
     #[serde(skip_serializing_if = "is_default_poster")]
     pub poster: PosterStrategy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -438,7 +417,6 @@ struct ManifestFile {
     capabilities: Capabilities,
     #[serde(default)]
     origins: WidgetCsp,
-    vendored: Vec<Vendored>,
     #[serde(default)]
     poster: Option<PosterStrategy>,
     #[serde(default)]
@@ -451,15 +429,13 @@ struct ManifestFile {
     extends: Option<String>,
 }
 
-/// Who wrote a manifest: a project's package, this build (a built-in), or
-/// a package layered on a built-in ([`layered`]). Every one is checked
-/// against the same contract; a built-in takes a reserved name and extends
-/// nothing.
+/// Who wrote a manifest: a project's package (a layered one included,
+/// [`layered`]) or this build (a built-in). Both are checked against the
+/// same contract; a built-in takes a reserved name and extends nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Package,
     Builtin,
-    Layered,
 }
 
 impl RuntimeManifest {
@@ -470,12 +446,6 @@ impl RuntimeManifest {
             .iter()
             .find(|(_, r)| r.primary)
             .map_or("", |(k, _)| k.as_str())
-    }
-
-    /// Package files that are metadata, never folded: [`is_package_metadata`]
-    /// plus every vendored licence file.
-    pub fn is_metadata(&self, path: &str) -> bool {
-        is_package_metadata(path) || self.vendored.iter().any(|v| v.license_file == path)
     }
 }
 
@@ -640,19 +610,11 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
 /// (`<name>@<major>`, its folder name). Every message is prefixed
 /// `runtime <ref>: `.
 pub fn parse_manifest(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
-    let layered = serde_json::from_str::<Value>(text)
-        .ok()
-        .is_some_and(|v| v.get("extends").is_some());
-    let origin = if layered {
-        Origin::Layered
-    } else {
-        Origin::Package
-    };
-    parse_inner(reference, text, origin).map_err(|e| format!("runtime {reference}: {e}"))
+    parse_inner(reference, text, Origin::Package).map_err(|e| format!("runtime {reference}: {e}"))
 }
 
 /// Parse and check a built-in's embedded `runtime.json`: its name is a
-/// reserved one, and its vendored libraries list no files.
+/// reserved one.
 pub(crate) fn parse_builtin(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
     parse_inner(reference, text, Origin::Builtin)
         .map_err(|e| format!("built-in runtime {reference}: {e}"))
@@ -663,7 +625,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         return Err(format!("{MANIFEST} is larger than 64 KiB"));
     }
     let split = match origin {
-        Origin::Package | Origin::Layered => split_ref(reference),
+        Origin::Package => split_ref(reference),
         Origin::Builtin => {
             split_any_ref(reference).filter(|(n, _)| patterns::RUNTIME_NAME.is_match(n))
         }
@@ -781,53 +743,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             check_option(k, spec)?;
         }
     }
-    if f.vendored.len() > MAX_VENDORED {
-        return Err("vendored: at most 64 entries".to_string());
-    }
-    for v in &f.vendored {
-        let n = &v.name;
-        if !patterns::VENDORED_NAME.is_match(n) {
-            return Err(format!("vendored `{n}` is not a plain library name"));
-        }
-        if !patterns::VENDORED_VERSION.is_match(&v.version) {
-            return Err(format!(
-                "vendored {n}: version `{}` is not plain",
-                v.version
-            ));
-        }
-        if v.source.chars().count() > 2048 {
-            return Err(format!(
-                "vendored {n}: source is longer than 2048 characters"
-            ));
-        }
-        // A layered package's inherited libraries list no files (its own
-        // list theirs: [`layered`] checks).
-        if origin == Origin::Layered && v.files.is_empty() && v.license_file.is_empty() {
-            continue;
-        }
-        if origin == Origin::Builtin {
-            if !v.files.is_empty() || !v.license_file.is_empty() {
-                return Err(format!(
-                    "vendored {n}: a built-in lists no files, its build bundles the library"
-                ));
-            }
-            continue;
-        }
-        if v.license_file.is_empty() {
-            return Err(format!("vendored {n}: licenseFile is missing"));
-        }
-        if v.files.is_empty() || v.files.len() > MAX_VENDORED_FILES {
-            return Err(format!("vendored {n}: files must list 1 to 256 paths"));
-        }
-        for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
-            if !valid_path(p) {
-                return Err(format!("path `{p}` is not a plain relative path"));
-            }
-            if !p.starts_with(VENDOR_DIR) {
-                return Err(format!("vendored {n}: {p} is not under {VENDOR_DIR}"));
-            }
-        }
-    }
     Ok(RuntimeManifest {
         name: f.name,
         version: f.version,
@@ -839,7 +754,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         options: f.options,
         capabilities: f.capabilities,
         origins: origins::declared_origins(MANIFEST, &f.origins, &WidgetCsp::default())?,
-        vendored: f.vendored,
         poster: f.poster.unwrap_or_default(),
         kit: f.kit,
         params: f.params,
@@ -965,8 +879,8 @@ fn extension(path: &str) -> Option<String> {
 }
 
 /// The whole package (every file of its folder, by `/`-separated relative
-/// path) checked: its manifest, the folder name, the entry, the vendored
-/// files and licences, and a sample per required role.
+/// path) checked: its manifest, the folder name, the entry, and a sample
+/// per required role.
 pub fn check_package(
     reference: &str,
     files: &BTreeMap<String, Vec<u8>>,
@@ -986,19 +900,6 @@ pub fn check_package(
     let m = parse_manifest(reference, text)?;
     if !files.contains_key(crate::bundle::fold::ENTRY) {
         return Err(fail(format!("{} is missing", crate::bundle::fold::ENTRY)));
-    }
-    // A built-in's libraries, which a layered package inherits, list no
-    // files: its build bundles them.
-    for v in m
-        .vendored
-        .iter()
-        .filter(|v| !v.files.is_empty() || !v.license_file.is_empty())
-    {
-        for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
-            if !files.contains_key(p) {
-                return Err(fail(format!("vendored {}: {p} is missing", v.name)));
-            }
-        }
     }
     for (role, s) in m.sources.iter().filter(|(_, s)| s.required) {
         let found = files.keys().any(|p| {
@@ -1079,7 +980,6 @@ pub fn anonymous(
             players: Vec::new(),
         },
         origins,
-        vendored: Vec::new(),
         poster: PosterStrategy::Render,
         kit: None,
         params: BTreeMap::new(),

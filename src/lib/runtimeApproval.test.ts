@@ -12,7 +12,6 @@ const INFO = {
   description: 'Orbits meshes',
   authors: ['Example'],
   license: 'MIT',
-  vendored: [{ name: 'three', version: '0.186.1', license: 'MIT' }],
   webgl: true,
   players: [],
   widgets: ['fig-part'],
@@ -52,10 +51,6 @@ describe('runtime rows', () => {
     expect(buildRuntimeRow(RUNTIME_REQ())?.section).toBe('needs');
     expect(
       buildRuntimeRow(RUNTIME_REQ({ cause: 'changed_since_approval', approvedDigest: 'a' }))
-        ?.section,
-    ).toBe('changed');
-    expect(
-      buildRuntimeRow(RUNTIME_REQ({ cause: 'license_or_vendored_changed', approvedDigest: 'a' }))
         ?.section,
     ).toBe('changed');
     expect(buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))?.section).toBe('revoked');

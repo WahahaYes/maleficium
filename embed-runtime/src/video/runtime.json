@@ -33,6 +33,5 @@
     }
   },
   "capabilities": { "webgl": false },
-  "kit": { "version": "m-kit@1", "modules": ["layout"] },
-  "vendored": []
+  "kit": { "version": "m-kit@1", "modules": ["layout"] }
 }

@@ -483,8 +483,7 @@ fn approvals_live_outside_the_project_and_nothing_in_it_counts() {
     let digest = p.check().snapshot.digest;
     let claim = serde_json::json!({
         "format": 2, "root": p.root.to_string_lossy(), "autoApprove": true,
-        "runtimes": {HTML: {"decision": "approved", "digest": digest, "license": "",
-            "vendored": [], "origins": {}, "files": {}, "decidedAt": 1}}
+        "runtimes": {HTML: {"decision": "approved", "digest": digest, "origins": {}, "files": {}, "decidedAt": 1}}
     })
     .to_string();
     for rel in [
@@ -939,17 +938,10 @@ fn store_with(auto: bool, rec: Option<RuntimeRecord>) -> Approvals {
     s
 }
 
-fn rec(
-    decision: RuntimeDecision,
-    digest: &str,
-    license: &str,
-    vendored: Vec<VendoredId>,
-) -> RuntimeRecord {
+fn rec(decision: RuntimeDecision, digest: &str) -> RuntimeRecord {
     RuntimeRecord {
         decision,
         digest: digest.into(),
-        license: license.into(),
-        vendored,
         origins: WidgetCsp::default(),
         files: BTreeMap::new(),
         decided_at: 1,
@@ -992,10 +984,7 @@ fn judge_row_revoked_stays_revoked_at_any_digest_and_with_auto_on() {
     let (snap, _) = pure_case();
     for d in [snap.digest.as_str(), "0".repeat(64).as_str()] {
         for auto in [false, true] {
-            let s = verdict(&store_with(
-                auto,
-                Some(rec(RuntimeDecision::Revoked, d, "MIT-0", vec![])),
-            ));
+            let s = verdict(&store_with(auto, Some(rec(RuntimeDecision::Revoked, d))));
             let r = required(&s);
             assert_eq!(r.cause, WidgetApprovalCause::Revoked);
             assert_eq!(
@@ -1008,45 +997,11 @@ fn judge_row_revoked_stays_revoked_at_any_digest_and_with_auto_on() {
 }
 
 #[test]
-fn judge_row_licence_or_vendored_change_always_needs_the_user() {
-    let other = "1".repeat(64);
-    let lib = VendoredId {
-        name: "lib".into(),
-        version: "1".into(),
-        license: "MIT".into(),
-    };
-    for (license, vendored) in [("Apache-2.0", vec![]), ("MIT-0", vec![lib])] {
-        for auto in [false, true] {
-            let s = verdict(&store_with(
-                auto,
-                Some(rec(
-                    RuntimeDecision::Approved,
-                    &other,
-                    license,
-                    vendored.clone(),
-                )),
-            ));
-            let r = required(&s);
-            assert_eq!(
-                r.cause,
-                WidgetApprovalCause::LicenseOrVendoredChanged,
-                "{license} {auto}"
-            );
-            assert_eq!(r.approved_digest.as_deref(), Some(other.as_str()));
-            assert!(
-                r.message
-                    .contains("that always needs the user, even with auto-approval on")
-            );
-        }
-    }
-}
-
-#[test]
 fn judge_row_an_approval_is_the_users_at_its_digest_and_autos_or_stale_at_another() {
     let (snap, _) = pure_case();
     let other = "1".repeat(64);
     let approved_at = |auto, digest: &str| {
-        let r = rec(RuntimeDecision::Approved, digest, "MIT-0", vec![]);
+        let r = rec(RuntimeDecision::Approved, digest);
         verdict(&store_with(auto, Some(r)))
     };
     let s = approved_at(false, &snap.digest);
@@ -1246,15 +1201,6 @@ fn hostile_packages_are_invalid_and_never_judged() {
             "runtime heatmap@1: name `heatmop` does not match its folder",
         ),
         (
-            Box::new(|p| {
-                p.rt_manifest(|v| {
-                v["vendored"] = serde_json::json!([{"name": "x", "version": "1", "license": "MIT", "source": "s",
-                    "files": ["vendor/../../../main.tex"], "licenseFile": "vendor/x/LICENSE"}])
-            })
-            }),
-            "runtime heatmap@1: path `vendor/../../../main.tex` is not a plain relative path",
-        ),
-        (
             Box::new(|p| p.rt_write("vendor/big.bin", &vec![0u8; (MAX_BYTES + 1) as usize])),
             "runtime heatmap@1: the runtime folder is larger than 64 MiB",
         ),
@@ -1340,19 +1286,19 @@ fn runtime_events_name_the_runtime_and_the_decision() {
         (v["action"].as_str(), v["runtime"].as_str()),
         (Some("runtime.forgotten"), Some(RT))
     );
-    // A licence change after an approval is a digest change too.
+    // A licence change after an approval is a digest change like any other.
     p.rt_approve();
     p.rt_manifest(|v| v["license"] = "ISC".into());
     let s = p.rt_status();
     assert_eq!(
         required(&s).cause,
-        WidgetApprovalCause::LicenseOrVendoredChanged
+        WidgetApprovalCause::ChangedSinceApproval
     );
     let e = digest_changed_event(&p.id, &s, Actor::User).unwrap();
     match e.event {
         AppEvent::WidgetDigestChanged { path, cause, .. } => {
             assert_eq!(path, "runtimes/heatmap@1");
-            assert_eq!(cause, WidgetApprovalCause::LicenseOrVendoredChanged);
+            assert_eq!(cause, WidgetApprovalCause::ChangedSinceApproval);
         }
         other => panic!("{other:?}"),
     }

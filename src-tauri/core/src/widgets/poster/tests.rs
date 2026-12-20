@@ -808,19 +808,6 @@ fn an_invalid_runtime_is_an_error() {
 }
 
 #[test]
-fn a_licence_change_after_approval_asks_again() {
-    let c = CustomRt::new("custom-licence", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Approved);
-    // A new licence keeps the package valid,
-    // but the verdict lapses until the user allows the new licence.
-    c.edit_manifest("\"MIT-0\"", "\"Apache-2.0\"");
-    assert_eq!(
-        c.approval().cause,
-        maleficium_events::WidgetApprovalCause::LicenseOrVendoredChanged
-    );
-}
-
-#[test]
 fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
     let c = CustomRt::new("custom-approved", HEAT_CUSTOM);
     c.decide(widget_approval::RuntimeDecision::Approved);

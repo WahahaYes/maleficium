@@ -200,9 +200,6 @@ pub enum WidgetApprovalCause {
     /// The user revoked its approval;
     /// auto-approval does not bring it back.
     Revoked,
-    /// A custom runtime's licence or vendored libraries changed since the
-    /// user approved it: auto-approval never covers that.
-    LicenseOrVendoredChanged,
 }
 
 /// The user's decision on a custom runtime of a project.
@@ -705,8 +702,8 @@ pub enum AppEvent {
         auto_approved: bool,
     },
     /// A compile or an export found a custom runtime waiting for the user
-    /// (never approved, changed, revoked, its licence or vendored libraries
-    /// changed, or declaring origins the approval did not cover). The window
+    /// (never approved, changed, revoked, or declaring origins the approval
+    /// did not cover). The window
     /// counts it among those waiting; `widgets` are the ids that use it.
     #[serde(rename = "runtime.approval-required")]
     RuntimeApprovalRequired {

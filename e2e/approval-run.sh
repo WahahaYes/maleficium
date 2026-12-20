@@ -150,7 +150,7 @@ check("checking wrote nothing into the project", porcelain() == before, porcelai
 
 # --- a cloned project's claims count for nothing -----------------------------
 def record(digest, origins=None):
-    return {"decision": "approved", "digest": digest, "license": "", "vendored": [],
+    return {"decision": "approved", "digest": digest,
             "origins": origins or {}, "files": {}, "decidedAt": 1}
 claim = {"format": 2, "root": ROOT, "autoApprove": True, "runtimes": {HTML: record(DIGEST)}}
 for rel in [".maleficium/approvals.json", ".maleficium/widgets/approvals.json", "store.json"]:

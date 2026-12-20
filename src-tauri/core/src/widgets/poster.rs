@@ -509,7 +509,7 @@ fn custom_jobs(
     let fold_input: BTreeMap<String, Vec<u8>> = snap
         .files
         .iter()
-        .filter(|(path, _)| !manifest.is_metadata(path))
+        .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let folded = fold::fold_bundle(

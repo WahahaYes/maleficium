@@ -229,13 +229,11 @@ export type WidgetsStatusParams = { rootId: string, mainRel: string, };
 
 export type ApprovedVia = "user" | "auto";
 
-export type VendoredId = { name: string, version: string, license: string, };
-
 export type RuntimeInfo = { 
 /**
  * `<name>@<major>`.
  */
-reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, vendored: Array<VendoredId>, webgl: boolean, 
+reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, webgl: boolean, 
 /**
  * The video players it may ask the reader to frame (`youtube`, `vimeo`).
  */

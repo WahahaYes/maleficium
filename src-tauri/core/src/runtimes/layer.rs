@@ -4,9 +4,8 @@
 //! built-in's files with its own on top (a path it has replaces the
 //! built-in's, a new path adds), and the built-in's manifest with its own
 //! top-level fields on top: each field it gives replaces the built-in's
-//! whole, except `vendored`, whose entries add to the built-in's. Its
-//! identity and licence are always its own: the built-in's licence is never
-//! inherited. A built-in whose PDF side runs hooks by name
+//! whole. Its identity and licence are always its own: the built-in's
+//! licence is never inherited. A built-in whose PDF side runs hooks by name
 //! (a `pdf` option or a `remote` role) cannot be a base. [`layered`] makes
 //! the package the checks, the fold and the approval digest then see, so
 //! approval covers the layered result.
@@ -51,23 +50,12 @@ pub fn layered(
             OWN.join(", ")
         )));
     }
-    own_fields_ok(&own).map_err(fail)?;
 
     let mut manifest: Map<String, Value> = serde_json::from_str(base.manifest_text)
         .map_err(|e| fail(format!("{base_ref}'s runtime.json: {e}")))?;
     manifest.remove("license");
     for (k, v) in &own {
-        if k == "vendored" {
-            let mut all = manifest
-                .get("vendored")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            all.extend(v.as_array().cloned().unwrap_or_default());
-            manifest.insert(k.clone(), Value::Array(all));
-        } else {
-            manifest.insert(k.clone(), v.clone());
-        }
+        manifest.insert(k.clone(), v.clone());
     }
     let mut out = base.files.clone();
     for (p, b) in files.iter().filter(|(p, _)| p.as_str() != MANIFEST) {
@@ -92,27 +80,4 @@ fn base_refusal(m: &super::RuntimeManifest) -> Option<String> {
         return Some(format!("its remote role `{r}` runs a hook by its name"));
     }
     None
-}
-
-/// The extender's own vendored libraries list their files.
-fn own_fields_ok(own: &Map<String, Value>) -> Result<(), String> {
-    for v in own
-        .get("vendored")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let listed = |k: &str| match v.get(k) {
-            Some(Value::Array(a)) => !a.is_empty(),
-            Some(Value::String(s)) => !s.is_empty(),
-            _ => false,
-        };
-        if !listed("files") || !listed("licenseFile") {
-            let n = v.get("name").and_then(Value::as_str).unwrap_or("?");
-            return Err(format!(
-                "vendored {n}: a library the package adds lists its files and licenseFile"
-            ));
-        }
-    }
-    Ok(())
 }

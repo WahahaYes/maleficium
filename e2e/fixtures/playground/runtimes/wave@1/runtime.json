@@ -14,6 +14,5 @@
       "description": "The bubble's opening line, plain text."
     }
   },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  "capabilities": { "webgl": false }
 }

@@ -11,9 +11,9 @@
 //! one. Any edit changes the digest and the runtime is unapproved again.
 //!
 //! Auto-approval is a per-project setting, off by default: content changes
-//! are approved without asking, but never a first approval, a revocation, a
-//! change of licence or vendored libraries, or an origin the last approval
-//! did not cover; a revocation is sticky across digests.
+//! are approved without asking, but never a first approval, a revocation,
+//! or an origin the last approval did not cover; a revocation is sticky
+//! across digests.
 //!
 //! The [`Store`] lives on the [`Core`]. Core reads it through [`Reader`];
 //! only the app's user actions review or write it ([`Writer`]), through
@@ -84,17 +84,6 @@ pub struct WidgetApproved {
     pub runtime: Box<RuntimeInfo>,
 }
 
-/// One vendored library of a runtime, as an approval records it.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VendoredId {
-    pub name: String,
-    pub version: String,
-    pub license: String,
-}
-
 /// What the user decides on: a custom runtime's facts (an html folder's
 /// are its ref, its widgets and its origins: it declares nothing else).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -107,7 +96,6 @@ pub struct RuntimeInfo {
     pub description: String,
     pub authors: Vec<String>,
     pub license: String,
-    pub vendored: Vec<VendoredId>,
     pub webgl: bool,
     /// The video players it may ask the reader to frame (`youtube`, `vimeo`).
     pub players: Vec<String>,
@@ -451,9 +439,6 @@ fn rel_key(root: &Path, dir: &Path) -> Result<String, String> {
 struct RuntimeRecord {
     decision: RuntimeDecision,
     digest: String,
-    license: String,
-    /// Sorted.
-    vendored: Vec<VendoredId>,
     /// The origins it declared at the decision.
     origins: WidgetCsp,
     /// sha256 of each file at the decision, by path (blobs, for review).
@@ -983,20 +968,6 @@ pub struct RuntimeChecked {
     pub snapshot: RuntimeSnapshot,
 }
 
-fn vendored_ids(m: &RuntimeManifest) -> Vec<VendoredId> {
-    let mut v: Vec<VendoredId> = m
-        .vendored
-        .iter()
-        .map(|v| VendoredId {
-            name: v.name.clone(),
-            version: v.version.clone(),
-            license: v.license.clone(),
-        })
-        .collect();
-    v.sort();
-    v
-}
-
 fn runtime_info(reference: &str, m: &RuntimeManifest, widgets: &[String]) -> RuntimeInfo {
     RuntimeInfo {
         reference: reference.to_string(),
@@ -1005,7 +976,6 @@ fn runtime_info(reference: &str, m: &RuntimeManifest, widgets: &[String]) -> Run
         description: m.description.clone(),
         authors: m.authors.clone(),
         license: m.license.clone(),
-        vendored: vendored_ids(m),
         webgl: m.capabilities.webgl,
         players: m
             .capabilities
@@ -1055,9 +1025,6 @@ fn judge_runtime(
                 "Runtime '{reference}' (used by {}) has not been approved in this project. {ask}",
                 widgets.join(", ")
             ),
-            WidgetApprovalCause::LicenseOrVendoredChanged => format!(
-                "Runtime '{reference}' changed its licence or vendored libraries since the user approved it; that always needs the user, even with auto-approval on. {ask}"
-            ),
             WidgetApprovalCause::Revoked => format!(
                 "The user revoked runtime '{reference}' in this project. Only the user can approve it again, in {PANEL}."
             ),
@@ -1093,9 +1060,6 @@ fn judge_runtime(
         None => need(WidgetApprovalCause::NeverApproved),
         Some(r) if r.decision == RuntimeDecision::Revoked => need(WidgetApprovalCause::Revoked),
         Some(r) if r.digest == snap.digest => approved(ApprovedVia::User),
-        Some(r) if r.license != m.license || r.vendored != vendored_ids(m) => {
-            need(WidgetApprovalCause::LicenseOrVendoredChanged)
-        }
         Some(r) if widens(&m.origins, &r.origins) => {
             need(WidgetApprovalCause::DeclaredOriginsChanged)
         }
@@ -1198,8 +1162,6 @@ impl Writer<'_> {
             RuntimeRecord {
                 decision: p.decision,
                 digest: snap.digest.clone(),
-                license: m.license.clone(),
-                vendored: vendored_ids(m),
                 origins: m.origins.clone(),
                 files,
                 decided_at: crate::eventlog::now_ms(),
@@ -1354,8 +1316,7 @@ pub fn digest_changed_event(
         ),
         WidgetApprovalStatus::ApprovalRequired(r) => match r.cause {
             WidgetApprovalCause::ChangedSinceApproval
-            | WidgetApprovalCause::DeclaredOriginsChanged
-            | WidgetApprovalCause::LicenseOrVendoredChanged => (
+            | WidgetApprovalCause::DeclaredOriginsChanged => (
                 &r.path,
                 &r.widget,
                 r.approved_digest.as_ref()?,

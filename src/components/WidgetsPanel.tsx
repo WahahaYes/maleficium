@@ -125,11 +125,6 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
           ? ` (approved for: ${row.approvedOrigins.length ? row.approvedOrigins.join('; ') : 'none'})`
           : ''}
       </Typography>
-      {row.vendored.length ? (
-        <Typography variant="caption" component="div">
-          Vendored: {row.vendored.map((v) => `${v.name} ${v.version} (${v.license})`).join('; ')}
-        </Typography>
-      ) : null}
       {row.detail ? (
         <Typography variant="caption" component="div">
           {row.detail}

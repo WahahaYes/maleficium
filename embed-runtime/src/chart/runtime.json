@@ -42,25 +42,5 @@
       "kind": "interval",
       "description": "The range of an interval selection named brush in the spec, or the range a spec param of that name follows."
     }
-  },
-  "vendored": [
-    {
-      "name": "vega",
-      "version": "6.4.0",
-      "license": "BSD-3-Clause",
-      "source": "https://www.npmjs.com/package/vega"
-    },
-    {
-      "name": "vega-lite",
-      "version": "6.5.0",
-      "license": "BSD-3-Clause",
-      "source": "https://www.npmjs.com/package/vega-lite"
-    },
-    {
-      "name": "vega-interpreter",
-      "version": "2.3.2",
-      "license": "BSD-3-Clause",
-      "source": "https://www.npmjs.com/package/vega-interpreter"
-    }
-  ]
+  }
 }
