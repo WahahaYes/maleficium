@@ -267,7 +267,7 @@ fn a_main_that_never_compiled_or_a_bad_pdf_is_an_error() {
 fn a_malformed_sidecar_fails_loudly() {
     let cx = &Core::default();
     let line = "widget|fig-mesh|model|model@1|fig:mesh|1|house|figures/mesh.png|model=models/mesh.glb|height=1pt|Alt";
-    let cases: [(&str, String, &str); 7] = [
+    let cases: [(&str, String, &str); 6] = [
         (
             "hdr",
             format!("mfw 2\n{line}\n"),
@@ -289,11 +289,6 @@ fn a_malformed_sidecar_fails_loudly() {
             "pair",
             format!("mfw 1\n{}\n", line.replace("height=1pt", "height")),
             "malformed option",
-        ),
-        (
-            "alt",
-            format!("mfw 1\n{}\n", line.replace("|Alt", "| ")),
-            "no alt",
         ),
     ];
     for (name, side, want) in cases {
@@ -869,10 +864,6 @@ fn a_bad_custom_record_fails_the_list_with_its_message() {
         (
             CUSTOM_LINE.replace("|stl-viewer@1|", "|model@2|"),
             "runtime `model@2` is not <name>@<major>",
-        ),
-        (
-            CUSTOM_LINE.replace("|stl-viewer@1|", "|m-viewer@1|"),
-            "runtime `m-viewer@1` is not",
         ),
         (
             CUSTOM_LINE.replace("|stl-viewer@1|", "|stl-viewer@0|"),

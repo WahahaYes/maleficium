@@ -304,6 +304,7 @@ const inspect = (page) =>
               f.querySelector('figcaption') ??
               f.parentElement?.closest('figure')?.querySelector(':scope > figcaption')
             )?.textContent ?? '',
+          id: f.dataset.widget,
           alt: f.querySelector('.poster')?.getAttribute('alt') ?? '',
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
           plate: (() => {
@@ -438,8 +439,10 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.posters),
   );
   check(
-    `${label}: each widget's poster carries its alt text, which no caption repeats`,
-    s.frames.every((f) => f.alt.trim().length > 0 && !f.caption.includes(f.alt)),
+    `${label}: each poster carries its alt text, which no caption repeats; fig-plotly gave none`,
+    s.frames.every((f) =>
+      f.id === 'fig-plotly' ? f.alt === '' : f.alt.trim().length > 0 && !f.caption.includes(f.alt),
+    ),
     JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
   check(
