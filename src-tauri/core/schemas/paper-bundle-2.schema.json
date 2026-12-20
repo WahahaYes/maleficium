@@ -357,7 +357,6 @@
         "alt": { "type": "string" },
         "params": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,

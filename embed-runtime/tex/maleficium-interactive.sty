@@ -564,7 +564,8 @@
 % docs/INTERACTIVE-PAPERS.md has a worked example and the formula language.
 % Numbers in a declaration are plain decimals. A param shows as many
 % decimals as its default or its step has, whichever is more; a result
-% shows digits= decimals (2 when not given). id= defaults to eq-<n>.
+% shows digits= decimals (2 when not given). id= defaults to eq-<n>. One
+% with neither a param nor a result is a static equation and records nothing.
 % mode=inline (the default) has the reader update the article's equation in
 % place; mode=widget runs it as the liveeq@1 widget. The body runs twice: in
 % a box to collect the params (so a result may come before a param it uses),
@@ -661,15 +662,6 @@
     \cs_set:Npn \label ##1 { \tl_gset:Nn \g_mfw_leq_label_tl {##1} }
     $ \displaystyle #2 $
   }
-  \seq_if_empty:NT \g_mfw_leq_params_seq
-    {
-      \mfw_leq_error:n
-        {
-          liveequation~\l_mfw_leq_id_tl \space declares~or~uses~no~param:~give~one~as~
-          \token_to_str:N \maleficiumparam {name}{default}[min,max,step],~or~use~a~
-          document~param~as~\token_to_str:N \maleficiumparam {name}
-        }
-    }
   \tl_clear:N \l_mfw_leq_defaults_tl
   \seq_map_inline:Nn \g_mfw_leq_params_seq
     { \tl_put_right:Nx \l_mfw_leq_defaults_tl { ##1 = \mfw_leq_field:nn {##1} { default } , } }
@@ -679,7 +671,10 @@
   \seq_gclear:N \g_mfw_leq_results_seq
   \use:c {#3} #2 \use:c { end#3 }
   \bool_set_false:N \l_mfw_leq_in_bool
-  \mfw_leq_record:n {#3}
+  \bool_lazy_and:nnF
+    { \seq_if_empty_p:N \g_mfw_leq_params_seq }
+    { \seq_if_empty_p:N \g_mfw_leq_results_seq }
+    { \mfw_leq_record:n {#3} }
   \seq_map_inline:Nn \g_mfw_leq_results_seq { \mfw_leq_sweep_result:nnnn ##1 }
 }
 

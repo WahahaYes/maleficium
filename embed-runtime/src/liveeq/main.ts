@@ -32,7 +32,7 @@ const live = document.getElementById('live') as HTMLElement;
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 function params(v: unknown): Param[] | null {
-  if (!Array.isArray(v) || !v.length) return null;
+  if (!Array.isArray(v)) return null;
   const out: Param[] = [];
   for (const p of v as Record<string, unknown>[]) {
     const [d, lo, hi, step, places] = [p.default, p.min, p.max, p.step, p.places].map(num);

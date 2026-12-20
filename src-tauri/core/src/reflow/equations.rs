@@ -10,8 +10,9 @@
 //! ```
 //!
 //! The converter cannot evaluate a formula, so the values come from the
-//! sidecar (`crate::liveeq`): the i-th `<math>` holding an `m-param` token is
-//! the i-th live equation (each has at least one param). [`apply`] writes the
+//! sidecar (`crate::liveeq`): the i-th `<math>` holding a param or result
+//! token is the i-th live equation (the package records no equation that has
+//! neither). [`apply`] writes the
 //! shown values into its tokens, numbers its results (`m-result-<n>`),
 //! rewrites its `alttext` to the same values, and tags the `<math>` with
 //! `m-liveeq m-liveeq-<id>` for the reader. When the article and the sidecar
@@ -35,7 +36,8 @@ struct MathSpan {
     end: usize,
 }
 
-/// Every `<math>...</math>` that holds a param token, in document order.
+/// Every `<math>...</math>` that holds a param or result token, in document
+/// order.
 fn live_maths(html: &str) -> Vec<MathSpan> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -50,7 +52,7 @@ fn live_maths(html: &str) -> Vec<MathSpan> {
             break;
         };
         let end = start + close + "</math>".len();
-        if html[start..end].contains(PARAM_OPEN) {
+        if html[start..end].contains(PARAM_OPEN) || html[start..end].contains(RESULT_TOKEN) {
             out.push(MathSpan { start, end });
         }
         i = end;

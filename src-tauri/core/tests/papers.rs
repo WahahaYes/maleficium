@@ -61,7 +61,6 @@ bad-runtime-bar.tex: character `|' is not allowed
 bad-liveeq-implicit.tex: implicit multiplication is not allowed in `2k'
 bad-liveeq-name.tex: unknown name 'q' in `q+1'
 bad-liveeq-range.tex: default 3 is outside [0,2]
-bad-liveeq-noparam.tex: declares or uses no param
 bad-liveeq-outside.tex: \liveresult is only allowed inside liveequation
 bad-liveeq-undefined.tex: is undefined at the defaults: `ln(k)'
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
@@ -102,7 +101,9 @@ param|eq-decay|k|0.5|0|2|0.05|2|0.50
 result|eq-decay|1|1|22.3|100*exp(-3*k)
 liveeq|eq-2|||inline|
 param|eq-2|x|1|0|10|1|0|1
-result|eq-2|1|2|0.00|ln(x)";
+result|eq-2|1|2|0.00|ln(x)
+liveeq|eq-const|||inline|
+result|eq-const|1|0|1|exp(0)";
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
@@ -710,7 +711,8 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
-/// placeholder must join a widget record, and the runtime warnings are WARNS'.
+/// placeholder must join a widget record, every live equation fill in, and
+/// the runtime warnings are WARNS'.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
@@ -723,9 +725,12 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     ] {
         let r = export_to(cx, &rel, &dir.join(name), profile);
         let joined = r.as_ref().is_ok_and(|r| {
-            !r.warnings
-                .iter()
-                .any(|w| w.kind == BundleWarningKind::WidgetJoin)
+            !r.warnings.iter().any(|w| {
+                matches!(
+                    w.kind,
+                    BundleWarningKind::WidgetJoin | BundleWarningKind::LiveEquation
+                )
+            })
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
         let warns: Vec<&str> = r
@@ -739,7 +744,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             warns.len() == want.len() && warns.iter().zip(&want).all(|(g, w)| g.contains(w));
         check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
-        check! {c, format!("{rel}: {name} converted placeholders join the widget records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
+        check! {c, format!("{rel}: {name} converted placeholders and live equations join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
         // The anchors a host's build edits around: the policy first in head,
         // one title, and body opening on the one main.
         let page = html

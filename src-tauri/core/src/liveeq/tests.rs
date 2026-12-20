@@ -78,10 +78,6 @@ fn malformed_live_equation_records_are_refused() {
             "expected 1",
         ),
         (
-            "liveeq|eq-a|||inline|\nresult|eq-a|1|0|1|1",
-            "records no param",
-        ),
-        (
             "liveeq|eq-a|||inline|\nliveeq|eq-a|||inline|",
             "duplicate equation id",
         ),

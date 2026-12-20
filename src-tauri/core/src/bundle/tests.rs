@@ -3225,13 +3225,15 @@ fn live_equations_reach_the_article_and_the_manifest() {
         "liveequation* has no number"
     );
 
+    let mut static_eq = m.clone();
+    static_eq["equations"][0]["params"] = json!([]);
+    validate_manifest(&static_eq).unwrap();
     let bad = |f: &dyn Fn(&mut Value)| -> String {
         let mut c = m.clone();
         f(&mut c);
         validate_manifest(&c).unwrap_err()
     };
     assert!(bad(&|c| c["equations"][0]["mode"] = "popup".into()).contains("schema"));
-    assert!(bad(&|c| c["equations"][0]["params"] = json!([])).contains("schema"));
     assert!(bad(&|c| c["equations"][0]["params"][0]["step"] = 0.into()).contains("schema"));
 }
 
