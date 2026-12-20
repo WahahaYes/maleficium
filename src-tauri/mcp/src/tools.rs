@@ -255,21 +255,35 @@ impl Maleficium {
                         std::time::Duration::from_millis(p.wait_ms.unwrap_or(0).min(MAX_POLL_WAIT_MS));
                     let deadline = tokio::time::Instant::now() + wait;
                     let mut r = core::poll_job(&self.cx, job_id, tail)?;
-                    while r.status == core::JobStatus::Running
-                        && tokio::time::Instant::now() < deadline
-                    {
+                    while r.outcome.is_none() && tokio::time::Instant::now() < deadline {
                         tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL_STEP))
                             .await;
                         r = core::poll_job(&self.cx, job_id, tail)?;
                     }
-                    Ok(Json(PaperOut::Polled(CompilePollOut {
-                        status: r.status.as_str().to_string(),
-                        pdf_url: r.pdf_url,
-                        log: r.log,
-                        lines: r.lines,
-                        missing: r.missing,
-                        progress: r.progress,
-                    })))
+                    let status = r.status().as_str().to_string();
+                    let out = match r.outcome {
+                        None => CompilePollOut {
+                            status,
+                            pdf_url: None,
+                            log: String::new(),
+                            lines: r.lines,
+                            missing: None,
+                            progress: r.progress,
+                            diagnostics: Vec::new(),
+                            papers: None,
+                        },
+                        Some(o) => CompilePollOut {
+                            status,
+                            pdf_url: o.pdf_path,
+                            log: o.message,
+                            lines: r.lines,
+                            missing: o.missing,
+                            progress: r.progress,
+                            diagnostics: o.diagnostics,
+                            papers: Some(o.papers),
+                        },
+                    };
+                    Ok(Json(PaperOut::Polled(out)))
                 }
                 PaperAction::Cancel => {
                     for (name, set) in [

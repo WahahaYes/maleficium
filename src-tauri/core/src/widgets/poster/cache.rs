@@ -13,17 +13,17 @@
 //! the widget sits on the page enters it, so a poster replacing its
 //! placeholder can never make the key move.
 //!
-//! A compile runs in two passes around the engine. [`before_compile`]
-//! reads the previous compile's widget list (the document is never
-//! pre-scanned), renders the auto-posters it lacks in the poster child
-//! ([`render`]), and writes the map; the package then typesets each
-//! mapped poster, or a placeholder. A widget new in this compile is only
-//! known once the engine has written its widget list, so the compile calls
-//! [`before_compile`] again after the engine and, when that rendered a
-//! poster, runs the engine once more: the pdf it hands back shows the new
-//! widget's poster, not a placeholder. [`after_compile`]
-//! rewrites the map from the new widget list and collects garbage: posters
-//! no widget uses go, then the oldest beyond the byte cap.
+//! A compile runs a pass before the engine and again after it
+//! ([`crate::papers::prepare`]). [`poster_pass`] reads the last compile's
+//! widget list (the document is never pre-scanned), renders the
+//! auto-posters it lacks in the poster child ([`render`]), and writes the
+//! map; the package then typesets each mapped poster, or a placeholder. A
+//! widget new in this compile is only known once the engine has written its
+//! widget list, so after the engine the pass runs again and, when it
+//! rendered a poster or changed the map, the engine runs once more: the pdf
+//! it hands back shows the new widget's poster, not a placeholder.
+//! [`after_compile`] rewrites the map from the new widget list and collects
+//! garbage: posters no widget uses go, then the oldest beyond the byte cap.
 //!
 //! Each map entry carries the widget's sidecar record (runtime, sources,
 //! options as the package wrote them); the package uses a poster only when
@@ -309,7 +309,7 @@ pub fn approval_line(r: &ApprovalRequired) -> String {
 /// user's approval: the ones the window asks about. A runtime whose widgets
 /// all give their own posters is asked about too: they still run when the
 /// app renders them, and View > Widgets lists it as pending.
-pub fn approvals_needed(
+pub(crate) fn approvals_needed(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -668,38 +668,34 @@ fn job_of(main_file: &str) -> &str {
     main_file.strip_suffix(".tex").unwrap_or(main_file)
 }
 
-/// The first pass: render the posters the previous compile's widgets lack
-/// and write the map. Does nothing before a first compile (no widget list),
-/// and creates the cache only when a widget needs it. Never fails the
-/// compile: problems, and runtimes waiting for approval (each as an
-/// `approval_required` line), are reported through `say`. Returns how many
-/// posters it rendered: the compile runs the engine again when that is
-/// more than zero after a compile, so the pdf shows them.
-pub fn before_compile(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) -> usize {
-    before_compile_job(cx, root_id, main_rel, say, &CancelToken::new())
+/// What one poster pass did: how many posters it rendered, whether the map
+/// it wrote names other posters than the map the engine last read, and the
+/// renders that gave no poster.
+#[derive(Debug, Default)]
+pub(crate) struct PosterPass {
+    pub(crate) rendered: usize,
+    pub(crate) map_changed: bool,
+    pub(crate) failed: Vec<PosterFailure>,
 }
 
-/// [`before_compile`] for a compile job: the poster child dies on
-/// `cancel`, so a cancel in the poster phase still reaches the compile.
-/// Returns 0 once cancelled, so no second engine run follows a cancelled
-/// poster phase.
-pub fn before_compile_job(
+/// Renders the posters the last compile's widgets lack and writes the map.
+/// Does nothing before a first compile (no widget list), and creates the
+/// cache only when a widget needs it. Never fails the compile: problems,
+/// and runtimes waiting for approval (each as an `approval_required`
+/// line), are reported through `say`. The poster child dies on `cancel`,
+/// and a cancelled pass reports nothing rendered and the map unchanged.
+pub(crate) fn poster_pass(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
     cancel: &CancelToken,
-) -> usize {
+    say: &mut dyn FnMut(String),
+) -> PosterPass {
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
-        return 0;
+        return PosterPass::default();
     };
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
-        return 0;
+        return PosterPass::default();
     };
     let c = Cache::at(&o.dir);
     let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
@@ -707,11 +703,11 @@ pub fn before_compile_job(
         say(approval_line(r));
     }
     if want.is_empty() && !c.present() {
-        return 0;
+        return PosterPass::default();
     }
     if let Err(e) = c.ensure() {
         say(format!("posters: {e}"));
-        return 0;
+        return PosterPass::default();
     }
     if let Err(e) = write_readme(&c) {
         say(format!("posters: {e}"));
@@ -720,8 +716,11 @@ pub fn before_compile_job(
         .iter()
         .filter(|w| poster_source(w.widget, Some(&w.png)) == PosterSource::Placeholder)
         .collect();
-    let rendered = if missing.is_empty() {
-        0
+    if missing.len() > 1 {
+        say(format!("rendering {} posters", missing.len()));
+    }
+    let (rendered, failed) = if missing.is_empty() {
+        (0, Vec::new())
     } else {
         render_missing(
             cx,
@@ -731,16 +730,17 @@ pub fn before_compile_job(
             cancel,
             say,
         )
-        .0
     };
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
     if cancel.is_cancelled() {
-        return 0;
+        return PosterPass::default();
     }
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
     let map = entries(&want, &guards, say);
-    if let Err(e) = write_map(&c, job_of(&o.main_file), &o.main_file, &map) {
+    let job = job_of(&o.main_file);
+    let read_last = parse_map(&std::fs::read_to_string(c.map(job)).unwrap_or_default());
+    if let Err(e) = write_map(&c, job, &o.main_file, &map) {
         say(format!("posters: {e}"));
     }
     let waiting = if pending.is_empty() {
@@ -753,13 +753,16 @@ pub fn before_compile_job(
         want.len() - missing.len(),
         want.len() - map.len()
     ));
-    rendered
+    PosterPass {
+        rendered,
+        map_changed: read_last != map,
+        failed,
+    }
 }
 
-/// The second pass, after a successful compile: rewrite the map from the
-/// new widget list and collect garbage. Does nothing when the cache does
-/// not exist.
-pub fn after_compile(
+/// After a successful compile: rewrite the map from the new widget list
+/// and collect garbage. Does nothing when the cache does not exist.
+pub(crate) fn after_compile(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,

@@ -11,8 +11,9 @@ use maleficium_core::widget_approval::{
     Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
 };
 use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
-use maleficium_core::{Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of};
-use maleficium_events::{CompileLine, CompileReport};
+use maleficium_core::{
+    CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
+};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, Rect, String as PdfString};
@@ -191,12 +192,19 @@ fn read(p: &Path, ext: &str) -> String {
     std::fs::read_to_string(p.with_extension(ext)).unwrap_or_default()
 }
 
-/// Compile `rel`: the report, and every line the compile printed.
-fn compile(cx: &Core, id: &str, rel: &str) -> (CompileReport, String) {
-    let mut text = String::new();
-    let mut sink = |l: &CompileLine| text.push_str(&format!("{}\n", l.text));
-    let r = compile::run_blocking(cx, id, path(rel), &mut sink)
+/// Compile `rel`: the outcome, and every line the compile printed.
+fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
+    let job = compile::run(cx, id, path(rel), compile::COMPILE_TIMEOUT_SECS)
         .unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let rec = loop {
+        let rec = compile::poll(cx, &job, 1).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        if rec.outcome.is_some() {
+            break rec;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let r = rec.outcome.unwrap_or_else(|| panic!("{rel}: no outcome"));
+    let mut text: String = rec.lines.iter().map(|l| format!("{l}\n")).collect();
     text.push_str(&r.message);
     (r, text)
 }
@@ -382,7 +390,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
     check! {c, "export before any compile is refused and writes nothing", e.as_ref().is_err_and(|e| e.contains("compile it first")) && !early.exists(), e}
 
-    let compiled: HashMap<&str, (CompileReport, String)> = expected
+    let compiled: HashMap<&str, (CompileOutcome, String)> = expected
         .iter()
         .map(|rel| (rel.as_str(), compile(cx, IP, rel)))
         .collect();
@@ -390,13 +398,13 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .iter()
         .filter(|(rel, _)| !table(FAILS).any(|f| f.0 == **rel))
     {
-        check! {c, format!("{rel} compiles and reports its pdf"), r.failure.is_none() && r.pdf_url.is_some(), r}
+        check! {c, format!("{rel} compiles and reports its pdf"), r.failure.is_none() && r.pdf_path.is_some(), r}
     }
     for (rel, want) in table(FAILS) {
         let (r, text) = &compiled[rel];
         check! {c, format!("{rel} fails"), r.failure.is_some(), r}
         check! {c, format!("{rel} names the cause"), text.contains(want), text}
-        check! {c, format!("{rel} writes no pdf"), r.pdf_url.is_none(), r.pdf_url}
+        check! {c, format!("{rel} writes no pdf"), r.pdf_path.is_none(), r.pdf_path}
     }
     let mut exact: Vec<(&str, Vec<&str>)> = Vec::new();
     for l in EXACT.lines() {
@@ -725,7 +733,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let before = walk(root, None);
     maleficium_core::grant_root(cx, "pg", &root.to_string_lossy()).unwrap();
     let (r, text) = compile(cx, "pg", "main.tex");
-    check! {c, "playground compiles", r.failure.is_none() && r.pdf_url.is_some(), text}
+    check! {c, "playground compiles", r.failure.is_none() && r.pdf_path.is_some(), text}
     let out = out(cx, "pg", "main.tex");
     let log = read(&out, "log");
     let undefined = regex::Regex::new(r"(Reference|Citation).*undefined|(?m)^! ").unwrap();

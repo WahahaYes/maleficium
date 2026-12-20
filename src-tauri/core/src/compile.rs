@@ -1,5 +1,5 @@
-//! Compile jobs against explicit session roots: each job runs the engine on
-//! a worker thread and is polled or cancelled by id.
+//! Compile jobs against explicit session roots: each job runs the one
+//! compile sequence on a worker thread and is polled or cancelled by id.
 
 use crate::Core;
 use typed_path::Utf8UnixPath;
@@ -9,35 +9,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use maleficium_structure::{
-    CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason,
+    CompilePhase, Diagnostic, FetchOutcome, LineSignal, MissingDependency, MissingReason,
 };
 
-use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine, CompileReport};
+use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
 
 use super::engine;
+use crate::papers::{self, PapersNotes, Pass, Rerun};
 use crate::proc::CancelToken;
-use crate::widgets::poster::cache as posters;
 
-/// One compile timeout for every adapter: the desktop streaming run and the
-/// MCP job service both give the engine this long before killing it.
+/// One compile timeout for every adapter: the MCP job service and the CLI
+/// export both give the engine this long before killing it.
 pub const COMPILE_TIMEOUT_SECS: u64 = 120;
 
-/// Where a compile's lines go while it runs. The desktop adapter forwards
-/// them to the window's `compile-line` event, the MCP job service buffers
-/// them for `compile_poll`, the web adapter will push them over WebSocket.
-/// Closures qualify through the blanket impl below.
-pub trait EventSink {
-    fn push(&mut self, line: &CompileLine);
-}
-
-impl<F: FnMut(&CompileLine)> EventSink for F {
-    fn push(&mut self, line: &CompileLine) {
-        self(line);
-    }
-}
-
 /// How a compile job resolved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStatus {
     Running,
     Success,
@@ -58,18 +44,42 @@ impl JobStatus {
     }
 }
 
-/// Finished-job record: what the poll tool returns.
-#[derive(Debug, Clone)]
-pub struct JobRecord {
+/// How a finished compile ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompileOutcome {
+    /// Never [`JobStatus::Running`].
     pub status: JobStatus,
-    /// Locates the pdf: desktop, an absolute path; a remote client, an opaque URL.
-    pub pdf_url: Option<String>,
-    pub log: String,
-    pub lines: Vec<String>,
+    /// Why there is no pdf; `None` on success and on a cancel.
+    pub failure: Option<CompileFailure>,
+    /// The failure (or cancel) in a sentence; empty on success.
+    pub message: String,
     /// The dependency the run lacked, when that is why it failed (or the
     /// bundle changed under a clean run).
     pub missing: Option<MissingDependency>,
+    /// The structure and papers diagnostics read after the compile.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The pdf's absolute path, on success.
+    pub pdf_path: Option<String>,
+    pub papers: PapersNotes,
+}
+
+/// What a poll returns: the job's lines and progress so far, and its
+/// outcome once it finished.
+#[derive(Debug, Clone)]
+pub struct JobRecord {
+    /// Every line once finished; the last few while running.
+    pub lines: Vec<String>,
     pub progress: Progress,
+    pub outcome: Option<CompileOutcome>,
+}
+
+impl JobRecord {
+    /// The outcome's status, or [`JobStatus::Running`].
+    pub fn status(&self) -> JobStatus {
+        self.outcome
+            .as_ref()
+            .map_or(JobStatus::Running, |o| o.status)
+    }
 }
 
 /// How far a job got: the latest phase its lines signalled, and the TeX
@@ -124,11 +134,10 @@ struct LiveJob {
     finished: Option<JobRecord>,
 }
 
-/// Compile jobs by id, plus the foreground run an adapter streams itself.
+/// Compile jobs by id.
 #[derive(Default)]
 pub(crate) struct Jobs {
     live: Mutex<HashMap<String, LiveJob>>,
-    current: Mutex<Option<String>>,
     next: AtomicU64,
 }
 
@@ -218,208 +227,122 @@ fn cancelled_compile() -> engine::Compiled {
 }
 
 /// Keep the engine log one compile wrote.
-pub fn settle(out: &super::MainOutputs, c: &engine::Compiled) {
+fn settle(out: &super::MainOutputs, c: &engine::Compiled) {
     super::write_engine_log(&super::log_file(&out.outdir, &out.main_file), &c.texts());
 }
 
-/// The app-facing report for a finished engine run: the mapping the Tauri
-/// command layer owned before. A run cancelled (or still going when its
-/// child was reaped) reads as an error, as before.
-pub fn report(
+/// The outcome of the engine's last run, before diagnostics and notes: the
+/// pdf on success, otherwise why there is none.
+fn outcome_of(
     out: &super::MainOutputs,
-    c: &engine::Compiled,
+    compiled: Result<&engine::Compiled, String>,
     timeout_secs: u64,
-) -> Result<CompileReport, String> {
-    let failed = |failure, message| CompileReport {
-        pdf_url: None,
-        failure: Some(failure),
-        missing: c.missing.clone(),
-        message,
-        approvals: Vec::new(),
-    };
-    Ok(match c.status {
-        JobStatus::Success => CompileReport {
-            pdf_url: Some(crate::fs::path_url(&out.outdir.join(&out.pdf_name))?),
-            failure: None,
-            missing: c.missing.clone(),
-            message: String::new(),
-            approvals: Vec::new(),
-        },
-        JobStatus::Failed if c.missing.is_some() => {
-            failed(CompileFailure::MissingDependency, failure_text(c))
-        }
-        JobStatus::Failed => failed(CompileFailure::EngineError, failure_text(c)),
-        JobStatus::TimedOut => failed(
-            CompileFailure::EngineError,
-            format!(
-                "compile timed out after {}s (engine produced no exit — killed; retry or Cancel, then check the LogStream tail)",
-                timeout_secs
-            ),
-        ),
-        JobStatus::Cancelled | JobStatus::Running => return Err(String::from("compile cancelled")),
-    })
-}
-
-/// One `runtime.approval-required` event per custom runtime the finished
-/// compile found waiting for the user.
-fn approval_events(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    actor: Actor,
-) -> Vec<BusEvent> {
-    posters::approvals_needed(cx, root_id, main_rel)
-        .iter()
-        .map(|r| crate::widget_approval::approval_required_event(root_id, r, actor))
-        .collect()
-}
-
-/// A foreground compile for adapters that stream lines themselves: resolves
-/// the main file, registers the run in the job registry (so
-/// `cancel_current` and `shutdown` reach its child), forwards every line to
-/// `sink`, settles the engine log, and reports. Callers await
-/// this off the UI thread; a compile can take minutes on a cold cache.
-pub fn run_blocking(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    sink: &mut dyn EventSink,
-) -> Result<CompileReport, String> {
-    // The main file resolves inside the session root; the engine runs in its
-    // directory and writes to the app-cache outdir derived from it.
-    let out = super::outputs_of(cx, root_id, main_rel)?;
-    sink.push(&CompileLine {
-        stream: maleficium_events::CompileStream::Status,
-        text: format!(
-            "sidecar compile {} in {}",
-            out.main_file,
-            out.dir.to_string_lossy()
-        ),
-        signal: None,
-    });
-
-    let id = cx.jobs().next_id();
-    let cancel = CancelToken::new();
-    let done = Arc::new(AtomicBool::new(false));
-    cx.jobs().live().insert(
-        id.clone(),
-        LiveJob {
-            cancel: cancel.clone(),
-            done: done.clone(),
-            lines: Vec::new(),
-            progress: Progress::default(),
-            done_tx: None,
-            done_rx: None,
-            finished: None,
-        },
-    );
-    *cx.jobs()
-        .current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
-    let off = || cancel.is_cancelled();
-    if !off() {
-        posters::before_compile_job(
-            cx,
-            root_id,
-            main_rel,
-            &mut |text| sink.push(&status(text)),
-            &cancel,
-        );
-    }
-    let mut c = if off() {
-        Ok(cancelled_compile())
-    } else {
-        engine::compile(
-            &out,
-            cx.dirs(),
-            cx.engine(),
-            &cancel,
-            COMPILE_TIMEOUT_SECS,
-            &mut |l| {
-                sink.push(l);
-            },
-        )
-    };
-    // A widget new in this compile has no poster yet: render what its widget
-    // list now asks for and compile again, so the pdf shows the posters.
-    // A cancel in the poster phase skips the second run.
-    if matches!(&c, Ok(r) if r.status == JobStatus::Success)
-        && !off()
-        && posters::before_compile_job(
-            cx,
-            root_id,
-            main_rel,
-            &mut |text| sink.push(&status(text)),
-            &cancel,
-        ) > 0
-        && !off()
-    {
-        c = engine::compile(
-            &out,
-            cx.dirs(),
-            cx.engine(),
-            &cancel,
-            COMPILE_TIMEOUT_SECS,
-            &mut |l| {
-                sink.push(l);
-            },
-        );
-    }
-    if off() {
-        c = Ok(cancelled_compile());
-    }
-    if cx
-        .jobs()
-        .current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_deref()
-        == Some(id.as_str())
-    {
-        *cx.jobs()
-            .current
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-    }
-    done.store(true, Ordering::SeqCst);
-    cx.jobs().live().remove(&id);
-    let c = match c {
+) -> CompileOutcome {
+    let c = match compiled {
         Ok(c) => c,
         Err(message) => {
-            return Ok(CompileReport {
-                pdf_url: None,
+            return CompileOutcome {
+                status: JobStatus::Failed,
                 failure: Some(CompileFailure::SpawnFailed),
-                missing: None,
                 message,
-                approvals: Vec::new(),
-            });
+                missing: None,
+                diagnostics: Vec::new(),
+                pdf_path: None,
+                papers: PapersNotes::default(),
+            };
         }
     };
-    settle(&out, &c);
-    let mut approvals = Vec::new();
-    if c.status == JobStatus::Success {
-        posters::after_compile(cx, root_id, main_rel, &mut |text| sink.push(&status(text)));
-        approvals = approval_events(cx, root_id, main_rel, Actor::System);
+    let (failure, message) = match c.status {
+        JobStatus::Success => (None, String::new()),
+        JobStatus::Failed if c.missing.is_some() => {
+            (Some(CompileFailure::MissingDependency), failure_text(c))
+        }
+        JobStatus::Failed => (Some(CompileFailure::EngineError), failure_text(c)),
+        JobStatus::TimedOut => (
+            Some(CompileFailure::EngineError),
+            format!("compile timed out after {timeout_secs}s (engine produced no exit — killed)"),
+        ),
+        JobStatus::Cancelled | JobStatus::Running => (None, String::from("compile cancelled")),
+    };
+    CompileOutcome {
+        status: match c.status {
+            JobStatus::Running => JobStatus::Cancelled,
+            s => s,
+        },
+        failure,
+        message,
+        missing: c.missing.clone(),
+        diagnostics: Vec::new(),
+        pdf_path: (c.status == JobStatus::Success).then(|| {
+            out.outdir
+                .join(&out.pdf_name)
+                .to_string_lossy()
+                .into_owned()
+        }),
+        papers: PapersNotes::default(),
     }
-    let mut rep = report(&out, &c, COMPILE_TIMEOUT_SECS)?;
-    rep.approvals = approvals;
-    Ok(rep)
 }
 
-/// Cancel the foreground compile, if one is running: the adapter's Cancel
-/// button names no job id.
-pub fn cancel_current(cx: &Core) -> Result<String, String> {
-    let id = cx
-        .jobs()
-        .current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    match id {
-        Some(job_id) => cancel(cx, &job_id),
-        None => Err(String::from("nothing to cancel")),
+/// The one compile sequence: posters before the first engine run, the
+/// engine, posters again after a success and at most one rerun when they
+/// changed what the pdf shows, the engine log kept, the papers' notes after
+/// a final success, and diagnostics after every compile. A cancel stops it
+/// at the next step and spawns nothing after; papers calls never fail it.
+fn sequence(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    out: &super::MainOutputs,
+    cancel: &CancelToken,
+    timeout_secs: u64,
+    on_line: &mut dyn FnMut(&CompileLine),
+) -> CompileOutcome {
+    let off = || cancel.is_cancelled();
+    let engine = |on_line: &mut dyn FnMut(&CompileLine)| {
+        engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line)
+    };
+    if !off() {
+        papers::prepare(cx, root_id, main_rel, Pass::BeforeFirst, cancel, &mut |t| {
+            on_line(&status(t))
+        });
     }
+    let mut compiled = if off() {
+        Ok(cancelled_compile())
+    } else {
+        engine(on_line)
+    };
+    let mut posters_failed = Vec::new();
+    if matches!(&compiled, Ok(c) if c.status == JobStatus::Success) && !off() {
+        let p = papers::prepare(
+            cx,
+            root_id,
+            main_rel,
+            Pass::AfterSuccess,
+            cancel,
+            &mut |t| on_line(&status(t)),
+        );
+        posters_failed = p.failed;
+        if p.rerun == Rerun::Yes && !off() {
+            compiled = engine(on_line);
+        }
+    }
+    if off() {
+        compiled = Ok(cancelled_compile());
+    }
+    if let Ok(c) = &compiled {
+        settle(out, c);
+    }
+    let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
+    if outcome.status == JobStatus::Success && !off() {
+        outcome.papers = papers::finished(cx, root_id, main_rel, posters_failed, &mut |t| {
+            on_line(&status(t))
+        });
+    }
+    match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX) {
+        Ok(d) => outcome.diagnostics = d.diagnostics,
+        Err(e) => on_line(&status(format!("diagnostics: {e}"))),
+    }
+    outcome
 }
 
 /// Cancel every live compile and give the workers a second to kill their
@@ -441,14 +364,10 @@ pub fn shutdown(cx: &Core) {
     {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    *cx.jobs()
-        .current
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// Start a compile job: resolves paths, then runs the engine on a worker
-/// thread. Returns the job id immediately; poll for the record.
+/// Start a compile job: resolves paths, then runs the compile sequence on a
+/// worker thread. Returns the job id immediately; poll for the record.
 pub fn run(
     cx: &Core,
     root_id: &str,
@@ -483,116 +402,39 @@ pub fn run(
     let cx = cx.clone();
     std::thread::spawn(move || {
         let cx = &cx;
-        let mut on_line = |l: &maleficium_events::CompileLine| {
+        let mut on_line = |l: &CompileLine| {
             if let Some(job) = cx.jobs().live().get_mut(&job_id) {
                 job.lines.push(l.text.clone());
                 job.progress.note(l.signal.as_ref());
             }
         };
-        let off = || cancel.is_cancelled();
-        if !off() {
-            posters::before_compile_job(
-                cx,
-                &root_id,
-                &rel,
-                &mut |text| on_line(&status(text)),
-                &cancel,
-            );
+        let outcome = sequence(
+            cx,
+            &root_id,
+            &rel,
+            &out,
+            &cancel,
+            timeout_secs,
+            &mut on_line,
+        );
+        // No window hears this run: the log carries the approval requests.
+        let requests: Vec<BusEvent> = outcome
+            .papers
+            .approvals
+            .iter()
+            .map(|r| crate::widget_approval::approval_required_event(&root_id, r, Actor::Agent))
+            .collect();
+        if let Err(e) = crate::eventlog::append(cx, &requests) {
+            eprintln!("approval request not logged: {e}");
         }
-        let mut compiled = if off() {
-            Ok(cancelled_compile())
-        } else {
-            engine::compile(
-                &out,
-                cx.dirs(),
-                cx.engine(),
-                &cancel,
-                timeout_secs,
-                &mut on_line,
-            )
-        };
-        // A widget new in this compile has no poster yet: render what its
-        // widget list now asks for and compile again, so the pdf shows them.
-        // A cancel in the poster phase skips the second run.
-        if matches!(&compiled, Ok(r) if r.status == JobStatus::Success)
-            && !off()
-            && posters::before_compile_job(
-                cx,
-                &root_id,
-                &rel,
-                &mut |text| on_line(&status(text)),
-                &cancel,
-            ) > 0
-            && !off()
-        {
-            compiled = engine::compile(
-                &out,
-                cx.dirs(),
-                cx.engine(),
-                &cancel,
-                timeout_secs,
-                &mut on_line,
-            );
-        }
-        if off() {
-            compiled = Ok(cancelled_compile());
-        }
-        let record = match compiled {
-            Err(e) => JobRecord {
-                status: JobStatus::Failed,
-                pdf_url: None,
-                log: e,
-                lines: Vec::new(),
-                missing: None,
-                progress: Progress::default(),
-            },
-            Ok(c) => {
-                settle(&out, &c);
-                if c.status == JobStatus::Success {
-                    posters::after_compile(cx, &root_id, &rel, &mut |text| on_line(&status(text)));
-                    // No window hears this run: the log carries the request.
-                    if let Err(e) = crate::eventlog::append(
-                        cx,
-                        &approval_events(cx, &root_id, &rel, Actor::Agent),
-                    ) {
-                        eprintln!("approval request not logged: {e}");
-                    }
-                }
-                // The record keeps the whole stream: every run and status line.
-                let (lines, progress) = cx
-                    .jobs()
-                    .live()
-                    .get(&job_id)
-                    .map(|j| (j.lines.clone(), j.progress.clone()))
-                    .unwrap_or_default();
-                let (pdf_url, log) = match c.status {
-                    JobStatus::Success => (
-                        Some(out.outdir.join(&out.pdf_name).to_string_lossy().to_string()),
-                        String::new(),
-                    ),
-                    JobStatus::Failed => (None, failure_text(&c)),
-                    JobStatus::TimedOut => (
-                        None,
-                        format!(
-                            "compile timed out after {}s (engine produced no exit — killed)",
-                            timeout_secs
-                        ),
-                    ),
-                    _ => (None, String::from("compile cancelled")),
-                };
-                JobRecord {
-                    status: c.status,
-                    pdf_url,
-                    log,
-                    lines,
-                    missing: c.missing,
-                    progress,
-                }
-            }
-        };
         if let Some(job) = cx.jobs().live().get_mut(&job_id) {
-            job.lines = record.lines.clone();
             job.done.store(true, Ordering::SeqCst);
+            // The record keeps the whole stream: every run and status line.
+            let record = JobRecord {
+                lines: job.lines.clone(),
+                progress: job.progress.clone(),
+                outcome: Some(outcome),
+            };
             if let Some(tx) = job.done_tx.take() {
                 // necro-allow rust/swallowed-error: the receiver lives in this same job entry, held here under the lock, so the send cannot fail
                 let _ = tx.send(record);
@@ -616,7 +458,6 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
     if let Some(rx) = job.done_rx.take() {
         match rx.try_recv() {
             Ok(record) => {
-                job.lines = record.lines.clone();
                 job.finished = Some(record.clone());
                 return Ok(record);
             }
@@ -625,12 +466,17 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 let record = JobRecord {
-                    status: JobStatus::Failed,
-                    pdf_url: None,
-                    log: String::from("compile worker lost"),
                     lines: job.lines.clone(),
-                    missing: None,
                     progress: job.progress.clone(),
+                    outcome: Some(CompileOutcome {
+                        status: JobStatus::Failed,
+                        failure: Some(CompileFailure::EngineError),
+                        message: String::from("compile worker lost"),
+                        missing: None,
+                        diagnostics: Vec::new(),
+                        pdf_path: None,
+                        papers: PapersNotes::default(),
+                    }),
                 };
                 job.finished = Some(record.clone());
                 return Ok(record);
@@ -640,12 +486,9 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
     let n = job.lines.len();
     let start = n.saturating_sub(tail_lines.max(1));
     Ok(JobRecord {
-        status: JobStatus::Running,
-        pdf_url: None,
-        log: String::new(),
         lines: job.lines[start..].to_vec(),
-        missing: None,
         progress: job.progress.clone(),
+        outcome: None,
     })
 }
 
@@ -720,13 +563,11 @@ mod tests {
     }
 
     fn record(status: JobStatus) -> JobRecord {
+        let o = outputs_at(std::path::Path::new("/tmp/paper"));
         JobRecord {
-            status,
-            pdf_url: None,
-            log: String::new(),
             lines: vec![String::from("done")],
-            missing: None,
             progress: Progress::default(),
+            outcome: Some(outcome_of(&o, Ok(&compiled(status)), 120)),
         }
     }
 
@@ -753,13 +594,13 @@ mod tests {
     fn a_finished_job_answers_every_poll_the_same() {
         let cx = &Core::default();
         let tx = live_with_channel(cx, "job-1");
-        assert_eq!(poll(cx, "job-1", 5).unwrap().status, JobStatus::Running);
+        assert_eq!(poll(cx, "job-1", 5).unwrap().status(), JobStatus::Running);
         tx.send(record(JobStatus::Success)).unwrap();
         drop(tx);
         for _ in 0..3 {
             let r = poll(cx, "job-1", 5).unwrap();
-            assert_eq!((r.status, r.lines.len()), (JobStatus::Success, 1));
-            assert!(r.log.is_empty());
+            assert_eq!((r.status(), r.lines.len()), (JobStatus::Success, 1));
+            assert!(r.outcome.unwrap().message.is_empty());
         }
     }
 
@@ -768,9 +609,9 @@ mod tests {
         let cx = &Core::default();
         drop(live_with_channel(cx, "job-2"));
         for _ in 0..2 {
-            let r = poll(cx, "job-2", 5).unwrap();
+            let r = poll(cx, "job-2", 5).unwrap().outcome.unwrap();
             assert_eq!(r.status, JobStatus::Failed);
-            assert_eq!(r.log, "compile worker lost");
+            assert_eq!(r.message, "compile worker lost");
         }
     }
 
@@ -804,6 +645,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
+        assert!(run(cx, "nope", Utf8UnixPath::new("main.tex"), 5).is_err());
         for bad in crate::test_scratch::escapes() {
             assert!(
                 run(cx, "job-escape", Utf8UnixPath::new(bad), 5).is_err(),
@@ -830,32 +672,28 @@ mod tests {
     }
 
     #[test]
-    fn a_report_carries_the_pdf_path_or_names_the_wait_and_a_cancel_is_an_error() {
+    fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
-        let r = report(&o, &compiled(JobStatus::Success), 120).unwrap();
-        assert_eq!(r.pdf_url, Some(String::from("/tmp/paper/out/main.pdf")));
-        assert!(r.failure.is_none());
-        let r = report(&o, &compiled(JobStatus::TimedOut), 120).unwrap();
-        assert!(r.pdf_url.is_none());
+        let r = outcome_of(&o, Ok(&compiled(JobStatus::Success)), 120);
+        assert_eq!(r.pdf_path, Some(String::from("/tmp/paper/out/main.pdf")));
+        assert!(r.failure.is_none() && r.message.is_empty());
+        let r = outcome_of(&o, Ok(&compiled(JobStatus::TimedOut)), 120);
+        assert!(r.pdf_path.is_none());
+        assert_eq!(r.failure, Some(CompileFailure::EngineError));
         assert!(r.message.contains("120s"));
-        assert!(report(&o, &compiled(JobStatus::Cancelled), 120).is_err());
+        let r = outcome_of(&o, Ok(&compiled(JobStatus::Cancelled)), 120);
+        assert_eq!((r.status, r.failure), (JobStatus::Cancelled, None));
+        assert_eq!(r.message, "compile cancelled");
+        let r = outcome_of(&o, Err(String::from("no engine")), 120);
+        assert_eq!(r.failure, Some(CompileFailure::SpawnFailed));
+        assert_eq!(r.message, "no engine");
     }
 
     #[test]
-    fn unknown_jobs_and_a_cancel_with_nothing_running_fail() {
+    fn unknown_jobs_fail() {
         let cx = &Core::default();
         assert!(poll(cx, "job-404", 10).is_err());
         assert!(cancel(cx, "job-404").is_err());
-        assert!(cancel_current(cx).is_err());
-    }
-
-    #[test]
-    fn blocking_run_rejects_unknown_roots_before_touching_a_sink() {
-        let cx = &Core::default();
-        let mut lines = 0;
-        let mut sink = |_: &maleficium_events::CompileLine| lines += 1;
-        assert!(run_blocking(cx, "nope", Utf8UnixPath::new("main.tex"), &mut sink).is_err());
-        assert_eq!(lines, 0);
     }
 
     #[test]
@@ -869,9 +707,22 @@ mod tests {
     const POSTER_SPEC: &[u8] =
         include_bytes!("../../../e2e/fixtures/interactive/charts/ablation.vl.json");
 
+    /// The fixture sidecar with the model's and the chart's own posters
+    /// dropped, so the poster cache provides them.
+    fn auto_sidecar() -> String {
+        POSTER_SIDECAR
+            .replace("|figures/mesh.png|", "||")
+            .replace("|figures/chart.png|", "||")
+    }
+
     /// A project whose last compile left the model and the chart without
-    /// posters, so the next compile's poster phase renders them.
-    fn poster_project(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
+    /// posters, so the next compile's poster phase renders them; the fake
+    /// engine plays `script`. Returns the root id, the root and the outputs.
+    fn poster_project(
+        cx: &Core,
+        name: &str,
+        script: &str,
+    ) -> (String, std::path::PathBuf, super::super::MainOutputs) {
         let dir = crate::test_scratch::dir(&format!("cancel-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         for (rel, bytes) in [
@@ -879,10 +730,7 @@ mod tests {
             ("models/mesh.glb", POSTER_GLB),
             ("charts/ablation.vl.json", POSTER_SPEC),
             ("widgets/demo/index.html", b"<p>hi</p>"),
-            (
-                "fake-engine.jsonl",
-                b"{\"compile\": [{\"exit\": 0}]}\n{\"render-posters\": [{\"hang\": \"pipes-open\"}]}",
-            ),
+            ("fake-engine.jsonl", script.as_bytes()),
         ] {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -895,11 +743,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&o.outdir);
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), POSTER_PDF).unwrap();
-        let side = POSTER_SIDECAR
-            .replace("|figures/mesh.png|", "||")
-            .replace("|figures/chart.png|", "||");
-        std::fs::write(o.outdir.join("main.mfw"), side).unwrap();
-        (id, root)
+        std::fs::write(o.outdir.join("main.mfw"), auto_sidecar()).unwrap();
+        (id, root, o)
+    }
+
+    /// How many times the fake engine ran `sub`.
+    fn runs(root: &std::path::Path, sub: &str) -> usize {
+        std::fs::read_to_string(root.join(format!("fake-engine.count-{sub}")))
+            .map_or(0, |n| n.trim().parse().unwrap())
+    }
+
+    /// Polls `job` until it finishes (30 s at most).
+    fn settled(cx: &Core, job: &str) -> JobRecord {
+        let t0 = std::time::Instant::now();
+        let mut rec = poll(cx, job, 5).unwrap();
+        while rec.outcome.is_none() && t0.elapsed() < std::time::Duration::from_secs(30) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            rec = poll(cx, job, 5).unwrap();
+        }
+        rec
+    }
+
+    /// Compiles `main.tex` of `id` to the end.
+    fn compile(cx: &Core, id: &str) -> JobRecord {
+        let job = run(cx, id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        settled(cx, &job)
     }
 
     /// A cancel in the poster phase is accepted and runs no engine: the job
@@ -907,7 +775,11 @@ mod tests {
     #[test]
     fn cancel_in_the_poster_window_runs_no_engine() {
         let cx = &fake_core();
-        let (id, root) = poster_project(cx, "window");
+        let (id, root, _) = poster_project(
+            cx,
+            "window",
+            "{\"compile\": [{\"exit\": 0}]}\n{\"render-posters\": [{\"hang\": \"pipes-open\"}]}",
+        );
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
         // The poster child (the fake, hanging) has started.
@@ -917,16 +789,11 @@ mod tests {
         }
         assert!(started.exists(), "the worker reached its poster phase");
         assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
-        let mut rec = poll(cx, &job, 5).unwrap();
-        while rec.status == JobStatus::Running && t0.elapsed() < std::time::Duration::from_secs(30)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            rec = poll(cx, &job, 5).unwrap();
-        }
+        let rec = settled(cx, &job).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
-        assert!(rec.pdf_url.is_none());
-        assert_eq!(rec.log, "compile cancelled");
-        assert!(!root.join("fake-engine.count-compile").exists());
+        assert!(rec.pdf_path.is_none());
+        assert_eq!(rec.message, "compile cancelled");
+        assert_eq!(runs(&root, "compile"), 0);
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(30),
             "the poster phase stopped on the cancel, not on its budget"
@@ -935,6 +802,77 @@ mod tests {
         assert_eq!(
             cancel(cx, &job).unwrap_err(),
             String::from("nothing to cancel")
+        );
+    }
+
+    /// The engine run writes `next.mfw` (beside the script) as its sidecar.
+    const WRITES_NEXT: &str = concat!(
+        r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "copy": "next.mfw"}}]}"#,
+        "\n",
+        r#"{"render-posters": [{"render": true}]}"#,
+    );
+
+    /// Poster passes over the project's current sidecar, as a compile's
+    /// first pass runs them, so the cache holds what they render.
+    fn warm(cx: &Core, id: &str) {
+        crate::papers::prepare(
+            cx,
+            id,
+            Utf8UnixPath::new("main.tex"),
+            Pass::BeforeFirst,
+            &CancelToken::new(),
+            &mut |_| {},
+        );
+    }
+
+    /// A run whose widget list changes the poster map, with nothing to
+    /// render, runs the engine again; a compile that changes nothing runs
+    /// it once.
+    #[test]
+    fn a_changed_poster_map_reruns_the_engine_once() {
+        let cx = &fake_core();
+        let (id, root, _) = poster_project(cx, "map-change", WRITES_NEXT);
+        warm(cx, &id);
+        assert_eq!(runs(&root, "render-posters"), 1);
+        // The edit gives the chart its own poster: its map entry goes.
+        let next = POSTER_SIDECAR.replace("|figures/mesh.png|", "||");
+        std::fs::write(root.join("next.mfw"), next).unwrap();
+        let rec = compile(cx, &id).outcome.unwrap();
+        assert_eq!(rec.status, JobStatus::Success, "{rec:?}");
+        assert_eq!(runs(&root, "compile"), 2, "the map changed: one rerun");
+        assert_eq!(runs(&root, "render-posters"), 1, "nothing rendered");
+        assert_eq!(compile(cx, &id).status(), JobStatus::Success);
+        assert_eq!(runs(&root, "compile"), 3, "nothing changed: no rerun");
+    }
+
+    /// A widget edited back to a state whose poster is still cached renders
+    /// nothing, but its map entry moves to that key: the engine runs again
+    /// so the pdf shows it.
+    #[test]
+    fn a_cached_poster_under_a_new_key_reruns_the_engine() {
+        let cx = &fake_core();
+        let (id, root, o) = poster_project(cx, "cached-key", WRITES_NEXT);
+        let short =
+            auto_sidecar().replace("|height=142.26378pt|Ablation", "|height=100pt|Ablation");
+        std::fs::write(o.outdir.join("main.mfw"), &short).unwrap();
+        warm(cx, &id);
+        std::fs::write(o.outdir.join("main.mfw"), auto_sidecar()).unwrap();
+        warm(cx, &id);
+        assert_eq!(runs(&root, "render-posters"), 2, "both chart states cached");
+        std::fs::write(root.join("next.mfw"), &short).unwrap();
+        let rec = compile(cx, &id);
+        let outcome = rec.outcome.unwrap();
+        assert_eq!(outcome.status, JobStatus::Success, "{:?}", rec.lines);
+        assert_eq!(runs(&root, "render-posters"), 2, "nothing rendered");
+        assert_eq!(
+            runs(&root, "compile"),
+            2,
+            "the chart's key moved: one rerun"
+        );
+        assert!(
+            outcome.papers.posters_failed.is_empty(),
+            "{:?}",
+            outcome.papers
         );
     }
 
@@ -966,34 +904,35 @@ mod tests {
 
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
 
+    /// Polls `job` until a line reads `text` (30 s at most), returning the
+    /// record that first had it.
+    fn until_line(cx: &Core, job: &str, text: &str) -> JobRecord {
+        let t0 = std::time::Instant::now();
+        let mut rec = poll(cx, job, 50).unwrap();
+        while !rec.lines.iter().any(|l| l == text)
+            && rec.outcome.is_none()
+            && t0.elapsed() < std::time::Duration::from_secs(30)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            rec = poll(cx, job, 50).unwrap();
+        }
+        rec
+    }
+
     #[test]
-    fn engine_lines_stream_to_the_sink_while_it_runs() {
+    fn engine_lines_reach_the_job_while_it_runs() {
         let cx = &fake_core();
         let id = scripted(
             cx,
             "stream",
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
-        let mut seen = Vec::new();
-        let mut at = None;
-        let rep = run_blocking(
-            cx,
-            &id,
-            Utf8UnixPath::new("main.tex"),
-            &mut |l: &CompileLine| {
-                if l.text == "second" {
-                    at = Some(std::time::Instant::now());
-                }
-                seen.push((l.stream, l.text.clone()));
-            },
-        )
-        .unwrap();
-        assert!(rep.failure.is_none() && rep.pdf_url.is_some(), "{rep:?}");
-        use maleficium_events::CompileStream::{Stderr, Stdout};
-        assert!(seen.contains(&(Stdout, "first".to_string())), "{seen:?}");
-        assert!(seen.contains(&(Stderr, "second".to_string())), "{seen:?}");
-        let held = at.unwrap().elapsed();
-        assert!(held >= std::time::Duration::from_millis(1000), "{held:?}");
+        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        let live = until_line(cx, &job, "second");
+        assert_eq!(live.status(), JobStatus::Running, "{live:?}");
+        assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
+        let rec = settled(cx, &job).outcome.unwrap();
+        assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
     }
 
     #[test]
@@ -1008,14 +947,13 @@ mod tests {
                 r#"{"compile": [{"exit": 3}]}"#,
             ),
         );
-        let main = Utf8UnixPath::new("main.tex");
         for message in [
             "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
             "bundled tectonic failed: the engine exited with code 3 and printed nothing",
         ] {
-            let rep = run_blocking(cx, &id, main, &mut |_: &CompileLine| {}).unwrap();
-            assert_eq!(rep.failure, Some(CompileFailure::EngineError));
-            assert_eq!(rep.message, message);
+            let rec = compile(cx, &id).outcome.unwrap();
+            assert_eq!(rec.failure, Some(CompileFailure::EngineError));
+            assert_eq!(rec.message, message);
         }
     }
 
@@ -1027,13 +965,8 @@ mod tests {
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 1).unwrap();
-        let mut rec = poll(cx, &job, 5).unwrap();
-        while rec.status == JobStatus::Running && t0.elapsed() < std::time::Duration::from_secs(30)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            rec = poll(cx, &job, 5).unwrap();
-        }
-        assert_eq!(rec.status, JobStatus::TimedOut, "{rec:?}");
+        let rec = settled(cx, &job);
+        assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(5),
             "{:?}",
@@ -1046,17 +979,12 @@ mod tests {
         let cx = &fake_core();
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
-        let res = run_blocking(
-            cx,
-            &id,
-            Utf8UnixPath::new("main.tex"),
-            &mut |l: &CompileLine| {
-                if l.text == "started" {
-                    assert_eq!(cancel_current(cx).unwrap(), "cancelled");
-                }
-            },
-        );
-        assert_eq!(res.unwrap_err(), "compile cancelled");
+        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        until_line(cx, &job, "started");
+        assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
+        let rec = settled(cx, &job).outcome.unwrap();
+        assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
+        assert_eq!(rec.message, "compile cancelled");
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(10),
             "{:?}",

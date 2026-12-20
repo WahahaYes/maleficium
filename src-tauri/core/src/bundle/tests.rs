@@ -2952,7 +2952,14 @@ fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
         std::fs::write(c.p.root.join(name), bytes).unwrap();
     }
     let mut lines = Vec::new();
-    crate::widgets::poster::cache::before_compile(&cx, &c.p.id, main_tex(), &mut |l| lines.push(l));
+    crate::papers::prepare(
+        &cx,
+        &c.p.id,
+        main_tex(),
+        crate::papers::Pass::BeforeFirst,
+        &crate::proc::CancelToken::new(),
+        &mut |l| lines.push(l),
+    );
     for name in [
         "light.png",
         "dark.png",
