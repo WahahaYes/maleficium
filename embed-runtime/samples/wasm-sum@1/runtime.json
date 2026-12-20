@@ -23,6 +23,5 @@
         "description": "Line drawn under the total."
       }
     }
-  },
-  "capabilities": { "wasm": true }
+  }
 }

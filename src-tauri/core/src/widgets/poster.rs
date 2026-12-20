@@ -504,18 +504,15 @@ fn custom_jobs(
         meta.insert(role.clone(), source_meta(role, s, &bytes));
         sources.push((role.clone(), bytes));
     }
-    // With the runtime's own policy, so a WASM runtime's proposal can run.
+    // With the widget policy an export gives it.
     let fold_input: BTreeMap<String, Vec<u8>> = snap
         .files
         .iter()
         .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let folded = fold::fold_bundle(
-        &fold_input,
-        &fold::widget_policy_for(None, manifest.capabilities.wasm),
-    )
-    .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
+    let folded = fold::fold_bundle(&fold_input, &fold::widget_policy(None))
+        .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
     let document = with_kit(&folded.html, manifest)
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
     let rect_css = rect_css(w);

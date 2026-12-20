@@ -60,9 +60,9 @@ pub const CACHE_DIR: &str = ".maleficium";
 /// The posters and maps, inside [`CACHE_DIR`].
 pub const POSTERS_DIR: &str = "posters";
 /// Bump whenever the renderer changes what a poster looks like for the
-/// same widget: every cached poster then renders again. Version 2 folds a
-/// declaring runtime's document with 'wasm-unsafe-eval', so every custom
-/// poster key moves.
+/// same widget: every cached poster then renders again. The widget policy
+/// is part of every custom key, so a policy change moves them without a
+/// bump.
 pub const RENDERER_VERSION: u32 = 2;
 /// The cache's byte cap when [`CAP_ENV`] does not set one.
 pub const DEFAULT_CAP_BYTES: u64 = 100 * 1024 * 1024;
@@ -225,7 +225,7 @@ fn custom_material(
     Ok(digest(
         "custom",
         &reference,
-        &fold::widget_policy_for(None, manifest.capabilities.wasm),
+        &fold::widget_policy(None),
         &options,
         &sources,
         &key_tokens(&w.theme_for(theme)),

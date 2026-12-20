@@ -634,11 +634,6 @@ struct Plan<'a> {
     /// Each live runtime widget's manifest, by widget id: who owns each
     /// document param is settled from them once every widget is planned.
     live: BTreeMap<String, crate::runtimes::RuntimeManifest>,
-    /// Whether a live custom widget declares `capabilities.wasm`: a
-    /// single-file bundle srcdocs its widgets, so the reader page inherits
-    /// down and must carry the token too (its own frame-src union's
-    /// companion).
-    wasm_live: bool,
     /// The video players live runtimes declare (`capabilities.players`):
     /// the reader frames them on a widget's `player-open`, so the page's
     /// `frame-src` names them. The in-app article leaves them out.
@@ -1015,9 +1010,9 @@ fn warn_folded(p: &mut Plan, who: &str, sep: &str, folded: &fold::Folded, hint: 
 }
 
 /// A custom runtime's widget document: its judged snapshot folded with its
-/// own policy (the origins it declares, and 'wasm-unsafe-eval' only when
-/// it declared capabilities.wasm) and its licences, when it has one. The
-/// snapshot's files are folded, never a second read of the folder.
+/// own policy (the widget policy plus the origins it declares) and its
+/// licences, when it has one. The snapshot's files are folded, never a
+/// second read of the folder.
 fn custom_document(
     p: &mut Plan,
     id: &str,
@@ -1031,11 +1026,8 @@ fn custom_document(
         .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let folded = fold::fold_bundle(
-        &fold_input,
-        &fold::widget_policy_for(Some(&m.origins), m.capabilities.wasm),
-    )
-    .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
+    let folded = fold::fold_bundle(&fold_input, &fold::widget_policy(Some(&m.origins)))
+        .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
     warn_folded(
         p,
         &format!("widget {id}: runtime {r}"),
@@ -1100,12 +1092,6 @@ fn plan_runtime(
     p.live.insert(id.clone(), m.clone());
     let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
     p.kit_used.extend(kit.iter().cloned());
-    // A live declaring widget runs srcdoc'd under the single-file reader
-    // page: the page's own policy must carry the token, or the inherited
-    // one blocks the compile. Folder widgets are documents of their own.
-    if m.capabilities.wasm {
-        p.wasm_live = true;
-    }
     if !matches!(p.gate, Gate::Article) {
         p.players.extend(m.capabilities.players.iter().copied());
     }
@@ -1168,7 +1154,7 @@ fn plan_runtime(
 /// A runtime's capabilities as the manifest records them: `players` only
 /// when it declares some.
 fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
-    let mut j = json!({ "wasm": c.wasm });
+    let mut j = json!({});
     if !c.players.is_empty() {
         j["players"] = json!(c.players.iter().map(|p| p.name()).collect::<Vec<_>>());
     }
@@ -2176,7 +2162,6 @@ fn export_inner(
         kit_used: BTreeSet::new(),
         live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
-        wasm_live: false,
         players: BTreeSet::new(),
         notes: BTreeMap::new(),
         gated: BTreeSet::new(),
@@ -2473,7 +2458,6 @@ fn export_inner(
             islands,
             frames: &frames,
             players: &players,
-            wasm: plan.wasm_live,
             theme,
             theme_css: &theme_css,
             author_css: &author_css,

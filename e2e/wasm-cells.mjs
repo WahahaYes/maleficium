@@ -1,18 +1,17 @@
-// WASM reader cells (contract 2): the wasm paper's single-file bundle, one
-// WASM-declaring custom runtime (wasm-sum@1, live with 'wasm-unsafe-eval')
-// and one plain control (heatmap@1, live without it), loaded in one engine:
+// WASM reader cells: the wasm paper's single-file bundle, one custom runtime
+// that compiles WebAssembly (wasm-sum@1) and one plain control (heatmap@1),
+// both under the one widget policy with 'wasm-unsafe-eval', in one engine:
 //
 //   node e2e/wasm-cells.mjs --proof <single.html> --browser chromium|firefox|webkit
 //
 // make test-papers exports it (tests/papers.rs) and runs this in all three
 // engines. Needs a browser for playwright-core (npx playwright-core install ...).
 //
-// Cells: the declaring widget reaches live with its poster replaced, the
-// control reaches live, only its document carries the token, the reader
-// breaks no CSP directive, and only the bundle itself is requested. The
-// gating probe then serves the same page with the token stripped from the
-// declaring document only: engines that gate WASM (Chromium, Firefox) must
-// leave that widget in error, engines that do not (WebKit) still run it.
+// Cells: the WASM widget reaches live with its poster replaced, the control
+// reaches live, both documents carry the token, the reader breaks no CSP
+// directive, and only the bundle itself is requested. The gating probe then
+// serves the same page with the token stripped everywhere: the WASM widget
+// must error while the control still runs.
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import {
@@ -33,20 +32,13 @@ const manifest = manifestOf(proofHtml);
 const wasmW = manifest.widgets.find((w) => w.runtime === 'wasm-sum@1') ?? {};
 const plainW = manifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
 check(
-  'wasm proof: the manifest names the declaring and the control runtimes',
+  'wasm proof: the manifest names the WASM and the control runtimes',
   !!wasmW.id && !!plainW.id,
   manifest.widgets.map((w) => `${w.id}:${w.runtime ?? w.type}`).join(','),
 );
-check(
-  'wasm proof: the manifest records the declaration on one runtime only',
-  manifest.runtimes?.['wasm-sum@1']?.capabilities?.wasm === true &&
-    manifest.runtimes?.['heatmap@1']?.capabilities?.wasm === false,
-  JSON.stringify(manifest.runtimes),
-);
 
 // The same page with the token stripped everywhere (the reader page
-// inherits down into srcdoc widgets, so both layers must drop it): what a
-// bundle with no declaring runtime ships.
+// inherits down into srcdoc widgets, so both layers must drop it).
 const stripToken = (html) => html.replaceAll(" 'wasm-unsafe-eval'", '');
 const noTokenHtml = stripToken(proofHtml);
 const tokenCount = (h) => (h.match(/wasm-unsafe-eval/g) ?? []).length;
@@ -125,12 +117,12 @@ async function load(path) {
   return { ctx, s: s ?? (await inspect(page)), broken: await violations(page) };
 }
 
-// ---- the declaring widget and its control, as shipped ----
+// ---- the WASM widget and its control, as shipped ----
 {
   const { ctx, s, broken } = await load('/');
   check('wasm proof: the page settles with both widgets decided', !!s?.settled, JSON.stringify(s));
   check(
-    'wasm proof: the declaring runtime mounts live, sandboxed exactly allow-scripts',
+    'wasm proof: the WASM runtime mounts live, sandboxed exactly allow-scripts',
     s?.wasm.live === true && s?.wasm.sandbox === 'allow-scripts' && s?.wasm.posterShown === false,
     JSON.stringify(s?.wasm),
   );
@@ -140,8 +132,8 @@ async function load(path) {
     JSON.stringify(s?.plain),
   );
   check(
-    'wasm proof: only the declaring document carries the token',
-    s?.wasmToken === true && s?.plainToken === false,
+    'wasm proof: both documents carry the token',
+    s?.wasmToken === true && s?.plainToken === true,
     `wasm=${s?.wasmToken} plain=${s?.plainToken}`,
   );
   check('wasm proof: the reader breaks no CSP directive', broken.length === 0, broken.join('; '));

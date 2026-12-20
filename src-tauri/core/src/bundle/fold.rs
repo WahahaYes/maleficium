@@ -17,9 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The widget document's policy before any declared origins: inline only.
 /// Sources reach a runtime as bytes over `postMessage`, so nothing here
-/// needs a host. WebAssembly compiles only for a runtime that declared
-/// `capabilities.wasm`: its document alone carries `'wasm-unsafe-eval'`.
-const WIDGET_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'{wasm}{res}; style-src 'unsafe-inline'{res}; img-src data: blob:{res}; media-src data: blob:{res}; font-src data:{res}; connect-src {connect}; {frame}form-action 'none'; base-uri 'none'";
+/// needs a host. Every widget may compile WebAssembly
+/// (`'wasm-unsafe-eval'`).
+const WIDGET_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'{res}; style-src 'unsafe-inline'{res}; img-src data: blob:{res}; media-src data: blob:{res}; font-src data:{res}; connect-src {connect}; {frame}form-action 'none'; base-uri 'none'";
 
 /// The reader page of a folder bundle. Its `frame-src 'self'` is what stops
 /// a widget navigating its own frame off-site.
@@ -27,19 +27,14 @@ pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'u
 
 /// The reader page of a single-file bundle. No `frame-src`: it falls back
 /// to `'none'`, which admits srcdoc frames and blocks `data:` ones and any
-/// navigation.
-pub const SINGLE_FILE_READER_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-
-/// [`widget_policy_for`] without WASM: a built-in's document carries it
-/// with no origins.
-pub fn widget_policy(csp: Option<&WidgetCsp>) -> String {
-    widget_policy_for(csp, false)
-}
+/// navigation. Its srcdoc widgets inherit it, so it allows WebAssembly as
+/// their own policy does.
+pub const SINGLE_FILE_READER_POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// The policy of one runtime's folded document: strict, plus the origins
-/// it declares (each already checked as `https`), and `'wasm-unsafe-eval'`
-/// when `wasm` (its manifest's `capabilities.wasm`).
-pub fn widget_policy_for(csp: Option<&WidgetCsp>, wasm: bool) -> String {
+/// it declares (each already checked as `https`); a built-in's declares
+/// none.
+pub fn widget_policy(csp: Option<&WidgetCsp>) -> String {
     let empty = WidgetCsp::default();
     let c = csp.unwrap_or(&empty);
     let res = if c.resource_domains.is_empty() {
@@ -57,9 +52,7 @@ pub fn widget_policy_for(csp: Option<&WidgetCsp>, wasm: bool) -> String {
     } else {
         format!("frame-src {}; ", c.frame_domains.join(" "))
     };
-    let wasm = if wasm { " 'wasm-unsafe-eval'" } else { "" };
     WIDGET_POLICY
-        .replace("{wasm}", wasm)
         .replace("{res}", &res)
         .replace("{connect}", &connect)
         .replace("{frame}", &frame)

@@ -134,7 +134,6 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    assert!(!m.capabilities.wasm, "contract 1 packages omit wasm");
     for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
         assert!(is_package_metadata(p), "{p}");
     }
@@ -146,26 +145,6 @@ fn a_good_manifest_parses_with_its_defaults() {
             .options
             .is_none()
     );
-}
-
-#[test]
-fn wasm_capability_parses_true_false_and_defaults_off() {
-    assert!(
-        parse(&with(good(), &["capabilities"], json!({"wasm": true})))
-            .unwrap()
-            .capabilities
-            .wasm
-    );
-    assert!(
-        !parse(&with(good(), &["capabilities"], json!({"wasm": false})))
-            .unwrap()
-            .capabilities
-            .wasm
-    );
-    // Contract 1 packages omit the flag: they parse with WASM off.
-    assert!(!parse(&good()).unwrap().capabilities.wasm);
-    let e = err(with(good(), &["capabilities"], json!({"wasm": "yes"})));
-    assert!(e.contains("invalid type"), "{e}");
 }
 
 #[test]

@@ -224,10 +224,6 @@ pub struct OptionsSchema {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
-    /// Whether the runtime may compile WebAssembly: contract 1 packages
-    /// omit it (they never use WASM), so it defaults to false.
-    #[serde(default)]
-    pub wasm: bool,
     /// The video players the runtime may ask the reader to frame over it
     /// (the bridge's `play`): a widget frame has no origin, so a player
     /// can only be made by the reader page.
@@ -842,10 +838,7 @@ pub fn anonymous(
                 .map(|k| (k.to_string(), origin_option.clone()))
                 .collect(),
         }),
-        capabilities: Capabilities {
-            wasm: false,
-            players: Vec::new(),
-        },
+        capabilities: Capabilities::default(),
         origins,
         poster: PosterStrategy::Render,
         kit: None,

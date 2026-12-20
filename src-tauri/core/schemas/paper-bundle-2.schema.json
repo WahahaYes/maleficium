@@ -247,7 +247,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "wasm": { "type": "boolean" },
             "players": {
               "type": "array",
               "uniqueItems": true,

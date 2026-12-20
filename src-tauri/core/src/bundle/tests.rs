@@ -1186,10 +1186,15 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
     assert!(widget_json(&m, "fig-mesh").get("csp").is_none());
     let folder_reader = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
     // Its kit widgets (chart@1, table@1) mount as srcdoc, so the reader's
-    // policy carries their media.
+    // policy carries their media and WebAssembly.
     assert_eq!(
         doc_policy(&folder_reader),
-        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+        fold::FOLDER_READER_POLICY
+            .replace("font-src", "media-src data: blob:; font-src")
+            .replace(
+                "'unsafe-inline'; style",
+                "'unsafe-inline' 'wasm-unsafe-eval'; style"
+            )
     );
 
     // Single-file: the reader's frame-src is exactly the union.
@@ -1226,7 +1231,7 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
     assert_eq!(m["players"], json!(["youtube"]));
     assert_eq!(
         m["runtimes"]["youtube@1"]["capabilities"],
-        json!({"wasm": false, "players": ["youtube"]})
+        json!({"players": ["youtube"]})
     );
     let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
     assert!(
@@ -1772,7 +1777,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert_eq!(
         m["runtimes"]["heatmap@1"],
         json!({"name": "heatmap", "version": "1.0.0", "builtin": false, "digest": judged,
-            "license": "MIT-0", "capabilities": {"wasm": false}})
+            "license": "MIT-0", "capabilities": {}})
     );
     // The missing runtime is not listed; the built-ins the paper runs are.
     assert!(m["runtimes"].get("stl-viewer@1").is_none());
@@ -1841,41 +1846,24 @@ fn allow_runtime(p: &Project, runtime: &str) {
 }
 
 #[test]
-fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
+fn every_widget_document_carries_one_policy() {
     let p = heat_wasm_project("rt-wasm", false);
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
     validate_manifest(&m).unwrap();
+    assert_eq!(m["runtimes"]["wasm-sum@1"]["capabilities"], json!({}));
 
-    // The manifest records each runtime's declaration.
-    assert_eq!(
-        m["runtimes"]["heatmap@1"]["capabilities"],
-        json!({"wasm": false})
-    );
-    assert_eq!(
-        m["runtimes"]["wasm-sum@1"]["capabilities"],
-        json!({"wasm": true})
-    );
-
-    // Only the declaring runtime's document carries the token: the plain
-    // runtime keeps the contract-1 policy, the WASM one widens script-src
-    // and nothing else.
-    let plain = std::fs::read_to_string(folder.join("widgets/fig-chart/index.html")).unwrap();
-    assert!(!plain.contains("wasm-unsafe-eval"), "no token leaked");
-    assert_eq!(fold::policy_of(&plain), fold::widget_policy(None));
-    let wasm = std::fs::read_to_string(folder.join("widgets/fig-demo/index.html")).unwrap();
-    let policy = fold::policy_of(&wasm).to_string();
-    assert!(
-        policy.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
-        "{policy}"
-    );
-    assert_eq!(
-        policy,
-        fold::widget_policy_for(None, true),
-        "only script-src widens"
-    );
+    // The WASM runtime and the plain one fold under the same policy, which
+    // lets both compile WebAssembly.
+    for fig in ["fig-chart", "fig-demo"] {
+        let doc =
+            std::fs::read_to_string(folder.join(format!("widgets/{fig}/index.html"))).unwrap();
+        let policy = fold::policy_of(&doc);
+        assert_eq!(policy, fold::widget_policy(None), "{fig}");
+        assert!(policy.contains("'wasm-unsafe-eval'"), "{fig}: {policy}");
+    }
 }
 
 #[test]
