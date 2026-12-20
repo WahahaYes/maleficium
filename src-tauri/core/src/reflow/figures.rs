@@ -28,9 +28,8 @@
 //! reader never loads an external image. A candidate is canonicalized and must
 //! stay under the root, which catches symlinks that leave it. File names the
 //! output uses are made here from a content hash, never from the author's
-//! text. The file is read through the canonical path with a hard byte limit,
-//! so a file that grows between the check and the read is still capped. A race
-//! that swaps a path for a symlink after canonicalization is not defended.
+//! text. The file is read through the canonical path. A race that swaps a
+//! path for a symlink after canonicalization is not defended.
 //! The format is decided by the file's magic bytes, not its name.
 
 use crate::guard;
@@ -38,14 +37,8 @@ use base64::Engine;
 use maleficium_structure::patterns;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Largest figure file read, in bytes.
-pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
-/// Most figure bytes one article may add: each inlined copy counts in
-/// single-file mode, each distinct file once in folder mode.
-pub const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 /// PDF figures render at this resolution, capped to [`PDF_MAX_PX`] a side.
 pub const PDF_DPI: f32 = 150.0;
 pub const PDF_MAX_PX: u32 = 2400;
@@ -60,24 +53,12 @@ pub enum Mode {
     Folder { dir: PathBuf },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Options {
     /// `\graphicspath` directories, relative to the project root, in the
     /// order LaTeX searches them after the root itself. Each follows the same
     /// confinement rules as a figure path.
     pub graphics_paths: Vec<String>,
-    pub max_file_bytes: u64,
-    pub max_total_bytes: u64,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            graphics_paths: Vec::new(),
-            max_file_bytes: MAX_FILE_BYTES,
-            max_total_bytes: MAX_TOTAL_BYTES,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,10 +75,6 @@ pub enum FigureReason {
     Eps,
     /// A format we do not embed, or content that is not an image.
     Unsupported(String),
-    /// Over the per-file limit.
-    TooLarge(u64),
-    /// The article's figures would exceed the total limit.
-    TotalCap,
     /// Reading, rendering or writing failed.
     Failed(String),
 }
@@ -111,8 +88,6 @@ impl FigureReason {
             FigureReason::Missing => "file not found".into(),
             FigureReason::Eps => "EPS is not supported, use PDF or PNG".into(),
             FigureReason::Unsupported(what) => format!("unsupported format: {what}"),
-            FigureReason::TooLarge(n) => format!("file is {n} bytes, over the limit"),
-            FigureReason::TotalCap => "the article's figures are over the total size limit".into(),
             FigureReason::Failed(why) => why.clone(),
         }
     }
@@ -154,11 +129,8 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
     let mut run = Run {
         root,
         bases,
-        opts,
         figures_dir,
         cache: HashMap::new(),
-        total: 0,
-        counted: Vec::new(),
     };
 
     let mut out = String::with_capacity(html.len());
@@ -201,24 +173,18 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
 struct Embedding {
     /// `figures/<hash>.<ext>` in folder mode, else the data URI.
     src: String,
-    /// Bytes this figure adds to the output.
-    size: u64,
 }
 
-struct Run<'a> {
+struct Run {
     root: PathBuf,
     bases: Vec<String>,
-    opts: &'a Options,
     figures_dir: Option<PathBuf>,
     /// By canonical source path, so a figure used twice is read and
     /// rendered once.
     cache: HashMap<PathBuf, Result<std::rc::Rc<Embedding>, FigureReason>>,
-    total: u64,
-    /// Folder mode: sources already counted toward the total.
-    counted: Vec<PathBuf>,
 }
 
-impl Run<'_> {
+impl Run {
     fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
         check_reference(graphic)?;
         let path = self.resolve(graphic)?;
@@ -230,18 +196,6 @@ impl Run<'_> {
                 r
             }
         }?;
-        // Single-file output repeats an inlined copy per use; folder output
-        // holds each distinct file once.
-        let counts = self.figures_dir.is_none() || !self.counted.contains(&path);
-        if counts {
-            if self.total + emb.size > self.opts.max_total_bytes {
-                return Err(FigureReason::TotalCap);
-            }
-            self.total += emb.size;
-            if self.figures_dir.is_some() {
-                self.counted.push(path);
-            }
-        }
         Ok(emb.src.clone())
     }
 
@@ -271,7 +225,8 @@ impl Run<'_> {
     }
 
     fn build(&self, path: &Path) -> Result<Embedding, FigureReason> {
-        let bytes = read_capped(path, self.opts.max_file_bytes)?;
+        let bytes = std::fs::read(path)
+            .map_err(|e| FigureReason::Failed(format!("cannot read the file: {e}")))?;
         let (bytes, kind) = match sniff(&bytes) {
             Kind::Raster(k) => (bytes, k),
             Kind::Pdf => {
@@ -292,7 +247,6 @@ impl Run<'_> {
                 }));
             }
         };
-        let size = bytes.len() as u64;
         let src = match &self.figures_dir {
             None => format!(
                 "data:{};base64,{}",
@@ -312,7 +266,7 @@ impl Run<'_> {
                 format!("figures/{name}")
             }
         };
-        Ok(Embedding { src, size })
+        Ok(Embedding { src })
     }
 }
 
@@ -398,24 +352,6 @@ fn candidate_names(graphic: &str) -> Vec<String> {
         v.push(format!("{graphic}.{}", e.to_ascii_uppercase()));
     }
     v
-}
-
-/// Reads at most `max` bytes; a longer file is an error, however it grew.
-fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, FigureReason> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| FigureReason::Failed(format!("cannot read the file: {e}")))?;
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    if len > max {
-        return Err(FigureReason::TooLarge(len));
-    }
-    let mut bytes = Vec::new();
-    file.take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| FigureReason::Failed(format!("cannot read the file: {e}")))?;
-    if bytes.len() as u64 > max {
-        return Err(FigureReason::TooLarge(bytes.len() as u64));
-    }
-    Ok(bytes)
 }
 
 #[derive(Clone, Copy)]
