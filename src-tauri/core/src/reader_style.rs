@@ -386,7 +386,7 @@ mod tests {
              .m-reader [data-theme=dark]{--m-cat-3:#111111}\n\
              @media (min-width: 40rem) { .m-reader { --m-cat-4: #222222 } }\n\
              body .m-reader { --m-cat-5: #333333 }\n\
-             .m-reader{--m-cat-6:red;--m-cat-9:#444444;--m-font-body:\"Inter\", sans-serif}",
+             .m-reader{--m-cat-6:r\\65 d;--m-cat-9:#444444;--m-font-body:\"Inter\", sans-serif}",
         );
         let pairs = |m: &BTreeMap<String, String>| {
             m.iter()
@@ -403,7 +403,7 @@ mod tests {
         );
         assert_eq!(pairs(&t.dark), ["--m-cat-1=#D2A679"]);
         assert_eq!(t.refused.len(), 2, "{:?}", t.refused);
-        assert!(t.refused[0].contains("--m-cat-6: `red` is not an allowed Color"));
+        assert!(t.refused[0].contains("--m-cat-6: `r\\65 d` could break out"));
         assert!(t.refused[1].contains("--m-cat-9 is not a theme token"));
         assert_eq!(tokens(".m-reader{--m-cat-1:#000"), StyleTokens::default());
     }

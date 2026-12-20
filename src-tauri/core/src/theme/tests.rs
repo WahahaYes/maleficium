@@ -134,100 +134,28 @@ fn the_css_carries_every_token_and_the_dark_overrides() {
 }
 
 const HOSTILE: &[&str] = &[
-    "url(https://example.org/x)",
-    "url(#x)",
-    "expression(alert(1))",
     "#fff;}body{display:none",
     "#fff}",
     "{",
-    "'Libertinus'",
-    "\"a\";x:y",
-    "\"a\\\"b\"",
-    "\"</style><script>alert(1)</script>\"",
     "</style>",
+    "\\74 omato",
     "#fff\n.x{}",
-    "1rem\n",
-    "rgb(1,2,url(x))",
-    "rgb(1, 2, 3);",
-    "var(--m-color-bg)",
-    "calc(1px + 1px)",
-    "min(1px, url(x))",
-    "#ffg",
-    "#12345",
-    "/* */",
-    "@import",
-    "\u{a0}1rem",
-    "",
+    "1\rrem",
+    "url(https://example.org/x)",
+    "URL(#x)",
 ];
 
 #[test]
-fn hostile_values_are_refused_for_every_kind() {
-    for kind in [
-        Kind::Color,
-        Kind::Font,
-        Kind::Length,
-        Kind::Number,
-        Kind::Shadow,
-    ] {
-        for v in HOSTILE {
-            assert!(!value_ok(kind, v), "{kind:?} accepted {v:?}");
-        }
-        assert!(!value_ok(kind, &"1".repeat(MAX_VALUE_LEN + 1)));
+fn values_that_could_break_out_of_their_declaration_are_refused() {
+    for v in HOSTILE {
+        assert!(!value_ok(v), "accepted {v:?}");
     }
-    assert!(!value_ok(
-        Kind::Font,
-        "\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", i"
-    ));
-    assert!(
-        !value_ok(Kind::Color, "red"),
-        "named colours are not in the list"
-    );
-    assert!(!value_ok(Kind::Shadow, "0 0 url(#x)"));
-    assert!(!value_ok(Kind::Shadow, "0 #fff"));
-    assert!(!value_ok(Kind::Shadow, "0 0 0 0 0 #fff"));
 }
 
 #[test]
-fn the_allowed_forms_pass() {
-    for v in [
-        "#fff",
-        "#ffff",
-        "#1E1B24",
-        "#1e1b2480",
-        "rgb(1, 2, 3)",
-        "rgba(1,2,3,0.5)",
-        "rgb(10% 20% 30% / 50%)",
-        "hsl(210 50% 40%)",
-        "hsla(210deg, 50%, 40%, .5)",
-    ] {
-        assert!(value_ok(Kind::Color, v), "{v}");
-    }
-    for v in [
-        "\"Libertinus Serif\", Georgia, serif",
-        "serif",
-        "\"TeX Gyre Termes\", \"Times New Roman\", Times",
-    ] {
-        assert!(value_ok(Kind::Font, v), "{v}");
-    }
-    for v in [
-        "0",
-        "1.0625rem",
-        "68ch",
-        "-2px",
-        "min(100%, 64rem)",
-        "min(1px,2px)",
-    ] {
-        assert!(value_ok(Kind::Length, v), "{v}");
-    }
-    for v in ["1.2", "1", ".5"] {
-        assert!(value_ok(Kind::Number, v), "{v}");
-    }
-    for v in ["0 2px 8px rgba(30, 27, 36, 0.16)", "1px 1px #000", "none"] {
-        assert!(value_ok(Kind::Shadow, v), "{v}");
-    }
-    for t in TOKENS {
-        assert!(value_ok(t.kind, t.light), "{}", t.name);
-        assert!(t.dark.is_none_or(|d| value_ok(t.kind, d)), "{}", t.name);
+fn any_other_value_passes() {
+    for v in ["oklch(70% 0.1 200)", "\"Noto Serif 明朝\", serif"] {
+        assert!(value_ok(v), "{v}");
     }
 }
 

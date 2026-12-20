@@ -1673,7 +1673,7 @@ fn the_reader_stylesheets_tokens_reach_every_widget() {
     );
     std::fs::write(
         p.root.join("reader.css"),
-        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:tomato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
+        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:t\\6fmato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
     )
     .unwrap();
     let d = dest(&p, "paper.html");
@@ -1687,7 +1687,7 @@ fn the_reader_stylesheets_tokens_reach_every_widget() {
         r.warnings
             .iter()
             .any(|w| w.kind == BundleWarningKind::ReaderStyle
-                && w.message.contains("--m-cat-2: `tomato`")),
+                && w.message.contains("--m-cat-2: `t\\6fmato`")),
         "{:?}",
         r.warnings
     );
