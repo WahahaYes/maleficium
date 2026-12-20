@@ -61,15 +61,6 @@ impl WidgetType {
             _ => None,
         }
     }
-
-    /// Whether the app renders this kind's poster when the document gives
-    /// none: a built-in whose strategy is `render`, or a custom runtime.
-    pub fn renders_posters(self) -> bool {
-        match self {
-            Self::Builtin(b) => b.manifest.poster == crate::runtimes::PosterStrategy::Render,
-            Self::Custom => true,
-        }
-    }
 }
 
 impl std::fmt::Debug for WidgetType {
@@ -791,7 +782,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         // so an undeclared or mistyped one fails the widget list, not only
         // the export.
         if let Some(b) = kind.builtin() {
-            crate::runtimes::bind_options(b.reference, &b.manifest, true, &record.options)
+            crate::runtimes::bind_options(b.reference, &b.manifest, &record.options)
                 .map_err(|e| format!("widget {id}: {e}"))?;
         }
         out.push(record);

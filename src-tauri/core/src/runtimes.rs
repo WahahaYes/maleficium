@@ -861,8 +861,8 @@ pub struct Bound {
 
 /// Layout keys the macro records with the options; never runtime options.
 const LAYOUT_KEYS: [&str; 2] = ["height", "width"];
-/// Whether `key` is one a built-in's macro records for the exporter, never
-/// the runtime: `inline`, and `remote` and `sha256` where a role may be
+/// Whether `key` is one the macro records for the exporter, never the
+/// runtime: `inline`, and `remote` and `sha256` where a role may be
 /// remote.
 fn export_key(m: &RuntimeManifest, key: &str) -> bool {
     match key {
@@ -874,13 +874,12 @@ fn export_key(m: &RuntimeManifest, key: &str) -> bool {
 
 /// A recorded option list checked against the runtime `r` declares in `m`:
 /// every key declared and given once, every value converted to its type,
-/// then the declared defaults. A built-in's layout and export keys are
-/// skipped, and its PDF-only options are checked but left out. Messages
-/// carry no widget prefix.
+/// then the declared defaults. Layout and export keys are skipped, and
+/// PDF-only options are checked but left out. Messages carry no widget
+/// prefix.
 pub fn bind_options(
     r: &str,
     m: &RuntimeManifest,
-    builtin: bool,
     recorded: &[crate::widgets::WidgetOption],
 ) -> Result<Map<String, Value>, String> {
     let empty = BTreeMap::new();
@@ -890,7 +889,7 @@ pub fn bind_options(
     for o in recorded
         .iter()
         .filter(|o| !LAYOUT_KEYS.contains(&o.key.as_str()))
-        .filter(|o| !(builtin && export_key(m, &o.key)))
+        .filter(|o| !export_key(m, &o.key))
     {
         let Some(spec) = declared.get(&o.key) else {
             return Err(format!("runtime {r} has no option `{}`", o.key));
@@ -988,10 +987,10 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             },
         ));
     }
-    let remote = builtin
-        && w.options
-            .iter()
-            .any(|o| o.key == "remote" && !o.value.is_empty());
+    let remote = w
+        .options
+        .iter()
+        .any(|o| o.key == "remote" && !o.value.is_empty());
     for (role, spec) in m.sources.iter().filter(|(_, s)| s.required) {
         if !given.contains_key(role) && !(remote && spec.remote) {
             let how = match (spec.primary, spec.remote) {
@@ -1002,7 +1001,7 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             return Err(fail(format!("runtime {r} requires source {role}{how}")));
         }
     }
-    let options = bind_options(r, m, builtin, &w.options).map_err(fail)?;
+    let options = bind_options(r, m, &w.options).map_err(fail)?;
     Ok(Bound { sources, options })
 }
 

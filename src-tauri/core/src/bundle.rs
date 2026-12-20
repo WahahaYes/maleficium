@@ -530,8 +530,8 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 /// record bound to its runtime (a built-in, or a custom one that is there
 /// and valid; a missing or invalid one exports as its poster, so it binds
 /// nothing here), every bound file a regular file inside the project, and
-/// a built-in's `remote=` an https url whose declared `sha256=` its local
-/// copy matches. Widgets without a runtime pass.
+/// a remote role's `remote=` an https url whose declared `sha256=` its
+/// local copy matches. Widgets without a runtime pass.
 pub fn check_widget(
     cx: &Core,
     root_id: &str,
@@ -542,24 +542,21 @@ pub fn check_widget(
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
     };
-    let (m, custom) = match w.kind {
+    let m = match w.kind {
         WidgetType::Custom => match crate::widget_approval::runtime_users(list)
             .get(r)
             .and_then(|u| crate::widget_approval::snapshot_runtime(cx, root_id, r, &u.origins).ok())
             .and_then(|s| s.manifest)
         {
-            Some(m) => (m, true),
+            Some(m) => m,
             None => return Ok(()),
         },
-        _ => match w.kind.builtin() {
-            Some(b) => (b.manifest.clone(), false),
-            None => return Ok(()),
-        },
+        WidgetType::Builtin(b) => b.manifest.clone(),
     };
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    let remote = option(w, "remote").filter(|u| !custom && !u.is_empty());
+    let remote = option(w, "remote").filter(|u| !u.is_empty());
     let remote_role = m
         .sources
         .iter()
@@ -923,24 +920,6 @@ impl Plan<'_> {
     }
 }
 
-fn json_number_or_string(v: &str) -> Value {
-    if !v.is_empty() && v.len() < 15 && v.bytes().all(|c| c.is_ascii_digit()) {
-        v.parse::<u64>().map_or_else(|_| v.into(), Value::from)
-    } else {
-        v.into()
-    }
-}
-
-/// The options a runtime receives: everything but the export-only keys,
-/// digits as numbers.
-pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
-    w.options
-        .iter()
-        .filter(|o| !matches!(o.key.as_str(), "remote" | "sha256" | "inline"))
-        .map(|o| (o.key.clone(), json_number_or_string(&o.value)))
-        .collect()
-}
-
 /// The licence notice a folded runtime document ends with: the runtime's
 /// name, version, licence and its `LICENSE` text, in one HTML comment that
 /// no text can close (every `--` is split).
@@ -1095,9 +1074,9 @@ fn plan_runtime(
     if !matches!(p.gate, Gate::Article) {
         p.players.extend(m.capabilities.players.iter().copied());
     }
-    // A remote role (a built-in's) may come as remote= with its sha256=;
-    // its local file, if given, is then the copy that is hashed.
-    let remote = option(w, "remote").filter(|u| builtin.is_some() && !u.is_empty());
+    // A remote role may come as remote= with its sha256=; its local file,
+    // if given, is then the copy that is hashed.
+    let remote = option(w, "remote").filter(|u| !u.is_empty());
     let remote_role = m
         .sources
         .iter()
@@ -1161,12 +1140,19 @@ fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
     j
 }
 
-/// A built-in whose poster is its typeset area: `poster=` is ignored, as
-/// the package warns.
-fn crops_its_poster(w: &Widget) -> bool {
-    w.kind
-        .builtin()
-        .is_some_and(|b| b.manifest.poster == crate::runtimes::PosterStrategy::Crop)
+/// The manifest of the runtime widget `w` runs, when it has a usable one.
+fn runtime_manifest(
+    p: &mut Plan,
+    w: &Widget,
+) -> Result<Option<crate::runtimes::RuntimeManifest>, String> {
+    Ok(match (w.kind, w.runtime.as_deref()) {
+        (WidgetType::Builtin(b), _) => Some(b.manifest.clone()),
+        (WidgetType::Custom, Some(r)) => match &*p.runtime(r)? {
+            RuntimeUse::Valid(v) => Some(v.manifest.clone()),
+            RuntimeUse::Unusable(_) => None,
+        },
+        (WidgetType::Custom, None) => None,
+    })
 }
 
 fn plan_widget(
@@ -1206,8 +1192,11 @@ fn plan_widget(
         p.cx, p.root_id, p.main_rel, w, p.theme, &p.users,
     );
     let source = crate::widgets::poster::poster_source(w, cached.as_deref());
+    // A runtime whose poster is its typeset area ignores `poster=`.
+    let crops =
+        runtime_manifest(p, w)?.is_some_and(|m| m.poster == crate::runtimes::PosterStrategy::Crop);
     match source {
-        PosterSource::Explicit(rel) if !crops_its_poster(w) => {
+        PosterSource::Explicit(rel) if !crops => {
             p.add_local(poster_key.clone(), &id, &rel, inline_opt)?
         }
         PosterSource::Cached(png) => {

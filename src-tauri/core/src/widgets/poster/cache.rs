@@ -125,12 +125,16 @@ pub(crate) fn digest(
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Whether a widget's poster can come from the cache: one the app
-/// [renders](super::renders_poster) (custom only while its runtime is
-/// approved, see [`keyed`]), and never when the document gives its own
-/// poster.
+/// Whether a widget's poster can come from the cache: never when the
+/// document gives its own poster, and for a built-in only one the app
+/// [renders](super::renders_poster). A custom widget's runtime decides once
+/// it is judged (see [`keyed`]).
 fn auto(w: &Widget) -> bool {
-    super::renders_poster(w) && !matches!(poster_source(w, None), PosterSource::Explicit(_))
+    let rendered = match w.kind {
+        WidgetType::Builtin(b) => super::renders_poster(w, &b.manifest),
+        WidgetType::Custom => true,
+    };
+    rendered && !matches!(poster_source(w, None), PosterSource::Explicit(_))
 }
 
 fn key_options(w: &Widget) -> Vec<(String, String)> {
@@ -189,10 +193,9 @@ pub fn poster_key(
 
 /// The cache key material of a custom widget judged approved on `snap`:
 /// the runtime's digest and ref, the bound sources and options, the poster
-/// theme and the renderer version. The policy stands in for the runtime
-/// document: a WASM declaration widens it, so declaring or dropping WASM
-/// names a poster that does not exist yet. Any change names a poster that
-/// does not exist yet.
+/// theme and the renderer version, with the widget policy standing in for
+/// the runtime document. Any change names a poster that does not exist
+/// yet.
 fn custom_material(
     cx: &Core,
     root_id: &str,
@@ -240,6 +243,9 @@ pub(crate) enum Keyed {
     /// A custom widget whose runtime the user has not approved: no key, no
     /// poster.
     Approval(Box<ApprovalRequired>),
+    /// A custom widget whose runtime crops its poster from the PDF, or
+    /// takes it from the document and names no moment: nothing to render.
+    Unrendered,
 }
 
 /// `users` is [`widget_approval::runtime_users`] of the paper's widgets.
@@ -291,6 +297,9 @@ fn custom_keyed(
             .clone()
             .unwrap_or_else(|| format!("runtime {reference} is not valid"))
     })?;
+    if !super::renders_poster(w, manifest) {
+        return Ok(Keyed::Unrendered);
+    }
     let key = custom_material(cx, root_id, main_rel, w, theme, &snap, manifest)?;
     Ok(Keyed::Key(key, Some(Box::new(snap))))
 }
@@ -633,6 +642,7 @@ fn wanted<'w>(
                 judged,
             }),
             Ok(Keyed::Approval(r)) => pending.push(*r),
+            Ok(Keyed::Unrendered) => {}
             Err(e) => say(format!("poster {}: {e}", w.id)),
         }
     }

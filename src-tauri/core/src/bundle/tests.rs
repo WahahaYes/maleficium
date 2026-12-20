@@ -1840,6 +1840,45 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert!(index.contains(
         "Interactive version not included in this copy: runtime stl-viewer@1 is not installed."
     ));
+
+    // A package takes what a built-in takes: a remote role given as
+    // remote= with sha256= over its local copy, and a cropped poster that
+    // ignores poster=.
+    let sha = sha_of(GRID.as_bytes());
+    let line = HEAT_LINE.replace(
+        "scheme=div",
+        &format!("scheme=div,remote=https://data.example.org/grid.csv,sha256={sha}"),
+    );
+    let c = custom_project("rt-remote", &line);
+    let manifest = c.rt().join("runtime.json");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace(
+            "\"required\": true,",
+            "\"required\": true,\n      \"remote\": true,",
+        )
+        .replace(
+            "\"license\": \"MIT-0\",",
+            "\"license\": \"MIT-0\",\n  \"poster\": \"crop\",",
+        );
+    std::fs::write(&manifest, text).unwrap();
+    c.approve();
+    let d = dest(&c.p, "remote");
+    c.export(&d, BundleProfile::SingleFile).unwrap();
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    validate_manifest(&m).unwrap();
+    let heat = widget_json(&m, "fig-chart");
+    assert!(heat.get("fallback").is_none());
+    assert_eq!(heat["options"], json!({"scheme": "div"}));
+    let a = &m["assets"]["fig-chart-data"];
+    assert_eq!(a["mode"], "remote");
+    assert_eq!(a["url"], "https://data.example.org/grid.csv");
+    assert_eq!(
+        (a["source"].as_str(), &a["sha256"]),
+        (Some("data/grid.csv"), &json!(sha))
+    );
+    let poster = &m["assets"]["fig-chart-poster"];
+    assert!(poster.get("source").is_none(), "{poster}");
 }
 
 /// fig-demo runs the WASM-declaring sample (installed).
