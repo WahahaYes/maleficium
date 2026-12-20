@@ -226,7 +226,12 @@ check("the file listing hides the cache", lst["ok"] and ".maleficium" not in str
 # 6. Export, then compile without the app.
 b = call("export_write", {"root_id": "pc", "action": "bundle", "main_rel": "auto.tex",
                            "dest": os.path.join(SCRATCH, "bundle.html"), "profile": "single-file"})
-bp = call("paper", {"action": "poll", "job_id": b.get("job_id"), "wait_ms": 60000})
+bp = {"status": "not-started"}
+for _ in range(160 if b.get("job_id") else 0):
+    time.sleep(2)
+    bp = call("paper", {"action": "poll", "job_id": b["job_id"]})
+    if bp.get("status") != "running":
+        break
 check("the bundle export takes the cached posters", b["ok"] and bp.get("status") == "success", str(bp)[:300])
 zp = os.path.join(SCRATCH, "paper.zip")
 z = call("export_write", {"root_id": "pc", "action": "zip", "dest": zp})

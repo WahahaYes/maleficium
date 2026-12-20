@@ -99,6 +99,16 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     if (dest) await report('zip', exportZip(p.rootId, dest));
   }
 
+  /** A bundle or preview that wrote nothing: `label` names it in the message. */
+  const failed = (main: string, profile: BundleProfile, label: string, error: string) =>
+    emit({
+      scope: 'app',
+      kind: 'error',
+      actor: 'user',
+      message: `${label} failed: ${error}`.slice(0, 240),
+      event: { action: 'bundle.failed', main, profile, error: error.slice(0, 300) },
+    });
+
   const cancelled = (main: string, profile: BundleProfile) =>
     emit({
       scope: 'app',
@@ -111,16 +121,9 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
   /** The folder profiles ask for a parent folder and make `<name>-bundle` in it. */
   async function exportBundleAs(profile: BundleProfile) {
     const src = deps.pdf;
-    const fail = (error: string) =>
-      emit({
-        scope: 'app',
-        kind: 'error',
-        actor: 'user',
-        message: `paper bundle export failed: ${error}`.slice(0, 240),
-        event: { action: 'bundle.failed', main: src?.mainRel ?? '', profile, error },
-      });
+    const label = 'paper bundle export';
     if (!src) {
-      fail('no compiled pdf to export: compile first');
+      failed('', profile, label, 'no compiled pdf to export: compile first');
       return;
     }
     const single = profile === 'single-file';
@@ -146,7 +149,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     }
     const r = o.exported;
     if (!r) {
-      fail(o.message.slice(0, 300));
+      failed(src.mainRel, profile, label, o.message);
       return;
     }
     const notes = r.warnings.map((w) => w.message).join('; ');
@@ -175,13 +178,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     const src = deps.pdf;
     const profile: BundleProfile = 'single-file';
     if (!src) {
-      emit({
-        scope: 'app',
-        kind: 'error',
-        actor: 'user',
-        message: 'preview failed: no compiled pdf to preview: compile first',
-        event: { action: 'bundle.failed', main: '', profile, error: 'no compiled pdf' },
-      });
+      failed('', profile, 'preview', 'no compiled pdf to preview: compile first');
       return;
     }
     const o = await runJob('browser preview', exportPreview(src.rootId, src.mainRel));
@@ -191,18 +188,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     }
     const r = o.exported;
     if (!r) {
-      emit({
-        scope: 'app',
-        kind: 'error',
-        actor: 'user',
-        message: `preview failed: ${o.message}`.slice(0, 240),
-        event: {
-          action: 'bundle.failed',
-          main: src.mainRel,
-          profile,
-          error: o.message.slice(0, 300),
-        },
-      });
+      failed(src.mainRel, profile, 'preview', o.message);
       return;
     }
     if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));

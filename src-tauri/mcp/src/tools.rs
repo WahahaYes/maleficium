@@ -49,9 +49,6 @@ pub(crate) fn mcp_event<T>(tool: &str, r: &Result<T, String>) -> maleficium_even
 }
 
 impl Maleficium {
-    /// The bundle domain event is best-effort observability: the export
-    /// already ran, so a dropped log write is noted here and never fails
-    /// the tool.
     /// Start an export job for the agent; the job logs its bundle event.
     fn start_export(
         &self,
