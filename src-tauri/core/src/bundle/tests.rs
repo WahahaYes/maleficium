@@ -103,6 +103,11 @@ fn export(p: &Project, dest: &str, profile: BundleProfile) -> Result<BundleExpor
     export_bundle(&p.cx, &p.id, main_tex(), dest, profile, None)
 }
 
+/// The compiled paper of `p`'s main file.
+fn paper(p: &Project) -> crate::widgets::Paper {
+    crate::widgets::read(&p.cx, &p.id, main_tex()).unwrap()
+}
+
 fn main_tex() -> &'static Utf8UnixPath {
     Utf8UnixPath::new("main.tex")
 }
@@ -586,7 +591,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     // again from the hash they keep while the file is unchanged.
     for _ in 0..2 {
         assert_eq!(
-            check_compiled(&p.cx, &p.id, main_tex()),
+            check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)),
             [("fig-clip".to_string(), e.clone())]
         );
     }
@@ -598,7 +603,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
         ),
     );
     let p = project("remote-right", &right);
-    assert!(check_compiled(&p.cx, &p.id, main_tex()).is_empty());
+    assert!(check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)).is_empty());
     // http is never accepted.
     let http = REAL_SIDECAR.replace(
         "remote=,sha256=|",
@@ -608,7 +613,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let e = export(&p, &dest(&p, "h"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("https"), "{e}");
     assert_eq!(
-        check_compiled(&p.cx, &p.id, main_tex()),
+        check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)),
         [("fig-clip".to_string(), e)]
     );
     // Only a runtime with a remote role takes one.
@@ -1948,7 +1953,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
 
 /// What the compile's diagnostics and widget check report for `c`.
 fn said(c: &Custom) -> Vec<(String, String)> {
-    check_compiled(&c.p.cx, &c.p.id, main_tex())
+    check_compiled(&c.p.cx, &c.p.id, main_tex(), &paper(&c.p))
 }
 
 #[test]
@@ -2517,7 +2522,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     let (f, _) = export_with_kit(&p, real, "tf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 
@@ -2562,7 +2567,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         let e = export_refusal(&p);
         assert!(e.contains(why), "{name}: {e}");
         // The compile's diagnostics say the same, before any export.
-        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()).unwrap();
+        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)).unwrap();
         assert_eq!(
             (said, id.as_str()),
             (
@@ -2583,7 +2588,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         ),
         "{e}"
     );
-    let said = crate::param_owners::check_compiled(&p.cx, &p.id, main_tex());
+    let said = crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p));
     assert_eq!(said, Some(("fig-chart".to_string(), e)));
 
     // An owner left to its poster (here its runtime is not installed)
@@ -2593,7 +2598,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
     // Compiling, a runtime not installed may own what it binds: no error.
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
     let (d, r) = export_with_kit(&p, real, "r.html", BundleProfile::SingleFile, false);
@@ -2665,7 +2670,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
     let (f, _) = export_with_kit(&p, real, "sf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 
@@ -2706,7 +2711,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
         let e = export_refusal(&p);
         assert!(e.contains(why), "{name}: {e}");
         let (said_id, said) =
-            crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()).unwrap();
+            crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)).unwrap();
         assert_eq!((said, said_id.as_str()), (e.clone(), id), "{name}");
     }
 }
@@ -2729,7 +2734,7 @@ fn author_html_reads_the_params_it_binds() {
     );
     assert_eq!(m["params"]["gain"]["owner"], "paper");
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 

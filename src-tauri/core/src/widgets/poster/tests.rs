@@ -9,6 +9,11 @@ const SPEC: &[u8] =
     include_bytes!("../../../../../e2e/fixtures/interactive/charts/ablation.vl.json");
 const CLIP: &[u8] = include_bytes!("../../../../../e2e/fixtures/interactive/media/clip.mp4");
 
+/// The runtime users of `main.tex`'s widgets.
+fn users_of(cx: &Core, id: &str) -> std::collections::BTreeMap<String, widget_approval::Users> {
+    widget_approval::runtime_users(&widgets(cx, id, main_tex()).unwrap().widgets)
+}
+
 fn main_tex() -> &'static Utf8UnixPath {
     Utf8UnixPath::new("main.tex")
 }
@@ -59,7 +64,7 @@ fn prepared(
     let paper = crate::widgets::read(cx, id, main_tex())?;
     let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
-    match cache::keyed(cx, id, main_tex(), w, &theme)? {
+    match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
@@ -552,7 +557,8 @@ fn the_jobs_run_the_snapshot_it_was_judged_on() {
     let paper = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
     let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    let cache::Keyed::Key(key, judged) = cache::keyed(&h.cx, &h.id, main_tex(), w, &theme).unwrap()
+    let cache::Keyed::Key(key, judged) =
+        cache::keyed(&h.cx, &h.id, main_tex(), w, &theme, &users_of(&h.cx, &h.id)).unwrap()
     else {
         panic!("approved, keyed");
     };

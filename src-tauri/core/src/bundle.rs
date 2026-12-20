@@ -690,14 +690,15 @@ pub fn check_widget(
     Ok(())
 }
 
-/// [`check_widget`] over every widget of `main_rel`'s last compile: each
-/// refusal with its widget's id, in document order. Nothing when the
-/// document has not compiled or its widget list fails (that failure is
-/// reported where the list is read).
-pub fn check_compiled(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Vec<(String, String)> {
-    let Ok(list) = crate::widgets::widgets(cx, root_id, main_rel) else {
-        return Vec::new();
-    };
+/// [`check_widget`] over every widget of `main_rel`'s compiled `paper`:
+/// each refusal with its widget's id, in reading order.
+pub fn check_compiled(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: &crate::widgets::Paper,
+) -> Vec<(String, String)> {
+    let list = paper.list();
     list.widgets
         .iter()
         .filter_map(|w| {
@@ -1101,7 +1102,7 @@ fn stale_custom_poster(p: &Plan, w: &Widget) -> Option<String> {
     }
     let r = w.runtime.as_deref().unwrap_or("");
     let mapped = map_key_for(p.cx, p.root_id, p.main_rel, &w.id)?;
-    let (now, _) = custom_key_now(p.cx, p.root_id, p.main_rel, w, p.theme)?;
+    let (now, _) = custom_key_now(p.cx, p.root_id, p.main_rel, w, p.theme, &p.users)?;
     (mapped != now).then(|| {
         format!(
             "widget {}: its poster was rendered for an older state of runtime {r}; it shows a placeholder until the next compile renders it.",
@@ -1347,8 +1348,9 @@ fn plan_widget(
     // cached auto-poster, else (a table's typeset rows, a placeholder)
     // cropped from the pdf.
     let poster_key = format!("{id}-poster");
-    let cached =
-        crate::widgets::poster::cache::cached_poster(p.cx, p.root_id, p.main_rel, w, p.theme);
+    let cached = crate::widgets::poster::cache::cached_poster(
+        p.cx, p.root_id, p.main_rel, w, p.theme, &p.users,
+    );
     let source = crate::widgets::poster::poster_source(w, cached.as_deref());
     match source {
         PosterSource::Explicit(rel) if !crops_its_poster(w) => {
