@@ -142,7 +142,7 @@ describe('no external URLs', () => {
 });
 
 describe('vendored licenses', () => {
-  // RULES section 5 allows permissive licenses; this is the runtime-contract allowlist.
+  // RULES section 5 allows permissive licenses in what the built-ins ship.
   const ALLOWED = new Set([
     'MIT',
     'MIT-0',

@@ -25,7 +25,7 @@ A widget's frame has no origin of its own, and providers refuse to play there. S
 In `runtime.json`:
 
 ```json
-"capabilities": { "webgl": false, "players": ["youtube"] }
+"capabilities": { "players": ["youtube"] }
 ```
 
 The providers are `youtube` and `vimeo`. From the runtime, with the bridge helpers (`embed-runtime/src/bridge.ts`) or the messages they send ([RUNTIMES.md](RUNTIMES.md#bridge-messages)):

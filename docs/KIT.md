@@ -129,7 +129,7 @@ const rows = mkit.table.visibleRows(t, {
 
 ## scene3d
 
-three.js for a widget, and the one module it rides in (about 810 KB, stored once per bundle). Needs WebGL: declare `capabilities.webgl`. `model@1` is a shell over it.
+three.js for a widget, and the one module it rides in (about 810 KB, stored once per bundle). Needs WebGL. `model@1` is a shell over it.
 
 - `THREE`: the whole three.js core; `GLTFLoader` and `OrbitControls` beside it.
 - `checkGlb(bytes)`: why a `.glb` cannot load offline (not a glb, a decoder extension the sandbox lacks), or null.
@@ -158,7 +158,7 @@ await mkit.plotly.Plotly.newPlot(host, fig.data, fig.layout, { displaylogo: fals
 
 ## Motion
 
-The kit has no animation module: a widget animates with what the browser gives it, since it loads no library from a CDN, and a vendored one must carry a licence from the allowlist (GSAP's does not). CSS transitions and `@keyframes`, SMIL `<animate>`, a stroke drawn on with `pathLength="1"` and `stroke-dashoffset`, CSS `offset-path`, and `element.animate()` all work in a widget.
+The kit has no animation module: a widget animates with what the browser gives it, or a library copied into its package, since it loads nothing from a CDN. CSS transitions and `@keyframes`, SMIL `<animate>`, a stroke drawn on with `pathLength="1"` and `stroke-dashoffset`, CSS `offset-path`, and `element.animate()` all work in a widget.
 
 - Animate `transform` and `opacity`. Animating size, position, shadows or filters makes the browser lay out or repaint each frame, in every frame on the page.
 - Under `prefers-reduced-motion: reduce`, drop large movement and loops, and keep short fades and motion that carries meaning. A widget's frame sees the reader's setting.
