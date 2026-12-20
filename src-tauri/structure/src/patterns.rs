@@ -204,10 +204,6 @@ patterns! {
     RUNTIME_KEY = r"^[a-z][a-z0-9]{0,23}$";
     /// A relative package path of plain segments.
     PACKAGE_PATH = r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$";
-    /// A vendored package name (npm-style, scoped or not).
-    VENDORED_NAME = r"^[a-z0-9@][a-z0-9._/@-]{0,213}$";
-    /// A vendored package version.
-    VENDORED_VERSION = r"^[0-9A-Za-z.+-]{1,64}$";
     /// A string parameter value: up to 200 characters, none of `|,{}#\%`.
     STRING_VALUE = r"^[^|,{}#\\%]{0,200}$";
     /// An integer parameter value: up to 15 digits.
