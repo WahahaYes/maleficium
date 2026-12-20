@@ -37,7 +37,10 @@
 //! not. Its jobs are built from the snapshot judged here (see
 //! [`super::jobs`]), so what runs is what was approved.
 
-use super::{PosterJob, PosterReply, PosterSource, poster_source, read_sources};
+use super::{
+    PosterCause, PosterError, PosterFailure, PosterJob, PosterReply, PosterSource, poster_source,
+    read_sources,
+};
 use crate::Core;
 use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
@@ -728,6 +731,7 @@ pub fn before_compile_job(
             cancel,
             say,
         )
+        .0
     };
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
@@ -885,14 +889,14 @@ fn render_missing(
     missing: &[&Wanted],
     cancel: &CancelToken,
     say: &mut dyn FnMut(String),
-) -> usize {
+) -> (usize, Vec<PosterFailure>) {
     let (root_id, main_rel, theme) = paper;
     let Some(exe) = cx.poster_exe() else {
         say(format!(
             "posters: {} not rendered: no poster renderer beside this program; placeholders stay",
             missing.len()
         ));
-        return 0;
+        return (0, Vec::new());
     };
     let mut owners = Vec::new();
     let mut all = Vec::new();
@@ -913,39 +917,48 @@ fn render_missing(
         }
     }
     let mut pngs = render(cx, exe, cwd, &all, cancel).into_iter();
-    let (mut at, mut rendered) = (0, 0);
+    let (mut at, mut rendered, mut failed) = (0, 0, Vec::new());
     for (w, n) in owners {
-        match land(w, &all[at..at + n], pngs.by_ref().take(n).collect()) {
-            Ok((pw, ph)) => {
-                rendered += 1;
-                say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
-            }
-            Err(e) => say(format!("poster {}: {e}", w.widget.id)),
-        }
+        let checked = check(&all[at..at + n], pngs.by_ref().take(n).collect());
         at += n;
+        match checked {
+            Ok(((pw, ph), png)) => match write_png(&w.png, &png) {
+                Ok(()) => {
+                    rendered += 1;
+                    say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
+                }
+                Err(e) => say(format!("poster {}: {e}", w.widget.id)),
+            },
+            Err(e) => {
+                say(format!("poster {}: {e}", w.widget.id));
+                failed.push(PosterFailure {
+                    widget: w.widget.id.clone(),
+                    cause: e.cause,
+                });
+            }
+        }
     }
-    rendered
+    (rendered, failed)
 }
 
-/// Checks one widget's rendered PNGs against its jobs and writes the poster
-/// (a pair's light one) to its cache file.
-fn land(
-    w: &Wanted,
+/// Checks one widget's rendered PNGs against its jobs: its size, and the
+/// poster's PNG (a pair's light one).
+fn check(
     jobs: &[PosterJob],
-    pngs: Vec<Result<Vec<u8>, String>>,
-) -> Result<(u32, u32), String> {
-    let pngs = pngs.into_iter().collect::<Result<Vec<_>, _>>()?;
+    pngs: Vec<Result<Vec<u8>, PosterError>>,
+) -> Result<((u32, u32), Vec<u8>), PosterError> {
+    let mut pngs = pngs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let size = match (jobs, pngs.as_slice()) {
         ([job], [png]) => job.finish(png)?,
         ([light, _], [l, d]) => super::finish_pair(light, l, d)?,
         _ => {
-            return Err(String::from(
-                "the poster child answered the wrong number of jobs",
+            return Err(PosterError::new(
+                PosterCause::Crashed,
+                String::from("the poster child answered the wrong number of jobs"),
             ));
         }
     };
-    write_png(&w.png, &pngs[0])?;
-    Ok(size)
+    Ok((size, pngs.swap_remove(0)))
 }
 
 /// Writes `png` to `path`, replacing any earlier file there in one step.
@@ -971,22 +984,27 @@ fn render(
     cwd: &Path,
     jobs: &[PosterJob],
     cancel: &CancelToken,
-) -> Vec<Result<Vec<u8>, String>> {
-    let all = |e: &str| -> Vec<Result<Vec<u8>, String>> {
-        jobs.iter().map(|_| Err(e.to_string())).collect()
+) -> Vec<Result<Vec<u8>, PosterError>> {
+    let all = |cause: PosterCause, e: &str| -> Vec<Result<Vec<u8>, PosterError>> {
+        jobs.iter()
+            .map(|_| Err(PosterError::new(cause, e.to_string())))
+            .collect()
     };
     if jobs.is_empty() {
         return Vec::new();
     }
     let webview = cx.dirs().cache().join(WEBVIEW_DIR);
     if let Err(e) = std::fs::create_dir_all(&webview) {
-        return all(&format!("cannot create {}: {e}", webview.display()));
+        return all(
+            PosterCause::Crashed,
+            &format!("cannot create {}: {e}", webview.display()),
+        );
     }
     let mut input = String::new();
     for j in jobs {
         match serde_json::to_string(j) {
             Ok(line) => input.push_str(&line),
-            Err(e) => return all(&format!("widget {}: {e}", j.widget)),
+            Err(e) => return all(PosterCause::Crashed, &format!("widget {}: {e}", j.widget)),
         }
         input.push('\n');
     }
@@ -1016,9 +1034,12 @@ fn render(
             out.push(if r.widget == job.widget {
                 r.png()
             } else {
-                Err(format!(
-                    "the poster child answered for widget {} instead of {}",
-                    r.widget, job.widget
+                Err(PosterError::new(
+                    PosterCause::Crashed,
+                    format!(
+                        "the poster child answered for widget {} instead of {}",
+                        r.widget, job.widget
+                    ),
                 ))
             });
             // Every job is answered: the child is done, whether or not it
@@ -1031,15 +1052,17 @@ fn render(
         },
     );
     let unanswered = match ended {
-        Ended::SpawnFailed(e) => return all(&e),
-        Ended::Updated(_) => return all(proc::UPDATED),
-        Ended::Cancelled => String::from("compile cancelled"),
-        Ended::TimedOut => {
-            format!("the poster child gave no answer within {budget} ms and was killed")
-        }
-        Ended::Exited(_) | Ended::Stopped => {
-            String::from("the poster child stopped before answering")
-        }
+        Ended::SpawnFailed(e) => return all(PosterCause::Crashed, &e),
+        Ended::Updated(_) => return all(PosterCause::Updated, proc::UPDATED),
+        Ended::Cancelled => PosterError::new(PosterCause::Crashed, "compile cancelled".into()),
+        Ended::TimedOut => PosterError::new(
+            PosterCause::Timeout,
+            format!("the poster child gave no answer within {budget} ms and was killed"),
+        ),
+        Ended::Exited(_) | Ended::Stopped => PosterError::new(
+            PosterCause::Crashed,
+            "the poster child stopped before answering".into(),
+        ),
     };
     out.resize_with(jobs.len(), || Err(unanswered.clone()));
     out

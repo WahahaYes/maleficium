@@ -74,7 +74,7 @@ fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
     let answer: serde_json::Value = serde_json::from_str(out[1]).unwrap();
     assert_eq!(
         answer,
-        serde_json::json!({"widget": "w", "error": "no poster"})
+        serde_json::json!({"widget": "w", "error": {"cause": "crashed", "message": "no poster"}})
     );
 }
 

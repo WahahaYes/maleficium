@@ -62,7 +62,7 @@ pub fn run() -> tauri::Result<()> {
 /// display it renders nothing and answers every job with why.
 pub fn render_posters(webview_dir: std::path::PathBuf) -> anyhow::Result<()> {
     use maleficium_core::widgets::poster::cache::{NO_DISPLAY, display_available};
-    use maleficium_core::widgets::poster::{PosterJob, PosterReply};
+    use maleficium_core::widgets::poster::{PosterCause, PosterError, PosterJob, PosterReply};
     use std::io::BufRead;
     if !display_available() {
         for line in std::io::stdin().lock().lines() {
@@ -71,7 +71,10 @@ pub fn render_posters(webview_dir: std::path::PathBuf) -> anyhow::Result<()> {
                 let widget = serde_json::from_str::<PosterJob>(&line).map(|j| j.widget);
                 answer(&PosterReply::of(
                     &widget.unwrap_or_default(),
-                    Err(NO_DISPLAY.to_string()),
+                    Err(PosterError::new(
+                        PosterCause::NoDisplay,
+                        NO_DISPLAY.to_string(),
+                    )),
                 ));
             }
         }
@@ -99,7 +102,13 @@ pub fn render_posters(webview_dir: std::path::PathBuf) -> anyhow::Result<()> {
                             let widget = job.widget.clone();
                             PosterReply::of(&widget, poster::render(&handle, Arc::new(job)))
                         }
-                        Err(e) => PosterReply::of("", Err(format!("bad job line: {e}"))),
+                        Err(e) => PosterReply::of(
+                            "",
+                            Err(PosterError::new(
+                                PosterCause::Crashed,
+                                format!("bad job line: {e}"),
+                            )),
+                        ),
                     });
                 }
                 handle.exit(0);

@@ -14,7 +14,7 @@
 //! (`crate::speculative`). On Linux and Windows each window keeps its
 //! webview data in the folder the parent named (`--webview-dir`).
 
-use maleficium_core::widgets::poster::PosterJob;
+use maleficium_core::widgets::poster::{PosterCause, PosterError, PosterJob};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -203,7 +203,7 @@ fn software_video<R: Runtime>(win: &WebviewWindow<R>) {
 /// URL. Blocks the calling thread (never the main thread) until the
 /// snapshot arrives, the runtime reports an error, or the time limit
 /// passes; the window is gone in every case.
-pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<String, String> {
+pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<String, PosterError> {
     let label = format!("{LABEL_PREFIX}{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let (tx, rx) = mpsc::channel();
     let (w, h) = job.size;
@@ -243,8 +243,9 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
     let builder = builder.data_directory(renders.webview_dir.clone());
     let built = builder.build();
     let out = match built {
-        Err(e) => Err(format!(
-            "widget {widget}: cannot open the poster renderer: {e}"
+        Err(e) => Err(PosterError::new(
+            PosterCause::Crashed,
+            format!("widget {widget}: cannot open the poster renderer: {e}"),
         )),
         Ok(win) => {
             crate::speculative::off(&win);
@@ -252,16 +253,26 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
                 software_video(&win);
             }
             let r = match win.navigate(host_url()) {
-                Err(e) => Err(format!("widget {widget}: cannot load the poster host: {e}")),
-                Ok(()) => rx.recv_timeout(timeout).unwrap_or_else(|_| {
-                    let stage = renders
-                        .slots
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&label)
-                        .map_or(Stage::Opened, |s| s.stage);
-                    Err(timeout_text(&widget, timeout.as_millis(), stage))
-                }),
+                Err(e) => Err(PosterError::new(
+                    PosterCause::Crashed,
+                    format!("widget {widget}: cannot load the poster host: {e}"),
+                )),
+                Ok(()) => match rx.recv_timeout(timeout) {
+                    // The runtime reported an error instead of a snapshot.
+                    Ok(r) => r.map_err(|e| PosterError::new(PosterCause::Crashed, e)),
+                    Err(_) => {
+                        let stage = renders
+                            .slots
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get(&label)
+                            .map_or(Stage::Opened, |s| s.stage);
+                        Err(PosterError::new(
+                            PosterCause::Timeout,
+                            timeout_text(&widget, timeout.as_millis(), stage),
+                        ))
+                    }
+                },
             };
             kill(&win);
             r

@@ -661,7 +661,10 @@ fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
     for r in out {
         assert_eq!(
             r.unwrap_err(),
-            format!("the poster child gave no answer within {budget} ms and was killed")
+            PosterError::new(
+                PosterCause::Timeout,
+                format!("the poster child gave no answer within {budget} ms and was killed")
+            )
         );
     }
     // The next child still renders.
