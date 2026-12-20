@@ -191,11 +191,12 @@ pub struct ArticleView {
     pub anchors: Vec<ArticleAnchor>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Mode {
     Bundled,
     Inline,
-    Remote,
+    /// Fetched by the runtime from this https url.
+    Remote(String),
 }
 
 /// Where an asset's bytes come from at write time.
@@ -213,7 +214,6 @@ struct Asset {
     mime: String,
     ext: String,
     source: Option<Utf8UnixPathBuf>,
-    url: Option<String>,
     data: Bytes,
 }
 
@@ -225,7 +225,7 @@ impl Asset {
     fn record(&self) -> AssetRecord {
         let (sha256, bytes, mime) = (self.sha.clone(), self.bytes, self.mime.clone());
         let source = self.source.as_ref().map(|s| s.as_str().to_string());
-        match self.mode {
+        match &self.mode {
             Mode::Bundled => AssetRecord::Bundled {
                 path: self.path(),
                 sha256,
@@ -239,8 +239,8 @@ impl Asset {
                 mime,
                 source,
             },
-            Mode::Remote => AssetRecord::Remote {
-                url: self.url.clone().unwrap_or_default(),
+            Mode::Remote(url) => AssetRecord::Remote {
+                url: url.clone(),
                 sha256,
                 bytes,
                 mime,
@@ -842,7 +842,6 @@ impl Plan<'_> {
             bytes,
             ext,
             source: Some(source),
-            url: None,
             data: Bytes::File(canon),
         };
         self.insert(key, a)
@@ -862,7 +861,6 @@ impl Plan<'_> {
             bytes: data.len() as u64,
             ext: ext.to_string(),
             source: None,
-            url: None,
             data: Bytes::Mem(data),
         };
         self.insert(key, a)
@@ -894,13 +892,12 @@ impl Plan<'_> {
             return Err(why);
         }
         let a = Asset {
-            mode: Mode::Remote,
+            mode: Mode::Remote(url.to_string()),
             mime: fold::mime_for(&ext).to_string(),
             sha,
             bytes,
             ext,
             source: Some(source),
-            url: Some(url.to_string()),
             data: Bytes::None,
         };
         self.insert(key, a)
@@ -1287,7 +1284,7 @@ fn mounts<'a>(
             let a = assets
                 .get(&key)
                 .ok_or_else(|| format!("widget {}: it has no poster asset", w.id))?;
-            let poster = match (a.mode, &a.data) {
+            let poster = match (&a.mode, &a.data) {
                 (Mode::Bundled, _) => a.path(),
                 (_, Bytes::File(p)) => data_url(&a.mime, &read_verified(p, &a.sha)?),
                 (_, Bytes::Mem(b)) => data_url(&a.mime, b),
@@ -2220,8 +2217,8 @@ fn export_inner(
             let mut inline = Map::new();
             let mut stored = BTreeSet::new();
             for a in plan.assets.values() {
-                let bytes = match (&a.data, a.mode) {
-                    (_, Mode::Remote) | (Bytes::None, _) => continue,
+                let bytes = match (&a.data, &a.mode) {
+                    (_, Mode::Remote(_)) | (Bytes::None, _) => continue,
                     (Bytes::File(p), _) => read_verified(p, &a.sha)?,
                     (Bytes::Mem(b), _) => b.clone(),
                 };
