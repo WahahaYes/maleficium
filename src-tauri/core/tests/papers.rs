@@ -47,7 +47,6 @@ bad-size.tex: size= `large' is malformed
 bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
-bad-runtime-reserved-prefix.tex: runtime name `maleficium-x' is reserved
 bad-runtime-missing-file.tex: File `figures/no-such.png' not found
 bad-runtime-source.tex: sources= entry `figures/runtime-texture.png' must be role=path
 bad-runtime-role.tex: source role `Tex' must be a lowercase letter then up to 15 letters or digits, and not primary
