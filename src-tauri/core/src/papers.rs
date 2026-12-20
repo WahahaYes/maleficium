@@ -79,20 +79,16 @@ pub fn prepare(
 }
 
 /// After the last successful run: rewrites the map from the new widget list,
-/// collects the cache's garbage, and returns the notes with the runtimes
-/// waiting for approval and `posters_failed` (the last [`prepare`]'s).
+/// collects the cache's garbage, and returns the runtimes the paper uses
+/// that wait for the user's approval.
 pub fn finished(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    posters_failed: Vec<PosterFailure>,
     say: &mut dyn FnMut(String),
-) -> PapersNotes {
+) -> Vec<ApprovalRequired> {
     cache::after_compile(cx, root_id, main_rel, say);
-    PapersNotes {
-        approvals: cache::approvals_needed(cx, root_id, main_rel),
-        posters_failed,
-    }
+    cache::approvals_needed(cx, root_id, main_rel)
 }
 
 /// What the export would refuse about the compiled paper's widgets (their

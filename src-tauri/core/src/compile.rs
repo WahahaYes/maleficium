@@ -63,6 +63,21 @@ pub struct CompileOutcome {
     pub papers: PapersNotes,
 }
 
+impl CompileOutcome {
+    /// A compile that ended with no pdf for `failure`, worded as `message`.
+    fn failed(failure: CompileFailure, message: String) -> Self {
+        Self {
+            status: JobStatus::Failed,
+            failure: Some(failure),
+            message,
+            missing: None,
+            diagnostics: Vec::new(),
+            pdf_path: None,
+            papers: PapersNotes::default(),
+        }
+    }
+}
+
 /// What a poll returns: the job's lines and progress so far, and its
 /// outcome once it finished.
 #[derive(Debug, Clone)]
@@ -240,17 +255,7 @@ fn outcome_of(
 ) -> CompileOutcome {
     let c = match compiled {
         Ok(c) => c,
-        Err(message) => {
-            return CompileOutcome {
-                status: JobStatus::Failed,
-                failure: Some(CompileFailure::SpawnFailed),
-                message,
-                missing: None,
-                diagnostics: Vec::new(),
-                pdf_path: None,
-                papers: PapersNotes::default(),
-            };
-        }
+        Err(message) => return CompileOutcome::failed(CompileFailure::SpawnFailed, message),
     };
     let (failure, message) = match c.status {
         JobStatus::Success => (None, String::new()),
@@ -333,10 +338,11 @@ fn sequence(
         settle(out, c);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
-    if outcome.status == JobStatus::Success && !off() {
-        outcome.papers = papers::finished(cx, root_id, main_rel, posters_failed, &mut |t| {
-            on_line(&status(t))
-        });
+    if outcome.status == JobStatus::Success {
+        outcome.papers = PapersNotes {
+            approvals: papers::finished(cx, root_id, main_rel, &mut |t| on_line(&status(t))),
+            posters_failed,
+        };
     }
     match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
@@ -468,15 +474,10 @@ pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, Str
                 let record = JobRecord {
                     lines: job.lines.clone(),
                     progress: job.progress.clone(),
-                    outcome: Some(CompileOutcome {
-                        status: JobStatus::Failed,
-                        failure: Some(CompileFailure::EngineError),
-                        message: String::from("compile worker lost"),
-                        missing: None,
-                        diagnostics: Vec::new(),
-                        pdf_path: None,
-                        papers: PapersNotes::default(),
-                    }),
+                    outcome: Some(CompileOutcome::failed(
+                        CompileFailure::EngineError,
+                        String::from("compile worker lost"),
+                    )),
                 };
                 job.finished = Some(record.clone());
                 return Ok(record);
@@ -753,13 +754,17 @@ mod tests {
             .map_or(0, |n| n.trim().parse().unwrap())
     }
 
-    /// Polls `job` until it finishes (30 s at most).
-    fn settled(cx: &Core, job: &str) -> JobRecord {
+    /// Polls `job` until `done` holds for its record or it finishes (30 s
+    /// at most), returning that record.
+    fn poll_until(cx: &Core, job: &str, done: impl Fn(&JobRecord) -> bool) -> JobRecord {
         let t0 = std::time::Instant::now();
-        let mut rec = poll(cx, job, 5).unwrap();
-        while rec.outcome.is_none() && t0.elapsed() < std::time::Duration::from_secs(30) {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            rec = poll(cx, job, 5).unwrap();
+        let mut rec = poll(cx, job, 50).unwrap();
+        while !done(&rec)
+            && rec.outcome.is_none()
+            && t0.elapsed() < std::time::Duration::from_secs(30)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            rec = poll(cx, job, 50).unwrap();
         }
         rec
     }
@@ -767,7 +772,7 @@ mod tests {
     /// Compiles `main.tex` of `id` to the end.
     fn compile(cx: &Core, id: &str) -> JobRecord {
         let job = run(cx, id, Utf8UnixPath::new("main.tex"), 60).unwrap();
-        settled(cx, &job)
+        poll_until(cx, &job, |_| false)
     }
 
     /// A cancel in the poster phase is accepted and runs no engine: the job
@@ -789,7 +794,7 @@ mod tests {
         }
         assert!(started.exists(), "the worker reached its poster phase");
         assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
-        let rec = settled(cx, &job).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert!(rec.pdf_path.is_none());
         assert_eq!(rec.message, "compile cancelled");
@@ -904,21 +909,6 @@ mod tests {
 
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
 
-    /// Polls `job` until a line reads `text` (30 s at most), returning the
-    /// record that first had it.
-    fn until_line(cx: &Core, job: &str, text: &str) -> JobRecord {
-        let t0 = std::time::Instant::now();
-        let mut rec = poll(cx, job, 50).unwrap();
-        while !rec.lines.iter().any(|l| l == text)
-            && rec.outcome.is_none()
-            && t0.elapsed() < std::time::Duration::from_secs(30)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            rec = poll(cx, job, 50).unwrap();
-        }
-        rec
-    }
-
     #[test]
     fn engine_lines_reach_the_job_while_it_runs() {
         let cx = &fake_core();
@@ -928,10 +918,10 @@ mod tests {
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
-        let live = until_line(cx, &job, "second");
+        let live = poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "second"));
         assert_eq!(live.status(), JobStatus::Running, "{live:?}");
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
-        let rec = settled(cx, &job).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
     }
 
@@ -965,7 +955,7 @@ mod tests {
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 1).unwrap();
-        let rec = settled(cx, &job);
+        let rec = poll_until(cx, &job, |_| false);
         assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(5),
@@ -980,9 +970,9 @@ mod tests {
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
-        until_line(cx, &job, "started");
+        poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
         assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
-        let rec = settled(cx, &job).outcome.unwrap();
+        let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert_eq!(rec.message, "compile cancelled");
         assert!(
