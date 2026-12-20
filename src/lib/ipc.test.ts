@@ -88,9 +88,10 @@ describe('preview in browser', () => {
 });
 
 describe('compile job adapter', () => {
-  it('follows its own job to the outcome, even one that ends before the start answers', async () => {
-    let channel: Channel<SessionEvent> | null = null;
-    const event = (job: string, update: JobUpdate): SessionEvent => ({
+  // The session channel is subscribed once per window and kept.
+  let channel: Channel<SessionEvent> | null = null;
+  const send = (job: string, update: JobUpdate) =>
+    channel!.onmessage({
       event: 'job',
       job,
       kind: 'compile',
@@ -99,31 +100,59 @@ describe('compile job adapter', () => {
       actor: 'user',
       update,
     });
-    const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
+  const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
+  const startedJob = { job: 'job-1', joined: false, prechecks: [] };
+  /** The backend: `onStart` runs as compileStart is asked, `ops` answers the rest. */
+  const backend = (onStart: () => void, ops: Record<string, () => unknown> = {}) =>
     vi.mocked(invoke).mockImplementation((cmd, args) => {
       if (cmd === 'subscribe') {
         channel = (args as { channel: Channel<SessionEvent> }).channel;
         return Promise.resolve(null);
       }
-      // The job runs to its end before its start answers.
-      const send = (e: SessionEvent) => channel!.onmessage(e);
-      send(event('job-2', { type: 'line', stream: 'stdout', text: 'other' }));
-      send(event('job-1', { type: 'line', stream: 'stdout', text: 'mine' }));
-      send(event('job-1', { type: 'done', ...outcome }));
-      return Promise.resolve({
-        op: 'compileStart',
-        result: { job: 'job-1', joined: false, prechecks: [] },
-      });
+      const { op } = (args as { req: { op: string } }).req;
+      if (op === 'compileStart') {
+        onStart();
+        return Promise.resolve({ op, result: startedJob });
+      }
+      return Promise.resolve({ op, result: ops[op]!() });
+    });
+
+  it('follows its own job to the outcome, even one that ends before the start answers', async () => {
+    backend(() => {
+      send('job-2', { type: 'line', stream: 'stdout', text: 'other' });
+      send('job-1', { type: 'line', stream: 'stdout', text: 'mine' });
+      send('job-1', { type: 'done', ...outcome });
     });
     const lines: string[] = [];
     const started = vi.fn();
     const r = await compileJob('1a2b3c4d', 'main.tex', {
       started,
       line: (l) => lines.push(l.text),
+      cancelAsked: () => false,
     });
-    expect(started).toHaveBeenCalledWith({ job: 'job-1', joined: false, prechecks: [] });
+    expect(started).toHaveBeenCalledWith(startedJob);
     expect(lines).toEqual(['mine']);
     expect(r).toMatchObject({ status: 'success' });
+    vi.mocked(invoke).mockReset();
+  });
+
+  it('stops a job whose cancel was asked before its start answered', async () => {
+    const cancelled = { ...refusedOutcome('compile cancelled'), status: 'cancelled' as const };
+    backend(() => {}, {
+      jobCancel: () => {
+        send('job-1', { type: 'done', ...cancelled, failure: null });
+        return null;
+      },
+    });
+    const r = await compileJob('1a2b3c4d', 'main.tex', {
+      started: () => {},
+      line: () => {},
+      cancelAsked: () => true,
+    });
+    expect(invoke).toHaveBeenCalledWith('core_request', {
+      req: { op: 'jobCancel', params: { job: 'job-1' } },
+    });
+    expect(r).toMatchObject({ status: 'cancelled' });
     vi.mocked(invoke).mockReset();
   });
 });

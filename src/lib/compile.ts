@@ -33,12 +33,18 @@ export function compiledOk(o: CompileOutcome): boolean {
 /**
  * Compile main_rel and follow its job on the session's events to its
  * outcome: `started` gets the start's answer (the job and the prechecks),
- * `line` each line heard after. Rejects when the start is refused.
+ * `line` each line heard after. A cancel asked before the start answered
+ * (`cancelAsked`) stops the job once it has an id. Rejects when the start
+ * is refused.
  */
 export async function compileJob(
   rootId: string,
   mainRel: string,
-  on: { started: (s: JobStarted) => void; line: (l: CompileLine) => void },
+  on: {
+    started: (s: JobStarted) => void;
+    line: (l: CompileLine) => void;
+    cancelAsked: () => boolean;
+  },
 ): Promise<CompileOutcome> {
   let job: string | null = null;
   const early: SessionEvent[] = [];
@@ -60,6 +66,11 @@ export async function compileJob(
     job = started.job;
     on.started(started);
     for (const e of early) if (e.job === job) take(e);
+    if (on.cancelAsked()) {
+      await cancelJob(job).catch(() => {
+        /* already settled: its outcome is on its way */
+      });
+    }
     return await done;
   } finally {
     off();

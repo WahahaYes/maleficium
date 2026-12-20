@@ -73,9 +73,12 @@ export function useCompile(deps: UseCompileDeps) {
 
   /** The running compile's job, once its start answered. */
   const jobRef = useRef<string | null>(null);
-  /** Stop the running compile; nothing to do before its start answered. */
+  /** A cancel asked before the running compile's start answered. */
+  const cancelAskedRef = useRef(false);
+  /** Stop the running compile, now or as soon as its start answers. */
   const cancel = async () => {
     if (jobRef.current) await cancelJob(jobRef.current);
+    else if (phaseRef.current === 'compiling') cancelAskedRef.current = true;
   };
   useEffect(() => {
     const h = () => {
@@ -123,6 +126,7 @@ export function useCompile(deps: UseCompileDeps) {
   ): Promise<boolean> {
     if (phaseRef.current === 'compiling') return false;
     phaseRef.current = 'compiling';
+    cancelAskedRef.current = false;
     // Warm-open runs on its own; every other run is someone's request.
     const actor: Actor = opts?.skipPersist ? 'system' : 'user';
     const finish = (phase: CompilePhase) => {
@@ -213,6 +217,7 @@ export function useCompile(deps: UseCompileDeps) {
             );
           },
           line: lineForwarder(actor, emitProgress),
+          cancelAsked: () => cancelAskedRef.current,
         });
       } catch (e) {
         // Refused before the engine ran (target outside the root).
