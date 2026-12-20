@@ -27,7 +27,7 @@ use crate::Core;
 use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Contents, Widget, WidgetType};
+use crate::widgets::{Contents, PdfLink, Widget, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -1523,7 +1523,7 @@ pub fn validate_manifest(m: &Value) -> Result<(), String> {
             return Err("a single-file bundle has a bundled asset".to_string());
         }
         if !m["pdf"]["path"].is_null() {
-            return Err("a single-file bundle must inline its pdf".to_string());
+            return Err("a single-file bundle has no pdf file: pdf.path must be null".to_string());
         }
     } else if m["pdf"]["path"] != "paper.pdf" {
         return Err("a folder bundle keeps its pdf at paper.pdf".to_string());
@@ -2313,6 +2313,13 @@ fn export_inner(
     let front = front_matter(&converted, &stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
+    // The in-app article's frame cannot download, so it shows no pdf link
+    // and carries no pdf; the manifest keeps the author's flag.
+    let pdf_link = if matches!(gate, Gate::Article) {
+        PdfLink::Off
+    } else {
+        reader_flags.pdf_link
+    };
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -2334,7 +2341,7 @@ fn export_inner(
             }
             Contents::Off => reflow::article::ContentsAt::Nowhere,
         },
-        pdf_link: reader_flags.pdf_link,
+        pdf_link,
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
@@ -2503,7 +2510,7 @@ fn export_inner(
             article: &article.html,
             measure: reader_flags.measure,
             pdf,
-            pdf_link: reader_flags.pdf_link,
+            pdf_link,
             islands,
             frames: &frames,
             players: &players,

@@ -2963,9 +2963,22 @@ fn demo_figure(html: &str) -> &str {
 
 #[test]
 fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
-    let p = project("article-gate", REAL_SIDECAR);
+    let p = project(
+        "article-gate",
+        &format!("{REAL_SIDECAR}reader|pdflink|top\n"),
+    );
 
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
+    // The article's frame cannot download: no link and no pdf bytes, though
+    // the manifest keeps the author's flag.
+    assert!(
+        !view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"),
+        "the article carries no pdf"
+    );
+    assert_eq!(
+        island_json(&view.html, "mfw-manifest")["paper"]["reader"]["pdfLink"],
+        "top"
+    );
     let demo = demo_figure(&view.html);
     assert!(demo.contains("data-approval=\"required\""), "{demo}");
     assert!(demo.contains("class=\"poster\""), "the poster stays");
@@ -2997,6 +3010,7 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
     let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
     assert!(!demo_figure(&html).contains("data-approval"));
+    assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
     assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
 }
 

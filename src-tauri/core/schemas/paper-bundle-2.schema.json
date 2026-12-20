@@ -107,7 +107,7 @@
       "properties": {
         "path": {
           "type": ["string", "null"],
-          "description": "paper.pdf; null when inlined (single-file)"
+          "description": "paper.pdf beside the page in a folder; null in a single file, which carries the PDF only in #pdf-link, when paper.reader.pdfLink is not off"
         },
         "sha256": { "$ref": "#/$defs/sha256" },
         "bytes": { "type": "integer", "minimum": 1 },
