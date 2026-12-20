@@ -247,6 +247,7 @@ struct State {
     owns: watch::OwnWrites,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     approvals: widget_approval::Store,
+    exit: proc::CancelToken,
 }
 
 impl Core {
@@ -275,6 +276,7 @@ impl Core {
             queues: Default::default(),
             owns: Default::default(),
             converter: Default::default(),
+            exit: Default::default(),
         }))
     }
     pub fn dirs(&self) -> &Dirs {
@@ -291,6 +293,11 @@ impl Core {
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
+    }
+    /// Fired once on exit ([`compile::shutdown`]): stops the children of
+    /// work outside jobs (the in-app article, the document structure).
+    pub(crate) fn exit_token(&self) -> &proc::CancelToken {
+        &self.0.exit
     }
     pub(crate) fn indexes(&self) -> &index::Indexes {
         &self.0.indexes

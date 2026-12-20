@@ -2218,7 +2218,10 @@ pub fn article_page(
         root_id,
         main_rel,
         Gate::Article,
-        &BundleOptions::default(),
+        &BundleOptions {
+            cancel: cx.exit_token().clone(),
+            ..BundleOptions::default()
+        },
     )?;
     let html = std::fs::read_to_string(&dest)
         .map_err(|e| format!("cannot read the article {}: {e}", dest.display()))?;

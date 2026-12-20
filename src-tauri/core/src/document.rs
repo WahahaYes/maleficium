@@ -380,7 +380,7 @@ pub fn document_structure(
         cx,
         &abs,
         &scratch.0.join("convert"),
-        &crate::proc::CancelToken::new(),
+        cx.exit_token(),
     );
     let html = conversion
         .html

@@ -568,9 +568,11 @@ fn sequence(
     outcome
 }
 
-/// Cancel every unfinished job and give the workers a second to kill
-/// their children: the process exit hook calls this.
+/// Fire the exit token (conversions outside jobs stop), cancel every
+/// unfinished job and give the workers a second to kill their children:
+/// the process exit hook calls this.
 pub fn shutdown(cx: &Core) {
+    cx.exit_token().cancel();
     let jobs = cx.jobs();
     let mut reg = jobs.reg();
     let open: Vec<String> = reg
