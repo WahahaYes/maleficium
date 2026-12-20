@@ -1208,7 +1208,8 @@ mod tests {
     }
 
     /// A watched project of one main file written long before any job, so
-    /// no graph file is within 2 s of one; its engine runs exit 0.
+    /// no graph file is within 2 s of one, and a watcher already answering
+    /// flushes, so its start time precedes any job; its engine runs exit 0.
     fn watched(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
         let root = crate::fs::session_root(cx, &id).unwrap();
@@ -1219,6 +1220,7 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         crate::watch::start(cx, &id).unwrap();
+        assert!(crate::watch::flush(cx, &id).is_some(), "watcher answers");
         (id, root)
     }
 
