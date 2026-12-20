@@ -13,6 +13,7 @@ import {
   clampArticleZoom,
   hasTauriInternals,
   isArticleMessage,
+  reloadArgs,
   resolveArticleMode,
   shouldRefreshArticle,
   stepArticleZoom,
@@ -202,6 +203,21 @@ describe('article auto-refresh', () => {
       boolean,
     ];
     expect(shouldRefreshArticle(html, loaded, stamp, compiling, canLoad)).toBe(false);
+  });
+});
+
+describe('article reload after a decision', () => {
+  const last = { rootId: 'a', mainRel: 'main.tex', stamp: 3 };
+  it('re-exports the last load while it names the open project and main file', () => {
+    expect(reloadArgs(last, { rootId: 'a', mainRel: 'main.tex' })).toBe(last);
+  });
+  it.each([
+    ['before any load', null, { rootId: 'a', mainRel: 'main.tex' }],
+    ['after a project switch', last, { rootId: 'b', mainRel: 'main.tex' }],
+    ['after a main file switch', last, { rootId: 'a', mainRel: 'other.tex' }],
+    ['with nothing open', last, null],
+  ])('does nothing %s', (_label, from, open) => {
+    expect(reloadArgs(from, open)).toBeNull();
   });
 });
 

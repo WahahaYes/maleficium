@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo } from 'react';
 import { anchorForLine, shouldRefreshArticle } from '../lib/article';
 import { emit } from '../lib/events';
 import { sourceFor } from '../lib/preview-bus';
@@ -8,8 +8,8 @@ import type { useWidgetApproval } from './useWidgetApproval';
 type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'awaiting' | 'openPanel' | 'state'>;
 
 // The Article tab kept in step with the project: reloads after a newer
-// compile, follows the caret's section, names held widgets, and
-// re-exports when an approval settles.
+// compile, follows the caret's section, names held widgets, and reloads
+// when the approval model's decision counter grows.
 export function useArticleSync({
   mainFile,
   root,
@@ -95,9 +95,10 @@ export function useArticleSync({
   // auto switch) reloads the shown page the way Reload does: the frame
   // drops while the page re-exports, so revoked code stops at once.
   const decided = widgets.state?.decided ?? 0;
+  const reloadOpen = useEffectEvent(() => reload(mainDoc));
   useEffect(() => {
-    if (decided > 0) reload();
-  }, [decided, reload]);
+    if (decided > 0) reloadOpen();
+  }, [decided]);
 
   return { article, mainDoc, loadNow, anchor, onSync, approvalText, onApproveRequest };
 }

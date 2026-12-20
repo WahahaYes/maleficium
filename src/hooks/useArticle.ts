@@ -7,6 +7,7 @@
 // next load. A finished compile auto-refreshes through the preview stamp.
 
 import { useCallback, useRef, useState } from 'react';
+import { reloadArgs, type ArticleTarget } from '../lib/article';
 import { articleSrc } from '../lib/article.tauri';
 import { request } from '../lib/core-request.tauri';
 import { emit } from '../lib/events';
@@ -53,11 +54,14 @@ export function useArticle() {
   }, []);
 
   // Re-export + re-render after an approval settles: a no-op until the
-  // first load names its project and main file.
-  const reload = useCallback(() => {
-    const a = argsRef.current;
-    if (a) void load(a.rootId, a.mainRel, a.stamp);
-  }, [load]);
+  // open project and main file have had their first load.
+  const reload = useCallback(
+    (open: ArticleTarget | null) => {
+      const a = reloadArgs(argsRef.current, open);
+      if (a) void load(a.rootId, a.mainRel, a.stamp);
+    },
+    [load],
+  );
 
   return { src, anchors, loading, error, stamp, load, reload };
 }
