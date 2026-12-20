@@ -68,7 +68,7 @@ pub struct BundleOptions<'a> {
 }
 
 /// What an export job writes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Export {
     /// A paper bundle at `dest`, outside the project.
     Bundle {

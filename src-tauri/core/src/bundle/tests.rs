@@ -1036,6 +1036,7 @@ fn exported(p: &Project, job: &str) -> crate::compile::ExportOutcome {
 
 /// Bundle and preview exports run as jobs in one slot per destination: a
 /// second start queues behind the running export and a third joins the
+/// queued one running the same export, another export supersedes the
 /// queued one, and a cancel stops a queued job at once and a running one
 /// through its conversion.
 #[test]
@@ -1071,6 +1072,28 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     assert_eq!(stopped.status, JobStatus::Cancelled, "{stopped:?}");
     assert_eq!(stopped.message, "export cancelled");
     assert!(t0.elapsed() < std::time::Duration::from_secs(10));
+
+    // One preview slot per project: a preview of another main does not
+    // join the queued preview of this one, it replaces it.
+    let preview = || Export::Preview { open: false };
+    let running = start(preview());
+    let queued = start(preview());
+    let other = start_export(
+        &p.cx,
+        &p.id,
+        Utf8UnixPath::new("other.tex"),
+        preview(),
+        Actor::User,
+    )
+    .unwrap();
+    assert!(!other.joined && other.job != queued.job, "{other:?}");
+    let superseded = exported(&p, &queued.job);
+    assert_eq!(superseded.status, JobStatus::Cancelled);
+    assert_eq!(superseded.message, "export superseded");
+    // The slot keeps only its last finished job: `other`, as there is no
+    // other.tex.
+    cancel(&p.cx, &running.job).unwrap();
+    assert_eq!(exported(&p, &other.job).status, JobStatus::Failed);
 }
 
 #[test]

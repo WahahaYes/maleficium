@@ -123,19 +123,17 @@ impl ExportOutcome {
                 message: String::new(),
                 exported: Some(b),
             },
-            Err(_) if cancelled => Self::cancelled(),
-            Err(message) => Self {
-                status: JobStatus::Failed,
-                message,
-                exported: None,
-            },
+            Err(_) if cancelled => {
+                Self::ended(JobStatus::Cancelled, String::from("export cancelled"))
+            }
+            Err(message) => Self::ended(JobStatus::Failed, message),
         }
     }
 
-    fn cancelled() -> Self {
+    fn ended(status: JobStatus, message: String) -> Self {
         Self {
-            status: JobStatus::Cancelled,
-            message: String::from("export cancelled"),
+            status,
+            message,
             exported: None,
         }
     }
@@ -238,7 +236,7 @@ pub struct JobStarted {
 type SlotKey = (String, String);
 
 /// What a job runs.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Task {
     Compile {
         main: Utf8UnixPathBuf,
@@ -253,11 +251,20 @@ enum Task {
 }
 
 impl Task {
-    /// The outcome of a run that never started.
-    fn cancelled(&self) -> JobOutcome {
+    /// The outcome of a run that ended without a result, `status` and
+    /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
+    /// after the job's kind.
+    fn ended(&self, status: JobStatus, why: &str) -> JobOutcome {
+        let failure = (status == JobStatus::Failed).then_some(CompileFailure::EngineError);
         match self {
-            Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::cancelled()),
-            Task::Export { .. } => JobOutcome::Export(ExportOutcome::cancelled()),
+            Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::ended(
+                status,
+                failure,
+                format!("compile {why}"),
+            )),
+            Task::Export { .. } => {
+                JobOutcome::Export(ExportOutcome::ended(status, format!("export {why}")))
+            }
         }
     }
 }
@@ -344,14 +351,15 @@ impl Registry {
         }
     }
 
-    /// Fire `id`'s cancel; a queued job settles at once, as it never ran.
-    fn stop(&mut self, id: &str) {
+    /// Fire `id`'s cancel; a queued job settles at once, as it never ran,
+    /// cancelled for `why`.
+    fn stop(&mut self, id: &str, why: &str) {
         let Some(job) = self.jobs.get(id) else {
             return;
         };
         job.cancel.cancel();
         if self.slots.get(&job.slot).and_then(|s| s.queued.as_deref()) == Some(id) {
-            let outcome = job.task.cancelled();
+            let outcome = job.task.ended(JobStatus::Cancelled, why);
             self.finish(id, outcome);
         }
     }
@@ -572,7 +580,7 @@ pub fn shutdown(cx: &Core) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in &open {
-        reg.stop(id);
+        reg.stop(id, "cancelled");
     }
     let until = Instant::now() + Duration::from_secs(1);
     while open
@@ -680,22 +688,32 @@ pub fn start_export(
 }
 
 /// Put `task` in `key`'s slot: join the running job when it is `fresh`
-/// and not cancelled, else the queued one, else queue a new job behind the
-/// running one, else start it on a worker. Returns the job and whether it
-/// was joined.
+/// and not cancelled, else the queued one when it runs the same task (a
+/// queued job of another task is superseded), else queue a new job behind
+/// the running one, else start it on a worker. Returns the job and whether
+/// it was joined.
 fn enqueue(cx: &Core, key: SlotKey, fresh: Option<String>, task: Task) -> (String, bool) {
     let mut reg = cx.jobs().reg();
+    let (running, queued) = {
+        let slot = reg.slots.entry(key.clone()).or_default();
+        (slot.running.clone(), slot.queued.clone())
+    };
+    let job = |id: &String| reg.jobs.get(id);
+    if let Some(r) = running
+        .as_ref()
+        .filter(|r| fresh.as_ref() == Some(*r) && job(r).is_some_and(|j| !j.cancel.is_cancelled()))
+    {
+        return (r.clone(), true);
+    }
+    if let Some(q) = queued {
+        if job(&q).is_some_and(|j| j.task == task) {
+            return (q, true);
+        }
+        reg.stop(&q, "superseded");
+        cx.jobs().settled.notify_all();
+    }
     let Registry { jobs, slots } = &mut *reg;
     let slot = slots.entry(key.clone()).or_default();
-    let live = |id: &String| jobs.get(id).is_some_and(|j| !j.cancel.is_cancelled());
-    let join = match (&slot.running, &slot.queued) {
-        (Some(r), _) if fresh.as_ref() == Some(r) && live(r) => Some(r.clone()),
-        (_, Some(q)) => Some(q.clone()),
-        _ => None,
-    };
-    if let Some(job) = join {
-        return (job, true);
-    }
     let job = cx.jobs().next_id();
     let new = Job::new(key.clone(), task.clone());
     if slot.running.is_some() {
@@ -770,7 +788,7 @@ fn work(cx: &Core, key: &SlotKey, first: (String, CancelToken, Task)) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_task(cx, root_id, &task, &cancel, &mut on_line)
         }))
-        .unwrap_or_else(|_| lost(&task));
+        .unwrap_or_else(|_| task.ended(JobStatus::Failed, "worker lost"));
         let mut reg = cx.jobs().reg();
         reg.finish(&job, outcome);
         let queued = reg.slots.get_mut(key).and_then(|s| s.queued.take());
@@ -783,21 +801,6 @@ fn work(cx: &Core, key: &SlotKey, first: (String, CancelToken, Task)) {
             slot.running = next.as_ref().map(|(id, ..)| id.clone());
         }
         cx.jobs().settled.notify_all();
-    }
-}
-
-/// The outcome of a worker that panicked mid-task.
-fn lost(task: &Task) -> JobOutcome {
-    match task {
-        Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::failed(
-            CompileFailure::EngineError,
-            String::from("compile worker lost"),
-        )),
-        Task::Export { .. } => JobOutcome::Export(ExportOutcome {
-            status: JobStatus::Failed,
-            message: String::from("export worker lost"),
-            exported: None,
-        }),
     }
 }
 
@@ -891,7 +894,7 @@ pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     if reg.job(job)?.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
-    reg.stop(job);
+    reg.stop(job, "cancelled");
     cx.jobs().settled.notify_all();
     Ok(())
 }

@@ -368,7 +368,7 @@ pub struct FileEntry {
 
 /// Where the engine writes for one main file: it compiles inside the file's
 /// own directory, into an app-cache outdir keyed by that directory.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct MainOutputs {
     pub dir: PathBuf,
     pub main_file: String,
