@@ -37,15 +37,16 @@ fn mounts() -> Vec<Mount<'static>> {
     .collect()
 }
 
-fn build_with(html: &str, sidecar: Option<&str>, mode: figures::Mode) -> Article {
+fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
     let root = root();
     let m = mounts();
+    let paper = crate::widgets::Paper::parse(sidecar, None).unwrap();
     build(Input {
         html,
         root: &root,
         mode,
         graphics_paths: Vec::new(),
-        sidecar,
+        paper: &paper,
         mounts: &m,
         title: "Fallback <Title>",
         contents: ContentsAt::AfterAbstract,
@@ -129,7 +130,7 @@ fn a_mount_unit_with_an_author_width_carries_the_fraction() {
 
 #[test]
 fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
-    let a = build_with(FIXTURE, Some(SIDECAR), figures::Mode::SingleFile);
+    let a = build_with(FIXTURE, SIDECAR, figures::Mode::SingleFile);
     let h = &a.html;
     assert!(h.starts_with("<article class=\"ltx_document\">") && h.ends_with("</article>"));
 
@@ -228,7 +229,7 @@ fn undefined_macros_group_by_name_with_spots() {
          <span class=\"ltx_ERROR undefined\">{ffcode}</span> \
          </p></section><section id=\"S2\"><h2>2 Two</h2></section></article></body></html>",
     );
-    let a = build_with(&html, Some("mfw 1\n"), figures::Mode::SingleFile);
+    let a = build_with(&html, "mfw 1\n", figures::Mode::SingleFile);
     let groups = a.issues.iter().find_map(|i| match i {
         Issue::Undefined(g) => Some(g.clone()),
         _ => None,
@@ -266,11 +267,7 @@ fn folder_figures_are_files_beside_the_page() {
     let dir = crate::test_scratch::dir("article-folder");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let a = build_with(
-        FIXTURE,
-        Some(SIDECAR),
-        figures::Mode::Folder { dir: dir.clone() },
-    );
+    let a = build_with(FIXTURE, SIDECAR, figures::Mode::Folder { dir: dir.clone() });
     let re = regex::Regex::new(r#"src="(figures/[0-9a-f]+\.png)""#).unwrap();
     let rel = re.captures(&a.html).expect("a figures/ src")[1].to_string();
     assert!(dir.join(&rel).is_file());
@@ -280,7 +277,7 @@ fn folder_figures_are_files_beside_the_page() {
 #[test]
 fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
     let four: String = SIDECAR.lines().take(5).collect::<Vec<_>>().join("\n") + "\n";
-    let a = build_with(FIXTURE, Some(&four), figures::Mode::SingleFile);
+    let a = build_with(FIXTURE, &four, figures::Mode::SingleFile);
     assert!(a.issues.iter().any(|i| matches!(
         i,
         Issue::Join(JoinError::CountMismatch {
@@ -297,8 +294,8 @@ fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
         a.html.contains("Widgets</h2>"),
         "the article is still there"
     );
-    // No sidecar but placeholders: the same.
-    let a = build_with(FIXTURE, None, figures::Mode::SingleFile);
+    // A paper without widgets but placeholders: the same.
+    let a = build_with(FIXTURE, "mfw 1\n", figures::Mode::SingleFile);
     assert!(a.issues.iter().any(|i| matches!(i, Issue::Join(_))));
 }
 
@@ -341,7 +338,7 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
 #[test]
 fn an_article_without_a_title_gets_the_page_title_and_no_contents_for_one_section() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 Only</h2><p>x</p></section></article></body></html>";
-    let a = build_with(html, Some("mfw 1\n"), figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
     assert!(
         a.html
             .contains("<h1 class=\"ltx_title ltx_title_document\">Fallback &lt;Title&gt;</h1>")
@@ -355,7 +352,7 @@ fn an_article_without_a_title_gets_the_page_title_and_no_contents_for_one_sectio
 fn a_document_that_is_not_latexml_is_wrapped_as_the_article() {
     let a = build_with(
         "<p>plain <b>text</b></p>",
-        Some("mfw 1\n"),
+        "mfw 1\n",
         figures::Mode::SingleFile,
     );
     assert!(a.html.starts_with("<article class=\"ltx_document\"><h1"));
@@ -412,7 +409,7 @@ fn a_proofs_end_mark_becomes_one_drawn_mark_after_any_formula() {
 
 #[test]
 fn anchors_follow_the_contents_flattened_and_ignore_outside_markup() {
-    let a = build_with(FIXTURE, Some(SIDECAR), figures::Mode::SingleFile);
+    let a = build_with(FIXTURE, SIDECAR, figures::Mode::SingleFile);
     // A sibling section and a section-shaped JSON island: neither is the
     // article, so neither contributes an anchor.
     let page = format!(
@@ -490,7 +487,7 @@ fn a_proof_without_a_title_gets_the_plain_one() {
 #[test]
 fn a_folded_proof_survives_the_sanitizer_open() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Done.</p></div></div></section></article></body></html>";
-    let a = build_with(html, Some("mfw 1\n"), figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
     assert!(
         a.html.contains("<details class=\"ltx_proof\" open=\"\"><summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6></summary>"),
         "{}",
@@ -508,7 +505,7 @@ fn the_page_colour_leaves_the_math_but_a_boxed_highlight_stays() {
         <mo mathbackground=\"#faf3e8\">=</mo><mn mathbackground=\"#FFFF00\">2</mn></math>\
         <span class=\"ltx_text\" style=\"--ltx-bg-color:#FAF3E8;\"><math class=\"ltx_Math\">\
         <mi mathbackground=\"#FAF3E8\">y</mi></math></span></p></article></body></html>";
-    let a = build_with(html, Some("mfw 1\n"), figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
     assert_eq!(
         a.html.matches("mathbackground").count(),
         2,

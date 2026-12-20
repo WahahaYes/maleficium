@@ -27,7 +27,15 @@ fn page(body: &str) -> String {
 }
 
 fn ids(j: &[Joined]) -> Vec<&str> {
-    j.iter().map(|j| j.record.id.as_str()).collect()
+    j.iter().map(|j| j.id.as_str()).collect()
+}
+
+/// [`join`] against the widgets of a sidecar.
+fn join_sidecar(html: &str, sidecar: &str) -> Result<Vec<Joined>, JoinError> {
+    join(
+        html,
+        &crate::widgets::Paper::parse(sidecar, None).unwrap().widgets,
+    )
 }
 
 #[test]
@@ -242,12 +250,6 @@ fn unreadable_placeholders_are_malformed_not_skipped() {
             other => panic!("{html}: {other:?}"),
         }
     }
-}
-
-#[test]
-fn a_malformed_sidecar_is_a_sidecar_error() {
-    let e = join_sidecar(&page(""), "not a sidecar\n").unwrap_err();
-    assert!(matches!(e, JoinError::Sidecar(m) if m.contains("unsupported widget sidecar")));
 }
 
 #[test]

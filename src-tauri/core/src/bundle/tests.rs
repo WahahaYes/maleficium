@@ -103,6 +103,11 @@ fn export(p: &Project, dest: &str, profile: BundleProfile) -> Result<BundleExpor
     export_bundle(&p.cx, &p.id, main_tex(), dest, profile, None)
 }
 
+/// The compiled paper of `p`'s main file.
+fn paper(p: &Project) -> crate::widgets::Paper {
+    crate::widgets::read(&p.cx, &p.id, main_tex()).unwrap()
+}
+
 fn main_tex() -> &'static Utf8UnixPath {
     Utf8UnixPath::new("main.tex")
 }
@@ -586,7 +591,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     // again from the hash they keep while the file is unchanged.
     for _ in 0..2 {
         assert_eq!(
-            check_compiled(&p.cx, &p.id, main_tex()),
+            check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)),
             [("fig-clip".to_string(), e.clone())]
         );
     }
@@ -598,7 +603,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
         ),
     );
     let p = project("remote-right", &right);
-    assert!(check_compiled(&p.cx, &p.id, main_tex()).is_empty());
+    assert!(check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)).is_empty());
     // http is never accepted.
     let http = REAL_SIDECAR.replace(
         "remote=,sha256=|",
@@ -608,7 +613,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let e = export(&p, &dest(&p, "h"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("https"), "{e}");
     assert_eq!(
-        check_compiled(&p.cx, &p.id, main_tex()),
+        check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)),
         [("fig-clip".to_string(), e)]
     );
     // Only a runtime with a remote role takes one.
@@ -844,60 +849,81 @@ fn the_committed_schema_is_the_one_the_note_describes() {
 // ---- paper metadata -----------------------------------------------------
 
 #[test]
-fn metadata_comes_from_the_preamble_and_falls_back_with_a_warning() {
-    let mut w = Vec::new();
-    let m = paper_meta(
-        "\\documentclass{article}\n% \\title{Commented}\n\\title[Short]{Towards {Private} Avatars\\thanks{funded}}\n\\author{Ada Lovelace\\\\University A \\and Alan Turing\\thanks{x}\\\\University~B}\n\\begin{document}\\begin{abstract}We study 50\\% of it.\\end{abstract}\\end{document}",
-        "main",
-        &mut w,
+fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
+    // latexml's conversion of `\title{Towards {Private} Avatars\thanks{funded}}`,
+    // `\author{Ada Lovelace\\University A \and Alan Turing\thanks{x}\\University~B}`
+    // and an abstract.
+    let html = concat!(
+        "<article class=\"ltx_document ltx_authors_1line\">\n",
+        "<h1 class=\"ltx_title ltx_title_document\">Towards Private Avatars<span class=\"ltx_pubnotes\"><span class=\"ltx_pubnotes_content\"><span class=\"ltx_pubnote ltx_role_thanks\"><span class=\"ltx_note_name\">Thanks: </span>funded</span></span></span></h1>\n",
+        "<div class=\"ltx_authors\">\n<span class=\"ltx_creator ltx_role_author\">\n<span class=\"ltx_personname\">Ada Lovelace\n</span><span class=\"ltx_author_notes\"><span class=\"ltx_author_notes_content\">\n",
+        "<span class=\"ltx_contact ltx_role_affiliation\"><span class=\"ltx_contact_name\">Affiliation: </span>University A\n</span></span></span></span>\n",
+        "<span class=\"ltx_author_before\">  </span><span class=\"ltx_creator ltx_role_author\">\n<span class=\"ltx_personname\">Alan Turing\n</span>",
+        "<span class=\"ltx_note ltx_note_frontmatter ltx_thanks_note ltx_role_thanks\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_outer\"><span class=\"ltx_note_content\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_type\">thanks: </span>x</span></span></span>",
+        "<span class=\"ltx_author_notes\"><span class=\"ltx_author_notes_content\">\n<span class=\"ltx_contact ltx_role_affiliation\"><span class=\"ltx_contact_name\">Affiliation: </span>University B\n</span></span></span></span></div>\n",
+        "<div id=\"abstract1\" class=\"ltx_abstract\"><h6 class=\"ltx_title ltx_title_abstract\">Abstract</h6>\n<p class=\"ltx_p\">We study 50% of <math alttext=\"f(x)\"><mi>f</mi><mo>\u{2061}</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>.</p>\n</div>\n</article>"
     );
-    assert!(w.is_empty(), "{w:?}");
-    assert_eq!(m.title, "Towards Private Avatars");
+    let mut w = Vec::new();
+    let f = front_matter(html, "main", &mut w);
+    assert_eq!(f.title, "Towards Private Avatars");
     assert_eq!(
-        m.authors,
+        f.authors,
         [
             ("Ada Lovelace".to_string(), vec!["University A".to_string()]),
             ("Alan Turing".to_string(), vec!["University B".to_string()])
         ]
     );
-    // No head macros: the description is the abstract, the language en.
-    assert_eq!(m.head.description, m.abstract_text);
-    assert!(m.abstract_text.unwrap().starts_with("We study"));
-    assert_eq!((m.head.language.as_str(), m.head.canonical), ("en", None));
+    assert_eq!(f.abstract_text.as_deref(), Some("We study 50% of f(x)."));
+    // No meta lines: the description is the abstract, the language en.
+    let h = head(
+        &crate::widgets::Meta::default(),
+        f.abstract_text.as_deref(),
+        &mut w,
+    );
+    assert_eq!(h.description, f.abstract_text);
+    assert_eq!((h.language.as_str(), h.canonical), ("en", None));
+    assert!(w.is_empty(), "{w:?}");
 
-    let mut w = Vec::new();
-    let m = paper_meta("\\begin{document}x\\end{document}", "main", &mut w);
-    assert_eq!((m.title.as_str(), m.authors.len()), ("main", 1));
-    assert_eq!(m.head.description, None);
+    let f = front_matter(
+        "<article class=\"ltx_document\"><p>x</p></article>",
+        "main",
+        &mut w,
+    );
+    assert_eq!(
+        (f.title.as_str(), f.authors.len(), f.abstract_text),
+        ("main", 1, None)
+    );
     assert_eq!(w.len(), 2);
     assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
 
-    // The head macros win over the defaults; a url keeps what TeX escaped.
+    // The meta lines win over the defaults; a url keeps what TeX escaped.
+    let meta = |lines: &str| {
+        crate::widgets::Paper::parse(&format!("mfw 1\n{lines}"), None)
+            .unwrap()
+            .meta
+    };
     let mut w = Vec::new();
-    let m = paper_meta(
-        "\\title{T}\\author{A}\\maleficiumdescription{How gaze \\emph{picks} objects}\\maleficiumlanguage{pt-BR}\\maleficiumcanonical{https://example.org/p/~gaze/?q=50\\%\\_x}\\begin{document}\\begin{abstract}Long.\\end{abstract}\\end{document}",
-        "main",
-        &mut w,
-    );
+    let m = meta(concat!(
+        "meta|description|How gaze \\emph {picks} objects | fast\n",
+        "meta|language|pt-BR\n",
+        "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x##sec\n"
+    ));
+    let h = head(&m, Some("Long."), &mut w);
     assert!(w.is_empty(), "{w:?}");
     assert_eq!(
-        m.head.description.as_deref(),
-        Some("How gaze picks objects")
+        h.description.as_deref(),
+        Some("How gaze picks objects | fast")
     );
-    assert_eq!(m.head.language, "pt-BR");
+    assert_eq!(h.language, "pt-BR");
     assert_eq!(
-        m.head.canonical.as_deref(),
-        Some("https://example.org/p/~gaze/?q=50%_x")
+        h.canonical.as_deref(),
+        Some("https://example.org/p/~gaze/?q=50%_x#sec")
     );
 
     // A value outside its form is dropped with a warning, never passed on.
-    let mut w = Vec::new();
-    let m = paper_meta(
-        "\\title{T}\\author{A}\\maleficiumlanguage{english please}\\maleficiumcanonical{javascript:alert(1)}",
-        "main",
-        &mut w,
-    );
-    assert_eq!((m.head.language.as_str(), m.head.canonical), ("en", None));
+    let m = meta("meta|language|english please\nmeta|canonical|javascript:alert(1)\n");
+    let h = head(&m, None, &mut w);
+    assert_eq!((h.language.as_str(), h.canonical), ("en", None));
     assert_eq!(w.len(), 2, "{w:?}");
     assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
 }
@@ -1210,31 +1236,17 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
 
 // ---- reader flags -------------------------------------------------------
 
-/// The clean conversion with flag markers as the Rhai binding emits them,
-// plus one hostile token.
-fn flagged_conversion() -> String {
-    let html = clean_conversion();
-    let markers = concat!(
-        "<span class=\"ltx_text m-flag m-flag-contents-top\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-measure-narrow\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-contents-off\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-measure-wide\"></span>",
-        "<span class=\"ltx_text m-flag m-flag-contents-sideways\"></span>",
-    );
-    html.replacen("</article>", &format!("{markers}</article>"), 1)
-}
-
 #[test]
 fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
-    let p = project("flags", REAL_SIDECAR);
-    converts_to(&p, Ok(flagged_conversion()), &[]);
+    let flagged = format!("{REAL_SIDECAR}reader|contents|off\nreader|measure|wide\n");
+    let p = project("flags", &flagged);
+    converts_to(&p, Ok(clean_conversion()), &[]);
     for (name, profile) in [
         ("one.html", BundleProfile::SingleFile),
         ("folder", BundleProfile::Folder),
     ] {
         let d = dest(&p, name);
-        let r = export(&p, &d, profile).unwrap();
-        // Last valid marker of each kind wins; the hostile token falls back.
+        export(&p, &d, profile).unwrap();
         if profile == BundleProfile::Folder {
             let m = manifest_of(Path::new(&d));
             assert_eq!(
@@ -1243,7 +1255,6 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             );
         }
         let html = reader_html(&d, profile);
-        assert!(!html.contains("m-flag"), "{name}: markers are stripped");
         assert!(
             !html.contains("<nav class=\"m-contents\""),
             "{name}: contents:off omits the nav"
@@ -1252,13 +1263,15 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
             "{name}: the wide token overrides the column"
         );
-        let flag = r
-            .warnings
-            .iter()
-            .find(|w| w.message.contains("m-flag-contents-sideways"))
-            .unwrap();
-        assert_eq!(flag.kind, BundleWarningKind::Conversion, "{name}");
-        assert!(flag.message.contains("default"), "{name}: {}", flag.message);
+    }
+    // A token outside the closed sets is a malformed sidecar, never coerced.
+    for bad in [
+        "reader|contents|sideways",
+        "reader|measure|huge",
+        "reader|width|wide",
+    ] {
+        let e = crate::widgets::Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
+        assert!(e.contains("a reader record"), "{bad}: {e}");
     }
 }
 
@@ -1489,7 +1502,7 @@ fn themed_sidecar() -> String {
 #[test]
 fn the_page_css_and_every_widgets_tokens_come_from_the_sidecars_theme() {
     let p = project("themed", &themed_sidecar());
-    let theme = crate::widgets::parse_sidecar(CREAM).unwrap().theme.unwrap();
+    let theme = crate::widgets::Paper::parse(CREAM, None).unwrap().theme;
     let d = dest(&p, "paper.html");
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -1940,7 +1953,7 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
 
 /// What the compile's diagnostics and widget check report for `c`.
 fn said(c: &Custom) -> Vec<(String, String)> {
-    check_compiled(&c.p.cx, &c.p.id, main_tex())
+    check_compiled(&c.p.cx, &c.p.id, main_tex(), &paper(&c.p))
 }
 
 #[test]
@@ -2509,7 +2522,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     let (f, _) = export_with_kit(&p, real, "tf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 
@@ -2554,7 +2567,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         let e = export_refusal(&p);
         assert!(e.contains(why), "{name}: {e}");
         // The compile's diagnostics say the same, before any export.
-        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()).unwrap();
+        let (id, said) = crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)).unwrap();
         assert_eq!(
             (said, id.as_str()),
             (
@@ -2575,7 +2588,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
         ),
         "{e}"
     );
-    let said = crate::param_owners::check_compiled(&p.cx, &p.id, main_tex());
+    let said = crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p));
     assert_eq!(said, Some(("fig-chart".to_string(), e)));
 
     // An owner left to its poster (here its runtime is not installed)
@@ -2585,7 +2598,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     std::fs::remove_dir_all(p.root.join("runtimes/series@1")).unwrap();
     // Compiling, a runtime not installed may own what it binds: no error.
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
     let (d, r) = export_with_kit(&p, real, "r.html", BundleProfile::SingleFile, false);
@@ -2657,7 +2670,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
     let (f, _) = export_with_kit(&p, real, "sf", BundleProfile::Folder, false);
     check(&manifest_of(Path::new(&f)));
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 
@@ -2698,7 +2711,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
         let e = export_refusal(&p);
         assert!(e.contains(why), "{name}: {e}");
         let (said_id, said) =
-            crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()).unwrap();
+            crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)).unwrap();
         assert_eq!((said, said_id.as_str()), (e.clone(), id), "{name}");
     }
 }
@@ -2721,7 +2734,7 @@ fn author_html_reads_the_params_it_binds() {
     );
     assert_eq!(m["params"]["gain"]["owner"], "paper");
     assert_eq!(
-        crate::param_owners::check_compiled(&p.cx, &p.id, main_tex()),
+        crate::param_owners::check_compiled(&p.cx, &p.id, &paper(&p)),
         None
     );
 

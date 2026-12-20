@@ -45,8 +45,10 @@ use crate::Core;
 use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::theme::Theme;
-use crate::widget_approval::{self, ApprovalRequired, RuntimeSnapshot, WidgetApprovalStatus};
-use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
+use crate::widget_approval::{
+    self, ApprovalRequired, RuntimeSnapshot, Users, WidgetApprovalStatus,
+};
+use crate::widgets::{Widget, WidgetType, read};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -240,15 +242,17 @@ pub(crate) enum Keyed {
     Approval(Box<ApprovalRequired>),
 }
 
+/// `users` is [`widget_approval::runtime_users`] of the paper's widgets.
 pub(crate) fn keyed(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
+    users: &BTreeMap<String, Users>,
 ) -> Result<Keyed, String> {
     if w.kind == WidgetType::Custom {
-        return custom_keyed(cx, root_id, main_rel, w, theme);
+        return custom_keyed(cx, root_id, main_rel, w, theme, users);
     }
     poster_key(cx, root_id, main_rel, w, theme).map(|k| Keyed::Key(k, None))
 }
@@ -262,12 +266,10 @@ fn custom_keyed(
     main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
+    users: &BTreeMap<String, Users>,
 ) -> Result<Keyed, String> {
     let reference = w.runtime.clone().unwrap_or_default();
-    let list = read(cx, root_id, main_rel)?.0;
-    let users = widget_approval::runtime_users(&list.widgets)
-        .remove(&reference)
-        .unwrap_or_default();
+    let users = users.get(&reference).cloned().unwrap_or_default();
     let checked = widget_approval::Reader(cx).check(root_id, &reference, &users)?;
     let approved = matches!(checked.status, Some(WidgetApprovalStatus::Approved(_)));
     if !approved {
@@ -312,12 +314,9 @@ pub fn approval_line(r: &ApprovalRequired) -> String {
 pub(crate) fn approvals_needed(
     cx: &Core,
     root_id: &str,
-    main_rel: &Utf8UnixPath,
+    paper: &crate::widgets::Paper,
 ) -> Vec<ApprovalRequired> {
-    let Ok(list) = widgets(cx, root_id, main_rel) else {
-        return Vec::new();
-    };
-    widget_approval::runtime_users(&list.widgets)
+    widget_approval::runtime_users(&paper.list().widgets)
         .iter()
         .filter_map(|(r, users)| {
             match widget_approval::Reader(cx)
@@ -624,8 +623,9 @@ fn wanted<'w>(
     let mut want = Vec::new();
     let mut pending = Vec::new();
     let (list, theme) = paper;
+    let users = widget_approval::runtime_users(list);
     for w in list.iter().filter(|w| auto(w)) {
-        match keyed(cx, root_id, main_rel, w, theme) {
+        match keyed(cx, root_id, main_rel, w, theme, &users) {
             Ok(Keyed::Key(key, judged)) => want.push(Wanted {
                 widget: w,
                 png: c.png(&key),
@@ -691,14 +691,15 @@ pub(crate) fn poster_pass(
     cancel: &CancelToken,
     say: &mut dyn FnMut(String),
 ) -> PosterPass {
-    let Ok((list, theme)) = read(cx, root_id, main_rel) else {
+    let Ok(paper) = read(cx, root_id, main_rel) else {
         return PosterPass::default();
     };
+    let (list, theme) = (paper.list(), &paper.theme);
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
         return PosterPass::default();
     };
     let c = Cache::at(&o.dir);
-    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
+    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
     for r in &pending {
         say(approval_line(r));
     }
@@ -724,7 +725,7 @@ pub(crate) fn poster_pass(
     } else {
         render_missing(
             cx,
-            (root_id, main_rel, &theme),
+            (root_id, main_rel, theme),
             &o.dir,
             &missing,
             cancel,
@@ -736,8 +737,7 @@ pub(crate) fn poster_pass(
     if cancel.is_cancelled() {
         return PosterPass::default();
     }
-    let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
-    let map = entries(&want, &guards, say);
+    let map = entries(&want, &paper.guards, say);
     let job = job_of(&o.main_file);
     let read_last = parse_map(&std::fs::read_to_string(c.map(job)).unwrap_or_default());
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
@@ -766,6 +766,7 @@ pub(crate) fn after_compile(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
+    paper: &crate::widgets::Paper,
     say: &mut dyn FnMut(String),
 ) {
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
@@ -775,12 +776,9 @@ pub(crate) fn after_compile(
     if !c.present() {
         return;
     }
-    let Ok((list, theme)) = read(cx, root_id, main_rel) else {
-        return;
-    };
-    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
-    let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
-    let map = entries(&want, &guards, say);
+    let (list, theme) = (paper.list(), &paper.theme);
+    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
+    let map = entries(&want, &paper.guards, say);
     let job = job_of(&o.main_file);
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
         say(format!("posters: {e}"));
@@ -816,11 +814,12 @@ pub fn cached_poster(
     main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
+    users: &BTreeMap<String, Users>,
 ) -> Option<PathBuf> {
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, _) = keyed(cx, root_id, main_rel, w, theme).ok()? else {
+    let Keyed::Key(key, _) = keyed(cx, root_id, main_rel, w, theme, users).ok()? else {
         return None;
     };
     let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
@@ -854,11 +853,13 @@ pub(crate) fn custom_key_now(
     main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
+    users: &BTreeMap<String, Users>,
 ) -> Option<(String, String)> {
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, Some(snap)) = custom_keyed(cx, root_id, main_rel, w, theme).ok()? else {
+    let Keyed::Key(key, Some(snap)) = custom_keyed(cx, root_id, main_rel, w, theme, users).ok()?
+    else {
         return None;
     };
     Some((key, snap.digest))

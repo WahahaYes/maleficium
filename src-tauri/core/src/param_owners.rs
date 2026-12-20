@@ -24,7 +24,6 @@ use crate::runtimes::{OptionType, ParamSpec, RuntimeManifest, SelectionKind};
 use crate::widgets::Widget;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use typed_path::Utf8UnixPath;
 
 /// How a widget's runtime stands.
 pub enum Runs<'a> {
@@ -214,23 +213,20 @@ fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<Val
     Ok(e)
 }
 
-/// The last compile's binds settled over the runtimes this project installs
-/// (built-ins, and custom ones read without approval; one not installed may
-/// own anything it binds): what the export would refuse, naming the widget
-/// first in the message, or `None`. A document without widgets, or not yet
-/// compiled, has nothing to check.
+/// The compiled `paper`'s binds settled over the runtimes this project
+/// installs (built-ins, and custom ones read without approval; one not
+/// installed may own anything it binds): what the export would refuse,
+/// naming the widget first in the message, or `None`. A paper without
+/// binds has nothing to check.
 pub fn check_compiled(
     cx: &crate::Core,
     root_id: &str,
-    main_rel: &Utf8UnixPath,
+    paper: &crate::widgets::Paper,
 ) -> Option<(String, String)> {
-    let (list, _) = crate::widgets::read(cx, root_id, main_rel).ok()?;
+    let list = paper.list();
     if list.widgets.iter().all(|w| w.binds.is_empty()) {
         return None;
     }
-    let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
-    let text = std::fs::read_to_string(crate::widgets::sidecar_file(&o)).ok()?;
-    let paper = crate::widgets::parse_sidecar(&text).ok()?.params;
     let users = crate::widget_approval::runtime_users(&list.widgets);
     let manifests: Vec<Option<RuntimeManifest>> = list
         .widgets
@@ -257,7 +253,7 @@ pub fn check_compiled(
             None => (w, Runs::Unknown),
         })
         .collect();
-    let why = settle(&runs, &paper).err()?;
+    let why = settle(&runs, &paper.params).err()?;
     let id = list
         .widgets
         .iter()

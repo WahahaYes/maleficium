@@ -1,6 +1,7 @@
-//! The typed widget list of one compiled main file: the sidecar
-//! `maleficium-interactive.sty` leaves in the outdir (what each widget is)
-//! joined with the named annotations in the compiled PDF (where each one
+//! One compiled main file as a [`Paper`]: the sidecar
+//! `maleficium-interactive.sty` leaves in the outdir (each widget, the live
+//! equations, the theme, the reader flags and head), parsed once and joined
+//! with the named annotations in the compiled PDF (where each widget
 //! sits). Neither half is trusted alone: an id on one side only means the
 //! pair is stale or broken, and that is an error, never a shorter list.
 //!
@@ -258,27 +259,6 @@ pub struct WidgetList {
     pub widgets: Vec<Widget>,
 }
 
-/// One parsed `widget|...` line, before the PDF supplies page and rect.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Record {
-    pub id: String,
-    pub kind: WidgetType,
-    pub runtime: Option<String>,
-    pub label: Option<String>,
-    pub figure: Option<String>,
-    pub theme: String,
-    pub poster: Option<String>,
-    pub sources: Vec<WidgetSource>,
-    pub options: Vec<WidgetOption>,
-    pub alt: String,
-    /// From the widget's `plate|` line, `#RRGGBB`.
-    pub plate: Option<String>,
-    /// From the widget's `line|` line, in points.
-    pub line_width: Option<f64>,
-    /// From the widget's `bind|` lines, in order.
-    pub binds: Vec<WidgetBind>,
-}
-
 fn opt(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
@@ -321,7 +301,7 @@ fn pairs(field: &str, what: &str, id: &str) -> Result<Vec<(String, String)>, Str
 /// keys. Its poster is
 /// optional: an approved runtime may propose one, else the pdf shows the
 /// mapped auto-poster or a placeholder.
-fn check_custom(r: &Record) -> Result<(), String> {
+fn check_custom(r: &Widget) -> Result<(), String> {
     let id = &r.id;
     let fail = |e: String| Err(format!("widget {id}: {e}"));
     let Some(runtime) = &r.runtime else {
@@ -355,18 +335,151 @@ fn check_custom(r: &Record) -> Result<(), String> {
     Ok(())
 }
 
-/// A parsed sidecar: the widget records, the live equations and the
-/// document params in document order, and the theme the package recorded
-/// (None from a sidecar without theme lines).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Sidecar {
-    pub records: Vec<Record>,
-    pub equations: Vec<crate::liveeq::Equation>,
-    pub params: Vec<crate::liveeq::Param>,
-    pub theme: Option<crate::theme::Theme>,
+/// Where the reader puts the contents list (`paper.reader.contents`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Contents {
+    /// Beside the text when `<main>` has room, in the text after the
+    /// abstract otherwise.
+    #[default]
+    Left,
+    /// Like `Left`, but the text keeps the centre of `<main>` and the list
+    /// hangs in the margin to its left.
+    Margin,
+    /// In the text, under the title block and before the abstract.
+    Top,
+    /// In the text, after the abstract.
+    Inline,
+    /// No contents list: the nav is not emitted.
+    Off,
 }
 
-pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
+impl Contents {
+    const ALL: [Contents; 5] = [
+        Contents::Left,
+        Contents::Margin,
+        Contents::Top,
+        Contents::Inline,
+        Contents::Off,
+    ];
+
+    /// The sidecar and manifest token.
+    pub fn token(self) -> &'static str {
+        match self {
+            Contents::Left => "left",
+            Contents::Margin => "margin",
+            Contents::Top => "top",
+            Contents::Inline => "inline",
+            Contents::Off => "off",
+        }
+    }
+}
+
+/// The article column width (`paper.reader.measure`): closed tokens only,
+/// so no author string ever reaches CSS. `Default` is the theme's
+/// `--m-measure` (`68ch`) and needs no override.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Measure {
+    Narrow,
+    #[default]
+    Default,
+    Wide,
+    /// The whole window, less the page gutters.
+    Full,
+}
+
+impl Measure {
+    const ALL: [Measure; 4] = [
+        Measure::Narrow,
+        Measure::Default,
+        Measure::Wide,
+        Measure::Full,
+    ];
+
+    /// The sidecar and manifest token.
+    pub fn token(self) -> &'static str {
+        match self {
+            Measure::Narrow => "narrow",
+            Measure::Default => "default",
+            Measure::Wide => "wide",
+            Measure::Full => "full",
+        }
+    }
+
+    /// The `--m-measure` override the reader page writes for the token, or
+    /// `None` when the theme's own value (`68ch`) is the default.
+    pub fn width(self) -> Option<&'static str> {
+        match self {
+            Measure::Narrow => Some("56ch"),
+            Measure::Default => None,
+            Measure::Wide => Some("80ch"),
+            Measure::Full => Some("100%"),
+        }
+    }
+}
+
+/// The document's reader settings, from its `reader|` lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReaderFlags {
+    pub contents: Contents,
+    pub measure: Measure,
+}
+
+/// The reader page's head as the document gives it, from its `meta|`
+/// lines: each argument as TeX wrote it, absent when not given.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Meta {
+    pub description: Option<String>,
+    pub language: Option<String>,
+    pub canonical: Option<String>,
+}
+
+/// One compiled paper: its sidecar, parsed once, joined with the named
+/// annotations of its pdf.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paper {
+    /// In document (sidecar) order.
+    pub widgets: Vec<Widget>,
+    pub equations: Vec<crate::liveeq::Equation>,
+    pub params: Vec<crate::liveeq::Param>,
+    /// The recorded theme, or [`Theme::house`](crate::theme::Theme::house)
+    /// when the sidecar records none.
+    pub theme: crate::theme::Theme,
+    pub reader: ReaderFlags,
+    pub meta: Meta,
+    /// Each widget's record as the package wrote it, runtime, sources and
+    /// options joined by `|`, by id: the guard a poster map entry carries,
+    /// so the package uses a cached poster only for the exact record it was
+    /// rendered from.
+    pub guards: BTreeMap<String, String>,
+}
+
+impl Paper {
+    /// Parses a `<jobname>.mfw` sidecar and joins its widgets with the
+    /// `/NM (mfw:<id>)` annotations of `pdf`: an id on one side only is an
+    /// error. Without a pdf the widgets keep page 0 and an empty rect.
+    pub fn parse(text: &str, pdf: Option<Vec<u8>>) -> Result<Paper, String> {
+        let mut paper = parse_sidecar(text)?;
+        if let Some(pdf) = pdf {
+            place(&mut paper.widgets, marks(pdf)?)?;
+        }
+        Ok(paper)
+    }
+
+    /// The widgets in reading order: page, then top to bottom, then left
+    /// to right.
+    pub fn list(&self) -> WidgetList {
+        let mut widgets = self.widgets.clone();
+        widgets.sort_by(|a, b| {
+            a.page
+                .cmp(&b.page)
+                .then(b.rect.y1.total_cmp(&a.rect.y1))
+                .then(a.rect.x0.total_cmp(&b.rect.x0))
+        });
+        WidgetList { widgets }
+    }
+}
+
+fn parse_sidecar(text: &str) -> Result<Paper, String> {
     let mut lines = text.lines();
     match lines.next() {
         Some(SIDECAR_HEADER) => {}
@@ -377,11 +490,14 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
             ));
         }
     }
-    let mut out: Vec<Record> = Vec::new();
+    let mut out: Vec<Widget> = Vec::new();
     let mut equations = Vec::new();
     let mut params = Vec::new();
     let mut theme = crate::theme::Lines::default();
     let mut style: Option<String> = None;
+    let mut reader = ReaderFlags::default();
+    let mut meta = Meta::default();
+    let mut guards = BTreeMap::new();
     for (n, line) in lines.enumerate() {
         let n = n + 2;
         if line.trim().is_empty() {
@@ -394,6 +510,48 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         if f[0] == "theme" {
             theme.add(n, &f[1..])?;
+            continue;
+        }
+        if f[0] == "reader" {
+            // `reader|contents|<token>` or `reader|measure|<token>`.
+            let bad = || {
+                format!(
+                    "widget sidecar line {n}: a reader record names contents or measure and its value"
+                )
+            };
+            let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
+            match f[1] {
+                "contents" => {
+                    reader.contents = Contents::ALL
+                        .into_iter()
+                        .find(|c| c.token() == *value)
+                        .ok_or_else(bad)?;
+                }
+                "measure" => {
+                    reader.measure = Measure::ALL
+                        .into_iter()
+                        .find(|m| m.token() == *value)
+                        .ok_or_else(bad)?;
+                }
+                _ => return Err(bad()),
+            }
+            continue;
+        }
+        if f[0] == "meta" {
+            // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
+            // `\detokenize` doubles a `#`, so `##` reads as one.
+            let mut kv = line.splitn(3, '|').skip(1);
+            let slot = match kv.next() {
+                Some("description") => &mut meta.description,
+                Some("language") => &mut meta.language,
+                Some("canonical") => &mut meta.canonical,
+                _ => {
+                    return Err(format!(
+                        "widget sidecar line {n}: a meta record names description, language or canonical"
+                    ));
+                }
+            };
+            *slot = kv.next().map(|v| v.replace("##", "#"));
             continue;
         }
         if f[0] == "plate" {
@@ -547,7 +705,8 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         if f[10].trim().is_empty() {
             return Err(format!("widget {id}: the sidecar records no alt text"));
         }
-        let record = Record {
+        guards.insert(id.to_string(), format!("{}|{}|{}", f[3], f[8], f[9]));
+        let record = Widget {
             id: id.to_string(),
             kind,
             runtime: opt(f[3]),
@@ -577,6 +736,13 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
                 })
                 .collect::<Result<_, _>>()?,
             alt: f[10].to_string(),
+            page: 0,
+            rect: WidgetRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 0.0,
+                y1: 0.0,
+            },
             plate: None,
             line_width: None,
             binds: Vec::new(),
@@ -593,25 +759,18 @@ pub fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         }
         out.push(record);
     }
-    let theme = match (theme.finish()?, style) {
-        (Some(mut t), style) => {
-            t.style = style;
-            Some(t)
-        }
-        (None, Some(style)) => {
-            let mut t = crate::theme::Theme::house();
-            t.style = Some(style);
-            Some(t)
-        }
-        (None, None) => None,
-    };
+    let mut theme = theme.finish()?.unwrap_or_else(crate::theme::Theme::house);
+    theme.style = style;
     let ids: Vec<&str> = out.iter().map(|r| r.id.as_str()).collect();
     crate::liveeq::check_all(&equations, &ids)?;
-    Ok(Sidecar {
-        records: out,
+    Ok(Paper {
+        widgets: out,
         equations,
         params,
         theme,
+        reader,
+        meta,
+        guards,
     })
 }
 
@@ -670,16 +829,14 @@ fn marks(bytes: Vec<u8>) -> Result<Vec<Mark>, String> {
     Ok(out)
 }
 
-/// Join sidecar records with annotation marks. Pure, so the stale cases pin
-/// without a project.
-fn join(records: Vec<Record>, marks: Vec<Mark>) -> Result<Vec<(Record, Mark)>, String> {
+/// Gives each widget the page and rect of its annotation mark.
+fn place(widgets: &mut [Widget], marks: Vec<Mark>) -> Result<(), String> {
     let mut by_id: BTreeMap<String, Mark> = marks.into_iter().map(|m| (m.id.clone(), m)).collect();
     let mut missing = Vec::new();
-    let mut joined = Vec::new();
-    for r in records {
-        match by_id.remove(&r.id) {
-            Some(m) => joined.push((r, m)),
-            None => missing.push(r.id),
+    for w in widgets.iter_mut() {
+        match by_id.remove(&w.id) {
+            Some(m) => (w.page, w.rect) = (m.page, m.rect),
+            None => missing.push(w.id.clone()),
         }
     }
     let orphans: Vec<String> = by_id.into_keys().collect();
@@ -702,7 +859,7 @@ fn join(records: Vec<Record>, marks: Vec<Mark>) -> Result<Vec<(Record, Mark)>, S
             parts.join("; ")
         ));
     }
-    Ok(joined)
+    Ok(())
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
@@ -713,13 +870,10 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
     ))
 }
 
-/// The widgets of `main_rel`'s last compile. Fails when the document was
-/// never compiled, when the sidecar is unreadable or malformed, when the
-/// PDF carries widgets its sidecar does not (or the reverse), and when a
-/// widget's bundle manifest is invalid. A compile of a document without
-/// widgets leaves neither sidecar nor annotations and lists nothing.
+/// The widgets of `main_rel`'s last compile, in reading order (see
+/// [`read`]).
 pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
-    read(cx, root_id, main_rel).map(|(list, _)| list)
+    read(cx, root_id, main_rel).map(|p| p.list())
 }
 
 /// [`widgets`] as a reader sees them: a custom widget's primary source is
@@ -758,90 +912,41 @@ pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widge
     Ok(list)
 }
 
-/// [`widgets`] and the theme of the same compile, from one read of the
-/// sidecar: its theme record, or [`Theme::house`](crate::theme::Theme::house)
-/// when the compile recorded none (the document does not use the package),
-/// with the reader stylesheet's tokens on top
-/// ([`crate::reader_style::tokens`]).
-pub fn read(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Result<(WidgetList, crate::theme::Theme), String> {
+/// The paper of `main_rel`'s last compile, its html folders made
+/// root-relative and its theme with the reader stylesheet's tokens on top
+/// ([`crate::reader_style::tokens`]). Fails when the document was never
+/// compiled, when the sidecar is unreadable or malformed, and when the pdf
+/// carries widgets its sidecar does not (or the reverse). A compile of a
+/// document without the package leaves neither sidecar nor annotations: an
+/// empty paper.
+pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
-    let pdf_path = o.outdir.join(&o.pdf_name);
-    let bytes = std::fs::read(&pdf_path)
+    let pdf = std::fs::read(o.outdir.join(&o.pdf_name))
         .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
-    let found = marks(bytes).map_err(|e| format!("{main_rel}: {e}"))?;
-
-    let sidecar_path = sidecar_file(&o);
-    let sidecar = match std::fs::read_to_string(&sidecar_path) {
-        Ok(text) => parse_sidecar(&text).map_err(|e| format!("{main_rel}: {e}"))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if found.is_empty() {
-                return Ok((
-                    WidgetList {
-                        widgets: Vec::new(),
-                    },
-                    crate::theme::Theme::house(),
-                ));
-            }
-            return Err(format!(
-                "{main_rel}: the pdf carries widget annotations ({}) but the compile left no widget sidecar; recompile the document",
-                found
-                    .iter()
-                    .map(|m| m.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
+    let text = match std::fs::read_to_string(sidecar_file(&o)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SIDECAR_HEADER.to_string(),
         Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
     };
-
+    let mut paper = Paper::parse(&text, Some(pdf)).map_err(|e| format!("{main_rel}: {e}"))?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    let mut out = Vec::new();
-    let mut theme = sidecar.theme.unwrap_or_else(crate::theme::Theme::house);
     // The reader stylesheet's tokens reach the widgets and their posters as
     // they reach the page; one the page refuses changes nothing here either.
-    if let Some(style) = theme.style.clone()
+    if let Some(style) = paper.theme.style.clone()
         && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
     {
-        theme = theme.restyled(&crate::reader_style::tokens(&css));
+        paper.theme = paper.theme.restyled(&crate::reader_style::tokens(&css));
     }
-    for (r, m) in join(sidecar.records, found).map_err(|e| format!("{main_rel}: {e}"))? {
-        let runtime = match r.runtime.as_deref().and_then(crate::runtimes::html_folder) {
-            Some(folder) => Some(format!(
+    for w in &mut paper.widgets {
+        if let Some(folder) = w.runtime.as_deref().and_then(crate::runtimes::html_folder) {
+            w.runtime = Some(format!(
                 "{}{}",
                 crate::runtimes::HTML_PREFIX,
                 html_root_relative(main_dir_rel, folder)
-            )),
-            None => r.runtime,
-        };
-        out.push(Widget {
-            id: r.id,
-            kind: r.kind,
-            runtime,
-            label: r.label,
-            figure: r.figure,
-            theme: r.theme,
-            poster: r.poster,
-            sources: r.sources,
-            options: r.options,
-            alt: r.alt,
-            page: m.page,
-            rect: m.rect,
-            plate: r.plate,
-            line_width: r.line_width,
-            binds: r.binds,
-        });
+            ));
+        }
     }
-    out.sort_by(|a, b| {
-        a.page
-            .cmp(&b.page)
-            .then(b.rect.y1.total_cmp(&a.rect.y1))
-            .then(a.rect.x0.total_cmp(&b.rect.x0))
-    });
-    Ok((WidgetList { widgets: out }, theme))
+    Ok(paper)
 }
 
 /// An html folder as the document names it (relative to the main file's
@@ -868,35 +973,6 @@ fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
     } else {
         path.join("/")
     }
-}
-
-/// Each widget's sidecar record as the package wrote it, runtime, sources
-/// and options joined by `|`, by id: the guard a poster map entry carries,
-/// so the package uses a cached poster only for the exact record it was
-/// rendered from. Empty when the document was never compiled or records
-/// no widgets.
-pub(crate) fn sidecar_guards(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-) -> Result<BTreeMap<String, String>, String> {
-    let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
-    let path = sidecar_file(&o);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
-    };
-    Ok(guards_of(&text))
-}
-
-fn guards_of(text: &str) -> BTreeMap<String, String> {
-    text.lines()
-        .skip(1)
-        .map(|l| l.split('|').collect::<Vec<_>>())
-        .filter(|f| f.len() == SIDECAR_FIELDS && f[0] == "widget")
-        .map(|f| (f[1].to_string(), format!("{}|{}|{}", f[3], f[8], f[9])))
-        .collect()
 }
 
 /// The bus event for one `widgets` call, shared by the adapters that log it.

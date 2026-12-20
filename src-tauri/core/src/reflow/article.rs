@@ -132,8 +132,8 @@ pub struct Input<'a> {
     pub mode: figures::Mode,
     /// `\graphicspath` entries, relative to `root`.
     pub graphics_paths: Vec<String>,
-    /// The `<jobname>.mfw` sidecar text, absent when the compile left none.
-    pub sidecar: Option<&'a str>,
+    /// The compiled paper: its widgets, live equations and document params.
+    pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
     /// The page title, shown when the article has none of its own.
     pub title: &'a str,
@@ -245,11 +245,8 @@ pub fn build(input: Input) -> Result<Article, String> {
     let embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
-    let joined = match input.sidecar {
-        Some(text) => join::join_sidecar(&embedded.html, text),
-        None => join::join(&embedded.html, Vec::new()),
-    }
-    .and_then(|j| join::apply(&embedded.html, &j).map(|html| (html, j)));
+    let joined = join::join(&embedded.html, &input.paper.widgets)
+        .and_then(|j| join::apply(&embedded.html, &j).map(|html| (html, j)));
     let (mut html, joined) = match joined {
         Ok(ok) => ok,
         Err(e) => {
@@ -261,7 +258,7 @@ pub fn build(input: Input) -> Result<Article, String> {
     // Step 4: markers to mount units, before any comment is dropped.
     let mut placed: HashSet<&str> = HashSet::new();
     for j in &joined {
-        let Some(m) = input.mounts.iter().find(|m| m.id == j.record.id) else {
+        let Some(m) = input.mounts.iter().find(|m| m.id == j.id) else {
             continue;
         };
         let marker = join::mount_marker(m.id);
@@ -276,21 +273,15 @@ pub fn build(input: Input) -> Result<Article, String> {
         .filter(|m| !placed.contains(m.id))
         .collect();
 
-    // Live equations and document params: the values the PDF typeset,
-    // from the sidecar.
-    let (equations, params) = input
-        .sidecar
-        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| (s.equations, s.params))
-        .unwrap_or_default();
-    html = match equations::apply(&html, &equations) {
+    // Live equations and document params: the values the PDF typeset.
+    html = match equations::apply(&html, &input.paper.equations) {
         Ok(html) => html,
         Err((html, why)) => {
             issues.push(Issue::Equations(why));
             html
         }
     };
-    html = match docparams::apply(&html, &params) {
+    html = match docparams::apply(&html, &input.paper.params) {
         Ok(html) => html,
         Err((html, why)) => {
             issues.push(Issue::Params(why));
