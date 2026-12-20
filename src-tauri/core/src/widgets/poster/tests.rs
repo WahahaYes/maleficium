@@ -9,6 +9,11 @@ const SPEC: &[u8] =
     include_bytes!("../../../../../e2e/fixtures/interactive/charts/ablation.vl.json");
 const CLIP: &[u8] = include_bytes!("../../../../../e2e/fixtures/interactive/media/clip.mp4");
 
+/// The runtime users of `main.tex`'s widgets.
+fn users_of(cx: &Core, id: &str) -> std::collections::BTreeMap<String, widget_approval::Users> {
+    widget_approval::runtime_users(&widgets(cx, id, main_tex()).unwrap().widgets)
+}
+
 fn main_tex() -> &'static Utf8UnixPath {
     Utf8UnixPath::new("main.tex")
 }
@@ -56,9 +61,10 @@ fn prepared(
     id: &str,
     widget: &str,
 ) -> Result<Result<Vec<PosterJob>, ApprovalRequired>, String> {
-    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let paper = crate::widgets::read(cx, id, main_tex())?;
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
-    match cache::keyed(cx, id, main_tex(), w, &theme)? {
+    match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
@@ -68,7 +74,8 @@ fn prepared(
 
 /// A built-in widget's jobs, under a stand-in key.
 fn builtin_jobs(cx: &Core, id: &str, widget: &str) -> Result<Vec<PosterJob>, String> {
-    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let paper = crate::widgets::read(cx, id, main_tex())?;
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     jobs(cx, id, main_tex(), (w, &theme), "k", None)
 }
@@ -389,7 +396,7 @@ fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
 #[test]
 fn a_poster_renders_with_the_papers_light_tokens() {
     let cream = include_str!("../../../testdata/theme/cream-times.mfw");
-    let theme = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let theme = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     let t = poster_tokens(&theme);
     assert_eq!(
         t["--m-figure-bg"], "#FFF8E7",
@@ -547,9 +554,11 @@ fn an_edit_after_approval_stops_rendering_until_it_is_approved_again() {
 fn the_jobs_run_the_snapshot_it_was_judged_on() {
     let h = Html::new("html-snapshot");
     h.approve();
-    let (list, theme) = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
+    let paper = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
-    let cache::Keyed::Key(key, judged) = cache::keyed(&h.cx, &h.id, main_tex(), w, &theme).unwrap()
+    let cache::Keyed::Key(key, judged) =
+        cache::keyed(&h.cx, &h.id, main_tex(), w, &theme, &users_of(&h.cx, &h.id)).unwrap()
     else {
         panic!("approved, keyed");
     };

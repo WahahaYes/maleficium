@@ -19,16 +19,11 @@
 // Macros of the .sty and what they become here:
 //   \interactive, \interactiveruntime   placeholder, arguments read
 //                       verbatim and dropped (custom: any runtime's widget)
-//   \maleficiumcontents{left|margin|top|inline|off}  one empty flag marker per call:
-//                       <ltx:text class="m-flag m-flag-contents-left|margin|top|inline|off"/>
-//   \maleficiummeasure{narrow|default|wide|full}  one empty flag marker per call:
-//                       <ltx:text class="m-flag m-flag-measure-*"/>
 //   \maleficiumtheme, \maleficiumsetup,
-//   \maleficiumreaderstyle   no output (their keys are
-//                       consumed, never surfaced in the article)
+//   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
 //   \maleficiumdescription, \maleficiumlanguage,
-//   \maleficiumcanonical   no output (the exporter reads them from the
-//                       source for the reader page's head)
+//   \maleficiumcanonical   no output (the PDF compile records them in the
+//                       sidecar; the article never shows them)
 //   \mfwSlash           no output (the PDF's brand mark)
 //   liveequation(*)     equation (displaymath), options dropped
 //   \maleficiumparam    in math, one number token <mn class="m-param m-param-NAME">,
@@ -47,11 +42,6 @@
 // core/src/reflow/equations.rs). It also rewrites the alttext, which holds
 // these macros' expansions: \mathrm{\mfwleqtok{NAME}{X}} and
 // \mathrm{\mfwleqres}. \mathrm keeps the numbers upright.
-// A flag marker is the reader-flag analog of a widget placeholder: one empty
-// element, the value riding in a closed class token (`ltx:text` takes no
-// value attributes). The PDF compile already rejected anything outside the
-// closed sets, so anything else here is a conversion error, never an open
-// class token. The exporter joins the markers in document order.
 // The package's colors are defined so \textcolor{mfwaccent} still works.
 //
 // Packages: the .sty loads graphicx, xcolor and keyval, and hyperref when the
@@ -70,8 +60,9 @@ RawTeX("\\definecolor{mfwaccent}{HTML}{5B2A86}\\definecolor{mfwink}{HTML}{1E1B24
 
 DefMacro("\\maleficiumtheme Semiverbatim", |x| "");
 DefMacro("\\maleficiumsetup Semiverbatim", |x| "");
-// The reader stylesheet rides the sidecar (a style line), never the article.
 DefMacro("\\maleficiumreaderstyle Semiverbatim", |x| "");
+DefMacro("\\maleficiumcontents Semiverbatim", |x| "");
+DefMacro("\\maleficiummeasure Semiverbatim", |x| "");
 DefMacro("\\maleficiumdescription Semiverbatim", |x| "");
 DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
@@ -79,28 +70,6 @@ DefMacro("\\mfwSlash", || "");
 
 DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
 DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
-
-DefConstructor("\\maleficiumcontents Semiverbatim", |document, v| {
-  let s = ToString(v);
-  if s == "left" || s == "margin" || s == "top" || s == "inline" || s == "off" {
-    document.openElement("ltx:text");
-    document.setAttribute("class", "m-flag m-flag-contents-" + s);
-    document.closeElement("ltx:text");
-  } else {
-    Error("maleficium", "maleficiumcontents", "contents flag `" + s + "' must be left, margin, top, inline or off");
-  }
-});
-
-DefConstructor("\\maleficiummeasure Semiverbatim", |document, v| {
-  let s = ToString(v);
-  if s == "narrow" || s == "default" || s == "wide" || s == "full" {
-    document.openElement("ltx:text");
-    document.setAttribute("class", "m-flag m-flag-measure-" + s);
-    document.closeElement("ltx:text");
-  } else {
-    Error("maleficium", "maleficiummeasure", "measure flag `" + s + "' must be narrow, default, wide or full");
-  }
-});
 
 DefConstructor("\\mfwleqtok Semiverbatim Semiverbatim", "<ltx:XMTok role=\"NUMBER\" meaning=\"#2\" class=\"m-param m-param-#1\">#2</ltx:XMTok>");
 DefConstructor("\\mfwleqres", "<ltx:XMTok role=\"NUMBER\" meaning=\"0\" class=\"m-result\">0</ltx:XMTok>");

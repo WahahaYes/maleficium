@@ -15,8 +15,8 @@
 //! mounts lazily: its poster stands until the figure nears the screen while
 //! the page is visible, and only then does its frame get its document.
 
-use super::flags::Measure;
 use super::fold;
+use crate::widgets::Measure;
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");

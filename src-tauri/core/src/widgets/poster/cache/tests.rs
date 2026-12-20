@@ -1,4 +1,5 @@
 use super::*;
+use crate::widgets::widgets;
 
 const REAL_PDF: &[u8] = include_bytes!("../../../../testdata/interactive/main.pdf");
 const REAL_SIDECAR: &str = include_str!("../../../../testdata/interactive/main.mfw");
@@ -102,10 +103,24 @@ fn run_before(cx: &Core, id: &str) -> Vec<String> {
 
 fn run_after(cx: &Core, id: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    after_compile(cx, id, Utf8UnixPath::new("main.tex"), &mut |l| {
-        lines.push(l)
-    });
+    after_compile(
+        cx,
+        id,
+        Utf8UnixPath::new("main.tex"),
+        &paper_of(cx, id),
+        &mut |l| lines.push(l),
+    );
     lines
+}
+
+/// The compiled paper of `main.tex`.
+fn paper_of(cx: &Core, id: &str) -> crate::widgets::Paper {
+    read(cx, id, Utf8UnixPath::new("main.tex")).unwrap()
+}
+
+/// The runtime users of `main.tex`'s widgets.
+fn users_of(cx: &Core, id: &str) -> BTreeMap<String, Users> {
+    widget_approval::runtime_users(&paper_of(cx, id).widgets)
 }
 
 fn base() -> (Vec<(String, String)>, Vec<KeySource>) {
@@ -558,7 +573,8 @@ fn cached_poster_names_the_file_only_once_it_exists() {
             &id,
             Utf8UnixPath::new("main.tex"),
             mesh,
-            &Theme::house()
+            &Theme::house(),
+            &users_of(cx, &id)
         )
         .is_none()
     );
@@ -569,6 +585,7 @@ fn cached_poster_names_the_file_only_once_it_exists() {
         Utf8UnixPath::new("main.tex"),
         mesh,
         &Theme::house(),
+        &users_of(cx, &id),
     )
     .unwrap();
     assert!(p.ends_with(format!(
@@ -581,7 +598,8 @@ fn cached_poster_names_the_file_only_once_it_exists() {
             &id,
             Utf8UnixPath::new("main.tex"),
             demo,
-            &Theme::house()
+            &Theme::house(),
+            &users_of(cx, &id)
         )
         .is_none()
     );
@@ -624,7 +642,8 @@ fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/runtimes/hang@1"),
         &root.join("runtimes/hang@1"),
     );
-    let (list, theme) = read(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let paper = read(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == "fig-chart").unwrap();
     let users = widget_approval::runtime_users(&list.widgets)
         .remove("hang@1")
@@ -643,8 +662,15 @@ fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
             decision: widget_approval::RuntimeDecision::Approved,
         })
         .unwrap();
-    let Keyed::Key(key, judged) = keyed(cx, &id, Utf8UnixPath::new("main.tex"), w, &theme).unwrap()
-    else {
+    let Keyed::Key(key, judged) = keyed(
+        cx,
+        &id,
+        Utf8UnixPath::new("main.tex"),
+        w,
+        &theme,
+        &users_of(cx, &id),
+    )
+    .unwrap() else {
         panic!("approved, keyed");
     };
     let mut jobs = super::super::jobs(
@@ -767,7 +793,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
         "{lines:?}"
     );
     assert!(!rendered(&lines).contains(&"fig-demo".to_string()));
-    let needed = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
+    let needed = approvals_needed(cx, &id, &paper_of(cx, &id));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(
@@ -781,7 +807,8 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
             &id,
             Utf8UnixPath::new("main.tex"),
             &demo_w(),
-            &Theme::house()
+            &Theme::house(),
+            &users_of(cx, &id)
         )
         .is_none()
     );
@@ -797,7 +824,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     );
     assert!(mapped());
     assert!(
-        approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty(),
+        approvals_needed(cx, &id, &paper_of(cx, &id)).is_empty(),
         "an approved widget asks nothing"
     );
     let png = cached_poster(
@@ -806,6 +833,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
         Utf8UnixPath::new("main.tex"),
         &demo_w(),
         &Theme::house(),
+        &users_of(cx, &id),
     )
     .unwrap();
     assert!(png.is_file());
@@ -822,7 +850,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     );
     assert_eq!(runs(&root), n, "nothing more ran");
     assert_eq!(
-        approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"))[0].cause,
+        approvals_needed(cx, &id, &paper_of(cx, &id))[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
     assert!(png.is_file(), "the old poster is still there");
@@ -833,14 +861,19 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
             &id,
             Utf8UnixPath::new("main.tex"),
             &demo_w(),
-            &Theme::house()
+            &Theme::house(),
+            &users_of(cx, &id)
         )
         .is_none()
     );
     let mut lines = Vec::new();
-    after_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
-        lines.push(l)
-    });
+    after_compile(
+        cx,
+        &id,
+        Utf8UnixPath::new("main.tex"),
+        &paper_of(cx, &id),
+        &mut |l| lines.push(l),
+    );
     assert!(!mapped(), "{lines:?}");
 
     // Edited back to the approved bytes: the same key again, mapped again
@@ -865,7 +898,7 @@ fn an_html_folder_with_its_own_poster_still_asks_for_approval() {
     let cx = &Core::with_dirs(private_dirs("html-explicit"));
     // The real sidecar: the demo keeps poster=figures/demo.png.
     let (id, root) = project(cx, "html-explicit");
-    let needed = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
+    let needed = approvals_needed(cx, &id, &paper_of(cx, &id));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
     assert_eq!(needed[0].path, "widgets/demo");
@@ -874,9 +907,9 @@ fn an_html_folder_with_its_own_poster_still_asks_for_approval() {
         maleficium_events::WidgetApprovalCause::NeverApproved
     );
     decide_html(cx, &id, widget_approval::RuntimeDecision::Approved);
-    assert!(approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty());
+    assert!(approvals_needed(cx, &id, &paper_of(cx, &id)).is_empty());
     std::fs::write(root.join("widgets/demo/index.html"), "<p>edited</p>").unwrap();
-    let again = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
+    let again = approvals_needed(cx, &id, &paper_of(cx, &id));
     assert_eq!(
         again[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
@@ -910,7 +943,7 @@ fn a_widgets_key_follows_the_papers_theme() {
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let cream = include_str!("../../../../testdata/theme/cream-times.mfw");
-    let cream = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let cream = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     assert_ne!(
         poster_key(
             cx,
@@ -1020,6 +1053,7 @@ fn custom_key(c: &(Core, String, PathBuf), theme: &Theme) -> Option<(String, Str
         Utf8UnixPath::new("main.tex"),
         &custom_widget(c),
         theme,
+        &users_of(&c.0, &c.1),
     )
 }
 
@@ -1071,7 +1105,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     );
     // A new page colour renders a new poster.
     let cream = include_str!("../../../../testdata/theme/cream-times.mfw");
-    let cream = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let cream = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     assert_ne!(custom_key(&c, &cream).unwrap().0, k0, "theme");
     // New bound options name a poster that does not exist yet (the runtime
     // is untouched, so this stays approved).

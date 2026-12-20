@@ -1,5 +1,5 @@
 use super::*;
-use crate::widgets::parse_sidecar;
+use crate::widgets::Paper;
 
 /// The engine's conversion of two live equations (liveequation with a
 /// declared k, liveequation* with a result before x and x repeated), from
@@ -15,7 +15,7 @@ result|eq-2|1|2|-0.25|ln(x)-0.25
 ";
 
 fn eqs(sidecar: &str) -> Vec<Equation> {
-    parse_sidecar(sidecar).unwrap().equations
+    Paper::parse(sidecar, None).unwrap().equations
 }
 
 #[test]
