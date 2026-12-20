@@ -10,7 +10,6 @@
     "model": {
       "primary": true,
       "required": true,
-      "extensions": ["glb"],
       "description": "The model, as glTF binary."
     }
   },

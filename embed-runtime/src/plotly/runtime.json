@@ -10,7 +10,6 @@
     "figure": {
       "primary": true,
       "required": true,
-      "extensions": ["json"],
       "description": "The figure: an object with data and, optionally, layout."
     }
   },

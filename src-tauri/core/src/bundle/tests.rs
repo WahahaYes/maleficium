@@ -2003,20 +2003,6 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         // The compile's diagnostics and widget check say the same first.
         assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     }
-    let c = custom_project(
-        "rt-bind-ext",
-        &HEAT_LINE.replace("data/grid.csv", "data/results.json"),
-    );
-    let e = c
-        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
-        .unwrap_err();
-    assert!(
-        e.contains(
-            "source data: `data/results.json` has extension `.json`; runtime heatmap@1 accepts .csv"
-        ),
-        "{e}"
-    );
-    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
 }
 
 /// What the compile's diagnostics and widget check report for `c`.

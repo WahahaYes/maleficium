@@ -10,7 +10,6 @@
     "thumbnail": {
       "primary": true,
       "required": true,
-      "extensions": ["png", "jpg", "jpeg", "webp"],
       "description": "The picture shown until a click: nothing loads from YouTube before."
     }
   },

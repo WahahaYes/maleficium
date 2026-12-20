@@ -9,7 +9,6 @@
     "greeting": {
       "primary": true,
       "required": true,
-      "extensions": ["txt"],
       "description": "The bubble's opening line, plain text."
     }
   },

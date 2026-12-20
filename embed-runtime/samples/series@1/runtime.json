@@ -9,7 +9,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "The series, one number per line."
     }
   },

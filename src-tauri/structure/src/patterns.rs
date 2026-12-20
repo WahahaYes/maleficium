@@ -204,8 +204,6 @@ patterns! {
     RUNTIME_ROLE = r"^[a-z][a-z0-9]{0,15}$";
     /// A parameter key: lowercase, up to 24 characters.
     RUNTIME_KEY = r"^[a-z][a-z0-9]{0,23}$";
-    /// A file extension: lowercase, up to 10 characters.
-    RUNTIME_EXTENSION = r"^[a-z0-9]{1,10}$";
     /// A relative package path of plain segments.
     PACKAGE_PATH = r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$";
     /// A vendored package name (npm-style, scoped or not).

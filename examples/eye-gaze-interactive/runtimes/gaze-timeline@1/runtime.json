@@ -9,17 +9,14 @@
     "frame": {
       "primary": true,
       "required": true,
-      "extensions": ["jpg", "jpeg", "png"],
       "description": "The scene frame the fixations are drawn over."
     },
     "trace": {
       "required": true,
-      "extensions": ["json"],
       "description": "The scanpath: current object, prior fixations most recent first (x, y as frame fractions or null), questions, visible objects, the published response."
     },
     "curve": {
       "required": true,
-      "extensions": ["csv"],
       "description": "Metric by context size: experiment, fixations, vlm, ci_low, ci_high, greedy, ... (percent)."
     }
   },

@@ -10,13 +10,11 @@
     "spec": {
       "primary": true,
       "required": true,
-      "extensions": ["json"],
       "description": "The Vega-Lite or Vega spec."
     },
     "data": {
       "required": false,
       "repeat": true,
-      "extensions": ["csv", "tsv", "json"],
       "description": "A data file the spec names by file name."
     }
   },

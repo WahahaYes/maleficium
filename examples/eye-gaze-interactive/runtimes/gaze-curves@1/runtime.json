@@ -9,7 +9,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "context: experiment, fixations, vlm, ci_low, ci_high, greedy, random_prior, random_visible, source. coverage: measure, space, pct, deg."
     }
   },

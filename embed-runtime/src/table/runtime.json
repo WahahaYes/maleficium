@@ -10,7 +10,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "The rows, comma separated, with a header row."
     }
   },

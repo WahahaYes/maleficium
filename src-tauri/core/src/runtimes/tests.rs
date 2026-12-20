@@ -12,8 +12,8 @@ fn good() -> Value {
         "authors": ["A. Author"],
         "license": "MIT",
         "sources": {
-            "data": {"primary": true, "required": true, "extensions": ["csv", "tsv"]},
-            "labels": {"required": false, "extensions": ["txt"]}
+            "data": {"primary": true, "required": true},
+            "labels": {"required": false}
         },
         "options": {
             "type": "object",
@@ -198,19 +198,11 @@ fn every_manifest_rule_has_its_message() {
             "runtime.json: invalid type",
         ),
         (
-            with(
-                good(),
-                &["sources", "Bad"],
-                json!({"required": false, "extensions": ["a"]}),
-            ),
+            with(good(), &["sources", "Bad"], json!({"required": false})),
             "sources: `Bad` is not a role name",
         ),
         (
-            with(
-                good(),
-                &["sources", "primary"],
-                json!({"required": false, "extensions": ["a"]}),
-            ),
+            with(good(), &["sources", "primary"], json!({"required": false})),
             "sources: `primary` is not a role name",
         ),
         (
@@ -224,14 +216,6 @@ fn every_manifest_rule_has_its_message() {
         (
             with(good(), &["sources", "data", "required"], json!(false)),
             "sources: the primary role data must be required",
-        ),
-        (
-            with(good(), &["sources", "data", "extensions"], json!(["CSV"])),
-            "sources.data: `CSV` is not a plain extension",
-        ),
-        (
-            with(good(), &["sources", "data", "extensions"], json!([])),
-            "sources.data: extensions lists no value",
         ),
         (
             with(good(), &["sources", "data", "mimes"], json!(["text/csv"])),
@@ -995,14 +979,8 @@ fn bind_maps_the_primary_role_and_checks_every_source() {
         e(&[("data", "h.csv")]),
         "widget fig-h: source role `data` is the main argument: write {h.csv} as the main argument, not in sources="
     );
-    assert_eq!(
-        e(&[("primary", "g.json")]),
-        "widget fig-h: source data: `g.json` has extension `.json`; runtime heat@1 accepts .csv, .tsv"
-    );
-    assert_eq!(
-        e(&[("primary", "noext")]),
-        "widget fig-h: source data: `noext` has extension `.`; runtime heat@1 accepts .csv, .tsv"
-    );
+    // A role takes any file.
+    assert!(bind(&widget(&[("primary", "noext")], &[]), &m).is_ok());
     assert_eq!(
         e(&[("labels", "a.txt")]),
         "widget fig-h: runtime heat@1 requires source data: give its file as the main argument"

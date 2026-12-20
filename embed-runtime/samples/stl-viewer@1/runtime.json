@@ -9,7 +9,6 @@
     "model": {
       "primary": true,
       "required": true,
-      "extensions": ["stl"],
       "description": "ASCII STL facets."
     }
   },

@@ -9,7 +9,6 @@
     "image": {
       "primary": true,
       "required": true,
-      "extensions": ["svg", "png", "jpg"],
       "description": "The picture under the caption."
     }
   },

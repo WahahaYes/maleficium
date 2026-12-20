@@ -101,7 +101,6 @@ pub struct SourceRole {
     #[serde(default)]
     pub primary: bool,
     pub required: bool,
-    pub extensions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The role may be given more than once.
@@ -616,20 +615,8 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             f.version
         ));
     }
-    for (r, s) in &f.sources {
-        if !valid_role(r) {
-            return Err(format!("sources: `{r}` is not a role name"));
-        }
-        if s.extensions.is_empty() {
-            return Err(format!("sources.{r}: extensions lists no value"));
-        }
-        if let Some(e) = s
-            .extensions
-            .iter()
-            .find(|e| !patterns::RUNTIME_EXTENSION.is_match(e))
-        {
-            return Err(format!("sources.{r}: `{e}` is not a plain extension"));
-        }
+    if let Some(r) = f.sources.keys().find(|r| !valid_role(r)) {
+        return Err(format!("sources: `{r}` is not a role name"));
     }
     let primaries: Vec<&String> = f
         .sources
@@ -783,13 +770,6 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn extension(path: &str) -> Option<String> {
-    let base = path.rsplit('/').next().unwrap_or(path);
-    base.rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| !e.is_empty())
 }
 
 /// The whole package (every file of its folder, by `/`-separated relative
@@ -952,8 +932,8 @@ pub fn bind_options(
 /// Check `w`'s sidecar record against the manifest of the runtime it names.
 /// A custom widget's recorded `primary` (the macro's main argument) becomes
 /// the primary role and every other role is named; a built-in's macro names
-/// every role itself, its main argument first. Every role must be declared,
-/// given once unless it repeats, with an accepted extension; the main
+/// every role itself, its main argument first. Every role must be declared
+/// and given once unless it repeats (any file will do); the main
 /// argument's file given again under the primary role is the same source,
 /// not a second one. Every required role must be given (a remote one may be
 /// given as `remote=` instead); a runtime with no sources takes no main
@@ -1012,18 +992,6 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         *n += 1;
         if *n > 1 && !spec.repeat {
             return Err(fail(format!("source role `{role}` is given twice")));
-        }
-        let ext = extension(s.path.as_str()).unwrap_or_default();
-        if !spec.extensions.contains(&ext) {
-            return Err(fail(format!(
-                "source {role}: `{}` has extension `.{ext}`; runtime {r} accepts {}",
-                s.path,
-                spec.extensions
-                    .iter()
-                    .map(|e| format!(".{e}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
         }
         let key = if *n == 1 {
             role.clone()

@@ -9,7 +9,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "A grid of numbers, one row per line."
     }
   },
