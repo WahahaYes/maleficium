@@ -45,21 +45,15 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 /// points here.
 pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/paper-bundle-2.schema.json");
 
-/// The single-file profile warns above this many bytes unless the caller
-/// configures another cap.
-pub const DEFAULT_SIZE_CAP_BYTES: u64 = 50 * 1024 * 1024;
-
 const FORMAT: &str = "maleficium-paper-bundle";
 /// The manifest format this build writes: 2 binds built-ins through their
 /// `runtime.json` and lists them in `runtimes`.
 const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
-/// Per-export settings: the single-file size cap, the kit and the cancel.
+/// Per-export settings: the kit and the cancel.
 #[derive(Default)]
 pub struct BundleOptions<'a> {
-    /// Single-file warning threshold; [`DEFAULT_SIZE_CAP_BYTES`] when absent.
-    pub size_cap_bytes: Option<u64>,
     /// The kit modules a runtime may list; this build's own when absent.
     pub kit: Option<&'a crate::kit::KitSet>,
     /// Kills the HTML conversion; the export then fails as cancelled.
@@ -73,7 +67,6 @@ pub enum Export {
     Bundle {
         dest: String,
         profile: BundleProfile,
-        size_cap_bytes: Option<u64>,
     },
     /// The browser preview, opened in the default browser when `open`.
     Preview { open: bool },
@@ -108,18 +101,13 @@ impl Export {
         cancel: &CancelToken,
     ) -> Result<BundleExported, String> {
         match self {
-            Export::Bundle {
-                dest,
-                profile,
-                size_cap_bytes,
-            } => export_bundle_with(
+            Export::Bundle { dest, profile } => export_bundle_with(
                 cx,
                 root_id,
                 main_rel,
                 dest,
                 *profile,
                 &BundleOptions {
-                    size_cap_bytes: *size_cap_bytes,
                     cancel: cancel.clone(),
                     ..BundleOptions::default()
                 },
@@ -139,8 +127,6 @@ impl Export {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
-    /// The single-file output is larger than its cap.
-    SizeCap,
     /// Files of an author bundle that nothing inlined and so cannot load.
     UnfoldedFiles,
     /// An author bundle references another origin.
@@ -2003,7 +1989,6 @@ pub fn export_bundle(
     main_rel: &Utf8UnixPath,
     dest: &str,
     profile: BundleProfile,
-    size_cap_bytes: Option<u64>,
 ) -> Result<BundleExported, String> {
     export_bundle_with(
         cx,
@@ -2011,10 +1996,7 @@ pub fn export_bundle(
         main_rel,
         dest,
         profile,
-        &BundleOptions {
-            size_cap_bytes,
-            ..BundleOptions::default()
-        },
+        &BundleOptions::default(),
     )
 }
 
@@ -2378,7 +2360,6 @@ fn export_inner(
             "measure": reader_flags.measure.token(),
         }),
     );
-    let cap = opts.size_cap_bytes.unwrap_or(DEFAULT_SIZE_CAP_BYTES);
     let mut manifest = Map::new();
     manifest.insert("format".into(), FORMAT.into());
     manifest.insert("formatVersion".into(), FORMAT_VERSION.into());
@@ -2394,9 +2375,6 @@ fn export_inner(
         "profile".into(),
         serde_json::to_value(profile).map_err(|e| e.to_string())?,
     );
-    if single {
-        manifest.insert("sizeCapBytes".into(), cap.into());
-    }
     manifest.insert("paper".into(), Value::Object(paper));
     manifest.insert(
         "pdf".into(),
@@ -2671,15 +2649,6 @@ fn export_inner(
         let _ = clear_stage(&stage);
         return Err(e);
     }
-    if single && total > cap {
-        plan.warn(
-            BundleWarningKind::SizeCap,
-            format!(
-                "the single-file bundle is {total} bytes, over the {cap} byte cap; it was written anyway"
-            ),
-        );
-    }
-
     Ok(BundleExported {
         path: out.to_string_lossy().to_string(),
         profile,

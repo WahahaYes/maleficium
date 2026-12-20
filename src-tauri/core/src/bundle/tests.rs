@@ -106,7 +106,7 @@ fn project_on(name: &str, sidecar: &str, dirs: crate::Dirs) -> Project {
 }
 
 fn export(p: &Project, dest: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-    export_bundle(&p.cx, &p.id, main_tex(), dest, profile, None)
+    export_bundle(&p.cx, &p.id, main_tex(), dest, profile)
 }
 
 /// The compiled paper of `p`'s main file.
@@ -376,7 +376,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     let m = island_json(&html, "mfw-manifest");
     validate_manifest(&m).unwrap();
     assert_eq!(m["profile"], "single-file");
-    assert_eq!(m["sizeCapBytes"], DEFAULT_SIZE_CAP_BYTES);
     assert!(m["pdf"]["path"].is_null());
     assert!(
         m["widgets"]
@@ -432,47 +431,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     // Islands: manifest, widgets, assets, theme, the kit modules (table@1
     // and chart@1 run on them); then the script.
     assert_eq!(html.matches("</script>").count(), 6);
-}
-
-#[test]
-fn the_single_file_profile_warns_past_its_cap_and_still_writes() {
-    let p = project("cap", REAL_SIDECAR);
-    let d = dest(&p, "small.html");
-    let r = export_bundle(
-        &p.cx,
-        &p.id,
-        main_tex(),
-        &d,
-        BundleProfile::SingleFile,
-        Some(1000),
-    )
-    .unwrap();
-    assert!(
-        kinds(&r).contains(&BundleWarningKind::SizeCap),
-        "{:?}",
-        r.warnings
-    );
-    assert!(
-        PathBuf::from(&d).is_file(),
-        "an over-cap export is never refused"
-    );
-    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
-    assert_eq!(m["sizeCapBytes"], 1000);
-
-    // The default cap is 50 MiB: a 51 MiB model trips it, the fixture does not.
-    let calm = export(&p, &dest(&p, "calm.html"), BundleProfile::SingleFile).unwrap();
-    assert!(!kinds(&calm).contains(&BundleWarningKind::SizeCap));
-    let big = std::fs::File::create(p.root.join("models/mesh.glb")).unwrap();
-    big.set_len(51 * 1024 * 1024).unwrap();
-    let r = export(&p, &dest(&p, "big.html"), BundleProfile::SingleFile).unwrap();
-    assert!(
-        kinds(&r).contains(&BundleWarningKind::SizeCap),
-        "{:?}",
-        r.warnings
-    );
-    // Folder profile has no cap: the same big model is just a file.
-    let r = export(&p, &dest(&p, "bigfolder"), BundleProfile::Folder).unwrap();
-    assert!(!kinds(&r).contains(&BundleWarningKind::SizeCap));
 }
 
 #[test]
@@ -1043,7 +1001,6 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     let bundle = || Export::Bundle {
         dest: d.clone(),
         profile: BundleProfile::SingleFile,
-        size_cap_bytes: None,
     };
     let start = |e: Export| start_export(&p.cx, &p.id, main_tex(), e, Actor::User).unwrap();
     let events = p.cx.subscribe("test");
@@ -1730,7 +1687,7 @@ fn custom_project(name: &str, heat: &str) -> Custom {
 
 impl Custom {
     fn export(&self, d: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-        export_bundle(&self.p.cx, &self.p.id, main_tex(), d, profile, None)
+        export_bundle(&self.p.cx, &self.p.id, main_tex(), d, profile)
     }
     fn check(&self) -> crate::widget_approval::RuntimeChecked {
         crate::widget_approval::Reader(&self.p.cx)

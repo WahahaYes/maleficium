@@ -52,7 +52,6 @@ describe('paper bundle export adapter', () => {
           mainRel: 'main.tex',
           dest: '/out/p',
           profile: 'folder',
-          sizeCapBytes: null,
         },
       },
     });

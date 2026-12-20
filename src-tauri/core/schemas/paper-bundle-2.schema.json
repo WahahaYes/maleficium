@@ -36,7 +36,6 @@
       }
     },
     "profile": { "enum": ["folder", "single-file"] },
-    "sizeCapBytes": { "type": "integer", "minimum": 0 },
     "paper": {
       "type": "object",
       "additionalProperties": false,

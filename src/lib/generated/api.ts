@@ -359,13 +359,13 @@ runtime: string,
  */
 digest: string, decision: RuntimeDecision, };
 
-export type ExportBundleParams = { rootId: string, mainRel: string, dest: string, profile: BundleProfile, sizeCapBytes: number | null, };
+export type ExportBundleParams = { rootId: string, mainRel: string, dest: string, profile: BundleProfile, };
 
 export type ExportPreviewParams = { rootId: string, mainRel: string, open: boolean, };
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "size-cap" | "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "live-equation";
+export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "live-equation";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 

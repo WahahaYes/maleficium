@@ -790,15 +790,11 @@ impl Maleficium {
                     "pdf requires `dest`: the absolute path outside the project to write"
                         .to_string()
                 })?;
-                for (name, set) in [
-                    ("profile", p.profile.is_some()),
-                    ("size_cap_bytes", p.size_cap_bytes.is_some()),
-                ] {
-                    if set {
-                        return Err(format!(
-                            "pdf takes only `main_rel` and `dest`; remove `{name}` (use action `bundle` for a paper bundle)"
-                        ));
-                    }
+                if p.profile.is_some() {
+                    return Err(
+                        "pdf takes only `main_rel` and `dest`; remove `profile` (use action `bundle` for a paper bundle)"
+                            .to_string(),
+                    );
                 }
                 Ok(Json(ExportWriteOut::Exported(core::export::export_pdf(
                     &self.cx,
@@ -814,7 +810,6 @@ impl Maleficium {
                 for (name, set) in [
                     ("main_rel", p.main_rel.is_some()),
                     ("profile", p.profile.is_some()),
-                    ("size_cap_bytes", p.size_cap_bytes.is_some()),
                 ] {
                     if set {
                         return Err(format!(
@@ -841,7 +836,6 @@ impl Maleficium {
                 let export = core::bundle::Export::Bundle {
                     dest: dest.to_string(),
                     profile,
-                    size_cap_bytes: p.size_cap_bytes,
                 };
                 self.start_export(&p.root_id, main_rel, export)
             }
@@ -853,7 +847,6 @@ impl Maleficium {
                 for (name, set) in [
                     ("dest", p.dest.is_some()),
                     ("profile", p.profile.is_some()),
-                    ("size_cap_bytes", p.size_cap_bytes.is_some()),
                 ] {
                     if set {
                         return Err(format!(
@@ -872,7 +865,6 @@ impl Maleficium {
                 for (name, set) in [
                     ("dest", p.dest.is_some()),
                     ("profile", p.profile.is_some()),
-                    ("size_cap_bytes", p.size_cap_bytes.is_some()),
                 ] {
                     if set {
                         return Err(format!(
