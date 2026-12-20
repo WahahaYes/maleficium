@@ -76,7 +76,6 @@ function runtimeInfo(over: Partial<RuntimeInfo> = {}): RuntimeInfo {
     webgl: false,
     players: [],
     widgets: ['fig-mug'],
-    warnings: [],
     ...over,
   };
 }

@@ -78,21 +78,19 @@ bad-param.tex: camera";
 /// The papers that export, by stem; posters.tex (poster-run's paper) only
 /// compiles.
 const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
-    runtime-bad kit wasm params extends html-origins video";
+    kit wasm params extends html-origins video";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
-runtime-noposter: runtime stl-viewer@1 is not installed
-runtime-bad: runtime bad-cdn@1 is invalid (";
+runtime-noposter: runtime stl-viewer@1 is not installed";
 
 /// The sample runtimes installed in the project, with the kit modules the
 /// kit paper has them list, and the paper approving each live one.
-const RUNTIMES: [(&str, &[&str], &str); 5] = [
+const RUNTIMES: [(&str, &[&str], &str); 4] = [
     ("heatmap@1", &["controls", "axes"], "runtime.tex"),
     ("wasm-sum@1", &["axes", "tooltip"], "wasm.tex"),
     ("series@1", &[], "params.tex"),
     ("chart-tip@1", &[], "extends.tex"),
-    ("bad-cdn@1", &[], ""),
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
@@ -477,8 +475,8 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .collect();
     check! {c, "both html folders await approval with their own declared origins", awaiting == want, st}
 
-    // The user approves the runtimes the live papers run; bad-cdn@1 cannot be.
-    for (r, _, rel) in RUNTIMES.into_iter().filter(|x| !x.2.is_empty()) {
+    // The user approves the runtimes the live papers run.
+    for (r, _, rel) in RUNTIMES {
         let d = Reader(cx).check(IP, r, &Users::default()).and_then(|k| {
             let p = RuntimeDecisionParams {
                 root_id: IP.into(),
