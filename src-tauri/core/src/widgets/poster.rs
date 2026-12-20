@@ -106,7 +106,9 @@ mod b64_sources {
 }
 
 /// Why a widget got no poster from its render.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum PosterCause {
     /// The runtime, or the poster child, ran past its time limit.
@@ -144,7 +146,7 @@ impl std::fmt::Display for PosterError {
 }
 
 /// One widget whose poster failed to render in a compile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, ts_rs::TS)]
 pub struct PosterFailure {
     pub widget: String,
     pub cause: PosterCause,

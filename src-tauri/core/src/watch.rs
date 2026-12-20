@@ -5,7 +5,10 @@
 //! index entries (`index::touch`), then drops echoes of core's own writes —
 //! every core mutating op marks what it left on disk — and queues the rest.
 //! Adapters drain the queue: the desktop frontend polls `watch_poll` on a
-//! timer, the future HTTP adapter the same way. Processes without a watcher
+//! timer, the future HTTP adapter the same way. Each thread also records
+//! when it last saw a shown path change, and `flush` processes its pending
+//! batch on demand, so a compile start can tell whether a running job is
+//! still current (`compile::start`). Processes without a watcher
 //! (MCP calls) never go stale either: index reads stat-walk the root unless
 //! a watcher keeps it current, so the MCP index stays fresh without the app.
 //!
@@ -20,7 +23,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use typed_path::Utf8UnixPathBuf;
 
 use maleficium_events::WatchChange;
@@ -56,9 +59,24 @@ enum Sig {
 #[derive(Default)]
 pub(crate) struct OwnWrites(Mutex<HashMap<String, Sig>>);
 
-/// Stop flags of the live watcher threads, by session root id.
+/// The live watcher threads, by session root id.
 #[derive(Default)]
-pub(crate) struct Watchers(Mutex<HashMap<String, Arc<AtomicBool>>>);
+pub(crate) struct Watchers(Mutex<HashMap<String, Live>>);
+
+/// One root's watcher thread: its stop flag, its inbox, and when it last
+/// saw a shown path change (its start, before any).
+struct Live {
+    stop: Arc<AtomicBool>,
+    inbox: mpsc::Sender<Msg>,
+    last_change: Arc<Mutex<SystemTime>>,
+}
+
+/// What a watcher thread receives: a raw event, or a flush to ack once its
+/// pending batch is processed.
+enum Msg {
+    Event(Result<Event, notify::Error>),
+    Flush(mpsc::Sender<()>),
+}
 
 /// Queued external changes by session root id, drained by `poll`.
 #[derive(Default)]
@@ -185,6 +203,8 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
         return Err(format!("project root not a directory: {}", root.display()));
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let last_change = Arc::new(Mutex::new(SystemTime::now()));
+    let (tx, rx) = mpsc::channel::<Msg>();
     {
         let mut live = cx
             .watchers()
@@ -194,9 +214,19 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
         if live.contains_key(root_id) {
             return Ok(());
         }
-        live.insert(root_id.to_string(), stop.clone());
+        live.insert(
+            root_id.to_string(),
+            Live {
+                stop: stop.clone(),
+                inbox: tx.clone(),
+                last_change: last_change.clone(),
+            },
+        );
     }
-    let (tx, rx) = mpsc::channel::<Result<Event, notify::Error>>();
+    let tx = move |e: Result<Event, notify::Error>| {
+        // necro-allow rust/swallowed-error: the thread left (stopped), so nobody wants the event
+        let _ = tx.send(Msg::Event(e));
+    };
     // Build on this thread: a construction failure (fd exhaustion for
     // inotify) reports to the caller instead of dying silently inside one.
     let mut watcher: Box<dyn notify::Watcher + Send> = match mode {
@@ -218,7 +248,7 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
     let thread_root = root.clone();
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{root_id}"))
-        .spawn(move || run_loop(&cx2, &id, &thread_root, &stop, rx, watcher))
+        .spawn(move || run_loop(&cx2, &id, &thread_root, &stop, &last_change, rx, watcher))
         .map_err(|e| {
             cx.watchers().0.lock().ok().map(|mut l| l.remove(root_id));
             format!("watch failed for {}: {}", root.display(), e)
@@ -244,13 +274,29 @@ pub fn poll(cx: &Core, root_id: &str) -> Result<Vec<WatchEvent>, String> {
         .into())
 }
 
+/// Process `root_id`'s pending batch now and return when its watcher last
+/// saw a shown path change; `None` when no watcher runs for it (or it did
+/// not answer).
+pub(crate) fn flush(cx: &Core, root_id: &str) -> Option<SystemTime> {
+    let (inbox, last_change) = {
+        let live = cx.watchers().0.lock().ok()?;
+        let w = live.get(root_id)?;
+        (w.inbox.clone(), w.last_change.clone())
+    };
+    let (ack, acked) = mpsc::channel();
+    inbox.send(Msg::Flush(ack)).ok()?;
+    acked.recv_timeout(Duration::from_secs(2)).ok()?;
+    let t = *last_change.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(t)
+}
+
 /// Stop tracking `root_id`. Idempotent: an untracked root reports success.
 pub fn stop(cx: &Core, root_id: &str) -> Result<(), String> {
     if let Ok(mut live) = cx.watchers().0.lock() {
         // The flag outlives the registry entry: the thread exits on its
         // next tick even though no new batch will ever queue for this root.
-        if let Some(stop) = live.remove(root_id) {
-            stop.store(true, Ordering::Relaxed);
+        if let Some(w) = live.remove(root_id) {
+            w.stop.store(true, Ordering::Relaxed);
         }
     }
     super::index::set_watched(cx, root_id, false)
@@ -261,7 +307,8 @@ fn run_loop(
     root_id: &str,
     root: &Path,
     stop: &AtomicBool,
-    rx: mpsc::Receiver<Result<Event, notify::Error>>,
+    last_change: &Mutex<SystemTime>,
+    rx: mpsc::Receiver<Msg>,
     _watcher: Box<dyn notify::Watcher + Send>,
 ) {
     let mut pending: Vec<Event> = Vec::new();
@@ -271,17 +318,21 @@ fn run_loop(
             break;
         }
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Ok(ev)) => {
+            Ok(Msg::Event(Ok(ev))) => {
                 pending.push(ev);
                 last = std::time::Instant::now();
             }
-            Ok(Err(_)) => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Msg::Event(Err(_))) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(Msg::Flush(ack)) => {
+                process_batch(cx, root_id, root, last_change, std::mem::take(&mut pending));
+                // necro-allow rust/swallowed-error: a flush that gave up waiting has no one to tell
+                let _ = ack.send(());
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if !pending.is_empty() && last.elapsed() >= Duration::from_millis(DEBOUNCE_MS) {
             let batch = std::mem::take(&mut pending);
-            process_batch(cx, root_id, root, batch);
+            process_batch(cx, root_id, root, last_change, batch);
         }
     }
 }
@@ -296,7 +347,13 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
     }
 }
 
-fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
+fn process_batch(
+    cx: &Core,
+    root_id: &str,
+    root: &Path,
+    last_change: &Mutex<SystemTime>,
+    events: Vec<Event>,
+) {
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
@@ -349,6 +406,12 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) {
     }
     if order.is_empty() {
         return;
+    }
+    if order
+        .iter()
+        .any(|rel| !rel.split('/').any(crate::is_hidden_name))
+    {
+        *last_change.lock().unwrap_or_else(PoisonError::into_inner) = SystemTime::now();
     }
     // Every change, own writes included, is what the disk now holds.
     let abs: Vec<String> = order

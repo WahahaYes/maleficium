@@ -224,14 +224,14 @@ impl Maleficium {
                                 .map_err(|e| format!("resolved main file: {e}"))?
                         }
                     };
-                    let job_id = core::run_job(
+                    let started = core::compile::start(
                         &self.cx,
                         root_id,
                         &rel,
                         core::compile::COMPILE_TIMEOUT_SECS,
                     )?;
                     Ok(Json(PaperOut::Started(CompileRunOut {
-                        job_id,
+                        job_id: started.job,
                         main_rel: rel,
                     })))
                 }
@@ -247,19 +247,16 @@ impl Maleficium {
                             ));
                         }
                     }
-                    let job_id = p.job_id.as_deref().ok_or_else(|| {
+                    let job_id = p.job_id.ok_or_else(|| {
                         "poll requires `job_id`: the job id from `start`".to_string()
                     })?;
-                    let tail = p.tail_lines.unwrap_or(50);
-                    let wait =
-                        std::time::Duration::from_millis(p.wait_ms.unwrap_or(0).min(MAX_POLL_WAIT_MS));
-                    let deadline = tokio::time::Instant::now() + wait;
-                    let mut r = core::poll_job(&self.cx, job_id, tail)?;
-                    while r.outcome.is_none() && tokio::time::Instant::now() < deadline {
-                        tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL_STEP))
-                            .await;
-                        r = core::poll_job(&self.cx, job_id, tail)?;
-                    }
+                    let cx = self.cx.clone();
+                    let (wait, tail) = (p.wait_ms.unwrap_or(0), p.tail_lines.unwrap_or(50));
+                    let r = tokio::task::spawn_blocking(move || {
+                        core::compile::poll(&cx, &job_id, wait, tail)
+                    })
+                    .await
+                    .map_err(|e| format!("poll failed: {e}"))??;
                     let o = r.outcome.as_ref();
                     Ok(Json(PaperOut::Polled(CompilePollOut {
                         status: r.status().as_str().to_string(),
@@ -289,8 +286,13 @@ impl Maleficium {
                     let job_id = p.job_id.as_deref().ok_or_else(|| {
                         "cancel requires `job_id`: the job id from `start`".to_string()
                     })?;
-                    let status = core::cancel_job(&self.cx, job_id)?;
-                    Ok(Json(PaperOut::Cancelled(CancelOut { status })))
+                    let status = match core::compile::cancel(&self.cx, job_id)? {
+                        core::compile::CancelOutcome::Cancelled => "cancelled",
+                        core::compile::CancelOutcome::Detached => "detached",
+                    };
+                    Ok(Json(PaperOut::Cancelled(CancelOut {
+                        status: status.to_string(),
+                    })))
                 }
                 PaperAction::Diagnostics => {
                     for (name, set) in [

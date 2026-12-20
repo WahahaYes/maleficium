@@ -4,7 +4,8 @@ pub(crate) fn export_cli(
     mut args: std::iter::Peekable<std::slice::Iter<'_, std::ffi::OsString>>,
     config: maleficium_core::CoreConfig,
 ) -> anyhow::Result<()> {
-    use maleficium_core::{Core, bundle::BundleProfile, compile::COMPILE_TIMEOUT_SECS};
+    use maleficium_core::compile::{self, COMPILE_TIMEOUT_SECS, JobStatus, MAX_POLL_WAIT_MS};
+    use maleficium_core::{Core, bundle::BundleProfile};
     use std::path::PathBuf;
 
     let project_dir = args
@@ -75,23 +76,22 @@ pub(crate) fn export_cli(
 
     // Compile the document
     eprintln!("compiling {}", main_rel);
-    let job_id = maleficium_core::compile::run(&cx, root_id, main_rel, COMPILE_TIMEOUT_SECS)
-        .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?;
+    let job = compile::start(&cx, root_id, main_rel, COMPILE_TIMEOUT_SECS)
+        .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?
+        .job;
 
     loop {
-        let record = maleficium_core::compile::poll(&cx, &job_id, 50)
+        let record = compile::poll(&cx, &job, MAX_POLL_WAIT_MS, 50)
             .map_err(|e| anyhow::anyhow!("compile poll failed: {}", e))?;
         let Some(outcome) = &record.outcome else {
-            std::thread::sleep(std::time::Duration::from_millis(500));
             continue;
         };
         match outcome.status {
-            maleficium_core::compile::JobStatus::Success => {
+            JobStatus::Success => {
                 eprintln!("compile succeeded");
                 break;
             }
-            maleficium_core::compile::JobStatus::Failed
-            | maleficium_core::compile::JobStatus::TimedOut => {
+            JobStatus::Failed | JobStatus::TimedOut => {
                 let tail: Vec<&String> = record
                     .lines
                     .iter()
@@ -104,8 +104,7 @@ pub(crate) fn export_cli(
                 }
                 std::process::exit(1);
             }
-            maleficium_core::compile::JobStatus::Cancelled
-            | maleficium_core::compile::JobStatus::Running => {
+            JobStatus::Cancelled | JobStatus::Running => {
                 std::process::exit(1);
             }
         }

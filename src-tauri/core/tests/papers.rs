@@ -194,14 +194,15 @@ fn read(p: &Path, ext: &str) -> String {
 
 /// Compile `rel`: the outcome, and every line the compile printed.
 fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
-    let job = compile::run(cx, id, path(rel), compile::COMPILE_TIMEOUT_SECS)
-        .unwrap_or_else(|e| panic!("{rel}: {e}"));
+    let job = compile::start(cx, id, path(rel), compile::COMPILE_TIMEOUT_SECS)
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
+        .job;
     let (r, lines) = loop {
-        let rec = compile::poll(cx, &job, 1).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        let rec = compile::poll(cx, &job, compile::MAX_POLL_WAIT_MS, 1)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"));
         if let Some(outcome) = rec.outcome {
             break (outcome, rec.lines);
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
     };
     let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     text.push_str(&r.message);

@@ -1,15 +1,21 @@
-//! Compile jobs against explicit session roots: each job runs the one
-//! compile sequence on a worker thread and is polled or cancelled by id.
+//! Compile jobs against explicit session roots: one slot per `(root,
+//! main)` runs the one compile sequence on a worker thread, under the
+//! outputs flock, with at most one run queued behind it. A start joins the
+//! running job only when nothing changed since it began; jobs are polled
+//! or cancelled by id.
 
 use crate::Core;
+use serde::Serialize;
+use ts_rs::TS;
 use typed_path::Utf8UnixPath;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use maleficium_structure::{
-    CompilePhase, Diagnostic, FetchOutcome, LineSignal, MissingDependency, MissingReason,
+    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
 };
 
 use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
@@ -22,8 +28,12 @@ use crate::proc::CancelToken;
 /// export both give the engine this long before killing it.
 pub const COMPILE_TIMEOUT_SECS: u64 = 120;
 
+/// The longest a [`poll`] waits for a running job to finish.
+pub const MAX_POLL_WAIT_MS: u64 = 60_000;
+
 /// How a compile job resolved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
 pub enum JobStatus {
     Running,
     Success,
@@ -45,7 +55,8 @@ impl JobStatus {
 }
 
 /// How a finished compile ended.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct CompileOutcome {
     /// Never [`JobStatus::Running`].
     pub status: JobStatus,
@@ -66,9 +77,21 @@ pub struct CompileOutcome {
 impl CompileOutcome {
     /// A compile that ended with no pdf for `failure`, worded as `message`.
     fn failed(failure: CompileFailure, message: String) -> Self {
+        Self::ended(JobStatus::Failed, Some(failure), message)
+    }
+
+    fn cancelled() -> Self {
+        Self::ended(
+            JobStatus::Cancelled,
+            None,
+            String::from("compile cancelled"),
+        )
+    }
+
+    fn ended(status: JobStatus, failure: Option<CompileFailure>, message: String) -> Self {
         Self {
-            status: JobStatus::Failed,
-            failure: Some(failure),
+            status,
+            failure,
             message,
             missing: None,
             diagnostics: Vec::new(),
@@ -80,7 +103,8 @@ impl CompileOutcome {
 
 /// What a poll returns: the job's lines and progress so far, and its
 /// outcome once it finished.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct JobRecord {
     /// Every line once finished; the last few while running.
     pub lines: Vec<String>,
@@ -99,12 +123,13 @@ impl JobRecord {
 
 /// How far a job got: the latest phase its lines signalled, and the TeX
 /// support files it downloaded on the way.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 pub struct Progress {
     /// `None` until the engine reports a phase.
     pub phase: Option<CompilePhase>,
     /// What the phase is about (a rerun's reason, a tool or file name).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub detail: Option<String>,
     /// Files downloaded so far.
     pub fetched: u32,
@@ -133,33 +158,129 @@ impl Progress {
     }
 }
 
-struct LiveJob {
+/// What a start answers: the job to poll (a new one, or the one it
+/// joined) and the prechecks' findings, which inform and never block.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStarted {
+    pub job: String,
+    pub joined: bool,
+    pub prechecks: Vec<Finding>,
+}
+
+/// What a cancel did: stopped the job, or only let go of it while another
+/// caller still waits on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum CancelOutcome {
+    Cancelled,
+    Detached,
+}
+
+/// A slot's key: the session root and the main file, root-relative.
+type SlotKey = (String, String);
+
+struct Job {
+    slot: SlotKey,
     /// Fired by cancel: the running engine or poster child is killed, and
     /// no later run spawns.
     cancel: CancelToken,
-    /// Set by the worker once its record is ready; a cancel past this point
-    /// is "nothing to cancel", as before.
-    done: Arc<AtomicBool>,
+    /// When the job was started (queued: when it left the queue).
+    started_at: SystemTime,
+    /// The starter and every joiner that has not cancelled.
+    holders: usize,
     lines: Vec<String>,
     progress: Progress,
-    done_tx: Option<std::sync::mpsc::Sender<JobRecord>>,
-    done_rx: Option<std::sync::mpsc::Receiver<JobRecord>>,
-    /// The final record once a poll has taken it off the channel, so every
-    /// later poll (a second viewer, a model and a View) sees the same result.
-    finished: Option<JobRecord>,
+    outcome: Option<CompileOutcome>,
 }
 
-/// Compile jobs by id.
+impl Job {
+    fn new(slot: SlotKey) -> Self {
+        Self {
+            slot,
+            cancel: CancelToken::new(),
+            started_at: SystemTime::now(),
+            holders: 1,
+            lines: Vec::new(),
+            progress: Progress::default(),
+            outcome: None,
+        }
+    }
+
+    /// Every line once finished; the last `tail` while running.
+    fn record(&self, tail: usize) -> JobRecord {
+        let start = match self.outcome {
+            Some(_) => 0,
+            None => self.lines.len().saturating_sub(tail.max(1)),
+        };
+        JobRecord {
+            lines: self.lines[start..].to_vec(),
+            progress: self.progress.clone(),
+            outcome: self.outcome.clone(),
+        }
+    }
+}
+
+/// One `(root, main)`'s jobs: the running one and the one queued behind it.
+#[derive(Default)]
+struct Slot {
+    running: Option<String>,
+    queued: Option<String>,
+}
+
+#[derive(Default)]
+struct Registry {
+    jobs: HashMap<String, Job>,
+    slots: HashMap<SlotKey, Slot>,
+}
+
+impl Registry {
+    fn job(&mut self, id: &str) -> Result<&mut Job, String> {
+        self.jobs
+            .get_mut(id)
+            .ok_or_else(|| format!("unknown job: {id}"))
+    }
+
+    /// Settle `id` with `outcome`: it leaves its slot's running or queued
+    /// place.
+    fn finish(&mut self, id: &str, outcome: CompileOutcome) {
+        let Some(job) = self.jobs.get_mut(id) else {
+            return;
+        };
+        job.outcome = Some(outcome);
+        if let Some(slot) = self.slots.get_mut(&job.slot) {
+            for place in [&mut slot.running, &mut slot.queued] {
+                if place.as_deref() == Some(id) {
+                    *place = None;
+                }
+            }
+        }
+    }
+
+    /// Fire `id`'s cancel; a queued job settles at once, as it never ran.
+    fn stop(&mut self, id: &str) {
+        let Some(job) = self.jobs.get(id) else {
+            return;
+        };
+        job.cancel.cancel();
+        if self.slots.get(&job.slot).and_then(|s| s.queued.as_deref()) == Some(id) {
+            self.finish(id, CompileOutcome::cancelled());
+        }
+    }
+}
+
+/// Compile jobs by id and slot. `settled` wakes polls when a job finishes.
 #[derive(Default)]
 pub(crate) struct Jobs {
-    live: Mutex<HashMap<String, LiveJob>>,
+    reg: Mutex<Registry>,
+    settled: Condvar,
     next: AtomicU64,
 }
 
 impl Jobs {
-    /// The live jobs, locked; a poisoned lock still holds them.
-    fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, LiveJob>> {
-        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The registry, locked; a poisoned lock still holds it.
+    fn reg(&self) -> MutexGuard<'_, Registry> {
+        self.reg.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn next_id(&self) -> String {
@@ -351,161 +472,261 @@ fn sequence(
     outcome
 }
 
-/// Cancel every live compile and give the workers a second to kill their
-/// children: the process exit hook calls this.
+/// Cancel every unfinished compile and give the workers a second to kill
+/// their children: the process exit hook calls this.
 pub fn shutdown(cx: &Core) {
-    let jobs: Vec<(String, Arc<AtomicBool>)> = cx
-        .jobs()
-        .live()
+    let jobs = cx.jobs();
+    let mut reg = jobs.reg();
+    let open: Vec<String> = reg
+        .jobs
         .iter()
-        .map(|(id, job)| (id.clone(), job.done.clone()))
+        .filter(|(_, j)| j.outcome.is_none())
+        .map(|(id, _)| id.clone())
         .collect();
-    for (id, _) in &jobs {
-        // necro-allow rust/swallowed-error: cancel refuses only a job that finished or left the registry, which has no child left to kill
-        let _ = cancel(cx, id);
+    for id in &open {
+        reg.stop(id);
     }
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while jobs.iter().any(|(_, done)| !done.load(Ordering::SeqCst))
-        && std::time::Instant::now() < until
+    let until = Instant::now() + Duration::from_secs(1);
+    while open
+        .iter()
+        .any(|id| reg.jobs.get(id).is_some_and(|j| j.outcome.is_none()))
     {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        reg = jobs
+            .settled
+            .wait_timeout(reg, left)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
     }
 }
 
-/// Start a compile job: resolves paths, then runs the compile sequence on a
-/// worker thread. Returns the job id immediately; poll for the record.
-pub fn run(
+/// Whether a start may join a job of `main` that began at `started_at`:
+/// only when the root's watcher, flushed, saw no change since, and no file
+/// of the main's graph was written within 2 s before it (mtime
+/// granularity and event latency). Without a watcher, never.
+fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
+    let Some(last_change) = crate::watch::flush(cx, root_id) else {
+        return false;
+    };
+    let Ok(root) = crate::fs::session_root(cx, root_id) else {
+        return false;
+    };
+    let floor = started_at - Duration::from_secs(2);
+    started_at > last_change
+        && crate::structure::graph_rels(cx, root_id, main).is_ok_and(|rels| {
+            rels.iter().all(|rel| {
+                std::fs::metadata(root.join(rel))
+                    .and_then(|m| m.modified())
+                    .map_or(true, |t| t < floor)
+            })
+        })
+}
+
+/// Start compiling `rel` of `root_id`: runs the prechecks, then joins the
+/// slot's running job if [`joinable`], else joins the run queued behind
+/// it, else queues one, else starts one on a worker thread.
+pub fn start(
     cx: &Core,
     root_id: &str,
     rel: &Utf8UnixPath,
     timeout_secs: u64,
-) -> Result<String, String> {
-    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
-    if !abs.is_file() {
-        return Err(format!("not a file: {}", rel));
-    }
+) -> Result<JobStarted, String> {
+    let main = crate::structure::main_of(cx, root_id, rel)?;
+    let prechecks = crate::structure::precompile_checks(cx, root_id, &main)?.findings;
+    let abs = super::fs::resolve_in(cx, root_id, main.as_str())?;
     let out = super::main_outputs(cx.dirs().cache(), &abs)?;
+    let key: SlotKey = (root_id.to_string(), main.to_string());
+    let running = {
+        let reg = cx.jobs().reg();
+        let id = reg.slots.get(&key).and_then(|s| s.running.clone());
+        id.and_then(|id| Some((reg.jobs.get(&id)?.started_at, id)))
+    };
+    let fresh = running
+        .filter(|(t, _)| joinable(cx, root_id, &main, *t))
+        .map(|(_, id)| id);
 
-    let id = cx.jobs().next_id();
-    let cancel = CancelToken::new();
-    let done = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
-    cx.jobs().live().insert(
-        id.clone(),
-        LiveJob {
-            cancel: cancel.clone(),
-            done: done.clone(),
-            lines: Vec::new(),
-            progress: Progress::default(),
-            done_tx: Some(tx),
-            done_rx: Some(rx),
-            finished: None,
-        },
-    );
+    let mut reg = cx.jobs().reg();
+    let slot = reg.slots.entry(key.clone()).or_default();
+    let join = match (&slot.running, &slot.queued) {
+        (Some(r), _) if fresh.as_ref() == Some(r) => Some(r.clone()),
+        (_, Some(q)) => Some(q.clone()),
+        _ => None,
+    };
+    if let Some(job) = join {
+        reg.job(&job)?.holders += 1;
+        return Ok(JobStarted {
+            job,
+            joined: true,
+            prechecks,
+        });
+    }
+    let job = cx.jobs().next_id();
+    let busy = slot.running.is_some();
+    if busy {
+        slot.queued = Some(job.clone());
+    } else {
+        slot.running = Some(job.clone());
+    }
+    reg.jobs.insert(job.clone(), Job::new(key));
+    drop(reg);
+    if !busy {
+        let (cx, root_id, first) = (cx.clone(), root_id.to_string(), job.clone());
+        std::thread::spawn(move || work(&cx, &root_id, &main, &out, first, timeout_secs));
+    }
+    Ok(JobStarted {
+        job,
+        joined: false,
+        prechecks,
+    })
+}
 
-    let job_id = id.clone();
-    let (root_id, rel) = (root_id.to_string(), rel.to_owned());
-    let cx = cx.clone();
-    std::thread::spawn(move || {
-        let cx = &cx;
+/// A slot's worker: runs `job`, then each run queued behind it, until the
+/// queue is empty.
+fn work(
+    cx: &Core,
+    root_id: &str,
+    main: &Utf8UnixPath,
+    out: &super::MainOutputs,
+    mut job: String,
+    timeout_secs: u64,
+) {
+    loop {
+        let Some(cancel) = cx.jobs().reg().jobs.get(&job).map(|j| j.cancel.clone()) else {
+            return;
+        };
         let mut on_line = |l: &CompileLine| {
-            if let Some(job) = cx.jobs().live().get_mut(&job_id) {
-                job.lines.push(l.text.clone());
-                job.progress.note(l.signal.as_ref());
+            if let Some(j) = cx.jobs().reg().jobs.get_mut(&job) {
+                j.lines.push(l.text.clone());
+                j.progress.note(l.signal.as_ref());
             }
         };
-        let outcome = sequence(
-            cx,
-            &root_id,
-            &rel,
-            &out,
-            &cancel,
-            timeout_secs,
-            &mut on_line,
-        );
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            locked(cx, root_id, main, out, &cancel, timeout_secs, &mut on_line)
+        }))
+        .unwrap_or_else(|_| {
+            CompileOutcome::failed(
+                CompileFailure::EngineError,
+                String::from("compile worker lost"),
+            )
+        });
         // No window hears this run: the log carries the approval requests.
         let requests: Vec<BusEvent> = outcome
             .papers
             .approvals
             .iter()
-            .map(|r| crate::widget_approval::approval_required_event(&root_id, r, Actor::Agent))
+            .map(|r| crate::widget_approval::approval_required_event(root_id, r, Actor::Agent))
             .collect();
         if let Err(e) = crate::eventlog::append(cx, &requests) {
             eprintln!("approval request not logged: {e}");
         }
-        if let Some(job) = cx.jobs().live().get_mut(&job_id) {
-            job.done.store(true, Ordering::SeqCst);
-            // The record keeps the whole stream: every run and status line.
-            let record = JobRecord {
-                lines: job.lines.clone(),
-                progress: job.progress.clone(),
-                outcome: Some(outcome),
-            };
-            if let Some(tx) = job.done_tx.take() {
-                // necro-allow rust/swallowed-error: the receiver lives in this same job entry, held here under the lock, so the send cannot fail
-                let _ = tx.send(record);
-            }
+        let mut reg = cx.jobs().reg();
+        reg.finish(&job, outcome);
+        let key: SlotKey = (root_id.to_string(), main.to_string());
+        let next = reg.slots.get_mut(&key).and_then(|slot| {
+            slot.running = slot.queued.take();
+            slot.running.clone()
+        });
+        if let Some(j) = next.as_ref().and_then(|n| reg.jobs.get_mut(n)) {
+            j.started_at = SystemTime::now();
         }
-    });
-
-    Ok(id)
-}
-
-/// Non-blocking poll: running jobs report collected lines so far; finished
-/// jobs report the final record.
-pub fn poll(cx: &Core, job_id: &str, tail_lines: usize) -> Result<JobRecord, String> {
-    let mut guard = cx.jobs().live();
-    let job = guard
-        .get_mut(job_id)
-        .ok_or_else(|| format!("unknown job: {}", job_id))?;
-    if let Some(record) = &job.finished {
-        return Ok(record.clone());
-    }
-    if let Some(rx) = job.done_rx.take() {
-        match rx.try_recv() {
-            Ok(record) => {
-                job.finished = Some(record.clone());
-                return Ok(record);
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                job.done_rx = Some(rx);
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                let record = JobRecord {
-                    lines: job.lines.clone(),
-                    progress: job.progress.clone(),
-                    outcome: Some(CompileOutcome::failed(
-                        CompileFailure::EngineError,
-                        String::from("compile worker lost"),
-                    )),
-                };
-                job.finished = Some(record.clone());
-                return Ok(record);
-            }
+        cx.jobs().settled.notify_all();
+        match next {
+            Some(n) => job = n,
+            None => return,
         }
     }
-    let n = job.lines.len();
-    let start = n.saturating_sub(tail_lines.max(1));
-    Ok(JobRecord {
-        lines: job.lines[start..].to_vec(),
-        progress: job.progress.clone(),
-        outcome: None,
-    })
 }
 
-/// Cancel a running job: its worker kills the running engine or poster
-/// renderer within one poll and spawns nothing after. A settled job keeps
-/// the old "nothing to cancel".
-pub fn cancel(cx: &Core, job_id: &str) -> Result<String, String> {
-    let mut guard = cx.jobs().live();
-    let job = guard
-        .get_mut(job_id)
-        .ok_or_else(|| format!("unknown job: {}", job_id))?;
-    if job.finished.is_some() || job.done.load(Ordering::SeqCst) {
+/// The compile sequence under the outputs flock of `(root, main)`, which
+/// serialises compiles of one main across processes. Waiting for it is
+/// cancellable.
+fn locked(
+    cx: &Core,
+    root_id: &str,
+    main: &Utf8UnixPath,
+    out: &super::MainOutputs,
+    cancel: &CancelToken,
+    timeout_secs: u64,
+    on_line: &mut dyn FnMut(&CompileLine),
+) -> CompileOutcome {
+    let path = out.outdir.with_extension(format!("{}.lock", out.main_file));
+    let failed = |e: std::io::Error| {
+        CompileOutcome::failed(
+            CompileFailure::SpawnFailed,
+            format!("outputs lock {}: {e}", path.display()),
+        )
+    };
+    let file = match path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::File::create(&path))
+    {
+        Ok(f) => f,
+        Err(e) => return failed(e),
+    };
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if cancel.is_cancelled() {
+                    return CompileOutcome::cancelled();
+                }
+                if !told {
+                    on_line(&status(format!(
+                        "waiting for another compile of {main} to finish"
+                    )));
+                    told = true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return failed(e),
+        }
+    }
+    // The lock goes with `file` when this returns.
+    sequence(cx, root_id, main, out, cancel, timeout_secs, on_line)
+}
+
+/// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
+/// for it to finish: every line once finished, the last `tail` while
+/// running.
+pub fn poll(cx: &Core, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord, String> {
+    let jobs = cx.jobs();
+    let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
+    let mut reg = jobs.reg();
+    loop {
+        let j = reg.job(job)?;
+        let left = until.saturating_duration_since(Instant::now());
+        if j.outcome.is_some() || left.is_zero() {
+            return Ok(j.record(tail));
+        }
+        reg = jobs
+            .settled
+            .wait_timeout(reg, left)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+}
+
+/// Cancel a job: the last caller holding it stops it (the worker kills
+/// the running engine or poster renderer and spawns nothing after); any
+/// other only lets go. A settled job has "nothing to cancel".
+pub fn cancel(cx: &Core, job: &str) -> Result<CancelOutcome, String> {
+    let mut reg = cx.jobs().reg();
+    let j = reg.job(job)?;
+    if j.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
     }
-    job.cancel.cancel();
-    Ok(String::from("cancelled"))
+    if j.holders > 1 {
+        j.holders -= 1;
+        return Ok(CancelOutcome::Detached);
+    }
+    reg.stop(job);
+    cx.jobs().settled.notify_all();
+    Ok(CancelOutcome::Cancelled)
 }
 
 #[cfg(test)]
@@ -563,93 +784,18 @@ mod tests {
         assert!(text.starts_with("bundled tectonic failed"), "{text}");
     }
 
-    fn record(status: JobStatus) -> JobRecord {
-        let o = outputs_at(std::path::Path::new("/tmp/paper"));
-        JobRecord {
-            lines: vec![String::from("done")],
-            progress: Progress::default(),
-            outcome: Some(outcome_of(&o, Ok(&compiled(status)), 120)),
-        }
-    }
-
-    fn live_with_channel(cx: &Core, id: &str) -> std::sync::mpsc::Sender<JobRecord> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        cx.jobs().live.lock().unwrap().insert(
-            id.to_string(),
-            LiveJob {
-                cancel: CancelToken::new(),
-                done: Arc::new(AtomicBool::new(false)),
-                lines: Vec::new(),
-                progress: Progress::default(),
-                done_tx: None,
-                done_rx: Some(rx),
-                finished: None,
-            },
-        );
-        tx
-    }
-
-    /// A model and a View both poll one job: the finished record is the
-    /// answer every time, not "worker lost" after the first reader.
     #[test]
-    fn a_finished_job_answers_every_poll_the_same() {
-        let cx = &Core::default();
-        let tx = live_with_channel(cx, "job-1");
-        assert_eq!(poll(cx, "job-1", 5).unwrap().status(), JobStatus::Running);
-        tx.send(record(JobStatus::Success)).unwrap();
-        drop(tx);
-        for _ in 0..3 {
-            let r = poll(cx, "job-1", 5).unwrap();
-            assert_eq!((r.status(), r.lines.len()), (JobStatus::Success, 1));
-            assert!(r.outcome.unwrap().message.is_empty());
-        }
-    }
-
-    #[test]
-    fn a_worker_that_vanishes_fails_the_job_once_and_stays_failed() {
-        let cx = &Core::default();
-        drop(live_with_channel(cx, "job-2"));
-        for _ in 0..2 {
-            let r = poll(cx, "job-2", 5).unwrap().outcome.unwrap();
-            assert_eq!(r.status, JobStatus::Failed);
-            assert_eq!(r.message, "compile worker lost");
-        }
-    }
-
-    #[test]
-    fn cancel_of_a_settled_job_keeps_nothing_to_cancel() {
-        // The worker sent its record: there is nothing left to stop.
-        let cx = &Core::default();
-        cx.jobs().live.lock().unwrap().insert(
-            "job-done".to_string(),
-            LiveJob {
-                cancel: CancelToken::new(),
-                done: Arc::new(AtomicBool::new(true)),
-                lines: Vec::new(),
-                progress: Progress::default(),
-                done_tx: None,
-                done_rx: None,
-                finished: None,
-            },
-        );
-        assert_eq!(
-            cancel(cx, "job-done").unwrap_err(),
-            String::from("nothing to cancel")
-        );
-    }
-
-    #[test]
-    fn run_rejects_outside_root() {
+    fn start_rejects_outside_root() {
         let cx = &Core::default();
         let dir = crate::test_scratch::dir("job");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
-        assert!(run(cx, "nope", Utf8UnixPath::new("main.tex"), 5).is_err());
+        assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5).is_err());
         for bad in crate::test_scratch::escapes() {
             assert!(
-                run(cx, "job-escape", Utf8UnixPath::new(bad), 5).is_err(),
+                start(cx, "job-escape", Utf8UnixPath::new(bad), 5).is_err(),
                 "{bad}"
             );
         }
@@ -693,7 +839,7 @@ mod tests {
     #[test]
     fn unknown_jobs_fail() {
         let cx = &Core::default();
-        assert!(poll(cx, "job-404", 10).is_err());
+        assert!(poll(cx, "job-404", 0, 10).is_err());
         assert!(cancel(cx, "job-404").is_err());
     }
 
@@ -758,21 +904,24 @@ mod tests {
     /// at most), returning that record.
     fn poll_until(cx: &Core, job: &str, done: impl Fn(&JobRecord) -> bool) -> JobRecord {
         let t0 = std::time::Instant::now();
-        let mut rec = poll(cx, job, 50).unwrap();
+        let mut rec = poll(cx, job, 0, 50).unwrap();
         while !done(&rec)
             && rec.outcome.is_none()
             && t0.elapsed() < std::time::Duration::from_secs(30)
         {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            rec = poll(cx, job, 50).unwrap();
+            rec = poll(cx, job, 20, 50).unwrap();
         }
         rec
     }
 
+    /// Starts a compile of `main.tex` of `id`.
+    fn run(cx: &Core, id: &str, timeout_secs: u64) -> JobStarted {
+        start(cx, id, Utf8UnixPath::new("main.tex"), timeout_secs).unwrap()
+    }
+
     /// Compiles `main.tex` of `id` to the end.
     fn compile(cx: &Core, id: &str) -> JobRecord {
-        let job = run(cx, id, Utf8UnixPath::new("main.tex"), 60).unwrap();
-        poll_until(cx, &job, |_| false)
+        poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
     }
 
     /// A cancel in the poster phase is accepted and runs no engine: the job
@@ -786,14 +935,14 @@ mod tests {
             "{\"compile\": [{\"exit\": 0}]}\n{\"render-posters\": [{\"hang\": \"pipes-open\"}]}",
         );
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        let job = run(cx, &id, 60).job;
         // The poster child (the fake, hanging) has started.
         let started = root.join("fake-engine.count-render-posters");
         while !started.exists() && t0.elapsed() < std::time::Duration::from_secs(30) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(started.exists(), "the worker reached its poster phase");
-        assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
+        assert_eq!(cancel(cx, &job).unwrap(), CancelOutcome::Cancelled);
         let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert!(rec.pdf_path.is_none());
@@ -884,8 +1033,13 @@ mod tests {
     /// A core whose engine is the fake: each project's `fake-engine.jsonl`
     /// scripts it.
     fn fake_core() -> Core {
+        fake_core_on(crate::Dirs::scratch())
+    }
+
+    /// [`fake_core`] on `dirs`.
+    fn fake_core_on(dirs: crate::Dirs) -> Core {
         Core::new(crate::CoreConfig {
-            dirs: crate::Dirs::scratch(),
+            dirs,
             engine: crate::EngineCfg {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
@@ -917,7 +1071,7 @@ mod tests {
             "stream",
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
-        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        let job = run(cx, &id, 60).job;
         let live = poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "second"));
         assert_eq!(live.status(), JobStatus::Running, "{live:?}");
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
@@ -954,7 +1108,7 @@ mod tests {
         let cx = &fake_core();
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 1).unwrap();
+        let job = run(cx, &id, 1).job;
         let rec = poll_until(cx, &job, |_| false);
         assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
         assert!(
@@ -969,9 +1123,9 @@ mod tests {
         let cx = &fake_core();
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, Utf8UnixPath::new("main.tex"), 60).unwrap();
+        let job = run(cx, &id, 60).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
-        assert_eq!(cancel(cx, &job).unwrap(), "cancelled");
+        assert_eq!(cancel(cx, &job).unwrap(), CancelOutcome::Cancelled);
         let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert_eq!(rec.message, "compile cancelled");
@@ -980,5 +1134,94 @@ mod tests {
             "{:?}",
             t0.elapsed()
         );
+    }
+
+    /// Holds the outputs flock of `main.tex` of `id`, as a compile in
+    /// another process would, until the file drops.
+    fn hold_lock(cx: &Core, id: &str) -> std::fs::File {
+        let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
+        let path = o.outdir.with_extension("main.tex.lock");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let f = std::fs::File::create(path).unwrap();
+        f.lock().unwrap();
+        f
+    }
+
+    /// One slot per main: with a watcher and nothing changed, a second
+    /// start joins the running job; after an edit it queues one run, which
+    /// later starts join; without a watcher it always queues. Two cores on
+    /// one root take turns on the outputs flock.
+    #[test]
+    fn starts_join_or_queue_and_cores_take_turns() {
+        let cx = &fake_core();
+        let id = scripted(cx, "join", r#"{"compile": [{"exit": 0}]}"#);
+        let root = crate::fs::session_root(cx, &id).unwrap();
+        // Written long before any job: no graph file is within 2 s of one.
+        std::fs::File::options()
+            .write(true)
+            .open(root.join("main.tex"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        crate::watch::start(cx, &id).unwrap();
+        let lock = hold_lock(cx, &id);
+        let a = run(cx, &id, 60);
+        let b = run(cx, &id, 60);
+        assert!(!a.joined, "{a:?}");
+        assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
+        std::fs::write(root.join("main.tex"), "y").unwrap();
+        let c = run(cx, &id, 60);
+        assert!(!c.joined && c.job != a.job, "edited since a started: {c:?}");
+        let d = run(cx, &id, 60);
+        assert!(
+            d.joined && d.job == c.job,
+            "the queued run takes later starts: {d:?}"
+        );
+        assert_eq!(cancel(cx, &d.job).unwrap(), CancelOutcome::Detached);
+        drop(lock);
+        for job in [&a.job, &c.job, &a.job] {
+            let rec = poll(cx, job, 30_000, 50).unwrap().outcome.unwrap();
+            assert_eq!(rec.status, JobStatus::Success, "{rec:?}");
+        }
+        assert_eq!(runs(&root, "compile"), 2);
+
+        crate::watch::stop(cx, &id).unwrap();
+        let lock = hold_lock(cx, &id);
+        let e = run(cx, &id, 60);
+        let f = run(cx, &id, 60);
+        assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
+        drop(lock);
+        assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
+
+        let other = &fake_core_on(cx.dirs().clone());
+        let id = scripted(
+            cx,
+            "turns",
+            concat!(
+                r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#,
+                "\n",
+                r#"{"compile": [{"exit": 0}]}"#
+            ),
+        );
+        let root = crate::fs::session_root(cx, &id).unwrap();
+        crate::fs::grant_root(other, &id, &root.to_string_lossy()).unwrap();
+        let first = run(cx, &id, 60).job;
+        poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
+        let second = run(other, &id, 60).job;
+        let waiting = poll_until(other, &second, |r| {
+            r.lines
+                .iter()
+                .any(|l| l.starts_with("waiting for another compile"))
+        });
+        assert_eq!(waiting.status(), JobStatus::Running, "{waiting:?}");
+        assert_eq!(runs(&root, "compile"), 1, "the second core waits its turn");
+        assert_eq!(cancel(cx, &first).unwrap(), CancelOutcome::Cancelled);
+        assert_eq!(compile_status(other, &second), JobStatus::Success);
+        assert_eq!(runs(&root, "compile"), 2);
+    }
+
+    /// How `job` ended, waiting for it.
+    fn compile_status(cx: &Core, job: &str) -> JobStatus {
+        poll(cx, job, 30_000, 50).unwrap().status()
     }
 }
