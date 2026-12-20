@@ -482,9 +482,11 @@ pub struct BridgeInit {
     pub sources: BTreeMap<String, SourceMeta>,
     /// Protocol 2: the document params the widget binds, by local name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub params: Option<BTreeMap<String, BoundParam>>,
     /// Protocol 2: the document selections the widget binds, by local name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub selections: Option<BTreeMap<String, BoundSelection>>,
 }
 
@@ -524,12 +526,16 @@ pub struct BoundParam {
     #[serde(rename = "type")]
     pub kind: crate::runtimes::OptionType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub minimum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub maximum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub step: Option<f64>,
     #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub choices: Option<Vec<String>>,
 }
 

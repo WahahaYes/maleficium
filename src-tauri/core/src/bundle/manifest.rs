@@ -57,6 +57,7 @@ pub struct BundleManifest {
     pub runtimes: BTreeMap<String, RuntimeRecord>,
     /// The kit modules the widgets run, stored once each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub kit: Option<KitRecord>,
     /// Every poster and source, by key.
     pub assets: BTreeMap<String, AssetRecord>,
@@ -108,6 +109,7 @@ pub struct Paper {
     pub title: String,
     pub authors: Vec<Author>,
     #[serde(rename = "abstract", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub abstract_text: Option<String>,
     pub reader: ReaderRecord,
 }
@@ -162,9 +164,11 @@ pub struct WidgetRecord {
     pub runtime: String,
     /// Why a custom widget exports as its poster only; absent when live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub fallback: Option<FallbackCause>,
     /// `widgets/<id>/index.html` in a live folder widget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub entry: Option<String>,
     /// The kit modules spliced into its document at mount, dependencies
     /// first.
@@ -175,9 +179,11 @@ pub struct WidgetRecord {
     pub rect: [f64; 4],
     /// The LaTeX `\label` of the enclosing float.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub label: Option<String>,
     /// The float's number as the PDF renders it (`3`, `3b`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub figure: Option<String>,
     /// The poster's asset key.
     pub poster: String,
@@ -188,6 +194,7 @@ pub struct WidgetRecord {
     /// The runtime's options, typed and defaulted; absent when the widget
     /// falls back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     #[ts(type = "Record<string, unknown>")]
     pub options: Option<Map<String, Value>>,
     /// The document params it binds: local name to the document's.
@@ -198,6 +205,7 @@ pub struct WidgetRecord {
     pub selections: BTreeMap<String, String>,
     /// The origins a live custom widget's runtime declares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub csp: Option<WidgetCsp>,
 }
 
@@ -217,12 +225,15 @@ pub enum FallbackCause {
 pub struct EquationRecord {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub label: Option<String>,
     /// The typeset number; absent for `liveequation*`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub number: Option<String>,
     pub mode: crate::liveeq::Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub alt: Option<String>,
     pub params: Vec<EquationParam>,
     pub results: Vec<EquationResult>,
@@ -296,20 +307,27 @@ pub struct ParamRecord {
     /// `paper`, or the id of the widget that owns it.
     pub owner: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub minimum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub maximum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub step: Option<f64>,
     #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub choices: Option<Vec<String>>,
     /// A string value is at most 200 characters, whatever this says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub max_length: Option<usize>,
     /// Decimals the article shows, for a paper-owned number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub places: Option<u32>,
 }
 
@@ -366,6 +384,7 @@ pub struct RuntimeRecord {
     pub digest: String,
     /// The licence the runtime names, free text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub license: Option<String>,
     pub capabilities: Capabilities,
 }
@@ -388,6 +407,7 @@ pub struct KitModuleRecord {
     /// `kit/<name>.js` in a folder bundle; absent in a single file, whose
     /// page holds the script.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub path: Option<String>,
 }
 
@@ -403,6 +423,7 @@ pub enum AssetRecord {
         bytes: u64,
         mime: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         source: Option<String>,
     },
     /// Base64 in the page's `#mfw-assets` island, under its sha256.
@@ -411,6 +432,7 @@ pub enum AssetRecord {
         bytes: u64,
         mime: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         source: Option<String>,
     },
     /// Fetched by the runtime from its https url.
@@ -420,6 +442,7 @@ pub enum AssetRecord {
         bytes: u64,
         mime: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         source: Option<String>,
     },
 }

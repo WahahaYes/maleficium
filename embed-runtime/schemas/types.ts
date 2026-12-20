@@ -1,6 +1,6 @@
 // Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test
 
-export type AssetRecord = { "mode": "bundled", path: string, sha256: string, bytes: number, mime: string, source?: string | null, } | { "mode": "inline", sha256: string, bytes: number, mime: string, source?: string | null, } | { "mode": "remote", url: string, sha256: string, bytes: number, mime: string, source?: string | null, };
+export type AssetRecord = { "mode": "bundled", path: string, sha256: string, bytes: number, mime: string, source?: string, } | { "mode": "inline", sha256: string, bytes: number, mime: string, source?: string, } | { "mode": "remote", url: string, sha256: string, bytes: number, mime: string, source?: string, };
 
 export type Author = { name: string, affiliations?: Array<string>, };
 
@@ -8,7 +8,7 @@ export type BoundParam = { value: string | number | boolean,
 /**
  * Whether this widget owns the param and may set it.
  */
-writable: boolean, type: OptionType, minimum?: number | null, maximum?: number | null, step?: number | null, enum?: Array<string> | null, };
+writable: boolean, type: OptionType, minimum?: number, maximum?: number, step?: number, enum?: Array<string>, };
 
 export type BoundSelection = { kind: SelectionKind, value: (string | number)[] | null, };
 
@@ -24,11 +24,11 @@ sources: { [key in string]: SourceMeta },
 /**
  * Protocol 2: the document params the widget binds, by local name.
  */
-params?: { [key in string]: BoundParam } | null, 
+params?: { [key in string]: BoundParam }, 
 /**
  * Protocol 2: the document selections the widget binds, by local name.
  */
-selections?: { [key in string]: BoundSelection } | null, };
+selections?: { [key in string]: BoundSelection }, };
 
 export type BundleManifest = { format: Format, formatVersion: 2, generator: Generator, source: Source, profile: BundleProfile, paper: Paper, pdf: Pdf, theme: ThemeRecord, 
 /**
@@ -62,7 +62,7 @@ runtimes?: { [key in string]: RuntimeRecord },
 /**
  * The kit modules the widgets run, stored once each.
  */
-kit?: KitRecord | null, 
+kit?: KitRecord, 
 /**
  * Every poster and source, by key.
  */
@@ -91,11 +91,11 @@ export type EquationParam = { name: string, default: number, min: number, max: n
  */
 document?: boolean, };
 
-export type EquationRecord = { id: string, label?: string | null, 
+export type EquationRecord = { id: string, label?: string, 
 /**
  * The typeset number; absent for `liveequation*`.
  */
-number?: string | null, mode: EquationMode, alt?: string | null, params: Array<EquationParam>, results: Array<EquationResult>, };
+number?: string, mode: EquationMode, alt?: string, params: Array<EquationParam>, results: Array<EquationResult>, };
 
 export type EquationResult = { n: number, places: number, formula: string, };
 
@@ -120,7 +120,7 @@ deps: Array<string>,
  * `kit/<name>.js` in a folder bundle; absent in a single file, whose
  * page holds the script.
  */
-path?: string | null, };
+path?: string, };
 
 export type KitRecord = { 
 /**
@@ -132,21 +132,21 @@ export type Measure = "narrow" | "default" | "wide" | "full";
 
 export type OptionType = "string" | "number" | "integer" | "boolean";
 
-export type Paper = { title: string, authors: Array<Author>, abstract?: string | null, reader: ReaderRecord, };
+export type Paper = { title: string, authors: Array<Author>, abstract?: string, reader: ReaderRecord, };
 
 export type ParamRecord = { type: OptionType, default: string | number | boolean, 
 /**
  * `paper`, or the id of the widget that owns it.
  */
-owner: string, description?: string | null, minimum?: number | null, maximum?: number | null, step?: number | null, enum?: Array<string> | null, 
+owner: string, description?: string, minimum?: number, maximum?: number, step?: number, enum?: Array<string>, 
 /**
  * A string value is at most 200 characters, whatever this says.
  */
-maxLength?: number | null, 
+maxLength?: number, 
 /**
  * Decimals the article shows, for a paper-owned number.
  */
-places?: number | null, };
+places?: number, };
 
 export type Pdf = { 
 /**
@@ -175,7 +175,7 @@ digest: string,
 /**
  * The licence the runtime names, free text.
  */
-license?: string | null, capabilities: Capabilities, };
+license?: string, capabilities: Capabilities, };
 
 export type SelectionKind = "keys" | "interval";
 
@@ -209,11 +209,11 @@ runtime: string,
 /**
  * Why a custom widget exports as its poster only; absent when live.
  */
-fallback?: FallbackCause | null, 
+fallback?: FallbackCause, 
 /**
  * `widgets/<id>/index.html` in a live folder widget.
  */
-entry?: string | null, 
+entry?: string, 
 /**
  * The kit modules spliced into its document at mount, dependencies
  * first.
@@ -226,11 +226,11 @@ rect: [number, number, number, number],
 /**
  * The LaTeX `\label` of the enclosing float.
  */
-label?: string | null, 
+label?: string, 
 /**
  * The float's number as the PDF renders it (`3`, `3b`).
  */
-figure?: string | null, 
+figure?: string, 
 /**
  * The poster's asset key.
  */
@@ -259,4 +259,4 @@ selections?: { [key in string]: string },
 /**
  * The origins a live custom widget's runtime declares.
  */
-csp?: WidgetCsp | null, };
+csp?: WidgetCsp, };
