@@ -793,8 +793,7 @@ fn extension(path: &str) -> Option<String> {
 }
 
 /// The whole package (every file of its folder, by `/`-separated relative
-/// path) checked: its manifest, the folder name, the entry, and a sample
-/// per required role.
+/// path) checked: its manifest, the folder name and the entry.
 pub fn check_package(
     reference: &str,
     files: &BTreeMap<String, Vec<u8>>,
@@ -811,18 +810,6 @@ pub fn check_package(
     let m = parse_manifest(reference, text)?;
     if !files.contains_key(crate::bundle::fold::ENTRY) {
         return Err(fail(format!("{} is missing", crate::bundle::fold::ENTRY)));
-    }
-    for (role, s) in m.sources.iter().filter(|(_, s)| s.required) {
-        let found = files.keys().any(|p| {
-            p.starts_with(SAMPLES_DIR) && extension(p).is_some_and(|e| s.extensions.contains(&e))
-        });
-        if !found {
-            let exts: Vec<String> = s.extensions.iter().map(|e| format!(".{e}")).collect();
-            return Err(fail(format!(
-                "samples/ has no {} file for required role {role}",
-                exts.join(" or ")
-            )));
-        }
     }
     Ok(m)
 }

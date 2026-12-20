@@ -27,8 +27,7 @@ impl Validation {
     }
 }
 
-/// Check the package files under `reference`: the manifest, the entry, a
-/// sample per required role.
+/// Check the package files under `reference`: the manifest and the entry.
 pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Validation {
     let path = format!("{}/{reference}", runtimes::RUNTIMES_DIR);
     if !runtimes::valid_ref(reference) {

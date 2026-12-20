@@ -474,7 +474,7 @@ fn a_runtime_may_take_no_sources() {
     let m = parse(&v).unwrap();
     assert!(m.sources.is_empty());
     assert_eq!(m.primary_role(), "");
-    // A sourceless package needs no samples.
+    // Its package checks.
     let files = BTreeMap::from([
         ("runtime.json".to_string(), v.to_string().into_bytes()),
         ("index.html".to_string(), b"<p>x</p>".to_vec()),
@@ -827,19 +827,10 @@ fn every_package_rule_has_its_message() {
         drop("runtime.json"),
         "runtime heat@1: runtime.json is missing"
     );
-    assert_eq!(
-        drop("samples/grid.csv"),
-        "runtime heat@1: samples/ has no .csv or .tsv file for required role data"
-    );
-    // A sample of an optional role is not needed; one outside samples/ does not count.
+    // Samples are examples: a package needs none.
     let mut f = package(&m);
     f.remove("samples/grid.csv");
-    f.insert("grid.csv".into(), b"1".to_vec());
-    assert!(
-        check_package("heat@1", &f)
-            .unwrap_err()
-            .contains("samples/ has no")
-    );
+    assert!(check_package("heat@1", &f).is_ok());
     for hostile in [
         "../escape.js",
         "a//b.js",
