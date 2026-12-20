@@ -260,30 +260,17 @@ impl Maleficium {
                             .await;
                         r = core::poll_job(&self.cx, job_id, tail)?;
                     }
-                    let status = r.status().as_str().to_string();
-                    let out = match r.outcome {
-                        None => CompilePollOut {
-                            status,
-                            pdf_url: None,
-                            log: String::new(),
-                            lines: r.lines,
-                            missing: None,
-                            progress: r.progress,
-                            diagnostics: Vec::new(),
-                            papers: None,
-                        },
-                        Some(o) => CompilePollOut {
-                            status,
-                            pdf_url: o.pdf_path,
-                            log: o.message,
-                            lines: r.lines,
-                            missing: o.missing,
-                            progress: r.progress,
-                            diagnostics: o.diagnostics,
-                            papers: Some(o.papers),
-                        },
-                    };
-                    Ok(Json(PaperOut::Polled(out)))
+                    let o = r.outcome.as_ref();
+                    Ok(Json(PaperOut::Polled(CompilePollOut {
+                        status: r.status().as_str().to_string(),
+                        pdf_url: o.and_then(|o| o.pdf_path.clone()),
+                        log: o.map(|o| o.message.clone()).unwrap_or_default(),
+                        missing: o.and_then(|o| o.missing.clone()),
+                        diagnostics: o.map(|o| o.diagnostics.clone()).unwrap_or_default(),
+                        papers: o.map(|o| o.papers.clone()),
+                        lines: r.lines,
+                        progress: r.progress,
+                    })))
                 }
                 PaperAction::Cancel => {
                     for (name, set) in [
