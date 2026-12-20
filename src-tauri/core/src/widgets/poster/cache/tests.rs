@@ -466,7 +466,7 @@ fn a_failed_render_does_not_ask_for_another_compile() {
     let (id, root) = scripted(
         cx,
         "nocount",
-        r#"{"render-posters": [{"error": "widget fig-mesh: boom"}, {"png": "nope.png"}]}"#,
+        r#"{"render-posters": [{"out": "Gtk-WARNING: noise"}, {"error": "widget fig-mesh: boom"}, {"out": "{}"}, {"png": "nope.png"}]}"#,
     );
     let mut lines = Vec::new();
     assert_eq!(
@@ -477,7 +477,7 @@ fn a_failed_render_does_not_ask_for_another_compile() {
     assert!(lines.iter().any(|l| l.ends_with("boom")), "{lines:?}");
     assert!(
         lines.iter().any(|l| l.contains("cannot read")),
-        "the child's error reaches the compile: {lines:?}"
+        "the child's error reaches the compile past its noise lines: {lines:?}"
     );
     let map = std::fs::read_to_string(Cache::at(&root).map("main")).unwrap();
     assert!(parse_map(&map).is_empty(), "nothing is mapped");

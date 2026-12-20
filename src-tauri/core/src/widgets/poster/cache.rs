@@ -962,9 +962,9 @@ fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
 
 /// Runs `jobs` in the poster child, `<exe> --render-posters --webview-dir
 /// <cache>/poster-webview` in `cwd`: one JSON job per stdin line, one
-/// [`PosterReply`] per stdout line. The child is killed past the jobs'
-/// summed time limits plus [`PROCESS_SLACK_MS`], or on `cancel`. One PNG or
-/// error per job, in order.
+/// [`PosterReply`] per stdout line, other stdout lines skipped. The child is
+/// killed past the jobs' summed time limits plus [`PROCESS_SLACK_MS`], or on
+/// `cancel`. One PNG or error per job, in order.
 fn render(
     cx: &Core,
     exe: &Path,
@@ -1008,14 +1008,18 @@ fn render(
             if stream != Stream::Stdout {
                 return ControlFlow::Continue(());
             }
+            // Anything else on stdout (a toolkit's warning) is not a reply.
+            let Ok(r) = serde_json::from_str::<PosterReply>(line) else {
+                return ControlFlow::Continue(());
+            };
             let job = &jobs[out.len()];
-            out.push(match serde_json::from_str::<PosterReply>(line) {
-                Ok(r) if r.widget == job.widget => r.png(),
-                Ok(r) => Err(format!(
+            out.push(if r.widget == job.widget {
+                r.png()
+            } else {
+                Err(format!(
                     "the poster child answered for widget {} instead of {}",
                     r.widget, job.widget
-                )),
-                Err(e) => Err(format!("the poster child answered oddly: {e}")),
+                ))
             });
             // Every job is answered: the child is done, whether or not it
             // gets to exit by itself.
