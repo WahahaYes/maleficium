@@ -1,5 +1,5 @@
 #!/bin/bash
-# Auto-poster run, in two halves under its own Xvfb (GDK_BACKEND=x11).
+# Auto-poster run, in three sections under its own Xvfb (GDK_BACKEND=x11).
 #
 # Compiles over stdio MCP (`maleficium-cli --mcp`, whose poster child is the
 # app binary beside it) render e2e/fixtures/interactive/posters.tex's
@@ -342,7 +342,7 @@ first = asked("html:widgets/probe")
 DIGEST = first[-1].get("digest", "") if first else ""
 check("...and is logged for the app with the digest to approve",
       len(DIGEST) == 64 and first[-1].get("widgets") == ["html-probe"], str(first)[:300])
-check("...as asked by the agent", first and first[-1].get("actor") == "agent", str(first)[-1:])
+check("...as asked by the agent", first and first[-1].get("actor") == "agent", str(first[-1:]))
 
 approve(DIGEST)
 rec = compile_lines()
@@ -366,7 +366,7 @@ check("compile: an edited probe gets an approval_required line, not a render",
 check("...and no map entry: its cached poster does not stand in for the approval", "html-probe" not in mapped())
 check("...and the app is asked again, with the approved digest gone stale",
       any(e.get("cause") == "changed_since_approval" and e.get("digest") not in ("", DIGEST)
-          for e in asked("html:widgets/probe")), str(asked("html:widgets/probe"))[-1:])
+          for e in asked("html:widgets/probe")), str(asked("html:widgets/probe")[-1:]))
 open(js, "w").write(orig)
 mcp.p.kill()
 
@@ -385,7 +385,7 @@ lines = poster_lines(rec)
 check("compile: with no display a missing poster gets the desktop-session text",
       rec.get("status") == "success"
       and any(l.startswith("poster cam-front: ") and no_display_text(l) for l in lines)
-      and not any(" rendered " in l for l in lines), str(lines)[:500])
+      and not any(re.match(r"poster [^:]+: rendered ", l) for l in lines), str(lines)[:500])
 check("...and nothing is mapped", not mapped(), str(sorted(mapped())))
 mcp.p.kill()
 after = {k: v for k, v in tree(ROOT).items() if not k.startswith(".maleficium/")}
@@ -481,13 +481,10 @@ check("child: hardware acceleration is off in the moment job's window and no oth
 check("child: every render window reports LinkPreconnect off",
       windows and all("LinkPreconnect," in l for l in windows), str(windows[:2]))
 
-HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
 bare = child(HEADLESS)
 r, _ = send(bare, job("probe", PROBE))
 check("child: with no display a job gets the desktop-session text",
-      r.get("widget") == "probe" and all(p in r.get("error", "") for p in (
-          "needs a desktop session", "xvfb-run", "validate still checks the runtime", "exports live",
-          "ask the user to render or approve it")), str(r)[:400])
+      r.get("widget") == "probe" and no_display_text(r.get("error", "")), str(r)[:400])
 bare.stdin.close()
 check("...and that child exits 0 at end of input", bare.wait(timeout=15) == 0)
 
