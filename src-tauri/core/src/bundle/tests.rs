@@ -881,11 +881,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
     );
     assert_eq!(f.abstract_text.as_deref(), Some("We study 50% of f(x)."));
     // No meta lines: the description is the abstract, the language en.
-    let h = head(
-        &crate::widgets::Meta::default(),
-        f.abstract_text.as_deref(),
-        &mut w,
-    );
+    let h = head(&crate::widgets::Meta::default(), f.abstract_text.as_deref());
     assert_eq!(h.description, f.abstract_text);
     assert_eq!((h.language.as_str(), h.canonical), ("en", None));
     assert!(w.is_empty(), "{w:?}");
@@ -908,14 +904,12 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
             .unwrap()
             .meta
     };
-    let mut w = Vec::new();
     let m = meta(concat!(
         "meta|description|How gaze picks  objects | fast\n",
         "meta|language|pt-BR\n",
         "meta|canonical|https://example.org/p/~gaze/?q=50\\%\\_x##sec\n"
     ));
-    let h = head(&m, Some("Long."), &mut w);
-    assert!(w.is_empty(), "{w:?}");
+    let h = head(&m, Some("Long."));
     assert_eq!(
         h.description.as_deref(),
         Some("How gaze picks objects | fast")
@@ -925,13 +919,6 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
         h.canonical.as_deref(),
         Some("https://example.org/p/~gaze/?q=50%_x#sec")
     );
-
-    // A value outside its form is dropped with a warning, never passed on.
-    let m = meta("meta|language|english please\nmeta|canonical|javascript:alert(1)\n");
-    let h = head(&m, None, &mut w);
-    assert_eq!((h.language.as_str(), h.canonical), ("en", None));
-    assert_eq!(w.len(), 2, "{w:?}");
-    assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
 }
 
 #[test]

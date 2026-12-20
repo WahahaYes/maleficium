@@ -38,14 +38,14 @@ const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
 
 /// The author's head defaults (`\\maleficiumlanguage`,
-/// `\\maleficiumdescription`, `\\maleficiumcanonical`), already checked:
-/// written right after `</title>`, where a host adds its own tags.
+/// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
+/// escaped: written right after `</title>`, where a host adds its own tags.
 pub(super) struct Head {
-    /// `<html lang>`: a checked language tag, `en` when the paper names none.
+    /// `<html lang>`: the author's tag, `en` when the paper names none.
     pub language: String,
     /// `<meta name="description">`: the author's text, else the abstract.
     pub description: Option<String>,
-    /// `<link rel="canonical">`: an absolute http or https url.
+    /// `<link rel="canonical">`: the author's url.
     pub canonical: Option<String>,
 }
 

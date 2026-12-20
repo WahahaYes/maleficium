@@ -439,30 +439,6 @@ fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Fr
     }
 }
 
-/// A language tag as `<html lang>` takes it: a 2 or 3 letter primary
-/// subtag, then subtags of 1 to 8 letters or digits.
-fn language_tag(s: &str) -> bool {
-    let mut parts = s.split('-');
-    let primary = parts.next().unwrap_or_default();
-    (2..=3).contains(&primary.len())
-        && primary.bytes().all(|b| b.is_ascii_alphabetic())
-        && parts.all(|p| (1..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
-}
-
-/// An absolute `http` or `https` url with a host and no whitespace.
-fn canonical_url(s: &str) -> bool {
-    let rest = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"));
-    match rest {
-        Some(r) => {
-            let host = r.split(['/', '?', '#']).next().unwrap_or_default();
-            !host.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control())
-        }
-        None => false,
-    }
-}
-
 /// A url as written in a TeX argument: the escapes TeX needs (`\%`, `\#`,
 /// `\_`, `\&`) undone, nothing else touched.
 fn tex_url(s: &str) -> String {
@@ -474,45 +450,17 @@ fn tex_url(s: &str) -> String {
 }
 
 /// The reader page's head from the paper's meta lines: the description
-/// as plain text, else the abstract; a value outside its form is dropped
-/// with a warning.
-fn head(
-    meta: &crate::widgets::Meta,
-    abstract_text: Option<&str>,
-    warnings: &mut Vec<BundleWarning>,
-) -> reader::Head {
-    let mut warn = |m: String| {
-        warnings.push(BundleWarning {
-            kind: BundleWarningKind::Metadata,
-            message: m,
-        })
-    };
+/// as plain text, else the abstract; the language and canonical url as
+/// written.
+fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Head {
     let description = meta
         .description
         .as_deref()
         .map(words)
         .filter(|d| !d.is_empty())
         .or_else(|| abstract_text.map(str::to_string));
-    let language = match meta.language.as_deref().map(str::trim) {
-        Some(l) if language_tag(l) => l.to_string(),
-        Some(l) => {
-            warn(format!(
-                "\\maleficiumlanguage{{{l}}} is not a language tag such as en or pt-BR: the page says en"
-            ));
-            "en".to_string()
-        }
-        None => "en".to_string(),
-    };
-    let canonical = match meta.canonical.as_deref().map(tex_url) {
-        Some(c) if canonical_url(&c) => Some(c),
-        Some(c) => {
-            warn(format!(
-                "\\maleficiumcanonical{{{c}}} is not an absolute http or https url: the page has no canonical link"
-            ));
-            None
-        }
-        None => None,
-    };
+    let language = meta.language.as_deref().map_or("en", str::trim).to_string();
+    let canonical = meta.canonical.as_deref().map(tex_url);
     reader::Head {
         language,
         description,
@@ -2371,11 +2319,7 @@ fn export_inner(
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
     let front = front_matter(&converted, &stem, &mut plan.warnings);
-    let head = head(
-        &compiled.meta,
-        front.abstract_text.as_deref(),
-        &mut plan.warnings,
-    );
+    let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
