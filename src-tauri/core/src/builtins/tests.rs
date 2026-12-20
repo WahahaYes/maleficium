@@ -89,18 +89,6 @@ fn every_kind_list_matches_the_registry() {
         !VITE.contains("export const RUNTIMES = ["),
         "embed-runtime/vite.config.ts keeps a runtime list"
     );
-
-    // Format 2 leaves the widget type open: a pattern every kind fits.
-    let schema: serde_json::Value = serde_json::from_str(crate::bundle::MANIFEST_SCHEMA).unwrap();
-    let ty = &schema["$defs"]["widget"]["properties"]["type"];
-    assert!(
-        ty.get("enum").is_none(),
-        "bundle schema widget type is open"
-    );
-    let pattern = regex::Regex::new(ty["pattern"].as_str().unwrap()).unwrap();
-    for k in kinds() {
-        assert!(pattern.is_match(&k), "bundle schema widget type admits {k}");
-    }
 }
 
 #[test]

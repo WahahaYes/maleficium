@@ -10,43 +10,32 @@
 // same way: `init` carries the selections the widget binds, the host sends
 // `selection` when another widget sets one, and the widget sends `select`.
 
-export interface SourceBytes {
-  name: string;
-  mime: string;
-  sha256: string;
-  bytes: ArrayBuffer;
-}
+import type {
+  BoundParam,
+  BoundSelection,
+  BridgeInit,
+  InitTheme,
+  SourceMeta,
+} from '../schemas/types';
 
-export interface Theme {
-  mode: 'light' | 'dark';
-  tokens: Record<string, string>;
-}
+/** A source as the host sends it: its record, with the file's bytes. */
+export type SourceBytes = SourceMeta & { bytes: ArrayBuffer };
+
+export type Theme = InitTheme;
 
 /** One document param as a widget binds it, under its local name. */
-export interface Param {
-  value: ParamValue;
-  /** Whether this widget owns the param and may set it. */
-  writable: boolean;
-  type: 'string' | 'number' | 'integer' | 'boolean';
-  minimum?: number;
-  maximum?: number;
-  step?: number;
-  enum?: string[];
-}
+export type Param = BoundParam;
 
-export type ParamValue = string | number | boolean;
+export type ParamValue = Param['value'];
 
 /**
  * A selection's value: a set of data keys (`keys`), one numeric range
  * `[low, high]` (`interval`), or null when nothing is selected.
  */
-export type SelectionValue = (string | number)[] | [number, number] | null;
+export type SelectionValue = BoundSelection['value'];
 
 /** One document selection as a widget binds it, under its local name. */
-export interface Selection {
-  kind: 'keys' | 'interval';
-  value: SelectionValue;
-}
+export type Selection = BoundSelection;
 
 /** The most keys one selection holds. */
 export const MAX_KEYS = 1000;
@@ -54,19 +43,15 @@ export const MAX_KEYS = 1000;
 /** The protocols this side speaks, announced in `ready`. */
 export const PROTOCOLS = [1, 2] as const;
 
-export interface Init {
-  protocol: 1 | 2;
-  widgetId: string;
-  runtime: string;
-  alt: string;
-  options: Record<string, unknown>;
+/**
+ * An `init` message as a runtime reads it: sources carry their bytes, and
+ * params and selections are empty in protocol 1.
+ */
+export type Init = Omit<BridgeInit, 'type' | 'sources' | 'params' | 'selections'> & {
   sources: Record<string, SourceBytes>;
-  theme: Theme;
-  /** Protocol 2: the document params this widget binds; empty in protocol 1. */
   params: Record<string, Param>;
-  /** Protocol 2: the document selections this widget binds; empty in protocol 1. */
   selections: Record<string, Selection>;
-}
+};
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);

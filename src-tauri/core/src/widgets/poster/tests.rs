@@ -10,6 +10,11 @@ const SPEC: &[u8] =
 const CLIP: &[u8] = include_bytes!("../../../../../e2e/fixtures/interactive/media/clip.mp4");
 
 /// The runtime users of `main.tex`'s widgets.
+/// A job's `init` as the child sends it.
+fn wire(job: &PosterJob) -> serde_json::Value {
+    serde_json::to_value(&job.init).unwrap()
+}
+
 fn users_of(cx: &Core, id: &str) -> std::collections::BTreeMap<String, widget_approval::Users> {
     widget_approval::runtime_users(&widgets(cx, id, main_tex()).unwrap().widgets)
 }
@@ -101,18 +106,18 @@ fn a_model_job_carries_its_camera_size_sources_theme_and_policy() {
     assert!(job.exact);
     assert_eq!(job.timeout_ms, DEFAULT_TIMEOUT_MS);
     assert_eq!(job.key, "k");
-    let o = &job.init["options"];
+    let o = &wire(&job)["options"];
     assert_eq!(o["camera"], "1 0 0 0 0 1 0 0 0 0 1 0 0 0 3 1");
     assert_eq!(o["size"], "320x240");
     assert_eq!(o["background"], "#ffffff");
-    assert_eq!(job.init["type"], "init");
-    assert_eq!(job.init["protocol"], 1);
-    assert_eq!(job.init["runtime"], "model@1");
-    assert_eq!(job.init["theme"]["mode"], "light");
+    assert_eq!(wire(&job)["type"], "init");
+    assert_eq!(wire(&job)["protocol"], 1);
+    assert_eq!(wire(&job)["runtime"], "model@1");
+    assert_eq!(wire(&job)["theme"]["mode"], "light");
     // No theme record in this sidecar: the house values.
-    assert_eq!(job.init["theme"]["tokens"]["--m-figure-bg"], "#FFFFFF");
-    assert_eq!(job.init["sources"]["model"]["name"], "mesh.glb");
-    assert_eq!(job.init["sources"]["model"]["mime"], "model/gltf-binary");
+    assert_eq!(wire(&job)["theme"]["tokens"]["--m-figure-bg"], "#FFFFFF");
+    assert_eq!(wire(&job)["sources"]["model"]["name"], "mesh.glb");
+    assert_eq!(wire(&job)["sources"]["model"]["mime"], "model/gltf-binary");
     assert_eq!(job.sources, vec![("model".to_string(), GLB.to_vec())]);
     assert!(
         job.document
@@ -139,15 +144,15 @@ fn a_model_without_size_gets_one_from_its_box_and_a_chart_gets_scale_2() {
     assert_eq!(job.size, want);
     assert!(job.exact);
     assert_eq!(
-        job.init["options"]["size"],
+        wire(&job)["options"]["size"],
         format!("{}x{}", want.0, want.1)
     );
-    assert!(job.init["options"].get("camera").is_none());
+    assert!(wire(&job)["options"].get("camera").is_none());
 
     let chart = job_of(cx, &id, "fig-chart");
-    assert_eq!(chart.init["options"]["scale"], 2);
+    assert_eq!(wire(&chart)["options"]["scale"], 2);
     assert!(!chart.exact);
-    assert_eq!(chart.init["sources"]["spec"]["mime"], "application/json");
+    assert_eq!(wire(&chart)["sources"]["spec"]["mime"], "application/json");
     // chart@1 runs on m-kit chart: the job's document carries its modules,
     // spliced ahead of the shell's own script as the reader would.
     let kit = crate::kit::KitSet::embedded();
@@ -204,9 +209,9 @@ fn a_video_with_a_moment_renders_that_frame() {
     );
     let job = job_of(cx, &id, "fig-clip");
     assert_eq!(job.moment, Some(1.5));
-    assert_eq!(job.init["runtime"], "video@1");
-    assert_eq!(job.init["options"]["at"], serde_json::json!(1.5));
-    assert_eq!(job.init["sources"]["video"]["name"], "clip.mp4");
+    assert_eq!(wire(&job)["runtime"], "video@1");
+    assert_eq!(wire(&job)["options"]["at"], serde_json::json!(1.5));
+    assert_eq!(wire(&job)["sources"]["video"]["name"], "clip.mp4");
     assert_eq!(job.sources[0].1, CLIP);
     // The PNG takes the video's own size; the frame is the widget's box.
     assert!(!job.exact);
@@ -223,7 +228,21 @@ fn test_job(exact: bool) -> PosterJob {
         widget: "w".into(),
         key: "k".into(),
         document: String::new(),
-        init: Value::Null,
+        init: BridgeInit {
+            kind: InitType::Init,
+            protocol: 1,
+            widget_id: "w".into(),
+            runtime: String::new(),
+            alt: String::new(),
+            options: Map::new(),
+            theme: InitTheme {
+                mode: Mode::Light,
+                tokens: BTreeMap::new(),
+            },
+            sources: BTreeMap::new(),
+            params: None,
+            selections: None,
+        },
         sources: vec![],
         size: (4, 3),
         exact,
@@ -395,9 +414,9 @@ fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
     let themed = format!("{side}{}", cream.strip_prefix("mfw 1\n").unwrap());
     std::fs::write(o.outdir.join("main.mfw"), themed).unwrap();
     let job = job_of(cx, &id, "fig-chart");
-    assert_eq!(job.init["theme"]["mode"], "light");
-    assert_eq!(job.init["theme"]["tokens"]["--m-figure-bg"], "#FFF8E7");
-    assert_eq!(job.init["theme"]["tokens"]["--m-cat-1"], "#2A78D6");
+    assert_eq!(wire(&job)["theme"]["mode"], "light");
+    assert_eq!(wire(&job)["theme"]["tokens"]["--m-figure-bg"], "#FFF8E7");
+    assert_eq!(wire(&job)["theme"]["tokens"]["--m-cat-1"], "#2A78D6");
 }
 
 #[test]
@@ -531,8 +550,8 @@ fn an_approved_html_folder_runs_the_bytes_that_were_approved() {
         j.document.contains("connect-src 'none'"),
         "a poster render never reaches the network"
     );
-    assert_eq!(j.init["runtime"], HTML);
-    assert_eq!(j.init["widgetId"], "fig-demo");
+    assert_eq!(wire(j)["runtime"], HTML);
+    assert_eq!(wire(j)["widgetId"], "fig-demo");
     assert!(j.sources.is_empty() && !j.exact);
     assert_eq!(j.pair, None, "an html folder renders once");
     assert_eq!(j.timeout_ms, CUSTOM_TIMEOUT_MS);
@@ -826,10 +845,11 @@ fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
         (light.pair, dark.pair),
         (Some(Mode::Light), Some(Mode::Dark))
     );
-    assert_eq!(light.init["theme"]["mode"], "light");
-    assert_eq!(dark.init["theme"]["mode"], "dark");
+    assert_eq!(wire(light)["theme"]["mode"], "light");
+    assert_eq!(wire(dark)["theme"]["mode"], "dark");
     assert_ne!(
-        light.init["theme"]["tokens"], dark.init["theme"]["tokens"],
+        wire(light)["theme"]["tokens"],
+        wire(dark)["theme"]["tokens"],
         "the two modes answer different tokens"
     );
     assert_eq!(light.key, dark.key);
@@ -838,10 +858,10 @@ fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
         light.document.contains("Heatmap"),
         "the package's page is the document"
     );
-    assert_eq!(light.init["runtime"], "heatmap@1");
-    assert_eq!(light.init["options"]["scheme"], "div");
+    assert_eq!(wire(light)["runtime"], "heatmap@1");
+    assert_eq!(wire(light)["options"]["scheme"], "div");
     assert_eq!(
-        light.init["sources"]["data"]["sha256"],
+        wire(light)["sources"]["data"]["sha256"],
         Value::from(sha_of(GRID.as_bytes()))
     );
     let init_text = serde_json::to_string(&light.init).unwrap();

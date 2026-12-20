@@ -21,6 +21,7 @@
 //! the unapproved ones for approval.
 
 pub(crate) mod fold;
+pub(crate) mod manifest;
 mod reader;
 
 use crate::Core;
@@ -28,6 +29,7 @@ use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
 use crate::widgets::{Contents, PdfLink, Widget, WidgetType};
+use manifest::{AssetRecord, BundleManifest, FallbackCause, RuntimeRecord, WidgetRecord};
 
 pub use maleficium_events::BundleProfile;
 
@@ -41,14 +43,6 @@ use std::path::{Path, PathBuf};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-/// The committed manifest schema (JSON Schema 2020-12); the bundle spec
-/// points here.
-pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/paper-bundle-2.schema.json");
-
-const FORMAT: &str = "maleficium-paper-bundle";
-/// The manifest format this build writes: 2 binds built-ins through their
-/// `runtime.json` and lists them in `runtimes`.
-const FORMAT_VERSION: u32 = 2;
 const CONTRACT_VERSION: u32 = 1;
 
 /// Per-export settings: the kit and the cancel.
@@ -197,21 +191,12 @@ pub struct ArticleView {
     pub anchors: Vec<ArticleAnchor>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Mode {
     Bundled,
     Inline,
-    Remote,
-}
-
-impl Mode {
-    fn name(self) -> &'static str {
-        match self {
-            Mode::Bundled => "bundled",
-            Mode::Inline => "inline",
-            Mode::Remote => "remote",
-        }
-    }
+    /// Fetched by the runtime from this https url.
+    Remote(String),
 }
 
 /// Where an asset's bytes come from at write time.
@@ -229,7 +214,6 @@ struct Asset {
     mime: String,
     ext: String,
     source: Option<Utf8UnixPathBuf>,
-    url: Option<String>,
     data: Bytes,
 }
 
@@ -238,35 +222,38 @@ impl Asset {
         format!("assets/{}.{}", self.sha, self.ext)
     }
 
-    fn record(&self) -> Value {
-        let mut o = Map::new();
-        o.insert("mode".into(), self.mode.name().into());
-        match self.mode {
-            Mode::Bundled => {
-                o.insert("path".into(), self.path().into());
-            }
-            Mode::Inline => {
-                o.insert("path".into(), Value::Null);
-            }
-            Mode::Remote => {
-                o.insert("url".into(), self.url.clone().into());
-            }
+    fn record(&self) -> AssetRecord {
+        let (sha256, bytes, mime) = (self.sha.clone(), self.bytes, self.mime.clone());
+        let source = self.source.as_ref().map(|s| s.as_str().to_string());
+        match &self.mode {
+            Mode::Bundled => AssetRecord::Bundled {
+                path: self.path(),
+                sha256,
+                bytes,
+                mime,
+                source,
+            },
+            Mode::Inline => AssetRecord::Inline {
+                sha256,
+                bytes,
+                mime,
+                source,
+            },
+            Mode::Remote(url) => AssetRecord::Remote {
+                url: url.clone(),
+                sha256,
+                bytes,
+                mime,
+                source,
+            },
         }
-        o.insert("sha256".into(), self.sha.clone().into());
-        o.insert("bytes".into(), self.bytes.into());
-        o.insert("mime".into(), self.mime.clone().into());
-        if let Some(s) = &self.source {
-            o.insert("source".into(), s.as_str().into());
-        }
-        Value::Object(o)
     }
 }
 
 /// One widget as the manifest records it, and its folded document (none
 /// for a custom widget that falls back to its poster).
 struct Planned {
-    json: Value,
-    id: String,
+    record: WidgetRecord,
     doc: Option<String>,
     /// The frame origins this widget declared (empty for runtime widgets).
     frames: Vec<String>,
@@ -619,7 +606,7 @@ struct Plan<'a> {
     /// Each custom runtime read and judged once per export.
     runtimes: BTreeMap<String, std::rc::Rc<RuntimeUse>>,
     /// The manifest's `runtimes` map: every runtime a live widget runs.
-    runtime_entries: Map<String, Value>,
+    runtime_entries: BTreeMap<String, RuntimeRecord>,
     /// Custom widgets that fall back to their posters, by runtime: why, and
     /// which widgets.
     fallbacks: BTreeMap<String, (Fallback, Vec<String>)>,
@@ -664,12 +651,12 @@ enum Fallback {
 
 impl Fallback {
     /// The manifest's `fallback` value.
-    fn name(&self) -> &'static str {
+    fn cause(&self) -> FallbackCause {
         match self {
-            Fallback::Missing => "runtime-missing",
-            Fallback::Invalid(_) => "runtime-invalid",
-            Fallback::Unapproved => "unapproved",
-            Fallback::Revoked => "revoked",
+            Fallback::Missing => FallbackCause::RuntimeMissing,
+            Fallback::Invalid(_) => FallbackCause::RuntimeInvalid,
+            Fallback::Unapproved => FallbackCause::Unapproved,
+            Fallback::Revoked => FallbackCause::Revoked,
         }
     }
 
@@ -855,7 +842,6 @@ impl Plan<'_> {
             bytes,
             ext,
             source: Some(source),
-            url: None,
             data: Bytes::File(canon),
         };
         self.insert(key, a)
@@ -875,7 +861,6 @@ impl Plan<'_> {
             bytes: data.len() as u64,
             ext: ext.to_string(),
             source: None,
-            url: None,
             data: Bytes::Mem(data),
         };
         self.insert(key, a)
@@ -907,13 +892,12 @@ impl Plan<'_> {
             return Err(why);
         }
         let a = Asset {
-            mode: Mode::Remote,
+            mode: Mode::Remote(url.to_string()),
             mime: fold::mime_for(&ext).to_string(),
             sha,
             bytes,
             ext,
             source: Some(source),
-            url: Some(url.to_string()),
             data: Bytes::None,
         };
         self.insert(key, a)
@@ -1029,7 +1013,7 @@ fn custom_document(
 fn plan_runtime(
     p: &mut Plan,
     w: &Widget,
-    sources: &mut Map<String, Value>,
+    sources: &mut BTreeMap<String, String>,
     inline_opt: bool,
 ) -> Result<CustomPlan, String> {
     let id = w.id.clone();
@@ -1090,7 +1074,7 @@ fn plan_runtime(
         }
         let asset = format!("{id}-{key}");
         p.add_local(asset.clone(), &id, s.path.as_str(), inline_opt)?;
-        sources.insert(key.clone(), asset.into());
+        sources.insert(key.clone(), asset);
     }
     if let (Some(url), Some(role)) = (remote, remote_role) {
         let asset = format!("{id}-{role}");
@@ -1102,7 +1086,7 @@ fn plan_runtime(
             remote_local,
             option(w, "sha256").filter(|s| !s.is_empty()),
         )?;
-        sources.insert(role.into(), asset.into());
+        sources.insert(role.into(), asset);
     }
     let (doc, digest) = match (builtin, custom) {
         (Some(b), _) => (
@@ -1115,29 +1099,17 @@ fn plan_runtime(
         ),
         (None, None) => unreachable!("a live widget has a runtime"),
     };
-    let mut entry = json!({
-        "name": m.name,
-        "version": m.version,
-        "builtin": builtin.is_some(),
-        "digest": digest,
-        "capabilities": capabilities_json(&m.capabilities),
-    });
-    // An html folder declares no licence.
-    if !m.license.is_empty() {
-        entry["license"] = m.license.clone().into();
-    }
+    let entry = RuntimeRecord {
+        name: m.name.clone(),
+        version: m.version.clone(),
+        builtin: builtin.is_some(),
+        digest,
+        // An html folder declares no licence.
+        license: (!m.license.is_empty()).then(|| m.license.clone()),
+        capabilities: m.capabilities.clone(),
+    };
     p.runtime_entries.insert(r.clone(), entry);
     Ok((Some(doc), Some(bound.options), kit))
-}
-
-/// A runtime's capabilities as the manifest records them: `players` only
-/// when it declares some.
-fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
-    let mut j = json!({});
-    if !c.players.is_empty() {
-        j["players"] = json!(c.players.iter().map(|p| p.name()).collect::<Vec<_>>());
-    }
-    j
 }
 
 /// The manifest of the runtime widget `w` runs, when it has a usable one.
@@ -1218,8 +1190,8 @@ fn plan_widget(
         }
     }
 
-    let mut sources = Map::new();
-    let (doc, bound_options, widget_kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
+    let mut sources = BTreeMap::new();
+    let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
     // A live widget's declared origins are its runtime's, from the snapshot
     // whose files are folded: the policy and the code match.
     let csp = p
@@ -1229,55 +1201,40 @@ fn plan_widget(
         .filter(|o| !o.is_empty());
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
         .then(|| format!("widgets/{id}/index.html"));
-
-    let mut j = Map::new();
-    j.insert("id".into(), id.clone().into());
-    j.insert(
-        "type".into(),
-        serde_json::to_value(w.kind).map_err(|e| e.to_string())?,
-    );
-    j.insert("runtime".into(), w.runtime.clone().into());
-    if let Some(e) = entry {
-        j.insert("entry".into(), e.into());
-    }
-    if !widget_kit.is_empty() {
-        j.insert("kit".into(), json!(widget_kit));
-    }
-    j.insert("page".into(), w.page.into());
-    j.insert(
-        "rect".into(),
-        json!([w.rect.x0, w.rect.y0, w.rect.x1, w.rect.y1]),
-    );
-    if let Some(l) = &w.label {
-        j.insert("label".into(), l.clone().into());
-    }
-    if let Some(f) = &w.figure {
-        j.insert("figure".into(), f.clone().into());
-    }
-    j.insert("poster".into(), poster_key.into());
-    j.insert("alt".into(), w.alt.clone().into());
-    j.insert("sources".into(), Value::Object(sources));
-    match bound_options {
-        Some(o) => {
-            j.insert("options".into(), Value::Object(o));
-        }
-        None => {
-            let r = w.runtime.as_deref().unwrap_or("");
-            let why = p.fallbacks.get(r).map_or("", |(f, _)| f.name());
-            j.insert("fallback".into(), why.into());
-        }
-    }
-    if let Some(c) = &csp {
-        j.insert(
-            "csp".into(),
-            serde_json::to_value(c).map_err(|e| e.to_string())?,
-        );
-    }
+    let runtime = w
+        .runtime
+        .clone()
+        .ok_or_else(|| format!("widget {id} names no runtime"))?;
+    let fallback = match options {
+        Some(_) => None,
+        None => p.fallbacks.get(&runtime).map(|(f, _)| f.cause()),
+    };
+    let frames = csp
+        .as_ref()
+        .map(|c| c.frame_domains.clone())
+        .unwrap_or_default();
     Ok(Planned {
-        json: Value::Object(j),
-        id,
+        record: WidgetRecord {
+            id,
+            kind: w.kind,
+            runtime,
+            fallback,
+            entry,
+            kit,
+            page: w.page,
+            rect: [w.rect.x0, w.rect.y0, w.rect.x1, w.rect.y1],
+            label: w.label.clone(),
+            figure: w.figure.clone(),
+            poster: poster_key,
+            alt: w.alt.clone(),
+            sources,
+            options,
+            params: BTreeMap::new(),
+            selections: BTreeMap::new(),
+            csp,
+        },
         doc,
-        frames: csp.map(|c| c.frame_domains).unwrap_or_default(),
+        frames,
     })
 }
 
@@ -1302,244 +1259,11 @@ fn theme_json(id: &str) -> String {
     serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
-// ---- manifest -----------------------------------------------------------
-
-fn validator() -> Result<jsonschema::Validator, String> {
-    let schema: Value = serde_json::from_str(MANIFEST_SCHEMA)
-        .map_err(|e| format!("the committed manifest schema is not json: {e}"))?;
-    jsonschema::validator_for(&schema).map_err(|e| format!("the manifest schema is invalid: {e}"))
-}
-
-/// Checks a manifest against the committed schema and the invariants the
-/// schema cannot express. Every violation is named.
-pub fn validate_manifest(m: &Value) -> Result<(), String> {
-    // paper.reader: closed shapes with named errors (the schema repeats
-    // them). Absent means a bundle from before flags existed: still valid.
-    let reader = &m["paper"]["reader"];
-    if !reader.is_null() {
-        let obj = reader
-            .as_object()
-            .ok_or_else(|| "paper.reader is not an object".to_string())?;
-        if !obj
-            .get("contents")
-            .and_then(Value::as_str)
-            .is_some_and(|s| matches!(s, "left" | "margin" | "top" | "inline" | "off"))
-        {
-            return Err(
-                "paper.reader.contents is not left, margin, top, inline or off".to_string(),
-            );
-        }
-        if !obj
-            .get("measure")
-            .and_then(Value::as_str)
-            .is_some_and(|s| matches!(s, "narrow" | "default" | "wide" | "full"))
-        {
-            return Err("paper.reader.measure is not narrow, default, wide or full".to_string());
-        }
-    }
-    let v = validator()?;
-    let errors: Vec<String> = v
-        .iter_errors(m)
-        .map(|e| format!("{} at {}", e, e.instance_path()))
-        .collect();
-    if !errors.is_empty() {
-        return Err(format!(
-            "the manifest breaks its schema: {}",
-            errors.join("; ")
-        ));
-    }
-    let widgets = m["widgets"].as_array().cloned().unwrap_or_default();
-    let assets = m["assets"].as_object().cloned().unwrap_or_default();
-    let pages = m["pdf"]["pages"].as_u64().unwrap_or(0);
-    let profile = m.get("profile").and_then(Value::as_str).unwrap_or("folder");
-    let mut ids = BTreeSet::new();
-    let mut last: Option<(u64, f64)> = None;
-    for w in &widgets {
-        let id = w["id"].as_str().unwrap_or("");
-        if !ids.insert(id.to_string()) {
-            return Err(format!("widget id `{id}` appears twice"));
-        }
-        let refs = std::iter::once(w["poster"].as_str()).chain(
-            w.get("sources")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flat_map(|s| s.values().map(Value::as_str)),
-        );
-        for r in refs {
-            let r = r.unwrap_or("");
-            if !assets.contains_key(r) {
-                return Err(format!(
-                    "widget {id} names asset `{r}`, which does not exist"
-                ));
-            }
-        }
-        let page = w["page"].as_u64().unwrap_or(0);
-        if page > pages {
-            return Err(format!("widget {id} is on page {page} of {pages}"));
-        }
-        let r: Vec<f64> = w["rect"]
-            .as_array()
-            .map(|a| a.iter().filter_map(Value::as_f64).collect())
-            .unwrap_or_default();
-        if r.len() != 4 || r[0] >= r[2] || r[1] >= r[3] {
-            return Err(format!("widget {id} has a rect that is not x0<x1, y0<y1"));
-        }
-        // Document order: page, then top to bottom.
-        let top = r[3];
-        if let Some((lp, lt)) = last
-            && (page < lp || (page == lp && top > lt))
-        {
-            return Err(format!("widget {id} is out of document order"));
-        }
-        last = Some((page, top));
-        if profile == "single-file" && w.get("entry").is_some() {
-            return Err(format!("widget {id} has an entry in a single-file bundle"));
-        }
-    }
-    validate_kit(m, &widgets, profile)?;
-    // Runtimes: every live runtime widget's runtime is listed and every
-    // listed runtime is run by a live widget; a listed runtime's name and
-    // major match its ref (an html folder's name is its ref); a built-in is
-    // flagged, known to this build and runs widgets of its own kind, a
-    // custom runtime runs custom widgets under a name no built-in takes; a
-    // fallback widget carries nothing to run.
-    let runtimes = m["runtimes"].as_object().cloned().unwrap_or_default();
-    let mut used = BTreeSet::new();
-    for w in &widgets {
-        let id = w["id"].as_str().unwrap_or("");
-        let kind = w["type"].as_str().unwrap_or("");
-        let r = w["runtime"].as_str().unwrap_or("");
-        let custom = kind == "custom";
-        if w.get("fallback").is_some() {
-            let empty = w["sources"].as_object().is_some_and(|s| s.is_empty());
-            if !empty || w.get("entry").is_some() || w.get("options").is_some() {
-                return Err(format!(
-                    "widget {id} falls back to its poster but carries sources, an entry or options"
-                ));
-            }
-            continue;
-        }
-        let Some(e) = runtimes.get(r) else {
-            return Err(format!(
-                "widget {id} runs runtime {r}, which the manifest does not list"
-            ));
-        };
-        let runs_its_kind = if custom {
-            e["builtin"] == false
-        } else {
-            e["builtin"] == true && e["name"] == kind
-        };
-        if !runs_its_kind {
-            return Err(format!(
-                "widget {id} is a {kind} widget, which runtime {r} does not run"
-            ));
-        }
-        used.insert(r.to_string());
-    }
-    for (r, e) in &runtimes {
-        if !used.contains(r) {
-            return Err(format!("runtime {r} is listed but no live widget runs it"));
-        }
-        let major = e["version"]
-            .as_str()
-            .and_then(|v| v.split('.').next())
-            .unwrap_or("");
-        let name = e["name"].as_str().unwrap_or("");
-        let named = if crate::runtimes::html_folder(r).is_some() {
-            name.to_string()
-        } else {
-            format!("{name}@{major}")
-        };
-        let known = if e["builtin"] == true {
-            crate::builtins::by_ref(r).is_some()
-        } else {
-            crate::runtimes::valid_ref(r) || crate::runtimes::html_folder(r).is_some()
-        };
-        if !known || named != *r {
-            return Err(format!(
-                "runtime {r} is listed as {named}, or is not the built-in or package it is flagged as"
-            ));
-        }
-    }
-    if profile == "single-file" {
-        if assets.values().any(|a| a["mode"] == "bundled") {
-            return Err("a single-file bundle has a bundled asset".to_string());
-        }
-        if !m["pdf"]["path"].is_null() {
-            return Err("a single-file bundle has no pdf file: pdf.path must be null".to_string());
-        }
-    } else if m["pdf"]["path"] != "paper.pdf" {
-        return Err("a folder bundle keeps its pdf at paper.pdf".to_string());
-    }
-    Ok(())
-}
-
-/// The kit record: every module a widget lists is stored, every stored
-/// module is listed by a widget, a widget's list runs each module after the
-/// modules it reads, and a folder bundle names where each module sits.
-fn validate_kit(m: &Value, widgets: &[Value], profile: &str) -> Result<(), String> {
-    let modules = m["kit"]["modules"].as_object().cloned().unwrap_or_default();
-    if m.get("kit").is_some()
-        && m["kit"]["version"]
-            != format!(
-                "{}@{}",
-                crate::runtimes::KIT_NAME,
-                crate::runtimes::KIT_MAJOR
-            )
-    {
-        return Err("the kit is not a version this build reads".to_string());
-    }
-    let mut used = BTreeSet::new();
-    for w in widgets {
-        let id = w["id"].as_str().unwrap_or("");
-        let Some(list) = w.get("kit").and_then(Value::as_array) else {
-            continue;
-        };
-        if w.get("fallback").is_some() {
-            return Err(format!("widget {id} runs no runtime but lists kit modules"));
-        }
-        let mut seen = BTreeSet::new();
-        for n in list.iter().map(|n| n.as_str().unwrap_or("")) {
-            let Some(e) = modules.get(n) else {
-                return Err(format!(
-                    "widget {id} lists kit module `{n}`, which the manifest does not store"
-                ));
-            };
-            for d in e["deps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                if !seen.contains(d) {
-                    return Err(format!(
-                        "widget {id} runs kit module `{n}` before `{d}`, which it reads"
-                    ));
-                }
-            }
-            seen.insert(n);
-            used.insert(n.to_string());
-        }
-    }
-    for (n, e) in &modules {
-        if !used.contains(n) {
-            return Err(format!("kit module `{n}` is stored but no widget runs it"));
-        }
-        let has_path = e.get("path").is_some();
-        if has_path == (profile == "single-file") || (has_path && e["path"] != kit_path(n)) {
-            return Err(format!(
-                "kit module `{n}` has the wrong place for a {profile} bundle"
-            ));
-        }
-    }
-    Ok(())
-}
-
 // ---- writing ------------------------------------------------------------
 
 /// Serializes JSON for a `<script type="application/json">` island: `<` is
 /// escaped so no string can close the element.
-fn island(id: &str, v: &Value) -> String {
+fn island(id: &str, v: &impl Serialize) -> String {
     let s = serde_json::to_string(v)
         .unwrap_or_default()
         .replace('<', "\\u003c");
@@ -1560,7 +1284,7 @@ fn mounts<'a>(
             let a = assets
                 .get(&key)
                 .ok_or_else(|| format!("widget {}: it has no poster asset", w.id))?;
-            let poster = match (a.mode, &a.data) {
+            let poster = match (&a.mode, &a.data) {
                 (Mode::Bundled, _) => a.path(),
                 (_, Bytes::File(p)) => data_url(&a.mime, &read_verified(p, &a.sha)?),
                 (_, Bytes::Mem(b)) => data_url(&a.mime, b),
@@ -1851,13 +1575,19 @@ fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), Stri
     Ok(())
 }
 
+/// A manifest of any version: its format and nothing else.
+#[derive(Deserialize)]
+struct FormatOnly {
+    #[serde(rename = "format")]
+    _format: manifest::Format,
+}
+
 /// Whether `dir` holds an earlier bundle of ours (its manifest names the
 /// format): the only non-empty folder an export replaces.
 fn is_earlier_bundle(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join("manifest.json"))
         .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .is_some_and(|v| v["format"] == FORMAT)
+        .is_some_and(|t| serde_json::from_str::<FormatOnly>(&t).is_ok())
 }
 
 /// What an export may do at `dest` before anything is written.
@@ -2146,7 +1876,7 @@ fn export_inner(
         gate,
         users: BTreeMap::new(),
         runtimes: BTreeMap::new(),
-        runtime_entries: Map::new(),
+        runtime_entries: BTreeMap::new(),
         kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
         kit_used: BTreeSet::new(),
         live: BTreeMap::new(),
@@ -2204,7 +1934,7 @@ fn export_inner(
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
     }
     let (equations, doc_params) = (&compiled.equations, &compiled.params);
-    let owners = {
+    let mut owners = {
         use crate::param_owners::Runs;
         let runs: Vec<_> = list
             .widgets
@@ -2220,17 +1950,9 @@ fn export_inner(
         plan.warn(BundleWarningKind::Runtime, why.clone());
     }
     for d in planned.iter_mut() {
-        let Some(j) = d.json.as_object_mut() else {
-            continue;
-        };
-        match owners.binds.get(&d.id) {
-            Some(b) => j.insert("params".into(), Value::Object(b.clone())),
-            None => j.remove("params"),
-        };
-        match owners.selection_binds.get(&d.id) {
-            Some(b) => j.insert("selections".into(), Value::Object(b.clone())),
-            None => j.remove("selections"),
-        };
+        let w = &mut d.record;
+        w.params = owners.binds.remove(&w.id).unwrap_or_default();
+        w.selections = owners.selection_binds.remove(&w.id).unwrap_or_default();
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -2291,137 +2013,85 @@ fn export_inner(
         &article.issues,
     ));
 
-    let mut paper = Map::new();
-    paper.insert("title".into(), front.title.clone().into());
-    paper.insert(
-        "authors".into(),
-        Value::Array(
-            front
-                .authors
-                .iter()
-                .map(|(n, aff)| {
-                    let mut a = Map::new();
-                    a.insert("name".into(), n.clone().into());
-                    if !aff.is_empty() {
-                        a.insert("affiliations".into(), json!(aff));
-                    }
-                    Value::Object(a)
-                })
-                .collect(),
-        ),
-    );
-    if let Some(a) = &front.abstract_text {
-        paper.insert("abstract".into(), a.clone().into());
-    }
-    paper.insert(
-        "reader".into(),
-        json!({
-            "contents": reader_flags.contents.token(),
-            "measure": reader_flags.measure.token(),
-            "pdfLink": reader_flags.pdf_link.token(),
-        }),
-    );
-    let mut manifest = Map::new();
-    manifest.insert("format".into(), FORMAT.into());
-    manifest.insert("formatVersion".into(), FORMAT_VERSION.into());
-    manifest.insert(
-        "generator".into(),
-        json!({ "name": "maleficium", "version": env!("CARGO_PKG_VERSION") }),
-    );
-    manifest.insert(
-        "source".into(),
-        json!({ "digest": source_digest(&root, main_rel, profile)? }),
-    );
-    manifest.insert(
-        "profile".into(),
-        serde_json::to_value(profile).map_err(|e| e.to_string())?,
-    );
-    manifest.insert("paper".into(), Value::Object(paper));
-    manifest.insert(
-        "pdf".into(),
-        json!({
-            "path": if single { Value::Null } else { "paper.pdf".into() },
-            "sha256": sha_of(&pdf_bytes),
-            "bytes": pdf_bytes.len(),
-            "pages": pages
-        }),
-    );
-    manifest.insert(
-        "theme".into(),
-        json!({ "id": theme_id, "contractVersion": CONTRACT_VERSION }),
-    );
-    manifest.insert(
-        "widgets".into(),
-        Value::Array(planned.iter().map(|p| p.json.clone()).collect()),
-    );
-    if !owners.selections.is_empty() {
-        manifest.insert(
-            "selections".into(),
-            Value::Object(owners.selections.clone()),
-        );
-    }
-    if !owners.params.is_empty() {
-        manifest.insert("params".into(), Value::Object(owners.params.clone()));
-    }
-    if !equations.is_empty() {
-        manifest.insert(
-            "equations".into(),
-            equations
-                .iter()
-                .map(crate::liveeq::Equation::to_json)
-                .collect(),
-        );
-    }
-    if !plan.players.is_empty() {
-        manifest.insert(
-            "players".into(),
-            json!(plan.players.iter().map(|p| p.name()).collect::<Vec<_>>()),
-        );
-    }
-    if !plan.runtime_entries.is_empty() {
-        manifest.insert(
-            "runtimes".into(),
-            Value::Object(std::mem::take(&mut plan.runtime_entries)),
-        );
-    }
+    let paper = manifest::Paper {
+        title: front.title.clone(),
+        authors: front
+            .authors
+            .iter()
+            .map(|(name, affiliations)| manifest::Author {
+                name: name.clone(),
+                affiliations: affiliations.clone(),
+            })
+            .collect(),
+        abstract_text: front.abstract_text.clone(),
+        reader: manifest::ReaderRecord {
+            contents: reader_flags.contents,
+            measure: reader_flags.measure,
+            pdf_link: reader_flags.pdf_link,
+        },
+    };
     // The kit modules the widgets run, each stored once: its script's hash
     // and size, what it reads from the others, and (folder) where it sits.
     let kit = plan.kit;
     let kit_files: Vec<&crate::kit::KitModule> =
         plan.kit_used.iter().filter_map(|n| kit.get(n)).collect();
-    if !kit_files.is_empty() {
-        let modules: Map<String, Value> = kit_files
+    let kit_record = (!kit_files.is_empty()).then(|| manifest::KitRecord {
+        version: format!(
+            "{}@{}",
+            crate::runtimes::KIT_NAME,
+            crate::runtimes::KIT_MAJOR
+        ),
+        modules: kit_files
             .iter()
             .map(|m| {
-                let mut e = Map::new();
-                e.insert("sha256".into(), sha_of(m.source.as_bytes()).into());
-                e.insert("bytes".into(), m.source.len().into());
-                e.insert("deps".into(), json!(m.deps));
-                if !single {
-                    e.insert("path".into(), kit_path(&m.name).into());
-                }
-                (m.name.clone(), Value::Object(e))
+                let record = manifest::KitModuleRecord {
+                    sha256: sha_of(m.source.as_bytes()),
+                    bytes: m.source.len() as u64,
+                    deps: m.deps.clone(),
+                    path: (!single).then(|| kit_path(&m.name)),
+                };
+                (m.name.clone(), record)
             })
-            .collect();
-        manifest.insert(
-            "kit".into(),
-            json!({
-                "version": format!("{}@{}", crate::runtimes::KIT_NAME, crate::runtimes::KIT_MAJOR),
-                "modules": modules,
-            }),
-        );
-    }
-    manifest.insert(
-        "assets".into(),
-        Value::Object(
-            plan.assets
-                .iter()
-                .map(|(k, a)| (k.clone(), a.record()))
-                .collect(),
-        ),
-    );
-    let manifest = Value::Object(manifest);
-    validate_manifest(&manifest)?;
+            .collect(),
+    });
+    let manifest = BundleManifest {
+        format: manifest::Format::PaperBundle,
+        format_version: manifest::FORMAT_VERSION,
+        generator: manifest::Generator {
+            name: manifest::GeneratorName::Maleficium,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        },
+        source: manifest::Source {
+            digest: source_digest(&root, main_rel, profile)?,
+        },
+        profile,
+        paper,
+        pdf: manifest::Pdf {
+            path: (!single).then(|| "paper.pdf".to_string()),
+            sha256: sha_of(&pdf_bytes),
+            bytes: pdf_bytes.len() as u64,
+            pages,
+        },
+        theme: manifest::ThemeRecord {
+            id: theme_id.clone(),
+            contract_version: CONTRACT_VERSION,
+        },
+        widgets: planned.iter().map(|p| p.record.clone()).collect(),
+        equations: equations
+            .iter()
+            .map(manifest::EquationRecord::from)
+            .collect(),
+        params: std::mem::take(&mut owners.params),
+        selections: std::mem::take(&mut owners.selections),
+        players: plan.players.clone(),
+        runtimes: std::mem::take(&mut plan.runtime_entries),
+        kit: kit_record,
+        assets: plan
+            .assets
+            .iter()
+            .map(|(k, a)| (k.clone(), a.record()))
+            .collect(),
+    };
 
     // Writing starts only now: every read, hash and check above has passed.
     let stage = staging_name(&out);
@@ -2485,7 +2155,7 @@ fn export_inner(
             }
             let mut widgets: Map<String, Value> = planned
                 .iter()
-                .filter_map(|p| p.doc.clone().map(|d| (p.id.clone(), d.into())))
+                .filter_map(|p| p.doc.clone().map(|d| (p.record.id.clone(), d.into())))
                 .collect();
             if let Some(doc) = &liveeq_doc {
                 widgets.insert(reader::LIVEEQ_REF.into(), doc.clone().into());
@@ -2531,7 +2201,7 @@ fn export_inner(
                 if let Some(doc) = &p.doc {
                     put(
                         &stage,
-                        &format!("widgets/{}/index.html", p.id),
+                        &format!("widgets/{}/index.html", p.record.id),
                         doc.as_bytes(),
                         &mut total,
                     )?;
@@ -2546,8 +2216,8 @@ fn export_inner(
             let mut inline = Map::new();
             let mut stored = BTreeSet::new();
             for a in plan.assets.values() {
-                let bytes = match (&a.data, a.mode) {
-                    (_, Mode::Remote) | (Bytes::None, _) => continue,
+                let bytes = match (&a.data, &a.mode) {
+                    (_, Mode::Remote(_)) | (Bytes::None, _) => continue,
                     (Bytes::File(p), _) => read_verified(p, &a.sha)?,
                     (Bytes::Mem(b), _) => b.clone(),
                 };

@@ -11,14 +11,9 @@ const OUTPUT_MODULES: &[&str] = &[
     "src/builtins.rs",
     "src/bundle.rs",
     "src/bundle/fold.rs",
+    "src/bundle/manifest.rs",
     "src/bundle/reader.rs",
 ];
-
-/// Embedded but never copied out, from the repo root: read by the app itself.
-const READ_ONLY: &[(&str, &str)] = &[(
-    "src-tauri/core/schemas/paper-bundle-2.schema.json",
-    "validates the manifest",
-)];
 
 fn core() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -85,13 +80,9 @@ fn what_the_exporter_embeds_comes_from_embed_runtime() {
         let dir = core().join(rel).parent().unwrap().to_path_buf();
         for c in include.captures_iter(&shipped_source(rel)) {
             let path = dunce::canonicalize(dir.join(&c[1])).unwrap();
-            if READ_ONLY.iter().any(|(r, _)| path == repo().join(r)) {
-                continue;
-            }
             assert!(
                 path.starts_with(&root),
-                "{rel} embeds {}, outside embed-runtime/: move it there (MIT-0) or, if it is never \
-                 copied into output, add it to READ_ONLY",
+                "{rel} embeds {}, outside embed-runtime/: move it there (MIT-0)",
                 &c[1]
             );
             seen += 1;

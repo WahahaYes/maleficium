@@ -325,7 +325,10 @@ fn check_custom(r: &Widget) -> Result<(), String> {
 }
 
 /// Where the reader puts the contents list (`paper.reader.contents`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
     /// abstract otherwise.
@@ -342,31 +345,13 @@ pub enum Contents {
     Off,
 }
 
-impl Contents {
-    const ALL: [Contents; 5] = [
-        Contents::Left,
-        Contents::Margin,
-        Contents::Top,
-        Contents::Inline,
-        Contents::Off,
-    ];
-
-    /// The sidecar and manifest token.
-    pub fn token(self) -> &'static str {
-        match self {
-            Contents::Left => "left",
-            Contents::Margin => "margin",
-            Contents::Top => "top",
-            Contents::Inline => "inline",
-            Contents::Off => "off",
-        }
-    }
-}
-
 /// The article column width (`paper.reader.measure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
 /// `--m-measure` (`68ch`) and needs no override.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Measure {
     Narrow,
     #[default]
@@ -377,20 +362,11 @@ pub enum Measure {
 }
 
 impl Measure {
-    const ALL: [Measure; 4] = [
-        Measure::Narrow,
-        Measure::Default,
-        Measure::Wide,
-        Measure::Full,
-    ];
-
-    /// The sidecar and manifest token.
-    pub fn token(self) -> &'static str {
-        match self {
-            Measure::Narrow => "narrow",
-            Measure::Default => "default",
-            Measure::Wide => "wide",
-            Measure::Full => "full",
+    /// The sidecar and manifest token: its serde name.
+    pub fn token(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(serde_json::Value::String(t)) => t,
+            _ => String::new(),
         }
     }
 
@@ -407,7 +383,10 @@ impl Measure {
 }
 
 /// Where the reader offers the PDF as a download (`paper.reader.pdfLink`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum PdfLink {
     /// No link: a single-file page carries no PDF at all.
     #[default]
@@ -418,17 +397,9 @@ pub enum PdfLink {
     End,
 }
 
-impl PdfLink {
-    const ALL: [PdfLink; 3] = [PdfLink::Off, PdfLink::Top, PdfLink::End];
-
-    /// The sidecar and manifest token.
-    pub fn token(self) -> &'static str {
-        match self {
-            PdfLink::Off => "off",
-            PdfLink::Top => "top",
-            PdfLink::End => "end",
-        }
-    }
+/// The reader setting a sidecar token names, by its serde name.
+fn from_token<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(token.to_string())).ok()
 }
 
 /// The document's reader settings, from its `reader|` lines.
@@ -542,22 +513,13 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
             match f[1] {
                 "contents" => {
-                    reader.contents = Contents::ALL
-                        .into_iter()
-                        .find(|c| c.token() == *value)
-                        .ok_or_else(bad)?;
+                    reader.contents = from_token(value).ok_or_else(bad)?;
                 }
                 "measure" => {
-                    reader.measure = Measure::ALL
-                        .into_iter()
-                        .find(|m| m.token() == *value)
-                        .ok_or_else(bad)?;
+                    reader.measure = from_token(value).ok_or_else(bad)?;
                 }
                 "pdflink" => {
-                    reader.pdf_link = PdfLink::ALL
-                        .into_iter()
-                        .find(|l| l.token() == *value)
-                        .ok_or_else(bad)?;
+                    reader.pdf_link = from_token(value).ok_or_else(bad)?;
                 }
                 _ => return Err(bad()),
             }

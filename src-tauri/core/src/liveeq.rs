@@ -13,7 +13,20 @@
 mod tests;
 
 /// How the reader runs an equation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+    ts_rs::TS,
+)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "EquationMode")]
+#[ts(rename = "EquationMode")]
 pub enum Mode {
     /// The reader updates the article's equation in place.
     Inline,
@@ -61,65 +74,8 @@ pub struct LiveResult {
     pub formula: String,
 }
 
-impl Equation {
-    /// The bundle manifest's `equations` entry (schema `$defs/equation`).
-    pub fn to_json(&self) -> serde_json::Value {
-        let mut e = serde_json::Map::new();
-        e.insert("id".into(), self.id.clone().into());
-        for (k, v) in [
-            ("label", &self.label),
-            ("number", &self.number),
-            ("alt", &self.alt),
-        ] {
-            if let Some(v) = v {
-                e.insert(k.into(), v.clone().into());
-            }
-        }
-        let mode = match self.mode {
-            Mode::Inline => "inline",
-            Mode::Widget => "widget",
-        };
-        e.insert("mode".into(), mode.into());
-        e.insert(
-            "params".into(),
-            self.params
-                .iter()
-                .map(|p| {
-                    let mut j = serde_json::json!({
-                        "name": p.name, "default": p.default, "min": p.min, "max": p.max,
-                        "step": p.step, "places": p.places,
-                    });
-                    if p.document {
-                        j["document"] = true.into();
-                    }
-                    j
-                })
-                .collect(),
-        );
-        e.insert(
-            "results".into(),
-            self.results
-                .iter()
-                .map(|r| serde_json::json!({ "n": r.n, "places": r.places, "formula": r.formula }))
-                .collect(),
-        );
-        e.into()
-    }
-}
-
 /// Most decimals a param or result may show.
 pub const MAX_PLACES: u32 = 99;
-
-impl Param {
-    /// The bundle manifest's `params` entry for a document param (schema
-    /// `$defs/param`), owned by the paper.
-    pub fn to_document_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "type": "number", "default": self.default, "owner": "paper",
-            "minimum": self.min, "maximum": self.max, "step": self.step, "places": self.places,
-        })
-    }
-}
 
 /// An equation param name: letters, then letters or digits; not `pi`.
 pub fn valid_param_name(name: &str) -> bool {
