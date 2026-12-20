@@ -67,7 +67,7 @@ pub const CAP_ENV: &str = "MALEFICIUM_POSTER_CACHE_MIB";
 const README_NAME: &str = "README.md";
 const MAP_EXT: &str = "map";
 /// Process start and window setup on top of the per-render limits.
-const PROCESS_SLACK_MS: u64 = 5_000;
+const PROCESS_SLACK_MS: u64 = 20_000;
 /// The poster child's webview data, inside the session's cache dir.
 const WEBVIEW_DIR: &str = "poster-webview";
 
