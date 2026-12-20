@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn append_rotates_past_the_byte_cap() {
+    fn append_rotates_past_the_size_cap() {
         let dir = crate::test_scratch::dir("eventlog-cap");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("events.jsonl");
