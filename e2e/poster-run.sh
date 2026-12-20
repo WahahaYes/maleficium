@@ -1,42 +1,35 @@
 #!/bin/bash
-# Auto-poster run. Compiles e2e/fixtures/interactive/posters.tex over
-# stdio MCP (`maleficium-cli --mcp`), then drives the app's headless renderer
-# (`maleficium --render-posters <root>`, one JSON request per stdin line)
-# under its own Xvfb: one fixture model from two cameras (pos/target/up and
-# a matrix) gives two distinct non-blank PNGs of the requested size; a chart
-# renders at its scale; youtube@1 renders its thumbnail with a play mark;
-# a deliberately hanging debug-only runtime is killed
-# at its time limit, its web process is gone, and the next render still
-# works; a table widget is refused; the project, explicit posters
-# included, is never written.
+# Auto-poster run, in two halves under its own Xvfb (GDK_BACKEND=x11).
 #
-# Video posters from at= (seconds): frame-indexed H.264 and VP9 clips render
-# the exact frame asked for (mid-GOP and past the end included), each in a
-# window with hardware acceleration off; a video with no at= is refused; a
-# hanging runtime on a video with at= is killed at its time limit. The
-# two-pass compile then renders an at= video with no poster= into the cache
-# through the subprocess renderer.
+# Compiles over stdio MCP (`maleficium-cli --mcp`, whose poster child is the
+# app binary beside it) render e2e/fixtures/interactive/posters.tex's
+# auto-posters into .maleficium/posters and map them: one fixture model from
+# two cameras (pos/target/up and a matrix) gives two distinct non-blank PNGs
+# of the requested size; a chart and a Plotly figure fill their frames at
+# 2x; youtube@1 renders its thumbnail with a play mark; frame-indexed H.264
+# and VP9 clips render the exact frame their at= asks for (mid-GOP and past
+# the end included); a table and a video with no at= get none. The html
+# gate: a probe folder whose script paints its snapshot magenta gets an
+# approval_required line and no map entry until its runtime
+# html:widgets/probe is approved in the app data store (as the desktop's
+# decision writes it); approved, its magenta poster is rendered and mapped;
+# edited, it asks again and its cached poster is unmapped. The project is
+# untouched outside .maleficium.
 #
-# The html gate, with a probe widget (no poster=) whose script, if it ever
-# runs, paints the poster magenta (its marker): unapproved it returns
-# approval_required and writes nothing; its runtime html:widgets/probe
-# approved in the app data store (as the desktop's decision writes it) it
-# renders the marker; an edit stops it
-# until re-approved; a symlink in its folder or a request for a digest the
-# folder no longer has refuses. Then the two-pass compile: an approved probe
-# is rendered into .maleficium/posters and mapped, an edited one gets an
-# approval_required line and no map entry.
+# The poster child itself (`maleficium --render-posters --webview-dir
+# <dir>`, one JSON job per stdin line, one reply per stdout line): a job
+# renders its document's snapshot; the hang@1 test runtime is killed at its
+# job's time limit, its web process is gone, and the next job still renders;
+# only a job with a moment turns hardware acceleration off in its window;
+# a document with preconnect links opens no TCP connection (LinkPreconnect
+# is off in every render window); the child exits 0 at end of input; with
+# no display it answers each job with what it needs.
 #
 # runtime_install over MCP: a draft outside the project validates in place
 # and installs from its folder, asking the user to approve; a folder that
 # fails the scan is refused.
 #
-# Speculative loading: an approved widget with static and scripted
-# preconnect links to a loopback listener renders, and the listener sees no
-# TCP connection (the renderer turns LinkPreconnect off in its webview).
-#
-# Needs Xvfb and a debug build (the hanging runtime is debug-only).
-# POSTER_SHOTS=<dir> keeps the PNGs.
+# Needs Xvfb. POSTER_SHOTS=<dir> keeps the PNGs.
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -80,24 +73,23 @@ addEventListener("message", function (e) {
 });
 parent.postMessage({ mfw: 1, type: "ready" }, "*");
 JS
-sed -i 's|^\\interactiveruntime\[runtime=table@1|\\interactive[height=3cm, id=html-probe, alt={Probe widget}]{widgets/probe/}\n\n\\interactive[height=3cm, id=html-pc, alt={Preconnect probe}]{widgets/pc/}\n\n\\interactiveruntime[runtime=table@1|' "$SCRATCH/proj/posters.tex"
+sed -i 's|^\\interactiveruntime\[runtime=table@1|\\interactive[height=3cm, id=html-probe, alt={Probe widget}]{widgets/probe/}\n\n\\interactiveruntime[runtime=table@1|' "$SCRATCH/proj/posters.tex"
 grep -q "id=html-probe" "$SCRATCH/proj/posters.tex" || fail "cannot add the probe widget"
-grep -q "id=html-pc" "$SCRATCH/proj/posters.tex" || fail "cannot add the preconnect probe widget"
 
 # A private display: the renderer's window is never shown, but GTK needs one.
 exec 3< <(Xvfb -displayfd 1 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null & echo "pid $!")
 read -r -t 20 _ XVFB_PID <&3 || fail "Xvfb did not start"
 read -r -t 20 DISPNUM <&3 || fail "Xvfb gave no display"
-export DISPLAY=":$DISPNUM"
+export DISPLAY=":$DISPNUM" GDK_BACKEND=x11
 
 export MCP_BIN="$TARGET/maleficium-cli" APP_BIN="$TARGET/maleficium"
-export ROOT="$SCRATCH/proj" OUT="$SCRATCH/out" DEVROOT
+export ROOT="$SCRATCH/proj" OUT="$SCRATCH/out" SCRATCH DEVROOT
 # Reuse the warm engine cache: the first cold download is minutes.
 export XDG_CACHE_HOME="${DRIVER_CACHE:-$HOME/.cache}"
 export XDG_DATA_HOME="$SCRATCH/data"
 
 python3 - <<'EOF'
-import hashlib, json, os, re, subprocess, sys, time, zlib
+import base64, hashlib, json, os, re, subprocess, sys, time, zlib
 ROOT, OUT = os.environ["ROOT"], os.environ["OUT"]
 fails = []
 def check(name, cond, detail=""):
@@ -108,11 +100,7 @@ def check(name, cond, detail=""):
 sys.path.insert(0, os.path.join(os.environ["DEVROOT"], "e2e"))
 from mcp_client import McpClient
 
-# The preconnect probe: an html folder whose markup asks the engine to
-# preconnect to a loopback listener (static links, as a hostile widget would
-# write them, plus one made by script). Its strict policy does not stop that
-# in WebKit; only the renderer turning LinkPreconnect off does. Any TCP accept
-# on the listener is the leak.
+# The loopback listener the child's preconnect probe (below) aims at.
 import socket, threading
 pc_sock = socket.socket()
 pc_sock.bind(("127.0.0.1", 0))
@@ -127,26 +115,6 @@ def pc_accept():
         pc_hits.append(time.time())
         c.close()
 threading.Thread(target=pc_accept, daemon=True).start()
-os.makedirs(os.path.join(ROOT, "widgets/pc"), exist_ok=True)
-open(os.path.join(ROOT, "widgets/pc/index.html"), "w").write(f"""<!doctype html><html><head><meta charset="utf-8">
-<link rel="preconnect" href="http://127.0.0.1:{PC_PORT}">
-<link rel="preconnect" href="http://127.0.0.1:{PC_PORT}" crossorigin>
-</head><body><link rel="preconnect" href="http://localhost:{PC_PORT}">
-<canvas id="c" width="32" height="24"></canvas><script src="pc.js"></script></body></html>
-""")
-open(os.path.join(ROOT, "widgets/pc/pc.js"), "w").write(f"""var l = document.createElement("link");
-l.rel = "preconnect"; l.href = "http://127.0.0.1:{PC_PORT}/js"; document.head.appendChild(l);
-var c = document.getElementById("c"), g = c.getContext("2d");
-g.fillStyle = "#00ffff"; g.fillRect(0, 0, 32, 24);
-addEventListener("message", function (e) {{
-  if (e.source !== parent || !e.data || e.data.mfw !== 1) return;
-  if (e.data.type === "init") setTimeout(function () {{ parent.postMessage({{ mfw: 1, type: "status", state: "loaded" }}, "*"); }}, 500);
-  else if (e.data.type === "snapshot-request")
-    parent.postMessage({{ mfw: 1, type: "snapshot", requestId: e.data.requestId, png: c.toDataURL("image/png") }}, "*");
-}});
-parent.postMessage({{ mfw: 1, type: "ready" }}, "*");
-""")
-
 def tree(root):
     out = {}
     for d, _, files in os.walk(root):
@@ -154,6 +122,12 @@ def tree(root):
             p = os.path.join(d, f)
             out[os.path.relpath(p, root)] = hashlib.sha256(open(p, "rb").read()).hexdigest()
     return out
+
+# Auto-posters for the built-ins: drop their explicit poster= in this copy.
+tex = os.path.join(ROOT, "posters.tex")
+open(tex, "w").write(re.sub(r"(\\interactiveruntime\[runtime=(?:model|chart|youtube|plotly|video)@1, )poster=figures/[a-z.]+, ",
+                            r"\1", open(tex).read()))
+check("the built-ins give no poster= in the copy", "runtime=model@1, poster=" not in open(tex).read())
 
 mcp = McpClient([os.environ["MCP_BIN"], "--mcp"], "posters")
 def call(name, args):
@@ -171,10 +145,21 @@ def compile_lines():
             break
     return rec
 
+POSTERS = os.path.join(ROOT, ".maleficium", "posters")
+MAP = os.path.join(POSTERS, "posters.map")
+def mapped():
+    """Widget id -> its mapped poster file."""
+    text = open(MAP).read() if os.path.isfile(MAP) else ""
+    return {m.group(1): os.path.join(POSTERS, m.group(2) + ".png")
+            for m in re.finditer(r"\\mfw@postermap\{([^}]*)\}\{[^}]*\}\{([0-9a-f]{64})\}", text)}
+def poster_lines(rec):
+    return [l for l in rec.get("lines") or [] if l.startswith("poster")]
+
 check("grant project root", call("session", {"root_id": "pp", "action": "grant", "root": ROOT})["ok"])
 before = tree(ROOT)
 rec = compile_lines()
 check("posters.tex compiles", rec.get("status") == "success", str(rec)[:400])
+lines = poster_lines(rec)
 wl = call("widget", {"action": "list", "root_id": "pp", "main_rel": "posters.tex"})
 ws = {w["id"]: w for w in wl.get("widgets") or []}
 opt = lambda w, k: next((o["value"] for o in ws.get(w, {}).get("options", []) if o["key"] == k), None)
@@ -190,7 +175,6 @@ check("size, background and scale are recorded",
 check("a hookless built-in is listed as itself with its primary role",
       ws.get("plotly", {}).get("type") == "plotly" and opt("plotly", "scale") == "2"
       and [s["role"] for s in ws.get("plotly", {}).get("sources", [])] == ["figure"], str(ws.get("plotly"))[:300])
-mcp.p.kill()
 
 def png_rows(b, w, h, bpp):
     """The unfiltered pixel rows of an 8-bit, non-interlaced png's bytes."""
@@ -262,45 +246,10 @@ def web_processes_left(pid):
         time.sleep(0.2)
     return left
 
-app = subprocess.Popen([os.environ["APP_BIN"], "--render-posters", ROOT], stdin=subprocess.PIPE,
-                       stdout=subprocess.PIPE, stderr=open(os.path.join(OUT, "app.log"), "w"), text=True)
-def render(widget, name, timeout_ms=None):
-    req = {"mainRel": "posters.tex", "widgetId": widget, "outPath": os.path.join(OUT, name)}
-    if timeout_ms:
-        req["timeoutMs"] = timeout_ms
-    t0 = time.time()
-    app.stdin.write(json.dumps(req) + "\n")
-    app.stdin.flush()
-    line = app.stdout.readline()
-    return (json.loads(line) if line else {"ok": False, "error": "the app exited"}), time.time() - t0
-
-front, _ = render("cam-front", "front.png")
-check("the front camera renders", front["ok"], str(front)[:300])
-fi = png_info(os.path.join(OUT, "front.png")) if front["ok"] else None
-check("the front poster is a 320x240 png", fi is not None and fi[:2] == (320, 240), str(fi))
-check("the front poster shows the model over a white background",
-      fi is not None and fi[2] is not None and 0.1 < fi[2] < 0.9 and front["ok"], str(fi))
-obl, _ = render("cam-oblique", "oblique.png")
-check("the matrix camera renders", obl["ok"], str(obl)[:300])
-oi = png_info(os.path.join(OUT, "oblique.png")) if obl["ok"] else None
-check("the oblique poster is a 320x240 png", oi is not None and oi[:2] == (320, 240), str(oi))
-check("the two cameras give two different posters", fi and oi and fi[3] != oi[3], str((fi, oi)))
-check("the oblique poster shows the model", oi is not None and oi[2] is not None and 0.1 < oi[2] < 0.9, str(oi))
-check("background=ffffff paints white, background=transparent leaves alpha 0",
-      fi and oi and fi[4][:3] == (255, 255, 255) and (len(fi[4]) == 3 or fi[4][3] == 255)
-      and len(oi[4]) == 4 and oi[4][3] == 0, str((fi and fi[4], oi and oi[4])))
-check("the reported size and hash match the file",
-      obl.get("ok") and obl["result"]["width"] == 320 and obl["result"]["sha256"] == (oi or [0, 0, 0, ""])[3],
-      str(obl)[:300])
-
-chart, _ = render("chart", "chart.png")
-check("the chart renders", chart["ok"], str(chart)[:300])
-ci = png_info(os.path.join(OUT, "chart.png")) if chart["ok"] else None
 def frame_px(widget):
     """The widget's frame in CSS px (96 per inch) from its pt rect, or (0, 0)."""
     r = ws.get(widget, {}).get("rect")
     return (round((r["x1"] - r["x0"]) * 96 / 72), round((r["y1"] - r["y0"]) * 96 / 72)) if r else (0, 0)
-chart_fw, chart_fh = frame_px("chart")
 def density_ok(pw, ph, fw, fh):
     if not fw or not fh:
         return False
@@ -312,40 +261,35 @@ def density_ok(pw, ph, fw, fh):
     if abs(dw - dh) / ((dw + dh) / 2) > 0.10:
         return False
     return abs(pw / ph - fw / fh) / (fw / fh) <= 0.08
+posters = mapped()
+for w in ["cam-front", "cam-oblique", "chart", "youtube", "plotly", "vid-h264", "vid-gop", "vid-vp9", "vid-end"]:
+    check(f"{w}: rendered by the compile and mapped", w in posters and os.path.isfile(posters[w])
+          and any(l.startswith(f"poster {w}: rendered ") for l in lines), str(lines)[:400])
+info = lambda w: png_info(posters[w]) if w in posters and os.path.isfile(posters[w]) else None
+fi, oi = info("cam-front"), info("cam-oblique")
+check("the front poster is a 320x240 png", fi is not None and fi[:2] == (320, 240), str(fi))
+check("the front poster shows the model over a white background",
+      fi is not None and fi[2] is not None and 0.1 < fi[2] < 0.9, str(fi))
+check("the oblique poster is a 320x240 png", oi is not None and oi[:2] == (320, 240), str(oi))
+check("the two cameras give two different posters", fi and oi and fi[3] != oi[3], str((fi, oi)))
+check("the oblique poster shows the model", oi is not None and oi[2] is not None and 0.1 < oi[2] < 0.9, str(oi))
+check("background=ffffff paints white, background=transparent leaves alpha 0",
+      fi and oi and fi[4][:3] == (255, 255, 255) and (len(fi[4]) == 3 or fi[4][3] == 255)
+      and len(oi[4]) == 4 and oi[4][3] == 0, str((fi and fi[4], oi and oi[4])))
+check("the compile line reports the poster's size", "poster cam-oblique: rendered 320x240" in lines, str(lines)[:400])
+ci = info("chart")
+chart_fw, chart_fh = frame_px("chart")
 check("the chart poster fills its frame at uniform ~2x density",
       ci is not None and density_ok(ci[0], ci[1], chart_fw, chart_fh) and ci[2] is not None and ci[2] > 0.1,
       str((ci, (chart_fw, chart_fh))))
-
-yt, _ = render("youtube", "youtube.png")
-check("the youtube thumbnail renders", yt["ok"], str(yt)[:300])
-yi = png_info(os.path.join(OUT, "youtube.png")) if yt["ok"] else None
+yi = info("youtube")
 check("the youtube poster is the thumbnail at 640 px wide with its play mark",
       yi is not None and yi[:2] == (640, 640) and yi[2] is not None and 0.001 < yi[2] < 0.2, str(yi))
-
-plot, _ = render("plotly", "plotly.png")
-check("the plotly figure renders", plot["ok"], str(plot)[:300])
-pi = png_info(os.path.join(OUT, "plotly.png")) if plot["ok"] else None
+pi = info("plotly")
 plotly_fw, plotly_fh = frame_px("plotly")
 check("the plotly poster fills its frame at uniform ~2x density",
       pi is not None and density_ok(pi[0], pi[1], plotly_fw, plotly_fh) and pi[2] is not None and pi[2] > 0.1,
       str((pi, (plotly_fw, plotly_fh))))
-
-hang, took = render("hang", "hang.png", timeout_ms=3000)
-check("a hanging runtime is stopped at its time limit",
-      not hang["ok"] and "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10,
-      str((hang, round(took, 2))))
-check("...and the error says it sent ready but never a status",
-      "sent `ready` and got `init`, but never sent `status`" in hang.get("error", ""), str(hang)[:300])
-check("a hanging runtime writes no poster", not os.path.exists(os.path.join(OUT, "hang.png")))
-left = web_processes_left(app.pid)
-check("the hanging runtime's web process is gone", not left, str(left))
-again, _ = render("cam-front", "again.png")
-check("the renderer still works after a kill", again["ok"], str(again)[:300])
-
-r, _ = render("tab", "tab.png")
-check("tab is refused", not r["ok"] and "cropped from the PDF" in r.get("error", ""), str(r)[:300])
-
-# --- video posters from at= ------------------------------------------------------
 def frame_of(path):
     """The frame index a frames.* poster shows (left half N mod 20, right half
     N div 20, as luma codes 12k+8 read back as grey), and its size."""
@@ -360,128 +304,166 @@ def frame_of(path):
     return round(f(reds[0])) + 20 * round(f(reds[1])), (w, h)
 
 for widget, want in [("vid-h264", 60), ("vid-gop", 100), ("vid-vp9", 30), ("vid-end", 119)]:
-    r, took = render(widget, widget + ".png")
-    check(f"{widget}: an at= video renders", r["ok"] and r["result"].get("status") == "rendered", str(r)[:300])
-    got = frame_of(os.path.join(OUT, widget + ".png")) if r["ok"] else None
-    check(f"{widget}: the poster is frame {want} at the video's own 96x54", got == (want, (96, 54)),
-          str((got, round(took, 2))))
-r, _ = render("vid-still", "vid-still.png")
-check("a video with no at= is refused: its poster comes from the document",
-      not r["ok"] and "give it poster= or at=" in r.get("error", ""), str(r)[:300])
-check("...and writes nothing", not os.path.exists(os.path.join(OUT, "vid-still.png")))
-hang, took = render("vid-hang", "vid-hang.png", timeout_ms=3000)
-check("a hanging render of an at= video is stopped at its time limit",
-      not hang["ok"] and "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10,
-      str((hang, round(took, 2))))
-check("...and writes no poster", not os.path.exists(os.path.join(OUT, "vid-hang.png")))
-left = web_processes_left(app.pid)
-check("...its web process is gone", not left, str(left))
-again, _ = render("vid-h264", "vid-again.png")
-check("...and the next video render still works",
-      again["ok"] and frame_of(os.path.join(OUT, "vid-again.png"))[0] == 60, str(again)[:300])
-log_lines = open(os.path.join(OUT, "app.log")).read().splitlines()
-hw = [l for l in log_lines if l.startswith("hardware acceleration off in poster-")]
-windows = [l for l in log_lines if l.startswith("speculative loading off in poster-")]
-check("hardware acceleration is off in each at= video's window and no other",
-      len(hw) == 6 and len(windows) > len(hw), str((len(hw), len(windows))))
+    got = frame_of(posters[widget]) if widget in posters and os.path.isfile(posters[widget]) else None
+    check(f"{widget}: the poster is frame {want} at the video's own 96x54", got == (want, (96, 54)), str(got))
+check("a table and a video with no at= get no auto-poster",
+      "tab" not in posters and "vid-still" not in posters, str(sorted(posters)))
 
 # --- the html gate -----------------------------------------------------------
 REAL = os.path.realpath(ROOT)
 DATA = os.environ["XDG_DATA_HOME"]
 store_dir = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-widgets", "approvals",
                          hashlib.sha256(REAL.encode()).hexdigest()[:32])
-approved = {}
+LOG = os.path.join(DATA, "io.github.wahahayes.maleficium", "maleficium-log", "events.jsonl")
+def asked(runtime):
+    """The runtime.approval-required events the compiles logged for `runtime`."""
+    events = [json.loads(x) for x in open(LOG)] if os.path.isfile(LOG) else []
+    return [e["event"] for e in events if (e.get("event") or {}).get("action") == "runtime.approval-required"
+            and e["event"].get("runtime") == runtime]
 def approve(digest, runtime="html:widgets/probe"):
-    """The decision the desktop's Approve writes (MCP and the renderer cannot)."""
+    """The decision the desktop's Approve writes (MCP and the poster child cannot)."""
     os.makedirs(store_dir, exist_ok=True)
-    approved[runtime] = {"decision": "approved", "digest": digest, "license": "", "vendored": [],
-                         "origins": {}, "files": {}, "decidedAt": 1}
-    json.dump({"format": 2, "root": REAL, "autoApprove": False, "runtimes": approved},
-              open(os.path.join(store_dir, "store.json"), "w"))
-def outcome(r):
-    return (r.get("result") or {}).get("status") if r.get("ok") else None
+    json.dump({"format": 2, "root": REAL, "autoApprove": False, "runtimes": {runtime: {
+        "decision": "approved", "digest": digest, "license": "", "vendored": [], "origins": {}, "files": {},
+        "decidedAt": 1}}}, open(os.path.join(store_dir, "store.json"), "w"))
 MAGENTA = (255, 0, 255)
-def marker(name):
-    """The probe ran: its magenta 64x48 snapshot is the poster."""
-    i = png_info(os.path.join(OUT, name)) if os.path.exists(os.path.join(OUT, name)) else None
-    return i is not None and i[:2] == (64, 48) and i[4][:3] == MAGENTA
 
-r, _ = render("html-demo", "html-demo.png")
-check("an unapproved html folder (poster= or not) returns approval_required, not an error",
-      outcome(r) == "approval_required" and r["result"].get("cause") == "never_approved"
-      and r["result"].get("panel") == "View > Widgets", str(r)[:300])
-check("...and writes nothing", not os.path.exists(os.path.join(OUT, "html-demo.png")))
-
-r, _ = render("html-probe", "probe-unapproved.png")
-check("the unapproved probe returns approval_required", outcome(r) == "approval_required"
-      and r["result"].get("widget") == "html-probe" and r["result"].get("path") == "widgets/probe", str(r)[:300])
-check("...and its script never ran (no marker)", not os.path.exists(os.path.join(OUT, "probe-unapproved.png")))
-DIGEST = (r.get("result") or {}).get("digest", "")
-check("...naming the digest the user would approve", len(DIGEST) == 64, DIGEST)
+check("compile: the unapproved probe gets an approval_required line, not a render",
+      any(l.startswith("poster html-probe: approval_required (never_approved)") for l in lines)
+      and not any(l.startswith("poster html-probe: rendered") for l in lines), str(lines)[:400])
+check("...and no map entry", "html-probe" not in posters)
+first = asked("html:widgets/probe")
+DIGEST = first[-1].get("digest", "") if first else ""
+check("...and is logged for the app with the digest to approve",
+      len(DIGEST) == 64 and first[-1].get("widgets") == ["html-probe"], str(first)[:300])
 
 approve(DIGEST)
-r, _ = render("html-probe", "probe-approved.png")
-check("the approved probe renders", outcome(r) == "rendered", str(r)[:300])
-check("...its script ran: the poster is its magenta 64x48 snapshot", marker("probe-approved.png"),
-      str(png_info(os.path.join(OUT, "probe-approved.png")) if os.path.exists(os.path.join(OUT, "probe-approved.png")) else None))
-
-r, _ = render("html-pc", "pc-unapproved.png")
-check("the unapproved preconnect probe returns approval_required", outcome(r) == "approval_required", str(r)[:300])
-approve((r.get("result") or {}).get("digest", ""), "html:widgets/pc")
-r, _ = render("html-pc", "pc.png")
-check("the approved preconnect probe renders (its script ran)", outcome(r) == "rendered"
-      and (png_info(os.path.join(OUT, "pc.png")) or [0] * 5)[4][:3] == (0, 255, 255), str(r)[:300])
-time.sleep(2)
-check("the poster renderer opens no preconnect: LinkPreconnect is off in its webview",
-      not pc_hits, f"{len(pc_hits)} TCP accepts on 127.0.0.1:{PC_PORT}")
-applied = [l for l in open(os.path.join(OUT, "app.log")) if l.startswith("speculative loading off in poster-")]
-check("...and every render window reports LinkPreconnect off",
-      applied and all("LinkPreconnect," in l for l in applied), str(applied[:2]))
-pc_sock.close()
-approved.pop("html:widgets/pc")  # the next approve() drops it: the compile below counts one poster
+rec = compile_lines()
+lines = poster_lines(rec)
+check("compile: the approved probe is rendered",
+      rec.get("status") == "success" and any(l.startswith("poster html-probe: rendered") for l in lines),
+      str(lines)[:400])
+probe = mapped().get("html-probe", "")
+check("...mapped, its poster the probe's magenta snapshot",
+      os.path.isfile(probe) and (png_info(probe) or [0] * 5)[4][:3] == MAGENTA, probe)
 
 js = os.path.join(ROOT, "widgets/probe/probe.js")
 orig = open(js).read()
 open(js, "a").write("// edited after approval\n")
-r, _ = render("html-probe", "probe-edited.png")
-check("an edit after approval stops it: approval_required (changed_since_approval)",
-      outcome(r) == "approval_required" and r["result"].get("cause") == "changed_since_approval"
-      and r["result"].get("approvedDigest") == DIGEST, str(r)[:300])
-check("...and nothing ran", not os.path.exists(os.path.join(OUT, "probe-edited.png")))
-EDITED = (r.get("result") or {}).get("digest", "")
-approve(EDITED)
-r, _ = render("html-probe", "probe-reapproved.png")
-check("re-approved at its new digest, it renders again", outcome(r) == "rendered" and marker("probe-reapproved.png"),
-      str(r)[:300])
+rec = compile_lines()
+lines = poster_lines(rec)
+check("compile: an edited probe gets an approval_required line, not a render",
+      rec.get("status") == "success"
+      and any(l.startswith("poster html-probe: approval_required (changed_since_approval)") for l in lines)
+      and not any(l.startswith("poster html-probe: rendered") for l in lines), str(lines)[:400])
+check("...and no map entry: its cached poster does not stand in for the approval", "html-probe" not in mapped())
+check("...and the app is asked again, with the approved digest gone stale",
+      any(e.get("cause") == "changed_since_approval" and e.get("digest") not in ("", DIGEST)
+          for e in asked("html:widgets/probe")), str(asked("html:widgets/probe"))[-1:])
+open(js, "w").write(orig)
+mcp.p.kill()
+after = {k: v for k, v in tree(ROOT).items() if not k.startswith(".maleficium/")}
+check("the project is untouched outside .maleficium, explicit posters included",
+      after == {k: v for k, v in before.items() if not k.startswith(".maleficium/")},
+      str(set(after.items()) ^ set(before.items()))[:300])
 
-req = {"mainRel": "posters.tex", "widgetId": "html-probe", "outPath": os.path.join(OUT, "probe-stale.png"),
-       "digest": DIGEST}
-app.stdin.write(json.dumps(req) + "\n")
-app.stdin.flush()
-r = json.loads(app.stdout.readline() or '{"ok": false, "error": "the app exited"}')
-check("a request for a digest the folder no longer has is refused",
-      not r["ok"] and "changed since" in r.get("error", ""), str(r)[:300])
-check("...and nothing ran", not os.path.exists(os.path.join(OUT, "probe-stale.png")))
+# --- the poster child --------------------------------------------------------
+WEBVIEW = os.path.join(os.environ["SCRATCH"], "webview")
+APP_LOG = os.path.join(OUT, "app.log")
+def child(env=None):
+    return subprocess.Popen([os.environ["APP_BIN"], "--render-posters", "--webview-dir", WEBVIEW],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(APP_LOG, "a"),
+                            text=True, env=env)
+def job(widget, document, moment=None, timeout_ms=20000):
+    return {"widget": widget, "key": "0" * 64, "document": document,
+            "init": {"type": "init", "protocol": 1, "widgetId": widget, "runtime": "test@1", "alt": "a",
+                     "options": {}, "theme": {"mode": "light", "tokens": {}}, "sources": {}},
+            "sources": [], "size": [64, 48], "exact": False, "moment": moment, "pair": None,
+            "timeout_ms": timeout_ms}
+def send(p, j, name=None):
+    """One job line, its reply and how long it took; `name` keeps the PNG in OUT."""
+    t0 = time.time()
+    p.stdin.write(json.dumps(j) + "\n")
+    p.stdin.flush()
+    line = p.stdout.readline()
+    r = json.loads(line) if line else {"widget": j["widget"], "error": "the child exited"}
+    if name and r.get("png_base64"):
+        open(os.path.join(OUT, name), "wb").write(base64.b64decode(r["png_base64"]))
+    return r, time.time() - t0
+def magenta(name):
+    i = png_info(os.path.join(OUT, name)) if os.path.exists(os.path.join(OUT, name)) else None
+    return i is not None and i[:2] == (64, 48) and i[4][:3] == MAGENTA
 
-link = os.path.join(ROOT, "widgets/probe/leak.txt")
-os.symlink("/etc/hostname", link)
-r, _ = render("html-probe", "probe-symlink.png")
-check("a symlink in an approved html folder refuses the render",
-      not r["ok"] and "symlink" in r.get("error", ""), str(r)[:300])
-check("...and nothing ran", not os.path.exists(os.path.join(OUT, "probe-symlink.png")))
-os.remove(link)
+PROBE = ("<!doctype html><html><head><meta charset=\"utf-8\"></head><body>"
+         "<canvas id=\"c\" width=\"64\" height=\"48\"></canvas><script>" + orig + "</script></body></html>")
+HANG = open(os.path.join(os.environ["DEVROOT"], "src-tauri/core/testdata/runtimes/hang@1/index.html")).read()
+app = child()
+r, _ = send(app, job("probe", PROBE), "child-probe.png")
+check("child: a job renders its document's snapshot", r.get("widget") == "probe" and magenta("child-probe.png"), str(r)[:300])
+hang, took = send(app, job("hang", HANG, timeout_ms=3000))
+check("child: the hang@1 runtime is stopped at its job's time limit",
+      "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10, str((hang, round(took, 2))))
+check("...and the error says it sent ready but never a status",
+      "sent `ready` and got `init`, but never sent `status`" in hang.get("error", ""), str(hang)[:300])
+left = web_processes_left(app.pid)
+check("...and its web process is gone", not left, str(left))
+r, _ = send(app, job("probe", PROBE), "child-again.png")
+check("child: the next job still renders after a kill", magenta("child-again.png"), str(r)[:300])
+r, _ = send(app, job("seek", PROBE, moment=1.0), "child-seek.png")
+check("child: a job with a moment renders", magenta("child-seek.png"), str(r)[:300])
 
+# The preconnect probe: markup asking the engine to preconnect to a loopback
+# listener (static links, as a hostile widget would write them, plus one made
+# by script). Only the child turning LinkPreconnect off stops that in WebKit;
+# any TCP accept on the listener is the leak.
+PC = f"""<!doctype html><html><head><meta charset="utf-8">
+<link rel="preconnect" href="http://127.0.0.1:{PC_PORT}">
+<link rel="preconnect" href="http://127.0.0.1:{PC_PORT}" crossorigin>
+</head><body><link rel="preconnect" href="http://localhost:{PC_PORT}">
+<canvas id="c" width="32" height="24"></canvas><script>
+var l = document.createElement("link");
+l.rel = "preconnect"; l.href = "http://127.0.0.1:{PC_PORT}/js"; document.head.appendChild(l);
+var c = document.getElementById("c"), g = c.getContext("2d");
+g.fillStyle = "#00ffff"; g.fillRect(0, 0, 32, 24);
+addEventListener("message", function (e) {{
+  if (e.source !== parent || !e.data || e.data.mfw !== 1) return;
+  if (e.data.type === "init") setTimeout(function () {{ parent.postMessage({{ mfw: 1, type: "status", state: "loaded" }}, "*"); }}, 500);
+  else if (e.data.type === "snapshot-request")
+    parent.postMessage({{ mfw: 1, type: "snapshot", requestId: e.data.requestId, png: c.toDataURL("image/png") }}, "*");
+}});
+parent.postMessage({{ mfw: 1, type: "ready" }}, "*");
+</script></body></html>"""
+r, _ = send(app, job("pc", PC), "child-pc.png")
+check("child: the preconnect probe renders (its script ran)",
+      (png_info(os.path.join(OUT, "child-pc.png")) or [0] * 5)[4][:3] == (0, 255, 255), str(r)[:300])
+time.sleep(2)
+check("child: no preconnect is opened: LinkPreconnect is off in its webview",
+      not pc_hits, f"{len(pc_hits)} TCP accepts on 127.0.0.1:{PC_PORT}")
+pc_sock.close()
 app.stdin.close()
 try:
     code = app.wait(timeout=15)
 except subprocess.TimeoutExpired:
     app.kill()
     code = None
-check("the renderer exits at end of input, non-zero after failures", code == 1, str(code))
-after = {k: v for k, v in tree(ROOT).items() if k != "widgets/probe/probe.js"}
-check("the project is untouched, explicit posters included",
-      after == {k: v for k, v in before.items() if k != "widgets/probe/probe.js"},
-      str(set(after.items()) ^ set(before.items()))[:300])
+check("child: it exits 0 at end of input", code == 0, str(code))
+log_lines = open(APP_LOG).read().splitlines()
+hw = [l for l in log_lines if l.startswith("hardware acceleration off in poster-")]
+windows = [l for l in log_lines if l.startswith("speculative loading off in poster-")]
+check("child: hardware acceleration is off in the moment job's window and no other",
+      len(hw) == 1 and len(windows) == 5, str((len(hw), len(windows))))
+check("child: every render window reports LinkPreconnect off",
+      windows and all("LinkPreconnect," in l for l in windows), str(windows[:2]))
+
+HEADLESS = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+bare = child(HEADLESS)
+r, _ = send(bare, job("probe", PROBE))
+check("child: with no display a job gets the desktop-session text",
+      r.get("widget") == "probe" and all(p in r.get("error", "") for p in (
+          "needs a desktop session", "xvfb-run", "validate still checks the runtime", "exports live",
+          "ask the user to render or approve it")), str(r)[:400])
+bare.stdin.close()
+check("...and that child exits 0 at end of input", bare.wait(timeout=15) == 0)
 
 # --- runtime_install over MCP -------------------------------------------------
 # A draft in a folder outside the project validates in place and installs from
