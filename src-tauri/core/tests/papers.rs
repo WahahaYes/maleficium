@@ -126,8 +126,8 @@ fig-framed custom html:widgets/framed fig:framed
 fig-wave custom wave@1 fig:wave
 chart-bare chart chart@1 -
 chart-inline chart chart@1 -
-fig-pair-a chart chart@1 -
-fig-pair-b chart chart@1 -
+fig-pair-a chart chart@1 fig:pair-a
+fig-pair-b chart chart@1 fig:pair-b
 fig-cutoff chart chart@1 fig:cutoff
 fig-smooth custom smooth@1 fig:smooth
 fig-kernel custom chart-kernel@1 fig:kernel
