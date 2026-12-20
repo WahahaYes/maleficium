@@ -243,7 +243,8 @@ fn a_seek_job_refuses_a_blank_frame() {
     };
     for blank in [flat, clear, png(4, 3)] {
         let e = job.finish(&blank).unwrap_err();
-        assert!(e.contains("frame came back blank"), "{e}");
+        assert_eq!(e.cause, PosterCause::Blank);
+        assert!(e.message.contains("frame came back blank"), "{e}");
     }
     let frame = rgb_png(4, 3, [30, 30, 30], [200, 200, 200]);
     assert_eq!(job.finish(&frame).unwrap(), (4, 3));
@@ -270,7 +271,8 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 fn finish_checks_the_png_the_child_sent() {
     let mut job = test_job(true);
     let e = job.finish(&png(5, 3)).unwrap_err();
-    assert!(e.contains("is 5x3, expected 4x3"), "{e}");
+    assert_eq!(e.cause, PosterCause::Invalid);
+    assert!(e.message.contains("is 5x3, expected 4x3"), "{e}");
     assert!(job.finish(b"not a png at all, no").is_err());
     assert_eq!(job.finish(&png(4, 3)).unwrap(), (4, 3));
     job.exact = false;
@@ -285,18 +287,35 @@ fn a_reply_carries_the_snapshot_png_or_why_not() {
     assert_eq!(ok.png_base64.as_deref(), Some(b64.as_str()));
     assert_eq!(ok.png().unwrap(), png(4, 3));
     let jpeg = PosterReply::of("w", Ok("data:image/jpeg;base64,AAAA".into()));
-    assert!(jpeg.png().unwrap_err().contains("not a PNG data URL"));
-    let failed = PosterReply::of("w", Err("widget w: no poster within 3000 ms".into()));
+    assert!(
+        jpeg.png()
+            .unwrap_err()
+            .message
+            .contains("not a PNG data URL")
+    );
+    let failed = PosterReply::of(
+        "w",
+        Err(PosterError::new(
+            PosterCause::Timeout,
+            "widget w: no poster within 3000 ms".into(),
+        )),
+    );
     assert_eq!(
         serde_json::to_string(&failed).unwrap(),
-        r#"{"widget":"w","error":"widget w: no poster within 3000 ms"}"#
+        r#"{"widget":"w","error":{"cause":"timeout","message":"widget w: no poster within 3000 ms"}}"#
     );
     let garbled = PosterReply {
         widget: "w".into(),
         png_base64: Some("***".into()),
         error: None,
     };
-    assert!(garbled.png().unwrap_err().contains("not valid base64"));
+    assert!(
+        garbled
+            .png()
+            .unwrap_err()
+            .message
+            .contains("not valid base64")
+    );
 }
 
 fn widget(poster: Option<&str>) -> Widget {
@@ -845,22 +864,22 @@ fn proposals_must_be_sane_non_blank_pngs_that_answer_the_theme() {
     let split = rgb_png(4, 3, [200, 10, 10], [10, 10, 200]);
     let other = rgb_png(4, 3, [10, 10, 200], [200, 10, 10]);
     let e = finish_pair(&job, b"not a png at all", &split).unwrap_err();
-    assert!(e.contains("light snapshot is not a PNG"), "{e}");
+    assert!(e.message.contains("light snapshot is not a PNG"), "{e}");
     let e = finish_pair(&job, &red, &split).unwrap_err();
-    assert!(e.contains("light snapshot is blank"), "{e}");
+    assert!(e.message.contains("light snapshot is blank"), "{e}");
     let e = finish_pair(&job, &split, &red).unwrap_err();
-    assert!(e.contains("dark snapshot is blank"), "{e}");
+    assert!(e.message.contains("dark snapshot is blank"), "{e}");
     let e = finish_pair(&job, &split, &split).unwrap_err();
-    assert!(e.contains("match"), "{e}");
+    assert!(e.message.contains("match"), "{e}");
     let wide = rgb_png(4097, 1, [1, 2, 3], [1, 2, 3]);
     let e = finish_pair(&job, &wide, &other).unwrap_err();
-    assert!(e.contains("4097x1"), "{e}");
+    assert!(e.message.contains("4097x1"), "{e}");
     let sized = PosterJob {
         exact: true,
         ..job.clone()
     };
     let big = rgb_png(5, 3, [200, 10, 10], [10, 10, 200]);
     let e = finish_pair(&sized, &big, &other).unwrap_err();
-    assert!(e.contains("is 5x3, expected 4x3"), "{e}");
+    assert!(e.message.contains("is 5x3, expected 4x3"), "{e}");
     assert_eq!(finish_pair(&job, &split, &other).unwrap(), (4, 3));
 }

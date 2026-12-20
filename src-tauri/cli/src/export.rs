@@ -81,11 +81,11 @@ pub(crate) fn export_cli(
     loop {
         let record = maleficium_core::compile::poll(&cx, &job_id, 50)
             .map_err(|e| anyhow::anyhow!("compile poll failed: {}", e))?;
-        if record.status == maleficium_core::compile::JobStatus::Running {
+        let Some(outcome) = &record.outcome else {
             std::thread::sleep(std::time::Duration::from_millis(500));
             continue;
-        }
-        match record.status {
+        };
+        match outcome.status {
             maleficium_core::compile::JobStatus::Success => {
                 eprintln!("compile succeeded");
                 break;
@@ -104,12 +104,9 @@ pub(crate) fn export_cli(
                 }
                 std::process::exit(1);
             }
-            maleficium_core::compile::JobStatus::Cancelled => {
+            maleficium_core::compile::JobStatus::Cancelled
+            | maleficium_core::compile::JobStatus::Running => {
                 std::process::exit(1);
-            }
-            maleficium_core::compile::JobStatus::Running => {
-                // Should not happen here since we check for Running above
-                continue;
             }
         }
     }

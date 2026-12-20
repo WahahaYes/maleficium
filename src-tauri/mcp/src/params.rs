@@ -380,6 +380,13 @@ pub(crate) struct CompilePollOut {
     pub(crate) missing: Option<maleficium_structure::MissingDependency>,
     /// The phase the run is in (or last reached) and the files it downloaded.
     pub(crate) progress: core::Progress,
+    /// A finished run's errors and warnings, as `diagnostics` reads them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) diagnostics: Vec<maleficium_structure::Diagnostic>,
+    /// A finished run's runtimes waiting for the user's approval and the
+    /// widgets whose poster failed to render.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) papers: Option<core::papers::PapersNotes>,
 }
 
 /// The `paper` result for one action, verbatim: `start` the job id and main

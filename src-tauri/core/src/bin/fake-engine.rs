@@ -27,7 +27,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use maleficium_core::widgets::poster::PosterReply;
+use maleficium_core::widgets::poster::{PosterCause, PosterError, PosterReply};
 use serde_json::{Value, json};
 
 /// How long a hang lasts: long past any test deadline, short enough that a
@@ -271,12 +271,14 @@ fn answer(
     };
     let job: Value = serde_json::from_str(&line).map_err(|e| format!("bad job: {e}"))?;
     let widget = text(&job["widget"])?;
-    let png = f(&job).map(|b| {
-        format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(b)
-        )
-    });
+    let png = f(&job)
+        .map(|b| {
+            format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(b)
+            )
+        })
+        .map_err(|e| PosterError::new(PosterCause::Crashed, e));
     let reply = serde_json::to_string(&PosterReply::of(widget, png)).map_err(|e| e.to_string())?;
     let mut o = std::io::stdout().lock();
     writeln!(o, "{reply}").map_err(|e| e.to_string())?;

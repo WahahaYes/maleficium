@@ -255,19 +255,20 @@ impl Maleficium {
                         std::time::Duration::from_millis(p.wait_ms.unwrap_or(0).min(MAX_POLL_WAIT_MS));
                     let deadline = tokio::time::Instant::now() + wait;
                     let mut r = core::poll_job(&self.cx, job_id, tail)?;
-                    while r.status == core::JobStatus::Running
-                        && tokio::time::Instant::now() < deadline
-                    {
+                    while r.outcome.is_none() && tokio::time::Instant::now() < deadline {
                         tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL_STEP))
                             .await;
                         r = core::poll_job(&self.cx, job_id, tail)?;
                     }
+                    let o = r.outcome.as_ref();
                     Ok(Json(PaperOut::Polled(CompilePollOut {
-                        status: r.status.as_str().to_string(),
-                        pdf_url: r.pdf_url,
-                        log: r.log,
+                        status: r.status().as_str().to_string(),
+                        pdf_url: o.and_then(|o| o.pdf_path.clone()),
+                        log: o.map(|o| o.message.clone()).unwrap_or_default(),
+                        missing: o.and_then(|o| o.missing.clone()),
+                        diagnostics: o.map(|o| o.diagnostics.clone()).unwrap_or_default(),
+                        papers: o.map(|o| o.papers.clone()),
                         lines: r.lines,
-                        missing: r.missing,
                         progress: r.progress,
                     })))
                 }

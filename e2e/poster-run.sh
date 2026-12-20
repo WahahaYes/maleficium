@@ -413,10 +413,15 @@ def send(p, j, name=None):
     p.stdin.write(json.dumps(j) + "\n")
     p.stdin.flush()
     line = p.stdout.readline()
-    r = json.loads(line) if line else {"widget": j["widget"], "error": "the child exited"}
+    r = json.loads(line) if line else {"widget": j["widget"],
+                                       "error": {"cause": "crashed", "message": "the child exited"}}
     if name and r.get("png_base64"):
         open(os.path.join(OUT, name), "wb").write(base64.b64decode(r["png_base64"]))
     return r, time.time() - t0
+def error(r):
+    """A reply's error as (cause, message), empty when it has none."""
+    e = r.get("error") or {}
+    return e.get("cause", ""), e.get("message", "")
 def magenta(name):
     i = png_info(os.path.join(OUT, name)) if os.path.exists(os.path.join(OUT, name)) else None
     return i is not None and i[:2] == (64, 48) and i[4][:3] == MAGENTA
@@ -429,9 +434,10 @@ r, _ = send(app, job("probe", PROBE), "child-probe.png")
 check("child: a job renders its document's snapshot", r.get("widget") == "probe" and magenta("child-probe.png"), str(r)[:300])
 hang, took = send(app, job("hang", HANG, timeout_ms=3000))
 check("child: the hang@1 runtime is stopped at its job's time limit",
-      "within 3000 ms" in hang.get("error", "") and 2.9 <= took < 10, str((hang, round(took, 2))))
+      error(hang)[0] == "timeout" and "within 3000 ms" in error(hang)[1] and 2.9 <= took < 10,
+      str((hang, round(took, 2))))
 check("...and the error says it sent ready but never a status",
-      "sent `ready` and got `init`, but never sent `status`" in hang.get("error", ""), str(hang)[:300])
+      "sent `ready` and got `init`, but never sent `status`" in error(hang)[1], str(hang)[:300])
 left = web_processes_left(app.pid)
 check("...and its web process is gone", not left, str(left))
 r, _ = send(app, job("probe", PROBE), "child-again.png")
@@ -485,7 +491,8 @@ check("child: every render window reports LinkPreconnect off",
 bare = child(HEADLESS)
 r, _ = send(bare, job("probe", PROBE))
 check("child: with no display a job gets the desktop-session text",
-      r.get("widget") == "probe" and no_display_text(r.get("error", "")), str(r)[:400])
+      r.get("widget") == "probe" and error(r)[0] == "no-display" and no_display_text(error(r)[1]),
+      str(r)[:400])
 bare.stdin.close()
 check("...and that child exits 0 at end of input", bare.wait(timeout=15) == 0)
 

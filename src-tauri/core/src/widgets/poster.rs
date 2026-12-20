@@ -105,6 +105,51 @@ mod b64_sources {
     }
 }
 
+/// Why a widget got no poster from its render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PosterCause {
+    /// The runtime, or the poster child, ran past its time limit.
+    Timeout,
+    /// The snapshot came back blank.
+    Blank,
+    /// The host has no display for the poster child's window.
+    NoDisplay,
+    /// The poster child, its window or the runtime failed before a snapshot.
+    Crashed,
+    /// The program was updated under the session: the child refused to run.
+    Updated,
+    /// The snapshot failed its checks: not a PNG, the wrong size, or a pair
+    /// whose light and dark halves match.
+    Invalid,
+}
+
+/// A render that gave no poster: its cause, and the sentence for the log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PosterError {
+    pub cause: PosterCause,
+    pub message: String,
+}
+
+impl PosterError {
+    pub fn new(cause: PosterCause, message: String) -> Self {
+        Self { cause, message }
+    }
+}
+
+impl std::fmt::Display for PosterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// One widget whose poster failed to render in a compile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct PosterFailure {
+    pub widget: String,
+    pub cause: PosterCause,
+}
+
 /// The poster child's answer to one job: the runtime's PNG, base64, or why
 /// there is none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,20 +158,21 @@ pub struct PosterReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub png_base64: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub error: Option<PosterError>,
 }
 
 impl PosterReply {
     /// The reply for a render that ended with the runtime's snapshot (a PNG
     /// data URL) or an error.
-    pub fn of(widget: &str, snapshot: Result<String, String>) -> Self {
+    pub fn of(widget: &str, snapshot: Result<String, PosterError>) -> Self {
         let (png_base64, error) = match snapshot {
             Ok(url) => match url.strip_prefix(PNG_DATA_URL) {
                 Some(b64) => (Some(b64.to_string()), None),
                 None => (
                     None,
-                    Some(format!(
-                        "widget {widget}: the snapshot is not a PNG data URL"
+                    Some(PosterError::new(
+                        PosterCause::Invalid,
+                        format!("widget {widget}: the snapshot is not a PNG data URL"),
                     )),
                 ),
             },
@@ -140,21 +186,24 @@ impl PosterReply {
     }
 
     /// The PNG's bytes, or the error the child gave.
-    pub fn png(self) -> Result<Vec<u8>, String> {
+    pub fn png(self) -> Result<Vec<u8>, PosterError> {
         use base64::Engine;
         match (self.png_base64, self.error) {
             (Some(b64), None) => base64::engine::general_purpose::STANDARD
                 .decode(b64)
                 .map_err(|e| {
-                    format!(
-                        "widget {}: the snapshot is not valid base64: {e}",
-                        self.widget
+                    PosterError::new(
+                        PosterCause::Invalid,
+                        format!(
+                            "widget {}: the snapshot is not valid base64: {e}",
+                            self.widget
+                        ),
                     )
                 }),
             (_, Some(e)) => Err(e),
-            (None, None) => Err(format!(
-                "widget {}: the poster child sent no PNG",
-                self.widget
+            (None, None) => Err(PosterError::new(
+                PosterCause::Invalid,
+                format!("widget {}: the poster child sent no PNG", self.widget),
             )),
         }
     }
@@ -529,42 +578,45 @@ impl PosterJob {
     /// a PNG under 8 MiB, of exactly the job's size when it fixes one. A
     /// pair half must also be within 4096 pixels a side with readable
     /// pixels, and neither a pair half nor a media frame may be blank.
-    pub fn finish(&self, png: &[u8]) -> Result<(u32, u32), String> {
+    pub fn finish(&self, png: &[u8]) -> Result<(u32, u32), PosterError> {
         let id = &self.widget;
         let what = match self.pair {
             Some(Mode::Light) => "the light snapshot",
             Some(Mode::Dark) => "the dark snapshot",
             None => "the snapshot",
         };
+        let invalid = |m: String| PosterError::new(PosterCause::Invalid, m);
+        let blank = |m: String| PosterError::new(PosterCause::Blank, m);
         if png.len() >= MAX_SNAPSHOT {
-            return Err(format!("widget {id}: {what} is over 8 MiB"));
+            return Err(invalid(format!("widget {id}: {what} is over 8 MiB")));
         }
-        let (w, h) = png_size(png).ok_or_else(|| format!("widget {id}: {what} is not a PNG"))?;
+        let (w, h) =
+            png_size(png).ok_or_else(|| invalid(format!("widget {id}: {what} is not a PNG")))?;
         if self.exact && (w, h) != self.size {
             let (ew, eh) = self.size;
-            return Err(format!(
+            return Err(invalid(format!(
                 "widget {id}: {what} is {w}x{h}, expected {ew}x{eh}"
-            ));
+            )));
         }
         if self.pair.is_some() {
             if w > MAX_PROPOSAL_SIDE || h > MAX_PROPOSAL_SIDE {
-                return Err(format!(
+                return Err(invalid(format!(
                     "widget {id}: {what} is {w}x{h}: a poster side is 1 to {MAX_PROPOSAL_SIDE} pixels"
-                ));
+                )));
             }
             let px = decode_png(png)
-                .ok_or_else(|| format!("widget {id}: {what}'s pixels cannot be read"))?
+                .ok_or_else(|| invalid(format!("widget {id}: {what}'s pixels cannot be read")))?
                 .2;
             if is_blank(&px) {
-                return Err(format!("widget {id}: {what} is blank"));
+                return Err(blank(format!("widget {id}: {what} is blank")));
             }
         }
         if self.moment.is_some() && decode_png(png).is_none_or(|(_, _, px)| is_blank(&px)) {
             // A frame read back blank (transparent, or one flat colour) is
             // a failed render, never a poster.
-            return Err(format!(
+            return Err(blank(format!(
                 "widget {id}: the media frame came back blank; try another moment, or give it poster="
-            ));
+            )));
         }
         Ok((w, h))
     }
@@ -577,7 +629,7 @@ pub fn finish_pair(
     light: &PosterJob,
     light_png: &[u8],
     dark_png: &[u8],
-) -> Result<(u32, u32), String> {
+) -> Result<(u32, u32), PosterError> {
     let dark = PosterJob {
         pair: Some(Mode::Dark),
         ..light.clone()
@@ -585,9 +637,12 @@ pub fn finish_pair(
     let size = light.finish(light_png)?;
     dark.finish(dark_png)?;
     if decode_png(light_png) == decode_png(dark_png) {
-        return Err(format!(
-            "widget {}: its light and dark snapshots match, so it ignores the theme; no poster was written",
-            light.widget
+        return Err(PosterError::new(
+            PosterCause::Invalid,
+            format!(
+                "widget {}: its light and dark snapshots match, so it ignores the theme; no poster was written",
+                light.widget
+            ),
         ));
     }
     Ok(size)

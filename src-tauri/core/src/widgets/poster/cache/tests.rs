@@ -83,12 +83,21 @@ fn rendered(lines: &[String]) -> Vec<String> {
     out
 }
 
-fn run_before(cx: &Core, id: &str) -> Vec<String> {
+/// One poster pass over `id`'s main.tex: what it did, and its lines.
+fn pass(cx: &Core, id: &str) -> (PosterPass, Vec<String>) {
     let mut lines = Vec::new();
-    before_compile(cx, id, Utf8UnixPath::new("main.tex"), &mut |l| {
-        lines.push(l)
-    });
-    lines
+    let done = poster_pass(
+        cx,
+        id,
+        Utf8UnixPath::new("main.tex"),
+        &CancelToken::new(),
+        &mut |l| lines.push(l),
+    );
+    (done, lines)
+}
+
+fn run_before(cx: &Core, id: &str) -> Vec<String> {
+    pass(cx, id).1
 }
 
 fn run_after(cx: &Core, id: &str) -> Vec<String> {
@@ -367,7 +376,7 @@ fn the_cap_comes_from_the_environment_in_mib() {
 }
 
 #[test]
-fn before_compile_renders_what_is_missing_once_and_maps_it() {
+fn a_pass_renders_what_is_missing_once_and_maps_it() {
     let cx = &fake_core("before");
     let (id, root) = scripted(cx, "before", RENDER);
     let lines = run_before(cx, &id);
@@ -444,19 +453,22 @@ fn a_video_gets_an_auto_poster_only_when_it_names_a_moment() {
 }
 
 #[test]
-fn before_compile_reports_how_many_posters_it_rendered() {
-    // The compile runs the engine again only when this is above zero, so
-    // the pdf shows posters that were new in the compile just finished.
+fn a_pass_reports_what_it_rendered_and_whether_the_map_changed() {
+    // The compile runs the engine again when either is set, so the pdf
+    // shows posters that were new in the compile just finished.
     let cx = &fake_core("count");
     let (id, _root) = scripted(cx, "count", RENDER);
-    let mut say = |_: String| {};
-    assert_eq!(
-        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
-        2
+    let (first, lines) = pass(cx, &id);
+    assert_eq!((first.rendered, first.map_changed), (2, true));
+    assert!(
+        lines.iter().any(|l| l == "rendering 2 posters"),
+        "{lines:?}"
     );
-    assert_eq!(
-        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
-        0
+    let (again, lines) = pass(cx, &id);
+    assert_eq!((again.rendered, again.map_changed), (0, false));
+    assert!(
+        !lines.iter().any(|l| l.starts_with("rendering")),
+        "{lines:?}"
     );
 }
 
@@ -468,11 +480,19 @@ fn a_failed_render_does_not_ask_for_another_compile() {
         "nocount",
         r#"{"render-posters": [{"out": "Gtk-WARNING: noise"}, {"error": "widget fig-mesh: boom"}, {"out": "{}"}, {"png": "nope.png"}]}"#,
     );
-    let mut lines = Vec::new();
+    let (done, lines) = pass(cx, &id);
+    assert_eq!((done.rendered, done.map_changed), (0, false));
+    let causes: Vec<(&str, PosterCause)> = done
+        .failed
+        .iter()
+        .map(|f| (f.widget.as_str(), f.cause))
+        .collect();
     assert_eq!(
-        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| lines
-            .push(l)),
-        0
+        causes,
+        [
+            ("fig-mesh", PosterCause::Crashed),
+            ("fig-chart", PosterCause::Crashed)
+        ]
     );
     assert!(lines.iter().any(|l| l.ends_with("boom")), "{lines:?}");
     assert!(
@@ -661,7 +681,10 @@ fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
     for r in out {
         assert_eq!(
             r.unwrap_err(),
-            format!("the poster child gave no answer within {budget} ms and was killed")
+            PosterError::new(
+                PosterCause::Timeout,
+                format!("the poster child gave no answer within {budget} ms and was killed")
+            )
         );
     }
     // The next child still renders.
@@ -713,13 +736,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     )
     .unwrap();
     std::fs::write(demo.join("probe.js"), "window.p='MARKER-RAN';").unwrap();
-    let before = |cx: &Core| {
-        let mut lines = Vec::new();
-        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
-            lines.push(l)
-        });
-        lines
-    };
+    let before = |cx: &Core| pass(cx, &id).1;
     let demo_w = || {
         widgets(cx, &id, Utf8UnixPath::new("main.tex"))
             .unwrap()

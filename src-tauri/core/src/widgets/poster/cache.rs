@@ -13,17 +13,17 @@
 //! the widget sits on the page enters it, so a poster replacing its
 //! placeholder can never make the key move.
 //!
-//! A compile runs in two passes around the engine. [`before_compile`]
-//! reads the previous compile's widget list (the document is never
-//! pre-scanned), renders the auto-posters it lacks in the poster child
-//! ([`render`]), and writes the map; the package then typesets each
-//! mapped poster, or a placeholder. A widget new in this compile is only
-//! known once the engine has written its widget list, so the compile calls
-//! [`before_compile`] again after the engine and, when that rendered a
-//! poster, runs the engine once more: the pdf it hands back shows the new
-//! widget's poster, not a placeholder. [`after_compile`]
-//! rewrites the map from the new widget list and collects garbage: posters
-//! no widget uses go, then the oldest beyond the byte cap.
+//! A compile runs a pass before the engine and again after it
+//! ([`crate::papers::prepare`]). [`poster_pass`] reads the last compile's
+//! widget list (the document is never pre-scanned), renders the
+//! auto-posters it lacks in the poster child ([`render`]), and writes the
+//! map; the package then typesets each mapped poster, or a placeholder. A
+//! widget new in this compile is only known once the engine has written its
+//! widget list, so after the engine the pass runs again and, when it
+//! rendered a poster or changed the map, the engine runs once more: the pdf
+//! it hands back shows the new widget's poster, not a placeholder.
+//! [`after_compile`] rewrites the map from the new widget list and collects
+//! garbage: posters no widget uses go, then the oldest beyond the byte cap.
 //!
 //! Each map entry carries the widget's sidecar record (runtime, sources,
 //! options as the package wrote them); the package uses a poster only when
@@ -37,7 +37,10 @@
 //! not. Its jobs are built from the snapshot judged here (see
 //! [`super::jobs`]), so what runs is what was approved.
 
-use super::{PosterJob, PosterReply, PosterSource, poster_source, read_sources};
+use super::{
+    PosterCause, PosterError, PosterFailure, PosterJob, PosterReply, PosterSource, poster_source,
+    read_sources,
+};
 use crate::Core;
 use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
@@ -306,7 +309,7 @@ pub fn approval_line(r: &ApprovalRequired) -> String {
 /// user's approval: the ones the window asks about. A runtime whose widgets
 /// all give their own posters is asked about too: they still run when the
 /// app renders them, and View > Widgets lists it as pending.
-pub fn approvals_needed(
+pub(crate) fn approvals_needed(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -665,38 +668,34 @@ fn job_of(main_file: &str) -> &str {
     main_file.strip_suffix(".tex").unwrap_or(main_file)
 }
 
-/// The first pass: render the posters the previous compile's widgets lack
-/// and write the map. Does nothing before a first compile (no widget list),
-/// and creates the cache only when a widget needs it. Never fails the
-/// compile: problems, and runtimes waiting for approval (each as an
-/// `approval_required` line), are reported through `say`. Returns how many
-/// posters it rendered: the compile runs the engine again when that is
-/// more than zero after a compile, so the pdf shows them.
-pub fn before_compile(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-) -> usize {
-    before_compile_job(cx, root_id, main_rel, say, &CancelToken::new())
+/// What one poster pass did: how many posters it rendered, whether the map
+/// it wrote names other posters than the map the engine last read, and the
+/// renders that gave no poster.
+#[derive(Debug, Default)]
+pub(crate) struct PosterPass {
+    pub(crate) rendered: usize,
+    pub(crate) map_changed: bool,
+    pub(crate) failed: Vec<PosterFailure>,
 }
 
-/// [`before_compile`] for a compile job: the poster child dies on
-/// `cancel`, so a cancel in the poster phase still reaches the compile.
-/// Returns 0 once cancelled, so no second engine run follows a cancelled
-/// poster phase.
-pub fn before_compile_job(
+/// Renders the posters the last compile's widgets lack and writes the map.
+/// Does nothing before a first compile (no widget list), and creates the
+/// cache only when a widget needs it. Never fails the compile: problems,
+/// and runtimes waiting for approval (each as an `approval_required`
+/// line), are reported through `say`. The poster child dies on `cancel`,
+/// and a cancelled pass reports nothing rendered and the map unchanged.
+pub(crate) fn poster_pass(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
     cancel: &CancelToken,
-) -> usize {
+    say: &mut dyn FnMut(String),
+) -> PosterPass {
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
-        return 0;
+        return PosterPass::default();
     };
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
-        return 0;
+        return PosterPass::default();
     };
     let c = Cache::at(&o.dir);
     let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
@@ -704,11 +703,11 @@ pub fn before_compile_job(
         say(approval_line(r));
     }
     if want.is_empty() && !c.present() {
-        return 0;
+        return PosterPass::default();
     }
     if let Err(e) = c.ensure() {
         say(format!("posters: {e}"));
-        return 0;
+        return PosterPass::default();
     }
     if let Err(e) = write_readme(&c) {
         say(format!("posters: {e}"));
@@ -717,8 +716,11 @@ pub fn before_compile_job(
         .iter()
         .filter(|w| poster_source(w.widget, Some(&w.png)) == PosterSource::Placeholder)
         .collect();
-    let rendered = if missing.is_empty() {
-        0
+    if missing.len() > 1 {
+        say(format!("rendering {} posters", missing.len()));
+    }
+    let (rendered, failed) = if missing.is_empty() {
+        (0, Vec::new())
     } else {
         render_missing(
             cx,
@@ -732,11 +734,13 @@ pub fn before_compile_job(
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
     if cancel.is_cancelled() {
-        return 0;
+        return PosterPass::default();
     }
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
     let map = entries(&want, &guards, say);
-    if let Err(e) = write_map(&c, job_of(&o.main_file), &o.main_file, &map) {
+    let job = job_of(&o.main_file);
+    let read_last = parse_map(&std::fs::read_to_string(c.map(job)).unwrap_or_default());
+    if let Err(e) = write_map(&c, job, &o.main_file, &map) {
         say(format!("posters: {e}"));
     }
     let waiting = if pending.is_empty() {
@@ -749,13 +753,16 @@ pub fn before_compile_job(
         want.len() - missing.len(),
         want.len() - map.len()
     ));
-    rendered
+    PosterPass {
+        rendered,
+        map_changed: read_last != map,
+        failed,
+    }
 }
 
-/// The second pass, after a successful compile: rewrite the map from the
-/// new widget list and collect garbage. Does nothing when the cache does
-/// not exist.
-pub fn after_compile(
+/// After a successful compile: rewrite the map from the new widget list
+/// and collect garbage. Does nothing when the cache does not exist.
+pub(crate) fn after_compile(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -885,14 +892,14 @@ fn render_missing(
     missing: &[&Wanted],
     cancel: &CancelToken,
     say: &mut dyn FnMut(String),
-) -> usize {
+) -> (usize, Vec<PosterFailure>) {
     let (root_id, main_rel, theme) = paper;
     let Some(exe) = cx.poster_exe() else {
         say(format!(
             "posters: {} not rendered: no poster renderer beside this program; placeholders stay",
             missing.len()
         ));
-        return 0;
+        return (0, Vec::new());
     };
     let mut owners = Vec::new();
     let mut all = Vec::new();
@@ -912,40 +919,53 @@ fn render_missing(
             Err(e) => say(format!("poster {}: {e}", w.widget.id)),
         }
     }
-    let mut pngs = render(cx, exe, cwd, &all, cancel).into_iter();
-    let (mut at, mut rendered) = (0, 0);
-    for (w, n) in owners {
-        match land(w, &all[at..at + n], pngs.by_ref().take(n).collect()) {
-            Ok((pw, ph)) => {
-                rendered += 1;
-                say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
-            }
-            Err(e) => say(format!("poster {}: {e}", w.widget.id)),
-        }
-        at += n;
+    let pngs = render(cx, exe, cwd, &all, cancel);
+    if cancel.is_cancelled() {
+        return (0, Vec::new());
     }
-    rendered
+    let mut pngs = pngs.into_iter();
+    let (mut at, mut rendered, mut failed) = (0, 0, Vec::new());
+    for (w, n) in owners {
+        let checked = check(&all[at..at + n], pngs.by_ref().take(n).collect());
+        at += n;
+        match checked {
+            Ok(((pw, ph), png)) => match write_png(&w.png, &png) {
+                Ok(()) => {
+                    rendered += 1;
+                    say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
+                }
+                Err(e) => say(format!("poster {}: {e}", w.widget.id)),
+            },
+            Err(e) => {
+                say(format!("poster {}: {e}", w.widget.id));
+                failed.push(PosterFailure {
+                    widget: w.widget.id.clone(),
+                    cause: e.cause,
+                });
+            }
+        }
+    }
+    (rendered, failed)
 }
 
-/// Checks one widget's rendered PNGs against its jobs and writes the poster
-/// (a pair's light one) to its cache file.
-fn land(
-    w: &Wanted,
+/// Checks one widget's rendered PNGs against its jobs: its size, and the
+/// poster's PNG (a pair's light one).
+fn check(
     jobs: &[PosterJob],
-    pngs: Vec<Result<Vec<u8>, String>>,
-) -> Result<(u32, u32), String> {
-    let pngs = pngs.into_iter().collect::<Result<Vec<_>, _>>()?;
+    pngs: Vec<Result<Vec<u8>, PosterError>>,
+) -> Result<((u32, u32), Vec<u8>), PosterError> {
+    let mut pngs = pngs.into_iter().collect::<Result<Vec<_>, _>>()?;
     let size = match (jobs, pngs.as_slice()) {
         ([job], [png]) => job.finish(png)?,
         ([light, _], [l, d]) => super::finish_pair(light, l, d)?,
         _ => {
-            return Err(String::from(
-                "the poster child answered the wrong number of jobs",
+            return Err(PosterError::new(
+                PosterCause::Crashed,
+                String::from("the poster child answered the wrong number of jobs"),
             ));
         }
     };
-    write_png(&w.png, &pngs[0])?;
-    Ok(size)
+    Ok((size, pngs.swap_remove(0)))
 }
 
 /// Writes `png` to `path`, replacing any earlier file there in one step.
@@ -964,29 +984,34 @@ fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
 /// <cache>/poster-webview` in `cwd`: one JSON job per stdin line, one
 /// [`PosterReply`] per stdout line, other stdout lines skipped. The child is
 /// killed past the jobs' summed time limits plus [`PROCESS_SLACK_MS`], or on
-/// `cancel`. One PNG or error per job, in order.
+/// `cancel`. One PNG or error per job, in order; fewer once cancelled.
 fn render(
     cx: &Core,
     exe: &Path,
     cwd: &Path,
     jobs: &[PosterJob],
     cancel: &CancelToken,
-) -> Vec<Result<Vec<u8>, String>> {
-    let all = |e: &str| -> Vec<Result<Vec<u8>, String>> {
-        jobs.iter().map(|_| Err(e.to_string())).collect()
+) -> Vec<Result<Vec<u8>, PosterError>> {
+    let all = |cause: PosterCause, e: &str| -> Vec<Result<Vec<u8>, PosterError>> {
+        jobs.iter()
+            .map(|_| Err(PosterError::new(cause, e.to_string())))
+            .collect()
     };
     if jobs.is_empty() {
         return Vec::new();
     }
     let webview = cx.dirs().cache().join(WEBVIEW_DIR);
     if let Err(e) = std::fs::create_dir_all(&webview) {
-        return all(&format!("cannot create {}: {e}", webview.display()));
+        return all(
+            PosterCause::Crashed,
+            &format!("cannot create {}: {e}", webview.display()),
+        );
     }
     let mut input = String::new();
     for j in jobs {
         match serde_json::to_string(j) {
             Ok(line) => input.push_str(&line),
-            Err(e) => return all(&format!("widget {}: {e}", j.widget)),
+            Err(e) => return all(PosterCause::Crashed, &format!("widget {}: {e}", j.widget)),
         }
         input.push('\n');
     }
@@ -1016,9 +1041,12 @@ fn render(
             out.push(if r.widget == job.widget {
                 r.png()
             } else {
-                Err(format!(
-                    "the poster child answered for widget {} instead of {}",
-                    r.widget, job.widget
+                Err(PosterError::new(
+                    PosterCause::Crashed,
+                    format!(
+                        "the poster child answered for widget {} instead of {}",
+                        r.widget, job.widget
+                    ),
                 ))
             });
             // Every job is answered: the child is done, whether or not it
@@ -1031,15 +1059,18 @@ fn render(
         },
     );
     let unanswered = match ended {
-        Ended::SpawnFailed(e) => return all(&e),
-        Ended::Updated(_) => return all(proc::UPDATED),
-        Ended::Cancelled => String::from("compile cancelled"),
-        Ended::TimedOut => {
-            format!("the poster child gave no answer within {budget} ms and was killed")
-        }
-        Ended::Exited(_) | Ended::Stopped => {
-            String::from("the poster child stopped before answering")
-        }
+        Ended::SpawnFailed(e) => return all(PosterCause::Crashed, &e),
+        Ended::Updated(_) => return all(PosterCause::Updated, proc::UPDATED),
+        // The pass reports nothing once cancelled.
+        Ended::Cancelled => return out,
+        Ended::TimedOut => PosterError::new(
+            PosterCause::Timeout,
+            format!("the poster child gave no answer within {budget} ms and was killed"),
+        ),
+        Ended::Exited(_) | Ended::Stopped => PosterError::new(
+            PosterCause::Crashed,
+            "the poster child stopped before answering".into(),
+        ),
     };
     out.resize_with(jobs.len(), || Err(unanswered.clone()));
     out

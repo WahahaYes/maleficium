@@ -20,6 +20,7 @@ pub mod kit;
 pub mod liveeq;
 pub mod mainfile;
 pub mod outputs;
+pub mod papers;
 pub mod param_owners;
 pub mod proc;
 pub mod raster;
@@ -42,7 +43,8 @@ pub mod widget_approval;
 pub mod widgets;
 
 pub use compile::{
-    JobRecord, JobStatus, Progress, cancel as cancel_job, poll as poll_job, run as run_job,
+    CompileOutcome, JobRecord, JobStatus, Progress, cancel as cancel_job, poll as poll_job,
+    run as run_job,
 };
 pub use fs::{
     FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, remove_path,
