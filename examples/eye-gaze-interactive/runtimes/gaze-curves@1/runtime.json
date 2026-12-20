@@ -10,7 +10,6 @@
       "primary": true,
       "required": true,
       "extensions": ["csv"],
-      "maxBytes": 1048576,
       "description": "context: experiment, fixations, vlm, ci_low, ci_high, greedy, random_prior, random_visible, source. coverage: measure, space, pct, deg."
     }
   },

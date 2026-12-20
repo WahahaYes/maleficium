@@ -2017,26 +2017,6 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         "{e}"
     );
     assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
-    // A source over its role's cap refuses the live export.
-    let c = custom_project("rt-bind-size", HEAT_LINE);
-    let m = c.rt().join("runtime.json");
-    let text = std::fs::read_to_string(&m).unwrap().replace(
-        "\"extensions\": [\"csv\"]",
-        "\"extensions\": [\"csv\"], \"maxBytes\": 8",
-    );
-    std::fs::write(&m, text).unwrap();
-    c.approve();
-    let e = c
-        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
-        .unwrap_err();
-    assert_eq!(
-        e,
-        format!(
-            "widget fig-chart: source data is {} bytes; runtime heatmap@1 accepts at most 8",
-            GRID.len()
-        )
-    );
-    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
 }
 
 /// What the compile's diagnostics and widget check report for `c`.

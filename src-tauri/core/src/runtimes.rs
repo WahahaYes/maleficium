@@ -41,10 +41,6 @@ pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
     "bind",
 ];
-/// A source role's size cap when its manifest gives none, and the largest
-/// it may give.
-pub const DEFAULT_MAX_BYTES: u64 = 104_857_600;
-pub const MAX_MAX_BYTES: u64 = 536_870_912;
 
 const SAMPLES_DIR: &str = "samples/";
 
@@ -106,8 +102,6 @@ pub struct SourceRole {
     pub primary: bool,
     pub required: bool,
     pub extensions: Vec<String>,
-    #[serde(default = "default_max_bytes")]
-    pub max_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The role may be given more than once.
@@ -121,10 +115,6 @@ pub struct SourceRole {
 
 fn is_false(b: &bool) -> bool {
     !*b
-}
-
-fn default_max_bytes() -> u64 {
-    DEFAULT_MAX_BYTES
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -640,11 +630,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         {
             return Err(format!("sources.{r}: `{e}` is not a plain extension"));
         }
-        if !(1..=MAX_MAX_BYTES).contains(&s.max_bytes) {
-            return Err(format!(
-                "sources.{r}: maxBytes must be 1 to {MAX_MAX_BYTES}"
-            ));
-        }
     }
     let primaries: Vec<&String> = f
         .sources
@@ -1082,20 +1067,6 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
     }
     let options = bind_options(r, m, builtin, &w.options).map_err(fail)?;
     Ok(Bound { sources, options })
-}
-
-/// A bound source's size against its role's cap (the exporter knows the
-/// size once it hashes the file).
-pub fn check_size(w: &Widget, m: &RuntimeManifest, role: &str, bytes: u64) -> Result<(), String> {
-    let r = w.runtime.as_deref().unwrap_or("");
-    let max = m.sources.get(role).map_or(0, |s| s.max_bytes);
-    if bytes > max {
-        return Err(format!(
-            "widget {}: source {role} is {bytes} bytes; runtime {r} accepts at most {max}",
-            w.id
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

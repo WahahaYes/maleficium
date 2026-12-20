@@ -13,7 +13,7 @@ fn good() -> Value {
         "license": "MIT",
         "sources": {
             "data": {"primary": true, "required": true, "extensions": ["csv", "tsv"]},
-            "labels": {"required": false, "extensions": ["txt"], "maxBytes": 10}
+            "labels": {"required": false, "extensions": ["txt"]}
         },
         "options": {
             "type": "object",
@@ -135,8 +135,6 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    assert_eq!(m.sources["data"].max_bytes, DEFAULT_MAX_BYTES);
-    assert_eq!(m.sources["labels"].max_bytes, 10);
     assert!(!m.capabilities.webgl);
     assert!(!m.capabilities.wasm, "contract 1 packages omit wasm");
     for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
@@ -234,18 +232,6 @@ fn every_manifest_rule_has_its_message() {
         (
             with(good(), &["sources", "data", "extensions"], json!([])),
             "sources.data: extensions lists no value",
-        ),
-        (
-            with(good(), &["sources", "data", "maxBytes"], json!(0)),
-            "sources.data: maxBytes must be 1 to 536870912",
-        ),
-        (
-            with(
-                good(),
-                &["sources", "data", "maxBytes"],
-                json!(536870913u64),
-            ),
-            "maxBytes must be 1 to",
         ),
         (
             with(good(), &["sources", "data", "mimes"], json!(["text/csv"])),
@@ -1030,15 +1016,6 @@ fn bind_maps_the_primary_role_and_checks_every_source() {
         e(&[("labels", "a.txt")]),
         "widget fig-h: runtime heat@1 requires source data: give its file as the main argument"
     );
-    // Sizes are checked once the exporter has hashed the file.
-    let w = widget(&[("primary", "g.csv")], &[]);
-    assert!(check_size(&w, &m, "labels", 10).is_ok());
-    assert_eq!(
-        check_size(&w, &m, "labels", 11).unwrap_err(),
-        "widget fig-h: source labels is 11 bytes; runtime heat@1 accepts at most 10"
-    );
-    assert!(check_size(&w, &m, "data", DEFAULT_MAX_BYTES).is_ok());
-    assert!(check_size(&w, &m, "data", DEFAULT_MAX_BYTES + 1).is_err());
 }
 
 #[test]

@@ -10,7 +10,6 @@
       "primary": true,
       "required": true,
       "extensions": ["txt"],
-      "maxBytes": 1024,
       "description": "The bubble's opening line, plain text."
     }
   },

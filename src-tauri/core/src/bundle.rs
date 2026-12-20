@@ -529,10 +529,9 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 /// last compile (whose widgets are `list`), in the export's own words: its
 /// record bound to its runtime (a built-in, or a custom one that is there
 /// and valid; a missing or invalid one exports as its poster, so it binds
-/// nothing here), every bound file a regular file inside the project,
-/// within its role's cap for a custom runtime, and a built-in's `remote=`
-/// an https url whose declared `sha256=` its local copy matches. Widgets
-/// without a runtime pass.
+/// nothing here), every bound file a regular file inside the project, and
+/// a built-in's `remote=` an https url whose declared `sha256=` its local
+/// copy matches. Widgets without a runtime pass.
 pub fn check_widget(
     cx: &Core,
     root_id: &str,
@@ -572,14 +571,8 @@ pub fn check_widget(
         return Err(why);
     }
     let declared = option(w, "sha256").filter(|s| !s.is_empty());
-    for (key, s) in &bound.sources {
+    for (_, s) in &bound.sources {
         let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, s.path.as_str())?;
-        if custom {
-            let bytes = std::fs::metadata(&canon)
-                .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
-                .len();
-            crate::runtimes::check_size(w, &m, key, bytes)?;
-        }
         if let (Some(_), Some(role), Some(d)) = (remote, remote_role, declared)
             && role == s.role
             && let Some(why) = sha_refusal(&w.id, role, d, &cached_sha(&canon)?)
@@ -1132,11 +1125,6 @@ fn plan_runtime(
         }
         let asset = format!("{id}-{key}");
         p.add_local(asset.clone(), &id, s.path.as_str(), inline_opt)?;
-        // A package's caps hold its sources; a built-in is trusted.
-        if builtin.is_none() {
-            let bytes = p.assets.get(&asset).map_or(0, |a| a.bytes);
-            crate::runtimes::check_size(w, m, key, bytes)?;
-        }
         sources.insert(key.clone(), asset.into());
     }
     if let (Some(url), Some(role)) = (remote, remote_role) {

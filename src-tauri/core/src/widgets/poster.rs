@@ -501,7 +501,6 @@ fn custom_jobs(
     let mut meta = Map::new();
     for (role, s) in &bound.sources {
         let bytes = read_source(cx, root_id, main_rel, w, s)?;
-        crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
         meta.insert(role.clone(), source_meta(role, s, &bytes));
         sources.push((role.clone(), bytes));
     }
