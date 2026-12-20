@@ -68,6 +68,13 @@
 %   theme|dark|<token>|<value>    the tokens that change in dark mode
 % The values are CSS (a #rrggbb colour, a font-family list, a length);
 % the exporter, the reader and the poster renderer read them from here.
+%
+% Reader and head lines (also written at the end of the document):
+%   reader|contents|<left|margin|top|inline|off>
+%   reader|measure|<narrow|default|wide|full>
+%   meta|description|<TeX>        each only when the document gives it,
+%   meta|language|<tag>           its argument detokenized
+%   meta|canonical|<url>
 % Every widget declares its text alternative with alt= (used as the HTML
 % img alt); there is no caption fallback because the exporter cannot read
 % caption text back.
@@ -217,8 +224,8 @@
 }
 
 % Reader flags: document-level reader settings. They change nothing in the
-% PDF (no output, no sidecar line); the HTML conversion carries each call as
-% a marker. Closed sets only: anything else fails the compile like a bad id.
+% PDF; the last call of each is recorded as a reader line. Closed sets only:
+% anything else fails the compile like a bad id.
 \newcommand{\maleficiumcontents}[1]{%
   \def\mfw@flag{#1}%
   \mfw@ifin{\mfw@flag}{left,margin,top,inline,off}{%
@@ -240,11 +247,14 @@
   }%
 }
 
-% The reader page's head defaults: read from the source by the exporter, so
-% the PDF ignores them.
-\newcommand{\maleficiumdescription}[1]{}
-\newcommand{\maleficiumlanguage}[1]{}
-\newcommand{\maleficiumcanonical}[1]{}
+% The reader page's head: recorded as meta lines, ignored by the PDF.
+\def\mfw@m@description{}\def\mfw@m@language{}\def\mfw@m@canonical{}
+\newcommand{\maleficiumdescription}[1]{\xdef\mfw@m@description{\detokenize{#1}}}
+\newcommand{\maleficiumlanguage}[1]{\xdef\mfw@m@language{\detokenize{#1}}}
+\newcommand{\maleficiumcanonical}[1]{\xdef\mfw@m@canonical{\detokenize{#1}}}
+% #1 key, #2 the macro holding its value: a meta line unless it is empty.
+\newcommand{\mfw@meta}[2]{%
+  \ifx#2\empty\else\immediate\write\mfw@sidecar{meta|#1|#2}\fi}
 
 % -- strings -------------------------------------------------------------------
 % Id validation and slugifying run on the LaTeX3 string layer: hand-rolled
@@ -1430,8 +1440,13 @@
   \fi
   \mfw@needfile{#1}%
   \gdef\mfw@r@style{#1}}
-\newcommand{\mfw@write@theme}{%
+\newcommand{\mfw@write@paper}{%
   \mfw@open@sidecar
+  \immediate\write\mfw@sidecar{reader|contents|\mfw@contents}%
+  \immediate\write\mfw@sidecar{reader|measure|\mfw@measure}%
+  \mfw@meta{description}\mfw@m@description
+  \mfw@meta{language}\mfw@m@language
+  \mfw@meta{canonical}\mfw@m@canonical
   \ifx\mfw@r@style\empty\else
     \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi
   \mfw@usefont{\rmdefault}{\mfw@font@body}%
@@ -1450,7 +1465,7 @@
   \mfw@isdark{mfwpage}%
   \ifmfw@darkplate\mfw@plate{dark}{mfwpage}\else\mfw@plate{dark}{mfwdarkplate}\fi
 }
-\AtEndDocument{\mfw@write@theme}
+\AtEndDocument{\mfw@write@paper}
 
 % -- annotation and placement ------------------------------------------------
 % The special must sit inline with the poster box: bare in vertical mode the

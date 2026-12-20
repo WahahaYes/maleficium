@@ -86,8 +86,6 @@ patterns! {
     /// name braced (2) or bare (3). The rest (parameters, body) is read by
     /// brace matching.
     MACRO_DEFINITION = r"\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|def|gdef|edef|xdef)\b\*?\s*(?:\{\s*(\\[A-Za-z@]+|\\.)\s*\}|(\\[A-Za-z@]+|\\.))";
-    /// `\and` between authors, in any case.
-    AUTHOR_SEPARATOR = r"\\(?:and|And|AND)\b";
     /// A `% !TEX root = file` magic comment: (1) the file.
     TEX_ROOT_COMMENT = r"(?im)^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$";
     /// `\documentclass[opts]{class}`.

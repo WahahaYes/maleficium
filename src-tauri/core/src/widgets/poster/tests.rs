@@ -56,7 +56,8 @@ fn prepared(
     id: &str,
     widget: &str,
 ) -> Result<Result<Vec<PosterJob>, ApprovalRequired>, String> {
-    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let paper = crate::widgets::read(cx, id, main_tex())?;
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     match cache::keyed(cx, id, main_tex(), w, &theme)? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
@@ -68,7 +69,8 @@ fn prepared(
 
 /// A built-in widget's jobs, under a stand-in key.
 fn builtin_jobs(cx: &Core, id: &str, widget: &str) -> Result<Vec<PosterJob>, String> {
-    let (list, theme) = crate::widgets::read(cx, id, main_tex())?;
+    let paper = crate::widgets::read(cx, id, main_tex())?;
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     jobs(cx, id, main_tex(), (w, &theme), "k", None)
 }
@@ -389,7 +391,7 @@ fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
 #[test]
 fn a_poster_renders_with_the_papers_light_tokens() {
     let cream = include_str!("../../../testdata/theme/cream-times.mfw");
-    let theme = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let theme = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     let t = poster_tokens(&theme);
     assert_eq!(
         t["--m-figure-bg"], "#FFF8E7",
@@ -547,7 +549,8 @@ fn an_edit_after_approval_stops_rendering_until_it_is_approved_again() {
 fn the_jobs_run_the_snapshot_it_was_judged_on() {
     let h = Html::new("html-snapshot");
     h.approve();
-    let (list, theme) = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
+    let paper = crate::widgets::read(&h.cx, &h.id, main_tex()).unwrap();
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
     let cache::Keyed::Key(key, judged) = cache::keyed(&h.cx, &h.id, main_tex(), w, &theme).unwrap()
     else {

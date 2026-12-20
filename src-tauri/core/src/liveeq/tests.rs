@@ -1,5 +1,5 @@
 use super::*;
-use crate::widgets::parse_sidecar;
+use crate::widgets::Paper;
 
 const DECAY: &str = "mfw 1
 docparam|scale|-2|-5|5|0.5|1|-2.0
@@ -15,7 +15,7 @@ result|eq-2|1|2|0.00|x<1 || x>2
 
 #[test]
 fn the_sidecar_carries_live_equations() {
-    let s = parse_sidecar(DECAY).unwrap();
+    let s = Paper::parse(DECAY, None).unwrap();
     assert_eq!(s.equations.len(), 2);
     let e = &s.equations[0];
     assert_eq!((e.id.as_str(), e.mode), ("eq-decay", Mode::Inline));
@@ -123,13 +123,13 @@ fn malformed_live_equation_records_are_refused() {
             "unknown widget `w-9`",
         ),
     ] {
-        let e = parse_sidecar(&format!("mfw 1\n{bad}\n")).unwrap_err();
+        let e = Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
         assert!(e.contains(why), "{bad}: {e}");
     }
     let clash =
         format!("mfw 1\n{widget}\nliveeq|eq-decay|||inline|\nparam|eq-decay|k|1|0|2|1|0|1\n");
     assert!(
-        parse_sidecar(&clash)
+        Paper::parse(&clash, None)
             .unwrap_err()
             .contains("also a widget's")
     );

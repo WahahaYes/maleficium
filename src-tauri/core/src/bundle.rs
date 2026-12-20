@@ -20,14 +20,13 @@
 //! custom runtimes without the approval gate; the in-app article holds back
 //! the unapproved ones for approval.
 
-mod flags;
 pub(crate) mod fold;
 mod reader;
 
 use crate::Core;
 use crate::reflow;
 use crate::widgets::poster::PosterSource;
-use crate::widgets::{Widget, WidgetType};
+use crate::widgets::{Contents, Widget, WidgetType};
 
 pub use maleficium_events::BundleProfile;
 
@@ -393,14 +392,71 @@ fn plain(s: &str) -> String {
     let s = s.replace("\\\\", " ").replace("\\&", "&").replace('~', " ");
     let s = patterns::STARRED_COMMAND.replace_all(&s, "");
     let s: String = s.chars().filter(|c| *c != '{' && *c != '}').collect();
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    words(&s)
 }
 
-struct Meta {
+/// The paper's front matter, as the converted article shows it.
+struct FrontMatter {
     title: String,
     authors: Vec<(String, Vec<String>)>,
     abstract_text: Option<String>,
-    head: reader::Head,
+}
+
+/// Runs of whitespace as one space, trimmed.
+fn words(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Title, authors and abstract of the converted article (latexml's
+/// `ltx_title_document`, `ltx_creator` with its affiliations, and
+/// `ltx_abstract`), notes left out. A missing title or author gets a named
+/// default and a warning.
+fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> FrontMatter {
+    let doc = dom_query::Document::from(html);
+    doc.select(".ltx_note, .ltx_pubnotes, .ltx_contact_name, .ltx_title_abstract")
+        .remove();
+    let mut warn = |m: String| {
+        warnings.push(BundleWarning {
+            kind: BundleWarningKind::Metadata,
+            message: m,
+        })
+    };
+    let title = Some(words(&doc.select(".ltx_title_document").text()))
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| {
+            warn(format!(
+                "the article has no title: the manifest title is the file name `{stem}`"
+            ));
+            stem.to_string()
+        });
+    let mut authors: Vec<(String, Vec<String>)> = doc
+        .select(".ltx_authors .ltx_creator.ltx_role_author")
+        .iter()
+        .filter_map(|c| {
+            let name = words(&c.select(".ltx_personname").text());
+            let affiliations = c
+                .select(".ltx_role_affiliation")
+                .iter()
+                .map(|a| words(&a.text()))
+                .filter(|a| !a.is_empty())
+                .collect();
+            (!name.is_empty()).then_some((name, affiliations))
+        })
+        .collect();
+    if authors.is_empty() {
+        warn(
+            "the article has no author: the manifest lists one author with an empty name"
+                .to_string(),
+        );
+        authors.push((String::new(), Vec::new()));
+    }
+    let abstract_text =
+        Some(words(&doc.select(".ltx_abstract").first().text())).filter(|a| !a.is_empty());
+    FrontMatter {
+        title,
+        authors,
+        abstract_text,
+    }
 }
 
 /// A language tag as `<html lang>` takes it: a 2 or 3 letter primary
@@ -437,58 +493,28 @@ fn tex_url(s: &str) -> String {
         .replace("\\&", "&")
 }
 
-/// Title, authors and abstract of the main file, as far as its own preamble
-/// and body say. Anything unreadable gets a named default and a warning.
-fn paper_meta(tex: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Meta {
-    let tex = strip_comments(tex);
+/// The reader page's head from the paper's meta lines: the description
+/// as plain text, else the abstract; a value outside its form is dropped
+/// with a warning.
+fn head(
+    meta: &crate::widgets::Meta,
+    abstract_text: Option<&str>,
+    warnings: &mut Vec<BundleWarning>,
+) -> reader::Head {
     let mut warn = |m: String| {
         warnings.push(BundleWarning {
             kind: BundleWarningKind::Metadata,
             message: m,
         })
     };
-    let title = command_arg(&tex, "title")
-        .map(|t| plain(&t))
-        .filter(|t| !t.is_empty());
-    let title = title.unwrap_or_else(|| {
-        warn(format!(
-            "the main file has no \\title: the manifest title is the file name `{stem}`"
-        ));
-        stem.to_string()
-    });
-    let mut authors: Vec<(String, Vec<String>)> = Vec::new();
-    if let Some(a) = command_arg(&tex, "author") {
-        for part in patterns::AUTHOR_SEPARATOR.split(&a) {
-            let lines: Vec<String> = part
-                .split("\\\\")
-                .map(plain)
-                .filter(|l| !l.is_empty())
-                .collect();
-            if let Some((name, aff)) = lines.split_first() {
-                authors.push((name.clone(), aff.to_vec()));
-            }
-        }
-    }
-    if authors.is_empty() {
-        warn(
-            "the main file has no \\author: the manifest lists one author with an empty name"
-                .to_string(),
-        );
-        authors.push((String::new(), Vec::new()));
-    }
-    let abstract_text = tex
-        .find("\\begin{abstract}")
-        .and_then(|s| {
-            let body = &tex[s + "\\begin{abstract}".len()..];
-            body.find("\\end{abstract}").map(|e| plain(&body[..e]))
-        })
-        .filter(|a| !a.is_empty());
-    let description = command_arg(&tex, "maleficiumdescription")
-        .map(|d| plain(&d))
+    let description = meta
+        .description
+        .as_deref()
+        .map(plain)
         .filter(|d| !d.is_empty())
-        .or_else(|| abstract_text.clone());
-    let language = match command_arg(&tex, "maleficiumlanguage").map(|l| l.trim().to_string()) {
-        Some(l) if language_tag(&l) => l,
+        .or_else(|| abstract_text.map(str::to_string));
+    let language = match meta.language.as_deref().map(str::trim) {
+        Some(l) if language_tag(l) => l.to_string(),
         Some(l) => {
             warn(format!(
                 "\\maleficiumlanguage{{{l}}} is not a language tag such as en or pt-BR: the page says en"
@@ -497,7 +523,7 @@ fn paper_meta(tex: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Meta 
         }
         None => "en".to_string(),
     };
-    let canonical = match command_arg(&tex, "maleficiumcanonical").map(|c| tex_url(&c)) {
+    let canonical = match meta.canonical.as_deref().map(tex_url) {
         Some(c) if canonical_url(&c) => Some(c),
         Some(c) => {
             warn(format!(
@@ -507,15 +533,10 @@ fn paper_meta(tex: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> Meta 
         }
         None => None,
     };
-    Meta {
-        title,
-        authors,
-        abstract_text,
-        head: reader::Head {
-            language,
-            description,
-            canonical,
-        },
+    reader::Head {
+        language,
+        description,
+        canonical,
     }
 }
 
@@ -2202,9 +2223,10 @@ fn export_inner(
     let root = crate::fs::session_root(cx, root_id)?;
     let out = check_destination(cx.dirs(), &root, dest, profile)?;
 
-    // The typed widget list is the join of sidecar and pdf; it also fails when
+    // The compiled paper is the join of sidecar and pdf; it also fails when
     // the main file was never compiled.
-    let (list, theme) = crate::widgets::read(cx, root_id, main_rel)?;
+    let compiled = crate::widgets::read(cx, root_id, main_rel)?;
+    let (list, theme) = (compiled.list(), &compiled.theme);
     // The page's CSS and the widgets' tokens come from this one theme;
     // its values are checked again as the CSS is written.
     let theme_css = theme.css()?;
@@ -2243,7 +2265,7 @@ fn export_inner(
         root: root.clone(),
         main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
-        theme: &theme,
+        theme,
         assets: BTreeMap::new(),
         warnings: Vec::new(),
         gate,
@@ -2269,7 +2291,7 @@ fn export_inner(
         .iter()
         .filter(|w| w.plate.is_some())
         .map(|w| {
-            let mut t = w.theme_for(&theme).json();
+            let mut t = w.theme_for(theme).json();
             let dark = w.plate.as_deref().and_then(crate::theme::plate_mode)
                 == Some(crate::theme::Mode::Dark);
             t["mode"] = Value::from(if dark { "dark" } else { "light" });
@@ -2301,9 +2323,7 @@ fn export_inner(
         .to_string();
     let tex = std::fs::read_to_string(o.dir.join(&o.main_file))
         .map_err(|e| format!("cannot read {main_rel}: {e}"))?;
-    let meta = paper_meta(&tex, &stem, &mut plan.warnings);
 
-    let sidecar = std::fs::read_to_string(o.outdir.join(format!("{stem}.mfw"))).ok();
     let mut planned = Vec::new();
     for w in &list.widgets {
         planned.push(plan_widget(&mut plan, w, &pdf, pages)?);
@@ -2311,11 +2331,7 @@ fn export_inner(
     for (r, (why, ids)) in std::mem::take(&mut plan.fallbacks) {
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
     }
-    let (equations, doc_params) = sidecar
-        .as_deref()
-        .and_then(|t| crate::widgets::parse_sidecar(t).ok())
-        .map(|s| (s.equations, s.params))
-        .unwrap_or_default();
+    let (equations, doc_params) = (&compiled.equations, &compiled.params);
     let owners = {
         use crate::param_owners::Runs;
         let runs: Vec<_> = list
@@ -2326,7 +2342,7 @@ fn export_inner(
                 None => (w, Runs::Poster),
             })
             .collect();
-        crate::param_owners::settle(&runs, &doc_params)?
+        crate::param_owners::settle(&runs, doc_params)?
     };
     for why in &owners.warnings {
         plan.warn(BundleWarningKind::Runtime, why.clone());
@@ -2360,14 +2376,13 @@ fn export_inner(
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
-    // Reader flags: the marker classes the `\maleficiumcontents` and
-    // `\maleficiummeasure` calls left in the conversion, resolved where the
-    // widgets are joined and stripped from the article.
-    let flag_scan = flags::scan(&converted);
-    for w in &flag_scan.warnings {
-        plan.warn(BundleWarningKind::Conversion, w.clone());
-    }
-    let converted = flag_scan.html;
+    let front = front_matter(&converted, &stem, &mut plan.warnings);
+    let head = head(
+        &compiled.meta,
+        front.abstract_text.as_deref(),
+        &mut plan.warnings,
+    );
+    let reader_flags = compiled.reader;
     let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -2380,16 +2395,16 @@ fn export_inner(
             }
         },
         graphics_paths: graphics_paths(&tex),
-        sidecar: sidecar.as_deref(),
+        paper: &compiled,
         mounts: &mount_units,
-        title: &meta.title,
+        title: &front.title,
         // `contents: off` omits the nav (not-emit), rather than hiding it.
-        contents: match flag_scan.flags.contents {
-            flags::Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
-            flags::Contents::Left | flags::Contents::Margin | flags::Contents::Inline => {
+        contents: match reader_flags.contents {
+            Contents::Top => reflow::article::ContentsAt::BeforeAbstract,
+            Contents::Left | Contents::Margin | Contents::Inline => {
                 reflow::article::ContentsAt::AfterAbstract
             }
-            flags::Contents::Off => reflow::article::ContentsAt::Nowhere,
+            Contents::Off => reflow::article::ContentsAt::Nowhere,
         },
     })?;
     plan.warnings.extend(article_warnings(
@@ -2399,11 +2414,12 @@ fn export_inner(
     ));
 
     let mut paper = Map::new();
-    paper.insert("title".into(), meta.title.clone().into());
+    paper.insert("title".into(), front.title.clone().into());
     paper.insert(
         "authors".into(),
         Value::Array(
-            meta.authors
+            front
+                .authors
                 .iter()
                 .map(|(n, aff)| {
                     let mut a = Map::new();
@@ -2416,14 +2432,14 @@ fn export_inner(
                 .collect(),
         ),
     );
-    if let Some(a) = &meta.abstract_text {
+    if let Some(a) = &front.abstract_text {
         paper.insert("abstract".into(), a.clone().into());
     }
     paper.insert(
         "reader".into(),
         json!({
-            "contents": flag_scan.flags.contents.token(),
-            "measure": flag_scan.flags.measure.token(),
+            "contents": reader_flags.contents.token(),
+            "measure": reader_flags.measure.token(),
         }),
     );
     let cap = opts.size_cap_bytes.unwrap_or(DEFAULT_SIZE_CAP_BYTES);
@@ -2556,17 +2572,17 @@ fn export_inner(
     // The reader page: a single file carries the pdf, a folder links it.
     let page = |pdf: Option<&[u8]>, islands: &str| {
         reader::render(&reader::Reader {
-            title: &meta.title,
-            head: &meta.head,
+            title: &front.title,
+            head: &head,
             folder: pdf.is_none(),
             article: &article.html,
-            measure: flag_scan.flags.measure,
+            measure: reader_flags.measure,
             pdf,
             islands,
             frames: &frames,
             players: &players,
             wasm: plan.wasm_live,
-            theme: &theme,
+            theme,
             theme_css: &theme_css,
             author_css: &author_css,
             expr: !equations.is_empty() || !doc_params.is_empty(),

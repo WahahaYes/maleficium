@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 const OUTPUT_MODULES: &[&str] = &[
     "src/builtins.rs",
     "src/bundle.rs",
-    "src/bundle/flags.rs",
     "src/bundle/fold.rs",
     "src/bundle/reader.rs",
 ];

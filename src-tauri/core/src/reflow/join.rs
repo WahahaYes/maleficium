@@ -28,7 +28,7 @@
 //! `</span>` (whitespace allowed), anything else is [`JoinError::Malformed`];
 //! only `span` elements are placeholders.
 
-use crate::widgets::{Record, WidgetType, parse_sidecar};
+use crate::widgets::{Widget, WidgetType};
 
 /// The class token every placeholder carries.
 const WIDGET_CLASS: &str = "m-widget";
@@ -50,11 +50,11 @@ pub struct Placeholder {
     pub end: usize,
 }
 
-/// A placeholder paired with the sidecar record it stands for.
+/// A placeholder paired with the id of the widget it stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Joined {
     pub placeholder: Placeholder,
-    pub record: Record,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,8 +71,6 @@ pub enum JoinError {
     },
     /// A placeholder this scanner cannot read (byte offset in the html).
     Malformed { offset: usize, reason: String },
-    /// The sidecar did not parse.
-    Sidecar(String),
     /// The joined placeholders do not belong to the html given to [`apply`].
     Stale,
 }
@@ -103,7 +101,6 @@ impl std::fmt::Display for JoinError {
                     "unreadable widget placeholder at byte {offset}: {reason}"
                 )
             }
-            Self::Sidecar(e) => f.write_str(e),
             Self::Stale => f.write_str("the joined placeholders do not match this html"),
         }
     }
@@ -144,7 +141,7 @@ pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
 /// The next start tag at or after `i`, with the index of its `<`, outside
 /// comments, declarations, end tags and raw-text elements (`script`,
 /// `style`, `textarea` and `title`, skipped with their content).
-pub(crate) fn next_tag(html: &str, mut i: usize) -> Option<(usize, Tag)> {
+fn next_tag(html: &str, mut i: usize) -> Option<(usize, Tag)> {
     while let Some(off) = html[i..].find('<') {
         let lt = i + off;
         let rest = &html[lt..];
@@ -175,9 +172,10 @@ fn placeholder_admits(placeholder: WidgetType, record: WidgetType) -> bool {
     placeholder == record || (placeholder == WidgetType::Custom && record.builtin().is_some())
 }
 
-/// Pair the placeholders of `html` with `records` by order. Refuses a count
-/// mismatch (carrying both counts) and a type mismatch at any position.
-pub fn join(html: &str, records: Vec<Record>) -> Result<Vec<Joined>, JoinError> {
+/// Pair the placeholders of `html` with `records`, the paper's widgets in
+/// document order, by order. Refuses a count mismatch (carrying both
+/// counts) and a type mismatch at any position.
+pub fn join(html: &str, records: &[Widget]) -> Result<Vec<Joined>, JoinError> {
     let found = extract_placeholders(html)?;
     if found.len() != records.len() {
         return Err(JoinError::CountMismatch {
@@ -190,26 +188,17 @@ pub fn join(html: &str, records: Vec<Record>) -> Result<Vec<Joined>, JoinError> 
         if !placeholder_admits(placeholder.kind, record.kind) {
             return Err(JoinError::KindMismatch {
                 index: placeholder.index,
-                id: record.id,
+                id: record.id.clone(),
                 placeholder: placeholder.kind,
                 record: record.kind,
             });
         }
         out.push(Joined {
             placeholder,
-            record,
+            id: record.id.clone(),
         });
     }
     Ok(out)
-}
-
-/// [`join`] against the text of a `<jobname>.mfw` sidecar, parsed by the
-/// widget module's own parser.
-pub fn join_sidecar(html: &str, sidecar: &str) -> Result<Vec<Joined>, JoinError> {
-    join(
-        html,
-        parse_sidecar(sidecar).map_err(JoinError::Sidecar)?.records,
-    )
 }
 
 /// `html` with each joined placeholder replaced by its [`mount_marker`].
@@ -227,7 +216,7 @@ pub fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
             return Err(JoinError::Stale);
         }
         out.push_str(&html[at..p.start]);
-        out.push_str(&mount_marker(&j.record.id));
+        out.push_str(&mount_marker(&j.id));
         at = p.end;
     }
     out.push_str(&html[at..]);
@@ -235,14 +224,14 @@ pub fn apply(html: &str, joined: &[Joined]) -> Result<String, JoinError> {
 }
 
 /// Index just past the first `pat` at or after `from`, or the end.
-pub(crate) fn after(html: &str, from: usize, pat: &str) -> usize {
+fn after(html: &str, from: usize, pat: &str) -> usize {
     html[from..]
         .find(pat)
         .map_or(html.len(), |o| from + o + pat.len())
 }
 
 /// Index just past the end tag of a raw-text element opened at `from`.
-pub(crate) fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
+fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
     let close = format!("</{name}");
     let lower = html[from..].to_ascii_lowercase();
     match lower.find(&close) {
@@ -251,16 +240,16 @@ pub(crate) fn raw_text_end(html: &str, from: usize, name: &str) -> usize {
     }
 }
 
-pub(crate) struct Tag {
-    pub(crate) name: String,
-    pub(crate) class: Option<String>,
+struct Tag {
+    name: String,
+    class: Option<String>,
     /// Index just past the closing `>`.
-    pub(crate) end: usize,
+    end: usize,
     self_closed: bool,
 }
 
 /// Read the start tag at `lt` (`html[lt]` is `<` and a letter follows).
-pub(crate) fn read_tag(html: &str, lt: usize) -> Tag {
+fn read_tag(html: &str, lt: usize) -> Tag {
     let b = html.as_bytes();
     let mut i = lt + 1;
     while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' && b[i] != b'/' {

@@ -224,13 +224,11 @@ pub fn check_compiled(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Option<(String, String)> {
-    let (list, _) = crate::widgets::read(cx, root_id, main_rel).ok()?;
+    let paper = crate::widgets::read(cx, root_id, main_rel).ok()?;
+    let list = paper.list();
     if list.widgets.iter().all(|w| w.binds.is_empty()) {
         return None;
     }
-    let o = crate::outputs::outputs_of(cx, root_id, main_rel).ok()?;
-    let text = std::fs::read_to_string(crate::widgets::sidecar_file(&o)).ok()?;
-    let paper = crate::widgets::parse_sidecar(&text).ok()?.params;
     let users = crate::widget_approval::runtime_users(&list.widgets);
     let manifests: Vec<Option<RuntimeManifest>> = list
         .widgets
@@ -257,7 +255,7 @@ pub fn check_compiled(
             None => (w, Runs::Unknown),
         })
         .collect();
-    let why = settle(&runs, &paper).err()?;
+    let why = settle(&runs, &paper.params).err()?;
     let id = list
         .widgets
         .iter()

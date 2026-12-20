@@ -3,7 +3,7 @@
 // (`maleficium-engine compile <name>.tex`, the package copied beside it).
 // Recompile them whenever the package's theme tables change.
 use super::*;
-use crate::widgets::parse_sidecar;
+use crate::widgets::Paper;
 
 const HOUSE: &str = include_str!("../../testdata/theme/house.mfw");
 const DARK_PAGE: &str = include_str!("../../testdata/theme/dark-page.mfw");
@@ -11,7 +11,7 @@ const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 const STY: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
 
 fn theme_of(sidecar: &str) -> Theme {
-    parse_sidecar(sidecar).unwrap().theme.unwrap()
+    Paper::parse(sidecar, None).unwrap().theme
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn malformed_theme_lines_are_errors_naming_the_line() {
         ("theme|dark|--m-color-bg|#000", "given twice"),
     ];
     for (line, want) in cases {
-        let e = parse_sidecar(&record_with(line)).unwrap_err();
+        let e = Paper::parse(&record_with(line), None).unwrap_err();
         assert!(e.contains(want) && e.contains("line"), "{line}: {e}");
     }
     for v in HOSTILE {
@@ -258,18 +258,22 @@ fn malformed_theme_lines_are_errors_naming_the_line() {
         );
         if text.lines().count() != HOUSE.lines().count() {
             // A newline in the value splits the line: still refused.
-            assert!(parse_sidecar(&text).is_err(), "{v:?}");
+            assert!(Paper::parse(&text, None).is_err(), "{v:?}");
             continue;
         }
-        let e = parse_sidecar(&text).unwrap_err();
+        let e = Paper::parse(&text, None).unwrap_err();
         assert!(
             e.contains("--m-color-bg") || e.contains("fields"),
             "{v:?}: {e}"
         );
     }
-    let e = parse_sidecar(&HOUSE.replace("theme|dark|--m-figure-ink|#DFE1E6\n", "")).unwrap_err();
+    let e = Paper::parse(
+        &HOUSE.replace("theme|dark|--m-figure-ink|#DFE1E6\n", ""),
+        None,
+    )
+    .unwrap_err();
     assert!(e.contains("lacks --m-figure-ink"), "{e}");
-    assert_eq!(parse_sidecar("mfw 1\n").unwrap().theme, None);
+    assert_eq!(Paper::parse("mfw 1\n", None).unwrap().theme, Theme::house());
 }
 
 #[test]

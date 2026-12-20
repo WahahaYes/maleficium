@@ -46,7 +46,7 @@ use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::theme::Theme;
 use crate::widget_approval::{self, ApprovalRequired, RuntimeSnapshot, WidgetApprovalStatus};
-use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
+use crate::widgets::{Widget, WidgetType, read, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -264,7 +264,7 @@ fn custom_keyed(
     theme: &Theme,
 ) -> Result<Keyed, String> {
     let reference = w.runtime.clone().unwrap_or_default();
-    let list = read(cx, root_id, main_rel)?.0;
+    let list = read(cx, root_id, main_rel)?.list();
     let users = widget_approval::runtime_users(&list.widgets)
         .remove(&reference)
         .unwrap_or_default();
@@ -691,14 +691,15 @@ pub(crate) fn poster_pass(
     cancel: &CancelToken,
     say: &mut dyn FnMut(String),
 ) -> PosterPass {
-    let Ok((list, theme)) = read(cx, root_id, main_rel) else {
+    let Ok(paper) = read(cx, root_id, main_rel) else {
         return PosterPass::default();
     };
+    let (list, theme) = (paper.list(), &paper.theme);
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
         return PosterPass::default();
     };
     let c = Cache::at(&o.dir);
-    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
+    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
     for r in &pending {
         say(approval_line(r));
     }
@@ -724,7 +725,7 @@ pub(crate) fn poster_pass(
     } else {
         render_missing(
             cx,
-            (root_id, main_rel, &theme),
+            (root_id, main_rel, theme),
             &o.dir,
             &missing,
             cancel,
@@ -736,8 +737,7 @@ pub(crate) fn poster_pass(
     if cancel.is_cancelled() {
         return PosterPass::default();
     }
-    let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
-    let map = entries(&want, &guards, say);
+    let map = entries(&want, &paper.guards, say);
     let job = job_of(&o.main_file);
     let read_last = parse_map(&std::fs::read_to_string(c.map(job)).unwrap_or_default());
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
@@ -775,12 +775,12 @@ pub(crate) fn after_compile(
     if !c.present() {
         return;
     }
-    let Ok((list, theme)) = read(cx, root_id, main_rel) else {
+    let Ok(paper) = read(cx, root_id, main_rel) else {
         return;
     };
-    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, &theme), &c, say);
-    let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
-    let map = entries(&want, &guards, say);
+    let (list, theme) = (paper.list(), &paper.theme);
+    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
+    let map = entries(&want, &paper.guards, say);
     let job = job_of(&o.main_file);
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
         say(format!("posters: {e}"));

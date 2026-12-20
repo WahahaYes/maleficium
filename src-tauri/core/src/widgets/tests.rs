@@ -840,14 +840,14 @@ fn an_html_folder_is_named_from_the_project_root() {
 /// The custom runtime line the package writes (lane B's fixture, verbatim).
 const CUSTOM_LINE: &str = "widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange";
 
-fn custom(line: &str) -> Result<Sidecar, String> {
-    parse_sidecar(&format!("mfw 1\n{line}\n"))
+fn custom(line: &str) -> Result<Paper, String> {
+    Paper::parse(&format!("mfw 1\n{line}\n"), None)
 }
 
 #[test]
 fn a_custom_record_reads_with_its_runtime_sources_and_options_verbatim() {
     let s = custom(CUSTOM_LINE).unwrap();
-    let r = &s.records[0];
+    let r = &s.widgets[0];
     assert_eq!(r.kind, WidgetType::Custom);
     assert_eq!(r.runtime.as_deref(), Some("stl-viewer@1"));
     assert_eq!(r.poster.as_deref(), Some("figures/runtime-poster.png"));
@@ -881,7 +881,7 @@ fn a_custom_record_reads_with_its_runtime_sources_and_options_verbatim() {
     );
     // `key=` means "use the default": it is not listed.
     let s = custom(&CUSTOM_LINE.replace("color=accent", "color=")).unwrap();
-    assert!(!s.records[0].options.iter().any(|o| o.key == "color"));
+    assert!(!s.widgets[0].options.iter().any(|o| o.key == "color"));
 }
 
 #[test]
@@ -889,7 +889,7 @@ fn a_custom_record_without_a_poster_reads_for_a_proposed_one() {
     // poster= is optional: an approved runtime may propose the poster, else
     // the pdf shows the mapped auto-poster or a placeholder.
     let s = custom(&CUSTOM_LINE.replace("|figures/runtime-poster.png|", "||")).unwrap();
-    assert!(s.records[0].poster.is_none());
+    assert!(s.widgets[0].poster.is_none());
 }
 
 #[test]
@@ -943,7 +943,7 @@ fn a_bad_custom_record_fails_the_list_with_its_message() {
 #[test]
 fn a_built_in_without_a_hook_is_that_built_in_with_its_primary_role() {
     let line = "widget|fig-c|custom|chart@1|||house||primary=charts/a.vl.json,data=data/a.csv,data=data/b.csv|height=10pt,scale=2|A chart";
-    let r = &custom(line).unwrap().records[0];
+    let r = &custom(line).unwrap().widgets[0];
     assert_eq!(r.kind, WidgetType::parse("chart").unwrap());
     let roles: Vec<_> = r.sources.iter().map(|s| s.role.as_str()).collect();
     assert_eq!(roles, ["spec", "data", "data"]);
@@ -955,7 +955,7 @@ fn a_built_in_without_a_hook_is_that_built_in_with_its_primary_role() {
     // (bind checks that the runtime takes none).
     let none = custom(&CUSTOM_LINE.replace("primary=models/mesh.glb,", "")).unwrap();
     assert!(
-        none.records[0]
+        none.widgets[0]
             .sources
             .iter()
             .all(|s| s.role != crate::runtimes::PRIMARY)
@@ -966,12 +966,12 @@ fn a_built_in_without_a_hook_is_that_built_in_with_its_primary_role() {
 fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
     // The binding's placeholder for \interactiveruntime.
     let html = "<p><span class=\"ltx_text m-widget m-widget-custom\"></span></p>";
-    let side = format!("mfw 1\n{CUSTOM_LINE}\n");
-    let j = crate::reflow::join::join_sidecar(html, &side).unwrap();
+    let side = custom(CUSTOM_LINE).unwrap().widgets;
+    let j = crate::reflow::join::join(html, &side).unwrap();
     assert_eq!(j[0].placeholder.kind, WidgetType::Custom);
-    assert_eq!(j[0].record.id, "fig-part");
+    assert_eq!(j[0].id, "fig-part");
     let html_kind = "<p><span class=\"ltx_text m-widget m-widget-model\"></span></p>";
-    assert!(crate::reflow::join::join_sidecar(html_kind, &side).is_err());
+    assert!(crate::reflow::join::join(html_kind, &side).is_err());
 
     // In the real pdf's place of fig-chart: listed, no csp, no runtime read
     // (the project has no runtimes/ folder at all).
@@ -1000,16 +1000,19 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
 /// theme (house when the sidecar has no theme lines), one file per record.
 #[test]
 fn a_style_record_rides_on_the_theme() {
-    let s = parse_sidecar("mfw 1\nstyle|reader.css\n").unwrap();
-    let t = s.theme.expect("a style alone still yields a theme");
+    let s = Paper::parse("mfw 1\nstyle|reader.css\n", None).unwrap();
+    let t = s.theme;
     assert_eq!(t.style.as_deref(), Some("reader.css"));
     assert_eq!(
         t.css().unwrap(),
         crate::theme::Theme::house().css().unwrap()
     );
-    assert!(parse_sidecar("mfw 1\n").unwrap().theme.is_none());
+    assert_eq!(
+        Paper::parse("mfw 1\n", None).unwrap().theme,
+        crate::theme::Theme::house()
+    );
     for bad in ["style|", "style|a.css|b.css", "style| "] {
-        let e = parse_sidecar(&format!("mfw 1\n{bad}\n")).unwrap_err();
+        let e = Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
         assert!(e.contains("names one file"), "{bad}: {e}");
     }
 }
@@ -1020,13 +1023,13 @@ fn a_style_record_rides_on_the_theme() {
 fn a_float_record_fills_a_label_and_figure_recorded_empty() {
     // The fixture's widget line records no label and no figure.
     let s = custom(&format!("{CUSTOM_LINE}\nfloat|fig-part|fig:part|3")).unwrap();
-    assert_eq!(s.records[0].label.as_deref(), Some("fig:part"));
-    assert_eq!(s.records[0].figure.as_deref(), Some("3"));
+    assert_eq!(s.widgets[0].label.as_deref(), Some("fig:part"));
+    assert_eq!(s.widgets[0].figure.as_deref(), Some("3"));
     // One the widget line did record stays.
     let labelled = CUSTOM_LINE.replace("|stl-viewer@1|||", "|stl-viewer@1|fig:own|2|");
     let s = custom(&format!("{labelled}\nfloat|fig-part|fig:part|3")).unwrap();
-    assert_eq!(s.records[0].label.as_deref(), Some("fig:own"));
-    assert_eq!(s.records[0].figure.as_deref(), Some("2"));
+    assert_eq!(s.widgets[0].label.as_deref(), Some("fig:own"));
+    assert_eq!(s.widgets[0].figure.as_deref(), Some("2"));
     for (bad, says) in [
         ("float|fig-other|fig:x|1", "unknown widget"),
         (
@@ -1048,8 +1051,8 @@ fn a_float_record_fills_a_label_and_figure_recorded_empty() {
 #[test]
 fn a_line_record_names_its_widget_and_a_length() {
     let s = custom(&format!("{CUSTOM_LINE}\nline|fig-part|241.14749pt")).unwrap();
-    assert_eq!(s.records[0].line_width, Some(241.14749));
-    assert!(custom(CUSTOM_LINE).unwrap().records[0].line_width.is_none());
+    assert_eq!(s.widgets[0].line_width, Some(241.14749));
+    assert!(custom(CUSTOM_LINE).unwrap().widgets[0].line_width.is_none());
     for (bad, says) in [
         ("line|fig-other|200pt", "unknown widget"),
         ("line|fig-part|200", "not a length in pt"),
@@ -1068,8 +1071,8 @@ fn a_line_record_names_its_widget_and_a_length() {
 #[test]
 fn a_plate_record_names_its_widget_and_a_colour() {
     let s = custom(&format!("{CUSTOM_LINE}\nplate|fig-part|#faf3e8")).unwrap();
-    assert_eq!(s.records[0].plate.as_deref(), Some("#FAF3E8"));
-    assert!(custom(CUSTOM_LINE).unwrap().records[0].plate.is_none());
+    assert_eq!(s.widgets[0].plate.as_deref(), Some("#FAF3E8"));
+    assert!(custom(CUSTOM_LINE).unwrap().widgets[0].plate.is_none());
     for (bad, says) in [
         ("plate|fig-other|#FFFFFF", "unknown widget"),
         ("plate|fig-part|FFFFFF", "not #RRGGBB"),

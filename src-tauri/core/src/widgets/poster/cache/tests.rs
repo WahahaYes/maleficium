@@ -624,7 +624,8 @@ fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/runtimes/hang@1"),
         &root.join("runtimes/hang@1"),
     );
-    let (list, theme) = read(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let paper = read(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let (list, theme) = (paper.list(), paper.theme);
     let w = list.widgets.iter().find(|w| w.id == "fig-chart").unwrap();
     let users = widget_approval::runtime_users(&list.widgets)
         .remove("hang@1")
@@ -910,7 +911,7 @@ fn a_widgets_key_follows_the_papers_theme() {
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let cream = include_str!("../../../../testdata/theme/cream-times.mfw");
-    let cream = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let cream = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     assert_ne!(
         poster_key(
             cx,
@@ -1071,7 +1072,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     );
     // A new page colour renders a new poster.
     let cream = include_str!("../../../../testdata/theme/cream-times.mfw");
-    let cream = crate::widgets::parse_sidecar(cream).unwrap().theme.unwrap();
+    let cream = crate::widgets::Paper::parse(cream, None).unwrap().theme;
     assert_ne!(custom_key(&c, &cream).unwrap().0, k0, "theme");
     // New bound options name a poster that does not exist yet (the runtime
     // is untouched, so this stays approved).
