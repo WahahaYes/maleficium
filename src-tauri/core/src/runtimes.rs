@@ -41,6 +41,14 @@ pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
     "bind",
 ];
+/// Option keys the macro records for the exporter (a remote role's url and
+/// digest): no runtime may declare them either.
+pub const EXPORT_KEYS: [&str; 2] = ["remote", "sha256"];
+
+/// Whether no runtime may declare `k` as an option, param or selection.
+fn reserved_key(k: &str) -> bool {
+    MACRO_KEYS.contains(&k) || EXPORT_KEYS.contains(&k)
+}
 
 const SAMPLES_DIR: &str = "samples/";
 
@@ -632,7 +640,7 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             return Err("options: additionalProperties must be false".to_string());
         }
         for (k, spec) in &o.properties {
-            if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+            if !valid_option_key(k) || reserved_key(k) {
                 return Err(format!("options: `{k}` is not an allowed option name"));
             }
             // A vocabulary key has its one format; a manifest that states
@@ -704,7 +712,7 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
     }
     let options = f.options.as_ref().map(|o| &o.properties);
     for (k, p) in &f.params {
-        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+        if !valid_option_key(k) || reserved_key(k) {
             return Err(format!("params: `{k}` is not an allowed param name"));
         }
         if options.is_some_and(|o| o.contains_key(k)) {
@@ -732,7 +740,7 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
         }
     }
     for k in f.selections.keys() {
-        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+        if !valid_option_key(k) || reserved_key(k) {
             return Err(format!(
                 "selections: `{k}` is not an allowed selection name"
             ));

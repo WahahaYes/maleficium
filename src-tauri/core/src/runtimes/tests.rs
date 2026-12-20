@@ -214,10 +214,10 @@ fn every_manifest_rule_has_its_message() {
         (
             with(
                 good(),
-                &["options", "properties", "height"],
+                &["options", "properties", "remote"],
                 json!({"type": "string"}),
             ),
-            "options: `height` is not an allowed option name",
+            "options: `remote` is not an allowed option name",
         ),
         (
             with(
