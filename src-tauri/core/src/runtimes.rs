@@ -43,8 +43,6 @@ pub const KIT_MODULES: &[&str] = &[
     "controls", "scales", "axes", "legend", "tooltip", "layout", "chart", "table", "scene3d",
     "plotly",
 ];
-/// Name prefixes the package keeps for itself.
-pub const RESERVED_PREFIXES: [&str; 2] = ["m-", "maleficium"];
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
 /// arguments and the sidecar's `sources` and `primary`. Every other key
 /// belongs to the runtime that declares it.
@@ -98,9 +96,7 @@ pub fn reserved_name(n: &str) -> bool {
 
 /// A runtime name: the name pattern, not reserved.
 pub fn valid_name(n: &str) -> bool {
-    patterns::RUNTIME_NAME.is_match(n)
-        && !reserved_name(n)
-        && !RESERVED_PREFIXES.iter().any(|p| n.starts_with(p))
+    patterns::RUNTIME_NAME.is_match(n) && !reserved_name(n)
 }
 
 /// `<name>@<major>` with a valid name and a major of 1 to 9999.

@@ -89,6 +89,8 @@ fn refs_names_and_reserved_names() {
         "heatmap@12",
         "x2@3",
         "custom-chart@1",
+        "m-x@1",
+        "maleficium-x@1",
     ] {
         assert!(valid_ref(good), "{good}");
     }
@@ -99,9 +101,6 @@ fn refs_names_and_reserved_names() {
         "chart@1",
         "html@1",
         "custom@1",
-        "m-x@1",
-        "maleficium-x@1",
-        "maleficiumx@1",
         "x@0",
         "ab@0",
         "ab@10000",

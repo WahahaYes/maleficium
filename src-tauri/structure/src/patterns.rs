@@ -25,13 +25,6 @@ macro_rules! patterns {
     };
 }
 
-/// A CSS number: up to four digits each side of the point.
-const CSS_NUMBER: &str = r"-?(?:\d{1,4}(?:\.\d{1,4})?|\.\d{1,4})";
-/// A CSS length unit.
-const CSS_UNIT: &str = r"(?:px|rem|em|ch|pt|vw|vh|%)";
-/// One argument of a CSS color function: a number, maybe `%` or `deg`.
-const CSS_COLOR_ARG: &str = r"(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})(?:%|deg)?";
-
 patterns! {
     // LaTeX source.
 
@@ -174,18 +167,6 @@ patterns! {
     CSS_URL = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#;
     /// An `@import`.
     CSS_IMPORT = r"(?i)@import";
-    /// A CSS length: `0` or a number with a unit.
-    CSS_LENGTH = &format!(r"^(?:0|{CSS_NUMBER}{CSS_UNIT})$");
-    /// `min(a, b)` of two CSS lengths.
-    CSS_MIN_LENGTH = &format!(r"^min\({len}, ?{len}\)$", len = format!(r"(?:0|{CSS_NUMBER}{CSS_UNIT})"));
-    /// Hex digits.
-    HEX_DIGITS = r"^[0-9A-Fa-f]+$";
-    /// `rgb()`, `rgba()`, `hsl()` or `hsla()` with three or four arguments.
-    CSS_COLOR_FUNCTION = &format!(r"^(?:rgb|rgba|hsl|hsla)\({CSS_COLOR_ARG}(?:(?:, ?| | ?/ ?){CSS_COLOR_ARG}){{2,3}}\)$");
-    /// One font family: a quoted name or a bare identifier.
-    FONT_FAMILY = r#"^(?:"[A-Za-z0-9][A-Za-z0-9 -]{0,39}"|[A-Za-z][A-Za-z0-9-]{0,39})$"#;
-    /// A unitless number up to three digits before the point.
-    UNITLESS_NUMBER = r"^(?:\d{1,3}(?:\.\d{1,4})?|\.\d{1,4})$";
 
     // JavaScript.
 

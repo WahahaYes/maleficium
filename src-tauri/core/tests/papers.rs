@@ -39,7 +39,6 @@ const IP: &str = "ip";
 const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
 bad-missing.tex: not found
-bad-noalt.tex: alt= is required
 bad-builtin-option.tex: table widgets take no option `zoom'
 bad-builtin-comma.tex: character `,' is not allowed in columns
 bad-origins.tex: framedomains= `http://a.example.org' is malformed
@@ -48,8 +47,6 @@ bad-size.tex: size= `large' is malformed
 bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
-bad-runtime-reserved-prefix.tex: runtime name `maleficium-x' is reserved
-bad-runtime-noalt.tex: alt= is required
 bad-runtime-missing-file.tex: File `figures/no-such.png' not found
 bad-runtime-source.tex: sources= entry `figures/runtime-texture.png' must be role=path
 bad-runtime-role.tex: source role `Tex' must be a lowercase letter then up to 15 letters or digits, and not primary
@@ -64,7 +61,6 @@ bad-runtime-bar.tex: character `|' is not allowed
 bad-liveeq-implicit.tex: implicit multiplication is not allowed in `2k'
 bad-liveeq-name.tex: unknown name 'q' in `q+1'
 bad-liveeq-range.tex: default 3 is outside [0,2]
-bad-liveeq-noparam.tex: declares or uses no param
 bad-liveeq-outside.tex: \liveresult is only allowed inside liveequation
 bad-liveeq-undefined.tex: is undefined at the defaults: `ln(k)'
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
@@ -105,7 +101,9 @@ param|eq-decay|k|0.5|0|2|0.05|2|0.50
 result|eq-decay|1|1|22.3|100*exp(-3*k)
 liveeq|eq-2|||inline|
 param|eq-2|x|1|0|10|1|0|1
-result|eq-2|1|2|0.00|ln(x)";
+result|eq-2|1|2|0.00|ln(x)
+liveeq|eq-const|||inline|
+result|eq-const|1|0|1|exp(0)";
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
@@ -492,6 +490,12 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
+    let page = std::fs::read_to_string(bundles.join("main/folder/index.html")).unwrap_or_default();
+    let alt = page
+        .split_once("<figure id=\"fig-plotly\"")
+        .and_then(|(_, f)| f.split_once("</figure>"))
+        .is_some_and(|(f, _)| f.contains(" alt=\"\">"));
+    check! {c, "main: a widget without alt= has an empty img alt", alt, ""}
     reader_flags(c, cx, &bundles.join("reader-flags/folder"));
     framed(c, &bundles.join("html-origins"));
 
@@ -601,7 +605,9 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
         .collect();
     runtimes.sort();
     check! {c, "the paper's runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
-    check! {c, "the paper's alts are non-empty", records.iter().all(|w| !w.alt.trim().is_empty()), records}
+    check! {c, "the paper's alts are as given, fig-plotly's empty", records.iter().all(|w| w.alt.is_empty() == (w.id == "fig-plotly")), records}
+    let log = read(&out, "log");
+    check! {c, "a widget without alt= warns", log.contains("widget fig-plotly has no alt="), ""}
     let float = |id: &str| {
         by_id
             .get(id)
@@ -707,7 +713,8 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
-/// placeholder must join a widget record, and the runtime warnings are WARNS'.
+/// placeholder must join a widget record, every live equation fill in, and
+/// the runtime warnings are WARNS'.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
@@ -720,9 +727,12 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     ] {
         let r = export_to(cx, &rel, &dir.join(name), profile);
         let joined = r.as_ref().is_ok_and(|r| {
-            !r.warnings
-                .iter()
-                .any(|w| w.kind == BundleWarningKind::WidgetJoin)
+            !r.warnings.iter().any(|w| {
+                matches!(
+                    w.kind,
+                    BundleWarningKind::WidgetJoin | BundleWarningKind::LiveEquation
+                )
+            })
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
         let warns: Vec<&str> = r
@@ -736,7 +746,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             warns.len() == want.len() && warns.iter().zip(&want).all(|(g, w)| g.contains(w));
         check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
-        check! {c, format!("{rel}: {name} converted placeholders join the widget records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
+        check! {c, format!("{rel}: {name} converted placeholders and live equations join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
         // The anchors a host's build edits around: the policy first in head,
         // one title, and body opening on the one main.
         let page = html

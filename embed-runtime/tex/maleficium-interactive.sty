@@ -79,9 +79,9 @@
 %   meta|canonical|<url>          detokenized; in every meta line a # comes
 %                                 out doubled and the parser halves it
 %   graphics|<dir>                each \graphicspath entry, in order
-% Every widget declares its text alternative with alt= (used as the HTML
-% img alt); there is no caption fallback because the exporter cannot read
-% caption text back.
+% Every widget should declare its text alternative with alt= (used as the
+% HTML img alt); a widget without one compiles with a warning and an empty
+% alt, as the exporter cannot read caption text back.
 %
 % Poster parameters say what the app's rendered poster shows and where a
 % live view starts: camera= (braced: 16 numbers of a column-major
@@ -207,14 +207,6 @@
   \def\mfw@p@at{}%
   \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
   \def\mfw@rt@binds{}%
-}
-% The text alternative is required: it becomes the HTML img alt.
-\newcommand{\mfw@needalt}{%
-  \ifx\mfw@alt\empty
-    \PackageError{maleficium-interactive}%
-      {alt= is required: describe the widget in one line}%
-      {Pass alt={What a reader gets from this widget}.}%
-  \fi
 }
 
 % The theme id rides into the sidecar; an unknown id never affects the PDF.
@@ -357,15 +349,14 @@
 }
 \cs_new_protected:Npn \mfw@check@resourcedomains { \mfw_origins:N \mfw@p@resourcedomains }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
-% app checks the same ones again). The reserved names are the two kinds no
-% runtime backs and the package's own prefixes (a built-in's name never gets
-% here: \interactiveruntime hands it to its \mfw@kind@<name>); the reserved
-% keys are the macro's own arguments and the sidecar's sources and primary. Each takes
-% the macro holding the text and sets \ifmfw@ok.
+% app checks the same ones again). The reserved names are html and custom;
+% the app also reserves the built-ins' names. The reserved keys are the
+% macro's own arguments and the sidecar's sources and primary. Each takes the
+% macro holding the text and sets \ifmfw@ok.
 \cs_new_protected:Npn \mfw@rt@isref #1
   { \mfw_match:Nn #1 { \A[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}\Z } }
 \cs_new_protected:Npn \mfw@rt@isreservedname #1
-  { \mfw_match:Nn #1 { \A(?:html|custom)\Z|\Am-|\Amaleficium } }
+  { \mfw_match:Nn #1 { \A(?:html|custom)\Z } }
 % The name of a ref (up to the @) into \mfw@rt@n. Not a delimited macro: the
 % @ in the document is not a letter, as it is here.
 \cs_new_protected:Npn \mfw@rt@setname #1
@@ -585,7 +576,8 @@
 % docs/INTERACTIVE-PAPERS.md has a worked example and the formula language.
 % Numbers in a declaration are plain decimals. A param shows as many
 % decimals as its default or its step has, whichever is more; a result
-% shows digits= decimals (2 when not given). id= defaults to eq-<n>.
+% shows digits= decimals (2 when not given). id= defaults to eq-<n>. One
+% with neither a param nor a result is a static equation and records nothing.
 % mode=inline (the default) has the reader update the article's equation in
 % place; mode=widget runs it as the liveeq@1 widget. The body runs twice: in
 % a box to collect the params (so a result may come before a param it uses),
@@ -682,15 +674,6 @@
     \cs_set:Npn \label ##1 { \tl_gset:Nn \g_mfw_leq_label_tl {##1} }
     $ \displaystyle #2 $
   }
-  \seq_if_empty:NT \g_mfw_leq_params_seq
-    {
-      \mfw_leq_error:n
-        {
-          liveequation~\l_mfw_leq_id_tl \space declares~or~uses~no~param:~give~one~as~
-          \token_to_str:N \maleficiumparam {name}{default}[min,max,step],~or~use~a~
-          document~param~as~\token_to_str:N \maleficiumparam {name}
-        }
-    }
   \tl_clear:N \l_mfw_leq_defaults_tl
   \seq_map_inline:Nn \g_mfw_leq_params_seq
     { \tl_put_right:Nx \l_mfw_leq_defaults_tl { ##1 = \mfw_leq_field:nn {##1} { default } , } }
@@ -700,7 +683,10 @@
   \seq_gclear:N \g_mfw_leq_results_seq
   \use:c {#3} #2 \use:c { end#3 }
   \bool_set_false:N \l_mfw_leq_in_bool
-  \mfw_leq_record:n {#3}
+  \bool_lazy_and:nnF
+    { \seq_if_empty_p:N \g_mfw_leq_params_seq }
+    { \seq_if_empty_p:N \g_mfw_leq_results_seq }
+    { \mfw_leq_record:n {#3} }
   \seq_map_inline:Nn \g_mfw_leq_results_seq { \mfw_leq_sweep_result:nnnn ##1 }
 }
 
@@ -1206,7 +1192,8 @@
 }
 
 % Resolve the widget id: pinned, slugified, or w-<n>. Duplicates fail naming
-% both lines; an unusable slug falls back to w-<n> with a warning.
+% both lines; an unusable slug falls back to w-<n> with a warning. Then warn
+% of a missing alt= by that id.
 \newcommand{\mfw@resolve@id}{%
   \ifx\mfw@id\empty
     \ifx\mfw@floatlabel\empty
@@ -1233,6 +1220,10 @@
       {Duplicate widget id `\mfw@id' (first used on line
         \csname mfw@seen@\mfw@id\endcsname)}%
       {Pass a unique id=... to one of the two widgets.}%
+  \fi
+  \ifx\mfw@alt\empty
+    \PackageWarning{maleficium-interactive}%
+      {widget \mfw@id\space has no alt=: describe it in one line}%
   \fi
 }
 \newcommand{\mfw@take@counter}{%
@@ -1673,7 +1664,6 @@
 % fallbacks). Every other runtime takes the generic path; the app checks it.
 \newcommand{\mfw@kind@video}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \mfw@needalt%
   \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
   \mfw@params{at}{video}%
   \mfw@bi@options{loop,muted}{video}%
@@ -1707,7 +1697,6 @@
 % The poster is the typeset rows; the exporter crops it from the PDF.
 \newcommand{\mfw@kind@table}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \mfw@needalt%
   \def\mfw@type{table}\ifx\mfw@runtime\empty\def\mfw@runtime{table@1}\fi
   \mfw@params{}{table}%
   \mfw@bi@options{sort,filter,columns,format,maxrows}{table}%
@@ -1745,7 +1734,6 @@
 % runtime html:<folder>, recorded with no sources.
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\setkeys{mfw}{#1}%
-  \mfw@needalt%
   \def\mfw@type{custom}%
   \mfw@params{framedomains,resourcedomains}{html folder}%
   \mfw@needposter\mfw@needfile{#2/index.html}%
@@ -1809,7 +1797,7 @@
       \ifmfw@ok
         \PackageError{maleficium-interactive}%
           {runtime name `\mfw@rt@n' is reserved}%
-          {html, custom, m-... and maleficium... are taken; name your runtime otherwise.}%
+          {html and custom are taken; name your runtime otherwise.}%
       \fi
     \else
       \PackageError{maleficium-interactive}%
@@ -1908,7 +1896,6 @@
 \newcommand{\mfw@rt@custom}[1]{%
   \def\mfw@type{custom}%
   \mfw@rt@checkref
-  \mfw@needalt
   \mfw@rt@needposter
   \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
   \ifx\mfw@rt@v\empty

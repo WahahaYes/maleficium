@@ -9,214 +9,151 @@
 //! light set ([`Theme::tokens`]). A paper without the package has no record
 //! and reads in [`Theme::house`].
 //!
-//! Token values land in CSS, so they are a trust boundary: every value is
-//! checked against an allow-list for its token's kind ([`value_ok`]) when
-//! the record is read, and again when CSS is written. Names outside
-//! [`TOKENS`] are refused.
+//! Token values land in CSS, so every value is checked for anything that
+//! could break out of its declaration ([`value_ok`]) when the record is
+//! read, and again when CSS is written. Names outside [`TOKENS`] are
+//! refused.
 
-use maleficium_structure::patterns;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// What a token's value may be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb()`/`rgba()`/`hsl()`/
-    /// `hsla()` of plain numbers.
-    Color,
-    /// A font-family list: quoted names of letters, digits, spaces and
-    /// dashes, and bare family keywords.
-    Font,
-    /// A number with a CSS length unit, or `min(<length>, <length>)`.
-    Length,
-    /// A plain number (a ratio or a line height).
-    Number,
-    /// One box shadow: two to four lengths and a colour.
-    Shadow,
-}
-
-/// One token of the set: its name, its kind, the house light value, and
-/// the house dark value when the token changes with the mode.
+/// One token of the set: its name, the house light value, and the house
+/// dark value when the token changes with the mode.
 #[derive(Debug, Clone, Copy)]
 pub struct Token {
     pub name: &'static str,
-    pub kind: Kind,
     pub light: &'static str,
     pub dark: Option<&'static str>,
 }
 
-const fn shared(name: &'static str, kind: Kind, v: &'static str) -> Token {
+const fn shared(name: &'static str, v: &'static str) -> Token {
     Token {
         name,
-        kind,
         light: v,
         dark: None,
     }
 }
 
-const fn moded(name: &'static str, kind: Kind, l: &'static str, d: &'static str) -> Token {
+const fn moded(name: &'static str, l: &'static str, d: &'static str) -> Token {
     Token {
         name,
-        kind,
         light: l,
         dark: Some(d),
     }
-}
-
-const fn col(name: &'static str, l: &'static str, d: &'static str) -> Token {
-    moded(name, Kind::Color, l, d)
 }
 
 /// Every token, in the order the package writes them, with the house
 /// values: what the package records for a document in the house fonts on a
 /// white page (pinned against a compiled record in the tests).
 pub const TOKENS: &[Token] = &[
-    shared(
-        "--m-font-body",
-        Kind::Font,
-        "\"Libertinus Serif\", Georgia, serif",
-    ),
+    shared("--m-font-body", "\"Libertinus Serif\", Georgia, serif"),
     shared(
         "--m-font-heading",
-        Kind::Font,
         "\"Libertinus Sans\", system-ui, sans-serif",
     ),
     shared(
         "--m-font-mono",
-        Kind::Font,
         "\"Libertinus Mono\", ui-monospace, monospace",
     ),
-    shared("--m-font-math", Kind::Font, "\"Libertinus Math\", math"),
-    shared("--m-size-base", Kind::Length, "1.0625rem"),
-    shared("--m-scale", Kind::Number, "1.2"),
-    shared("--m-size-small", Kind::Length, "0.875em"),
-    shared("--m-leading", Kind::Number, "1.6"),
-    shared("--m-measure", Kind::Length, "68ch"),
-    shared("--m-figure-max", Kind::Length, "min(100%, 64rem)"),
-    shared("--m-space-1", Kind::Length, "0.25rem"),
-    shared("--m-space-2", Kind::Length, "0.5rem"),
-    shared("--m-space-3", Kind::Length, "1rem"),
-    shared("--m-space-4", Kind::Length, "1.5rem"),
-    shared("--m-space-5", Kind::Length, "2.5rem"),
-    shared("--m-space-6", Kind::Length, "4rem"),
-    shared("--m-radius", Kind::Length, "6px"),
-    col("--m-color-bg", "#FBFAF7", "#16181D"),
-    col("--m-color-surface", "#F1EFE9", "#1F2229"),
-    col("--m-color-text", "#1E1B24", "#DFE1E6"),
-    col("--m-color-muted", "#6B6676", "#9AA1AD"),
-    col("--m-color-rule", "#D9D5E0", "#343944"),
-    col("--m-color-link", "#5B2A86", "#B79AD4"),
-    col("--m-color-accent", "#5B2A86", "#B79AD4"),
-    col("--m-color-target", "#FFF4C2", "#3A3420"),
-    col("--m-color-error", "#B3261E", "#FF8A80"),
-    col("--m-color-error-bg", "#FDECEA", "#3A2220"),
-    col("--m-color-warning", "#8A5A00", "#F0B73C"),
-    col("--m-tooltip-bg", "#FFFFFF", "#262A32"),
-    col("--m-tooltip-fg", "#1E1B24", "#DFE1E6"),
-    col("--m-tooltip-border", "#D9D5E0", "#434957"),
+    shared("--m-font-math", "\"Libertinus Math\", math"),
+    shared("--m-size-base", "1.0625rem"),
+    shared("--m-scale", "1.2"),
+    shared("--m-size-small", "0.875em"),
+    shared("--m-leading", "1.6"),
+    shared("--m-measure", "68ch"),
+    shared("--m-figure-max", "min(100%, 64rem)"),
+    shared("--m-space-1", "0.25rem"),
+    shared("--m-space-2", "0.5rem"),
+    shared("--m-space-3", "1rem"),
+    shared("--m-space-4", "1.5rem"),
+    shared("--m-space-5", "2.5rem"),
+    shared("--m-space-6", "4rem"),
+    shared("--m-radius", "6px"),
+    moded("--m-color-bg", "#FBFAF7", "#16181D"),
+    moded("--m-color-surface", "#F1EFE9", "#1F2229"),
+    moded("--m-color-text", "#1E1B24", "#DFE1E6"),
+    moded("--m-color-muted", "#6B6676", "#9AA1AD"),
+    moded("--m-color-rule", "#D9D5E0", "#343944"),
+    moded("--m-color-link", "#5B2A86", "#B79AD4"),
+    moded("--m-color-accent", "#5B2A86", "#B79AD4"),
+    moded("--m-color-target", "#FFF4C2", "#3A3420"),
+    moded("--m-color-error", "#B3261E", "#FF8A80"),
+    moded("--m-color-error-bg", "#FDECEA", "#3A2220"),
+    moded("--m-color-warning", "#8A5A00", "#F0B73C"),
+    moded("--m-tooltip-bg", "#FFFFFF", "#262A32"),
+    moded("--m-tooltip-fg", "#1E1B24", "#DFE1E6"),
+    moded("--m-tooltip-border", "#D9D5E0", "#434957"),
     moded(
         "--m-shadow",
-        Kind::Shadow,
         "0 2px 8px rgba(30, 27, 36, 0.16)",
         "0 2px 10px rgba(0, 0, 0, 0.5)",
     ),
-    col("--m-figure-bg", "#FFFFFF", "#1C1F25"),
-    col("--m-figure-surface", "#F0F0F0", "#2A2C32"),
-    col("--m-figure-ink", "#1E1B24", "#DFE1E6"),
-    col("--m-figure-accent", "#5B2A86", "#B79AD4"),
-    col("--m-cat-1", "#2A78D6", "#3987E5"),
-    col("--m-cat-2", "#EB6834", "#D95926"),
-    col("--m-cat-3", "#1BAF7A", "#199E70"),
-    col("--m-cat-4", "#EDA100", "#C98500"),
-    col("--m-cat-5", "#E87BA4", "#D55181"),
-    col("--m-cat-6", "#008300", "#008300"),
-    col("--m-cat-7", "#4A3AA7", "#9085E9"),
-    col("--m-cat-8", "#E34948", "#E66767"),
-    col("--m-seq-1", "#CDE2FB", "#0D366B"),
-    col("--m-seq-2", "#86B6EF", "#1C5CAB"),
-    col("--m-seq-3", "#3987E5", "#3987E5"),
-    col("--m-seq-4", "#1C5CAB", "#86B6EF"),
-    col("--m-seq-5", "#0D366B", "#CDE2FB"),
-    col("--m-div-low", "#256ABF", "#3987E5"),
-    col("--m-div-mid", "#F0EFEC", "#383835"),
-    col("--m-div-high", "#E34948", "#E66767"),
+    moded("--m-figure-bg", "#FFFFFF", "#1C1F25"),
+    moded("--m-figure-surface", "#F0F0F0", "#2A2C32"),
+    moded("--m-figure-ink", "#1E1B24", "#DFE1E6"),
+    moded("--m-figure-accent", "#5B2A86", "#B79AD4"),
+    moded("--m-cat-1", "#2A78D6", "#3987E5"),
+    moded("--m-cat-2", "#EB6834", "#D95926"),
+    moded("--m-cat-3", "#1BAF7A", "#199E70"),
+    moded("--m-cat-4", "#EDA100", "#C98500"),
+    moded("--m-cat-5", "#E87BA4", "#D55181"),
+    moded("--m-cat-6", "#008300", "#008300"),
+    moded("--m-cat-7", "#4A3AA7", "#9085E9"),
+    moded("--m-cat-8", "#E34948", "#E66767"),
+    moded("--m-seq-1", "#CDE2FB", "#0D366B"),
+    moded("--m-seq-2", "#86B6EF", "#1C5CAB"),
+    moded("--m-seq-3", "#3987E5", "#3987E5"),
+    moded("--m-seq-4", "#1C5CAB", "#86B6EF"),
+    moded("--m-seq-5", "#0D366B", "#CDE2FB"),
+    moded("--m-div-low", "#256ABF", "#3987E5"),
+    moded("--m-div-mid", "#F0EFEC", "#383835"),
+    moded("--m-div-high", "#E34948", "#E66767"),
 ];
-
-/// The longest value accepted for any token.
-pub const MAX_VALUE_LEN: usize = 200;
 
 fn token(name: &str) -> Option<&'static Token> {
     TOKENS.iter().find(|t| t.name == name)
 }
 
-fn length_ok(v: &str) -> bool {
-    patterns::CSS_LENGTH.is_match(v) || patterns::CSS_MIN_LENGTH.is_match(v)
+/// Whether `v` cannot break out of its declaration: it is not blank, has
+/// no `;`, brace, `<`, backslash, newline, `url(`, `/*` or `*/`, and its
+/// strings, parentheses and brackets all close.
+pub fn value_ok(v: &str) -> bool {
+    !v.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty()
+        && !v.contains([';', '{', '}', '<', '\\', '\n', '\r', '\x0c'])
+        && !v.contains("/*")
+        && !v.contains("*/")
+        && !v.to_ascii_lowercase().contains("url(")
+        && balanced(v)
 }
 
-fn color_ok(v: &str) -> bool {
-    if let Some(h) = v.strip_prefix('#') {
-        return patterns::HEX_DIGITS.is_match(h) && matches!(h.len(), 3 | 4 | 6 | 8);
+/// Whether every `"` or `'` string in `v` is closed by its own quote, and
+/// every `(` and `[` outside strings by its own `)` or `]`, in order.
+fn balanced(v: &str) -> bool {
+    let mut quote = None;
+    let mut closers = Vec::new();
+    for c in v.chars() {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => closers.push(')'),
+            (None, '[') => closers.push(']'),
+            (None, ')' | ']') if closers.pop() != Some(c) => return false,
+            (None, _) => {}
+        }
     }
-    patterns::CSS_COLOR_FUNCTION.is_match(v)
-}
-
-fn font_ok(v: &str) -> bool {
-    let items: Vec<&str> = v.split(", ").collect();
-    items.len() <= 8 && items.iter().all(|i| patterns::FONT_FAMILY.is_match(i))
-}
-
-fn number_ok(v: &str) -> bool {
-    patterns::UNITLESS_NUMBER.is_match(v)
-}
-
-fn shadow_ok(v: &str) -> bool {
-    if v == "none" {
-        return true;
-    }
-    // The colour is the last part: from the `#` or the colour function.
-    let at = v
-        .find('#')
-        .or_else(|| v.find("rgb"))
-        .or_else(|| v.find("hsl"));
-    let Some(at) = at else { return false };
-    let (lens, colour) = v.split_at(at);
-    let lens: Vec<&str> = lens.split(' ').filter(|s| !s.is_empty()).collect();
-    lens.len() >= 2
-        && lens.len() <= 4
-        && lens.iter().all(|l| length_ok(l))
-        && v[..at].ends_with(' ')
-        && !v[..at].contains("  ")
-        && color_ok(colour)
-}
-
-/// Whether `v` is an allowed value of kind `kind`: at most
-/// [`MAX_VALUE_LEN`] bytes, and of the kind's exact shape. Nothing that can
-/// end a declaration or a rule, open a comment, or name a resource gets
-/// through: no `;`, braces, `<`, backslash, single quote, `url(`, newline,
-/// or a function outside the colour and `min()` forms.
-pub fn value_ok(kind: Kind, v: &str) -> bool {
-    if v.is_empty() || v.len() > MAX_VALUE_LEN || !v.is_ascii() {
-        return false;
-    }
-    match kind {
-        Kind::Color => color_ok(v),
-        Kind::Font => font_ok(v),
-        Kind::Length => length_ok(v),
-        Kind::Number => number_ok(v),
-        Kind::Shadow => shadow_ok(v),
-    }
+    quote.is_none() && closers.is_empty()
 }
 
 /// Whether `value` may be the value of token `name`; `Err` says why not,
 /// for a warning.
 pub fn check(name: &str, value: &str) -> Result<(), String> {
-    let t = token(name).ok_or_else(|| format!("{name} is not a theme token"))?;
-    if value_ok(t.kind, value) {
+    token(name).ok_or_else(|| format!("{name} is not a theme token"))?;
+    if value_ok(value) {
         Ok(())
     } else {
         Err(format!(
-            "{name}: `{value}` is not an allowed {:?} value",
-            t.kind
+            "{name}: `{value}` could break out of its declaration"
         ))
     }
 }
@@ -336,8 +273,11 @@ impl Theme {
                 let v = m
                     .get(t.name)
                     .ok_or_else(|| format!("the theme has no value for {}", t.name))?;
-                if !value_ok(t.kind, v) {
-                    return Err(format!("the theme's value for {} is not allowed", t.name));
+                if !value_ok(v) {
+                    return Err(format!(
+                        "the theme's value for {} could break out of its declaration",
+                        t.name
+                    ));
                 }
                 out.push_str(&format!("{}:{v};", t.name));
             }
@@ -383,10 +323,9 @@ impl Lines {
                 ));
             }
         };
-        if !value_ok(t.kind, value) {
+        if !value_ok(value) {
             return Err(format!(
-                "widget sidecar line {n}: the value of {name} is not an allowed {:?}",
-                t.kind
+                "widget sidecar line {n}: the value of {name} could break out of its declaration"
             ));
         }
         if map.insert(name.to_string(), value.to_string()).is_some() {

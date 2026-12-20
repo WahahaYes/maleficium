@@ -37,8 +37,8 @@
 // the control.
 //   \liveresult         one number token <mn class="m-result">0</mn>
 // Live equations: the converter cannot evaluate a formula, so every value
-// token's text is a stand-in. The exporter joins each <math> holding
-// m-param tokens to the i-th liveeq record of the sidecar, writes the values
+// token's text is a stand-in. The exporter joins each <math> holding param
+// or result tokens to the i-th liveeq record of the sidecar, writes the values
 // the PDF typeset into the tokens and numbers the results (see
 // core/src/reflow/equations.rs). It also rewrites the alttext, which holds
 // these macros' expansions: \mathrm{\mfwleqtok{NAME}{X}} and

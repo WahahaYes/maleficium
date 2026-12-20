@@ -362,7 +362,6 @@
         "alt": { "type": "string" },
         "params": {
           "type": "array",
-          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -432,8 +431,7 @@
         "poster": { "$ref": "#/$defs/assetRef" },
         "alt": {
           "type": "string",
-          "minLength": 1,
-          "description": "text alternative; defaults to the caption"
+          "description": "text alternative, empty when the author gave none"
         },
         "sources": {
           "type": "object",
