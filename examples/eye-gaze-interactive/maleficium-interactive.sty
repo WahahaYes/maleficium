@@ -74,8 +74,8 @@
 %   reader|measure|<narrow|default|wide|full>
 %   meta|description|<text>       each only when the document gives it:
 %   meta|language|<tag>           the description as plain text, the others
-%   meta|canonical|<url>          detokenized (a # comes out doubled; the
-%                                 parser halves it)
+%   meta|canonical|<url>          detokenized; in every meta line a # comes
+%                                 out doubled and the parser halves it
 %   graphics|<dir>                each \graphicspath entry, in order
 % Every widget declares its text alternative with alt= (used as the HTML
 % img alt); there is no caption fallback because the exporter cannot read
@@ -1127,9 +1127,10 @@
 % reduced to their text.
 \newcommand{\maleficiumdescription}[1]{
   \group_begin:
+    \text_declare_expand_equivalent:Nn \footnote { \use_none:n }
     \text_declare_purify_equivalent:Nn \thanks { \use_none:n }
-    \text_declare_purify_equivalent:Nn \footnote { \use_none:n }
     \text_declare_purify_equivalent:Nn \label { \use_none:n }
+    \text_declare_purify_equivalent:Nn \# { \c_hash_str \c_hash_str }
     \str_gset:Nx \mfw@m@description { \text_purify:n {#1} }
   \group_end:
 }

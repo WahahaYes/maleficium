@@ -688,7 +688,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
             measure: Measure::Wide,
         },
         Meta {
-            description: Some("Reader flags, checked.".into()),
+            description: Some("Reader flags, checked. #1".into()),
             language: Some("de".into()),
             canonical: Some(r"https://example.org/flags/?q=1\%#top".into()),
         },
@@ -699,7 +699,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
             .unwrap_or_default();
     let page = std::fs::read_to_string(folder.join("index.html")).unwrap_or_default();
     let head = page.contains("<html lang=\"de\">")
-        && page.contains("<meta name=\"description\" content=\"Reader flags, checked.\">")
+        && page.contains("<meta name=\"description\" content=\"Reader flags, checked. #1\">")
         && page.contains("<link rel=\"canonical\" href=\"https://example.org/flags/?q=1%#top\">");
     check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide"}) && head, (&manifest["paper"], page.get(..600))}
 }
