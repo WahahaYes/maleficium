@@ -66,7 +66,7 @@ fn prepared(
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
-        cache::Keyed::Unrendered => Err(format!("widget {widget}: nothing to render")),
+        cache::Keyed::Unrendered => Err(format!("{widget}: the cache keys no poster to render")),
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
         }
@@ -876,11 +876,11 @@ fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
     assert_eq!((frame.moment, frame.pair), (Some(1.5), None));
     edit_sidecar(&c.cx, &c.id, "scheme=div,at=1.50|", "scheme=div|");
     let e = c.prepared().unwrap_err();
-    assert!(e.contains("nothing to render"), "{e}");
+    assert!(e.contains("the cache keys no poster to render"), "{e}");
     c.edit_manifest("\"poster\": \"author\"", "\"poster\": \"crop\"");
     c.decide(widget_approval::RuntimeDecision::Approved);
     let e = c.prepared().unwrap_err();
-    assert!(e.contains("nothing to render"), "{e}");
+    assert!(e.contains("the cache keys no poster to render"), "{e}");
 }
 
 #[test]
