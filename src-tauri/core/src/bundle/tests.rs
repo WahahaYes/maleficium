@@ -877,6 +877,10 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
         h.canonical.as_deref(),
         Some("https://example.org/p/~gaze/?q=50%_x#sec")
     );
+
+    // An empty value is absent.
+    let h = head(&meta("meta|language| \nmeta|canonical|\n"), None);
+    assert_eq!((h.language.as_str(), h.canonical), ("en", None));
 }
 
 #[test]

@@ -437,7 +437,7 @@ fn tex_url(s: &str) -> String {
 
 /// The reader page's head from the paper's meta lines: the description
 /// as plain text, else the abstract; the language and canonical url as
-/// written.
+/// written, an empty one as absent.
 fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Head {
     let description = meta
         .description
@@ -445,8 +445,18 @@ fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Hea
         .map(words)
         .filter(|d| !d.is_empty())
         .or_else(|| abstract_text.map(str::to_string));
-    let language = meta.language.as_deref().map_or("en", str::trim).to_string();
-    let canonical = meta.canonical.as_deref().map(tex_url);
+    let language = meta
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .unwrap_or("en")
+        .to_string();
+    let canonical = meta
+        .canonical
+        .as_deref()
+        .map(tex_url)
+        .filter(|c| !c.is_empty());
     reader::Head {
         language,
         description,
