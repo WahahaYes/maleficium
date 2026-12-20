@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **Agents get a job id from bundle and preview exports and poll or cancel it with `paper`.** `export_write` `bundle`, `preview` and `open` return the job id at once; `paper` `poll` reports the bundle written and `paper` `cancel` stops the export. `export_read` `cancel` is gone, and a cancel stops only the export it names.
 - **An exported paper's title, authors and abstract come from its converted article.** The manifest takes them from the HTML the converter writes, so each author's affiliations are the ones latexml finds, and math in the abstract reads as text.
 - **The reader page's head commands work from any file.** `\maleficiumdescription`, `\maleficiumlanguage` and `\maleficiumcanonical` take effect wherever the document gives them, an included file as much as the main file.
 - **HTML folders are custom runtimes (`html:<folder>`).** `\interactive[...]{widgets/demo/}` keeps its syntax and now runs the folder as the runtime `html:widgets/demo`: View > Widgets approves, reviews and revokes it beside the other runtimes, and a sidecar or bundle manifest records it as a `custom` widget with that runtime, no `bundle` source and no `html` type. A runtime's `runtime.json` may declare `origins`, as a folder's `widget.json` declares its `csp`. Auto-approval no longer covers a folder's first run, as for any runtime. Approvals given before this release are not read: every widget and runtime asks again. The old approval store loads empty, and View > Widgets reports it as malformed until the next decision rewrites it.
