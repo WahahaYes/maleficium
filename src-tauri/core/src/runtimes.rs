@@ -348,6 +348,7 @@ pub struct SelectionSpec {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeManifest {
     pub name: String,
+    /// Free text: the folder's `<name>@<major>` is the identity.
     pub version: String,
     pub title: String,
     pub description: String,
@@ -596,24 +597,13 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
             split_any_ref(reference).filter(|(n, _)| patterns::RUNTIME_NAME.is_match(n))
         }
     };
-    let (folder_name, major) =
-        split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
+    let (folder_name, _) = split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
     let raw: Value =
         serde_json::from_str(text).map_err(|e| format!("{MANIFEST} is not valid JSON: {e}"))?;
     let f: ManifestFile = serde_json::from_value(raw).map_err(|e| format!("{MANIFEST}: {e}"))?;
     check_composable(&f, origin)?;
     if f.name != folder_name {
         return Err(format!("name `{}` does not match its folder", f.name));
-    }
-    let version_major = patterns::RUNTIME_VERSION
-        .captures(&f.version)
-        .and_then(|c| c.get(1))
-        .and_then(|m| m.as_str().parse::<u32>().ok());
-    if version_major != Some(major) {
-        return Err(format!(
-            "version `{}` is not MAJOR.MINOR.PATCH with major {major}",
-            f.version
-        ));
     }
     if let Some(r) = f.sources.keys().find(|r| !valid_role(r)) {
         return Err(format!("sources: `{r}` is not a role name"));

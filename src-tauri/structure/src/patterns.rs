@@ -198,8 +198,6 @@ patterns! {
     RUNTIME_NAME = r"^[a-z][a-z0-9-]{1,39}$";
     /// `<name>@<major>`: (1) the name, (2) the major, 1 to 9999.
     RUNTIME_REF = r"^([a-z][a-z0-9-]{1,39})@([1-9][0-9]{0,3})$";
-    /// A `major.minor.patch` version, each part up to 9999: (1), (2), (3).
-    RUNTIME_VERSION = r"^([1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$";
     /// A role: lowercase, up to 16 characters.
     RUNTIME_ROLE = r"^[a-z][a-z0-9]{0,15}$";
     /// A parameter key: lowercase, up to 24 characters.

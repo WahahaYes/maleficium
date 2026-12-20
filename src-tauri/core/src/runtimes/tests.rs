@@ -182,18 +182,6 @@ fn every_manifest_rule_has_its_message() {
             "name `other` does not match its folder",
         ),
         (
-            with(good(), &["version"], json!("2.0.0")),
-            "version `2.0.0` is not MAJOR.MINOR.PATCH with major 1",
-        ),
-        (
-            with(good(), &["version"], json!("1.0")),
-            "is not MAJOR.MINOR.PATCH",
-        ),
-        (
-            with(good(), &["version"], json!("1.01.0")),
-            "is not MAJOR.MINOR.PATCH",
-        ),
-        (
             with(good(), &["capabilities", "webgl"], json!("yes")),
             "runtime.json: invalid type",
         ),
