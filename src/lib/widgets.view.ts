@@ -187,7 +187,8 @@ export interface RuntimeRow {
   ref: string;
   title: string;
   version: string;
-  license: string;
+  /** The licence the runtime names; null when it names none. */
+  license: string | null;
   digest: string;
   /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
@@ -229,7 +230,7 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
     ref: info.reference,
     title: info.title,
     version: info.version,
-    license: info.license,
+    license: info.license || null,
     digest: s.digest,
     path: s.path,
     widgets: info.widgets,
