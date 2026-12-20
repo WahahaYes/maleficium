@@ -24,7 +24,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
 use crate::bundle::BundleExported;
-use crate::compile::{CancelOutcome, JobRecord, JobStarted};
+use crate::compile::{JobRecord, JobStarted};
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
 use crate::fs::FileStat;
@@ -149,7 +149,7 @@ operations! {
     GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
     CompileStart via compile_start(CompileStartParams) -> JobStarted,
     JobPoll via job_poll(JobPollParams) -> JobRecord,
-    JobCancel via job_cancel(JobCancelParams) -> CancelOutcome,
+    JobCancel via job_cancel(JobCancelParams) -> (),
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
@@ -247,7 +247,7 @@ fn job_poll(cx: &Core, p: JobPollParams) -> Result<JobRecord, String> {
     crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
-fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<CancelOutcome, String> {
+fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<(), String> {
     crate::compile::cancel(cx, &p.job)
 }
 
@@ -534,7 +534,6 @@ pub fn typescript() -> String {
         JobPollParams::decl(&cfg),
         JobCancelParams::decl(&cfg),
         JobStarted::decl(&cfg),
-        CancelOutcome::decl(&cfg),
         crate::compile::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
         crate::widgets::poster::PosterCause::decl(&cfg),

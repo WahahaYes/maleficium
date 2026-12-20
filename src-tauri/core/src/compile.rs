@@ -124,6 +124,7 @@ impl JobRecord {
 /// How far a job got: the latest phase its lines signalled, and the TeX
 /// support files it downloaded on the way.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct Progress {
     /// `None` until the engine reports a phase.
     pub phase: Option<CompilePhase>,
@@ -168,15 +169,6 @@ pub struct JobStarted {
     pub prechecks: Vec<Finding>,
 }
 
-/// What a cancel did: stopped the job, or only let go of it while another
-/// caller still waits on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum CancelOutcome {
-    Cancelled,
-    Detached,
-}
-
 /// A slot's key: the session root and the main file, root-relative.
 type SlotKey = (String, String);
 
@@ -187,20 +179,19 @@ struct Job {
     cancel: CancelToken,
     /// When the job was started (queued: when it left the queue).
     started_at: SystemTime,
-    /// The starter and every joiner that has not cancelled.
-    holders: usize,
+    timeout_secs: u64,
     lines: Vec<String>,
     progress: Progress,
     outcome: Option<CompileOutcome>,
 }
 
 impl Job {
-    fn new(slot: SlotKey) -> Self {
+    fn new(slot: SlotKey, timeout_secs: u64) -> Self {
         Self {
             slot,
             cancel: CancelToken::new(),
             started_at: SystemTime::now(),
-            holders: 1,
+            timeout_secs,
             lines: Vec::new(),
             progress: Progress::default(),
             outcome: None,
@@ -221,11 +212,13 @@ impl Job {
     }
 }
 
-/// One `(root, main)`'s jobs: the running one and the one queued behind it.
+/// One `(root, main)`'s jobs: the running one, the one queued behind it,
+/// and the last finished one (the only finished job kept).
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
+    last: Option<String>,
 }
 
 #[derive(Default)]
@@ -242,18 +235,22 @@ impl Registry {
     }
 
     /// Settle `id` with `outcome`: it leaves its slot's running or queued
-    /// place.
+    /// place and becomes the slot's last job, dropping the one before.
     fn finish(&mut self, id: &str, outcome: CompileOutcome) {
         let Some(job) = self.jobs.get_mut(id) else {
             return;
         };
         job.outcome = Some(outcome);
-        if let Some(slot) = self.slots.get_mut(&job.slot) {
-            for place in [&mut slot.running, &mut slot.queued] {
-                if place.as_deref() == Some(id) {
-                    *place = None;
-                }
+        let Some(slot) = self.slots.get_mut(&job.slot) else {
+            return;
+        };
+        for place in [&mut slot.running, &mut slot.queued] {
+            if place.as_deref() == Some(id) {
+                *place = None;
             }
+        }
+        if let Some(old) = slot.last.replace(id.to_string()) {
+            self.jobs.remove(&old);
         }
     }
 
@@ -525,18 +522,21 @@ fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTim
         })
 }
 
-/// Start compiling `rel` of `root_id`: runs the prechecks, then joins the
-/// slot's running job if [`joinable`], else joins the run queued behind
-/// it, else queues one, else starts one on a worker thread.
+/// Start compiling `rel` of `root_id`: joins the slot's running job if it
+/// is not cancelled and [`joinable`], else joins the run queued behind it,
+/// else queues one, else starts one on a worker thread. Then runs the
+/// prechecks (a failed one reports nothing).
 pub fn start(
     cx: &Core,
     root_id: &str,
     rel: &Utf8UnixPath,
     timeout_secs: u64,
 ) -> Result<JobStarted, String> {
-    let main = crate::structure::main_of(cx, root_id, rel)?;
-    let prechecks = crate::structure::precompile_checks(cx, root_id, &main)?.findings;
-    let abs = super::fs::resolve_in(cx, root_id, main.as_str())?;
+    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
+    if !abs.is_file() {
+        return Err(format!("not a file: {rel}"));
+    }
+    let main = super::fs::rel_to(&super::fs::session_root(cx, root_id)?, &abs)?;
     let out = super::main_outputs(cx.dirs().cache(), &abs)?;
     let key: SlotKey = (root_id.to_string(), main.to_string());
     let running = {
@@ -549,54 +549,52 @@ pub fn start(
         .map(|(_, id)| id);
 
     let mut reg = cx.jobs().reg();
-    let slot = reg.slots.entry(key.clone()).or_default();
+    let Registry { jobs, slots } = &mut *reg;
+    let slot = slots.entry(key.clone()).or_default();
+    let live = |id: &String| jobs.get(id).is_some_and(|j| !j.cancel.is_cancelled());
     let join = match (&slot.running, &slot.queued) {
-        (Some(r), _) if fresh.as_ref() == Some(r) => Some(r.clone()),
+        (Some(r), _) if fresh.as_ref() == Some(r) && live(r) => Some(r.clone()),
         (_, Some(q)) => Some(q.clone()),
         _ => None,
     };
-    if let Some(job) = join {
-        reg.job(&job)?.holders += 1;
-        return Ok(JobStarted {
-            job,
-            joined: true,
-            prechecks,
-        });
-    }
-    let job = cx.jobs().next_id();
-    let busy = slot.running.is_some();
-    if busy {
-        slot.queued = Some(job.clone());
-    } else {
-        slot.running = Some(job.clone());
-    }
-    reg.jobs.insert(job.clone(), Job::new(key));
+    let joined = join.is_some();
+    let job = join.unwrap_or_else(|| {
+        let job = cx.jobs().next_id();
+        let new = Job::new(key, timeout_secs);
+        if slot.running.is_some() {
+            slot.queued = Some(job.clone());
+        } else {
+            slot.running = Some(job.clone());
+            let first = (job.clone(), new.cancel.clone(), timeout_secs);
+            let (cx, root_id, main) = (cx.clone(), root_id.to_string(), main.clone());
+            std::thread::spawn(move || work(&cx, &root_id, &main, &out, first));
+        }
+        jobs.insert(job.clone(), new);
+        job
+    });
     drop(reg);
-    if !busy {
-        let (cx, root_id, first) = (cx.clone(), root_id.to_string(), job.clone());
-        std::thread::spawn(move || work(&cx, &root_id, &main, &out, first, timeout_secs));
-    }
+    let prechecks = crate::structure::precompile_checks(cx, root_id, &main)
+        .map(|p| p.findings)
+        .unwrap_or_default();
     Ok(JobStarted {
         job,
-        joined: false,
+        joined,
         prechecks,
     })
 }
 
-/// A slot's worker: runs `job`, then each run queued behind it, until the
-/// queue is empty.
+/// A slot's worker: runs `first` (its id, cancel and timeout), then each
+/// run queued behind it, until the queue is empty.
 fn work(
     cx: &Core,
     root_id: &str,
     main: &Utf8UnixPath,
     out: &super::MainOutputs,
-    mut job: String,
-    timeout_secs: u64,
+    first: (String, CancelToken, u64),
 ) {
-    loop {
-        let Some(cancel) = cx.jobs().reg().jobs.get(&job).map(|j| j.cancel.clone()) else {
-            return;
-        };
+    let key: SlotKey = (root_id.to_string(), main.to_string());
+    let mut next = Some(first);
+    while let Some((job, cancel, timeout_secs)) = next {
         let mut on_line = |l: &CompileLine| {
             if let Some(j) = cx.jobs().reg().jobs.get_mut(&job) {
                 j.lines.push(l.text.clone());
@@ -624,20 +622,23 @@ fn work(
         }
         let mut reg = cx.jobs().reg();
         reg.finish(&job, outcome);
-        let key: SlotKey = (root_id.to_string(), main.to_string());
-        let next = reg.slots.get_mut(&key).and_then(|slot| {
-            slot.running = slot.queued.take();
-            slot.running.clone()
-        });
-        if let Some(j) = next.as_ref().and_then(|n| reg.jobs.get_mut(n)) {
+        let queued = reg.slots.get_mut(&key).and_then(|s| s.queued.take());
+        next = queued.and_then(|id| {
+            let j = reg.jobs.get_mut(&id)?;
             j.started_at = SystemTime::now();
+            Some((id, j.cancel.clone(), j.timeout_secs))
+        });
+        if let Some(slot) = reg.slots.get_mut(&key) {
+            slot.running = next.as_ref().map(|(id, ..)| id.clone());
         }
         cx.jobs().settled.notify_all();
-        match next {
-            Some(n) => job = n,
-            None => return,
-        }
     }
+}
+
+/// Where the outputs flock of one main lives: beside its outdir, so
+/// cleaning the outputs never removes it.
+fn lock_path(out: &super::MainOutputs) -> std::path::PathBuf {
+    out.outdir.with_extension(format!("{}.lock", out.main_file))
 }
 
 /// The compile sequence under the outputs flock of `(root, main)`, which
@@ -652,7 +653,7 @@ fn locked(
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let path = out.outdir.with_extension(format!("{}.lock", out.main_file));
+    let path = lock_path(out);
     let failed = |e: std::io::Error| {
         CompileOutcome::failed(
             CompileFailure::SpawnFailed,
@@ -662,8 +663,13 @@ fn locked(
     let file = match path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::File::create(&path))
-    {
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        }) {
         Ok(f) => f,
         Err(e) => return failed(e),
     };
@@ -711,22 +717,17 @@ pub fn poll(cx: &Core, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord
     }
 }
 
-/// Cancel a job: the last caller holding it stops it (the worker kills
-/// the running engine or poster renderer and spawns nothing after); any
-/// other only lets go. A settled job has "nothing to cancel".
-pub fn cancel(cx: &Core, job: &str) -> Result<CancelOutcome, String> {
+/// Cancel a job, for every caller polling it: the worker kills the
+/// running engine or poster renderer and spawns nothing after. A settled
+/// job has "nothing to cancel".
+pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     let mut reg = cx.jobs().reg();
-    let j = reg.job(job)?;
-    if j.outcome.is_some() {
+    if reg.job(job)?.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
-    }
-    if j.holders > 1 {
-        j.holders -= 1;
-        return Ok(CancelOutcome::Detached);
     }
     reg.stop(job);
     cx.jobs().settled.notify_all();
-    Ok(CancelOutcome::Cancelled)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -942,7 +943,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(started.exists(), "the worker reached its poster phase");
-        assert_eq!(cancel(cx, &job).unwrap(), CancelOutcome::Cancelled);
+        cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert!(rec.pdf_path.is_none());
@@ -1125,7 +1126,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, 60).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
-        assert_eq!(cancel(cx, &job).unwrap(), CancelOutcome::Cancelled);
+        cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).outcome.unwrap();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
         assert_eq!(rec.message, "compile cancelled");
@@ -1140,23 +1141,18 @@ mod tests {
     /// another process would, until the file drops.
     fn hold_lock(cx: &Core, id: &str) -> std::fs::File {
         let o = crate::outputs::outputs_of(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
-        let path = o.outdir.with_extension("main.tex.lock");
+        let path = lock_path(&o);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let f = std::fs::File::create(path).unwrap();
         f.lock().unwrap();
         f
     }
 
-    /// One slot per main: with a watcher and nothing changed, a second
-    /// start joins the running job; after an edit it queues one run, which
-    /// later starts join; without a watcher it always queues. Two cores on
-    /// one root take turns on the outputs flock.
-    #[test]
-    fn starts_join_or_queue_and_cores_take_turns() {
-        let cx = &fake_core();
-        let id = scripted(cx, "join", r#"{"compile": [{"exit": 0}]}"#);
+    /// A watched project of one main file written long before any job, so
+    /// no graph file is within 2 s of one; its engine runs exit 0.
+    fn watched(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
+        let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
         let root = crate::fs::session_root(cx, &id).unwrap();
-        // Written long before any job: no graph file is within 2 s of one.
         std::fs::File::options()
             .write(true)
             .open(root.join("main.tex"))
@@ -1164,6 +1160,17 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         crate::watch::start(cx, &id).unwrap();
+        (id, root)
+    }
+
+    /// One slot per main: with a watcher and nothing changed, a second
+    /// start joins the running job; after an edit, or once it is cancelled,
+    /// it queues one run, which later starts join; without a watcher it
+    /// always queues. Two cores on one root take turns on the outputs flock.
+    #[test]
+    fn starts_join_or_queue_and_cores_take_turns() {
+        let cx = &fake_core();
+        let (id, root) = watched(cx, "join");
         let lock = hold_lock(cx, &id);
         let a = run(cx, &id, 60);
         let b = run(cx, &id, 60);
@@ -1177,13 +1184,18 @@ mod tests {
             d.joined && d.job == c.job,
             "the queued run takes later starts: {d:?}"
         );
-        assert_eq!(cancel(cx, &d.job).unwrap(), CancelOutcome::Detached);
         drop(lock);
-        for job in [&a.job, &c.job, &a.job] {
-            let rec = poll(cx, job, 30_000, 50).unwrap().outcome.unwrap();
-            assert_eq!(rec.status, JobStatus::Success, "{rec:?}");
-        }
-        assert_eq!(runs(&root, "compile"), 2);
+        assert_eq!(compile_status(cx, &c.job), JobStatus::Success);
+        assert_eq!(runs(&root, "compile"), 2, "a, then the queued c");
+
+        let (cancelled, _) = watched(cx, "join-cancelled");
+        let lock = hold_lock(cx, &cancelled);
+        let g = run(cx, &cancelled, 60);
+        cancel(cx, &g.job).unwrap();
+        let h = run(cx, &cancelled, 60);
+        assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
+        drop(lock);
+        assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
 
         crate::watch::stop(cx, &id).unwrap();
         let lock = hold_lock(cx, &id);
@@ -1215,7 +1227,7 @@ mod tests {
         });
         assert_eq!(waiting.status(), JobStatus::Running, "{waiting:?}");
         assert_eq!(runs(&root, "compile"), 1, "the second core waits its turn");
-        assert_eq!(cancel(cx, &first).unwrap(), CancelOutcome::Cancelled);
+        cancel(cx, &first).unwrap();
         assert_eq!(compile_status(other, &second), JobStatus::Success);
         assert_eq!(runs(&root, "compile"), 2);
     }

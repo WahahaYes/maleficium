@@ -364,6 +364,8 @@ pub(crate) struct CompileRunOut {
     /// The main file the job compiles (root-relative).
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
+    /// What the pre-compile checks found; they never block the compile.
+    pub(crate) prechecks: Vec<maleficium_structure::Finding>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]

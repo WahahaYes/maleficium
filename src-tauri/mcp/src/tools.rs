@@ -233,6 +233,7 @@ impl Maleficium {
                     Ok(Json(PaperOut::Started(CompileRunOut {
                         job_id: started.job,
                         main_rel: rel,
+                        prechecks: started.prechecks,
                     })))
                 }
                 PaperAction::Poll => {
@@ -286,12 +287,9 @@ impl Maleficium {
                     let job_id = p.job_id.as_deref().ok_or_else(|| {
                         "cancel requires `job_id`: the job id from `start`".to_string()
                     })?;
-                    let status = match core::compile::cancel(&self.cx, job_id)? {
-                        core::compile::CancelOutcome::Cancelled => "cancelled",
-                        core::compile::CancelOutcome::Detached => "detached",
-                    };
+                    core::compile::cancel(&self.cx, job_id)?;
                     Ok(Json(PaperOut::Cancelled(CancelOut {
-                        status: status.to_string(),
+                        status: String::from("cancelled"),
                     })))
                 }
                 PaperAction::Diagnostics => {
