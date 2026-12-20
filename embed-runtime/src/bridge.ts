@@ -74,12 +74,26 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 /** The most tokens one message may set. */
 const MAX_TOKENS = 128;
 
+/** Whether every `"` or `'` string in `v` is closed by its own quote. */
+function stringsClose(v: string): boolean {
+  let open: string | null = null;
+  for (const c of v) {
+    if (open === null) {
+      if (c === '"' || c === "'") open = c;
+    } else if (c === open) {
+      open = null;
+    }
+  }
+  return open === null;
+}
+
 /**
- * Whether `v` cannot break out of its declaration: no `;`, brace, `<`, backslash or
- * newline, and no `url(` (the check src-tauri/core/src/theme.rs makes).
+ * Whether `v` cannot break out of its declaration: no `;`, brace, `<`, backslash,
+ * newline, `url(`, `/*` or `*\/`, and every string it opens closes (the check
+ * src-tauri/core/src/theme.rs makes).
  */
 export function tokenValueOk(v: string): boolean {
-  return !/[;{}<\\\n\r\f]/.test(v) && !/url\(/i.test(v);
+  return !/[;{}<\\\n\r\f]/.test(v) && !/url\(|\/\*|\*\//i.test(v) && stringsClose(v);
 }
 
 /** Keeps only `--m-*` tokens whose values pass [tokenValueOk]; anything else is dropped. */

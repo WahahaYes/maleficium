@@ -143,6 +143,11 @@ const HOSTILE: &[&str] = &[
     "1\rrem",
     "url(https://example.org/x)",
     "URL(#x)",
+    "/* x",
+    "x */",
+    "\"Noto Sans, serif",
+    "'Noto Sans, serif",
+    "\"a' \"b'",
 ];
 
 #[test]
@@ -154,7 +159,12 @@ fn values_that_could_break_out_of_their_declaration_are_refused() {
 
 #[test]
 fn any_other_value_passes() {
-    for v in ["oklch(70% 0.1 200)", "\"Noto Serif 明朝\", serif"] {
+    for v in [
+        "oklch(70% 0.1 200)",
+        "\"Noto Serif 明朝\", serif",
+        "\"Noto Sans\", system-ui",
+        "\"Rock 'n' Roll\", serif",
+    ] {
         assert!(value_ok(v), "{v}");
     }
 }

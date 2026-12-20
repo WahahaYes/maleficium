@@ -115,10 +115,27 @@ fn token(name: &str) -> Option<&'static Token> {
 }
 
 /// Whether `v` cannot break out of its declaration: it has no `;`,
-/// brace, `<`, backslash or newline, and no `url(`.
+/// brace, `<`, backslash, newline, `url(`, `/*` or `*/`, and every string
+/// it opens closes.
 pub fn value_ok(v: &str) -> bool {
     !v.contains([';', '{', '}', '<', '\\', '\n', '\r', '\x0c'])
+        && !v.contains("/*")
+        && !v.contains("*/")
         && !v.to_ascii_lowercase().contains("url(")
+        && strings_close(v)
+}
+
+/// Whether every `"` or `'` string in `v` is closed by its own quote.
+fn strings_close(v: &str) -> bool {
+    let mut open = None;
+    for c in v.chars() {
+        match open {
+            None if matches!(c, '"' | '\'') => open = Some(c),
+            Some(q) if c == q => open = None,
+            _ => {}
+        }
+    }
+    open.is_none()
 }
 
 /// Whether `value` may be the value of token `name`; `Err` says why not,

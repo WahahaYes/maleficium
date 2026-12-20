@@ -30,7 +30,12 @@ describe('bridge parsing', () => {
     expect(cleanTokens(null)).toEqual({});
   });
   it('keeps any value that cannot break out', () => {
-    for (const v of ['oklch(70% 0.1 200)', '"Noto Serif 明朝", serif']) {
+    for (const v of [
+      'oklch(70% 0.1 200)',
+      '"Noto Serif 明朝", serif',
+      '"Noto Sans", system-ui',
+      `"Rock 'n' Roll", serif`,
+    ]) {
       expect(tokenValueOk(v), v).toBe(true);
     }
   });
@@ -45,6 +50,11 @@ describe('bridge parsing', () => {
       '1\rrem',
       'url(https://example.org/x)',
       'URL(#x)',
+      '/* x',
+      'x */',
+      '"Noto Sans, serif',
+      "'Noto Sans, serif",
+      `"a' "b'`,
     ];
     for (const v of hostile) expect(tokenValueOk(v), v).toBe(false);
     const tokens = Object.fromEntries(hostile.map((v, i) => [`--m-x-${i}`, v]));
