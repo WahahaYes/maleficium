@@ -87,8 +87,8 @@ pub(crate) fn option_origins(options: &[WidgetOption]) -> WidgetCsp {
 
 /// The origins `who` declares (an html folder's `widget.json` and its
 /// widgets' macro options, or a package's manifest): every origin checked
-/// again, each directive sorted and deduplicated. The one check every declaration passes, for the approval snapshot and
-/// `runtime.json` alike.
+/// again, each directive sorted and deduplicated. The one check every
+/// declaration passes, for the approval snapshot and `runtime.json` alike.
 pub(crate) fn declared_origins(
     who: &str,
     manifest: &WidgetCsp,
