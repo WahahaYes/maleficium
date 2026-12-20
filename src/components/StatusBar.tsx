@@ -15,7 +15,7 @@ import GppMaybeOutlinedIcon from '@mui/icons-material/GppMaybeOutlined';
 import HistoryIcon from '@mui/icons-material/History';
 import RestoreFromTrashIcon from '@mui/icons-material/RestoreFromTrash';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
-import type { CompilePhase } from '../hooks/useCompileRunner';
+import type { CompilePhase } from '../hooks/useCompile';
 import { WIDGETS_PANEL_PATH } from '../lib/widgets.view';
 
 /** Theme palette key a status colour is drawn from. */

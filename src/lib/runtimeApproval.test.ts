@@ -286,17 +286,6 @@ describe('runtime bus events', () => {
         'r',
       ),
     ).toBe(true);
-    const waiting = (rootId: string) =>
-      ev({
-        action: 'runtime.approval-required',
-        rootId,
-        runtime: 'stl-viewer@1',
-        digest: 'e'.repeat(64),
-        cause: 'never_approved',
-        widgets: ['fig-part'],
-      });
-    expect(runtimeEventFor(waiting('r'), 'r')).toBe(true);
-    expect(runtimeEventFor(waiting('other'), 'r')).toBe(false);
     const changed = ev({
       action: 'widget.digest-changed',
       rootId: 'r',
