@@ -8,11 +8,6 @@
 //! Raw bytes answer through `BlobRequest` and `blob` instead: the same
 //! op/params call, its result the bytes themselves rather than JSON.
 //!
-//! Out of scope on purpose: the two streaming compile runs (their child
-//! slot and window events stay in the Tauri adapter until the compile
-//! service owns them). The frontend reaches those through dedicated
-//! commands.
-
 use crate::Core;
 
 use maleficium_events::{
@@ -29,6 +24,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
 use crate::bundle::BundleExported;
+use crate::compile::{CancelOutcome, JobRecord, JobStarted};
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
 use crate::fs::FileStat;
@@ -62,6 +58,9 @@ macro_rules! params {
 
 params! {
     GrantProjectParams { root: String },
+    CompileStartParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    JobPollParams { job: String, wait_ms: Option<u64>, tail: Option<usize> },
+    JobCancelParams { job: String },
     CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
@@ -148,6 +147,9 @@ macro_rules! operations {
 
 operations! {
     GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
+    CompileStart via compile_start(CompileStartParams) -> JobStarted,
+    JobPoll via job_poll(JobPollParams) -> JobRecord,
+    JobCancel via job_cancel(JobCancelParams) -> CancelOutcome,
     CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
     PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
@@ -228,6 +230,25 @@ fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant
         path: canon.to_string_lossy().to_string(),
         root_id,
     })
+}
+
+fn compile_start(cx: &Core, p: CompileStartParams) -> Result<JobStarted, String> {
+    crate::compile::start(
+        cx,
+        &p.root_id,
+        &p.main_rel,
+        crate::compile::COMPILE_TIMEOUT_SECS,
+    )
+}
+
+/// Blocks up to `wait_ms` for a running job: adapters call it off their
+/// event loop.
+fn job_poll(cx: &Core, p: JobPollParams) -> Result<JobRecord, String> {
+    crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
+}
+
+fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<CancelOutcome, String> {
+    crate::compile::cancel(cx, &p.job)
 }
 
 fn compile_diagnostics(cx: &Core, p: CompileDiagnosticsParams) -> Result<Vec<Diagnostic>, String> {
@@ -509,6 +530,18 @@ pub fn typescript() -> String {
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         GrantProjectParams::decl(&cfg),
+        CompileStartParams::decl(&cfg),
+        JobPollParams::decl(&cfg),
+        JobCancelParams::decl(&cfg),
+        JobStarted::decl(&cfg),
+        CancelOutcome::decl(&cfg),
+        crate::compile::JobStatus::decl(&cfg),
+        crate::compile::Progress::decl(&cfg),
+        crate::widgets::poster::PosterCause::decl(&cfg),
+        crate::widgets::poster::PosterFailure::decl(&cfg),
+        crate::papers::PapersNotes::decl(&cfg),
+        crate::compile::CompileOutcome::decl(&cfg),
+        JobRecord::decl(&cfg),
         CompileDiagnosticsParams::decl(&cfg),
         PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
@@ -601,9 +634,9 @@ pub fn typescript() -> String {
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
+         import type { BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
          import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { Diagnostic, Finding, Outline } from './structure';\n",
+         import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");
