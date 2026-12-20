@@ -10,7 +10,9 @@ use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarning
 use maleficium_core::widget_approval::{
     Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
 };
-use maleficium_core::widgets::{self, Widget, WidgetList, WidgetRect};
+use maleficium_core::widgets::{
+    self, Contents, Measure, Meta, Paper, ReaderFlags, Widget, WidgetList, WidgetRect,
+};
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
 };
@@ -491,6 +493,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
+    reader_flags(c, cx, &bundles.join("reader-flags/folder"));
     framed(c, &bundles.join("html-origins"));
 
     // SOURCE_DATE_EPOCH (make test-papers sets it): a second compile and
@@ -585,27 +588,29 @@ fn framed(c: &mut Vec<String>, dir: &Path) {
 fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let out = out(cx, IP, "main.tex");
     let text = read(&out, "mfw");
-    check! {c, "sidecar header", text.lines().next() == Some("mfw 1"), text}
-    let records: Vec<Vec<&str>> = lines_of(&text, &["widget"])
-        .iter()
-        .map(|l| l.split('|').collect())
-        .collect();
-    check! {c, "sidecar lists six widgets", records.len() == 6, records.len()}
-    check! {c, "sidecar fields are complete", records.iter().all(|w| w.len() == 11), records}
-    let by_id: HashMap<&str, &Vec<&str>> = records.iter().map(|w| (w[1], w)).collect();
-    let mut ids: Vec<&str> = by_id.keys().copied().collect();
+    let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
+    let paper = Paper::parse(&text, Some(&pdf));
+    check! {c, "the sidecar and the pdf parse as one paper", paper.is_ok(), paper}
+    let records = paper.map(|p| p.widgets).unwrap_or_default();
+    let by_id: HashMap<&str, &Widget> = records.iter().map(|w| (w.id.as_str(), w)).collect();
     let mut want_ids: Vec<&str> = MAIN_IDS.split_whitespace().collect();
-    ids.sort();
+    check! {c, "the paper's widgets are the document's, in document order", records.iter().map(|w| w.id.as_str()).eq(want_ids.iter().copied()), records}
     want_ids.sort();
-    check! {c, "sidecar widget ids", ids == want_ids, ids}
-    let mut runtimes: Vec<&str> = records.iter().map(|w| w[3]).collect();
+    let mut runtimes: Vec<&str> = records
+        .iter()
+        .filter_map(|w| w.runtime.as_deref())
+        .collect();
     runtimes.sort();
-    check! {c, "sidecar runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
-    check! {c, "sidecar alts are non-empty", records.iter().all(|w| w.get(10).is_some_and(|a| !a.trim().is_empty())), records}
-    let float = |id: &str| by_id.get(id).map(|w| (w[4], w[5]));
-    check! {c, "post-caption float captures label and figure", float("fig-mesh") == Some(("fig:mesh", "1")), float("fig-mesh")}
-    check! {c, "pre-caption float stays honest", float("fig-clip") == Some(("", "")), float("fig-clip")}
-    check! {c, "widgets outside a captioned float record no label or figure", UNFLOATED.split_whitespace().all(|id| float(id) == Some(("", ""))), text}
+    check! {c, "the paper's runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
+    check! {c, "the paper's alts are non-empty", records.iter().all(|w| !w.alt.trim().is_empty()), records}
+    let float = |id: &str| {
+        by_id
+            .get(id)
+            .map(|w| (w.label.as_deref(), w.figure.as_deref()))
+    };
+    check! {c, "post-caption float captures label and figure", float("fig-mesh") == Some((Some("fig:mesh"), Some("1"))), float("fig-mesh")}
+    check! {c, "pre-caption float fills its label and figure", float("fig-clip") == Some((Some("fig:clip"), Some("2"))), float("fig-clip")}
+    check! {c, "widgets outside a captioned float record no label or figure", UNFLOATED.split_whitespace().all(|id| float(id) == Some((None, None))), text}
 
     let (named, links) = annotations(&out.with_extension("pdf"));
     let mut names: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
@@ -622,11 +627,11 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let wl = w.map(|l| l.widgets).unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
     let agrees = |x: &Widget| {
-        by_id.get(x.id.as_str()).is_some_and(|w| {
-            x.kind.name() == listed_type(w) && x.runtime.as_deref().unwrap_or("") == w[3]
-        })
+        by_id
+            .get(x.id.as_str())
+            .is_some_and(|w| x.kind == w.kind && x.runtime == w.runtime)
     };
-    check! {c, "widget list agrees with the sidecar on type and runtime", wl.iter().all(agrees), wl}
+    check! {c, "widget list agrees with the paper on type and runtime", wl.iter().all(agrees), wl}
     check! {c, "widget rects are the pdf annotation rects", wl.iter().all(|x| named.iter().any(|(id, r)| *id == x.id && same_rect(r, &x.rect))), wl}
     check! {c, "widget pages and rects are well-formed", wl.iter().all(|x| x.page >= 1 && x.rect.x0 < x.rect.x1 && x.rect.y0 < x.rect.y1), wl}
     let wby: HashMap<&str, &Widget> = wl.iter().map(|x| (x.id.as_str(), x)).collect();
@@ -672,6 +677,32 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     check! {c, "no interactive mark in the text", !txt.contains("Interactive version"), txt}
     check! {c, "table keeps the header and two rows", txt.contains("alpha") && txt.contains("beta"), txt}
     check! {c, "table drops rows past pdfrows", !txt.contains("gamma") && !txt.contains("delta"), txt}
+}
+
+/// reader-flags.tex: the paper records the last value of each flag and the
+/// head as written, and its bundle carries them.
+fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
+    let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"), None);
+    let want = (
+        ReaderFlags {
+            contents: Contents::Off,
+            measure: Measure::Wide,
+        },
+        Meta {
+            description: Some(r"Reader flags, \emph {checked}.".into()),
+            language: Some("de".into()),
+            canonical: Some(r"https://example.org/flags/?q=1\%".into()),
+        },
+    );
+    check! {c, "reader-flags: the paper records the last flags and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).unwrap_or_default())
+            .unwrap_or_default();
+    let page = std::fs::read_to_string(folder.join("index.html")).unwrap_or_default();
+    let head = page.contains("<html lang=\"de\">")
+        && page.contains("<meta name=\"description\" content=\"Reader flags, checked.\">")
+        && page.contains("<link rel=\"canonical\" href=\"https://example.org/flags/?q=1%\">");
+    check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide"}) && head, (&manifest["paper"], page.get(..600))}
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
