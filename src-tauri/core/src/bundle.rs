@@ -1934,7 +1934,7 @@ fn export_inner(
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
     }
     let (equations, doc_params) = (&compiled.equations, &compiled.params);
-    let owners = {
+    let mut owners = {
         use crate::param_owners::Runs;
         let runs: Vec<_> = list
             .widgets
@@ -1946,7 +1946,6 @@ fn export_inner(
             .collect();
         crate::param_owners::settle(&runs, doc_params)?
     };
-    let mut owners = owners;
     for why in &owners.warnings {
         plan.warn(BundleWarningKind::Runtime, why.clone());
     }
