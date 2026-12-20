@@ -5,6 +5,7 @@
 
 use crate::Core;
 use crate::runtimes::{self, RuntimeManifest};
+use crate::widget_approval::{MAX_BYTES, MAX_FILES};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
@@ -17,13 +18,13 @@ pub struct Validation {
     pub reference: String,
     pub path: String,
     pub manifest: Option<RuntimeManifest>,
-    pub errors: Vec<String>,
+    pub error: Option<String>,
 }
 
 impl Validation {
-    /// No errors: the package check passed.
+    /// No error: the package check passed.
     pub fn valid(&self) -> bool {
-        self.errors.is_empty()
+        self.error.is_none()
     }
 }
 
@@ -35,9 +36,9 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
             reference: reference.to_string(),
             path,
             manifest: None,
-            errors: vec![format!(
+            error: Some(format!(
                 "runtime `{reference}` is not <name>@<major> (or names a reserved runtime)"
-            )],
+            )),
         };
     }
     // A package extending a built-in is checked as the layered result.
@@ -48,7 +49,7 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
                 reference: reference.to_string(),
                 path,
                 manifest: None,
-                errors: vec![e],
+                error: Some(e),
             };
         }
     };
@@ -58,19 +59,16 @@ pub fn validate_files(reference: &str, files: &BTreeMap<String, Vec<u8>>) -> Val
             reference: reference.to_string(),
             path,
             manifest: Some(m),
-            errors: Vec::new(),
+            error: None,
         },
         Err(e) => Validation {
             reference: reference.to_string(),
             path,
             manifest: None,
-            errors: vec![e],
+            error: Some(e),
         },
     }
 }
-
-const MAX_PACKAGE_FILES: usize = 4096;
-const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Read a package folder into the files map the checks take: regular
 /// files only, no symlinks, the walk capped like an installed package.
@@ -97,17 +95,14 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
                 // Read through the cap, not the stat: a file may grow between.
                 let mut bytes = Vec::new();
                 std::fs::File::open(&p)
-                    .and_then(|f| {
-                        f.take(MAX_PACKAGE_BYTES - total + 1)
-                            .read_to_end(&mut bytes)
-                    })
+                    .and_then(|f| f.take(MAX_BYTES - total + 1).read_to_end(&mut bytes))
                     .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
                 total += bytes.len() as u64;
-                if total > MAX_PACKAGE_BYTES {
+                if total > MAX_BYTES {
                     return Err("the package is larger than 64 MiB".to_string());
                 }
                 files.insert(rel, bytes);
-                if files.len() > MAX_PACKAGE_FILES {
+                if files.len() > MAX_FILES {
                     return Err("the package holds more than 4096 files".to_string());
                 }
             }
@@ -191,7 +186,7 @@ pub struct Installed {
 }
 
 /// Copy the package folder `from` (absolute) into the project as
-/// `runtimes/<ref>/`. Only a package that validates (no errors) installs,
+/// `runtimes/<ref>/`. Only a package that validates (no error) installs,
 /// and a different copy already in the project is replaced only with
 /// `replace`. Installing is copying reviewed files, not approving them:
 /// the runtime runs only once the user approves its digest in the app.
@@ -220,7 +215,7 @@ pub fn install(
     if !v.valid() {
         return Err(format!(
             "runtime {reference} does not validate, so it is not installed: {}",
-            v.errors.join("; ")
+            v.error.unwrap_or_default()
         ));
     }
     let runtimes_dir = Utf8UnixPath::new(runtimes::RUNTIMES_DIR);
@@ -436,7 +431,7 @@ mod tests {
         let sample = read_package(&sample_dir("caption-overlay@1")).unwrap();
         write_package(&root.join("runtimes/caption-overlay@1"), &sample);
         let v = validate_project(cx, "author", "caption-overlay@1").unwrap();
-        assert!(v.valid(), "{:?}", v.errors);
+        assert!(v.valid(), "{:?}", v.error);
         assert!(v.path.ends_with("caption-overlay@1"));
         let missing = validate_project(cx, "author", "nope@1").unwrap_err();
         assert!(missing.contains("not installed"), "{missing}");
@@ -537,7 +532,7 @@ mod tests {
     #[test]
     fn validate_dir_reads_a_folder_in_place() {
         let v = validate_dir("caption-overlay@1", &sample_dir("caption-overlay@1")).unwrap();
-        assert!(v.valid(), "{:?}", v.errors);
+        assert!(v.valid(), "{:?}", v.error);
         let missing = validate_dir("gone@1", &sample_dir("gone@1")).unwrap_err();
         assert!(missing.contains("nothing to validate"), "{missing}");
     }

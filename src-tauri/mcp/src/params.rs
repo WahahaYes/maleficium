@@ -740,7 +740,8 @@ pub(crate) struct RuntimeValidateOut {
     pub(crate) reference: String,
     pub(crate) path: String,
     pub(crate) valid: bool,
-    pub(crate) errors: Vec<String>,
+    /// Why the package does not validate; absent when it does.
+    pub(crate) error: Option<String>,
     pub(crate) manifest: Option<serde_json::Value>,
 }
 

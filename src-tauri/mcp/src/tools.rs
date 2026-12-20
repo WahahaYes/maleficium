@@ -607,7 +607,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest, entry and vendored files, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes, installs or approves: runtime_install copies a package that validates, and the user reviews and approves it in the app (View > Widgets).",
+        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest and entry, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes, installs or approves: runtime_install copies a package that validates, and the user reviews and approves it in the app (View > Widgets).",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -639,7 +639,7 @@ impl Maleficium {
                 reference: v.reference,
                 path: v.path,
                 valid,
-                errors: v.errors,
+                error: v.error,
                 manifest: v
                     .manifest
                     .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
