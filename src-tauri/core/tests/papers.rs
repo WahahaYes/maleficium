@@ -199,7 +199,7 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
         id,
         path(rel),
         compile::COMPILE_TIMEOUT_SECS,
-        compile::Actor::User,
+        maleficium_events::Actor::User,
     )
     .unwrap_or_else(|e| panic!("{rel}: {e}"))
     .job;

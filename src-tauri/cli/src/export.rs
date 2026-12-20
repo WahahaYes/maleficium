@@ -81,7 +81,7 @@ pub(crate) fn export_cli(
         root_id,
         main_rel,
         COMPILE_TIMEOUT_SECS,
-        compile::Actor::Agent,
+        maleficium_events::Actor::Agent,
     )
     .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?
     .job;

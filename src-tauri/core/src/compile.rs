@@ -18,8 +18,7 @@ use maleficium_structure::{
     CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
 };
 
-pub use maleficium_events::Actor;
-use maleficium_events::{BusEvent, CompileFailure, CompileLine};
+use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
 
 use super::engine;
 use crate::papers::{self, PapersNotes, Pass, Rerun};

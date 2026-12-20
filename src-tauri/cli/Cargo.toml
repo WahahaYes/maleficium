@@ -17,6 +17,7 @@ path = "src/bin/maleficium-cli.rs"
 
 [dependencies]
 maleficium-core = { path = "../core" }
+maleficium-events = { path = "../events" }
 maleficium-mcp = { path = "../mcp" }
 anyhow = "1.0.104"
 serde_json = "1.0.151"
