@@ -148,7 +148,7 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 }
 ```
 
-It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs, and anything that runs script are refused with a warning.
+It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
 The theme tokens on those two selectors also reach every widget and the posters Maleficium renders. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Give colours as hex, `rgb()` or `hsl()`; a value the theme does not allow is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF changes only in posters Maleficium renders.
 

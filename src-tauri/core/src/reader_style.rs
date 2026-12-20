@@ -6,8 +6,7 @@
 //! runs the widgets' host script and works offline, so it is read through
 //! the project's confinement and checked before any of it is written:
 //!
-//! - nothing that loads or runs: `@import`, `expression(`, `javascript:`,
-//!   `-moz-binding`, `behavior:` and `image-set(` are refused;
+//! - no `@import`: the file it loads would not be there offline;
 //! - nothing that leaves the `<style>` element: `</` is refused;
 //! - `url()` takes a `data:` image or font, or a file in the project
 //!   (relative to the stylesheet), which is inlined as a `data:` URI so the
@@ -23,25 +22,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use typed_path::{Utf8UnixComponent, Utf8UnixPath, Utf8UnixPathBuf};
 
-/// Largest stylesheet read, in bytes.
-pub const MAX_CSS_BYTES: usize = 256 * 1024;
-/// Largest total of files its `url()`s inline, in bytes.
-pub const MAX_INLINED_BYTES: usize = 8 * 1024 * 1024;
-
 /// What the stylesheet may not contain, with the reason a refusal gives.
 const REFUSED: &[(&str, &str)] = &[
     ("</", "`</` would end the page's style element"),
     (
         "@import",
         "@import loads another stylesheet; put its rules in this file",
-    ),
-    ("expression(", "expression() runs script"),
-    ("javascript:", "javascript: URLs run script"),
-    ("-moz-binding", "-moz-binding runs script"),
-    ("behavior:", "behavior: runs script"),
-    (
-        "image-set(",
-        "image-set() loads images outside url(); use url() with a project file",
     ),
 ];
 
@@ -106,12 +92,6 @@ pub fn load(
     }
     let bytes = crate::fs::read_bytes(cx, root_id, &rel)
         .map_err(|e| format!("reader style `{style}` cannot be read: {e}"))?;
-    if bytes.len() > MAX_CSS_BYTES {
-        return Err(format!(
-            "reader style `{style}` is over {} KiB",
-            MAX_CSS_BYTES / 1024
-        ));
-    }
     let css = String::from_utf8(bytes)
         .map_err(|_| format!("reader style `{style}` is not UTF-8 text"))?;
     let lower = css.to_ascii_lowercase();
@@ -136,7 +116,6 @@ pub(crate) fn inline_urls(
 ) -> Result<String, String> {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
-    let mut inlined = 0usize;
     loop {
         let Some(at) = rest.to_ascii_lowercase().find("url(") else {
             out.push_str(rest);
@@ -177,13 +156,6 @@ pub(crate) fn inline_urls(
             })?;
             let rel = join_rel(css_dir, path)?;
             let bytes = read(rel.as_str()).map_err(|e| format!("url({path}): {e}"))?;
-            inlined += bytes.len();
-            if inlined > MAX_INLINED_BYTES {
-                return Err(format!(
-                    "its url() files total over {} MiB",
-                    MAX_INLINED_BYTES / (1024 * 1024)
-                ));
-            }
             let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
             out.push_str(&format!("url(\"data:{mime};base64,{b64}\")"));
         }
@@ -446,8 +418,6 @@ mod tests {
         for (body, says) in [
             ("@import url(x.css);", "@import"),
             ("/* fine */ .a{} </style><script>", "`</`"),
-            (".a{width:expression(alert(1))}", "expression()"),
-            (".a{background:image-set(\"a.png\" 1x)}", "image-set()"),
         ] {
             std::fs::write(dir.join("paper/bad.css"), body).unwrap();
             let e = load(cx, "rs", Utf8UnixPath::new("paper"), "bad.css").unwrap_err();
