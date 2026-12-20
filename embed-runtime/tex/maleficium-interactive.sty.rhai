@@ -21,6 +21,7 @@
 //                       verbatim and dropped (custom: any runtime's widget)
 //   \maleficiumtheme, \maleficiumsetup,
 //   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
+//   \maleficiumpdflink,
 //   \maleficiumdescription, \maleficiumlanguage,
 //   \maleficiumcanonical   no output (the PDF compile records them in the
 //                       sidecar; the article never shows them)
@@ -63,6 +64,7 @@ DefMacro("\\maleficiumsetup Semiverbatim", |x| "");
 DefMacro("\\maleficiumreaderstyle Semiverbatim", |x| "");
 DefMacro("\\maleficiumcontents Semiverbatim", |x| "");
 DefMacro("\\maleficiummeasure Semiverbatim", |x| "");
+DefMacro("\\maleficiumpdflink Semiverbatim", |x| "");
 DefMacro("\\maleficiumdescription Semiverbatim", |x| "");
 DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");

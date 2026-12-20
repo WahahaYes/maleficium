@@ -25,6 +25,7 @@
 %   \maleficiumtheme{house}                    % optional; house is default
 %   \maleficiumcontents{top}                   % optional: left (default), margin, top, inline or off
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
+%   \maleficiumpdflink{top}                    % optional: off (default), top or end
 %   \maleficiumdescription{...}               % optional: the reader page's description;
 %                                              %   the abstract by default
 %   \maleficiumlanguage{en}                    % optional: the reader page's language tag
@@ -72,6 +73,7 @@
 % Reader and head lines (also written at the end of the document):
 %   reader|contents|<left|margin|top|inline|off>
 %   reader|measure|<narrow|default|wide|full>
+%   reader|pdflink|<off|top|end>
 %   meta|description|<text>       each only when the document gives it:
 %   meta|language|<tag>           the description as plain text, the others
 %   meta|canonical|<url>          detokenized; in every meta line a # comes
@@ -144,6 +146,7 @@
 \def\mfw@theme{house}
 \def\mfw@contents{left}
 \def\mfw@measure{default}
+\def\mfw@pdflink{off}
 \def\mfw@floatlabel{}
 \newwrite\mfw@sidecar
 \newif\ifmfw@sidecar@open
@@ -246,6 +249,16 @@
     \PackageError{maleficium-interactive}%
       {Measure flag `#1' must be narrow, default, wide or full}%
       {Pass \protect\maleficiummeasure{narrow}, \protect\maleficiummeasure{default}, \protect\maleficiummeasure{wide} or \protect\maleficiummeasure{full}.}%
+  }%
+}
+\newcommand{\maleficiumpdflink}[1]{%
+  \def\mfw@flag{#1}%
+  \mfw@ifin{\mfw@flag}{off,top,end}{%
+    \gdef\mfw@pdflink{#1}%
+  }{%
+    \PackageError{maleficium-interactive}%
+      {PDF link flag `#1' must be off, top or end}%
+      {Pass \protect\maleficiumpdflink{off}, \protect\maleficiumpdflink{top} or \protect\maleficiumpdflink{end}.}%
   }%
 }
 
@@ -1466,6 +1479,7 @@
   \mfw@open@sidecar
   \immediate\write\mfw@sidecar{reader|contents|\mfw@contents}%
   \immediate\write\mfw@sidecar{reader|measure|\mfw@measure}%
+  \immediate\write\mfw@sidecar{reader|pdflink|\mfw@pdflink}%
   \mfw@meta{description}\mfw@m@description
   \mfw@meta{language}\mfw@m@language
   \mfw@meta{canonical}\mfw@m@canonical
