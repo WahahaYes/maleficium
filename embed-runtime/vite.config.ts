@@ -39,6 +39,58 @@ export function kitSources(dir: string): Map<string, string> {
 
 const KIT_EXTERNAL = 'mkit:';
 
+/** The folder of the npm package a bundled module id belongs to, if any. */
+function packageDir(id: string): string | null {
+  const at = id.lastIndexOf('/node_modules/');
+  if (at < 0) return null;
+  const rest = id.slice(at + '/node_modules/'.length).split('/');
+  const depth = rest[0].startsWith('@') ? 2 : 1;
+  return id.slice(0, at) + '/node_modules/' + rest.slice(0, depth).join('/');
+}
+
+/** The licence notice of every npm package bundled into a chunk, appended
+ *  after it as one legal comment: each package's name, version, licence
+ *  and licence file. */
+function notices(): Plugin {
+  return {
+    name: 'third-party-notices',
+    generateBundle(_o, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        const dirs = new Set(
+          chunk.moduleIds.map((id) => packageDir(id)).filter((d): d is string => d !== null),
+        );
+        const entries = new Map<string, string>();
+        for (const dir of dirs) {
+          const pkg = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8')) as {
+            name: string;
+            version: string;
+            license?: string;
+          };
+          const file = readdirSync(dir)
+            .filter((f) => /^licen[cs]e(\.(md|txt))?$/i.test(f))
+            .sort()[0];
+          const text = file
+            ? readFileSync(`${dir}/${file}`, 'utf8').replace(/\r\n?/g, '\n').trim()
+            : '';
+          entries.set(
+            `${pkg.name}@${pkg.version}`,
+            `${pkg.name} ${pkg.version} (${pkg.license ?? 'no licence named'})\n\n${text}`,
+          );
+        }
+        if (!entries.size) continue;
+        const body = [...entries.keys()]
+          .sort()
+          .map((k) => entries.get(k))
+          .join('\n\n')
+          .split('*/')
+          .join('* /');
+        chunk.code += `\n/*! Third-party code bundled here:\n\n${body}\n*/\n`;
+      }
+    },
+  };
+}
+
 /** An import of another kit module stays external: it is `mkit.<name>` at run time. */
 function kitExternals(self: string, sources: Map<string, string>): Plugin {
   const entries = new Map([...sources].map(([n, f]) => [f, n]));
@@ -68,7 +120,7 @@ export async function buildKitModules(dir: string): Promise<Map<string, string>>
     const result = await build({
       configFile: false,
       logLevel: 'silent',
-      plugins: [kitExternals(name, sources)],
+      plugins: [kitExternals(name, sources), notices()],
       // Some vendored code (plotly.js) names Node's `global`.
       define: { global: 'globalThis' },
       build: {
@@ -150,7 +202,7 @@ export async function buildRuntimePackage(runtime: string): Promise<Map<string, 
     const result = await build({
       configFile: false,
       logLevel: 'silent',
-      plugins: [runtimeKit(runtime)],
+      plugins: [runtimeKit(runtime), notices()],
       // Some vendored code (plotly.js) names Node's `global`.
       define: { global: 'globalThis' },
       build: {
