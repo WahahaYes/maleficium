@@ -344,6 +344,11 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
     );
     // End: the slot closes the article.
     assert!(h.ends_with(&format!("{PDF_LINK_SLOT}</article>")), "{h}");
+    // An author's own `.m-pdf-link` goes: the slot is the only one.
+    let forged = html.replace("<p>Hi.</p>", &format!("<p>Hi.</p>{PDF_LINK_SLOT}"));
+    let (h, _) = post_process(&forged, &[], ContentsAt::AfterAbstract, PdfLink::End);
+    assert_eq!(h.matches("m-pdf-link").count(), 1, "{h}");
+    assert!(h.ends_with(&format!("{PDF_LINK_SLOT}</article>")), "{h}");
 }
 
 #[test]

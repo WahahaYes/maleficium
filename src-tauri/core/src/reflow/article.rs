@@ -425,6 +425,9 @@ fn post_process(
             article.append_html(nav);
         }
     }
+    // The slot is the only `.m-pdf-link`: the author's own never takes the
+    // link's place.
+    doc.select("article.ltx_document .m-pdf-link").remove();
     // Top: right under the title block, so before the abstract and a top
     // list.
     if pdf_link == PdfLink::Top {
