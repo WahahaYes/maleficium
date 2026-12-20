@@ -10,7 +10,6 @@
 
 pub mod layer;
 pub mod origins;
-pub mod scan;
 pub use layer::layered;
 
 use crate::widgets::{Widget, WidgetCsp, WidgetSource};
@@ -87,7 +86,7 @@ const SAMPLES_DIR: &str = "samples/";
 
 /// Metadata every package may carry, whatever its manifest says: the
 /// manifest, the top-level readme and licence, and the samples. Never folded
-/// into the widget, so the scanner skips exactly these.
+/// into the widget.
 pub fn is_package_metadata(path: &str) -> bool {
     matches!(path, MANIFEST | "README.md" | "LICENSE") || path.starts_with(SAMPLES_DIR)
 }
@@ -503,15 +502,6 @@ impl RuntimeManifest {
             .iter()
             .find(|(_, r)| r.primary)
             .map_or("", |(k, _)| k.as_str())
-    }
-
-    /// Every file a vendored entry names, its licence file included.
-    pub fn vendored_files(&self) -> BTreeSet<String> {
-        self.vendored
-            .iter()
-            .flat_map(|v| v.files.iter().chain(std::iter::once(&v.license_file)))
-            .cloned()
-            .collect()
     }
 
     /// Package files that are metadata, never folded: [`is_package_metadata`]

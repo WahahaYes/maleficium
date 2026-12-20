@@ -55,7 +55,6 @@ import {
 
 const singleFile = arg('--single');
 const customProof = arg('--custom-proof');
-const customProofBad = arg('--custom-proof-bad');
 const kitSingle = arg('--kit-single');
 const kitFolder = arg('--kit-folder');
 const paramsSingle = arg('--params-single');
@@ -1333,53 +1332,6 @@ if (extendsProof) {
   check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
   await ctx.close();
   site.server.close();
-}
-
-// ---- custom runtimes, red: a scan-failed runtime is poster-only ----
-// --custom-proof-bad points at the runtime-bad paper's single-file bundle
-// (tests/papers.rs): bad-cdn@1 invalid and poster-only, no custom runtime
-// listed. The scan error can never be approved: the page mounts no frame for
-// it, shows the note, and reports no CSP violation.
-if (customProofBad) {
-  const badManifest = manifestOf(readFileSync(customProofBad, 'utf8'));
-  const badW = badManifest.widgets.find((w) => w.runtime === 'bad-cdn@1') ?? {};
-  check(
-    'bad-cdn proof: no custom runtime listed, the scan-failed widget falls back to runtime-invalid',
-    Object.values(badManifest.runtimes ?? {}).every((e) => e.builtin === true) &&
-      badW.fallback === 'runtime-invalid',
-    badManifest.widgets
-      .map((w) => `${w.id}:${w.runtime ?? w.type}=${w.fallback ?? 'live'}`)
-      .join(','),
-  );
-  const bad = await host(join(customProofBad, '..'), customProofBad);
-  const { ctx: bctx, page: bpage } = await opened(`${bad.origin}/`);
-  const bs = await settledOrPoster(bpage);
-  check('bad-cdn proof: the page settles with every widget live or poster-only', !!bs);
-  const bst = await bpage.evaluate((id) => {
-    const fig = document.querySelector(`figure[data-widget="${id}"]`);
-    return {
-      state: fig?.dataset.state ?? null,
-      frames: fig?.querySelectorAll(':scope iframe').length ?? null,
-      posterShown:
-        fig == null ? null : getComputedStyle(fig.querySelector('.poster')).display !== 'none',
-      note: fig?.querySelector('.m-widget-note')?.textContent?.trim() ?? null,
-    };
-  }, badW.id);
-  check(
-    'bad-cdn proof: the invalid runtime mounts no frame, keeps its poster, and says validation failed',
-    bst.state === 'poster-only' &&
-      bst.frames === 0 &&
-      bst.posterShown === true &&
-      bst.note?.includes('bad-cdn@1') &&
-      bst.note?.includes('did not pass validation'),
-    JSON.stringify(bst),
-  );
-  check(
-    'bad-cdn proof: the reader CSP is the single-file policy with no violations',
-    bs?.csp === SINGLE_CSP && (await violations(bpage)).length === 0,
-    JSON.stringify([bs?.csp?.slice(0, 60), await violations(bpage)]),
-  );
-  await bctx.close();
 }
 
 // ---- scripts off: the posters and captions stay ----

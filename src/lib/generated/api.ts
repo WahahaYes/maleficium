@@ -243,11 +243,7 @@ players: Array<string>,
 /**
  * The widgets of the document that use it, in document order.
  */
-widgets: Array<string>, 
-/**
- * The static scan's warnings (`<file>:<line>: <message>`).
- */
-warnings: Array<string>, };
+widgets: Array<string>, };
 
 export type WidgetApproved = { 
 /**

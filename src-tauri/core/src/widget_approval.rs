@@ -113,8 +113,6 @@ pub struct RuntimeInfo {
     pub players: Vec<String>,
     /// The widgets of the document that use it, in document order.
     pub widgets: Vec<String>,
-    /// The static scan's warnings (`<file>:<line>: <message>`).
-    pub warnings: Vec<String>,
 }
 
 /// Not approved: a normal result (never a tool error) that tells an agent
@@ -795,8 +793,6 @@ pub struct RuntimeSnapshot {
     pub manifest: Option<RuntimeManifest>,
     /// Why the package is invalid (never approvable), if it is.
     pub invalid: Option<String>,
-    /// The static scan's warnings, `<file>:<line>: <message>`.
-    pub warnings: Vec<String>,
 }
 
 /// The message of a runtime folder that is not there.
@@ -829,12 +825,11 @@ fn invalid_snapshot(dir: PathBuf, path: Utf8UnixPathBuf, why: String) -> Runtime
         digest: digest(&BTreeMap::new(), &WidgetCsp::default()),
         manifest: None,
         invalid: Some(why),
-        warnings: Vec::new(),
     }
 }
 
 /// Read runtime `reference` of the project once: `runtimes/<ref>` (the
-/// confined walk, then the package check and the static scan) or an html
+/// confined walk, then the package check) or an html
 /// folder ([`snapshot_html`]). `macro_origins` are the origins its widgets'
 /// own options declare (an html folder's only). `Err` only when it is not
 /// there; one that cannot be read or does not pass is a snapshot with
@@ -882,43 +877,26 @@ pub fn snapshot_runtime(
     if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total, RUNTIME_FOLDER) {
         return Ok(invalid(dir, e));
     }
-    // A package extending a built-in runs, is scanned, folded and approved
-    // as the layered result.
+    // A package extending a built-in runs, is folded and approved as the
+    // layered result.
     let files = match crate::runtimes::layered(reference, &files) {
         Ok(Some(l)) => l,
         Ok(None) => files,
         Err(e) => return Ok(invalid_snapshot(dir, path.clone(), e)),
     };
-    let (manifest, mut invalid_msg, mut warnings) =
-        match crate::runtimes::check_package(reference, &files) {
-            Ok(m) => (Some(m), None, Vec::new()),
-            Err(e) => (None, Some(e), Vec::new()),
-        };
+    let (manifest, invalid) = match crate::runtimes::check_package(reference, &files) {
+        Ok(m) => (Some(m), None),
+        Err(e) => (None, Some(e)),
+    };
     let none = WidgetCsp::default();
     let digest = digest(&files, manifest.as_ref().map_or(&none, |m| &m.origins));
-    if let Some(m) = &manifest {
-        let vendored: std::collections::BTreeSet<String> = m.vendored_files();
-        let report = crate::runtimes::scan::scan(&files, &vendored, m.capabilities.wasm);
-        let line =
-            |f: &crate::runtimes::scan::Finding| format!("{}:{}: {}", f.file, f.line, f.message);
-        if let Some(first) = report.errors.first() {
-            invalid_msg = Some(format!("runtime {reference}: {}", line(first)));
-        }
-        warnings = report.warnings.iter().map(line).collect();
-    }
-    let manifest = if invalid_msg.is_some() {
-        None
-    } else {
-        manifest
-    };
     Ok(RuntimeSnapshot {
         dir,
         path,
         files,
         digest,
         manifest,
-        invalid: invalid_msg,
-        warnings,
+        invalid,
     })
 }
 
@@ -992,7 +970,6 @@ fn snapshot_html(
             digest,
             manifest: Some(m),
             invalid: None,
-            warnings: Vec::new(),
         }),
         Err(e) => Ok(invalid_snapshot(dir, path, e)),
     }
@@ -1020,12 +997,7 @@ fn vendored_ids(m: &RuntimeManifest) -> Vec<VendoredId> {
     v
 }
 
-fn runtime_info(
-    reference: &str,
-    m: &RuntimeManifest,
-    widgets: &[String],
-    warnings: &[String],
-) -> RuntimeInfo {
+fn runtime_info(reference: &str, m: &RuntimeManifest, widgets: &[String]) -> RuntimeInfo {
     RuntimeInfo {
         reference: reference.to_string(),
         version: m.version.clone(),
@@ -1042,7 +1014,6 @@ fn runtime_info(
             .map(|p| p.name().to_string())
             .collect(),
         widgets: widgets.to_vec(),
-        warnings: warnings.to_vec(),
     }
 }
 
@@ -1058,7 +1029,7 @@ fn judge_runtime(
     widgets: &[String],
 ) -> WidgetApprovalStatus {
     let auto = store.auto_approve;
-    let info = runtime_info(reference, m, widgets, &snap.warnings);
+    let info = runtime_info(reference, m, widgets);
     let first = widgets.first().cloned().unwrap_or_default();
     let rec = store.runtimes.get(reference);
     let approved = |via: ApprovedVia| {
