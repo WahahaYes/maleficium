@@ -28,7 +28,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## runtime.json
 
-The manifest names the runtime, the source files it accepts, its options, and what else it uses. Built-ins and packages share one manifest. Unknown fields are refused. The parser and its checks (name shape, reserved option keys, option and param rules) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`). The fields:
+The manifest names the runtime, the source files it accepts, its options, and what else it uses. Built-ins and packages share one manifest. Unknown fields are refused. The parser and its checks (name shape, reserved option keys, option and param rules) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`); its JSON Schema, generated from that code, is [`embed-runtime/schemas/runtime.schema.json`](../embed-runtime/schemas/runtime.schema.json). The fields:
 
 - `name`: matches the folder before `@`. `version`: free text, shown in review.
 - `title`, `description`, `authors`, and an optional `license`, free text, shown in review and in the exported page's licence block.
