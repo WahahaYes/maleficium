@@ -7,7 +7,6 @@ import type {
   CompilePhase,
   FetchOutcome,
   LineSignal,
-  MissingDependency,
   MissingReason,
   Severity,
 } from './structure';
@@ -47,8 +46,6 @@ export type ArticleWidgetState = "ready" | "error" | "poster-only" | "approval-r
 export type CompileStream = "stdout" | "stderr" | "status";
 
 export type CompileLine = { stream: CompileStream, text: string, signal?: LineSignal, };
-
-export type CompileReport = { pdfUrl: string | null, failure: CompileFailure | null, missing: MissingDependency | null, message: string, approvals: Array<BusEvent>, };
 
 export type ZoomKind = "fit-width" | "fit-page" | "percent";
 
@@ -102,7 +99,7 @@ path: string, line: number,
 /**
  * A change that removes the need, when one exists.
  */
-suggestion?: string, } | { "action": "compile.precheck-failed", target: string, error: string, } | { "action": "precheck.panel-shown", target: string, count: number, via: PrecheckPanelVia, } | { "action": "precheck.panel-dismissed", dontShowAgain: boolean, } | { "action": "precheck.popup-setting", on: boolean, } | { "action": "compile.phase", phase: CompilePhase, detail?: string, } | { "action": "compile.fetch", file: string, outcome: FetchOutcome, } | { "action": "compile.missing", target: string, file: string | null, reason: MissingReason, } | { "action": "index.open", files: number, ms: number, } | { "action": "index.failed", root: string, error: string, } | { "action": "compile.engine-line", stream: CompileStream, } | { "action": "compile.progress", target: string, elapsedMs: number, } | { "action": "compile.finish", target: string, ok: boolean, ms: number, pdfUrl?: string, reason?: CompileFailure, } | { "action": "compile.problem", rootId: string | null, 
+suggestion?: string, } | { "action": "precheck.panel-shown", target: string, count: number, via: PrecheckPanelVia, } | { "action": "precheck.panel-dismissed", dontShowAgain: boolean, } | { "action": "precheck.popup-setting", on: boolean, } | { "action": "compile.phase", phase: CompilePhase, detail?: string, } | { "action": "compile.fetch", file: string, outcome: FetchOutcome, } | { "action": "compile.missing", target: string, file: string | null, reason: MissingReason, } | { "action": "index.open", files: number, ms: number, } | { "action": "index.failed", root: string, error: string, } | { "action": "compile.engine-line", stream: CompileStream, } | { "action": "compile.finish", target: string, ok: boolean, ms: number, pdfUrl?: string, reason?: CompileFailure, } | { "action": "compile.problem", rootId: string | null, 
 /**
  * Root-relative source path; `None` when `external`.
  */

@@ -6,7 +6,7 @@
 //! fs, no process, no Tauri.
 
 use maleficium_structure::{
-    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
+    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingReason,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::{Config, TS};
@@ -159,8 +159,8 @@ pub enum CompileStream {
     Status,
 }
 
-/// One line of a running compile, as the desktop backend streams it, with
-/// what the line says when it says something typed.
+/// One line of a running compile, with what the line says when it says
+/// something typed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 pub struct CompileLine {
     pub stream: CompileStream,
@@ -168,22 +168,6 @@ pub struct CompileLine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub signal: Option<LineSignal>,
-}
-
-/// How a desktop compile ended. `pdfUrl` is set on success; `failure` says
-/// why there is none. `missing` names the dependency the run lacked, and is
-/// also set beside a pdf when the pinned bundle changed under it. `message`
-/// is the human-readable failure, empty on success. `approvals` are the
-/// `runtime.approval-required` events of the custom runtimes the compile
-/// found waiting for the user, for the window to publish on its bus.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct CompileReport {
-    pub pdf_url: Option<String>,
-    pub failure: Option<CompileFailure>,
-    pub missing: Option<MissingDependency>,
-    pub message: String,
-    pub approvals: Vec<BusEvent>,
 }
 
 /// How the preview sizes pages.
@@ -443,9 +427,6 @@ pub enum AppEvent {
         #[serde(flatten)]
         finding: Finding,
     },
-    /// The pre-compile checks could not run; the compile goes ahead.
-    #[serde(rename = "compile.precheck-failed")]
-    CompilePrecheckFailed { target: String, error: String },
     /// The pre-compile panel opened over `count` findings for `target`.
     #[serde(rename = "precheck.panel-shown")]
     PrecheckPanelShown {
@@ -485,8 +466,6 @@ pub enum AppEvent {
     IndexFailed { root: String, error: String },
     #[serde(rename = "compile.engine-line")]
     CompileEngineLine { stream: CompileStream },
-    #[serde(rename = "compile.progress")]
-    CompileProgress { target: String, elapsed_ms: u64 },
     #[serde(rename = "compile.finish")]
     CompileFinish {
         target: String,
@@ -816,7 +795,6 @@ pub fn typescript() -> String {
         ArticleWidgetState::decl(&cfg),
         CompileStream::decl(&cfg),
         CompileLine::decl(&cfg),
-        CompileReport::decl(&cfg),
         ZoomKind::decl(&cfg),
         ExportKind::decl(&cfg),
         WidgetApprovalCause::decl(&cfg),
@@ -835,7 +813,7 @@ pub fn typescript() -> String {
         "// Generated from src-tauri/events (maleficium-events). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type {\n  CheckKind,\n  CompilePhase,\n  FetchOutcome,\n  LineSignal,\n  MissingDependency,\n  MissingReason,\n  Severity,\n} from './structure';\n",
+         import type {\n  CheckKind,\n  CompilePhase,\n  FetchOutcome,\n  LineSignal,\n  MissingReason,\n  Severity,\n} from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");
