@@ -126,9 +126,10 @@ def tree(root):
     return out
 
 # Auto-posters for the built-ins: drop their explicit poster= in this copy.
+# vid-still keeps its own: a video with no at= has no frame to auto-poster.
 tex = os.path.join(ROOT, "posters.tex")
 source = open(tex).read()
-stripped = re.sub(r"(\\interactiveruntime\[runtime=(?:model|chart|youtube|plotly|video)@1, )poster=figures/[a-z.]+, ",
+stripped = re.sub(r"(\\interactiveruntime\[runtime=(?:model|chart|youtube|plotly|video)@1, )poster=figures/[a-z.]+, (?![^\n]*id=vid-still)",
                   r"\1", source)
 open(tex, "w").write(stripped)
 check("the built-ins give no poster= in the copy",
