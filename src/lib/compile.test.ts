@@ -5,8 +5,9 @@ import {
   describeFinding,
   describeMissing,
   failureLine,
-  type CompileResult,
+  refusedOutcome,
 } from './compile';
+import type { CompileOutcome } from './generated/api';
 import type { MissingReason } from './generated/structure';
 
 const REASONS: MissingReason[] = [
@@ -89,13 +90,8 @@ describe('describeFinding', () => {
 });
 
 describe('compileLogText and failureLine', () => {
-  const run = (over: Partial<CompileResult>): CompileResult => ({
-    ok: false,
-    pdfUrl: null,
-    log: '',
-    failure: 'engine-error',
-    missing: null,
-    approvals: [],
+  const run = (over: Partial<CompileOutcome>): CompileOutcome => ({
+    ...refusedOutcome(''),
     ...over,
   });
   const SENTENCE =
@@ -103,7 +99,7 @@ describe('compileLogText and failureLine', () => {
 
   it('says a missing package once when the log already carries the sentence', () => {
     const r = run({
-      log: SENTENCE,
+      message: SENTENCE,
       missing: { file: 'maleficium-interactive.sty', reason: 'not-in-bundle' },
     });
     expect(compileLogText(r, 'main.tex')).toBe(SENTENCE);
@@ -112,7 +108,7 @@ describe('compileLogText and failureLine', () => {
 
   it('leads a failed log that lacks the sentence with it', () => {
     const r = run({
-      log: 'bundled tectonic failed: no network',
+      message: 'bundled tectonic failed: no network',
       missing: { file: 'booktabs.sty', reason: 'not-cached' },
     });
     expect(compileLogText(r, 'main.tex')).toBe(
@@ -122,15 +118,15 @@ describe('compileLogText and failureLine', () => {
   });
 
   it('shows the log alone when nothing is missing', () => {
-    const r = run({ log: 'bundled tectonic failed: boom' });
+    const r = run({ message: 'bundled tectonic failed: boom' });
     expect(compileLogText(r, 'main.tex')).toBe('bundled tectonic failed: boom');
     expect(failureLine(r)).toBe('bundled tectonic failed: boom');
   });
 
   it('keeps the sentence ahead of a successful compile', () => {
     const r = run({
-      ok: true,
-      pdfUrl: '/tmp/main.pdf',
+      status: 'success',
+      pdfPath: '/tmp/main.pdf',
       failure: null,
       missing: { reason: 'bundle-changed' },
     });

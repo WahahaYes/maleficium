@@ -40,7 +40,7 @@ import { useSaveFile } from './hooks/useSaveFile';
 import { useGlobalKeymap } from './hooks/useGlobalKeymap';
 import { useShellLayout } from './hooks/useShellLayout';
 import { useBufferManager } from './hooks/useBufferManager';
-import { useCompileRunner } from './hooks/useCompileRunner';
+import { useCompile } from './hooks/useCompile';
 import AppDialogs from './components/AppDialogs';
 import { useArticleSync } from './hooks/useArticleSync';
 import { useDialogs } from './hooks/useDialogs';
@@ -166,6 +166,7 @@ export default function App({
   const { logCollapsed, setLogCollapsed, layout } = shell;
   const {
     compile,
+    cancel,
     compilePhase,
     compileTimer,
     compiled,
@@ -180,7 +181,7 @@ export default function App({
     closePrecheck,
     precheckPopup,
     setPrecheckPopup,
-  } = useCompileRunner({ mainFile, setLogCollapsed });
+  } = useCompile({ mainFile, setLogCollapsed });
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
@@ -332,6 +333,7 @@ export default function App({
     },
     compile: {
       compile,
+      cancel,
       handleCompileFile,
       openPrecheck,
       autoCompile,

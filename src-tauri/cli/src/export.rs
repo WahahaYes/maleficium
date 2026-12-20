@@ -76,9 +76,15 @@ pub(crate) fn export_cli(
 
     // Compile the document
     eprintln!("compiling {}", main_rel);
-    let job = compile::start(&cx, root_id, main_rel, COMPILE_TIMEOUT_SECS)
-        .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?
-        .job;
+    let job = compile::start(
+        &cx,
+        root_id,
+        main_rel,
+        COMPILE_TIMEOUT_SECS,
+        maleficium_events::Actor::Agent,
+    )
+    .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?
+    .job;
 
     loop {
         let record = compile::poll(&cx, &job, MAX_POLL_WAIT_MS, 50)

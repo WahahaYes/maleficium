@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { useLatest } from './useLatest';
 import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
-import type { CompilePhase } from './useCompileRunner';
+import type { CompilePhase } from './useCompile';
 import { emit } from '../lib/events';
 import { loadTex } from '../lib/files';
 import type { PreviewSource } from '../lib/preview-bus';

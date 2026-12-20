@@ -35,6 +35,7 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             commands::api::core_request,
             commands::api::blob,
+            commands::api::subscribe,
             commands::preview::preview_in_browser,
             commands::widget_approval::auto_approve,
             commands::widget_approval::runtime_decide,

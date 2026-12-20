@@ -2400,6 +2400,7 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "maleficium-core",
+ "maleficium-events",
  "maleficium-mcp",
  "serde_json",
 ]
