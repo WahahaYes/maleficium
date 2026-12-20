@@ -114,28 +114,35 @@ fn token(name: &str) -> Option<&'static Token> {
     TOKENS.iter().find(|t| t.name == name)
 }
 
-/// Whether `v` cannot break out of its declaration: it has no `;`,
-/// brace, `<`, backslash, newline, `url(`, `/*` or `*/`, and every string
-/// it opens closes.
+/// Whether `v` cannot break out of its declaration: it is not blank, has
+/// no `;`, brace, `<`, backslash, newline, `url(`, `/*` or `*/`, and its
+/// strings, parentheses and brackets all close.
 pub fn value_ok(v: &str) -> bool {
-    !v.contains([';', '{', '}', '<', '\\', '\n', '\r', '\x0c'])
+    !v.trim().is_empty()
+        && !v.contains([';', '{', '}', '<', '\\', '\n', '\r', '\x0c'])
         && !v.contains("/*")
         && !v.contains("*/")
         && !v.to_ascii_lowercase().contains("url(")
-        && strings_close(v)
+        && balanced(v)
 }
 
-/// Whether every `"` or `'` string in `v` is closed by its own quote.
-fn strings_close(v: &str) -> bool {
-    let mut open = None;
+/// Whether every `"` or `'` string in `v` is closed by its own quote, and
+/// every `(` and `[` outside strings by its own `)` or `]`, in order.
+fn balanced(v: &str) -> bool {
+    let mut quote = None;
+    let mut closers = Vec::new();
     for c in v.chars() {
-        match open {
-            None if matches!(c, '"' | '\'') => open = Some(c),
-            Some(q) if c == q => open = None,
-            _ => {}
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => closers.push(')'),
+            (None, '[') => closers.push(']'),
+            (None, ')' | ']') if closers.pop() != Some(c) => return false,
+            (None, _) => {}
         }
     }
-    open.is_none()
+    quote.is_none() && closers.is_empty()
 }
 
 /// Whether `value` may be the value of token `name`; `Err` says why not,

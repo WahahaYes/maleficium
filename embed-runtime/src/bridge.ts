@@ -74,26 +74,36 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 /** The most tokens one message may set. */
 const MAX_TOKENS = 128;
 
-/** Whether every `"` or `'` string in `v` is closed by its own quote. */
-function stringsClose(v: string): boolean {
-  let open: string | null = null;
+/**
+ * Whether every `"` or `'` string in `v` is closed by its own quote, and every `(` and `[`
+ * outside strings by its own `)` or `]`, in order.
+ */
+function balanced(v: string): boolean {
+  let quote: string | null = null;
+  const closers: string[] = [];
   for (const c of v) {
-    if (open === null) {
-      if (c === '"' || c === "'") open = c;
-    } else if (c === open) {
-      open = null;
+    if (quote !== null) {
+      if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '(') {
+      closers.push(')');
+    } else if (c === '[') {
+      closers.push(']');
+    } else if ((c === ')' || c === ']') && closers.pop() !== c) {
+      return false;
     }
   }
-  return open === null;
+  return quote === null && closers.length === 0;
 }
 
 /**
- * Whether `v` cannot break out of its declaration: no `;`, brace, `<`, backslash,
- * newline, `url(`, `/*` or `*\/`, and every string it opens closes (the check
- * src-tauri/core/src/theme.rs makes).
+ * Whether `v` cannot break out of its declaration: it is not blank, has no `;`, brace,
+ * `<`, backslash, newline, `url(`, `/*` or `*\/`, and its strings, parentheses and
+ * brackets all close (the check src-tauri/core/src/theme.rs makes).
  */
 export function tokenValueOk(v: string): boolean {
-  return !/[;{}<\\\n\r\f]/.test(v) && !/url\(|\/\*|\*\//i.test(v) && stringsClose(v);
+  return v.trim() !== '' && !/[;{}<\\\n\r\f]/.test(v) && !/url\(|\/\*|\*\//i.test(v) && balanced(v);
 }
 
 /** Keeps only `--m-*` tokens whose values pass [tokenValueOk]; anything else is dropped. */

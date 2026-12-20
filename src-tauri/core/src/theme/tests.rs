@@ -148,6 +148,12 @@ const HOSTILE: &[&str] = &[
     "\"Noto Sans, serif",
     "'Noto Sans, serif",
     "\"a' \"b'",
+    "x(",
+    "a[",
+    ")",
+    "(]",
+    "",
+    "  ",
 ];
 
 #[test]
@@ -164,6 +170,8 @@ fn any_other_value_passes() {
         "\"Noto Serif 明朝\", serif",
         "\"Noto Sans\", system-ui",
         "\"Rock 'n' Roll\", serif",
+        "\"a(b\", serif",
+        "clamp(1rem, calc(2vw + [x]), 2rem)",
     ] {
         assert!(value_ok(v), "{v}");
     }

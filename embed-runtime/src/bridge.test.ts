@@ -35,6 +35,8 @@ describe('bridge parsing', () => {
       '"Noto Serif 明朝", serif',
       '"Noto Sans", system-ui',
       `"Rock 'n' Roll", serif`,
+      '"a(b", serif',
+      'clamp(1rem, calc(2vw + [x]), 2rem)',
     ]) {
       expect(tokenValueOk(v), v).toBe(true);
     }
@@ -55,6 +57,12 @@ describe('bridge parsing', () => {
       '"Noto Sans, serif',
       "'Noto Sans, serif",
       `"a' "b'`,
+      'x(',
+      'a[',
+      ')',
+      '(]',
+      '',
+      '  ',
     ];
     for (const v of hostile) expect(tokenValueOk(v), v).toBe(false);
     const tokens = Object.fromEntries(hostile.map((v, i) => [`--m-x-${i}`, v]));
