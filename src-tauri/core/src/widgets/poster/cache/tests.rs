@@ -1099,7 +1099,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     // renderer version, in that composition. A changed key orphans cached
     // posters, so update this only when the material intentionally changes.
     assert_eq!(
-        k0, "fd934ac5ebb239fc470cf446a811d52662bc90da9a61066b654980d1cce6d595",
+        k0, "f1887ad3eb914cf8280f16b0ea0fc558850d50c1c55c2788132b45ec954c9fbe",
         "the key composition changed"
     );
     // A new page colour renders a new poster.

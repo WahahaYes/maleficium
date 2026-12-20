@@ -63,7 +63,7 @@ pub const POSTERS_DIR: &str = "posters";
 /// same widget: every cached poster then renders again. The widget policy
 /// is part of every custom key, so a policy change moves them without a
 /// bump.
-pub const RENDERER_VERSION: u32 = 2;
+pub const RENDERER_VERSION: u32 = 3;
 /// The cache's byte cap when [`CAP_ENV`] does not set one.
 pub const DEFAULT_CAP_BYTES: u64 = 100 * 1024 * 1024;
 /// Overrides the byte cap, in MiB.
