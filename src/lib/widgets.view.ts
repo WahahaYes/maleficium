@@ -3,13 +3,7 @@
 // Pure functions, no IO and no React, so what the panel tells the user about
 // a widget's code is pinned headlessly.
 
-import type {
-  ReviewFile,
-  VendoredId,
-  WidgetApprovalStatus,
-  WidgetCsp,
-  WidgetsStatus,
-} from './generated/api';
+import type { ReviewFile, WidgetApprovalStatus, WidgetCsp, WidgetsStatus } from './generated/api';
 import type { WidgetApprovalCause } from './generated/events';
 
 /** Menu label and panel title: the MCP's userAction names `View > Widgets`. */
@@ -29,7 +23,6 @@ const CAUSE_DETAIL: Record<WidgetApprovalCause, string> = {
   changed_since_approval: 'Its files changed after you approved it.',
   declared_origins_changed: 'It now declares origins your approval did not cover.',
   revoked: 'You revoked it; auto-approval does not bring it back.',
-  license_or_vendored_changed: 'Its licence or vendored libraries changed after you allowed it.',
 };
 
 export function causeDetail(c: WidgetApprovalCause): string {
@@ -199,14 +192,12 @@ export interface RuntimeRow {
   /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
   widgets: string[];
-  webgl: boolean;
   /** The video players it may have the reader frame. */
   players: string[];
   /** Declared origins as `directive: a, b` lines; empty when none. */
   origins: string[];
   /** Origins the last approval covered, when they differ from the declared. */
   approvedOrigins: string[] | null;
-  vendored: VendoredId[];
   section: RuntimeSection;
   sectionLabel: string;
   /** Why it waits, in a sentence; null when approved. */
@@ -242,9 +233,7 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
     digest: s.digest,
     path: s.path,
     widgets: info.widgets,
-    webgl: info.webgl,
     players: info.players,
-    vendored: info.vendored,
     origins,
     approvedOrigins: approved && approved.join('|') !== origins.join('|') ? approved : null,
     section,

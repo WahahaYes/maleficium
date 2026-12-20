@@ -276,8 +276,6 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         assert_eq!(e["digest"], sha_of(b.host.as_bytes()), "{r}");
         assert_eq!(e["license"], "MIT-0", "{r}");
     }
-    assert_eq!(runtimes["model@1"]["capabilities"]["webgl"], true);
-    assert_eq!(runtimes["chart@1"]["vendored"][0]["name"], "vega");
     assert_eq!(m["widgets"][0]["rect"].as_array().unwrap().len(), 4);
     let digest = source_digest(&p.root, main_tex(), BundleProfile::Folder).unwrap();
     assert_eq!(m["source"], json!({ "digest": digest }));
@@ -1193,10 +1191,15 @@ fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
     assert!(widget_json(&m, "fig-mesh").get("csp").is_none());
     let folder_reader = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
     // Its kit widgets (chart@1, table@1) mount as srcdoc, so the reader's
-    // policy carries their media.
+    // policy carries their media and WebAssembly.
     assert_eq!(
         doc_policy(&folder_reader),
-        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+        fold::FOLDER_READER_POLICY
+            .replace("font-src", "media-src data: blob:; font-src")
+            .replace(
+                "'unsafe-inline'; style",
+                "'unsafe-inline' 'wasm-unsafe-eval'; style"
+            )
     );
 
     // Single-file: the reader's frame-src is exactly the union.
@@ -1233,7 +1236,7 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
     assert_eq!(m["players"], json!(["youtube"]));
     assert_eq!(
         m["runtimes"]["youtube@1"]["capabilities"],
-        json!({"webgl": false, "wasm": false, "players": ["youtube"]})
+        json!({"players": ["youtube"]})
     );
     let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
     assert!(
@@ -1794,7 +1797,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert_eq!(
         m["runtimes"]["heatmap@1"],
         json!({"name": "heatmap", "version": "1.0.0", "builtin": false, "digest": judged,
-            "license": "MIT-0", "capabilities": {"webgl": false, "wasm": false}, "vendored": []})
+            "license": "MIT-0", "capabilities": {}})
     );
     // The missing runtime is not listed; the built-ins the paper runs are.
     assert!(m["runtimes"].get("stl-viewer@1").is_none());
@@ -1837,9 +1840,48 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert!(index.contains(
         "Interactive version not included in this copy: runtime stl-viewer@1 is not installed."
     ));
+
+    // A package takes what a built-in takes: a remote role given as
+    // remote= with sha256= over its local copy, and a cropped poster that
+    // ignores poster=.
+    let sha = sha_of(GRID.as_bytes());
+    let line = HEAT_LINE.replace(
+        "scheme=div",
+        &format!("scheme=div,remote=https://data.example.org/grid.csv,sha256={sha}"),
+    );
+    let c = custom_project("rt-remote", &line);
+    let manifest = c.rt().join("runtime.json");
+    let text = std::fs::read_to_string(&manifest)
+        .unwrap()
+        .replace(
+            "\"required\": true,",
+            "\"required\": true,\n      \"remote\": true,",
+        )
+        .replace(
+            "\"license\": \"MIT-0\",",
+            "\"license\": \"MIT-0\",\n  \"poster\": \"crop\",",
+        );
+    std::fs::write(&manifest, text).unwrap();
+    c.approve();
+    let d = dest(&c.p, "remote");
+    c.export(&d, BundleProfile::SingleFile).unwrap();
+    let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
+    validate_manifest(&m).unwrap();
+    let heat = widget_json(&m, "fig-chart");
+    assert!(heat.get("fallback").is_none());
+    assert_eq!(heat["options"], json!({"scheme": "div"}));
+    let a = &m["assets"]["fig-chart-data"];
+    assert_eq!(a["mode"], "remote");
+    assert_eq!(a["url"], "https://data.example.org/grid.csv");
+    assert_eq!(
+        (a["source"].as_str(), &a["sha256"]),
+        (Some("data/grid.csv"), &json!(sha))
+    );
+    let poster = &m["assets"]["fig-chart-poster"];
+    assert!(poster.get("source").is_none(), "{poster}");
 }
 
-/// fig-demo runs the WASM-declaring sample (installed).
+/// fig-demo runs the WASM sample (installed).
 const WASM_LINE: &str = "widget|fig-demo|custom|wasm-sum@1|||house|figures/demo.png|primary=data/grid.csv|height=227.62204pt|A WASM sum";
 
 /// Approve one runtime in the project's store, as the user would.
@@ -1863,41 +1905,24 @@ fn allow_runtime(p: &Project, runtime: &str) {
 }
 
 #[test]
-fn a_wasm_runtime_folds_with_wasm_unsafe_eval_and_a_plain_one_without() {
+fn every_widget_document_carries_one_policy() {
     let p = heat_wasm_project("rt-wasm", false);
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
     validate_manifest(&m).unwrap();
+    assert_eq!(m["runtimes"]["wasm-sum@1"]["capabilities"], json!({}));
 
-    // The manifest records each runtime's declaration.
-    assert_eq!(
-        m["runtimes"]["heatmap@1"]["capabilities"],
-        json!({"webgl": false, "wasm": false})
-    );
-    assert_eq!(
-        m["runtimes"]["wasm-sum@1"]["capabilities"],
-        json!({"webgl": false, "wasm": true})
-    );
-
-    // Only the declaring runtime's document carries the token: the plain
-    // runtime keeps the contract-1 policy, the WASM one widens script-src
-    // and nothing else.
-    let plain = std::fs::read_to_string(folder.join("widgets/fig-chart/index.html")).unwrap();
-    assert!(!plain.contains("wasm-unsafe-eval"), "no token leaked");
-    assert_eq!(fold::policy_of(&plain), fold::widget_policy(None));
-    let wasm = std::fs::read_to_string(folder.join("widgets/fig-demo/index.html")).unwrap();
-    let policy = fold::policy_of(&wasm).to_string();
-    assert!(
-        policy.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
-        "{policy}"
-    );
-    assert_eq!(
-        policy,
-        fold::widget_policy_for(None, true),
-        "only script-src widens"
-    );
+    // The WASM runtime and the plain one fold under the same policy, which
+    // lets both compile WebAssembly.
+    for fig in ["fig-chart", "fig-demo"] {
+        let doc =
+            std::fs::read_to_string(folder.join(format!("widgets/{fig}/index.html"))).unwrap();
+        let policy = fold::policy_of(&doc);
+        assert_eq!(policy, fold::widget_policy(None), "{fig}");
+        assert!(policy.contains("'wasm-unsafe-eval'"), "{fig}: {policy}");
+    }
 }
 
 #[test]
@@ -1989,13 +2014,13 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
     let m = c.rt().join("runtime.json");
     let text = std::fs::read_to_string(&m)
         .unwrap()
-        .replace("\"MIT-0\"", "\"GPL-3.0\"");
+        .replace("\"heatmap\"", "\"heatmop\"");
     std::fs::write(&m, text).unwrap();
     let (why, warns, index) = run("invalid");
     assert_eq!(why, "runtime-invalid");
     assert!(
         warns[0]
-            .starts_with("runtime heatmap@1 is invalid (license `GPL-3.0` is not on the allowlist"),
+            .starts_with("runtime heatmap@1 is invalid (name `heatmop` does not match its folder"),
         "{}",
         warns[0]
     );
@@ -2024,40 +2049,6 @@ fn a_bind_error_refuses_the_export_approved_or_not() {
         // The compile's diagnostics and widget check say the same first.
         assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
     }
-    let c = custom_project(
-        "rt-bind-ext",
-        &HEAT_LINE.replace("data/grid.csv", "data/results.json"),
-    );
-    let e = c
-        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
-        .unwrap_err();
-    assert!(
-        e.contains(
-            "source data: `data/results.json` has extension `.json`; runtime heatmap@1 accepts .csv"
-        ),
-        "{e}"
-    );
-    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
-    // A source over its role's cap refuses the live export.
-    let c = custom_project("rt-bind-size", HEAT_LINE);
-    let m = c.rt().join("runtime.json");
-    let text = std::fs::read_to_string(&m).unwrap().replace(
-        "\"extensions\": [\"csv\"]",
-        "\"extensions\": [\"csv\"], \"maxBytes\": 8",
-    );
-    std::fs::write(&m, text).unwrap();
-    c.approve();
-    let e = c
-        .export(&dest(&c.p, "paper"), BundleProfile::Folder)
-        .unwrap_err();
-    assert_eq!(
-        e,
-        format!(
-            "widget fig-chart: source data is {} bytes; runtime heatmap@1 accepts at most 8",
-            GRID.len()
-        )
-    );
-    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
 }
 
 /// What the compile's diagnostics and widget check report for `c`.
@@ -2211,7 +2202,7 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
             "schema",
         ),
         (
-            &|m| m["runtimes"]["heatmap@1"]["license"] = "GPL-3.0".into(),
+            &|m| m["runtimes"]["heatmap@1"]["license"] = 1.into(),
             "schema",
         ),
         (
@@ -2381,7 +2372,6 @@ fn heat_wasm_project(name: &str, kit: bool) -> Project {
         }
         let path = dir.join("runtime.json");
         let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        m["contract"] = 3.into();
         m["kit"] = json!({"version": "m-kit@1", "modules": modules});
         std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     }

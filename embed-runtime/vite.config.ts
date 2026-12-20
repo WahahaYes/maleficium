@@ -39,6 +39,116 @@ export function kitSources(dir: string): Map<string, string> {
 
 const KIT_EXTERNAL = 'mkit:';
 
+/** The folder of the npm package a bundled module id belongs to, if any. */
+function packageDir(id: string): string | null {
+  const at = id.lastIndexOf('/node_modules/');
+  if (at < 0) return null;
+  const rest = id.slice(at + '/node_modules/'.length).split('/');
+  const depth = rest[0].startsWith('@') ? 2 : 1;
+  return id.slice(0, at) + '/node_modules/' + rest.slice(0, depth).join('/');
+}
+
+/** The standard MIT licence text, for a package that names MIT but ships
+ *  no licence text of its own. */
+const MIT = `Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
+
+type Package = {
+  name: string;
+  version: string;
+  license?: string;
+  author?: string | { name?: string };
+};
+
+/** A text file of `dir` whose name matches `name`, with LF line endings. */
+function textFile(dir: string, name: RegExp): string | null {
+  const file = readdirSync(dir)
+    .filter((f) => name.test(f))
+    .sort()[0];
+  return file ? readFileSync(`${dir}/${file}`, 'utf8').replace(/\r\n?/g, '\n').trim() : null;
+}
+
+/** The licence section of a README when it holds a licence text (a
+ *  copyright line or a grant), not only a pointer to one. */
+function readmeLicence(readme: string): string | null {
+  const lines = readme.split('\n');
+  const at = lines.findIndex((l) => /^#{1,6}\s*licen[cs]e\b/i.test(l));
+  if (at < 0) return null;
+  const level = lines[at].match(/^#+/)?.[0].length ?? 1;
+  const end = lines.findIndex(
+    (l, i) => i > at && /^#+\s/.test(l) && (l.match(/^#+/)?.[0].length ?? 9) <= level,
+  );
+  const section = lines
+    .slice(at + 1, end < 0 ? undefined : end)
+    .join('\n')
+    .trim();
+  return /copyright|permission is hereby granted/i.test(section) ? section : null;
+}
+
+/** A package's licence text: its licence file, else its README's licence
+ *  section, else for MIT the standard text under its author's name. */
+function licenceText(dir: string, pkg: Package): string {
+  const file = textFile(dir, /^licen[cs]e(\.(md|txt))?$/i);
+  if (file) return file;
+  const readme = textFile(dir, /^readme(\.md)?$/i);
+  const section = readme ? readmeLicence(readme) : null;
+  if (section) return section;
+  if (pkg.license !== 'MIT') return '';
+  const author = typeof pkg.author === 'string' ? pkg.author.split(' <')[0] : pkg.author?.name;
+  return `Copyright (c) ${author ?? `the ${pkg.name} authors`}\n\n${MIT}`;
+}
+
+/** The licence notice of every npm package bundled into a chunk, appended
+ *  after it as one legal comment: each package's name, version, licence
+ *  and licence text. */
+function notices(): Plugin {
+  return {
+    name: 'third-party-notices',
+    generateBundle(_o, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        const dirs = new Set(
+          chunk.moduleIds.map((id) => packageDir(id)).filter((d): d is string => d !== null),
+        );
+        const entries = new Map<string, string>();
+        for (const dir of dirs) {
+          const pkg = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8')) as Package;
+          entries.set(
+            `${pkg.name}@${pkg.version}`,
+            `${pkg.name} ${pkg.version} (${pkg.license ?? 'no licence named'})\n\n${licenceText(dir, pkg)}`,
+          );
+        }
+        if (!entries.size) continue;
+        // Neither the comment nor the page's script element may end inside it.
+        const body = [...entries.keys()]
+          .sort()
+          .map((k) => entries.get(k))
+          .join('\n\n')
+          .split('*/')
+          .join('* /')
+          .split('</')
+          .join('<\\/');
+        chunk.code += `\n/*! Third-party code bundled here:\n\n${body}\n*/\n`;
+      }
+    },
+  };
+}
+
 /** An import of another kit module stays external: it is `mkit.<name>` at run time. */
 function kitExternals(self: string, sources: Map<string, string>): Plugin {
   const entries = new Map([...sources].map(([n, f]) => [f, n]));
@@ -68,7 +178,7 @@ export async function buildKitModules(dir: string): Promise<Map<string, string>>
     const result = await build({
       configFile: false,
       logLevel: 'silent',
-      plugins: [kitExternals(name, sources)],
+      plugins: [kitExternals(name, sources), notices()],
       // Some vendored code (plotly.js) names Node's `global`.
       define: { global: 'globalThis' },
       build: {
@@ -150,7 +260,7 @@ export async function buildRuntimePackage(runtime: string): Promise<Map<string, 
     const result = await build({
       configFile: false,
       logLevel: 'silent',
-      plugins: [runtimeKit(runtime)],
+      plugins: [runtimeKit(runtime), notices()],
       // Some vendored code (plotly.js) names Node's `global`.
       define: { global: 'globalThis' },
       build: {

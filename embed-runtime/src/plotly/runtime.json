@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "plotly",
   "version": "1.0.0",
   "title": "Plotly figure",
@@ -11,7 +10,6 @@
     "figure": {
       "primary": true,
       "required": true,
-      "extensions": ["json"],
       "description": "The figure: an object with data and, optionally, layout."
     }
   },
@@ -32,14 +30,5 @@
       }
     }
   },
-  "capabilities": { "webgl": false },
-  "kit": { "version": "m-kit@1", "modules": ["plotly", "layout"] },
-  "vendored": [
-    {
-      "name": "plotly.js",
-      "version": "4.3.1",
-      "license": "MIT",
-      "source": "https://www.npmjs.com/package/plotly.js"
-    }
-  ]
+  "kit": { "version": "m-kit@1", "modules": ["plotly", "layout"] }
 }

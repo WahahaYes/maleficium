@@ -529,10 +529,9 @@ fn cached_sha(path: &Path) -> Result<String, String> {
 /// last compile (whose widgets are `list`), in the export's own words: its
 /// record bound to its runtime (a built-in, or a custom one that is there
 /// and valid; a missing or invalid one exports as its poster, so it binds
-/// nothing here), every bound file a regular file inside the project,
-/// within its role's cap for a custom runtime, and a built-in's `remote=`
-/// an https url whose declared `sha256=` its local copy matches. Widgets
-/// without a runtime pass.
+/// nothing here), every bound file a regular file inside the project, and
+/// a remote role's `remote=` an https url whose declared `sha256=` its
+/// local copy matches. Widgets without a runtime pass.
 pub fn check_widget(
     cx: &Core,
     root_id: &str,
@@ -543,24 +542,21 @@ pub fn check_widget(
     let Some(r) = w.runtime.as_deref() else {
         return Ok(());
     };
-    let (m, custom) = match w.kind {
+    let m = match w.kind {
         WidgetType::Custom => match crate::widget_approval::runtime_users(list)
             .get(r)
             .and_then(|u| crate::widget_approval::snapshot_runtime(cx, root_id, r, &u.origins).ok())
             .and_then(|s| s.manifest)
         {
-            Some(m) => (m, true),
+            Some(m) => m,
             None => return Ok(()),
         },
-        _ => match w.kind.builtin() {
-            Some(b) => (b.manifest.clone(), false),
-            None => return Ok(()),
-        },
+        WidgetType::Builtin(b) => b.manifest.clone(),
     };
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    let remote = option(w, "remote").filter(|u| !custom && !u.is_empty());
+    let remote = option(w, "remote").filter(|u| !u.is_empty());
     let remote_role = m
         .sources
         .iter()
@@ -572,14 +568,8 @@ pub fn check_widget(
         return Err(why);
     }
     let declared = option(w, "sha256").filter(|s| !s.is_empty());
-    for (key, s) in &bound.sources {
+    for (_, s) in &bound.sources {
         let (canon, _) = local_file(cx, root_id, &root, main_dir_rel, &w.id, s.path.as_str())?;
-        if custom {
-            let bytes = std::fs::metadata(&canon)
-                .map_err(|e| format!("cannot read {}: {e}", canon.display()))?
-                .len();
-            crate::runtimes::check_size(w, &m, key, bytes)?;
-        }
         if let (Some(_), Some(role), Some(d)) = (remote, remote_role, declared)
             && role == s.role
             && let Some(why) = sha_refusal(&w.id, role, d, &cached_sha(&canon)?)
@@ -641,11 +631,6 @@ struct Plan<'a> {
     /// Each live runtime widget's manifest, by widget id: who owns each
     /// document param is settled from them once every widget is planned.
     live: BTreeMap<String, crate::runtimes::RuntimeManifest>,
-    /// Whether a live custom widget declares `capabilities.wasm`: a
-    /// single-file bundle srcdocs its widgets, so the reader page inherits
-    /// down and must carry the token too (its own frame-src union's
-    /// companion).
-    wasm_live: bool,
     /// The video players live runtimes declare (`capabilities.players`):
     /// the reader frames them on a widget's `player-open`, so the page's
     /// `frame-src` names them. The in-app article leaves them out.
@@ -935,53 +920,18 @@ impl Plan<'_> {
     }
 }
 
-fn json_number_or_string(v: &str) -> Value {
-    if !v.is_empty() && v.len() < 15 && v.bytes().all(|c| c.is_ascii_digit()) {
-        v.parse::<u64>().map_or_else(|_| v.into(), Value::from)
-    } else {
-        v.into()
-    }
-}
-
-/// The options a runtime receives: everything but the export-only keys,
-/// digits as numbers.
-pub(crate) fn runtime_options(w: &Widget) -> Map<String, Value> {
-    w.options
-        .iter()
-        .filter(|o| !matches!(o.key.as_str(), "remote" | "sha256" | "inline"))
-        .map(|o| (o.key.clone(), json_number_or_string(&o.value)))
-        .collect()
-}
-
-/// The licence notice a folded runtime document ends with: the runtime and
-/// each vendored library, name, version, licence and licence text, in one
-/// HTML comment that no text can close (every `--` is split).
+/// The licence notice a folded runtime document ends with: the runtime's
+/// name, version, licence and its `LICENSE` text, in one HTML comment that
+/// no text can close (every `--` is split).
 fn licence_block(
     m: &crate::runtimes::RuntimeManifest,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> String {
-    let text = |p: &str| {
-        files
-            .get(p)
-            .map(|b| String::from_utf8_lossy(b).into_owned())
-            .unwrap_or_default()
-    };
-    let mut body = format!(
-        "\n{} {} ({})\n{}",
-        m.name,
-        m.version,
-        m.license,
-        text("LICENSE")
-    );
-    for v in &m.vendored {
-        body.push_str(&format!(
-            "\n{} {} ({})\n{}",
-            v.name,
-            v.version,
-            v.license,
-            text(&v.license_file)
-        ));
-    }
+    let licence = files
+        .get("LICENSE")
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    let body = format!("\n{} {} ({})\n{licence}", m.name, m.version, m.license);
     let mut safe = String::with_capacity(body.len());
     for c in body.chars() {
         if c == '-' && safe.ends_with('-') {
@@ -1039,9 +989,9 @@ fn warn_folded(p: &mut Plan, who: &str, sep: &str, folded: &fold::Folded, hint: 
 }
 
 /// A custom runtime's widget document: its judged snapshot folded with its
-/// own policy (the origins it declares, and 'wasm-unsafe-eval' only when
-/// it declared capabilities.wasm) and its licences, when it has one. The
-/// snapshot's files are folded, never a second read of the folder.
+/// own policy (the widget policy plus the origins it declares) and its
+/// licences, when it has one. The snapshot's files are folded, never a
+/// second read of the folder.
 fn custom_document(
     p: &mut Plan,
     id: &str,
@@ -1052,14 +1002,11 @@ fn custom_document(
     let fold_input: BTreeMap<String, Vec<u8>> = snap
         .files
         .iter()
-        .filter(|(path, _)| !m.is_metadata(path))
+        .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let folded = fold::fold_bundle(
-        &fold_input,
-        &fold::widget_policy_for(Some(&m.origins), m.capabilities.wasm),
-    )
-    .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
+    let folded = fold::fold_bundle(&fold_input, &fold::widget_policy(Some(&m.origins)))
+        .map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
     warn_folded(
         p,
         &format!("widget {id}: runtime {r}"),
@@ -1124,18 +1071,12 @@ fn plan_runtime(
     p.live.insert(id.clone(), m.clone());
     let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
     p.kit_used.extend(kit.iter().cloned());
-    // A live declaring widget runs srcdoc'd under the single-file reader
-    // page: the page's own policy must carry the token, or the inherited
-    // one blocks the compile. Folder widgets are documents of their own.
-    if m.capabilities.wasm {
-        p.wasm_live = true;
-    }
     if !matches!(p.gate, Gate::Article) {
         p.players.extend(m.capabilities.players.iter().copied());
     }
-    // A remote role (a built-in's) may come as remote= with its sha256=;
-    // its local file, if given, is then the copy that is hashed.
-    let remote = option(w, "remote").filter(|u| builtin.is_some() && !u.is_empty());
+    // A remote role may come as remote= with its sha256=; its local file,
+    // if given, is then the copy that is hashed.
+    let remote = option(w, "remote").filter(|u| !u.is_empty());
     let remote_role = m
         .sources
         .iter()
@@ -1149,11 +1090,6 @@ fn plan_runtime(
         }
         let asset = format!("{id}-{key}");
         p.add_local(asset.clone(), &id, s.path.as_str(), inline_opt)?;
-        // A package's caps hold its sources; a built-in is trusted.
-        if builtin.is_none() {
-            let bytes = p.assets.get(&asset).map_or(0, |a| a.bytes);
-            crate::runtimes::check_size(w, m, key, bytes)?;
-        }
         sources.insert(key.clone(), asset.into());
     }
     if let (Some(url), Some(role)) = (remote, remote_role) {
@@ -1185,9 +1121,6 @@ fn plan_runtime(
         "builtin": builtin.is_some(),
         "digest": digest,
         "capabilities": capabilities_json(&m.capabilities),
-        "vendored": m.vendored.iter().map(|v| json!({
-            "name": v.name, "version": v.version, "license": v.license
-        })).collect::<Vec<_>>(),
     });
     // An html folder declares no licence.
     if !m.license.is_empty() {
@@ -1200,19 +1133,26 @@ fn plan_runtime(
 /// A runtime's capabilities as the manifest records them: `players` only
 /// when it declares some.
 fn capabilities_json(c: &crate::runtimes::Capabilities) -> Value {
-    let mut j = json!({ "webgl": c.webgl, "wasm": c.wasm });
+    let mut j = json!({});
     if !c.players.is_empty() {
         j["players"] = json!(c.players.iter().map(|p| p.name()).collect::<Vec<_>>());
     }
     j
 }
 
-/// A built-in whose poster is its typeset area: `poster=` is ignored, as
-/// the package warns.
-fn crops_its_poster(w: &Widget) -> bool {
-    w.kind
-        .builtin()
-        .is_some_and(|b| b.manifest.poster == crate::runtimes::PosterStrategy::Crop)
+/// The manifest of the runtime widget `w` runs, when it has a usable one.
+fn runtime_manifest(
+    p: &mut Plan,
+    w: &Widget,
+) -> Result<Option<crate::runtimes::RuntimeManifest>, String> {
+    Ok(match (w.kind, w.runtime.as_deref()) {
+        (WidgetType::Builtin(b), _) => Some(b.manifest.clone()),
+        (WidgetType::Custom, Some(r)) => match &*p.runtime(r)? {
+            RuntimeUse::Valid(v) => Some(v.manifest.clone()),
+            RuntimeUse::Unusable(_) => None,
+        },
+        (WidgetType::Custom, None) => None,
+    })
 }
 
 fn plan_widget(
@@ -1252,8 +1192,11 @@ fn plan_widget(
         p.cx, p.root_id, p.main_rel, w, p.theme, &p.users,
     );
     let source = crate::widgets::poster::poster_source(w, cached.as_deref());
+    // A runtime whose poster is its typeset area ignores `poster=`.
+    let crops =
+        runtime_manifest(p, w)?.is_some_and(|m| m.poster == crate::runtimes::PosterStrategy::Crop);
     match source {
-        PosterSource::Explicit(rel) if !crops_its_poster(w) => {
+        PosterSource::Explicit(rel) if !crops => {
             p.add_local(poster_key.clone(), &id, &rel, inline_opt)?
         }
         PosterSource::Cached(png) => {
@@ -2208,7 +2151,6 @@ fn export_inner(
         kit_used: BTreeSet::new(),
         live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
-        wasm_live: false,
         players: BTreeSet::new(),
         notes: BTreeMap::new(),
         gated: BTreeSet::new(),
@@ -2514,7 +2456,6 @@ fn export_inner(
             islands,
             frames: &frames,
             players: &players,
-            wasm: plan.wasm_live,
             theme,
             theme_css: &theme_css,
             author_css: &author_css,

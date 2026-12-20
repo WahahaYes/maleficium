@@ -1098,9 +1098,8 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     // The golden vector: runtime digest, ref, sources+options, theme and
     // renderer version, in that composition. A changed key orphans cached
     // posters, so update this only when the material intentionally changes.
-    // (Renderer 2 folds a declaring runtime with 'wasm-unsafe-eval'.)
     assert_eq!(
-        k0, "6e82d8d81e96daf1b832353d567ba9552ff5f53066c2754dd56ed8c381341ad9",
+        k0, "f1887ad3eb914cf8280f16b0ea0fc558850d50c1c55c2788132b45ec954c9fbe",
         "the key composition changed"
     );
     // A new page colour renders a new poster.

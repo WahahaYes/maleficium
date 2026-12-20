@@ -1,11 +1,4 @@
 rules:
-  manifest-runtime-closed-keys:
-    command: python3 necro/manifest_keys.py
-    files: '(^|/)runtime\.json$'
-    message: Unknown top-level key in runtime.json
-    why: runtime.json is a closed schema. ManifestFile carries deny_unknown_fields (src-tauri/core/src/runtimes.rs:355) and docs/RUNTIMES.md:27 lists the only legal keys, with poster allowed on built-ins only.
-    fix: Remove the unknown key. Keep prose in README.md, not in the manifest.
-
   manifest-single-source-version:
     command: "necro grep '\"(version|Version)\"\\s*:\\s*\"[0-9]+\\.' -- src src-tauri/src index.html README.md docs"
     message: Hardcoded version outside the release manifests

@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "table",
   "version": "1.0.0",
   "title": "Table",
@@ -11,7 +10,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "The rows, comma separated, with a header row."
     }
   },
@@ -41,7 +39,5 @@
       }
     }
   },
-  "capabilities": { "webgl": false },
-  "kit": { "version": "m-kit@1", "modules": ["table"] },
-  "vendored": []
+  "kit": { "version": "m-kit@1", "modules": ["table"] }
 }

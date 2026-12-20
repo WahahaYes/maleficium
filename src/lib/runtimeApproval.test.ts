@@ -12,8 +12,6 @@ const INFO = {
   description: 'Orbits meshes',
   authors: ['Example'],
   license: 'MIT',
-  vendored: [{ name: 'three', version: '0.186.1', license: 'MIT' }],
-  webgl: true,
   players: [],
   widgets: ['fig-part'],
   warnings: [],
@@ -52,10 +50,6 @@ describe('runtime rows', () => {
     expect(buildRuntimeRow(RUNTIME_REQ())?.section).toBe('needs');
     expect(
       buildRuntimeRow(RUNTIME_REQ({ cause: 'changed_since_approval', approvedDigest: 'a' }))
-        ?.section,
-    ).toBe('changed');
-    expect(
-      buildRuntimeRow(RUNTIME_REQ({ cause: 'license_or_vendored_changed', approvedDigest: 'a' }))
         ?.section,
     ).toBe('changed');
     expect(buildRuntimeRow(RUNTIME_REQ({ cause: 'revoked' }))?.section).toBe('revoked');
@@ -130,12 +124,6 @@ describe('runtime rows', () => {
         error: 'runtime stl-viewer@1: not installed in this project',
       },
       {
-        runtime: 'heatmap@1',
-        widget: 'fig-heat',
-        path: 'runtimes/heatmap@1',
-        error: 'runtime heatmap@1: contract must be 1, found 2',
-      },
-      {
         runtime: 'html:figs/sim',
         widget: 'sim',
         path: 'figs/sim',
@@ -145,7 +133,6 @@ describe('runtime rows', () => {
     expect(buildRuntimeRows(s)).toEqual([]);
     expect(runtimeUnavailable(s)).toMatchObject([
       { ref: 'stl-viewer@1', error: 'runtime stl-viewer@1: not installed in this project' },
-      { ref: 'heatmap@1', error: 'runtime heatmap@1: contract must be 1, found 2' },
       {
         ref: 'html:figs/sim',
         error: 'runtime html:figs/sim: figs/sim is not a folder of the project',

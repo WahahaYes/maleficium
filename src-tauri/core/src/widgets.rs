@@ -28,8 +28,6 @@ const SIDECAR_HEADER: &str = "mfw 1";
 const SIDECAR_FIELDS: usize = 11;
 /// The optional declaration beside an html folder's `index.html`.
 pub(crate) const BUNDLE_MANIFEST: &str = "widget.json";
-/// The largest `widget.json` read: it declares a few origins, nothing more.
-pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
 /// What runs a widget: a built-in runtime this build embeds
 /// ([`crate::builtins`]), or a custom runtime: a package the project
@@ -61,15 +59,6 @@ impl WidgetType {
         match self {
             Self::Builtin(b) => Some(b),
             _ => None,
-        }
-    }
-
-    /// Whether the app renders this kind's poster when the document gives
-    /// none: a built-in whose strategy is `render`, or a custom runtime.
-    pub fn renders_posters(self) -> bool {
-        match self {
-            Self::Builtin(b) => b.manifest.poster == crate::runtimes::PosterStrategy::Render,
-            Self::Custom => true,
         }
     }
 }
@@ -793,7 +782,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         // so an undeclared or mistyped one fails the widget list, not only
         // the export.
         if let Some(b) = kind.builtin() {
-            crate::runtimes::bind_options(b.reference, &b.manifest, true, &record.options)
+            crate::runtimes::bind_options(b.reference, &b.manifest, &record.options)
                 .map_err(|e| format!("widget {id}: {e}"))?;
         }
         out.push(record);

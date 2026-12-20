@@ -5,7 +5,6 @@ use typed_path::Utf8UnixPathBuf;
 
 fn good() -> Value {
     json!({
-        "contract": 1,
         "name": "heat",
         "version": "1.2.3",
         "title": "Heat",
@@ -13,8 +12,8 @@ fn good() -> Value {
         "authors": ["A. Author"],
         "license": "MIT",
         "sources": {
-            "data": {"primary": true, "required": true, "extensions": ["csv", "tsv"]},
-            "labels": {"required": false, "extensions": ["txt"], "maxBytes": 10}
+            "data": {"primary": true, "required": true},
+            "labels": {"required": false}
         },
         "options": {
             "type": "object",
@@ -26,16 +25,7 @@ fn good() -> Value {
                 "gain": {"type": "number", "minimum": -1.5, "maximum": 2.5},
                 "grid": {"type": "boolean", "default": false}
             }
-        },
-        "capabilities": {"webgl": false},
-        "vendored": [{
-            "name": "tiny-lib",
-            "version": "2.0.1",
-            "license": "ISC",
-            "source": "https://example.org/tiny-lib",
-            "files": ["vendor/tiny/tiny.js"],
-            "licenseFile": "vendor/tiny/LICENSE"
-        }]
+        }
     })
 }
 
@@ -71,8 +61,6 @@ fn package(manifest: &Value) -> BTreeMap<String, Vec<u8>> {
     [
         ("runtime.json", manifest.to_string()),
         ("index.html", "<!doctype html><p>x</p>".to_string()),
-        ("vendor/tiny/tiny.js", "var t=1;".to_string()),
-        ("vendor/tiny/LICENSE", "ISC licence text".to_string()),
         ("samples/grid.csv", "1,2\n3,4\n".to_string()),
         ("LICENSE", "MIT licence text".to_string()),
     ]
@@ -146,13 +134,10 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    assert_eq!(m.sources["data"].max_bytes, DEFAULT_MAX_BYTES);
-    assert_eq!(m.sources["labels"].max_bytes, 10);
-    assert!(!m.capabilities.webgl);
-    assert!(!m.capabilities.wasm, "contract 1 packages omit wasm");
-    assert!(m.is_metadata("runtime.json") && m.is_metadata("samples/a.csv"));
-    assert!(m.is_metadata("vendor/tiny/LICENSE") && m.is_metadata("README.md"));
-    assert!(!m.is_metadata("vendor/tiny/tiny.js") && !m.is_metadata("index.html"));
+    for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
+        assert!(is_package_metadata(p), "{p}");
+    }
+    assert!(!is_package_metadata("vendor/tiny/LICENSE") && !is_package_metadata("index.html"));
     // No options at all is fine.
     assert!(
         parse(&without(good(), &["options"]))
@@ -163,26 +148,6 @@ fn a_good_manifest_parses_with_its_defaults() {
 }
 
 #[test]
-fn wasm_capability_parses_true_false_and_defaults_off() {
-    assert!(
-        parse(&with(good(), &["capabilities", "wasm"], json!(true)))
-            .unwrap()
-            .capabilities
-            .wasm
-    );
-    assert!(
-        !parse(&with(good(), &["capabilities", "wasm"], json!(false)))
-            .unwrap()
-            .capabilities
-            .wasm
-    );
-    // Contract 1 packages omit the flag: they parse with WASM off.
-    assert!(!parse(&good()).unwrap().capabilities.wasm);
-    let e = err(with(good(), &["capabilities", "wasm"], json!("yes")));
-    assert!(e.contains("invalid type"), "{e}");
-}
-
-#[test]
 fn every_manifest_rule_has_its_message() {
     let cases: Vec<(Value, &str)> = vec![
         (
@@ -190,99 +155,19 @@ fn every_manifest_rule_has_its_message() {
             "runtime.json: unknown field `extra`",
         ),
         (
-            with(good(), &["contract"], json!(2)),
-            "contract must be 1 or 3, found 2",
-        ),
-        (
-            with(good(), &["contract"], json!("1")),
-            "contract must be 1 or 3, found \"1\"",
-        ),
-        (with(good(), &["kit"], kit()), "`kit` needs contract 3"),
-        (
-            with(
-                good(),
-                &["params"],
-                json!({"k": {"type": "integer", "default": 1}}),
-            ),
-            "`params` needs contract 3",
-        ),
-        (
-            with(good(), &["selections"], json!({"pick": {"kind": "keys"}})),
-            "`selections` needs contract 3",
-        ),
-        (
-            with(good(), &["extends"], json!("chart@1")),
-            "`extends` needs contract 3",
-        ),
-        (without(good(), &["contract"]), "missing field `contract`"),
-        (without(good(), &["vendored"]), "missing field `vendored`"),
-        (
             with(good(), &["name"], json!("other")),
             "name `other` does not match its folder",
         ),
         (
-            with(good(), &["version"], json!("2.0.0")),
-            "version `2.0.0` is not MAJOR.MINOR.PATCH with major 1",
-        ),
-        (
-            with(good(), &["version"], json!("1.0")),
-            "is not MAJOR.MINOR.PATCH",
-        ),
-        (
-            with(good(), &["version"], json!("1.01.0")),
-            "is not MAJOR.MINOR.PATCH",
-        ),
-        (with(good(), &["title"], json!("")), "title must be 1 to 80"),
-        (
-            with(good(), &["title"], json!("x".repeat(81))),
-            "title must be 1 to 80",
-        ),
-        (
-            with(good(), &["title"], json!("a\u{7}b")),
-            "title must be 1 to 80",
-        ),
-        (
-            with(good(), &["description"], json!("x".repeat(501))),
-            "description must be at most 500",
-        ),
-        (
-            with(good(), &["authors"], json!([])),
-            "authors must list 1 to 16",
-        ),
-        (
-            with(good(), &["authors"], json!(vec!["a"; 17])),
-            "authors must list 1 to 16",
-        ),
-        (
-            with(good(), &["authors"], json!(["x".repeat(101)])),
-            "each name must be 1 to 100",
-        ),
-        (
-            with(good(), &["license"], json!("GPL-3.0")),
-            "license `GPL-3.0` is not on the allowlist (MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, Zlib, 0BSD, CC0-1.0, Unlicense, OFL-1.1)",
-        ),
-        (
-            with(good(), &["capabilities", "webgl"], json!("yes")),
+            with(good(), &["capabilities"], json!({"players": "yes"})),
             "runtime.json: invalid type",
         ),
         (
-            with(good(), &["sources"], json!({})),
-            "sources: a runtime with no sources needs contract 3",
-        ),
-        (
-            with(
-                good(),
-                &["sources", "Bad"],
-                json!({"required": false, "extensions": ["a"]}),
-            ),
+            with(good(), &["sources", "Bad"], json!({"required": false})),
             "sources: `Bad` is not a role name",
         ),
         (
-            with(
-                good(),
-                &["sources", "primary"],
-                json!({"required": false, "extensions": ["a"]}),
-            ),
+            with(good(), &["sources", "primary"], json!({"required": false})),
             "sources: `primary` is not a role name",
         ),
         (
@@ -296,26 +181,6 @@ fn every_manifest_rule_has_its_message() {
         (
             with(good(), &["sources", "data", "required"], json!(false)),
             "sources: the primary role data must be required",
-        ),
-        (
-            with(good(), &["sources", "data", "extensions"], json!(["CSV"])),
-            "sources.data: `CSV` is not a plain extension",
-        ),
-        (
-            with(good(), &["sources", "data", "extensions"], json!([])),
-            "sources.data: extensions must list 1 to 16",
-        ),
-        (
-            with(good(), &["sources", "data", "maxBytes"], json!(0)),
-            "sources.data: maxBytes must be 1 to 536870912",
-        ),
-        (
-            with(
-                good(),
-                &["sources", "data", "maxBytes"],
-                json!(536870913u64),
-            ),
-            "maxBytes must be 1 to",
         ),
         (
             with(good(), &["sources", "data", "mimes"], json!(["text/csv"])),
@@ -349,10 +214,10 @@ fn every_manifest_rule_has_its_message() {
         (
             with(
                 good(),
-                &["options", "properties", "height"],
+                &["options", "properties", "remote"],
                 json!({"type": "string"}),
             ),
-            "options: `height` is not an allowed option name",
+            "options: `remote` is not an allowed option name",
         ),
         (
             with(
@@ -392,7 +257,7 @@ fn every_manifest_rule_has_its_message() {
                 &["options", "properties", "scheme", "enum"],
                 json!([]),
             ),
-            "options.scheme: enum must list 1 to 32",
+            "options.scheme: enum lists no value",
         ),
         (
             with(
@@ -416,15 +281,7 @@ fn every_manifest_rule_has_its_message() {
                 &["options", "properties", "caption", "maxLength"],
                 json!(0),
             ),
-            "options.caption: maxLength must be 1 to 200",
-        ),
-        (
-            with(
-                good(),
-                &["options", "properties", "caption", "maxLength"],
-                json!(201),
-            ),
-            "options.caption: maxLength must be 1 to 200",
+            "options.caption: maxLength must be at least 1",
         ),
         (
             with(
@@ -490,94 +347,13 @@ fn every_manifest_rule_has_its_message() {
             ),
             "option grid=`false` is not a boolean",
         ),
-        (
-            with(
-                good(),
-                &["options", "properties", "caption", "description"],
-                json!("x".repeat(201)),
-            ),
-            "options.caption: description must be at most 200",
-        ),
     ];
     for (v, want) in cases {
         let e = err(v);
         assert!(e.starts_with("runtime heat@1: "), "{e}");
         assert!(e.contains(want), "want `{want}` in: {e}");
     }
-    let mut big = good();
-    let props = big["options"]["properties"].as_object_mut().unwrap();
-    for i in 0..30 {
-        props.insert(format!("k{i}"), json!({"type": "boolean"}));
-    }
-    assert!(err(big).contains("options: at most 32 properties"));
-    let mut many = good();
-    let roles = many["sources"].as_object_mut().unwrap();
-    for i in 0..7 {
-        roles.insert(
-            format!("r{i}"),
-            json!({"required": false, "extensions": ["a"]}),
-        );
-    }
-    assert!(err(many).contains("sources: a runtime takes at most 8 roles"));
-
-    // Vendored entries.
-    let vend = |field: &str, x: Value| {
-        with(good(), &["vendored"], {
-            let mut e = good()["vendored"][0].clone();
-            e.as_object_mut().unwrap().insert(field.into(), x);
-            json!([e])
-        })
-    };
-    for (v, want) in [
-        (
-            vend("license", json!("GPL-2.0")),
-            "vendored tiny-lib: license `GPL-2.0` is not on the allowlist",
-        ),
-        (
-            vend("license", json!("AGPL-3.0-only")),
-            "is not on the allowlist",
-        ),
-        (
-            vend("name", json!("Tiny Lib")),
-            "vendored `Tiny Lib` is not a plain library name",
-        ),
-        (
-            vend("version", json!("1 0")),
-            "vendored tiny-lib: version `1 0` is not plain",
-        ),
-        (
-            vend("source", json!("x".repeat(2049))),
-            "source is longer than 2048",
-        ),
-        (vend("files", json!([])), "files must list 1 to 256"),
-        (
-            vend("files", json!(["vendor/../index.html"])),
-            "path `vendor/../index.html` is not a plain relative path",
-        ),
-        (
-            vend("files", json!(["/etc/passwd"])),
-            "path `/etc/passwd` is not a plain relative path",
-        ),
-        (
-            vend("files", json!(["lib/tiny.js"])),
-            "vendored tiny-lib: lib/tiny.js is not under vendor/",
-        ),
-        (
-            vend("licenseFile", json!("../LICENSE")),
-            "path `../LICENSE` is not a plain relative path",
-        ),
-        (vend("homepage", json!("x")), "unknown field `homepage`"),
-    ] {
-        let e = err(v);
-        assert!(e.contains(want), "want `{want}` in: {e}");
-    }
-
-    // Size and syntax come before anything else.
-    let huge = format!("{{\"pad\":\"{}\"}}", "x".repeat(64 * 1024));
-    assert_eq!(
-        parse_manifest("heat@1", &huge).unwrap_err(),
-        "runtime heat@1: runtime.json is larger than 64 KiB"
-    );
+    // Syntax comes before anything else.
     assert!(
         parse_manifest("heat@1", "{")
             .unwrap_err()
@@ -586,46 +362,18 @@ fn every_manifest_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_stays_on_contract_1() {
-    let v = good();
-    for (path, x, msg) in [
-        (&["poster"][..], json!("crop"), "poster needs contract 2"),
-        (
-            &["sources", "labels", "repeat"][..],
-            json!(true),
-            "sources.labels.repeat needs contract 2",
-        ),
-        (
-            &["sources", "data", "remote"][..],
-            json!(true),
-            "sources.data.remote needs contract 2",
-        ),
-        (
-            &["options", "properties", "gain", "format"][..],
-            json!("scale"),
-            "options.gain.format needs contract 2",
-        ),
-        (
-            &["options", "properties", "rows", "pdf"][..],
-            json!(true),
-            "options.rows.pdf needs contract 2",
-        ),
-    ] {
-        let e = err(with(v.clone(), path, x));
-        assert!(e.contains(msg), "{e}");
-    }
-    assert!(err(with(v, &["contract"], json!(2))).contains("contract must be 1 or 3, found 2"));
-}
-
-#[test]
-fn a_package_names_each_vendored_licence() {
-    let v = good();
-    let lib = without(v["vendored"][0].clone(), &["licenseFile"]);
-    let e = err(with(v, &["vendored"], json!([lib])));
-    assert!(
-        e.ends_with("vendored tiny-lib: licenseFile is missing"),
-        "{e}"
+fn a_package_takes_what_a_builtin_takes() {
+    let v = with(good(), &["poster"], json!("crop"));
+    let v = with(v, &["sources", "labels", "repeat"], json!(true));
+    let v = with(
+        v,
+        &["options", "properties", "gain", "format"],
+        json!("scale"),
     );
+    let v = with(v, &["options", "properties", "rows", "pdf"], json!(true));
+    let m = parse(&v).unwrap();
+    assert_eq!(m.poster, PosterStrategy::Crop);
+    assert!(m.sources["labels"].repeat);
 }
 
 fn kit() -> Value {
@@ -633,8 +381,7 @@ fn kit() -> Value {
 }
 
 fn composable() -> Value {
-    let v = with(good(), &["contract"], json!(3));
-    let v = with(v, &["kit"], kit());
+    let v = with(good(), &["kit"], kit());
     let v = with(
         v,
         &["params"],
@@ -649,7 +396,7 @@ fn composable() -> Value {
 }
 
 #[test]
-fn contract_3_adds_kit_params_and_extends() {
+fn kit_params_selections_and_extends_parse() {
     let m = parse(&composable()).unwrap();
     let pin = m.kit.as_ref().unwrap();
     assert_eq!(pin.version, "m-kit@1");
@@ -663,32 +410,23 @@ fn contract_3_adds_kit_params_and_extends() {
     assert_eq!(out["kit"], kit());
     assert_eq!(out["selections"]["span"], json!({"kind": "interval"}));
     assert_eq!(out["extends"], "chart@1");
-    // Contract 1 manifests serialize as before: no composable keys.
+    // A manifest without them serializes none of them.
     let plain = serde_json::to_value(parse(&good()).unwrap()).unwrap();
     for k in ["kit", "params", "selections", "extends"] {
         assert!(plain.get(k).is_none(), "{k}");
     }
-    // Contract 3 with none of them is contract 1's manifest.
-    let bare = parse(&with(good(), &["contract"], json!(3))).unwrap();
-    assert_eq!(bare, parse(&good()).unwrap());
 }
 
 #[test]
-fn a_contract_3_runtime_may_take_no_sources() {
-    let v = with(
-        with(good(), &["contract"], json!(3)),
-        &["sources"],
-        json!({}),
-    );
+fn a_runtime_may_take_no_sources() {
+    let v = with(good(), &["sources"], json!({}));
     let m = parse(&v).unwrap();
     assert!(m.sources.is_empty());
     assert_eq!(m.primary_role(), "");
-    // A sourceless package needs no samples.
+    // Its package checks.
     let files = BTreeMap::from([
         ("runtime.json".to_string(), v.to_string().into_bytes()),
         ("index.html".to_string(), b"<p>x</p>".to_vec()),
-        ("vendor/tiny/tiny.js".to_string(), b"x".to_vec()),
-        ("vendor/tiny/LICENSE".to_string(), b"x".to_vec()),
     ]);
     assert!(check_package("heat@1", &files).is_ok());
     // Its widget gives no main argument; one that does is told to leave it
@@ -723,15 +461,11 @@ fn every_composable_rule_has_its_message() {
         ),
         (
             with(v.clone(), &["kit", "modules"], json!([])),
-            "kit.modules must list 1 to",
+            "kit.modules lists no module",
         ),
         (
             with(v.clone(), &["kit", "modules"], json!(["charts"])),
             "kit.modules: `charts` is not a kit module",
-        ),
-        (
-            with(v.clone(), &["kit", "modules"], json!(["layout", "layout"])),
-            "kit.modules lists `layout` twice",
         ),
         (
             with(v.clone(), &["kit", "extra"], json!(1)),
@@ -792,18 +526,6 @@ fn every_composable_rule_has_its_message() {
             "params: `scale` is the package's scale option",
         ),
         (
-            with(
-                v.clone(),
-                &["params"],
-                Value::Object(
-                    (0..17)
-                        .map(|i| (format!("p{i}"), json!({"type": "boolean", "default": true})))
-                        .collect(),
-                ),
-            ),
-            "params: at most 16 params",
-        ),
-        (
             with(v.clone(), &["selections", "pick"], json!({"kind": "range"})),
             "unknown variant `range`",
         ),
@@ -836,26 +558,6 @@ fn every_composable_rule_has_its_message() {
             "selections: `scale` is the package's scale option",
         ),
         (
-            with(
-                v.clone(),
-                &["selections", "pick", "description"],
-                json!("x".repeat(201)),
-            ),
-            "selections.pick: description must be at most 200 characters",
-        ),
-        (
-            with(
-                v.clone(),
-                &["selections"],
-                Value::Object(
-                    (0..9)
-                        .map(|i| (format!("s{i}"), json!({"kind": "keys"})))
-                        .collect(),
-                ),
-            ),
-            "selections: at most 8 selections",
-        ),
-        (
             with(v.clone(), &["extends"], json!("heat@1")),
             "extends: `heat@1` is not a built-in runtime",
         ),
@@ -872,9 +574,9 @@ fn every_composable_rule_has_its_message() {
 }
 
 #[test]
-fn a_package_runs_contract_3_params() {
+fn a_package_runs_params() {
     let v = with(
-        with(good(), &["contract"], json!(3)),
+        good(),
         &["params"],
         json!({"k": {"type": "boolean", "default": true}}),
     );
@@ -886,7 +588,7 @@ fn a_package_runs_contract_3_params() {
 /// its licence. Its sample is chart@1's.
 fn extender(more: Value) -> BTreeMap<String, Vec<u8>> {
     let mut m = json!({
-        "contract": 3, "name": "tip", "version": "1.0.0", "title": "Tip",
+        "name": "tip", "version": "1.0.0", "title": "Tip",
         "description": "chart@1 with its own tooltip.", "authors": ["A"],
         "license": "MIT-0", "extends": "chart@1",
     });
@@ -918,8 +620,7 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
     }
     assert_eq!(files["tooltip.js"], own["tooltip.js"]);
     assert_eq!(files["extra.js"], own["extra.js"]);
-    // The built-in's manifest under its own identity: contract 2's fields
-    // inherited with their meaning, and it checks as a package.
+    // The built-in's manifest under its own identity, checked as a package.
     let m = check_package("tip@1", &files).unwrap();
     assert_eq!(
         (m.name.as_str(), m.extends.as_deref()),
@@ -931,18 +632,12 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
         (m.poster, m.kit.clone()),
         (base.manifest.poster, base.manifest.kit.clone())
     );
-    assert_eq!(m.vendored, base.manifest.vendored);
     assert!(layered("heat@1", &package(&good())).unwrap().is_none());
 
-    // A field it gives replaces the built-in's whole; vendored adds.
-    let tiny = json!([{"name": "tiny", "version": "1.0.0", "license": "ISC",
-        "source": "https://example.org/tiny", "files": ["vendor/tiny/tiny.js"],
-        "licenseFile": "vendor/tiny/LICENSE"}]);
+    // A field it gives replaces the built-in's whole.
     let opts = json!({"type": "object", "additionalProperties": false,
         "properties": {"bars": {"type": "integer", "default": 3}}});
-    let mut own = extender(json!({"options": opts, "vendored": tiny}));
-    own.insert("vendor/tiny/tiny.js".into(), b"var t=1;".to_vec());
-    own.insert("vendor/tiny/LICENSE".into(), b"ISC licence text".to_vec());
+    let own = extender(json!({"options": opts}));
     let files = layered("tip@1", &own).unwrap().unwrap();
     let m = check_package("tip@1", &files).unwrap();
     let keys: Vec<_> = m
@@ -954,7 +649,6 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
         .cloned()
         .collect();
     assert_eq!(keys, ["bars"]);
-    assert_eq!(m.vendored.len(), base.manifest.vendored.len() + 1);
 
     // What cannot be layered says why.
     let refused = |more: Value| layered("tip@1", &extender(more)).unwrap_err();
@@ -971,22 +665,6 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
             json!({"extends": "nope@1"}),
             "extends: `nope@1` is not a built-in runtime",
         ),
-        (
-            json!({"poster": "crop"}),
-            "poster needs contract 2, which only built-ins use; inherit it from chart@1",
-        ),
-        (
-            json!({"sources": {"spec": {"primary": true, "required": true, "repeat": true, "extensions": ["json"]}}}),
-            "sources.spec.repeat needs contract 2",
-        ),
-        (
-            json!({"options": {"type": "object", "properties": {"scale": {"type": "number", "format": "scale"}}}}),
-            "options.scale.format needs contract 2",
-        ),
-        (
-            json!({"vendored": [{"name": "tiny", "version": "1", "license": "ISC", "source": "x"}]}),
-            "vendored tiny: a library the package adds lists its files and licenseFile",
-        ),
     ] {
         let e = refused(more);
         assert!(
@@ -998,22 +676,14 @@ fn a_package_extending_a_builtin_runs_as_the_layered_result_and_its_breaks_are_n
     let mut m: Value = serde_json::from_slice(&no_licence["runtime.json"]).unwrap();
     m.as_object_mut().unwrap().remove("license");
     no_licence.insert("runtime.json".into(), m.to_string().into_bytes());
-    let e = layered("tip@1", &no_licence).unwrap_err();
-    assert!(
-        e.contains("`license` is missing: a runtime extending chart@1 gives its own"),
-        "{e}"
-    );
+    // The built-in's licence is not the extender's: it names none.
+    let files = layered("tip@1", &no_licence).unwrap().unwrap();
+    assert_eq!(check_package("tip@1", &files).unwrap().license, "");
 }
 
 fn builtin() -> Value {
-    let v = with(good(), &["contract"], json!(2));
-    let v = with(v, &["name"], json!("chart"));
-    let v = with(v, &["version"], json!("1.0.0"));
-    with(
-        v,
-        &["vendored"],
-        json!([{"name": "vega", "version": "6.4.0", "license": "BSD-3-Clause", "source": "npm"}]),
-    )
+    let v = with(good(), &["name"], json!("chart"));
+    with(v, &["version"], json!("1.0.0"))
 }
 
 fn builtin_err(v: Value) -> String {
@@ -1021,7 +691,7 @@ fn builtin_err(v: Value) -> String {
 }
 
 #[test]
-fn a_builtin_takes_contract_2_and_a_reserved_name() {
+fn a_builtin_takes_a_reserved_name() {
     let v = with(builtin(), &["poster"], json!("crop"));
     let v = with(v, &["sources", "labels", "repeat"], json!(true));
     let v = with(
@@ -1043,7 +713,7 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
         PosterStrategy::Render
     );
     assert!(parse_manifest("chart@1", &builtin().to_string()).is_err());
-    let v = with(with(builtin(), &["contract"], json!(3)), &["kit"], kit());
+    let v = with(builtin(), &["kit"], kit());
     let m = parse_builtin("chart@1", &v.to_string()).unwrap();
     assert_eq!(m.kit.unwrap().modules, ["controls", "layout"]);
 }
@@ -1052,10 +722,6 @@ fn a_builtin_takes_contract_2_and_a_reserved_name() {
 fn every_builtin_rule_has_its_message() {
     let v = builtin();
     let cases = [
-        (
-            with(v.clone(), &["contract"], json!(1)),
-            "contract must be 2 or 3, found 1",
-        ),
         (
             with(v.clone(), &["sources", "data", "repeat"], json!(true)),
             "the primary role data cannot repeat",
@@ -1085,21 +751,7 @@ fn every_builtin_rule_has_its_message() {
             "`poster` is not an allowed option name",
         ),
         (
-            with(
-                v.clone(),
-                &["vendored"],
-                json!([{"name": "vega", "version": "6.4.0", "license": "BSD-3-Clause",
-                        "source": "npm", "files": ["vendor/v.js"]}]),
-            ),
-            "vendored vega: a built-in lists no files",
-        ),
-        (with(v.clone(), &["kit"], kit()), "`kit` needs contract 3"),
-        (
-            with(
-                with(v, &["contract"], json!(3)),
-                &["extends"],
-                json!("table@1"),
-            ),
+            with(v, &["extends"], json!("table@1")),
             "extends: a built-in extends nothing",
         ),
     ];
@@ -1124,27 +776,10 @@ fn every_package_rule_has_its_message() {
         drop("runtime.json"),
         "runtime heat@1: runtime.json is missing"
     );
-    assert_eq!(
-        drop("vendor/tiny/tiny.js"),
-        "runtime heat@1: vendored tiny-lib: vendor/tiny/tiny.js is missing"
-    );
-    assert_eq!(
-        drop("vendor/tiny/LICENSE"),
-        "runtime heat@1: vendored tiny-lib: vendor/tiny/LICENSE is missing"
-    );
-    assert_eq!(
-        drop("samples/grid.csv"),
-        "runtime heat@1: samples/ has no .csv or .tsv file for required role data"
-    );
-    // A sample of an optional role is not needed; one outside samples/ does not count.
+    // Samples are examples: a package needs none.
     let mut f = package(&m);
     f.remove("samples/grid.csv");
-    f.insert("grid.csv".into(), b"1".to_vec());
-    assert!(
-        check_package("heat@1", &f)
-            .unwrap_err()
-            .contains("samples/ has no")
-    );
+    assert!(check_package("heat@1", &f).is_ok());
     for hostile in [
         "../escape.js",
         "a//b.js",
@@ -1160,11 +795,6 @@ fn every_package_rule_has_its_message() {
         );
     }
     let mut f = package(&m);
-    f.insert("runtime.json".into(), vec![b' '; 64 * 1024 + 1]);
-    assert_eq!(
-        check_package("heat@1", &f).unwrap_err(),
-        "runtime heat@1: runtime.json is larger than 64 KiB"
-    );
     f.insert("runtime.json".into(), vec![0xff, 0xfe]);
     assert!(
         check_package("heat@1", &f)
@@ -1214,7 +844,6 @@ fn every_documented_sample_passes_the_package_check() {
     ] {
         let m = check_package(r, &sample(r)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(format!("{}@1", m.name), r);
-        assert!(m.vendored.is_empty());
     }
 }
 
@@ -1315,27 +944,12 @@ fn bind_maps_the_primary_role_and_checks_every_source() {
         e(&[("data", "h.csv")]),
         "widget fig-h: source role `data` is the main argument: write {h.csv} as the main argument, not in sources="
     );
-    assert_eq!(
-        e(&[("primary", "g.json")]),
-        "widget fig-h: source data: `g.json` has extension `.json`; runtime heat@1 accepts .csv, .tsv"
-    );
-    assert_eq!(
-        e(&[("primary", "noext")]),
-        "widget fig-h: source data: `noext` has extension `.`; runtime heat@1 accepts .csv, .tsv"
-    );
+    // A role takes any file.
+    assert!(bind(&widget(&[("primary", "noext")], &[]), &m).is_ok());
     assert_eq!(
         e(&[("labels", "a.txt")]),
         "widget fig-h: runtime heat@1 requires source data: give its file as the main argument"
     );
-    // Sizes are checked once the exporter has hashed the file.
-    let w = widget(&[("primary", "g.csv")], &[]);
-    assert!(check_size(&w, &m, "labels", 10).is_ok());
-    assert_eq!(
-        check_size(&w, &m, "labels", 11).unwrap_err(),
-        "widget fig-h: source labels is 11 bytes; runtime heat@1 accepts at most 10"
-    );
-    assert!(check_size(&w, &m, "data", DEFAULT_MAX_BYTES).is_ok());
-    assert!(check_size(&w, &m, "data", DEFAULT_MAX_BYTES + 1).is_err());
 }
 
 #[test]

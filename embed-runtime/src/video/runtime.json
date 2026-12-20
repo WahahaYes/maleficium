@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "video",
   "version": "1.0.0",
   "title": "Video",
@@ -12,7 +11,6 @@
       "primary": true,
       "required": true,
       "remote": true,
-      "extensions": ["mp4", "m4v", "webm", "ogv", "ogg", "mov"],
       "description": "The video; remote= with sha256= may stand in for a local copy."
     }
   },
@@ -33,7 +31,5 @@
       }
     }
   },
-  "capabilities": { "webgl": false },
-  "kit": { "version": "m-kit@1", "modules": ["layout"] },
-  "vendored": []
+  "kit": { "version": "m-kit@1", "modules": ["layout"] }
 }

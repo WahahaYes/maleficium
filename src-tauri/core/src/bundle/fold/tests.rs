@@ -130,7 +130,7 @@ fn a_widget_document_reports_its_size_behind_the_policy_and_charset() {
 fn declared_origins_widen_only_the_directives_they_name() {
     let none = widget_policy(None);
     assert!(none.contains("connect-src 'none'") && !none.contains("frame-src"));
-    assert!(!none.contains("'self'") && !none.contains("unsafe-eval"));
+    assert!(!none.contains("'self'"));
     let csp = WidgetCsp {
         connect_domains: vec!["https://api.example.org".into()],
         resource_domains: vec!["https://cdn.example.org".into()],
@@ -138,22 +138,20 @@ fn declared_origins_widen_only_the_directives_they_name() {
     };
     let p = widget_policy(Some(&csp));
     assert!(p.contains("connect-src https://api.example.org;"));
-    assert!(p.contains("script-src 'unsafe-inline' https://cdn.example.org;"));
+    assert!(p.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.example.org;"));
     assert!(p.contains("frame-src https://embed.example.org;"));
     assert!(p.contains("form-action 'none'") && p.contains("base-uri 'none'"));
 }
 
 #[test]
-fn wasm_unsafe_eval_is_scoped_to_declaring_runtimes() {
+fn every_widget_may_compile_webassembly() {
     let none = widget_policy(None);
-    assert!(!none.contains("wasm-unsafe-eval"));
-    assert!(!none.contains("unsafe-eval"));
-    let declared = widget_policy_for(None, true);
     assert!(
-        declared.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
-        "{declared}"
+        none.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
+        "{none}"
     );
-    // Only the script directive widens: every other directive is intact.
+    assert_eq!(none.matches("unsafe-eval").count(), 1);
+    // Only the script directive carries it: every other directive is strict.
     for directive in [
         "style-src 'unsafe-inline';",
         "img-src data: blob:;",
@@ -161,24 +159,18 @@ fn wasm_unsafe_eval_is_scoped_to_declaring_runtimes() {
         "form-action 'none';",
         "base-uri 'none'",
     ] {
-        assert!(declared.contains(directive), "{directive} in {declared}");
+        assert!(none.contains(directive), "{directive} in {none}");
     }
-    // Origins and the flag compose.
+    // Declared origins follow it.
     let csp = WidgetCsp {
         connect_domains: vec!["https://api.example.org".into()],
         resource_domains: vec!["https://cdn.example.org".into()],
         frame_domains: vec![],
     };
-    let p = widget_policy_for(Some(&csp), true);
+    let p = widget_policy(Some(&csp));
     assert!(
         p.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.example.org;"),
         "{p}"
-    );
-    let q = widget_policy_for(Some(&csp), false);
-    assert!(!q.contains("wasm-unsafe-eval"), "{q}");
-    assert!(
-        q.contains("script-src 'unsafe-inline' https://cdn.example.org;"),
-        "{q}"
     );
 }
 

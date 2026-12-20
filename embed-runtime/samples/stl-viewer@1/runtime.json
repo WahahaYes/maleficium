@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "stl-viewer",
   "version": "1.0.0",
   "title": "STL viewer",
@@ -10,7 +9,6 @@
     "model": {
       "primary": true,
       "required": true,
-      "extensions": ["stl"],
       "description": "ASCII STL facets."
     }
   },
@@ -24,7 +22,5 @@
         "description": "Slowly turn the model."
       }
     }
-  },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  }
 }

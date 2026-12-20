@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "series",
   "version": "1.0.0",
   "title": "Series",
@@ -10,12 +9,9 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "The series, one number per line."
     }
   },
-  "capabilities": { "webgl": false },
-  "vendored": [],
   "kit": { "version": "m-kit@1", "modules": ["scales", "controls"] },
   "params": {
     "at": {

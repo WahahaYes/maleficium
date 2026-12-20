@@ -113,7 +113,7 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
       <Typography variant="caption" color="text.secondary" component="div">
         {row.path} · version {row.version || 'unknown'} · digest{' '}
         <span title={row.digest}>{shortDigest(row.digest)}</span> · licence{' '}
-        {row.license || 'unknown'} · WebGL {row.webgl ? 'yes' : 'no'}
+        {row.license || 'unknown'}
         {row.players.length ? ` · plays videos from ${row.players.join(', ')}` : ''}
       </Typography>
       <Typography variant="caption" component="div">
@@ -125,11 +125,6 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
           ? ` (approved for: ${row.approvedOrigins.length ? row.approvedOrigins.join('; ') : 'none'})`
           : ''}
       </Typography>
-      {row.vendored.length ? (
-        <Typography variant="caption" component="div">
-          Vendored: {row.vendored.map((v) => `${v.name} ${v.version} (${v.license})`).join('; ')}
-        </Typography>
-      ) : null}
       {row.detail ? (
         <Typography variant="caption" component="div">
           {row.detail}

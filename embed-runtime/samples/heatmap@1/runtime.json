@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "heatmap",
   "version": "1.0.0",
   "title": "Heatmap",
@@ -10,7 +9,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "A grid of numbers, one row per line."
     }
   },
@@ -25,7 +23,5 @@
         "description": "Colour ramp: one-sided or diverging."
       }
     }
-  },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  }
 }

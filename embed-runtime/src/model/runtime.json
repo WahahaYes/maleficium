@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "model",
   "version": "1.0.0",
   "title": "3D model",
@@ -11,7 +10,6 @@
     "model": {
       "primary": true,
       "required": true,
-      "extensions": ["glb"],
       "description": "The model, as glTF binary."
     }
   },
@@ -36,14 +34,5 @@
       }
     }
   },
-  "capabilities": { "webgl": true },
-  "kit": { "version": "m-kit@1", "modules": ["scene3d"] },
-  "vendored": [
-    {
-      "name": "three",
-      "version": "0.187.0",
-      "license": "MIT",
-      "source": "https://www.npmjs.com/package/three"
-    }
-  ]
+  "kit": { "version": "m-kit@1", "modules": ["scene3d"] }
 }

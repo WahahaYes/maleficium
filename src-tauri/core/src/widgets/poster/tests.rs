@@ -66,6 +66,7 @@ fn prepared(
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
+        cache::Keyed::Unrendered => Err(format!("{widget}: the cache keys no poster to render")),
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
         }
@@ -191,10 +192,16 @@ fn a_video_with_a_moment_renders_that_frame() {
     edit_sidecar(cx, &id, "remote=,sha256=|", "remote=,sha256=,at=1.50|");
     let list = widgets(cx, &id, main_tex()).unwrap();
     let clip = list.widgets.iter().find(|w| w.id == "fig-clip").unwrap();
-    assert_eq!(poster_moment(clip), Some(1.5));
-    assert!(renders_poster(clip));
+    let video = &clip.kind.builtin().unwrap().manifest;
+    assert_eq!(poster_moment(clip, video), Some(1.5));
+    assert!(renders_poster(clip, video));
     let mesh = list.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
-    assert_eq!(poster_moment(mesh), None, "only an author runtime seeks");
+    let model = &mesh.kind.builtin().unwrap().manifest;
+    assert_eq!(
+        poster_moment(mesh, model),
+        None,
+        "only an author runtime seeks"
+    );
     let job = job_of(cx, &id, "fig-clip");
     assert_eq!(job.moment, Some(1.5));
     assert_eq!(job.init["runtime"], "video@1");
@@ -755,7 +762,7 @@ impl CustomRt {
             })
             .unwrap();
     }
-    fn set_licence(&self, from: &str, to: &str) {
+    fn edit_manifest(&self, from: &str, to: &str) {
         let m = self.root.join("runtimes/heatmap@1/runtime.json");
         let text = std::fs::read_to_string(&m).unwrap().replace(from, to);
         assert_ne!(text, std::fs::read_to_string(&m).unwrap());
@@ -802,22 +809,9 @@ fn a_missing_runtime_is_an_error_not_a_proposal() {
 #[test]
 fn an_invalid_runtime_is_an_error() {
     let c = CustomRt::new("custom-invalid", HEAT_CUSTOM);
-    c.set_licence("\"MIT-0\"", "\"GPL-3.0\"");
+    c.edit_manifest("\"heatmap\"", "\"heatmop\"");
     let e = c.prepared().unwrap_err();
-    assert!(e.contains("GPL-3.0"), "{e}");
-}
-
-#[test]
-fn a_licence_change_after_approval_asks_again() {
-    let c = CustomRt::new("custom-licence", HEAT_CUSTOM);
-    c.decide(widget_approval::RuntimeDecision::Approved);
-    // MIT and Apache-2.0 are both allowlisted: the package stays valid,
-    // but the verdict lapses until the user allows the new licence.
-    c.set_licence("\"MIT-0\"", "\"Apache-2.0\"");
-    assert_eq!(
-        c.approval().cause,
-        maleficium_events::WidgetApprovalCause::LicenseOrVendoredChanged
-    );
+    assert!(e.contains("heatmop"), "{e}");
 }
 
 #[test]
@@ -861,6 +855,32 @@ fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
     );
     assert!(!light.exact);
     assert_eq!(light.timeout_ms, CUSTOM_TIMEOUT_MS);
+
+    // Its poster strategy works as a built-in's: `author` renders the
+    // moment the widget names, once, and nothing without one; `crop`
+    // renders nothing.
+    c.edit_manifest(
+        "\"license\": \"MIT-0\",",
+        "\"license\": \"MIT-0\",\n  \"poster\": \"author\",",
+    );
+    c.edit_manifest(
+        "\"properties\": {",
+        "\"properties\": {\n      \"at\": {\"type\": \"number\", \"format\": \"time\"},",
+    );
+    edit_sidecar(&c.cx, &c.id, "scheme=div|", "scheme=div,at=1.50|");
+    c.decide(widget_approval::RuntimeDecision::Approved);
+    let jobs = c.prepared().unwrap().unwrap();
+    let [frame] = jobs.as_slice() else {
+        panic!("a moment is one job: {jobs:?}");
+    };
+    assert_eq!((frame.moment, frame.pair), (Some(1.5), None));
+    edit_sidecar(&c.cx, &c.id, "scheme=div,at=1.50|", "scheme=div|");
+    let e = c.prepared().unwrap_err();
+    assert!(e.contains("the cache keys no poster to render"), "{e}");
+    c.edit_manifest("\"poster\": \"author\"", "\"poster\": \"crop\"");
+    c.decide(widget_approval::RuntimeDecision::Approved);
+    let e = c.prepared().unwrap_err();
+    assert!(e.contains("the cache keys no poster to render"), "{e}");
 }
 
 #[test]

@@ -26,15 +26,6 @@ pub const MANIFEST: &str = "runtime.json";
 /// The sidecar role the macro's mandatory argument is recorded under; bind
 /// maps it to the runtime's primary role.
 pub const PRIMARY: &str = "primary";
-/// The base contract of a package.
-pub const CONTRACT: u64 = 1;
-/// The contract of the built-in runtimes this build embeds
-/// ([`crate::builtins`]): contract 1 plus repeatable and remote roles,
-/// option formats, PDF-only options and a poster strategy.
-pub const BUILTIN_CONTRACT: u64 = 2;
-/// The composable contract: its owner's contract plus `kit`, `params`,
-/// `selections` and, for a package, `extends`. Contract 2's additions stay built-in only.
-pub const COMPOSABLE_CONTRACT: u64 = 3;
 /// The kit a manifest may pin: `m-kit@<major>`, this major only.
 pub const KIT_NAME: &str = "m-kit";
 pub const KIT_MAJOR: u32 = 1;
@@ -50,36 +41,15 @@ pub const MACRO_KEYS: [&str; 11] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
     "bind",
 ];
-/// Licences a runtime and every library it vendors may carry.
-pub const LICENSES: [&str; 11] = [
-    "MIT",
-    "MIT-0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "Apache-2.0",
-    "ISC",
-    "Zlib",
-    "0BSD",
-    "CC0-1.0",
-    "Unlicense",
-    "OFL-1.1",
-];
-/// A source role's size cap when its manifest gives none, and the largest
-/// it may give.
-pub const DEFAULT_MAX_BYTES: u64 = 104_857_600;
-pub const MAX_MAX_BYTES: u64 = 536_870_912;
+/// Option keys the macro records for the exporter (a remote role's url and
+/// digest): no runtime may declare them either.
+pub const EXPORT_KEYS: [&str; 2] = ["remote", "sha256"];
 
-const MAX_ROLES: usize = 8;
-const MAX_EXTENSIONS: usize = 16;
-const MAX_OPTIONS: usize = 32;
-const MAX_ENUM: usize = 32;
-const MAX_STRING: usize = 200;
-const MAX_AUTHORS: usize = 16;
-const MAX_VENDORED: usize = 64;
-const MAX_VENDORED_FILES: usize = 256;
-const MAX_PARAMS: usize = 16;
-const MAX_SELECTIONS: usize = 8;
-const VENDOR_DIR: &str = "vendor/";
+/// Whether no runtime may declare `k` as an option, param or selection.
+fn reserved_key(k: &str) -> bool {
+    MACRO_KEYS.contains(&k) || EXPORT_KEYS.contains(&k)
+}
+
 const SAMPLES_DIR: &str = "samples/";
 
 /// Metadata every package may carry, whatever its manifest says: the
@@ -130,19 +100,6 @@ pub fn valid_path(p: &str) -> bool {
     patterns::PACKAGE_PATH.is_match(p) && p.split('/').all(|s| s != "." && s != "..")
 }
 
-fn allowed_license(l: &str) -> bool {
-    LICENSES.contains(&l)
-}
-
-fn license_list() -> String {
-    LICENSES.join(", ")
-}
-
-fn plain_text(s: &str, min: usize, max: usize) -> bool {
-    let n = s.chars().count();
-    n >= min && n <= max && !s.chars().any(char::is_control)
-}
-
 // ---- runtime.json -----------------------------------------------------------
 
 /// One source role a runtime accepts.
@@ -152,26 +109,19 @@ pub struct SourceRole {
     #[serde(default)]
     pub primary: bool,
     pub required: bool,
-    pub extensions: Vec<String>,
-    #[serde(default = "default_max_bytes")]
-    pub max_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Contract 2: the role may be given more than once.
+    /// The role may be given more than once.
     #[serde(default, skip_serializing_if = "is_false")]
     pub repeat: bool,
-    /// Contract 2: a `remote=` https URL with its `sha256=` may stand in
-    /// for the local file.
+    /// A `remote=` https URL with its `sha256=` may stand in for the local
+    /// file (a built-in's macro records them).
     #[serde(default, skip_serializing_if = "is_false")]
     pub remote: bool,
 }
 
 fn is_false(b: &bool) -> bool {
     !*b
-}
-
-fn default_max_bytes() -> u64 {
-    DEFAULT_MAX_BYTES
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,7 +144,7 @@ impl OptionType {
     }
 }
 
-/// Contract 2: the canonical form an option's value is checked and
+/// The canonical form an option's value is checked and
 /// rewritten to, by the poster parameters' rules ([`crate::widgets::params`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -228,7 +178,7 @@ impl OptionFormat {
     }
 }
 
-/// Contract 2: where a widget's poster comes from when the document gives
+/// Where a widget's poster comes from when the document gives
 /// none. `render` snapshots the live runtime, `crop` cuts the widget's
 /// typeset area from the PDF, `author` requires `poster=`, or a moment of
 /// the media when the runtime declares a `time` option and the widget
@@ -260,10 +210,10 @@ pub struct OptionSpec {
     pub maximum: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_length: Option<usize>,
-    /// Contract 2: the value's canonical form.
+    /// The value's canonical form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub format: Option<OptionFormat>,
-    /// Contract 2: for the PDF only (the LaTeX package and the exporter
+    /// For the PDF only (the LaTeX package and the exporter
     /// read it), never the runtime.
     #[serde(default, skip_serializing_if = "is_false")]
     pub pdf: bool,
@@ -279,14 +229,9 @@ pub struct OptionsSchema {
     pub properties: BTreeMap<String, OptionSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
-    pub webgl: bool,
-    /// Whether the runtime may compile WebAssembly: contract 1 packages
-    /// omit it (they never use WASM), so it defaults to false.
-    #[serde(default)]
-    pub wasm: bool,
     /// The video players the runtime may ask the reader to frame over it
     /// (the bridge's `play`): a widget frame has no origin, so a player
     /// can only be made by the reader page.
@@ -321,34 +266,18 @@ impl Player {
     }
 }
 
-/// A library a package carries a copy of under `vendor/`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Vendored {
-    pub name: String,
-    pub version: String,
-    pub license: String,
-    /// Where the copy came from: a claim shown to the user, never fetched.
-    pub source: String,
-    /// The copy's files and licence; empty for a built-in, whose build
-    /// bundles the library.
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub license_file: String,
-}
-
-/// Contract 3: the kit a runtime runs on, one pin for every module it lists.
+/// The kit a runtime runs on, one pin for every module it lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kit {
     /// `m-kit@<major>`.
     pub version: String,
-    /// The modules spliced into the widget, each once.
+    /// The modules spliced into the widget (each once, however often
+    /// listed).
     pub modules: Vec<String>,
 }
 
-/// Contract 3: a value the widget owns and draws its own control for,
+/// A value the widget owns and draws its own control for,
 /// private unless the document exports it under a document name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -388,7 +317,7 @@ impl ParamSpec {
     }
 }
 
-/// Contract 3: what a selection holds. `keys` is a set of data keys
+/// What a selection holds. `keys` is a set of data keys
 /// (strings or numbers), `interval` one numeric range `[low, high]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -406,7 +335,7 @@ impl SelectionKind {
     }
 }
 
-/// Contract 3: a selection the widget reads and sets (a brush, a picked
+/// A selection the widget reads and sets (a brush, a picked
 /// set of points), shared under a document name with every widget that
 /// binds the same name. Any of them may set it; none owns it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,10 +351,13 @@ pub struct SelectionSpec {
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeManifest {
     pub name: String,
+    /// Free text: the folder's `<name>@<major>` is the identity.
     pub version: String,
     pub title: String,
     pub description: String,
     pub authors: Vec<String>,
+    /// The licence the package names, for attribution: free text, empty
+    /// when it names none.
     pub license: String,
     pub sources: BTreeMap<String, SourceRole>,
     pub options: Option<OptionsSchema>,
@@ -433,7 +365,6 @@ pub struct RuntimeManifest {
     /// The origins the runtime's frames may reach, checked like a widget's.
     #[serde(skip_serializing_if = "WidgetCsp::is_empty")]
     pub origins: WidgetCsp,
-    pub vendored: Vec<Vendored>,
     #[serde(skip_serializing_if = "is_default_poster")]
     pub poster: PosterStrategy,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -454,20 +385,20 @@ fn is_default_poster(p: &PosterStrategy) -> bool {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManifestFile {
-    contract: u64,
     name: String,
     version: String,
     title: String,
     description: String,
     authors: Vec<String>,
+    #[serde(default)]
     license: String,
     sources: BTreeMap<String, SourceRole>,
     #[serde(default)]
     options: Option<OptionsSchema>,
+    #[serde(default)]
     capabilities: Capabilities,
     #[serde(default)]
     origins: WidgetCsp,
-    vendored: Vec<Vendored>,
     #[serde(default)]
     poster: Option<PosterStrategy>,
     #[serde(default)]
@@ -480,14 +411,13 @@ struct ManifestFile {
     extends: Option<String>,
 }
 
-/// Who wrote a manifest: a project's package (contract 1), this build (a
-/// built-in, contract 2), or a package layered on a built-in ([`layered`]),
-/// whose inherited fields keep the built-in's meaning.
+/// Who wrote a manifest: a project's package (a layered one included,
+/// [`layered`]) or this build (a built-in). Both are checked against the
+/// same contract; a built-in takes a reserved name and extends nothing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     Package,
     Builtin,
-    Layered,
 }
 
 impl RuntimeManifest {
@@ -499,22 +429,11 @@ impl RuntimeManifest {
             .find(|(_, r)| r.primary)
             .map_or("", |(k, _)| k.as_str())
     }
-
-    /// Package files that are metadata, never folded: [`is_package_metadata`]
-    /// plus every vendored licence file.
-    pub fn is_metadata(&self, path: &str) -> bool {
-        is_package_metadata(path) || self.vendored.iter().any(|v| v.license_file == path)
-    }
 }
 
 /// `options.<k>`'s rules, the default included.
 fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
     let bad = |rule: &str| Err(format!("options.{k}: {rule}"));
-    if let Some(d) = &o.description
-        && !plain_text(d, 0, MAX_STRING)
-    {
-        return bad("description must be at most 200 characters, no control characters");
-    }
     if let Some(f) = o.format.filter(|f| f.kind() != o.kind) {
         let applies = match f.kind() {
             OptionType::Number => "format applies to number options only",
@@ -532,10 +451,8 @@ fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
     if (o.minimum.is_some() || o.maximum.is_some()) && !numeric {
         return bad("minimum and maximum apply to number and integer options only");
     }
-    if let Some(n) = o.max_length
-        && !(1..=MAX_STRING).contains(&n)
-    {
-        return bad("maxLength must be 1 to 200");
+    if o.max_length == Some(0) {
+        return bad("maxLength must be at least 1");
     }
     for v in [o.minimum, o.maximum].into_iter().flatten() {
         if !v.is_finite() || (o.kind == OptionType::Integer && v.fract() != 0.0) {
@@ -548,8 +465,8 @@ fn check_option(k: &str, o: &OptionSpec) -> Result<(), String> {
         return bad("minimum is above maximum");
     }
     if let Some(c) = &o.choices {
-        if c.is_empty() || c.len() > MAX_ENUM {
-            return bad("enum must list 1 to 32 values");
+        if c.is_empty() {
+            return bad("enum lists no value");
         }
         let distinct: BTreeSet<&String> = c.iter().collect();
         if distinct.len() != c.len() {
@@ -590,8 +507,7 @@ fn check_value(k: &str, o: &OptionSpec, v: &Value, raw: &str) -> Result<(), Stri
             if !string_ok(s) {
                 return Err(format!("option {k}=`{s}` is not a string"));
             }
-            let max = o.max_length.unwrap_or(MAX_STRING);
-            if s.chars().count() > max {
+            if let Some(max) = o.max_length.filter(|max| s.chars().count() > *max) {
                 return Err(format!("option {k} is longer than {max} characters"));
             }
             if let Some(c) = &o.choices
@@ -668,127 +584,33 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
 /// (`<name>@<major>`, its folder name). Every message is prefixed
 /// `runtime <ref>: `.
 pub fn parse_manifest(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
-    let layered = serde_json::from_str::<Value>(text)
-        .ok()
-        .is_some_and(|v| v.get("extends").is_some());
-    let origin = if layered {
-        Origin::Layered
-    } else {
-        Origin::Package
-    };
-    parse_inner(reference, text, origin).map_err(|e| format!("runtime {reference}: {e}"))
+    parse_inner(reference, text, Origin::Package).map_err(|e| format!("runtime {reference}: {e}"))
 }
 
-/// Parse and check a built-in's embedded `runtime.json` (contract 2): its
-/// name is a reserved one, and its vendored libraries list no files.
+/// Parse and check a built-in's embedded `runtime.json`: its name is a
+/// reserved one.
 pub(crate) fn parse_builtin(reference: &str, text: &str) -> Result<RuntimeManifest, String> {
     parse_inner(reference, text, Origin::Builtin)
         .map_err(|e| format!("built-in runtime {reference}: {e}"))
 }
 
 fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeManifest, String> {
-    if text.len() > crate::widgets::MAX_MANIFEST_BYTES {
-        return Err(format!("{MANIFEST} is larger than 64 KiB"));
-    }
     let split = match origin {
-        Origin::Package | Origin::Layered => split_ref(reference),
+        Origin::Package => split_ref(reference),
         Origin::Builtin => {
             split_any_ref(reference).filter(|(n, _)| patterns::RUNTIME_NAME.is_match(n))
         }
     };
-    let (folder_name, major) =
-        split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
+    let (folder_name, _) = split.ok_or_else(|| format!("`{reference}` is not <name>@<major>"))?;
     let raw: Value =
         serde_json::from_str(text).map_err(|e| format!("{MANIFEST} is not valid JSON: {e}"))?;
-    let base = match origin {
-        Origin::Package | Origin::Layered => CONTRACT,
-        Origin::Builtin => BUILTIN_CONTRACT,
-    };
-    if let Some(c) = raw.get("contract")
-        && c.as_u64() != Some(base)
-        && c.as_u64() != Some(COMPOSABLE_CONTRACT)
-    {
-        return Err(format!(
-            "contract must be {base} or {COMPOSABLE_CONTRACT}, found {c}"
-        ));
-    }
     let f: ManifestFile = serde_json::from_value(raw).map_err(|e| format!("{MANIFEST}: {e}"))?;
     check_composable(&f, origin)?;
-    if origin == Origin::Package {
-        check_contract_1(&f)?;
-    }
     if f.name != folder_name {
         return Err(format!("name `{}` does not match its folder", f.name));
     }
-    let version_major = patterns::RUNTIME_VERSION
-        .captures(&f.version)
-        .and_then(|c| c.get(1))
-        .and_then(|m| m.as_str().parse::<u32>().ok());
-    if version_major != Some(major) {
-        return Err(format!(
-            "version `{}` is not MAJOR.MINOR.PATCH with major {major}",
-            f.version
-        ));
-    }
-    if !plain_text(&f.title, 1, 80) {
-        return Err("title must be 1 to 80 characters, no control characters".to_string());
-    }
-    if !plain_text(&f.description, 0, 500) {
-        return Err(
-            "description must be at most 500 characters, no control characters".to_string(),
-        );
-    }
-    if f.authors.is_empty() || f.authors.len() > MAX_AUTHORS {
-        return Err("authors must list 1 to 16 names".to_string());
-    }
-    if f.authors
-        .iter()
-        .any(|a| !(1..=100).contains(&a.chars().count()))
-    {
-        return Err("authors: each name must be 1 to 100 characters".to_string());
-    }
-    if !allowed_license(&f.license) {
-        return Err(format!(
-            "license `{}` is not on the allowlist ({})",
-            f.license,
-            license_list()
-        ));
-    }
-    if f.sources.len() > MAX_ROLES {
-        return Err("sources: a runtime takes at most 8 roles".to_string());
-    }
-    // A runtime that only follows params may take no sources (contract 3).
-    if f.sources.is_empty() && f.contract != COMPOSABLE_CONTRACT {
-        return Err(format!(
-            "sources: a runtime with no sources needs contract {COMPOSABLE_CONTRACT}"
-        ));
-    }
-    for (r, s) in &f.sources {
-        if !valid_role(r) {
-            return Err(format!("sources: `{r}` is not a role name"));
-        }
-        if s.extensions.is_empty() || s.extensions.len() > MAX_EXTENSIONS {
-            return Err(format!("sources.{r}: extensions must list 1 to 16 values"));
-        }
-        if let Some(e) = s
-            .extensions
-            .iter()
-            .find(|e| !patterns::RUNTIME_EXTENSION.is_match(e))
-        {
-            return Err(format!("sources.{r}: `{e}` is not a plain extension"));
-        }
-        if !(1..=MAX_MAX_BYTES).contains(&s.max_bytes) {
-            return Err(format!(
-                "sources.{r}: maxBytes must be 1 to {MAX_MAX_BYTES}"
-            ));
-        }
-        if let Some(d) = &s.description
-            && !plain_text(d, 0, MAX_STRING)
-        {
-            return Err(format!(
-                "sources.{r}: description must be at most 200 characters, no control characters"
-            ));
-        }
+    if let Some(r) = f.sources.keys().find(|r| !valid_role(r)) {
+        return Err(format!("sources: `{r}` is not a role name"));
     }
     let primaries: Vec<&String> = f
         .sources
@@ -817,15 +639,12 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         if o.additional_properties {
             return Err("options: additionalProperties must be false".to_string());
         }
-        if o.properties.len() > MAX_OPTIONS {
-            return Err("options: at most 32 properties".to_string());
-        }
         for (k, spec) in &o.properties {
-            if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+            if !valid_option_key(k) || reserved_key(k) {
                 return Err(format!("options: `{k}` is not an allowed option name"));
             }
-            // A vocabulary key has its one format; a package (contract 1)
-            // states none and gets it.
+            // A vocabulary key has its one format; a manifest that states
+            // none gets it.
             if let Some(f) = crate::widgets::params::vocabulary_format(k)
                 && (spec.format.is_some_and(|g| g != f) || spec.kind != f.kind())
             {
@@ -835,59 +654,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
                 ));
             }
             check_option(k, spec)?;
-        }
-    }
-    if f.vendored.len() > MAX_VENDORED {
-        return Err("vendored: at most 64 entries".to_string());
-    }
-    for v in &f.vendored {
-        let n = &v.name;
-        if !patterns::VENDORED_NAME.is_match(n) {
-            return Err(format!("vendored `{n}` is not a plain library name"));
-        }
-        if !patterns::VENDORED_VERSION.is_match(&v.version) {
-            return Err(format!(
-                "vendored {n}: version `{}` is not plain",
-                v.version
-            ));
-        }
-        if !allowed_license(&v.license) {
-            return Err(format!(
-                "vendored {n}: license `{}` is not on the allowlist",
-                v.license
-            ));
-        }
-        if v.source.chars().count() > 2048 {
-            return Err(format!(
-                "vendored {n}: source is longer than 2048 characters"
-            ));
-        }
-        // A layered package's inherited libraries list no files (its own
-        // list theirs: [`layered`] checks).
-        if origin == Origin::Layered && v.files.is_empty() && v.license_file.is_empty() {
-            continue;
-        }
-        if origin == Origin::Builtin {
-            if !v.files.is_empty() || !v.license_file.is_empty() {
-                return Err(format!(
-                    "vendored {n}: a built-in lists no files, its build bundles the library"
-                ));
-            }
-            continue;
-        }
-        if v.license_file.is_empty() {
-            return Err(format!("vendored {n}: licenseFile is missing"));
-        }
-        if v.files.is_empty() || v.files.len() > MAX_VENDORED_FILES {
-            return Err(format!("vendored {n}: files must list 1 to 256 paths"));
-        }
-        for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
-            if !valid_path(p) {
-                return Err(format!("path `{p}` is not a plain relative path"));
-            }
-            if !p.starts_with(VENDOR_DIR) {
-                return Err(format!("vendored {n}: {p} is not under {VENDOR_DIR}"));
-            }
         }
     }
     Ok(RuntimeManifest {
@@ -901,7 +667,6 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
         options: f.options,
         capabilities: f.capabilities,
         origins: origins::declared_origins(MANIFEST, &f.origins, &WidgetCsp::default())?,
-        vendored: f.vendored,
         poster: f.poster.unwrap_or_default(),
         kit: f.kit,
         params: f.params,
@@ -910,21 +675,9 @@ fn parse_inner(reference: &str, text: &str, origin: Origin) -> Result<RuntimeMan
     })
 }
 
-/// Contract 3's fields: only under contract 3, and each well formed. A
+/// `kit`, `params`, `selections` and `extends`, each well formed. A
 /// param's name is an option key no option of this runtime uses.
 fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
-    let used = [
-        ("kit", f.kit.is_some()),
-        ("params", !f.params.is_empty()),
-        ("selections", !f.selections.is_empty()),
-        ("extends", f.extends.is_some()),
-    ];
-    if f.contract != COMPOSABLE_CONTRACT {
-        if let Some((k, _)) = used.iter().find(|(_, on)| *on) {
-            return Err(format!("`{k}` needs contract {COMPOSABLE_CONTRACT}"));
-        }
-        return Ok(());
-    }
     if let Some(kit) = &f.kit {
         let major = split_any_ref(&kit.version)
             .filter(|(n, _)| *n == KIT_NAME)
@@ -943,31 +696,23 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
             }
             Some(_) => {}
         }
-        if kit.modules.is_empty() || kit.modules.len() > KIT_MODULES.len() {
+        if kit.modules.is_empty() {
+            return Err("kit.modules lists no module".to_string());
+        }
+        if let Some(m) = kit
+            .modules
+            .iter()
+            .find(|m| !KIT_MODULES.contains(&m.as_str()))
+        {
             return Err(format!(
-                "kit.modules must list 1 to {} modules",
-                KIT_MODULES.len()
+                "kit.modules: `{m}` is not a kit module ({})",
+                KIT_MODULES.join(", ")
             ));
         }
-        let mut seen = BTreeSet::new();
-        for m in &kit.modules {
-            if !KIT_MODULES.contains(&m.as_str()) {
-                return Err(format!(
-                    "kit.modules: `{m}` is not a kit module ({})",
-                    KIT_MODULES.join(", ")
-                ));
-            }
-            if !seen.insert(m) {
-                return Err(format!("kit.modules lists `{m}` twice"));
-            }
-        }
-    }
-    if f.params.len() > MAX_PARAMS {
-        return Err(format!("params: at most {MAX_PARAMS} params"));
     }
     let options = f.options.as_ref().map(|o| &o.properties);
     for (k, p) in &f.params {
-        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+        if !valid_option_key(k) || reserved_key(k) {
             return Err(format!("params: `{k}` is not an allowed param name"));
         }
         if options.is_some_and(|o| o.contains_key(k)) {
@@ -994,11 +739,8 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
             }
         }
     }
-    if f.selections.len() > MAX_SELECTIONS {
-        return Err(format!("selections: at most {MAX_SELECTIONS} selections"));
-    }
-    for (k, sel) in &f.selections {
-        if !valid_option_key(k) || MACRO_KEYS.contains(&k.as_str()) {
+    for k in f.selections.keys() {
+        if !valid_option_key(k) || reserved_key(k) {
             return Err(format!(
                 "selections: `{k}` is not an allowed selection name"
             ));
@@ -1012,13 +754,6 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
         if crate::widgets::params::vocabulary_format(k).is_some() {
             return Err(format!("selections: `{k}` is the package's {k} option"));
         }
-        if let Some(d) = &sel.description
-            && !plain_text(d, 0, MAX_STRING)
-        {
-            return Err(format!(
-                "selections.{k}: description must be at most 200 characters, no control characters"
-            ));
-        }
     }
     if let Some(e) = &f.extends {
         if origin == Origin::Builtin {
@@ -1031,42 +766,8 @@ fn check_composable(f: &ManifestFile, origin: Origin) -> Result<(), String> {
     Ok(())
 }
 
-/// A package's manifest uses none of contract 2's additions.
-fn check_contract_1(f: &ManifestFile) -> Result<(), String> {
-    let only = |what: String| Err(format!("{what} needs contract 2, which only built-ins use"));
-    if f.poster.is_some() {
-        return only("poster".to_string());
-    }
-    for (r, s) in &f.sources {
-        if s.repeat {
-            return only(format!("sources.{r}.repeat"));
-        }
-        if s.remote {
-            return only(format!("sources.{r}.remote"));
-        }
-    }
-    let empty = BTreeMap::new();
-    for (k, o) in f.options.as_ref().map_or(&empty, |o| &o.properties) {
-        if o.format.is_some() {
-            return only(format!("options.{k}.format"));
-        }
-        if o.pdf {
-            return only(format!("options.{k}.pdf"));
-        }
-    }
-    Ok(())
-}
-
-fn extension(path: &str) -> Option<String> {
-    let base = path.rsplit('/').next().unwrap_or(path);
-    base.rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| !e.is_empty())
-}
-
 /// The whole package (every file of its folder, by `/`-separated relative
-/// path) checked: its manifest, the folder name, the entry, the vendored
-/// files and licences, and a sample per required role.
+/// path) checked: its manifest, the folder name and the entry.
 pub fn check_package(
     reference: &str,
     files: &BTreeMap<String, Vec<u8>>,
@@ -1078,39 +779,11 @@ pub fn check_package(
     let bytes = files
         .get(MANIFEST)
         .ok_or_else(|| fail(format!("{MANIFEST} is missing")))?;
-    if bytes.len() > crate::widgets::MAX_MANIFEST_BYTES {
-        return Err(fail(format!("{MANIFEST} is larger than 64 KiB")));
-    }
     let text = std::str::from_utf8(bytes)
         .map_err(|e| fail(format!("{MANIFEST} is not valid JSON: {e}")))?;
     let m = parse_manifest(reference, text)?;
     if !files.contains_key(crate::bundle::fold::ENTRY) {
         return Err(fail(format!("{} is missing", crate::bundle::fold::ENTRY)));
-    }
-    // A built-in's libraries, which a layered package inherits, list no
-    // files: its build bundles them.
-    for v in m
-        .vendored
-        .iter()
-        .filter(|v| !v.files.is_empty() || !v.license_file.is_empty())
-    {
-        for p in v.files.iter().chain(std::iter::once(&v.license_file)) {
-            if !files.contains_key(p) {
-                return Err(fail(format!("vendored {}: {p} is missing", v.name)));
-            }
-        }
-    }
-    for (role, s) in m.sources.iter().filter(|(_, s)| s.required) {
-        let found = files.keys().any(|p| {
-            p.starts_with(SAMPLES_DIR) && extension(p).is_some_and(|e| s.extensions.contains(&e))
-        });
-        if !found {
-            let exts: Vec<String> = s.extensions.iter().map(|e| format!(".{e}")).collect();
-            return Err(fail(format!(
-                "samples/ has no {} file for required role {role}",
-                exts.join(" or ")
-            )));
-        }
     }
     Ok(m)
 }
@@ -1173,13 +846,8 @@ pub fn anonymous(
                 .map(|k| (k.to_string(), origin_option.clone()))
                 .collect(),
         }),
-        capabilities: Capabilities {
-            webgl: false,
-            wasm: false,
-            players: Vec::new(),
-        },
+        capabilities: Capabilities::default(),
         origins,
-        vendored: Vec::new(),
         poster: PosterStrategy::Render,
         kit: None,
         params: BTreeMap::new(),
@@ -1201,8 +869,8 @@ pub struct Bound {
 
 /// Layout keys the macro records with the options; never runtime options.
 const LAYOUT_KEYS: [&str; 2] = ["height", "width"];
-/// Whether `key` is one a built-in's macro records for the exporter, never
-/// the runtime: `inline`, and `remote` and `sha256` where a role may be
+/// Whether `key` is one the macro records for the exporter, never the
+/// runtime: `inline`, and `remote` and `sha256` where a role may be
 /// remote.
 fn export_key(m: &RuntimeManifest, key: &str) -> bool {
     match key {
@@ -1214,13 +882,12 @@ fn export_key(m: &RuntimeManifest, key: &str) -> bool {
 
 /// A recorded option list checked against the runtime `r` declares in `m`:
 /// every key declared and given once, every value converted to its type,
-/// then the declared defaults. A built-in's layout and export keys are
-/// skipped, and its PDF-only options are checked but left out. Messages
-/// carry no widget prefix.
+/// then the declared defaults. Layout and export keys are skipped, and
+/// PDF-only options are checked but left out. Messages carry no widget
+/// prefix.
 pub fn bind_options(
     r: &str,
     m: &RuntimeManifest,
-    builtin: bool,
     recorded: &[crate::widgets::WidgetOption],
 ) -> Result<Map<String, Value>, String> {
     let empty = BTreeMap::new();
@@ -1230,7 +897,7 @@ pub fn bind_options(
     for o in recorded
         .iter()
         .filter(|o| !LAYOUT_KEYS.contains(&o.key.as_str()))
-        .filter(|o| !(builtin && export_key(m, &o.key)))
+        .filter(|o| !export_key(m, &o.key))
     {
         let Some(spec) = declared.get(&o.key) else {
             return Err(format!("runtime {r} has no option `{}`", o.key));
@@ -1254,8 +921,8 @@ pub fn bind_options(
 /// Check `w`'s sidecar record against the manifest of the runtime it names.
 /// A custom widget's recorded `primary` (the macro's main argument) becomes
 /// the primary role and every other role is named; a built-in's macro names
-/// every role itself, its main argument first. Every role must be declared,
-/// given once unless it repeats, with an accepted extension; the main
+/// every role itself, its main argument first. Every role must be declared
+/// and given once unless it repeats (any file will do); the main
 /// argument's file given again under the primary role is the same source,
 /// not a second one. Every required role must be given (a remote one may be
 /// given as `remote=` instead); a runtime with no sources takes no main
@@ -1315,18 +982,6 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
         if *n > 1 && !spec.repeat {
             return Err(fail(format!("source role `{role}` is given twice")));
         }
-        let ext = extension(s.path.as_str()).unwrap_or_default();
-        if !spec.extensions.contains(&ext) {
-            return Err(fail(format!(
-                "source {role}: `{}` has extension `.{ext}`; runtime {r} accepts {}",
-                s.path,
-                spec.extensions
-                    .iter()
-                    .map(|e| format!(".{e}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
         let key = if *n == 1 {
             role.clone()
         } else {
@@ -1340,10 +995,10 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             },
         ));
     }
-    let remote = builtin
-        && w.options
-            .iter()
-            .any(|o| o.key == "remote" && !o.value.is_empty());
+    let remote = w
+        .options
+        .iter()
+        .any(|o| o.key == "remote" && !o.value.is_empty());
     for (role, spec) in m.sources.iter().filter(|(_, s)| s.required) {
         if !given.contains_key(role) && !(remote && spec.remote) {
             let how = match (spec.primary, spec.remote) {
@@ -1354,22 +1009,8 @@ pub fn bind(w: &Widget, m: &RuntimeManifest) -> Result<Bound, String> {
             return Err(fail(format!("runtime {r} requires source {role}{how}")));
         }
     }
-    let options = bind_options(r, m, builtin, &w.options).map_err(fail)?;
+    let options = bind_options(r, m, &w.options).map_err(fail)?;
     Ok(Bound { sources, options })
-}
-
-/// A bound source's size against its role's cap (the exporter knows the
-/// size once it hashes the file).
-pub fn check_size(w: &Widget, m: &RuntimeManifest, role: &str, bytes: u64) -> Result<(), String> {
-    let r = w.runtime.as_deref().unwrap_or("");
-    let max = m.sources.get(role).map_or(0, |s| s.max_bytes);
-    if bytes > max {
-        return Err(format!(
-            "widget {}: source {role} is {bytes} bytes; runtime {r} accepts at most {max}",
-            w.id
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

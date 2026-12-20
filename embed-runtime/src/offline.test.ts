@@ -37,6 +37,11 @@ const INERT = new Set([
   'https://plotly.com/',
   'https://cloud.plotly.com/newchart',
   'https://cdn.plot.ly/un/',
+  // Links inside the licence texts of the third-party notice.
+  'https://github.com/scijs/integrate-adaptive-simpson',
+  'http://www.apache.org/licenses/LICENSE-2.0',
+  'http://unlicense.org',
+  'https://github.com/d3/d3-color',
 ]);
 const URL_RE = /(?:https?|wss?|ftp):\/\/[^\s"'`)\\<>]+|\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\//gi;
 const externalUrls = (html: string) =>
@@ -142,7 +147,7 @@ describe('no external URLs', () => {
 });
 
 describe('vendored licenses', () => {
-  // RULES section 5 allows permissive licenses; this is the runtime-contract allowlist.
+  // RULES section 5 allows permissive licenses in what the built-ins ship.
   const ALLOWED = new Set([
     'MIT',
     'MIT-0',

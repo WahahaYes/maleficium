@@ -262,8 +262,14 @@ fn format_of(kind: WidgetType, key: &str) -> Option<OptionFormat> {
 
 /// The option a built-in's runtime declares with `format`, by key.
 pub fn option_with(kind: WidgetType, format: OptionFormat) -> Option<&'static str> {
-    let props = &kind.builtin()?.manifest.options.as_ref()?.properties;
-    props
+    option_in(&kind.builtin()?.manifest, format)
+}
+
+/// The option runtime `m` declares with `format`, by key.
+pub fn option_in(m: &crate::runtimes::RuntimeManifest, format: OptionFormat) -> Option<&str> {
+    m.options
+        .as_ref()?
+        .properties
         .iter()
         .find(|(_, o)| o.format == Some(format))
         .map(|(k, _)| k.as_str())

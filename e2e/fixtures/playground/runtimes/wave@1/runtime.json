@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "wave",
   "version": "1.0.0",
   "title": "Waving robot",
@@ -10,11 +9,7 @@
     "greeting": {
       "primary": true,
       "required": true,
-      "extensions": ["txt"],
-      "maxBytes": 1024,
       "description": "The bubble's opening line, plain text."
     }
-  },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  }
 }

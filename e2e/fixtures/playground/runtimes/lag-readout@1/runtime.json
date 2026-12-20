@@ -1,5 +1,4 @@
 {
-  "contract": 3,
   "name": "lag-readout",
   "version": "1.0.0",
   "title": "Moving-average lag",
@@ -7,7 +6,5 @@
   "authors": ["Maleficium contributors"],
   "license": "MIT-0",
   "sources": {},
-  "capabilities": { "webgl": false },
-  "vendored": [],
   "kit": { "version": "m-kit@1", "modules": ["layout"] }
 }

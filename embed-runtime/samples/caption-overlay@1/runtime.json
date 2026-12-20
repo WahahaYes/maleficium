@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "caption-overlay",
   "version": "1.0.0",
   "title": "Caption overlay",
@@ -10,7 +9,6 @@
     "image": {
       "primary": true,
       "required": true,
-      "extensions": ["svg", "png", "jpg"],
       "description": "The picture under the caption."
     }
   },
@@ -31,7 +29,5 @@
         "description": "Which edge the caption sits on."
       }
     }
-  },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  }
 }

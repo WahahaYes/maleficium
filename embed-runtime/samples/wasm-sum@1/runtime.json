@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "wasm-sum",
   "version": "1.0.0",
   "title": "WASM sum",
@@ -10,7 +9,6 @@
     "data": {
       "primary": true,
       "required": true,
-      "extensions": ["csv"],
       "description": "The numbers to add."
     }
   },
@@ -25,7 +23,5 @@
         "description": "Line drawn under the total."
       }
     }
-  },
-  "capabilities": { "webgl": false, "wasm": true },
-  "vendored": []
+  }
 }

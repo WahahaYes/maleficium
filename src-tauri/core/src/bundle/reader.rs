@@ -71,8 +71,6 @@ pub(super) struct Reader<'a> {
     /// The video player origins the reader frames over widgets that ask
     /// (`player-open`), sorted.
     pub players: &'a [&'a str],
-    /// Whether a live custom widget declares `capabilities.wasm`.
-    pub wasm: bool,
     /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
     /// page is styled by the one and hands the other's values to every
     /// widget, so chrome and widgets agree.
@@ -98,34 +96,32 @@ pub(super) struct Reader<'a> {
 /// which inherits this policy, so a frame it embeds must pass the reader's
 /// `frame-src` as well as its own: that directive is exactly the union of
 /// the declared frame origins, and absent (`default-src 'none'`) when none
-/// is declared. WebAssembly inherits the same way: when a live widget
-/// declares `capabilities.wasm`, the reader's `script-src` carries
-/// `'wasm-unsafe-eval'` too, or the inherited policy blocks the compile
-/// the widget's own policy allows. Each widget's own policy still names
-/// only its declaration, and `reader.js` mounts each widget inside a
-/// wrapper document whose `frame-src` names only that widget's, so a widget
-/// cannot navigate its own frame to another widget's origin. A folder
-/// widget is a document of its own and does not inherit, so the
-/// folder reader stays `frame-src 'self'` with no token, unless a widget
-/// gets kit modules: the reader then srcdocs it like a single file, and the
-/// folder reader's policy carries what such a widget inherits (media and
-/// the token). Its frame origins stay `'self'`: only a runtime widget gets
-/// the kit, and a runtime declares none.
-pub(super) fn policy(folder: bool, frames: &[String], wasm: bool, kit: bool) -> String {
+/// is declared. WebAssembly inherits the same way, so the single-file
+/// reader's `script-src` carries `'wasm-unsafe-eval'` as every widget's own
+/// policy does. Each widget's own policy still names only its declaration,
+/// and `reader.js` mounts each widget inside a wrapper document whose
+/// `frame-src` names only that widget's, so a widget cannot navigate its
+/// own frame to another widget's origin. A folder widget is a document of
+/// its own and does not inherit, so the folder reader stays
+/// `frame-src 'self'` with no token, unless a widget gets kit modules: the
+/// reader then srcdocs it like a single file, and the folder reader's
+/// policy carries what such a widget inherits (media and the token). Its
+/// frame origins stay `'self'`: only a runtime widget gets the kit, and a
+/// runtime declares none.
+pub(super) fn policy(folder: bool, frames: &[String], kit: bool) -> String {
     if folder && !kit {
         return fold::FOLDER_READER_POLICY.to_string();
     }
-    let mut policy = if folder {
-        fold::FOLDER_READER_POLICY.replace("font-src", "media-src data: blob:; font-src")
+    let policy = if folder {
+        fold::FOLDER_READER_POLICY
+            .replace("font-src", "media-src data: blob:; font-src")
+            .replace(
+                "'unsafe-inline'; style-src",
+                "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
+            )
     } else {
         fold::SINGLE_FILE_READER_POLICY.to_string()
     };
-    if wasm {
-        policy = policy.replace(
-            "'unsafe-inline'; style-src",
-            "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
-        );
-    }
     if frames.is_empty() || folder {
         return policy;
     }
@@ -164,7 +160,7 @@ fn pdf_link(pdf: Option<&[u8]>) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
-    let policy = with_players(policy(folder, r.frames, r.wasm, r.kit), r.players);
+    let policy = with_players(policy(folder, r.frames, r.kit), r.players);
     let mut page = String::new();
     page.push_str(&format!(
         "<!doctype html><html lang=\"{}\"><head><title>",
@@ -234,10 +230,6 @@ mod tests {
         page_with(folder, Measure::Default)
     }
 
-    fn page_wasm(folder: bool, wasm: bool) -> String {
-        render_page(folder, Measure::Default, &no_head(), wasm, "", PdfLink::Off)
-    }
-
     fn no_head() -> Head {
         Head {
             language: "en".into(),
@@ -247,18 +239,17 @@ mod tests {
     }
 
     fn page_with(folder: bool, measure: Measure) -> String {
-        render_page(folder, measure, &no_head(), false, "", PdfLink::Off)
+        render_page(folder, measure, &no_head(), "", PdfLink::Off)
     }
 
     fn page_link(folder: bool, pdf_link: PdfLink) -> String {
-        render_page(folder, Measure::Default, &no_head(), false, "", pdf_link)
+        render_page(folder, Measure::Default, &no_head(), "", pdf_link)
     }
 
     fn render_page(
         folder: bool,
         measure: Measure,
         head: &Head,
-        wasm: bool,
         author_css: &str,
         pdf_link: PdfLink,
     ) -> String {
@@ -279,7 +270,6 @@ mod tests {
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
             frames: &[],
             players: &[],
-            wasm,
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
@@ -292,14 +282,7 @@ mod tests {
     #[test]
     fn the_author_stylesheet_comes_after_the_reader_rules() {
         let red = ".m-reader .ltx_title_document{border-bottom:2px solid red}";
-        let page = render_page(
-            false,
-            Measure::Default,
-            &no_head(),
-            false,
-            red,
-            PdfLink::Off,
-        );
+        let page = render_page(false, Measure::Default, &no_head(), red, PdfLink::Off);
         let theme_css = crate::theme::Theme::house().css().unwrap();
         let author = page.find("border-bottom:2px solid red").unwrap();
         let reader = page.find(CSS.trim()).unwrap();
@@ -475,7 +458,7 @@ mod tests {
             canonical: Some("https://example.org/posts/gaze/?a=1&b=2".into()),
         };
         for folder in [false, true] {
-            let h = render_page(folder, Measure::Default, &head, false, "", PdfLink::Off);
+            let h = render_page(folder, Measure::Default, &head, "", PdfLink::Off);
             assert!(
                 h.starts_with("<!doctype html><html lang=\"pt-BR\"><head>"),
                 "{folder}"
@@ -514,23 +497,13 @@ mod tests {
             "https://a.org".to_string(),
             "https://b.org:8443".to_string(),
         ];
-        assert_eq!(
-            policy(false, &[], false, false),
-            fold::SINGLE_FILE_READER_POLICY
-        );
-        let p = policy(false, &frames, false, false);
+        assert_eq!(policy(false, &[], false), fold::SINGLE_FILE_READER_POLICY);
+        let p = policy(false, &frames, false);
         assert!(p.starts_with(fold::SINGLE_FILE_READER_POLICY));
         assert!(p.ends_with("; frame-src https://a.org https://b.org:8443"));
         assert_eq!(p.matches("frame-src").count(), 1);
         // A folder widget is its own document: the reader adds nothing.
-        assert_eq!(
-            policy(true, &frames, false, false),
-            fold::FOLDER_READER_POLICY
-        );
-        assert_eq!(
-            policy(true, &frames, true, false),
-            fold::FOLDER_READER_POLICY
-        );
+        assert_eq!(policy(true, &frames, false), fold::FOLDER_READER_POLICY);
     }
 
     #[test]
@@ -545,7 +518,7 @@ mod tests {
         );
         let frames = ["https://a.org".to_string()];
         assert!(
-            with_players(policy(false, &frames, false, false), &yt)
+            with_players(policy(false, &frames, false), &yt)
                 .ends_with("; frame-src https://a.org https://www.youtube-nocookie.com")
         );
         assert_eq!(
@@ -562,29 +535,26 @@ mod tests {
     }
 
     #[test]
-    fn the_single_file_reader_carries_the_token_only_for_a_live_wasm_widget() {
-        // No declaring widget: the profile policy, byte for byte.
-        assert!(!policy(false, &[], false, false).contains("wasm-unsafe-eval"));
-        assert!(!fold::policy_of(&page_wasm(false, false)).contains("wasm-unsafe-eval"));
-        // A live declaring widget: script-src widens, nothing else moves.
-        let p = policy(false, &[], true, false);
+    fn a_reader_that_srcdocs_widgets_carries_the_token_once() {
+        // Single file: the profile policy carries it for every widget.
+        let p = policy(false, &[], false);
         assert!(
             p.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
             "{p}"
         );
-        assert_eq!(p.matches("wasm-unsafe-eval").count(), 1);
-        assert!(p.starts_with(&policy(false, &[], false, false).replace(
-            "script-src 'unsafe-inline';",
-            "script-src 'unsafe-inline' 'wasm-unsafe-eval';"
-        )));
-        let h = page_wasm(false, true);
-        assert_eq!(fold::policy_of(&h).matches("wasm-unsafe-eval").count(), 1);
-        // The token and the frame-src union compose.
-        let frames = ["https://a.org".to_string()];
-        let q = policy(false, &frames, true, false);
+        assert_eq!(
+            fold::policy_of(&page(false))
+                .matches("wasm-unsafe-eval")
+                .count(),
+            1
+        );
+        // A folder reader frames documents of their own: no token, unless a
+        // kit widget is srcdoc'd under it.
+        assert!(!policy(true, &[], false).contains("wasm-unsafe-eval"));
+        let k = policy(true, &[], true);
         assert!(
-            q.contains("'wasm-unsafe-eval'") && q.ends_with("; frame-src https://a.org"),
-            "{q}"
+            k.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
+            "{k}"
         );
     }
 

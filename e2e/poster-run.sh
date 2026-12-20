@@ -330,7 +330,7 @@ def approve(digest, runtime="html:widgets/probe"):
     """The decision the desktop's Approve writes (MCP and the poster child cannot)."""
     os.makedirs(store_dir, exist_ok=True)
     json.dump({"format": 2, "root": REAL, "autoApprove": False, "runtimes": {runtime: {
-        "decision": "approved", "digest": digest, "license": "", "vendored": [], "origins": {}, "files": {},
+        "decision": "approved", "digest": digest, "origins": {}, "files": {},
         "decidedAt": 1}}}, open(os.path.join(store_dir, "store.json"), "w"))
 MAGENTA = (255, 0, 255)
 

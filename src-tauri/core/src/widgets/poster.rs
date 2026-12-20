@@ -5,10 +5,10 @@
 //! (`maleficium --render-posters`) runs each in a hidden window and returns
 //! the runtime's PNG; [`PosterJob::finish`] checks it.
 //!
-//! First-party runtimes render without approval: those whose poster
-//! strategy is `render` (`model@1`, `chart@1`), and an `author` one whose
-//! widget names a moment of its media ([`poster_moment`]: `video@1`'s
-//! `at=`); a table's poster is its typeset rows. A moment's job seeks
+//! Every runtime renders by its poster strategy: `render` (`model@1`,
+//! `chart@1`), or `author` when its widget names a moment of its media
+//! ([`poster_moment`]: `video@1`'s `at=`); a `crop` runtime's poster is its
+//! typeset area (a table's rows). Built-ins render without approval. A moment's job seeks
 //! there and snapshots the frame ([`PosterJob::moment`]): the child turns
 //! hardware acceleration off in its view, and `finish` refuses a blank
 //! frame.
@@ -16,18 +16,18 @@
 //! A `custom` widget is author code and may propose its poster, built only
 //! from the runtime snapshot the cache judged approved, so the bytes that
 //! run are the bytes that were approved. Its declared origins are not
-//! reachable from a poster render. A package renders twice, once per
-//! colour mode ([`PosterJob::pair`]): both snapshots must be sane, non-blank
-//! PNGs that differ (the runtime answers the theme), and the light one is
-//! the poster. An html folder renders once.
+//! reachable from a poster render. A package's `render` proposal renders
+//! twice, once per colour mode ([`PosterJob::pair`]): both snapshots must
+//! be sane, non-blank PNGs that differ (the runtime answers the theme), and
+//! the light one is the poster. An html folder and a moment render once.
 //!
 //! Poster precedence for a widget is [`poster_source`]: an explicit
 //! `poster=` always wins, then a cached auto-poster, then a placeholder.
 
 use super::{Widget, WidgetSource, WidgetType, params};
 use crate::Core;
-use crate::bundle::{fold, runtime_options, sha_of};
-use crate::runtimes::{OptionFormat, PosterStrategy};
+use crate::bundle::{fold, sha_of};
+use crate::runtimes::{OptionFormat, PosterStrategy, RuntimeManifest};
 use crate::theme::{Mode, Theme};
 use crate::widget_approval::RuntimeSnapshot;
 use serde::{Deserialize, Serialize};
@@ -234,24 +234,77 @@ pub fn poster_source(w: &Widget, cached: Option<&Path>) -> PosterSource {
     }
 }
 
-/// The moment of its media an `author` runtime's widget takes its poster
-/// from: the value of the option its runtime declares in the `time`
-/// format, when the widget gives one (`video@1`'s `at=`).
-pub fn poster_moment(w: &Widget) -> Option<f64> {
-    let b = w.kind.builtin()?;
-    if b.manifest.poster != PosterStrategy::Author {
+/// The moment of its media widget `w` of an `author` runtime `m` takes its
+/// poster from: the value of the option `m` declares in the `time` format,
+/// when the widget gives one (`video@1`'s `at=`).
+pub fn poster_moment(w: &Widget, m: &RuntimeManifest) -> Option<f64> {
+    if m.poster != PosterStrategy::Author {
         return None;
     }
-    let key = params::option_with(w.kind, OptionFormat::Time)?;
+    let key = params::option_in(m, OptionFormat::Time)?;
     let o = w.options.iter().find(|o| o.key == key)?;
     params::seconds(key, &o.value).ok()
 }
 
-/// Whether the app renders this widget's poster when the document gives
-/// none: its kind [renders posters](WidgetType::renders_posters), or it
-/// names a [moment](poster_moment) of its media.
-pub fn renders_poster(w: &Widget) -> bool {
-    w.kind.renders_posters() || poster_moment(w).is_some()
+/// Whether the app renders widget `w`'s poster from runtime `m` when the
+/// document gives none: `m` renders its posters, or `w` names a
+/// [moment](poster_moment) of its media.
+pub fn renders_poster(w: &Widget, m: &RuntimeManifest) -> bool {
+    m.poster == PosterStrategy::Render || poster_moment(w, m).is_some()
+}
+
+/// Why widget `w` of runtime `reference` (manifest `m`) has nothing to
+/// render, when it has nothing.
+fn unrendered(w: &Widget, reference: &str, m: &RuntimeManifest) -> Result<(), String> {
+    let id = &w.id;
+    match m.poster {
+        PosterStrategy::Render => Ok(()),
+        PosterStrategy::Crop => Err(format!(
+            "widget {id}: {reference} posters are cropped from the PDF, nothing to render"
+        )),
+        PosterStrategy::Author if poster_moment(w, m).is_some() => Ok(()),
+        PosterStrategy::Author => {
+            let or = params::option_in(m, OptionFormat::Time)
+                .map(|k| format!(" or {k}="))
+                .unwrap_or_default();
+            Err(format!(
+                "widget {id}: {reference} posters come from the document; give it poster={or}"
+            ))
+        }
+    }
+}
+
+/// The frame a poster of widget `w` of runtime `m` renders in, and whether
+/// the PNG must be exactly that size: a runtime with a size option renders
+/// at that pixel size (filled in `options` when the widget gives none);
+/// any other renders the widget's box, at the density its scale option
+/// carries.
+fn frame(
+    w: &Widget,
+    m: &RuntimeManifest,
+    options: &mut Map<String, Value>,
+) -> Result<((u32, u32), bool), String> {
+    let rect_css = rect_css(w);
+    if let Some(key) = params::option_in(m, OptionFormat::Size) {
+        let size = match options.get(key).and_then(Value::as_str) {
+            Some(s) => params::size(s).map_err(|e| format!("widget {}: {e}", w.id))?,
+            None => {
+                let s = (
+                    clamp_side(rect_css.0 * f64::from(DEFAULT_DENSITY)),
+                    clamp_side(rect_css.1 * f64::from(DEFAULT_DENSITY)),
+                );
+                options.insert(key.into(), format!("{}x{}", s.0, s.1).into());
+                s
+            }
+        };
+        return Ok((size, true));
+    }
+    if let Some(key) = params::option_in(m, OptionFormat::Scale)
+        && !options.contains_key(key)
+    {
+        options.insert(key.into(), DEFAULT_DENSITY.into());
+    }
+    Ok(((clamp_side(rect_css.0), clamp_side(rect_css.1)), false))
 }
 
 /// The tokens a poster renders with: the paper's light set. Posters are
@@ -348,25 +401,7 @@ pub(crate) fn jobs(
         }
         (WidgetType::Builtin(b), _) => b,
     };
-    match b.manifest.poster {
-        PosterStrategy::Render => {}
-        PosterStrategy::Crop => {
-            return Err(format!(
-                "widget {id}: {} posters are cropped from the PDF, nothing to render",
-                b.reference
-            ));
-        }
-        PosterStrategy::Author if poster_moment(w).is_some() => {}
-        PosterStrategy::Author => {
-            let or = params::option_with(w.kind, OptionFormat::Time)
-                .map(|k| format!(" or {k}="))
-                .unwrap_or_default();
-            return Err(format!(
-                "widget {id}: {} posters come from the document; give it poster={or}",
-                b.reference
-            ));
-        }
-    }
+    unrendered(w, b.reference, &b.manifest)?;
     let runtime = w.runtime.as_deref().unwrap_or("");
     let host = crate::builtins::host(runtime)
         .ok_or_else(|| format!("widget {id}: no {runtime} runtime in this build"))?;
@@ -384,34 +419,8 @@ pub(crate) fn jobs(
     }
 
     // Bound as the export binds it: typed, defaulted, PDF-only keys left out.
-    let mut options = match w.kind.builtin() {
-        Some(b) => crate::runtimes::bind(w, &b.manifest)?.options,
-        None => runtime_options(w),
-    };
-    let rect_css = rect_css(w);
-    // A runtime with a size option renders at that pixel size; any other
-    // renders the widget's box at a density its scale option carries.
-    let (size, exact) = if let Some(key) = params::option_with(w.kind, OptionFormat::Size) {
-        let size = match options.get(key).and_then(Value::as_str) {
-            Some(s) => params::size(s).map_err(|e| format!("widget {id}: {e}"))?,
-            None => {
-                let s = (
-                    clamp_side(rect_css.0 * f64::from(DEFAULT_DENSITY)),
-                    clamp_side(rect_css.1 * f64::from(DEFAULT_DENSITY)),
-                );
-                options.insert(key.into(), format!("{}x{}", s.0, s.1).into());
-                s
-            }
-        };
-        (size, true)
-    } else {
-        if let Some(key) = params::option_with(w.kind, OptionFormat::Scale)
-            && !options.contains_key(key)
-        {
-            options.insert(key.into(), DEFAULT_DENSITY.into());
-        }
-        ((clamp_side(rect_css.0), clamp_side(rect_css.1)), false)
-    };
+    let mut options = crate::runtimes::bind(w, &b.manifest)?.options;
+    let (size, exact) = frame(w, &b.manifest, &mut options)?;
 
     Ok(vec![PosterJob {
         widget: id.clone(),
@@ -421,7 +430,7 @@ pub(crate) fn jobs(
         sources,
         size,
         exact,
-        moment: poster_moment(w),
+        moment: poster_moment(w, &b.manifest),
         pair: None,
         timeout_ms: DEFAULT_TIMEOUT_MS,
     }])
@@ -496,51 +505,51 @@ fn custom_jobs(
             .unwrap_or(reason);
         format!("widget {id}: runtime {reference} is invalid ({reason})")
     })?;
+    unrendered(w, &reference, manifest)?;
     let bound = crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
+    let mut options = bound.options;
+    let (size, exact) = frame(w, manifest, &mut options)?;
+    let moment = poster_moment(w, manifest);
     let mut sources = Vec::new();
     let mut meta = Map::new();
     for (role, s) in &bound.sources {
         let bytes = read_source(cx, root_id, main_rel, w, s)?;
-        crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
         meta.insert(role.clone(), source_meta(role, s, &bytes));
         sources.push((role.clone(), bytes));
     }
-    // With the runtime's own policy, so a WASM runtime's proposal can run.
+    // With the widget policy an export gives it.
     let fold_input: BTreeMap<String, Vec<u8>> = snap
         .files
         .iter()
-        .filter(|(path, _)| !manifest.is_metadata(path))
+        .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let folded = fold::fold_bundle(
-        &fold_input,
-        &fold::widget_policy_for(None, manifest.capabilities.wasm),
-    )
-    .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
+    let folded = fold::fold_bundle(&fold_input, &fold::widget_policy(None))
+        .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
     let document = with_kit(&folded.html, manifest)
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
-    let rect_css = rect_css(w);
     let job = |init: Value, pair: Option<Mode>| PosterJob {
         widget: id.clone(),
         key: key.to_string(),
         document: document.clone(),
         init,
         sources: sources.clone(),
-        size: (clamp_side(rect_css.0), clamp_side(rect_css.1)),
-        exact: false,
-        moment: None,
+        size,
+        exact,
+        moment,
         pair,
         timeout_ms: CUSTOM_TIMEOUT_MS,
     };
     let light = init(
         w,
         &reference,
-        bound.options.clone(),
+        options.clone(),
         meta.clone(),
         theme,
         Mode::Light,
     );
-    if crate::runtimes::html_folder(&reference).is_some() {
+    // A frame of the media is the same in both modes: one render.
+    if crate::runtimes::html_folder(&reference).is_some() || moment.is_some() {
         return Ok(vec![job(light, None)]);
     }
     // The theme probe: the paper's dark set, never the widget's plate (a
@@ -550,14 +559,7 @@ fn custom_jobs(
         plate: None,
         ..w.clone()
     };
-    let dark = init(
-        &unplated,
-        &reference,
-        bound.options,
-        meta,
-        theme,
-        Mode::Dark,
-    );
+    let dark = init(&unplated, &reference, options, meta, theme, Mode::Dark);
     Ok(vec![
         job(light, Some(Mode::Light)),
         job(dark, Some(Mode::Dark)),

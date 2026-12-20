@@ -580,11 +580,11 @@ fn runtime_read_cannot_approve() {
     let from = |r: &str| samples.join(r).to_string_lossy().into_owned();
     let ok = read(serde_json::json!({"action": "validate", "reference": "caption-overlay@1", "from": from("caption-overlay@1")}))
         .unwrap();
-    assert!(ok.valid, "{:?}", ok.errors);
+    assert!(ok.valid, "{:?}", ok.error);
     let bad =
         read(serde_json::json!({"action": "validate", "reference": "Caption@1", "from": from("caption-overlay@1")}))
             .unwrap();
-    assert!(!bad.valid && bad.errors.iter().any(|e| e.contains("<name>@<major>")));
+    assert!(!bad.valid && bad.error.is_some_and(|e| e.contains("<name>@<major>")));
 
     // An ungranted project: nothing to install into.
     assert!(

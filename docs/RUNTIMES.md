@@ -13,14 +13,14 @@ runtimes/caption-overlay@1/
   runtime.json        required
   index.html          required entry; classic scripts and styles only
   app.js, style.css   your own code, referenced from index.html
-  vendor/<lib>/...    third-party code plus its licence file
-  samples/<file>      at least one file per required source role
+  vendor/<lib>/...    third-party code, with its licence
+  samples/<file>      optional example sources
   README.md, LICENSE  optional
 ```
 
 The package holds regular files only, no symlinks. File-count and size limits are `MAX_FILES` and `MAX_BYTES` in `src-tauri/core/src/widget_approval.rs`.
 
-Metadata is carried for review but never exported into the page: `runtime.json`, `samples/`, `README.md`, `LICENSE`, and each vendored `licenseFile`. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a `sandbox="allow-scripts"` frame with no `eval`, no storage, no workers, no module `import`, and no network beyond the origins the runtime declares (`origins`, below).
+Metadata is carried for review but never exported into the page: `runtime.json`, `samples/`, `README.md` and `LICENSE`. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a `sandbox="allow-scripts"` frame with no `eval`, no storage, no workers, no module `import`, and no network beyond the origins the runtime declares (`origins`, below).
 
 ## HTML folders
 
@@ -28,25 +28,22 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## runtime.json
 
-The manifest names the runtime, its licence, the source files it accepts, its options, and its capabilities. Unknown fields are refused. The parser and every limit (patterns, lengths, counts, the licence allowlist in `LICENSES`, reserved names and option keys) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`). The fields:
+The manifest names the runtime, the source files it accepts, its options, and what else it uses. Built-ins and packages share one manifest. Unknown fields are refused. The parser and its checks (name shape, reserved option keys, option and param rules) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`). The fields:
 
-- `contract`: `1`, or `3` for the composable fields below.
-- `name`: matches the folder before `@`. `version`: `MAJOR.MINOR.PATCH`, with the major matching the folder.
-- `title`, `description`, `authors`, `license` (from the allowlist).
-- `sources`: the roles the widget binds files to. Each role is `{required, extensions, primary?, maxBytes?, description?}`. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. Under contract 3, `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
-- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
-- `capabilities`: `{webgl, wasm?, players?}`. `wasm` defaults to false; see [WebAssembly](#webassembly). `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
-- `vendored`: each third-party library's name, version, allowlist licence (OFL-1.1 covers web fonts), `source` (a claim, never fetched), its `files` under `vendor/`, and its `licenseFile`.
+- `name`: matches the folder before `@`. `version`: free text, shown in review.
+- `title`, `description`, `authors`, and an optional `license`, free text, shown in review and in the exported page's licence block.
+- `sources`: the roles the widget binds files to. Each role is `{required, primary?, description?}` and takes a file of any kind. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
+- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `bind`, `remote`, `sha256`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
+- `capabilities`: optional, `{players?}`. `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
 - `origins`: optional, `{frameDomains, resourceDomains, connectDomains}`, the `https` origins the runtime's frame may embed, load images, scripts, styles, fonts and media from, and fetch from; the same shape and checks as an html folder's `widget.json` `csp`. They go into its widgets' policy only and are part of what the user approves: a runtime that declares an origin its approval did not cover always asks the user again, even with auto-approval on.
 
-Contract 3 adds four fields, and lets `sources` be empty:
-
-- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules are listed once each, from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
-- `params`: up to 16 values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
-- `selections`: up to 8 selections the widget reads and sets, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. It does nothing unless the author binds it (see "Document selections").
+- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules come from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
+- `params`: values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
+- `selections`: selections the widget reads and sets, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. It does nothing unless the author binds it (see "Document selections").
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
+- Roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`.
 
-The built-in runtimes' manifests (`embed-runtime/src/<name>/runtime.json`) are contract 2, which only built-ins may use yet: roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`. A built-in may declare contract 3 to add `kit`, `params` and `selections`, keeping contract 2's fields; it extends nothing. Every built-in does: `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`), `video@1` and `youtube@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
+The built-in runtimes' manifests are in `embed-runtime/src/<name>/runtime.json`. A built-in extends nothing. `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`), `video@1` and `youtube@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
 
 ## Bridge messages
 
@@ -92,13 +89,13 @@ The reference implementation is `embed-runtime/src/bridge.ts`. Authors cannot im
 
 ## A runtime with no sources
 
-A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}` under contract 3 and needs no `samples/`. Its widget takes an empty main argument and its `init` carries no sources:
+A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}`. Its widget takes an empty main argument and its `init` carries no sources:
 
 ```latex
 \interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}
 ```
 
-A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from caption-overlay, set `"contract": 3` and `"sources": {}`, delete `samples/`, and draw from `init`'s `params` instead of its sources.
+A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from caption-overlay, set `"sources": {}`, delete `samples/`, and draw from `init`'s `params` instead of its sources.
 
 ## Layout: width from the host, height from your content
 
@@ -139,11 +136,7 @@ The main argument fills the primary role, `image`, so `sources=` does not name i
 
 ## WebAssembly
 
-WebAssembly is opt-in. A runtime that compiles a module declares `"wasm": true` under `capabilities`.
-
-Only a declaring runtime's document adds `'wasm-unsafe-eval'` to `script-src`. Every other directive is unchanged, and runtimes that do not declare never get it. Approving a runtime vouches for its WebAssembly as for the rest of its code. The bundle manifest records the declaration under the runtime's `capabilities`.
-
-Without the token, browsers refuse to compile the module and the widget reports `status: error`. `embed-runtime/samples/wasm-sum@1/` is a declaring example: it sums a CSV with an embedded module.
+Every widget may compile WebAssembly: the one widget policy carries `'wasm-unsafe-eval'` in `script-src`, and nothing in the manifest declares it. Approving a runtime vouches for its WebAssembly as for the rest of its code. `embed-runtime/samples/wasm-sum@1/` sums a CSV with an embedded module.
 
 ## Proposed posters
 
@@ -153,7 +146,7 @@ Proposed posters are cached by the runtime's digest, its bound sources and optio
 
 ## Extending a built-in
 
-A built-in is a package like any other: `embed-runtime/built/<name>/` holds its `index.html`, one readable classic script per part, and a sample per required role. A package with `"extends": "<builtin>"` runs as that package with its own files on top: a file at the same path replaces the built-in's, a new path adds one. Its manifest is the built-in's with its own top-level fields on top: each field it gives replaces the built-in's whole, except `vendored`, whose entries add to the built-in's. It always gives its own `contract` (3), `name`, `version`, `title`, `description`, `authors` and `license`. Fields it inherits keep the meaning the built-in gives them (repeated roles, option formats, the poster strategy); fields it gives itself are checked as a package's. `table@1` and `video@1` cannot be extended: their PDF side runs hooks by runtime name.
+A built-in is a package like any other: `embed-runtime/built/<name>/` holds its `index.html`, one readable classic script per part, and its samples. A package with `"extends": "<builtin>"` runs as that package with its own files on top: a file at the same path replaces the built-in's, a new path adds one. Its manifest is the built-in's with its own top-level fields on top: each field it gives replaces the built-in's whole. It always gives its own `name`, `version`, `title`, `description` and `authors`, and never inherits the built-in's `license`. Fields it inherits keep the meaning the built-in gives them (repeated roles, option formats, the poster strategy); fields it gives itself are checked as a package's. `table@1` and `video@1` cannot be extended: their PDF side runs hooks by runtime name.
 
 The parts are the extension points. Each runs in order and they share only globals:
 
@@ -167,8 +160,8 @@ The parts are the extension points. Each runs in order and they share only globa
 
 An agent drafts and installs the package through the app's MCP tools. Approval is the user's alone.
 
-1. **Write.** Start a draft in any folder: copy caption-overlay for a plain package, or write a `runtime.json` with `"extends": "chart@1"` (or `model@1`, `plotly@1`) and a `LICENSE`, which validates untouched since every part, sample and field is the built-in's until you replace one ([Extending a built-in](#extending-a-built-in)). A package on the kit gives contract 3 and pins `m-kit@1` with the [kit modules](KIT.md) it uses. `describe` with `cluster: runtime_read` returns this document, the kit's API and the sources of the worked examples series@1 and chart-tip@1, and with `cluster: widget` the paper side ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md)), so an agent with only the MCP tools has the whole reference.
+1. **Write.** Start a draft in any folder: copy caption-overlay for a plain package, or write a `runtime.json` with `"extends": "chart@1"` (or `model@1`, `plotly@1`) which validates untouched since every part and field is the built-in's until you replace one ([Extending a built-in](#extending-a-built-in)). A package on the kit pins `m-kit@1` with the [kit modules](KIT.md) it uses. `describe` with `cluster: runtime_read` returns this document, the kit's API and the sources of the worked examples series@1 and chart-tip@1, and with `cluster: widget` the paper side ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md)), so an agent with only the MCP tools has the whole reference.
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest, or why the package does not pass, for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
 3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to approve it in View > Widgets. A first install always needs this.
-4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers only an update to an approved runtime with the same licence and vendored libraries. Approval controls what runs inside the app: the in-app article and poster proposals.
+4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers an update to an approved runtime that declares no new origin. Approval controls what runs inside the app: the in-app article and poster proposals.
 5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy. Only a revoked, invalid or missing runtime exports as its poster, with a warning.

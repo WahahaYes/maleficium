@@ -553,7 +553,6 @@ pub fn typescript() -> String {
         WidgetList::decl(&cfg),
         WidgetsStatusParams::decl(&cfg),
         crate::widget_approval::ApprovedVia::decl(&cfg),
-        crate::widget_approval::VendoredId::decl(&cfg),
         crate::widget_approval::RuntimeInfo::decl(&cfg),
         crate::widget_approval::WidgetApproved::decl(&cfg),
         crate::widget_approval::ApprovalRequired::decl(&cfg),

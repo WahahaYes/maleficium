@@ -1,5 +1,4 @@
 {
-  "contract": 1,
   "name": "gaze-timeline",
   "version": "1.0.0",
   "title": "Gaze timeline",
@@ -10,20 +9,14 @@
     "frame": {
       "primary": true,
       "required": true,
-      "extensions": ["jpg", "jpeg", "png"],
-      "maxBytes": 8388608,
       "description": "The scene frame the fixations are drawn over."
     },
     "trace": {
       "required": true,
-      "extensions": ["json"],
-      "maxBytes": 1048576,
       "description": "The scanpath: current object, prior fixations most recent first (x, y as frame fractions or null), questions, visible objects, the published response."
     },
     "curve": {
       "required": true,
-      "extensions": ["csv"],
-      "maxBytes": 1048576,
       "description": "Metric by context size: experiment, fixations, vlm, ci_low, ci_high, greedy, ... (percent)."
     }
   },
@@ -45,7 +38,5 @@
         "description": "The context size shown first."
       }
     }
-  },
-  "capabilities": { "webgl": false },
-  "vendored": []
+  }
 }

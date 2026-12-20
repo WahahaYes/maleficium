@@ -7,7 +7,6 @@ const READER: &str = include_str!("../../../../embed-runtime/reader/reader.js");
 const STY: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
 const RHAI: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai");
 const VITE: &str = include_str!("../../../../embed-runtime/vite.config.ts");
-const LOCK: &str = include_str!("../../../../package-lock.json");
 
 fn names() -> BTreeSet<String> {
     all().iter().map(|b| b.manifest.name.clone()).collect()
@@ -45,30 +44,6 @@ fn every_embedded_manifest_parses_and_names_its_kind() {
         assert!(by_ref(b.reference).is_some_and(|x| std::ptr::eq(x, b)));
     }
     assert!(by_ref("stl-viewer@1").is_none());
-}
-
-#[test]
-fn vendored_versions_match_the_lockfile() {
-    let lock: serde_json::Value = serde_json::from_str(LOCK).unwrap();
-    for b in all() {
-        for v in &b.manifest.vendored {
-            let pkg = &lock["packages"][format!("node_modules/{}", v.name)];
-            assert_eq!(
-                pkg["version"],
-                v.version.as_str(),
-                "{}: {}",
-                b.reference,
-                v.name
-            );
-            assert_eq!(
-                pkg["license"],
-                v.license.as_str(),
-                "{}: {}",
-                b.reference,
-                v.name
-            );
-        }
-    }
 }
 
 #[test]

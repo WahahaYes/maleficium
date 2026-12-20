@@ -220,7 +220,11 @@
         "maximum": { "type": "number" },
         "step": { "type": "number", "exclusiveMinimum": 0 },
         "enum": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-        "maxLength": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "a string value is at most 200 characters, whatever this says"
+        },
         "places": {
           "type": "integer",
           "minimum": 0,
@@ -229,25 +233,10 @@
         }
       }
     },
-    "license": {
-      "enum": [
-        "MIT",
-        "MIT-0",
-        "BSD-2-Clause",
-        "BSD-3-Clause",
-        "Apache-2.0",
-        "ISC",
-        "Zlib",
-        "0BSD",
-        "CC0-1.0",
-        "Unlicense",
-        "OFL-1.1"
-      ]
-    },
     "runtime": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version", "builtin", "digest", "capabilities", "vendored"],
+      "required": ["name", "version", "builtin", "digest", "capabilities"],
       "properties": {
         "name": { "type": "string" },
         "version": { "type": "string" },
@@ -260,34 +249,17 @@
           "description": "a package's approval digest, or a built-in's host document hash"
         },
         "license": {
-          "$ref": "#/$defs/license",
-          "description": "absent for an html folder, which declares none"
+          "type": "string",
+          "description": "the licence the runtime names, free text; absent when it names none"
         },
         "capabilities": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["webgl"],
           "properties": {
-            "webgl": { "type": "boolean" },
-            "wasm": { "type": "boolean" },
             "players": {
               "type": "array",
               "uniqueItems": true,
               "items": { "$ref": "#/$defs/player" }
-            }
-          }
-        },
-        "vendored": {
-          "type": "array",
-          "maxItems": 64,
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "version", "license"],
-            "properties": {
-              "name": { "type": "string" },
-              "version": { "type": "string" },
-              "license": { "$ref": "#/$defs/license" }
             }
           }
         }

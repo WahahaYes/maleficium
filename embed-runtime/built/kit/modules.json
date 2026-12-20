@@ -9,7 +9,7 @@
     "deps": [
       "tooltip"
     ],
-    "bytes": 783633
+    "bytes": 856244
   },
   "controls": {
     "deps": [],
@@ -27,7 +27,7 @@
   },
   "plotly": {
     "deps": [],
-    "bytes": 1710007
+    "bytes": 1761006
   },
   "scales": {
     "deps": [],
@@ -35,7 +35,7 @@
   },
   "scene3d": {
     "deps": [],
-    "bytes": 810726
+    "bytes": 811868
   },
   "table": {
     "deps": [],

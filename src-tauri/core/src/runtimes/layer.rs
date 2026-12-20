@@ -4,28 +4,18 @@
 //! built-in's files with its own on top (a path it has replaces the
 //! built-in's, a new path adds), and the built-in's manifest with its own
 //! top-level fields on top: each field it gives replaces the built-in's
-//! whole, except `vendored`, whose entries add to the built-in's. Its
-//! identity is always its own. Fields it inherits keep the meaning the
-//! built-in gives them (contract 2's repeated roles, option formats, poster
-//! strategy); fields it gives are checked as a package's. A built-in whose
-//! PDF side runs hooks by name (a `pdf` option or a `remote` role) cannot be
-//! a base. [`layered`] makes the package the checks, the fold and
-//! the approval digest then see, so approval covers the layered result.
+//! whole. Its identity and licence are always its own: the built-in's
+//! licence is never inherited. A built-in whose PDF side runs hooks by name
+//! (a `pdf` option or a `remote` role) cannot be a base. [`layered`] makes
+//! the package the checks, the fold and the approval digest then see, so
+//! approval covers the layered result.
 
 use super::MANIFEST;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The fields a package extending a built-in always gives itself.
-pub const OWN: [&str; 7] = [
-    "contract",
-    "name",
-    "version",
-    "title",
-    "description",
-    "authors",
-    "license",
-];
+pub const OWN: [&str; 5] = ["name", "version", "title", "description", "authors"];
 
 /// The package `reference` runs: `files` layered on the built-in its
 /// manifest extends, or `None` when it extends nothing (or its manifest is
@@ -60,22 +50,12 @@ pub fn layered(
             OWN.join(", ")
         )));
     }
-    own_fields_ok(&own, base_ref).map_err(fail)?;
 
     let mut manifest: Map<String, Value> = serde_json::from_str(base.manifest_text)
         .map_err(|e| fail(format!("{base_ref}'s runtime.json: {e}")))?;
+    manifest.remove("license");
     for (k, v) in &own {
-        if k == "vendored" {
-            let mut all = manifest
-                .get("vendored")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            all.extend(v.as_array().cloned().unwrap_or_default());
-            manifest.insert(k.clone(), Value::Array(all));
-        } else {
-            manifest.insert(k.clone(), v.clone());
-        }
+        manifest.insert(k.clone(), v.clone());
     }
     let mut out = base.files.clone();
     for (p, b) in files.iter().filter(|(p, _)| p.as_str() != MANIFEST) {
@@ -100,61 +80,4 @@ fn base_refusal(m: &super::RuntimeManifest) -> Option<String> {
         return Some(format!("its remote role `{r}` runs a hook by its name"));
     }
     None
-}
-
-/// The extender's own fields use none of contract 2's additions, and its
-/// own vendored libraries list their files.
-fn own_fields_ok(own: &Map<String, Value>, base: &str) -> Result<(), String> {
-    let only = |what: String| {
-        Err(format!(
-            "{what} needs contract 2, which only built-ins use; inherit it from {base} instead"
-        ))
-    };
-    if own.contains_key("poster") {
-        return only("poster".to_string());
-    }
-    let objects = |v: Option<&Value>| -> Vec<(String, Map<String, Value>)> {
-        v.and_then(Value::as_object)
-            .map(|o| {
-                o.iter()
-                    .filter_map(|(k, v)| v.as_object().map(|m| (k.clone(), m.clone())))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let on = |m: &Map<String, Value>, k: &str| m.get(k).is_some_and(|v| v != &Value::Bool(false));
-    for (r, s) in objects(own.get("sources")) {
-        for k in ["repeat", "remote"] {
-            if on(&s, k) {
-                return only(format!("sources.{r}.{k}"));
-            }
-        }
-    }
-    for (k, o) in objects(own.get("options").and_then(|o| o.get("properties"))) {
-        if o.contains_key("format") {
-            return only(format!("options.{k}.format"));
-        }
-        if on(&o, "pdf") {
-            return only(format!("options.{k}.pdf"));
-        }
-    }
-    for v in own
-        .get("vendored")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let listed = |k: &str| match v.get(k) {
-            Some(Value::Array(a)) => !a.is_empty(),
-            Some(Value::String(s)) => !s.is_empty(),
-            _ => false,
-        };
-        if !listed("files") || !listed("licenseFile") {
-            let n = v.get("name").and_then(Value::as_str).unwrap_or("?");
-            return Err(format!(
-                "vendored {n}: a library the package adds lists its files and licenseFile"
-            ));
-        }
-    }
-    Ok(())
 }
