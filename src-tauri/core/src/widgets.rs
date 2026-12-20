@@ -417,11 +417,37 @@ impl Measure {
     }
 }
 
+/// Where the reader offers the PDF as a download (`paper.reader.pdfLink`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PdfLink {
+    /// No link: a single-file page carries no PDF at all.
+    #[default]
+    Off,
+    /// Under the title block, before the abstract and a top contents list.
+    Top,
+    /// Ending the article, just before the colophon.
+    End,
+}
+
+impl PdfLink {
+    const ALL: [PdfLink; 3] = [PdfLink::Off, PdfLink::Top, PdfLink::End];
+
+    /// The sidecar and manifest token.
+    pub fn token(self) -> &'static str {
+        match self {
+            PdfLink::Off => "off",
+            PdfLink::Top => "top",
+            PdfLink::End => "end",
+        }
+    }
+}
+
 /// The document's reader settings, from its `reader|` lines.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReaderFlags {
     pub contents: Contents,
     pub measure: Measure,
+    pub pdf_link: PdfLink,
 }
 
 /// The reader page's head as the document gives it, from its `meta|`
@@ -518,10 +544,10 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             continue;
         }
         if f[0] == "reader" {
-            // `reader|contents|<token>` or `reader|measure|<token>`.
+            // `reader|<contents|measure|pdflink>|<token>`.
             let bad = || {
                 format!(
-                    "widget sidecar line {n}: a reader record names contents or measure and its value"
+                    "widget sidecar line {n}: a reader record names contents, measure or pdflink and its value"
                 )
             };
             let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
@@ -536,6 +562,12 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
                     reader.measure = Measure::ALL
                         .into_iter()
                         .find(|m| m.token() == *value)
+                        .ok_or_else(bad)?;
+                }
+                "pdflink" => {
+                    reader.pdf_link = PdfLink::ALL
+                        .into_iter()
+                        .find(|l| l.token() == *value)
                         .ok_or_else(bad)?;
                 }
                 _ => return Err(bad()),

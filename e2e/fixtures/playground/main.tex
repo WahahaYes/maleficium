@@ -472,8 +472,8 @@ shows both figures unselected.
   reader in light and dark mode alike; its tokens reach every widget and the
   posters Maleficium renders (the bridge widget's accent chip shows them).
 \end{description}
-Every widget requires \texttt{alt=} text, which becomes the image
-description in the HTML view. The app renders the PDF's picture of a
+A widget's \texttt{alt=} text becomes the image description in the HTML
+view; leaving it out compiles with a warning. The app renders the PDF's picture of a
 model, chart, Plotly figure or HTML widget from the widget itself, so these carry no
 \texttt{poster=}; a video takes a \texttt{poster=} frame or an \texttt{at=}
 moment, and a widget whose poster needs an approval the checkout does not

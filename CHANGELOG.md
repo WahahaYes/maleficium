@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **`\maleficiumpdflink{top|end}` adds a PDF download link to the exported page; by default there is none, and a single-file page no longer carries the PDF.** `top` sets the link under the title, `end` at the end of the article. The bundle manifest records it as `paper.reader.pdfLink`.
 - **alt= is optional (a warning when missing); runtime names may start with m- or maleficium; a live equation may have no parameters.** A widget without `alt=` compiles with a warning naming it, and its poster gets an empty alt in the exported page. Only `html`, `custom` and the built-ins' names are reserved runtime names. A `liveequation` with no param shows its values as typeset.
 - **Exports drop their size and form checks.** A single-file bundle no longer warns past a size cap, and `export_write` and `exportBundle` no longer take `size_cap_bytes`; the manifest has no `sizeCapBytes`. Figures have no per-file or total size limit. `\maleficiumlanguage` and `\maleficiumcanonical` reach the page as written. A reader stylesheet has no size limit and refuses only `</`, `@import` and urls it cannot inline. A widget may declare any number of origins.
 - **Runtime code is no longer linted before approval; the widget sandbox and CSP are the boundary.** A package that passes the manifest check can be approved, and neither `runtime_read` `validate` nor the approval status returns `warnings`.
