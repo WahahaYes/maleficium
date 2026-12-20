@@ -8,8 +8,8 @@
 // shown with scripts off, the article itself (title, headings, one contents
 // nav, footnotes collected into a list, the pdf offered as a download link
 // under the title, as main.tex's \maleficiumpdflink{top} asks, and not
-// embedded; the folder's link is followed once), the reader's meta CSP, no request beyond the
-// bundle's own files, and the spike's controls: an unsandboxed and an
+// embedded; the folder's link is followed once), the reader's meta CSP, no
+// request beyond the bundle's own files, and the spike's controls: an unsandboxed and an
 // allow-same-origin frame read their parent (red), a widget that navigates its
 // own frame off-site is stopped by the reader's CSP but not by a copy of the
 // page with the CSP removed (red).
