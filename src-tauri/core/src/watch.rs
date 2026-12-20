@@ -63,19 +63,18 @@ pub(crate) struct OwnWrites(Mutex<HashMap<String, Sig>>);
 #[derive(Default)]
 pub(crate) struct Watchers(Mutex<HashMap<String, Live>>);
 
-/// One root's watcher thread: its stop flag, its inbox, and when it last
-/// saw a shown path change (its start, before any).
+/// One root's watcher thread: its stop flag and its inbox.
 struct Live {
     stop: Arc<AtomicBool>,
     inbox: mpsc::Sender<Msg>,
-    last_change: Arc<Mutex<SystemTime>>,
 }
 
-/// What a watcher thread receives: a raw event, or a flush to ack once its
-/// pending batch is processed.
+/// What a watcher thread receives: a raw event, or a flush to answer, once
+/// its pending batch is processed, with when it last saw a shown path
+/// change (its start, before any).
 enum Msg {
     Event(Result<Event, notify::Error>),
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<SystemTime>),
 }
 
 /// Queued external changes by session root id, drained by `poll`.
@@ -203,7 +202,6 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
         return Err(format!("project root not a directory: {}", root.display()));
     }
     let stop = Arc::new(AtomicBool::new(false));
-    let last_change = Arc::new(Mutex::new(SystemTime::now()));
     let (tx, rx) = mpsc::channel::<Msg>();
     {
         let mut live = cx
@@ -219,7 +217,6 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
             Live {
                 stop: stop.clone(),
                 inbox: tx.clone(),
-                last_change: last_change.clone(),
             },
         );
     }
@@ -248,7 +245,7 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
     let thread_root = root.clone();
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{root_id}"))
-        .spawn(move || run_loop(&cx2, &id, &thread_root, &stop, &last_change, rx, watcher))
+        .spawn(move || run_loop(&cx2, &id, &thread_root, &stop, rx, watcher))
         .map_err(|e| {
             cx.watchers().0.lock().ok().map(|mut l| l.remove(root_id));
             format!("watch failed for {}: {}", root.display(), e)
@@ -278,16 +275,10 @@ pub fn poll(cx: &Core, root_id: &str) -> Result<Vec<WatchEvent>, String> {
 /// saw a shown path change; `None` when no watcher runs for it (or it did
 /// not answer).
 pub(crate) fn flush(cx: &Core, root_id: &str) -> Option<SystemTime> {
-    let (inbox, last_change) = {
-        let live = cx.watchers().0.lock().ok()?;
-        let w = live.get(root_id)?;
-        (w.inbox.clone(), w.last_change.clone())
-    };
+    let inbox = cx.watchers().0.lock().ok()?.get(root_id)?.inbox.clone();
     let (ack, acked) = mpsc::channel();
     inbox.send(Msg::Flush(ack)).ok()?;
-    acked.recv_timeout(Duration::from_secs(2)).ok()?;
-    let t = *last_change.lock().unwrap_or_else(PoisonError::into_inner);
-    Some(t)
+    acked.recv_timeout(Duration::from_secs(2)).ok()
 }
 
 /// Stop tracking `root_id`. Idempotent: an untracked root reports success.
@@ -307,12 +298,18 @@ fn run_loop(
     root_id: &str,
     root: &Path,
     stop: &AtomicBool,
-    last_change: &Mutex<SystemTime>,
     rx: mpsc::Receiver<Msg>,
     _watcher: Box<dyn notify::Watcher + Send>,
 ) {
     let mut pending: Vec<Event> = Vec::new();
     let mut last = std::time::Instant::now();
+    let mut last_change = SystemTime::now();
+    let mut process = |pending: &mut Vec<Event>| {
+        if process_batch(cx, root_id, root, std::mem::take(pending)) {
+            last_change = SystemTime::now();
+        }
+        last_change
+    };
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -324,15 +321,13 @@ fn run_loop(
             }
             Ok(Msg::Event(Err(_))) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(Msg::Flush(ack)) => {
-                process_batch(cx, root_id, root, last_change, std::mem::take(&mut pending));
                 // necro-allow rust/swallowed-error: a flush that gave up waiting has no one to tell
-                let _ = ack.send(());
+                let _ = ack.send(process(&mut pending));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if !pending.is_empty() && last.elapsed() >= Duration::from_millis(DEBOUNCE_MS) {
-            let batch = std::mem::take(&mut pending);
-            process_batch(cx, root_id, root, last_change, batch);
+            process(&mut pending);
         }
     }
 }
@@ -347,13 +342,8 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
     }
 }
 
-fn process_batch(
-    cx: &Core,
-    root_id: &str,
-    root: &Path,
-    last_change: &Mutex<SystemTime>,
-    events: Vec<Event>,
-) {
+/// Apply one batch; true when it changed a shown path.
+fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> bool {
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
@@ -405,14 +395,11 @@ fn process_batch(
         }
     }
     if order.is_empty() {
-        return;
+        return false;
     }
-    if order
+    let shown = order
         .iter()
-        .any(|rel| !rel.split('/').any(crate::is_hidden_name))
-    {
-        *last_change.lock().unwrap_or_else(PoisonError::into_inner) = SystemTime::now();
-    }
+        .any(|rel| !rel.split('/').any(crate::is_hidden_name));
     // Every change, own writes included, is what the disk now holds.
     let abs: Vec<String> = order
         .iter()
@@ -421,9 +408,8 @@ fn process_batch(
     if let Err(e) = super::index::touch(cx, root_id, &abs) {
         eprintln!("index for {root_id} missed {} changes: {e}", abs.len());
     }
-    let mut queued = match cx.queues().0.lock() {
-        Ok(q) => q,
-        Err(_) => return,
+    let Ok(mut queued) = cx.queues().0.lock() else {
+        return shown;
     };
     let queue = queued.entry(root_id.to_string()).or_default();
     for rel in order {
@@ -447,6 +433,7 @@ fn process_batch(
             queue.pop_front();
         }
     }
+    shown
 }
 
 #[cfg(test)]
