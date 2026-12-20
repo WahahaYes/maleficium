@@ -148,12 +148,12 @@ describe('article approval banner', () => {
 });
 
 describe('runtime row', () => {
-  it('carries the licence a runtime names, none for an html folder', () => {
-    expect(buildRuntimeRow(heldRuntime()).license).toBe('MIT');
+  it('carries the version and licence a runtime names, none for an html folder', () => {
+    expect(buildRuntimeRow(heldRuntime())).toMatchObject({ version: '1.0.0', license: 'MIT' });
     const html = heldRuntime({
-      runtime: runtimeInfo({ reference: 'html:widgets/mug', license: '' }),
+      runtime: runtimeInfo({ reference: 'html:widgets/mug', version: '', license: '' }),
     });
-    expect(buildRuntimeRow(html).license).toBeNull();
+    expect(buildRuntimeRow(html)).toMatchObject({ version: null, license: null });
   });
 });
 

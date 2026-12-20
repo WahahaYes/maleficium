@@ -111,7 +111,8 @@ function RuntimeFacts({ row }: { row: RuntimeRow }) {
   return (
     <>
       <Typography variant="caption" color="text.secondary" component="div">
-        {row.path} · version {row.version || 'unknown'} · digest{' '}
+        {row.path}
+        {row.version ? ` · version ${row.version}` : ''} · digest{' '}
         <span title={row.digest}>{shortDigest(row.digest)}</span>
         {row.license ? ` · licence ${row.license}` : ''}
         {row.players.length ? ` · plays videos from ${row.players.join(', ')}` : ''}
