@@ -45,7 +45,6 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
         html,
         root: &root,
         mode,
-        graphics_paths: Vec::new(),
         paper: &paper,
         mounts: &m,
         contents: ContentsAt::AfterAbstract,

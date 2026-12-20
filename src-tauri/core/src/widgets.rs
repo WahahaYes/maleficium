@@ -447,6 +447,9 @@ pub struct Paper {
     pub theme: crate::theme::Theme,
     pub reader: ReaderFlags,
     pub meta: Meta,
+    /// The `\graphicspath` directories in force at the end of the
+    /// document, as written, in order.
+    pub graphics_paths: Vec<String>,
     /// Each widget's record as the package wrote it, runtime, sources and
     /// options joined by `|`, by id: the guard a poster map entry carries,
     /// so the package uses a cached poster only for the exact record it was
@@ -498,6 +501,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
     let mut style: Option<String> = None;
     let mut reader = ReaderFlags::default();
     let mut meta = Meta::default();
+    let mut graphics_paths = Vec::new();
     let mut guards = BTreeMap::new();
     for (n, line) in lines.enumerate() {
         let n = n + 2;
@@ -553,6 +557,11 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
                 }
             };
             *slot = kv.next().map(|v| v.replace("##", "#"));
+            continue;
+        }
+        if let Some(dir) = line.strip_prefix("graphics|") {
+            // `graphics|<dir>`: one `\graphicspath` entry, `|` and all.
+            graphics_paths.push(dir.replace("##", "#"));
             continue;
         }
         if f[0] == "plate" {
@@ -771,6 +780,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         theme,
         reader,
         meta,
+        graphics_paths,
         guards,
     })
 }

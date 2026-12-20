@@ -76,6 +76,7 @@
 %   meta|language|<tag>           the description as plain text, the others
 %   meta|canonical|<url>          detokenized (a # comes out doubled; the
 %                                 parser halves it)
+%   graphics|<dir>                each \graphicspath entry, in order
 % Every widget declares its text alternative with alt= (used as the HTML
 % img alt); there is no caption fallback because the exporter cannot read
 % caption text back.
@@ -1132,6 +1133,14 @@
     \str_gset:Nx \mfw@m@description { \text_purify:n {#1} }
   \group_end:
 }
+% One graphics line per \graphicspath entry in force at the end.
+\cs_new_protected:Npn \mfw@write@graphics {
+  \cs_if_exist:NT \Ginput@path
+    {
+      \tl_map_inline:Nn \Ginput@path
+        { \iow_now:Nx \mfw@sidecar { graphics | \tl_to_str:n {##1} } }
+    }
+}
 \ExplSyntaxOff
 
 % The float's own label, and only that: entering a float clears it, labels
@@ -1459,6 +1468,7 @@
   \mfw@meta{description}\mfw@m@description
   \mfw@meta{language}\mfw@m@language
   \mfw@meta{canonical}\mfw@m@canonical
+  \mfw@write@graphics
   \ifx\mfw@r@style\empty\else
     \immediate\write\mfw@sidecar{style|\mfw@r@style}\fi
   \mfw@usefont{\rmdefault}{\mfw@font@body}%

@@ -1483,15 +1483,6 @@ fn a_conversion_with_no_html_refuses_the_export_and_writes_nothing() {
     assert_eq!(std::fs::read_dir(&p.out).unwrap().count(), 0);
 }
 
-#[test]
-fn graphicspath_entries_are_read_in_order() {
-    assert_eq!(
-        graphics_paths("\\graphicspath{{figs/}{./img/} }\n% \\graphicspath{{no/}}"),
-        ["figs/", "./img/"]
-    );
-    assert!(graphics_paths("\\documentclass{article}").is_empty());
-}
-
 const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 
 /// The real sidecar with the theme a cream page in Times records.

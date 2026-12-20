@@ -917,6 +917,12 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         None,
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
+    let figures: Vec<_> = e
+        .iter()
+        .flat_map(|e| &e.warnings)
+        .filter(|w| w.kind == BundleWarningKind::Figure)
+        .collect();
+    check! {c, "playground: every figure resolves, one through the \\graphicspath of an \\input file", figures.is_empty(), figures}
     let poster_cache = root.join(".maleficium");
     let mut after = walk(root, None);
     after.retain(|p, _| !p.starts_with(&poster_cache));
