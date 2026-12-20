@@ -17,7 +17,7 @@ use maleficium_index::ProjectMacro;
 use maleficium_index::definition::Lookup;
 use maleficium_index::replace::{ReplaceApplied, ReplacePreview};
 use maleficium_index::search::{FileMatch, Query, Ranked, SearchResult};
-use maleficium_structure::{Diagnostic, Outline};
+use maleficium_structure::Outline;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -30,7 +30,6 @@ use crate::export::Exported;
 use crate::fs::FileStat;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::OutputStamp;
-use crate::structure::Precheck;
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 use crate::watch::WatchEvent;
@@ -61,8 +60,6 @@ params! {
     CompileStartParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     JobPollParams { job: String, wait_ms: Option<u64>, tail: Option<usize> },
     JobCancelParams { job: String },
-    CompileDiagnosticsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    PrecompileChecksParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     OutputPdfBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     ExportPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
@@ -150,8 +147,6 @@ operations! {
     CompileStart via compile_start(CompileStartParams) -> JobStarted,
     JobPoll via job_poll(JobPollParams) -> JobRecord,
     JobCancel via job_cancel(JobCancelParams) -> (),
-    CompileDiagnostics via compile_diagnostics(CompileDiagnosticsParams) -> Vec<Diagnostic>,
-    PrecompileChecks via precompile_checks(PrecompileChecksParams) -> Precheck,
     OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
     ExportPdf via export_pdf(ExportPdfParams) -> Exported,
     ExportZip via export_zip(ExportZipParams) -> Exported,
@@ -252,14 +247,6 @@ fn job_poll(cx: &Core, p: JobPollParams) -> Result<JobRecord, String> {
 
 fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<(), String> {
     crate::compile::cancel(cx, &p.job)
-}
-
-fn compile_diagnostics(cx: &Core, p: CompileDiagnosticsParams) -> Result<Vec<Diagnostic>, String> {
-    Ok(crate::structure::diagnostics(cx, &p.root_id, &p.main_rel, 100)?.diagnostics)
-}
-
-fn precompile_checks(cx: &Core, p: PrecompileChecksParams) -> Result<Precheck, String> {
-    crate::structure::precompile_checks(cx, &p.root_id, &p.main_rel)
 }
 
 fn output_stamp(cx: &Core, p: OutputStampParams) -> Result<Option<OutputStamp>, String> {
@@ -529,7 +516,6 @@ pub fn typescript() -> String {
         Created::decl(&cfg),
         ForwardHit::decl(&cfg),
         InverseHit::decl(&cfg),
-        Precheck::decl(&cfg),
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         GrantProjectParams::decl(&cfg),
@@ -547,8 +533,6 @@ pub fn typescript() -> String {
         crate::session::SessionEvent::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
-        CompileDiagnosticsParams::decl(&cfg),
-        PrecompileChecksParams::decl(&cfg),
         OutputStampParams::decl(&cfg),
         OutputPdfBytesParams::decl(&cfg),
         ExportPdfParams::decl(&cfg),
