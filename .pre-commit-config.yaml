@@ -60,7 +60,7 @@ repos:
         name: tsc --noEmit
         entry: ./node_modules/.bin/tsc --noEmit --skipLibCheck
         language: system
-        types: [ts]
+        types_or: [ts, javascript]
         pass_filenames: false
   - repo: local
     hooks:
