@@ -1,6 +1,4 @@
 use super::*;
-use crate::widgets::poster::PosterRendered;
-use std::sync::Mutex;
 
 const REAL_PDF: &[u8] = include_bytes!("../../../../testdata/interactive/main.pdf");
 const REAL_SIDECAR: &str = include_str!("../../../../testdata/interactive/main.mfw");
@@ -47,39 +45,42 @@ fn set_sidecar(cx: &Core, id: &str, f: impl Fn(String) -> String) {
     std::fs::write(&p, f(s)).unwrap();
 }
 
-/// A renderer that writes a tiny PNG where asked, counting requests.
-#[derive(Default)]
-struct Fake {
-    seen: Mutex<Vec<String>>,
-    elsewhere: Option<PathBuf>,
+/// The fake engine's script for the poster child: render every job.
+const RENDER: &str = r#"{"render-posters": [{"render": true}]}"#;
+
+/// A core whose poster child is the fake engine, scripted by each
+/// project's `fake-engine.jsonl` (the child runs in the main file's
+/// folder), on dirs of its own.
+fn fake_core(name: &str) -> Core {
+    Core::new(crate::CoreConfig {
+        dirs: private_dirs(name),
+        engine: crate::EngineCfg::default(),
+        poster_exe: Some(crate::testing::fake_engine()),
+    })
 }
 
-impl PosterRenderer for Fake {
-    fn render(&self, _cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
-        reqs.iter()
-            .map(|r| {
-                self.seen.lock().unwrap().push(r.widget_id.clone());
-                let path = self
-                    .elsewhere
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from(&r.out_path));
-                std::fs::write(&path, b"\x89PNG fake").map_err(|e| e.to_string())?;
-                Ok(PosterOutcome::Rendered(PosterRendered {
-                    widget_id: r.widget_id.clone(),
-                    path: path.to_string_lossy().into_owned(),
-                    width: 4,
-                    height: 3,
-                    sha256: String::new(),
-                }))
-            })
-            .collect()
-    }
+/// A project of [`project`] whose poster child plays `script`.
+fn scripted(cx: &Core, name: &str, script: &str) -> (String, PathBuf) {
+    let (id, root) = project(cx, name);
+    std::fs::write(root.join("fake-engine.jsonl"), script).unwrap();
+    (id, root)
 }
 
-fn with_fake(cx: &Core) -> Arc<Fake> {
-    let f = Arc::new(Fake::default());
-    cx.set_poster_renderer(f.clone());
-    f
+/// How many times the poster child ran.
+fn runs(root: &Path) -> usize {
+    std::fs::read_to_string(root.join("fake-engine.count-render-posters"))
+        .map_or(0, |n| n.trim().parse().unwrap())
+}
+
+/// The widgets the lines say were rendered, sorted.
+fn rendered(lines: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("poster ")?.split_once(": rendered"))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    out.sort();
+    out
 }
 
 fn run_before(cx: &Core, id: &str) -> Vec<String> {
@@ -367,15 +368,13 @@ fn the_cap_comes_from_the_environment_in_mib() {
 
 #[test]
 fn before_compile_renders_what_is_missing_once_and_maps_it() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "before");
-    let fake = with_fake(cx);
+    let cx = &fake_core("before");
+    let (id, root) = scripted(cx, "before", RENDER);
     let lines = run_before(cx, &id);
-    let mut seen = fake.seen.lock().unwrap().clone();
-    seen.sort();
     // The model and the chart lack posters; video, html and table never
     // come from the cache.
-    assert_eq!(seen, ["fig-chart", "fig-mesh"], "{lines:?}");
+    assert_eq!(rendered(&lines), ["fig-chart", "fig-mesh"], "{lines:?}");
+    assert_eq!(runs(&root), 1, "one child for the pass");
     let c = Cache::at(&root);
     assert!(c.dir.join("README.md").is_file());
     let map = std::fs::read_to_string(c.map("main")).unwrap();
@@ -402,7 +401,7 @@ fn before_compile_renders_what_is_missing_once_and_maps_it() {
         .modified()
         .unwrap();
     let lines = run_before(cx, &id);
-    assert_eq!(fake.seen.lock().unwrap().len(), 2, "{lines:?}");
+    assert_eq!(runs(&root), 1, "{lines:?}");
     assert_eq!(
         std::fs::metadata(c.map("main"))
             .unwrap()
@@ -419,27 +418,23 @@ fn before_compile_renders_what_is_missing_once_and_maps_it() {
 
     // Deleted: it all comes back.
     std::fs::remove_dir_all(&c.dir).unwrap();
-    run_before(cx, &id);
-    assert_eq!(fake.seen.lock().unwrap().len(), 4);
+    assert_eq!(rendered(&run_before(cx, &id)).len(), 2);
+    assert_eq!(runs(&root), 2);
     assert!(c.present() && c.map("main").is_file());
 }
 
 #[test]
 fn a_video_gets_an_auto_poster_only_when_it_names_a_moment() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "video-at");
-    let fake = with_fake(cx);
+    let cx = &fake_core("video-at");
+    let (id, root) = scripted(cx, "video-at", RENDER);
     set_sidecar(cx, &id, |s| s.replace("|figures/clip.png|", "||"));
-    run_before(cx, &id);
-    assert!(!fake.seen.lock().unwrap().contains(&"fig-clip".to_string()));
+    let lines = run_before(cx, &id);
+    assert!(!rendered(&lines).contains(&"fig-clip".to_string()));
     set_sidecar(cx, &id, |s| {
         s.replace("remote=,sha256=|", "remote=,sha256=,at=1|")
     });
     let lines = run_before(cx, &id);
-    assert!(
-        fake.seen.lock().unwrap().contains(&"fig-clip".to_string()),
-        "{lines:?}"
-    );
+    assert_eq!(rendered(&lines), ["fig-clip"], "{lines:?}");
     let m = parse_map(&std::fs::read_to_string(Cache::at(&root).map("main")).unwrap());
     let clip = m.iter().find(|e| e.id == "fig-clip").expect("mapped");
     assert_eq!(
@@ -452,9 +447,8 @@ fn a_video_gets_an_auto_poster_only_when_it_names_a_moment() {
 fn before_compile_reports_how_many_posters_it_rendered() {
     // The compile runs the engine again only when this is above zero, so
     // the pdf shows posters that were new in the compile just finished.
-    let cx = &Core::default();
-    let (id, _root) = project(cx, "count");
-    with_fake(cx);
+    let cx = &fake_core("count");
+    let (id, _root) = scripted(cx, "count", RENDER);
     let mut say = |_: String| {};
     assert_eq!(
         before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
@@ -468,25 +462,31 @@ fn before_compile_reports_how_many_posters_it_rendered() {
 
 #[test]
 fn a_failed_render_does_not_ask_for_another_compile() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "nocount");
-    let f = Arc::new(Fake {
-        elsewhere: Some(root.join("stray.png")),
-        ..Fake::default()
-    });
-    cx.set_poster_renderer(f);
-    let mut say = |_: String| {};
+    let cx = &fake_core("nocount");
+    let (id, root) = scripted(
+        cx,
+        "nocount",
+        r#"{"render-posters": [{"out": "Gtk-WARNING: noise"}, {"error": "widget fig-mesh: boom"}, {"out": "{}"}, {"png": "nope.png"}]}"#,
+    );
+    let mut lines = Vec::new();
     assert_eq!(
-        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut say),
+        before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| lines
+            .push(l)),
         0
     );
+    assert!(lines.iter().any(|l| l.ends_with("boom")), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.contains("cannot read")),
+        "the child's error reaches the compile past its noise lines: {lines:?}"
+    );
+    let map = std::fs::read_to_string(Cache::at(&root).map("main")).unwrap();
+    assert!(parse_map(&map).is_empty(), "nothing is mapped");
 }
 
 #[test]
 fn nothing_is_written_without_a_compile_or_without_auto_posters() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "quiet");
-    let fake = with_fake(cx);
+    let cx = &fake_core("quiet");
+    let (id, root) = scripted(cx, "quiet", RENDER);
     // Every widget gives its own poster.
     let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), REAL_SIDECAR).unwrap();
@@ -497,32 +497,13 @@ fn nothing_is_written_without_a_compile_or_without_auto_posters() {
     std::fs::remove_dir_all(&o.outdir).unwrap();
     run_before(cx, &id);
     assert!(!root.join(CACHE_DIR).exists());
-    assert!(fake.seen.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_renderer_writing_outside_the_cache_is_not_mapped() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "elsewhere");
-    let f = Arc::new(Fake {
-        elsewhere: Some(root.join("stray.png")),
-        ..Fake::default()
-    });
-    cx.set_poster_renderer(f);
-    let lines = run_before(cx, &id);
-    assert!(
-        lines.iter().any(|l| l.contains("instead of the cache")),
-        "{lines:?}"
-    );
-    let map = std::fs::read_to_string(Cache::at(&root).map("main")).unwrap();
-    assert!(parse_map(&map).is_empty());
+    assert_eq!(runs(&root), 0);
 }
 
 #[test]
 fn an_edited_widget_keeps_no_stale_entry_and_after_compile_collects() {
-    let cx = &Core::default();
-    let (id, root) = project(cx, "after");
-    with_fake(cx);
+    let cx = &fake_core("after");
+    let (id, root) = scripted(cx, "after", RENDER);
     run_before(cx, &id);
     let c = Cache::at(&root);
     let before: Vec<MapEntry> = parse_map(&std::fs::read_to_string(c.map("main")).unwrap());
@@ -546,8 +527,8 @@ fn an_edited_widget_keeps_no_stale_entry_and_after_compile_collects() {
 
 #[test]
 fn cached_poster_names_the_file_only_once_it_exists() {
-    let cx = &Core::default();
-    let (id, _root) = project(cx, "cached");
+    let cx = &fake_core("cached");
+    let (id, _root) = scripted(cx, "cached", RENDER);
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let mesh = l.widgets.iter().find(|w| w.id == "fig-mesh").unwrap();
     let demo = l.widgets.iter().find(|w| w.id == "fig-demo").unwrap();
@@ -561,7 +542,6 @@ fn cached_poster_names_the_file_only_once_it_exists() {
         )
         .is_none()
     );
-    with_fake(cx);
     run_before(cx, &id);
     let p = cached_poster(
         cx,
@@ -588,23 +568,105 @@ fn cached_poster_names_the_file_only_once_it_exists() {
 }
 
 #[test]
-fn without_a_renderer_posters_stay_placeholders() {
-    let r = ProcessRenderer {
-        exe: PathBuf::from("/nonexistent/maleficium"),
-    };
+fn without_a_poster_exe_posters_stay_placeholders() {
     let cx = &Core::default();
-    let (id, _root) = project(cx, "noproc");
-    let req = PosterRequest {
-        root_id: id,
-        main_rel: "main.tex".into(),
-        widget_id: "fig-mesh".into(),
-        out_path: "/tmp/x.png".into(),
-        timeout_ms: Some(500),
-        digest: None,
+    let (id, root) = project(cx, "noproc");
+    let lines = run_before(cx, &id);
+    assert!(
+        lines.iter().any(|l| l
+            == "posters: 2 not rendered: no poster renderer beside this program; placeholders stay"),
+        "{lines:?}"
+    );
+    assert!(parse_map(&std::fs::read_to_string(Cache::at(&root).map("main")).unwrap()).is_empty());
+}
+
+#[test]
+fn a_hanging_child_is_killed_at_the_jobs_time_limit() {
+    let cx = &fake_core("hang");
+    let (id, root) = scripted(
+        cx,
+        "hang",
+        concat!(
+            r#"{"render-posters": [{"hang": "pipes-open"}]}"#,
+            "\n",
+            r#"{"render-posters": [{"render": true}]}"#
+        ),
+    );
+    // fig-chart on hang@1, a test runtime that never answers init.
+    set_sidecar(cx, &id, |s| {
+        s.replace(
+            "widget|fig-chart|chart|chart@1|||house||spec=charts/ablation.vl.json|",
+            "widget|fig-chart|custom|hang@1|||house||primary=charts/ablation.csv|",
+        )
+    });
+    std::fs::write(root.join("charts/ablation.csv"), "1,2\n").unwrap();
+    crate::test_scratch::copy_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/runtimes/hang@1"),
+        &root.join("runtimes/hang@1"),
+    );
+    let (list, theme) = read(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+    let w = list.widgets.iter().find(|w| w.id == "fig-chart").unwrap();
+    let users = widget_approval::runtime_users(&list.widgets)
+        .remove("hang@1")
+        .unwrap();
+    let digest = widget_approval::Reader(cx)
+        .check(&id, "hang@1", &users)
+        .unwrap()
+        .snapshot
+        .digest;
+    widget_approval::Writer(cx)
+        .decide(&widget_approval::RuntimeDecisionParams {
+            root_id: id.clone(),
+            main_rel: "main.tex".into(),
+            runtime: "hang@1".into(),
+            digest,
+            decision: widget_approval::RuntimeDecision::Approved,
+        })
+        .unwrap();
+    let Keyed::Key(key, judged) = keyed(cx, &id, Utf8UnixPath::new("main.tex"), w, &theme).unwrap()
+    else {
+        panic!("approved, keyed");
     };
-    let out = r.render(cx, &[req.clone(), req]);
+    let mut jobs = super::super::jobs(
+        cx,
+        &id,
+        Utf8UnixPath::new("main.tex"),
+        (w, &theme),
+        &key,
+        judged.as_deref(),
+    )
+    .unwrap();
+    assert!(jobs[0].document.contains("for (;;) {}"));
+    assert_eq!(jobs.len(), 2, "a proposal renders in both modes");
+    assert!(
+        jobs.iter()
+            .all(|j| j.timeout_ms == super::super::CUSTOM_TIMEOUT_MS)
+    );
+    // The child hangs: it is killed once the jobs' limits and the slack
+    // run out, and every job says so.
+    for j in &mut jobs {
+        j.timeout_ms = 200;
+    }
+    let exe = cx.poster_exe().unwrap();
+    let t0 = std::time::Instant::now();
+    let out = render(cx, exe, &root, &jobs, &CancelToken::new());
+    let took = t0.elapsed();
+    let budget = 400 + PROCESS_SLACK_MS;
+    assert!(
+        took >= std::time::Duration::from_millis(budget)
+            && took < std::time::Duration::from_millis(budget + 5_000),
+        "{took:?}"
+    );
     assert_eq!(out.len(), 2);
-    assert!(out.iter().all(|r| r.is_err()));
+    for r in out {
+        assert_eq!(
+            r.unwrap_err(),
+            format!("the poster child gave no answer within {budget} ms and was killed")
+        );
+    }
+    // The next child still renders.
+    let out = render(cx, exe, &root, &jobs, &CancelToken::new());
+    assert!(out.iter().all(Result::is_ok), "{out:?}");
 }
 
 // ---- html folders: only approved ones render, map or come from the cache --
@@ -638,43 +700,10 @@ fn decide_html(cx: &Core, id: &str, decision: widget_approval::RuntimeDecision) 
         .unwrap();
 }
 
-/// A renderer that goes through the core's run (approval checked on the
-/// snapshot), executing what reaches it: the probe's script, if present,
-/// leaves its marker.
-struct Executing {
-    marker: PathBuf,
-    ran: Mutex<Vec<String>>,
-}
-
-impl PosterRenderer for Executing {
-    fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
-        reqs.iter()
-            .map(|r| {
-                super::super::run(cx, r, |job| {
-                    self.ran.lock().unwrap().push(job.widget_id.clone());
-                    if job.document.contains("MARKER-RAN") {
-                        std::fs::write(&self.marker, "ran").unwrap();
-                    }
-                    let (w, h) = job.expect.unwrap_or((4, 3));
-                    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-                    b.extend_from_slice(&w.to_be_bytes());
-                    b.extend_from_slice(&h.to_be_bytes());
-                    b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-                    use base64::Engine;
-                    Ok(format!(
-                        "data:image/png;base64,{}",
-                        base64::engine::general_purpose::STANDARD.encode(b)
-                    ))
-                })
-            })
-            .collect()
-    }
-}
-
 #[test]
 fn an_html_folder_gets_an_auto_poster_only_while_approved() {
-    let cx = &Core::with_dirs(private_dirs("html"));
-    let (id, root) = project(cx, "html");
+    let cx = &fake_core("html");
+    let (id, root) = scripted(cx, "html", RENDER);
     // The demo gives no poster= and loads the probe.
     set_sidecar(cx, &id, |s| s.replace("|figures/demo.png|", "||"));
     let demo = root.join("widgets/demo");
@@ -684,14 +713,6 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     )
     .unwrap();
     std::fs::write(demo.join("probe.js"), "window.p='MARKER-RAN';").unwrap();
-    let marker = crate::test_scratch::dir("cache-html-marker").join("probe.marker");
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    let _ = std::fs::remove_file(&marker);
-    let r = Arc::new(Executing {
-        marker: marker.clone(),
-        ran: Mutex::new(Vec::new()),
-    });
-    cx.set_poster_renderer(r.clone());
     let before = |cx: &Core| {
         let mut lines = Vec::new();
         before_compile(cx, &id, Utf8UnixPath::new("main.tex"), &mut |l| {
@@ -728,8 +749,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
         lines.iter().any(|l| l.ends_with(", 1 awaiting approval")),
         "{lines:?}"
     );
-    assert!(!r.ran.lock().unwrap().contains(&"fig-demo".to_string()));
-    assert!(!marker.exists(), "the unapproved probe ran");
+    assert!(!rendered(&lines).contains(&"fig-demo".to_string()));
     let needed = approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"));
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].widget, "fig-demo");
@@ -758,7 +778,7 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
             .any(|l| l.starts_with("poster fig-demo: rendered")),
         "{lines:?}"
     );
-    assert!(marker.exists() && mapped());
+    assert!(mapped());
     assert!(
         approvals_needed(cx, &id, Utf8UnixPath::new("main.tex")).is_empty(),
         "an approved widget asks nothing"
@@ -774,9 +794,8 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     assert!(png.is_file());
 
     // Edited: its old poster stays on disk but is never used for it.
-    std::fs::remove_file(&marker).unwrap();
     std::fs::write(demo.join("probe.js"), "window.p='MARKER-RAN'; // v2").unwrap();
-    let n = r.ran.lock().unwrap().len();
+    let n = runs(&root);
     let lines = before(cx);
     assert!(
         lines
@@ -784,12 +803,11 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
             .any(|l| l.starts_with("poster fig-demo: approval_required (changed_since_approval)")),
         "{lines:?}"
     );
-    assert_eq!(r.ran.lock().unwrap().len(), n, "nothing more ran");
+    assert_eq!(runs(&root), n, "nothing more ran");
     assert_eq!(
         approvals_needed(cx, &id, Utf8UnixPath::new("main.tex"))[0].cause,
         maleficium_events::WidgetApprovalCause::ChangedSinceApproval
     );
-    assert!(!marker.exists());
     assert!(png.is_file(), "the old poster is still there");
     assert!(!mapped(), "a cache hit never stands in for the approval");
     assert!(
@@ -813,7 +831,6 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
     std::fs::write(demo.join("probe.js"), "window.p='MARKER-RAN';").unwrap();
     let lines = before(cx);
     assert!(mapped(), "{lines:?}");
-    let _ = std::fs::remove_file(&marker);
 
     // Revoked: unmapped, cached file or not.
     decide_html(cx, &id, widget_approval::RuntimeDecision::Revoked);
@@ -824,7 +841,6 @@ fn an_html_folder_gets_an_auto_poster_only_while_approved() {
             .iter()
             .any(|l| l.starts_with("poster fig-demo: approval_required (revoked)"))
     );
-    assert!(!marker.exists());
 }
 
 #[test]
@@ -1080,7 +1096,7 @@ fn a_custom_key_names_runtime_digest_ref_sources_options_theme_and_renderer() {
     let manifest = snap.manifest.clone().unwrap();
     let mut other = custom_widget(&c);
     other.runtime = Some("other@1".into());
-    let (kr, _) = custom_material(
+    let kr = custom_material(
         &c.0,
         &c.1,
         Utf8UnixPath::new("main.tex"),

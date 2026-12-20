@@ -72,8 +72,8 @@ const REFUSED: &str = r"builtin-option-type.tex: fig-yes|option loop=`yes` is no
 bad-option.tex: runtime model@1 has no option `zoom`
 bad-param.tex: camera";
 
-/// The papers that export, by stem; posters.tex (poster-run's paper, whose
-/// test-only runtimes do not export) only compiles.
+/// The papers that export, by stem; posters.tex (poster-run's paper) only
+/// compiles.
 const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
     runtime-bad kit wasm params extends html-origins video";
 
@@ -312,6 +312,7 @@ fn fixture_papers() {
     let cx = Core::new(CoreConfig {
         dirs: os_dirs(Some(&scratch.join("data"))),
         engine: EngineCfg::from_env(),
+        poster_exe: None,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {

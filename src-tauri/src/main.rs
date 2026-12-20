@@ -10,14 +10,15 @@ fn main() -> anyhow::Result<ExitCode> {
             maleficium_lib::run()?;
             Ok(ExitCode::SUCCESS)
         }
-        // `maleficium --render-posters <root>`: headless poster renders over
-        // stdin/stdout, no editor window (see `render_posters`).
-        Some(a) if a == "--render-posters" => {
-            let root = args.get(1).ok_or_else(|| {
-                anyhow::anyhow!("usage: maleficium --render-posters <project root>")
-            })?;
-            std::process::exit(maleficium_lib::render_posters(&root.to_string_lossy())?);
-        }
+        // `maleficium --render-posters --webview-dir <dir>`: the poster
+        // child, jobs over stdin/stdout, no editor window.
+        Some(a) if a == "--render-posters" => match &args[1..] {
+            [flag, dir] if flag == "--webview-dir" => {
+                maleficium_lib::render_posters(dir.into())?;
+                Ok(ExitCode::SUCCESS)
+            }
+            _ => anyhow::bail!("usage: maleficium --render-posters --webview-dir <dir>"),
+        },
         // `--mcp`, `export`, `--version`, `--help` and usage errors.
         Some(_) => Ok(mfw_cli::run(args, mfw_cli::Entry::App)),
     }

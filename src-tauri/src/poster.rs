@@ -1,4 +1,4 @@
-//! The one-shot poster renderer: one hidden window per render, never shown,
+//! The poster child's renderer: one hidden window per job, never shown,
 //! never parented to the editor, destroyed (and on Linux its web process
 //! killed) when the snapshot arrives or the job's hard time limit passes.
 //!
@@ -11,10 +11,12 @@
 //! read a job's sources or post its result. The core decides everything
 //! about the job (`maleficium_core::widgets::poster`); this module only runs
 //! it. Speculative loading is off in the window before the host loads
-//! (`crate::speculative`).
+//! (`crate::speculative`). On Linux and Windows each window keeps its
+//! webview data in the folder the parent named (`--webview-dir`).
 
 use maleficium_core::widgets::poster::PosterJob;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -25,7 +27,7 @@ use tauri::{WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 /// The scheme the host page, the runtime document and the sources come from.
 pub const SCHEME: &str = "mfposter";
 /// Window labels of renders start with this.
-pub(crate) const LABEL_PREFIX: &str = "poster-";
+const LABEL_PREFIX: &str = "poster-";
 /// The largest result body accepted (a data URL under 8 MiB, or a message).
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
@@ -65,9 +67,24 @@ fn timeout_text(widget: &str, ms: u128, stage: Stage) -> String {
     )
 }
 
-/// Live renders by window label.
-#[derive(Default)]
-pub struct Renders(Mutex<HashMap<String, Slot>>);
+/// Live renders by window label, and the webview data folder.
+pub struct Renders {
+    slots: Mutex<HashMap<String, Slot>>,
+    #[cfg_attr(
+        target_os = "macos",
+        expect(dead_code, reason = "macOS webviews take no data folder")
+    )]
+    webview_dir: PathBuf,
+}
+
+impl Renders {
+    pub fn new(webview_dir: PathBuf) -> Self {
+        Self {
+            slots: Mutex::default(),
+            webview_dir,
+        }
+    }
+}
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -98,7 +115,7 @@ pub fn protocol<R: Runtime>(
 ) {
     let label = ctx.webview_label().to_string();
     let renders = ctx.app_handle().state::<Renders>();
-    let mut slots = renders.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slots = renders.slots.lock().unwrap_or_else(|e| e.into_inner());
     let Some(slot) = slots.get_mut(&label) else {
         return responder.respond(reply(404, "text/plain", b"no such render".to_vec()));
     };
@@ -114,8 +131,8 @@ pub fn protocol<R: Runtime>(
         ),
         (false, p) if p.starts_with("/source/") => {
             let key = &p["/source/".len()..];
-            match slot.job.sources.iter().find(|s| s.key == key) {
-                Some(s) => reply(200, "application/octet-stream", s.bytes.clone()),
+            match slot.job.sources.iter().find(|(k, _)| k == key) {
+                Some((_, bytes)) => reply(200, "application/octet-stream", bytes.clone()),
                 None => reply(404, "text/plain", Vec::new()),
             }
         }
@@ -133,7 +150,7 @@ pub fn protocol<R: Runtime>(
             let _ = slot.done.send(if path == "/done" {
                 Ok(text)
             } else {
-                Err(format!("widget {}: {text}", slot.job.widget_id))
+                Err(format!("widget {}: {text}", slot.job.widget))
             });
             reply(204, "text/plain", Vec::new())
         }
@@ -189,36 +206,42 @@ fn software_video<R: Runtime>(win: &WebviewWindow<R>) {
 pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<String, String> {
     let label = format!("{LABEL_PREFIX}{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let (tx, rx) = mpsc::channel();
-    let (w, h) = job.frame;
+    let (w, h) = job.size;
     let host = HOST
         .replace("__W__", &w.to_string())
         .replace("__H__", &h.to_string());
-    let timeout = job.timeout;
-    let seek = job.seek;
-    let widget = job.widget_id.clone();
+    let timeout = std::time::Duration::from_millis(job.timeout_ms);
+    let seek = job.moment.is_some();
+    let widget = job.widget.clone();
     let renders = app.state::<Renders>();
-    renders.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
-        label.clone(),
-        Slot {
-            job,
-            host,
-            done: tx,
-            stage: Stage::Opened,
-        },
-    );
+    renders
+        .slots
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            label.clone(),
+            Slot {
+                job,
+                host,
+                done: tx,
+                stage: Stage::Opened,
+            },
+        );
     // The window opens blank; speculative loading goes off before the host
     // page (and the widget in it) is navigated to, in the same queue.
     // necro-allow rust/no-expect: a constant url always parses
     let blank = tauri::Url::parse("about:blank").expect("a static url parses");
-    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .title("Maleficium poster")
         .visible(false)
         .focused(false)
         .skip_taskbar(true)
         .decorations(false)
         .resizable(false)
-        .inner_size(f64::from(w), f64::from(h))
-        .build();
+        .inner_size(f64::from(w), f64::from(h));
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.data_directory(renders.webview_dir.clone());
+    let built = builder.build();
     let out = match built {
         Err(e) => Err(format!(
             "widget {widget}: cannot open the poster renderer: {e}"
@@ -232,7 +255,7 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
                 Err(e) => Err(format!("widget {widget}: cannot load the poster host: {e}")),
                 Ok(()) => rx.recv_timeout(timeout).unwrap_or_else(|_| {
                     let stage = renders
-                        .0
+                        .slots
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .get(&label)
@@ -245,7 +268,7 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
         }
     };
     renders
-        .0
+        .slots
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&label);

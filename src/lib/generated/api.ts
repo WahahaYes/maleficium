@@ -277,29 +277,6 @@ runtime: string,
  */
 digest: string, decision: RuntimeDecision, };
 
-export type PosterRequest = { rootId: string, 
-/**
- * The compiled main file, relative to the root.
- */
-mainRel: string, widgetId: string, 
-/**
- * Absolute path of the PNG to write; its folder must exist.
- */
-outPath: string, 
-/**
- * Hard limit for the whole render, in milliseconds (default 20000).
- */
-timeoutMs?: number, 
-/**
- * A custom widget only: render it only while its runtime hashes to
- * this approval digest (the one the poster's cache key was made from).
- */
-digest?: string, };
-
-export type PosterRendered = { widgetId: string, path: string, width: number, height: number, sha256: string, };
-
-export type PosterOutcome = { "status": "rendered" } & PosterRendered | { "status": "approval_required" } & ApprovalRequired;
-
 export type ExportBundleParams = { rootId: string, mainRel: string, dest: string, profile: BundleProfile, sizeCapBytes: number | null, };
 
 export type ExportCancelParams = Record<symbol, never>;

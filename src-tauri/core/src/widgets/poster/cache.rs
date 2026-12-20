@@ -15,8 +15,8 @@
 //!
 //! A compile runs in two passes around the engine. [`before_compile`]
 //! reads the previous compile's widget list (the document is never
-//! pre-scanned), renders the auto-posters it lacks through the configured
-//! [`PosterRenderer`], and writes the map; the package then typesets each
+//! pre-scanned), renders the auto-posters it lacks in the poster child
+//! ([`render`]), and writes the map; the package then typesets each
 //! mapped poster, or a placeholder. A widget new in this compile is only
 //! known once the engine has written its widget list, so the compile calls
 //! [`before_compile`] again after the engine and, when that rendered a
@@ -34,24 +34,20 @@
 //! covers its runtime: its key is made from the runtime's digest, so any
 //! edit names a poster that does not exist yet, and an unapproved, revoked
 //! or changed runtime's widget gets no map entry at all, cached file or
-//! not. The renderer checks the approval again when it runs the job (see
-//! [`super::prepare`]); the check here only decides what to ask for and
-//! what to map.
+//! not. Its jobs are built from the snapshot judged here (see
+//! [`super::jobs`]), so what runs is what was approved.
 
-use super::{
-    CUSTOM_TIMEOUT_MS, PosterOutcome, PosterRequest, PosterSource, poster_source, read_sources,
-};
+use super::{PosterJob, PosterReply, PosterSource, poster_source, read_sources};
 use crate::Core;
 use crate::bundle::fold;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::theme::Theme;
-use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus};
+use crate::widget_approval::{self, ApprovalRequired, RuntimeSnapshot, WidgetApprovalStatus};
 use crate::widgets::{Widget, WidgetType, read, sidecar_guards, widgets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use typed_path::Utf8UnixPath;
 
 /// The project folder the app owns, beside the main file.
@@ -71,33 +67,9 @@ pub const CAP_ENV: &str = "MALEFICIUM_POSTER_CACHE_MIB";
 const README_NAME: &str = "README.md";
 const MAP_EXT: &str = "map";
 /// Process start and window setup on top of the per-render limits.
-const PROCESS_SLACK_MS: u64 = 30_000;
-
-/// Renders poster requests. The desktop app renders in-process; elsewhere
-/// the app binary's headless mode does ([`ProcessRenderer`]).
-pub trait PosterRenderer: Send + Sync {
-    /// One result per request, in order.
-    fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>>;
-    /// The compile's render: `cancel` stops the run and kills the renderer
-    /// subprocess, if any. The default runs [`render`](Self::render) to the
-    /// end: renderers without a subprocess cannot stop mid-request.
-    fn render_cancel(
-        &self,
-        cx: &Core,
-        reqs: &[PosterRequest],
-        cancel: &CancelToken,
-    ) -> Vec<Result<PosterOutcome, String>> {
-        let _ = cancel;
-        self.render(cx, reqs)
-    }
-}
-
-/// The renderer a compile uses: the one the adapter installed, else the
-/// app binary beside this program, else none (posters stay placeholders).
-pub(crate) fn renderer(cx: &Core) -> Option<Arc<dyn PosterRenderer>> {
-    cx.poster_renderer()
-        .or_else(|| ProcessRenderer::find().map(|r| Arc::new(r) as Arc<dyn PosterRenderer>))
-}
+const PROCESS_SLACK_MS: u64 = 20_000;
+/// The poster child's webview data, inside the session's cache dir.
+const WEBVIEW_DIR: &str = "poster-webview";
 
 /// The byte cap: [`CAP_ENV`] in MiB, or [`DEFAULT_CAP_BYTES`].
 pub fn cap_bytes() -> u64 {
@@ -194,7 +166,7 @@ pub fn poster_key(
         }
     };
     let runtime = w.runtime.as_deref().unwrap_or("");
-    let doc = super::host_document(runtime)
+    let doc = crate::builtins::host(runtime)
         .ok_or_else(|| format!("widget {}: no {runtime} runtime in this build", w.id))?;
     let sources: Vec<KeySource> = read_sources(cx, root_id, main_rel, w)?
         .into_iter()
@@ -222,9 +194,9 @@ fn custom_material(
     main_rel: &Utf8UnixPath,
     w: &Widget,
     theme: &Theme,
-    snap: &widget_approval::RuntimeSnapshot,
+    snap: &RuntimeSnapshot,
     manifest: &crate::runtimes::RuntimeManifest,
-) -> Result<(String, String), String> {
+) -> Result<String, String> {
     let reference = w.runtime.clone().unwrap_or_default();
     let bound = crate::runtimes::bind(w, manifest)?;
     let main_dir = crate::fs::main_dir(main_rel);
@@ -245,30 +217,27 @@ fn custom_material(
         .iter()
         .map(|(k, v)| (k.clone(), v.to_string()))
         .collect();
-    Ok((
-        digest(
-            "custom",
-            &reference,
-            &fold::widget_policy_for(None, manifest.capabilities.wasm),
-            &options,
-            &sources,
-            &key_tokens(&w.theme_for(theme)),
-        ),
-        snap.digest.clone(),
+    Ok(digest(
+        "custom",
+        &reference,
+        &fold::widget_policy_for(None, manifest.capabilities.wasm),
+        &options,
+        &sources,
+        &key_tokens(&w.theme_for(theme)),
     ))
 }
 
 /// How a widget stands with the cache.
-enum Keyed {
-    /// Its poster's key, and for a custom widget the runtime digest the key
-    /// was made from.
-    Key(String, Option<String>),
+pub(crate) enum Keyed {
+    /// Its poster's key, and for a custom widget the runtime snapshot judged
+    /// approved, which the key was made from and its jobs run.
+    Key(String, Option<Box<RuntimeSnapshot>>),
     /// A custom widget whose runtime the user has not approved: no key, no
     /// poster.
     Approval(Box<ApprovalRequired>),
 }
 
-fn keyed(
+pub(crate) fn keyed(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -311,14 +280,14 @@ fn custom_keyed(
             }
         });
     }
-    let snap = &checked.snapshot;
+    let snap = checked.snapshot;
     let manifest = snap.manifest.as_ref().ok_or_else(|| {
         snap.invalid
             .clone()
             .unwrap_or_else(|| format!("runtime {reference} is not valid"))
     })?;
-    let (key, digest) = custom_material(cx, root_id, main_rel, w, theme, snap, manifest)?;
-    Ok(Keyed::Key(key, Some(digest)))
+    let key = custom_material(cx, root_id, main_rel, w, theme, &snap, manifest)?;
+    Ok(Keyed::Key(key, Some(Box::new(snap))))
 }
 
 /// The compile line for a runtime that waits for the user.
@@ -634,8 +603,8 @@ struct Wanted<'w> {
     widget: &'w Widget,
     key: String,
     png: PathBuf,
-    /// A custom widget's runtime digest, which the render must still match.
-    digest: Option<String>,
+    /// A custom widget's runtime snapshot, judged approved.
+    judged: Option<Box<RuntimeSnapshot>>,
 }
 
 /// The widgets the cache provides for, and the runtimes that wait for the
@@ -654,11 +623,11 @@ fn wanted<'w>(
     let (list, theme) = paper;
     for w in list.iter().filter(|w| auto(w)) {
         match keyed(cx, root_id, main_rel, w, theme) {
-            Ok(Keyed::Key(key, digest)) => want.push(Wanted {
+            Ok(Keyed::Key(key, judged)) => want.push(Wanted {
                 widget: w,
                 png: c.png(&key),
                 key,
-                digest,
+                judged,
             }),
             Ok(Keyed::Approval(r)) => pending.push(*r),
             Err(e) => say(format!("poster {}: {e}", w.id)),
@@ -709,10 +678,10 @@ pub fn before_compile(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
 ) -> usize {
-    before_compile_inner(cx, root_id, main_rel, say, None)
+    before_compile_job(cx, root_id, main_rel, say, &CancelToken::new())
 }
 
-/// [`before_compile`] for a compile job: the renderer subprocess stops on
+/// [`before_compile`] for a compile job: the poster child dies on
 /// `cancel`, so a cancel in the poster phase still reaches the compile.
 /// Returns 0 once cancelled, so no second engine run follows a cancelled
 /// poster phase.
@@ -722,16 +691,6 @@ pub fn before_compile_job(
     main_rel: &Utf8UnixPath,
     say: &mut dyn FnMut(String),
     cancel: &CancelToken,
-) -> usize {
-    before_compile_inner(cx, root_id, main_rel, say, Some(cancel))
-}
-
-fn before_compile_inner(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    say: &mut dyn FnMut(String),
-    cancel: Option<&CancelToken>,
 ) -> usize {
     let Ok((list, theme)) = read(cx, root_id, main_rel) else {
         return 0;
@@ -758,52 +717,21 @@ fn before_compile_inner(
         .iter()
         .filter(|w| poster_source(w.widget, Some(&w.png)) == PosterSource::Placeholder)
         .collect();
-    let mut rendered = 0;
-    if !missing.is_empty() {
-        let reqs: Vec<PosterRequest> = missing
-            .iter()
-            .map(|w| PosterRequest {
-                root_id: root_id.to_string(),
-                main_rel: main_rel.to_owned(),
-                widget_id: w.widget.id.clone(),
-                out_path: w.png.to_string_lossy().into_owned(),
-                timeout_ms: w.digest.as_ref().map(|_| CUSTOM_TIMEOUT_MS),
-                digest: w.digest.clone(),
-            })
-            .collect();
-        match renderer(cx) {
-            None => say(format!(
-                "posters: {} not rendered: no poster renderer beside this program; placeholders stay",
-                reqs.len()
-            )),
-            Some(r) => {
-                let results = match cancel {
-                    Some(cancel) => r.render_cancel(cx, &reqs, cancel),
-                    None => r.render(cx, &reqs),
-                };
-                for (w, res) in missing.iter().zip(results) {
-                    match res {
-                        Ok(PosterOutcome::Rendered(p)) if Path::new(&p.path) == w.png => {
-                            rendered += 1;
-                            say(format!(
-                                "poster {}: rendered {}x{}",
-                                w.widget.id, p.width, p.height
-                            ));
-                        }
-                        Ok(PosterOutcome::Rendered(p)) => say(format!(
-                            "poster {}: the renderer wrote {} instead of the cache; ignored",
-                            w.widget.id, p.path
-                        )),
-                        Ok(PosterOutcome::ApprovalRequired(r)) => say(approval_line(&r)),
-                        Err(e) => say(format!("poster {}: {e}", w.widget.id)),
-                    }
-                }
-            }
-        }
-    }
+    let rendered = if missing.is_empty() {
+        0
+    } else {
+        render_missing(
+            cx,
+            (root_id, main_rel, &theme),
+            &o.dir,
+            &missing,
+            cancel,
+            say,
+        )
+    };
     // A cancelled poster phase renders no second engine run, even when some
     // posters finished before the cancel.
-    if cancel.is_some_and(CancelToken::is_cancelled) {
+    if cancel.is_cancelled() {
         return 0;
     }
     let guards = sidecar_guards(cx, root_id, main_rel).unwrap_or_default();
@@ -923,42 +851,10 @@ pub(crate) fn custom_key_now(
     if !auto(w) {
         return None;
     }
-    let Keyed::Key(key, Some(digest)) = custom_keyed(cx, root_id, main_rel, w, theme).ok()? else {
+    let Keyed::Key(key, Some(snap)) = custom_keyed(cx, root_id, main_rel, w, theme).ok()? else {
         return None;
     };
-    Some((key, digest))
-}
-
-/// Runs the app binary's headless renderer (`maleficium --render-posters
-/// <root>`): requests as JSON lines on its stdin, results on its stdout.
-pub struct ProcessRenderer {
-    exe: PathBuf,
-}
-
-impl ProcessRenderer {
-    /// The app binary: this program when it is the app (`maleficium --mcp`),
-    /// else `maleficium` beside it (`maleficium-cli` in a cargo target dir).
-    pub fn find() -> Option<Self> {
-        let exe = std::env::current_exe().ok()?;
-        let name = if cfg!(windows) {
-            "maleficium.exe"
-        } else {
-            "maleficium"
-        };
-        let app = if exe.file_name().is_some_and(|n| n == name) {
-            exe
-        } else {
-            exe.parent()?.join(name)
-        };
-        app.is_file().then_some(ProcessRenderer { exe: app })
-    }
-
-    /// This program, whatever its file is called: the desktop app running
-    /// a render apart from its own process.
-    pub fn this_program() -> Option<Self> {
-        let exe = std::env::current_exe().ok()?;
-        exe.is_file().then_some(ProcessRenderer { exe })
-    }
+    Some((key, snap.digest))
 }
 
 /// What a render on a host with no display says, on every path that hits
@@ -966,8 +862,8 @@ impl ProcessRenderer {
 pub const NO_DISPLAY: &str = "the poster renderer needs a desktop session: this host has no DISPLAY or WAYLAND_DISPLAY (on Linux the renderer is a WebKitGTK window; a virtual display works too, e.g. run the app or server under xvfb-run). Nothing else depends on it: validate still checks the runtime, and the widget still exports live, with a placeholder where its poster would be. Instead: validate the package, install it, and ask the user to render or approve it in the app (View > Widgets)";
 
 /// Whether a window can open here. Linux needs a display server; the
-/// renderer would fail at startup without one.
-fn display_available() -> bool {
+/// poster child answers every job with [`NO_DISPLAY`] without one.
+pub fn display_available() -> bool {
     if cfg!(target_os = "linux") {
         ["DISPLAY", "WAYLAND_DISPLAY"]
             .iter()
@@ -977,80 +873,133 @@ fn display_available() -> bool {
     }
 }
 
-impl PosterRenderer for ProcessRenderer {
-    fn render(&self, cx: &Core, reqs: &[PosterRequest]) -> Vec<Result<PosterOutcome, String>> {
-        self.render_cancel(cx, reqs, &CancelToken::new())
-    }
+/// The paper a poster pass works on: root id, main file and theme.
+type Paper<'a> = (&'a str, &'a Utf8UnixPath, &'a Theme);
 
-    fn render_cancel(
-        &self,
-        cx: &Core,
-        reqs: &[PosterRequest],
-        cancel: &CancelToken,
-    ) -> Vec<Result<PosterOutcome, String>> {
-        let all = |e: String| -> Vec<Result<PosterOutcome, String>> {
-            reqs.iter().map(|_| Err(e.clone())).collect()
-        };
-        if reqs.is_empty() {
-            return Vec::new();
+/// Renders the missing posters in the poster child and writes each one
+/// that passes its checks into the cache. Returns how many it wrote.
+fn render_missing(
+    cx: &Core,
+    paper: Paper,
+    cwd: &Path,
+    missing: &[&Wanted],
+    cancel: &CancelToken,
+    say: &mut dyn FnMut(String),
+) -> usize {
+    let (root_id, main_rel, theme) = paper;
+    let Some(exe) = cx.poster_exe() else {
+        say(format!(
+            "posters: {} not rendered: no poster renderer beside this program; placeholders stay",
+            missing.len()
+        ));
+        return 0;
+    };
+    let mut owners = Vec::new();
+    let mut all = Vec::new();
+    for w in missing {
+        match super::jobs(
+            cx,
+            root_id,
+            main_rel,
+            (w.widget, theme),
+            &w.key,
+            w.judged.as_deref(),
+        ) {
+            Ok(jobs) => {
+                owners.push((*w, jobs.len()));
+                all.extend(jobs);
+            }
+            Err(e) => say(format!("poster {}: {e}", w.widget.id)),
         }
-        // The core's stale-install check, which every child runs first.
-        if cx.engine().precheck.as_ref().and_then(|p| p()).is_some() {
-            return all(String::from(crate::proc::UPDATED));
-        }
-        if !display_available() {
-            return all(String::from(NO_DISPLAY));
-        }
-        let root = match crate::fs::session_root(cx, &reqs[0].root_id) {
-            Ok(r) => r,
-            Err(e) => return all(e),
-        };
-        run_process(&self.exe, cx.dirs(), &root, reqs, cancel).unwrap_or_else(all)
     }
+    let mut pngs = render(cx, exe, cwd, &all, cancel).into_iter();
+    let (mut at, mut rendered) = (0, 0);
+    for (w, n) in owners {
+        match land(w, &all[at..at + n], pngs.by_ref().take(n).collect()) {
+            Ok((pw, ph)) => {
+                rendered += 1;
+                say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
+            }
+            Err(e) => say(format!("poster {}: {e}", w.widget.id)),
+        }
+        at += n;
+    }
+    rendered
 }
 
-fn run_process(
-    exe: &Path,
-    dirs: &crate::Dirs,
-    root: &Path,
-    reqs: &[PosterRequest],
-    cancel: &CancelToken,
-) -> Result<Vec<Result<PosterOutcome, String>>, String> {
-    let mut lines = Vec::with_capacity(reqs.len());
-    for r in reqs {
-        lines.push(serde_json::to_string(r).map_err(|e| e.to_string())?);
-    }
-    let budget: u64 = reqs
-        .iter()
-        .map(|r| r.timeout_ms.unwrap_or(super::DEFAULT_TIMEOUT_MS))
-        .sum::<u64>()
-        + PROCESS_SLACK_MS;
-    run_lines(exe, dirs, root, lines, budget, cancel)
+/// Checks one widget's rendered PNGs against its jobs and writes the poster
+/// (a pair's light one) to its cache file.
+fn land(
+    w: &Wanted,
+    jobs: &[PosterJob],
+    pngs: Vec<Result<Vec<u8>, String>>,
+) -> Result<(u32, u32), String> {
+    let pngs = pngs.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let size = match (jobs, pngs.as_slice()) {
+        ([job], [png]) => job.finish(png)?,
+        ([light, _], [l, d]) => super::finish_pair(light, l, d)?,
+        _ => {
+            return Err(String::from(
+                "the poster child answered the wrong number of jobs",
+            ));
+        }
+    };
+    write_png(&w.png, &pngs[0])?;
+    Ok(size)
 }
 
-/// Runs the headless renderer over `root` with one request per line on its
-/// stdin, and reads one outcome per stdout line within `budget` ms. The
-/// child gets `dirs` through `MFW_DATA_DIR`/`MFW_CACHE_DIR`, so it reads the
-/// same approvals and compile outputs as this process.
-fn run_lines(
+/// Writes `png` to `path`, replacing any earlier file there in one step.
+fn write_png(path: &Path, png: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("png.part");
+    std::fs::write(&tmp, png)
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            // necro-allow rust/swallowed-error: best-effort cleanup; a leftover .part file is removed by the next cache sweep
+            let _ = std::fs::remove_file(&tmp);
+            format!("cannot write {}: {e}", path.display())
+        })
+}
+
+/// Runs `jobs` in the poster child, `<exe> --render-posters --webview-dir
+/// <cache>/poster-webview` in `cwd`: one JSON job per stdin line, one
+/// [`PosterReply`] per stdout line, other stdout lines skipped. The child is
+/// killed past the jobs' summed time limits plus [`PROCESS_SLACK_MS`], or on
+/// `cancel`. One PNG or error per job, in order.
+fn render(
+    cx: &Core,
     exe: &Path,
-    dirs: &crate::Dirs,
-    root: &Path,
-    lines: Vec<String>,
-    budget: u64,
+    cwd: &Path,
+    jobs: &[PosterJob],
     cancel: &CancelToken,
-) -> Result<Vec<Result<PosterOutcome, String>>, String> {
-    let mut spec = ChildSpec::new(exe, root);
-    spec.args = vec!["--render-posters".into(), root.into()];
-    spec.env = vec![
-        ("MFW_DATA_DIR".into(), dirs.data().into()),
-        ("MFW_CACHE_DIR".into(), dirs.cache().into()),
+) -> Vec<Result<Vec<u8>, String>> {
+    let all = |e: &str| -> Vec<Result<Vec<u8>, String>> {
+        jobs.iter().map(|_| Err(e.to_string())).collect()
+    };
+    if jobs.is_empty() {
+        return Vec::new();
+    }
+    let webview = cx.dirs().cache().join(WEBVIEW_DIR);
+    if let Err(e) = std::fs::create_dir_all(&webview) {
+        return all(&format!("cannot create {}: {e}", webview.display()));
+    }
+    let mut input = String::new();
+    for j in jobs {
+        match serde_json::to_string(j) {
+            Ok(line) => input.push_str(&line),
+            Err(e) => return all(&format!("widget {}: {e}", j.widget)),
+        }
+        input.push('\n');
+    }
+    let mut spec = ChildSpec::new(exe, cwd);
+    spec.args = vec![
+        "--render-posters".into(),
+        "--webview-dir".into(),
+        webview.into(),
     ];
-    let n = lines.len();
-    let mut input = lines.join("\n");
-    input.push('\n');
     spec.stdin = Some(input.into_bytes());
-    let mut out = Vec::with_capacity(n);
+    spec.precheck = cx.engine().precheck.clone();
+    let budget = jobs.iter().map(|j| j.timeout_ms).sum::<u64>() + PROCESS_SLACK_MS;
+    let mut out = Vec::with_capacity(jobs.len());
     let ended = proc::run(
         &spec,
         std::time::Duration::from_millis(budget),
@@ -1059,19 +1008,22 @@ fn run_lines(
             if stream != Stream::Stdout {
                 return ControlFlow::Continue(());
             }
-            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
-            out.push(if v["ok"] == serde_json::Value::Bool(true) {
-                serde_json::from_value::<PosterOutcome>(v["result"].clone())
-                    .map_err(|e| format!("the poster renderer answered oddly: {e}"))
+            // Anything else on stdout (a toolkit's warning) is not a reply.
+            let Ok(r) = serde_json::from_str::<PosterReply>(line) else {
+                return ControlFlow::Continue(());
+            };
+            let job = &jobs[out.len()];
+            out.push(if r.widget == job.widget {
+                r.png()
             } else {
-                Err(v["error"]
-                    .as_str()
-                    .unwrap_or("the poster renderer failed")
-                    .to_string())
+                Err(format!(
+                    "the poster child answered for widget {} instead of {}",
+                    r.widget, job.widget
+                ))
             });
-            // Every request is answered: the child is done, whether or not
-            // it gets to exit by itself.
-            if out.len() == n {
+            // Every job is answered: the child is done, whether or not it
+            // gets to exit by itself.
+            if out.len() == jobs.len() {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
@@ -1079,15 +1031,18 @@ fn run_lines(
         },
     );
     let unanswered = match ended {
-        Ended::SpawnFailed(e) => return Err(e),
-        Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
-        Ended::Cancelled => "compile cancelled",
-        Ended::Exited(_) | Ended::TimedOut | Ended::Stopped => {
-            "the poster renderer stopped before answering"
+        Ended::SpawnFailed(e) => return all(&e),
+        Ended::Updated(_) => return all(proc::UPDATED),
+        Ended::Cancelled => String::from("compile cancelled"),
+        Ended::TimedOut => {
+            format!("the poster child gave no answer within {budget} ms and was killed")
+        }
+        Ended::Exited(_) | Ended::Stopped => {
+            String::from("the poster child stopped before answering")
         }
     };
-    out.resize_with(n, || Err(String::from(unanswered)));
-    Ok(out)
+    out.resize_with(jobs.len(), || Err(unanswered.clone()));
+    out
 }
 
 #[cfg(test)]

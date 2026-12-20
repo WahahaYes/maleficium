@@ -1,168 +1,163 @@
 //! Auto-posters: everything about rendering one widget to a still image
-//! except the webview. The app's one-shot renderer asks [`run`] to render a
-//! request: [`prepare`] builds the job (the runtime document under its
-//! widget policy, the bridge `init` body, the source bytes, the frame size
-//! and the time limit), the renderer runs it in a hidden window that is
-//! destroyed afterwards, and [`finish`] checks the snapshot and writes the
-//! PNG to the caller's path.
+//! except the webview. [`jobs`] builds a widget's [`PosterJob`]s (the
+//! runtime document under its widget policy, the bridge `init` body, the
+//! source bytes, the frame size and the time limit); the poster child
+//! (`maleficium --render-posters`) runs each in a hidden window and returns
+//! the runtime's PNG; [`PosterJob::finish`] checks it.
 //!
 //! First-party runtimes render without approval: those whose poster
 //! strategy is `render` (`model@1`, `chart@1`), and an `author` one whose
 //! widget names a moment of its media ([`poster_moment`]: `video@1`'s
 //! `at=`); a table's poster is its typeset rows. A moment's job seeks
-//! there and snapshots the frame ([`PosterJob::seek`]): the app runs it in
-//! the `--render-posters` subprocess with hardware acceleration off in the
-//! view, and [`finish`] refuses a blank frame.
+//! there and snapshots the frame ([`PosterJob::moment`]): the child turns
+//! hardware acceleration off in its view, and `finish` refuses a blank
+//! frame.
 //!
-//! A `custom` widget is author code and may propose its poster: when
-//! [`crate::widget_approval`] approves its runtime (approved at this
-//! digest, or an auto-covered change; never when missing, invalid,
-//! unapproved, revoked or licence-changed) the judged snapshot's files are
-//! folded like an export, checked here at execution time on that one
-//! snapshot; nothing reads the runtime again. Not approved, the request
-//! comes back as `approval_required` and nothing runs. Its declared origins
-//! are not reachable from a poster render. A package renders twice, once
-//! per colour mode: both snapshots must be sane, non-blank PNGs that differ
-//! (the runtime answers the theme), and the light one is the poster. An
-//! html folder renders once. Failure writes nothing.
+//! A `custom` widget is author code and may propose its poster, built only
+//! from the runtime snapshot the cache judged approved, so the bytes that
+//! run are the bytes that were approved. Its declared origins are not
+//! reachable from a poster render. A package renders twice, once per
+//! colour mode ([`PosterJob::pair`]): both snapshots must be sane, non-blank
+//! PNGs that differ (the runtime answers the theme), and the light one is
+//! the poster. An html folder renders once.
 //!
 //! Poster precedence for a widget is [`poster_source`]: an explicit
 //! `poster=` always wins, then a cached auto-poster, then a placeholder.
 
-use super::{Widget, WidgetSource, WidgetType, params, read};
+use super::{Widget, WidgetSource, WidgetType, params};
 use crate::Core;
 use crate::bundle::{fold, runtime_options, sha_of};
 use crate::runtimes::{OptionFormat, PosterStrategy};
 use crate::theme::{Mode, Theme};
-use crate::widget_approval::{self, ApprovalRequired, WidgetApprovalStatus};
+use crate::widget_approval::RuntimeSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-use ts_rs::TS;
-use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
+use typed_path::Utf8UnixPath;
 
-/// The time limit when a request gives none, and the bounds of one it gives.
+/// A first-party render's time limit.
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
-const MIN_TIMEOUT_MS: u64 = 500;
-const MAX_TIMEOUT_MS: u64 = 120_000;
+/// A custom proposal's time limit per colour mode: author code that never
+/// answers the snapshot request costs each compile this long.
+const CUSTOM_TIMEOUT_MS: u64 = 10_000;
 /// CSS pixels per PDF point.
 const CSS_PER_PT: f64 = 96.0 / 72.0;
 /// Default poster pixels per CSS pixel (192 dpi against the page).
 const DEFAULT_DENSITY: u32 = 2;
-/// The largest snapshot the bridge carries (a data URL under 8 MiB).
+/// The largest snapshot accepted.
 const MAX_SNAPSHOT: usize = 8 * 1024 * 1024;
 /// A proposal's sides must fit in these pixels.
 const MAX_PROPOSAL_SIDE: u32 = 4096;
+/// The prefix of the snapshot data URL a runtime answers with.
+const PNG_DATA_URL: &str = "data:image/png;base64,";
 
-/// A compile's time limit for one custom widget's proposal: author code
-/// that never answers the snapshot request costs each compile this long,
-/// per colour mode.
-pub(crate) const CUSTOM_TIMEOUT_MS: u64 = 10_000;
-
-/// A debug-only runtime that announces itself, then spins forever on
-/// `init`: the renderer's hard time limit is proven against it. A built-in
-/// named with major 9999 (`video@9999` too) is that built-in with this host;
-/// release builds refuse the ref.
-#[cfg(debug_assertions)]
-pub const TEST_HANG_RUNTIME: &str = "model@9999";
-#[cfg(debug_assertions)]
-const TEST_HANG_MAJOR: &str = "@9999";
-
-/// The built-in a debug build's hanging test runtime stands in for.
-pub(crate) fn test_hang_builtin(_runtime: &str) -> Option<&'static crate::builtins::Builtin> {
-    #[cfg(debug_assertions)]
-    if let Some(name) = _runtime.strip_suffix(TEST_HANG_MAJOR) {
-        return crate::builtins::by_name(name);
-    }
-    None
-}
-#[cfg(debug_assertions)]
-const TEST_HANG_HOST: &str = include_str!("../../testdata/runtimes/hang-host.html");
-
-/// Render one widget's poster to `out_path`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PosterRequest {
-    pub root_id: String,
-    /// The compiled main file, relative to the root.
-    #[schemars(with = "String")]
-    #[ts(as = "String")]
-    pub main_rel: Utf8UnixPathBuf,
-    pub widget_id: String,
-    /// Absolute path of the PNG to write; its folder must exist.
-    pub out_path: String,
-    /// Hard limit for the whole render, in milliseconds (default 20000).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub timeout_ms: Option<u64>,
-    /// A custom widget only: render it only while its runtime hashes to
-    /// this approval digest (the one the poster's cache key was made from).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub digest: Option<String>,
-}
-
-/// A written poster.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct PosterRendered {
-    pub widget_id: String,
-    pub path: String,
-    pub width: u32,
-    pub height: u32,
-    pub sha256: String,
-}
-
-/// What a poster request came to: a written poster, or a runtime the user
-/// has not approved (a normal result: nothing ran and nothing was written).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum PosterOutcome {
-    Rendered(PosterRendered),
-    ApprovalRequired(Box<ApprovalRequired>),
-}
-
-/// A request made ready: a job to run, or the approval it lacks.
-#[derive(Debug, Clone)]
-pub enum Prepared {
-    Job(PosterJob),
-    ApprovalRequired(Box<ApprovalRequired>),
-}
-
-/// One source the runtime receives as bytes, under its role key.
-#[derive(Debug, Clone)]
-pub struct PosterSourceBytes {
-    pub key: String,
-    pub bytes: Vec<u8>,
-}
-
-/// Everything the renderer needs, decided here.
-#[derive(Debug, Clone)]
+/// One render the poster child runs, decided here. The child gets it as one
+/// JSON line and answers with one [`PosterReply`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PosterJob {
-    pub widget_id: String,
+    pub widget: String,
+    /// The cache key the poster is written under.
+    pub key: String,
     /// The runtime document with the widget policy as its first element.
     pub document: String,
     /// The bridge `init` body: sources carry name, mime and sha256; the
-    /// renderer adds each one's bytes.
+    /// child serves each one's bytes from [`sources`](Self::sources).
     pub init: Value,
-    /// A custom proposal's second `init` body, in dark mode: the renderer
-    /// runs the job once per body and the pair must differ. None for every
-    /// other kind.
-    pub dark_init: Option<Value>,
-    pub sources: Vec<PosterSourceBytes>,
+    /// Each source's bytes under its role key, base64 on the wire.
+    #[serde(with = "b64_sources")]
+    pub sources: Vec<(String, Vec<u8>)>,
     /// The frame's size in CSS pixels.
-    pub frame: (u32, u32),
-    /// The exact PNG size the runtime must return, when it is fixed.
-    pub expect: Option<(u32, u32)>,
-    /// The poster is a frame of the widget's media after a seek
-    /// ([`poster_moment`]). On Linux the renderer turns hardware
-    /// acceleration off in the view (WebKitGTK's GL video sink reads back
-    /// a transparent frame), and [`finish`] refuses a blank snapshot.
-    pub seek: bool,
-    pub timeout: Duration,
-    pub out: PathBuf,
+    pub size: (u32, u32),
+    /// The PNG must be exactly `size`.
+    pub exact: bool,
+    /// The moment of the widget's media the poster is a frame of
+    /// ([`poster_moment`]). On Linux the child turns hardware acceleration
+    /// off in the view (WebKitGTK's GL video sink reads back a transparent
+    /// frame), and [`finish`](Self::finish) refuses a blank snapshot.
+    pub moment: Option<f64>,
+    /// One half of a custom proposal's light and dark pair, in this mode.
+    pub pair: Option<Mode>,
+    pub timeout_ms: u64,
+}
+
+mod b64_sources {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &[(String, Vec<u8>)], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(v.iter().map(|(k, b)| (k, STANDARD.encode(b))))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Vec<(String, Vec<u8>)>, D::Error> {
+        Vec::<(String, String)>::deserialize(d)?
+            .into_iter()
+            .map(|(k, b)| {
+                STANDARD
+                    .decode(b)
+                    .map(|b| (k, b))
+                    .map_err(serde::de::Error::custom)
+            })
+            .collect()
+    }
+}
+
+/// The poster child's answer to one job: the runtime's PNG, base64, or why
+/// there is none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PosterReply {
+    pub widget: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl PosterReply {
+    /// The reply for a render that ended with the runtime's snapshot (a PNG
+    /// data URL) or an error.
+    pub fn of(widget: &str, snapshot: Result<String, String>) -> Self {
+        let (png_base64, error) = match snapshot {
+            Ok(url) => match url.strip_prefix(PNG_DATA_URL) {
+                Some(b64) => (Some(b64.to_string()), None),
+                None => (
+                    None,
+                    Some(format!(
+                        "widget {widget}: the snapshot is not a PNG data URL"
+                    )),
+                ),
+            },
+            Err(e) => (None, Some(e)),
+        };
+        Self {
+            widget: widget.to_string(),
+            png_base64,
+            error,
+        }
+    }
+
+    /// The PNG's bytes, or the error the child gave.
+    pub fn png(self) -> Result<Vec<u8>, String> {
+        use base64::Engine;
+        match (self.png_base64, self.error) {
+            (Some(b64), None) => base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map_err(|e| {
+                    format!(
+                        "widget {}: the snapshot is not valid base64: {e}",
+                        self.widget
+                    )
+                }),
+            (_, Some(e)) => Err(e),
+            (None, None) => Err(format!(
+                "widget {}: the poster child sent no PNG",
+                self.widget
+            )),
+        }
+    }
 }
 
 /// Where a widget's poster comes from, in precedence order.
@@ -208,27 +203,6 @@ pub fn renders_poster(w: &Widget) -> bool {
     w.kind.renders_posters() || poster_moment(w).is_some()
 }
 
-/// Whether a request's poster renders in the `--render-posters`
-/// subprocess even where the app could render in-process: a seek into
-/// media can wedge the webview's main thread (seen once on Wayland), and
-/// only killing the process recovers from that. False when the request
-/// does not name a widget of the last compile.
-pub fn needs_process(cx: &Core, req: &PosterRequest) -> bool {
-    read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel)).is_ok_and(|(list, _)| {
-        list.widgets
-            .iter()
-            .any(|w| w.id == req.widget_id && poster_moment(w).is_some())
-    })
-}
-
-fn host_document(runtime: &str) -> Option<&'static str> {
-    #[cfg(debug_assertions)]
-    if runtime.ends_with(TEST_HANG_MAJOR) {
-        return Some(TEST_HANG_HOST);
-    }
-    crate::builtins::host(runtime)
-}
-
 /// The tokens a poster renders with: the paper's light set. Posters are
 /// light in both reader modes (the pdf's picture, and what prints), so a
 /// poster is rendered once, in the paper's own colours.
@@ -238,23 +212,6 @@ pub(crate) fn poster_tokens(theme: &Theme) -> Map<String, Value> {
         .iter()
         .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
         .collect()
-}
-
-fn out_path(s: &str) -> Result<PathBuf, String> {
-    let p = PathBuf::from(s);
-    if !p.is_absolute() {
-        return Err(format!("the poster path must be absolute, not `{s}`"));
-    }
-    if p.extension().and_then(|e| e.to_str()) != Some("png") {
-        return Err(format!("the poster path must end in .png, not `{s}`"));
-    }
-    if p.is_dir() {
-        return Err(format!("the poster path `{s}` is a folder"));
-    }
-    match p.parent() {
-        Some(d) if d.is_dir() => Ok(p),
-        _ => Err(format!("the poster path's folder does not exist: `{s}`")),
-    }
 }
 
 fn clamp_side(v: f64) -> u32 {
@@ -268,80 +225,99 @@ type SourceRead = (String, WidgetSource, Vec<u8>);
 /// A built-in widget's sources bound as the export binds them, under their
 /// role keys, read from inside the project (paths are relative to the main
 /// file's folder).
-fn read_sources(
+pub(crate) fn read_sources(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     w: &Widget,
 ) -> Result<Vec<SourceRead>, String> {
-    let id = &w.id;
     let b = w
         .kind
         .builtin()
-        .ok_or_else(|| format!("widget {id}: only a built-in's sources are read here"))?;
-    let main_dir = crate::fs::main_dir(main_rel);
-    let mut out = Vec::new();
-    for (key, s) in crate::runtimes::bind(w, &b.manifest)?.sources {
-        let path = crate::fs::resolve_in(cx, root_id, main_dir.join(&s.path).as_str())
-            .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
-        let bytes = std::fs::read(&path)
-            .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
-        out.push((key, s, bytes));
-    }
-    Ok(out)
+        .ok_or_else(|| format!("widget {}: only a built-in's sources are read here", w.id))?;
+    crate::runtimes::bind(w, &b.manifest)?
+        .sources
+        .into_iter()
+        .map(|(key, s)| {
+            let bytes = read_source(cx, root_id, main_rel, w, &s)?;
+            Ok((key, s, bytes))
+        })
+        .collect()
 }
 
-/// Builds the render job for one widget of a compiled main file. A custom
-/// widget's runtime decision is checked here, on the snapshot the job is
-/// built from, and only an approved runtime is rendered.
-pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
-    let out = out_path(&req.out_path)?;
-    let timeout = Duration::from_millis(
-        req.timeout_ms
-            .unwrap_or(DEFAULT_TIMEOUT_MS)
-            .clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
-    );
-    let (list, theme) = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?;
-    let w = list
-        .widgets
-        .iter()
-        .find(|w| w.id == req.widget_id)
-        .ok_or_else(|| {
-            format!(
-                "{}: no widget `{}` (recompile if it was just added)",
-                req.main_rel, req.widget_id
-            )
-        })?;
+/// One bound source's bytes, read from inside the project.
+fn read_source(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    w: &Widget,
+    s: &WidgetSource,
+) -> Result<Vec<u8>, String> {
+    let main_dir = crate::fs::main_dir(main_rel);
+    let path = crate::fs::resolve_in(cx, root_id, main_dir.join(&s.path).as_str())
+        .map_err(|e| format!("widget {}: {}: {e}", w.id, s.path))?;
+    std::fs::read(&path).map_err(|e| format!("widget {}: cannot read {}: {e}", w.id, s.path))
+}
+
+/// The `init` record of one source: its file name, mime type and sha256.
+fn source_meta(key: &str, s: &WidgetSource, bytes: &[u8]) -> Value {
+    let p = Path::new(s.path.as_str());
+    let name = p
+        .file_name()
+        .map_or_else(|| key.to_string(), |n| n.to_string_lossy().into_owned());
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    json!({ "name": name, "mime": fold::mime_for(&ext), "sha256": sha_of(bytes) })
+}
+
+/// The jobs that render widget `w`'s poster under cache `key`: one render,
+/// or a custom proposal's light and dark pair. A custom widget's jobs run
+/// `judged`, the snapshot of its runtime the caller judged approved, and
+/// never read the runtime folder again.
+pub(crate) fn jobs(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: (&Widget, &Theme),
+    key: &str,
+    judged: Option<&RuntimeSnapshot>,
+) -> Result<Vec<PosterJob>, String> {
+    let (w, theme) = paper;
     let id = &w.id;
-    match w.kind {
-        WidgetType::Custom => return custom_job(cx, req, w, &theme, out, timeout),
-        WidgetType::Builtin(b) => match b.manifest.poster {
-            PosterStrategy::Render => {}
-            PosterStrategy::Crop => {
-                return Err(format!(
-                    "widget {id}: {} posters are cropped from the PDF, nothing to render",
-                    b.reference
-                ));
-            }
-            PosterStrategy::Author if poster_moment(w).is_some() => {}
-            PosterStrategy::Author => {
-                let or = params::option_with(w.kind, OptionFormat::Time)
-                    .map(|k| format!(" or {k}="))
-                    .unwrap_or_default();
-                return Err(format!(
-                    "widget {id}: {} posters come from the document; give it poster={or}",
-                    b.reference
-                ));
-            }
-        },
-    }
-    if req.digest.is_some() {
-        return Err(format!(
-            "widget {id}: a digest applies to custom widgets only"
-        ));
+    let b = match (w.kind, judged) {
+        (WidgetType::Custom, Some(snap)) => {
+            return custom_jobs(cx, root_id, main_rel, paper, key, snap);
+        }
+        (WidgetType::Custom, None) => {
+            return Err(format!(
+                "widget {id}: a custom widget renders only from its approved runtime"
+            ));
+        }
+        (WidgetType::Builtin(b), _) => b,
+    };
+    match b.manifest.poster {
+        PosterStrategy::Render => {}
+        PosterStrategy::Crop => {
+            return Err(format!(
+                "widget {id}: {} posters are cropped from the PDF, nothing to render",
+                b.reference
+            ));
+        }
+        PosterStrategy::Author if poster_moment(w).is_some() => {}
+        PosterStrategy::Author => {
+            let or = params::option_with(w.kind, OptionFormat::Time)
+                .map(|k| format!(" or {k}="))
+                .unwrap_or_default();
+            return Err(format!(
+                "widget {id}: {} posters come from the document; give it poster={or}",
+                b.reference
+            ));
+        }
     }
     let runtime = w.runtime.as_deref().unwrap_or("");
-    let host = host_document(runtime)
+    let host = crate::builtins::host(runtime)
         .ok_or_else(|| format!("widget {id}: no {runtime} runtime in this build"))?;
     let document = fold::with_policy(host, &fold::widget_policy(None));
     let document = match crate::builtins::by_ref(runtime) {
@@ -351,20 +327,9 @@ pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
 
     let mut sources = Vec::new();
     let mut meta = Map::new();
-    for (key, s, bytes) in read_sources(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel), w)? {
-        let name = Path::new(s.path.as_str())
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| key.clone());
-        let ext = Path::new(s.path.as_str())
-            .extension()
-            .map(|e| e.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        meta.insert(
-            key.clone(),
-            json!({ "name": name, "mime": fold::mime_for(&ext), "sha256": sha_of(&bytes) }),
-        );
-        sources.push(PosterSourceBytes { key, bytes });
+    for (key, s, bytes) in read_sources(cx, root_id, main_rel, w)? {
+        meta.insert(key.clone(), source_meta(&key, &s, &bytes));
+        sources.push((key, bytes));
     }
 
     // Bound as the export binds it: typed, defaulted, PDF-only keys left out.
@@ -375,7 +340,7 @@ pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
     let rect_css = rect_css(w);
     // A runtime with a size option renders at that pixel size; any other
     // renders the widget's box at a density its scale option carries.
-    let (frame, expect) = if let Some(key) = params::option_with(w.kind, OptionFormat::Size) {
+    let (size, exact) = if let Some(key) = params::option_with(w.kind, OptionFormat::Size) {
         let size = match options.get(key).and_then(Value::as_str) {
             Some(s) => params::size(s).map_err(|e| format!("widget {id}: {e}"))?,
             None => {
@@ -387,31 +352,30 @@ pub fn prepare(cx: &Core, req: &PosterRequest) -> Result<Prepared, String> {
                 s
             }
         };
-        (size, Some(size))
+        (size, true)
     } else {
         if let Some(key) = params::option_with(w.kind, OptionFormat::Scale)
             && !options.contains_key(key)
         {
             options.insert(key.into(), DEFAULT_DENSITY.into());
         }
-        ((clamp_side(rect_css.0), clamp_side(rect_css.1)), None)
+        ((clamp_side(rect_css.0), clamp_side(rect_css.1)), false)
     };
 
-    Ok(Prepared::Job(PosterJob {
-        widget_id: id.clone(),
+    Ok(vec![PosterJob {
+        widget: id.clone(),
+        key: key.to_string(),
         document,
-        init: init(w, runtime, options, meta, &theme, Mode::Light),
-        dark_init: None,
+        init: init(w, runtime, options, meta, theme, Mode::Light),
         sources,
-        frame,
-        expect,
-        seek: poster_moment(w).is_some(),
-        timeout,
-        out,
-    }))
+        size,
+        exact,
+        moment: poster_moment(w),
+        pair: None,
+        timeout_ms: DEFAULT_TIMEOUT_MS,
+    }])
 }
 
-/// The widget's box in CSS pixels.
 /// `doc` with the kit modules runtime `m` lists spliced in, as the reader
 /// splices them at mount.
 fn with_kit(doc: &str, m: &crate::runtimes::RuntimeManifest) -> Result<String, String> {
@@ -424,6 +388,7 @@ fn with_kit(doc: &str, m: &crate::runtimes::RuntimeManifest) -> Result<String, S
     }
 }
 
+/// The widget's box in CSS pixels.
 fn rect_css(w: &Widget) -> (f64, f64) {
     (
         (w.rect.x1 - w.rect.x0) * CSS_PER_PT,
@@ -431,7 +396,8 @@ fn rect_css(w: &Widget) -> (f64, f64) {
     )
 }
 
-/// The bridge `init` body, in one colour mode.
+/// The bridge `init` body for widget `w`, in one colour mode of its theme
+/// (the widget's own plate, when it names one).
 fn init(
     w: &Widget,
     runtime: &str,
@@ -440,77 +406,38 @@ fn init(
     theme: &Theme,
     mode: Mode,
 ) -> Value {
-    // The widget's own plate, when it names one.
-    bridge_init(
-        &w.id,
-        &w.alt,
-        runtime,
-        options,
-        sources,
-        &w.theme_for(theme),
-        mode,
-    )
-}
-
-/// The bridge `init` body for frame `id`, in one colour mode of `theme`.
-fn bridge_init(
-    id: &str,
-    alt: &str,
-    runtime: &str,
-    options: Map<String, Value>,
-    sources: Map<String, Value>,
-    theme: &Theme,
-    mode: Mode,
-) -> Value {
-    let tokens: Map<String, Value> = theme
+    let tokens: Map<String, Value> = w
+        .theme_for(theme)
         .tokens(mode)
         .iter()
         .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
         .collect();
-    let mode = match mode {
-        Mode::Light => "light",
-        Mode::Dark => "dark",
-    };
     json!({
         "type": "init",
         "protocol": 1,
-        "widgetId": id,
+        "widgetId": w.id,
         "runtime": runtime,
-        "alt": alt,
+        "alt": w.alt,
         "options": options,
         "theme": { "mode": mode, "tokens": tokens },
         "sources": sources,
     })
 }
 
-/// A custom widget's proposal job, built only while its runtime is
-/// approved: approved at this digest, or an auto-covered content change. A
-/// missing, invalid, unapproved, revoked or licence-changed runtime renders
-/// nothing (the first two are errors, the rest come back as
-/// approval_required). The document is the judged snapshot's files folded
-/// exactly as the export folds them, so the bytes that run are the bytes
-/// that were approved; the runtime then renders them once per colour mode.
-fn custom_job(
+/// A custom widget's proposal jobs, from the judged snapshot: its files
+/// folded exactly as the export folds them, rendered once per colour mode
+/// (an html folder's code owes the theme nothing: it renders once).
+fn custom_jobs(
     cx: &Core,
-    req: &PosterRequest,
-    w: &Widget,
-    theme: &Theme,
-    out: PathBuf,
-    timeout: Duration,
-) -> Result<Prepared, String> {
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: (&Widget, &Theme),
+    key: &str,
+    snap: &RuntimeSnapshot,
+) -> Result<Vec<PosterJob>, String> {
+    let (w, theme) = paper;
     let id = &w.id;
     let reference = w.runtime.clone().unwrap_or_default();
-    if reference.is_empty() {
-        return Err(format!("widget {id}: a custom widget records no runtime"));
-    }
-    let list = read(cx, &req.root_id, Utf8UnixPath::new(&req.main_rel))?.0;
-    let users = widget_approval::runtime_users(&list.widgets)
-        .remove(&reference)
-        .unwrap_or_default();
-    let checked = widget_approval::Reader(cx)
-        .check(&req.root_id, &reference, &users)
-        .map_err(|e| format!("widget {id}: {e}"))?;
-    let snap = &checked.snapshot;
     let manifest = snap.manifest.as_ref().ok_or_else(|| {
         let reason = snap.invalid.as_deref().unwrap_or("it is not valid");
         let reason = reason
@@ -518,132 +445,72 @@ fn custom_job(
             .unwrap_or(reason);
         format!("widget {id}: runtime {reference} is invalid ({reason})")
     })?;
-    if let Some(want) = &req.digest
-        && *want != snap.digest
-    {
-        return Err(format!(
-            "widget {id}: its runtime changed since the poster was asked for; the next compile renders it"
-        ));
+    let bound = crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
+    let mut sources = Vec::new();
+    let mut meta = Map::new();
+    for (role, s) in &bound.sources {
+        let bytes = read_source(cx, root_id, main_rel, w, s)?;
+        crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
+        meta.insert(role.clone(), source_meta(role, s, &bytes));
+        sources.push((role.clone(), bytes));
     }
-    match checked.status {
-        None => Err(format!("widget {id}: runtime {reference} cannot be judged")),
-        Some(WidgetApprovalStatus::ApprovalRequired(r)) => {
-            Ok(Prepared::ApprovalRequired(Box::new(r)))
-        }
-        Some(WidgetApprovalStatus::Approved(_)) => {
-            let bound =
-                crate::runtimes::bind(w, manifest).map_err(|e| format!("widget {id}: {e}"))?;
-            let main_dir = crate::fs::main_dir(Utf8UnixPath::new(&req.main_rel));
-            let mut sources = Vec::new();
-            let mut meta = Map::new();
-            for (role, s) in &bound.sources {
-                let path = crate::fs::resolve_in(cx, &req.root_id, main_dir.join(&s.path).as_str())
-                    .map_err(|e| format!("widget {id}: {}: {e}", s.path))?;
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| format!("widget {id}: cannot read {}: {e}", s.path))?;
-                crate::runtimes::check_size(w, manifest, role, bytes.len() as u64)?;
-                let name = Path::new(s.path.as_str())
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| role.clone());
-                let ext = Path::new(s.path.as_str())
-                    .extension()
-                    .map(|e| e.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                meta.insert(
-                    role.clone(),
-                    json!({ "name": name, "mime": fold::mime_for(&ext), "sha256": sha_of(&bytes) }),
-                );
-                sources.push(PosterSourceBytes {
-                    key: role.clone(),
-                    bytes,
-                });
-            }
-            // The judged snapshot's files, never a second read of the
-            // folder, folded exactly as the export folds them (with the
-            // runtime's own policy, so a WASM runtime's proposal can run).
-            let fold_input: BTreeMap<String, Vec<u8>> = snap
-                .files
-                .iter()
-                .filter(|(path, _)| !manifest.is_metadata(path))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            let folded = fold::fold_bundle(
-                &fold_input,
-                &fold::widget_policy_for(None, manifest.capabilities.wasm),
-            )
-            .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
-            let rect_css = rect_css(w);
-            let document = with_kit(&folded.html, manifest)
-                .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
-            Ok(Prepared::Job(PosterJob {
-                widget_id: id.clone(),
-                document,
-                init: init(
-                    w,
-                    &reference,
-                    bound.options.clone(),
-                    meta.clone(),
-                    theme,
-                    Mode::Light,
-                ),
-                // The theme probe: the paper's dark set, never the widget's
-                // plate (a plate is the same in both modes, so the pair
-                // would match and the proposal would be refused). An html
-                // folder's code owes the theme nothing: it renders once.
-                dark_init: crate::runtimes::html_folder(&reference).is_none().then(|| {
-                    init(
-                        &Widget {
-                            plate: None,
-                            ..w.clone()
-                        },
-                        &reference,
-                        bound.options,
-                        meta,
-                        theme,
-                        Mode::Dark,
-                    )
-                }),
-                sources,
-                frame: (clamp_side(rect_css.0), clamp_side(rect_css.1)),
-                expect: None,
-                seek: false,
-                timeout,
-                out,
-            }))
-        }
+    // With the runtime's own policy, so a WASM runtime's proposal can run.
+    let fold_input: BTreeMap<String, Vec<u8>> = snap
+        .files
+        .iter()
+        .filter(|(path, _)| !manifest.is_metadata(path))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let folded = fold::fold_bundle(
+        &fold_input,
+        &fold::widget_policy_for(None, manifest.capabilities.wasm),
+    )
+    .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
+    let document = with_kit(&folded.html, manifest)
+        .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
+    let rect_css = rect_css(w);
+    let job = |init: Value, pair: Option<Mode>| PosterJob {
+        widget: id.clone(),
+        key: key.to_string(),
+        document: document.clone(),
+        init,
+        sources: sources.clone(),
+        size: (clamp_side(rect_css.0), clamp_side(rect_css.1)),
+        exact: false,
+        moment: None,
+        pair,
+        timeout_ms: CUSTOM_TIMEOUT_MS,
+    };
+    let light = init(
+        w,
+        &reference,
+        bound.options.clone(),
+        meta.clone(),
+        theme,
+        Mode::Light,
+    );
+    if crate::runtimes::html_folder(&reference).is_some() {
+        return Ok(vec![job(light, None)]);
     }
-}
-
-/// Prepares, executes and finishes one request. `exec` runs a job and
-/// returns the runtime's PNG data URL; it is reached only with a job that
-/// may run (a first-party runtime, or an approved custom runtime at the
-/// snapshot the job holds). A package's proposal runs twice, once per
-/// colour mode, and only differing sane non-blank snapshots are written.
-pub fn run(
-    cx: &Core,
-    req: &PosterRequest,
-    mut exec: impl FnMut(std::sync::Arc<PosterJob>) -> Result<String, String>,
-) -> Result<PosterOutcome, String> {
-    match prepare(cx, req)? {
-        Prepared::ApprovalRequired(r) => Ok(PosterOutcome::ApprovalRequired(r)),
-        Prepared::Job(job) => {
-            let job = std::sync::Arc::new(job);
-            if let Some(dark) = job.dark_init.clone() {
-                let pair = PosterJob {
-                    init: dark,
-                    dark_init: None,
-                    ..job.as_ref().clone()
-                };
-                let light = exec(job.clone())?;
-                let dark_png = exec(std::sync::Arc::new(pair))?;
-                finish_pair(&job, &light, &dark_png).map(PosterOutcome::Rendered)
-            } else {
-                let png = exec(job.clone())?;
-                finish(&job, &png).map(PosterOutcome::Rendered)
-            }
-        }
-    }
+    // The theme probe: the paper's dark set, never the widget's plate (a
+    // plate is the same in both modes, so the pair would match and the
+    // proposal would be refused).
+    let unplated = Widget {
+        plate: None,
+        ..w.clone()
+    };
+    let dark = init(
+        &unplated,
+        &reference,
+        bound.options,
+        meta,
+        theme,
+        Mode::Dark,
+    );
+    Ok(vec![
+        job(light, Some(Mode::Light)),
+        job(dark, Some(Mode::Dark)),
+    ])
 }
 
 /// Width and height from a PNG's IHDR, or None when it is not a PNG.
@@ -657,50 +524,73 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// Checks the runtime's snapshot (a PNG data URL) and writes it to the
-/// job's path, replacing any earlier file there in one step.
-pub fn finish(job: &PosterJob, data_url: &str) -> Result<PosterRendered, String> {
-    let png = snapshot_bytes(&job.widget_id, data_url, None)?;
-    let (width, height) = png_size(&png)
-        .ok_or_else(|| format!("widget {}: the snapshot is not a PNG", job.widget_id))?;
-    if let Some((ew, eh)) = job.expect
-        && (width, height) != (ew, eh)
-    {
-        return Err(format!(
-            "widget {}: the snapshot is {width}x{height}, expected {ew}x{eh}",
-            job.widget_id
-        ));
-    }
-    if job.seek {
-        // A frame read back blank (transparent, or one flat colour) is a
-        // failed render, never a poster.
-        let px = decode_png(&png).map(|(_, _, px)| px);
-        if px.as_deref().is_none_or(is_blank) {
+impl PosterJob {
+    /// Checks the PNG the child rendered for this job and returns its size:
+    /// a PNG under 8 MiB, of exactly the job's size when it fixes one. A
+    /// pair half must also be within 4096 pixels a side with readable
+    /// pixels, and neither a pair half nor a media frame may be blank.
+    pub fn finish(&self, png: &[u8]) -> Result<(u32, u32), String> {
+        let id = &self.widget;
+        let what = match self.pair {
+            Some(Mode::Light) => "the light snapshot",
+            Some(Mode::Dark) => "the dark snapshot",
+            None => "the snapshot",
+        };
+        if png.len() >= MAX_SNAPSHOT {
+            return Err(format!("widget {id}: {what} is over 8 MiB"));
+        }
+        let (w, h) = png_size(png).ok_or_else(|| format!("widget {id}: {what} is not a PNG"))?;
+        if self.exact && (w, h) != self.size {
+            let (ew, eh) = self.size;
             return Err(format!(
-                "widget {}: the media frame came back blank; try another moment, or give it poster=",
-                job.widget_id
+                "widget {id}: {what} is {w}x{h}, expected {ew}x{eh}"
             ));
         }
+        if self.pair.is_some() {
+            if w > MAX_PROPOSAL_SIDE || h > MAX_PROPOSAL_SIDE {
+                return Err(format!(
+                    "widget {id}: {what} is {w}x{h}: a poster side is 1 to {MAX_PROPOSAL_SIDE} pixels"
+                ));
+            }
+            let px = decode_png(png)
+                .ok_or_else(|| format!("widget {id}: {what}'s pixels cannot be read"))?
+                .2;
+            if is_blank(&px) {
+                return Err(format!("widget {id}: {what} is blank"));
+            }
+        }
+        if self.moment.is_some() && decode_png(png).is_none_or(|(_, _, px)| is_blank(&px)) {
+            // A frame read back blank (transparent, or one flat colour) is
+            // a failed render, never a poster.
+            return Err(format!(
+                "widget {id}: the media frame came back blank; try another moment, or give it poster="
+            ));
+        }
+        Ok((w, h))
     }
-    write_png(job, &png, width, height)
 }
 
-/// One snapshot data URL decoded: size-capped, PNG magic checked.
-fn snapshot_bytes(id: &str, data_url: &str, which: Option<&str>) -> Result<Vec<u8>, String> {
-    use base64::Engine;
-    let what = match which {
-        Some(mode) => format!("the {mode} snapshot"),
-        None => "the snapshot".to_string(),
+/// Checks a custom proposal's light and dark PNGs ([`PosterJob::finish`]
+/// on each) and that they differ (the runtime answers the theme). Returns
+/// the light one's size: the light one is the poster.
+pub fn finish_pair(
+    light: &PosterJob,
+    light_png: &[u8],
+    dark_png: &[u8],
+) -> Result<(u32, u32), String> {
+    let dark = PosterJob {
+        pair: Some(Mode::Dark),
+        ..light.clone()
     };
-    if data_url.len() >= MAX_SNAPSHOT {
-        return Err(format!("widget {id}: {what} is over 8 MiB"));
+    let size = light.finish(light_png)?;
+    dark.finish(dark_png)?;
+    if decode_png(light_png) == decode_png(dark_png) {
+        return Err(format!(
+            "widget {}: its light and dark snapshots match, so it ignores the theme; no poster was written",
+            light.widget
+        ));
     }
-    let b64 = data_url
-        .strip_prefix("data:image/png;base64,")
-        .ok_or_else(|| format!("widget {id}: {what} is not a PNG data URL"))?;
-    base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| format!("widget {id}: {what} is not valid base64: {e}"))
+    Ok(size)
 }
 
 /// A snapshot's pixels as RGB triples, or None when it is not a plain
@@ -747,91 +637,12 @@ fn decode_png(b: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((w, h, rgb))
 }
 
-/// A proposal snapshot's size and pixels: magic, sane sides, readable
-/// pixels.
-fn proposal_png(id: &str, bytes: &[u8], which: &str) -> Result<(u32, u32, Vec<u8>), String> {
-    let (w, h) =
-        png_size(bytes).ok_or_else(|| format!("widget {id}: the {which} snapshot is not a PNG"))?;
-    if w == 0 || h == 0 || w > MAX_PROPOSAL_SIDE || h > MAX_PROPOSAL_SIDE {
-        return Err(format!(
-            "widget {id}: the {which} snapshot is {w}x{h}: a poster side is 1 to {MAX_PROPOSAL_SIDE} pixels"
-        ));
-    }
-    decode_png(bytes)
-        .ok_or_else(|| format!("widget {id}: the {which} snapshot's pixels cannot be read"))
-        .map(|(w, h, px)| {
-            assert_eq!(px.len(), w as usize * h as usize * 3);
-            (w, h, px)
-        })
-}
-
 /// Whether every pixel is the same colour: an unpainted canvas.
 fn is_blank(px: &[u8]) -> bool {
     let Some(first) = px.as_chunks::<3>().0.first() else {
         return true;
     };
     px.as_chunks::<3>().0.iter().all(|p| p == first)
-}
-
-/// Checks a custom proposal's two snapshots and writes the light one to
-/// the job's path, replacing any earlier file there in one step. Each must
-/// be a sane non-blank PNG and the two must differ (the runtime answers
-/// the theme); anything else writes nothing.
-pub fn finish_pair(
-    job: &PosterJob,
-    light_url: &str,
-    dark_url: &str,
-) -> Result<PosterRendered, String> {
-    let id = &job.widget_id;
-    let light = snapshot_bytes(id, light_url, Some("light"))?;
-    let dark = snapshot_bytes(id, dark_url, Some("dark"))?;
-    let (lw, lh, lp) = proposal_png(id, &light, "light")?;
-    let (dw, dh, dp) = proposal_png(id, &dark, "dark")?;
-    if is_blank(&lp) {
-        return Err(format!("widget {id}: the light snapshot is blank"));
-    }
-    if is_blank(&dp) {
-        return Err(format!("widget {id}: the dark snapshot is blank"));
-    }
-    if (lw, lh, &lp) == (dw, dh, &dp) {
-        return Err(format!(
-            "widget {id}: its light and dark snapshots match, so it ignores the theme; no poster was written"
-        ));
-    }
-    if let Some((ew, eh)) = job.expect
-        && (lw, lh) != (ew, eh)
-    {
-        return Err(format!(
-            "widget {id}: the light snapshot is {lw}x{lh}, expected {ew}x{eh}"
-        ));
-    }
-    write_png(job, &light, lw, lh)
-}
-
-/// Writes `png` to the job's path, replacing any earlier file there in one
-/// step.
-fn write_png(
-    job: &PosterJob,
-    png: &[u8],
-    width: u32,
-    height: u32,
-) -> Result<PosterRendered, String> {
-    let id = &job.widget_id;
-    let tmp = job.out.with_extension("png.part");
-    std::fs::write(&tmp, png)
-        .and_then(|_| std::fs::rename(&tmp, &job.out))
-        .map_err(|e| {
-            // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves a .png.part beside the poster that nothing reads
-            let _ = std::fs::remove_file(&tmp);
-            format!("widget {id}: cannot write {}: {e}", job.out.display())
-        })?;
-    Ok(PosterRendered {
-        widget_id: id.clone(),
-        path: job.out.to_string_lossy().into_owned(),
-        width,
-        height,
-        sha256: sha_of(png),
-    })
 }
 
 pub mod cache;

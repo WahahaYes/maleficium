@@ -201,16 +201,9 @@ fn engine_beside_exe() -> Option<PathBuf> {
 pub struct CoreConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
-}
-
-impl CoreConfig {
-    /// [`os_dirs`] and [`EngineCfg::from_env`].
-    pub fn from_env() -> Self {
-        Self {
-            dirs: os_dirs(None),
-            engine: EngineCfg::from_env(),
-        }
-    }
+    /// The app binary, run as the poster child (`--render-posters`); none
+    /// leaves auto-posters as placeholders.
+    pub poster_exe: Option<PathBuf>,
 }
 
 /// Session state one adapter owns: granted roots, compile jobs, live
@@ -226,6 +219,7 @@ impl Default for Core {
         Self::new(CoreConfig {
             dirs: Dirs::scratch(),
             engine: EngineCfg::from_env(),
+            poster_exe: None,
         })
     }
 }
@@ -237,6 +231,7 @@ impl Core {
         Self::new(CoreConfig {
             dirs,
             engine: EngineCfg::from_env(),
+            poster_exe: None,
         })
     }
 }
@@ -251,7 +246,6 @@ struct State {
     watchers: watch::Watchers,
     queues: watch::Queues,
     owns: watch::OwnWrites,
-    poster_renderer: std::sync::Mutex<Option<Arc<dyn widgets::poster::cache::PosterRenderer>>>,
     converts: reflow::convert::Running,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     approvals: widget_approval::Store,
@@ -259,14 +253,15 @@ struct State {
 
 impl Core {
     /// A session over `config`. Records the [`proc::Identity`] of this
-    /// executable and the engine, and puts its check into the engine config
-    /// (the poster child reads it there too).
+    /// executable, the engine and the poster child, and puts its check into
+    /// the engine config, which every child spawn runs first.
     pub fn new(mut config: CoreConfig) -> Self {
         let exe = std::env::current_exe().ok();
         let files: Vec<&Path> = exe
             .as_deref()
             .into_iter()
             .chain(config.engine.exe.as_deref())
+            .chain(config.poster_exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
         config.engine.precheck = Some(Arc::new(move || identity.changed()));
@@ -281,7 +276,6 @@ impl Core {
             watchers: Default::default(),
             queues: Default::default(),
             owns: Default::default(),
-            poster_renderer: Default::default(),
             converts: Default::default(),
             converter: Default::default(),
         }))
@@ -319,23 +313,8 @@ impl Core {
     pub(crate) fn approvals(&self) -> &widget_approval::Store {
         &self.0.approvals
     }
-    /// The poster renderer compiles use; the desktop app installs its
-    /// in-process one at startup.
-    pub fn set_poster_renderer(&self, r: Arc<dyn widgets::poster::cache::PosterRenderer>) {
-        *self
-            .0
-            .poster_renderer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(r);
-    }
-    pub(crate) fn poster_renderer(
-        &self,
-    ) -> Option<Arc<dyn widgets::poster::cache::PosterRenderer>> {
-        self.0
-            .poster_renderer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    pub fn poster_exe(&self) -> Option<&Path> {
+        self.0.config.poster_exe.as_deref()
     }
     pub(crate) fn converts(&self) -> &reflow::convert::Running {
         &self.0.converts
