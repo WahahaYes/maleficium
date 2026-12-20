@@ -1080,7 +1080,10 @@ mod tests {
     fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
         let r = outcome_of(&o, Ok(&compiled(JobStatus::Success)), 120);
-        assert_eq!(r.pdf_path, Some(String::from("/tmp/paper/out/main.pdf")));
+        let pdf = std::path::Path::new("/tmp/paper")
+            .join("out")
+            .join("main.pdf");
+        assert_eq!(r.pdf_path, Some(pdf.to_string_lossy().into_owned()));
         assert!(r.failure.is_none() && r.message.is_empty());
         let r = outcome_of(&o, Ok(&compiled(JobStatus::TimedOut)), 120);
         assert!(r.pdf_path.is_none());
@@ -1447,7 +1450,8 @@ mod tests {
     }
 
     /// A watched project of one main file written long before any job, so
-    /// no graph file is within 2 s of one; its engine runs exit 0.
+    /// no graph file is within 2 s of one, and a watcher already answering
+    /// flushes, so its start time precedes any job; its engine runs exit 0.
     fn watched(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
         let root = crate::fs::session_root(cx, &id).unwrap();
@@ -1458,6 +1462,7 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         crate::watch::start(cx, &id).unwrap();
+        assert!(crate::watch::flush(cx, &id).is_some(), "watcher answers");
         (id, root)
     }
 
