@@ -2403,7 +2403,6 @@ fn export_inner(
         graphics_paths: graphics_paths(&tex),
         paper: &compiled,
         mounts: &mount_units,
-        title: &front.title,
         // `contents: off` omits the nav (not-emit), rather than hiding it.
         contents: match reader_flags.contents {
             Contents::Top => reflow::article::ContentsAt::BeforeAbstract,

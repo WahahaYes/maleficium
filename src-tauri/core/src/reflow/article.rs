@@ -135,8 +135,6 @@ pub struct Input<'a> {
     /// The compiled paper: its widgets, live equations and document params.
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
-    /// The page title, shown when the article has none of its own.
-    pub title: &'a str,
     /// Where the contents list goes, if anywhere.
     pub contents: ContentsAt,
 }
@@ -289,7 +287,7 @@ pub fn build(input: Input) -> Result<Article, String> {
         }
     };
 
-    let (post, undefined) = post_process(&html, input.title, &unplaced, input.contents);
+    let (post, undefined) = post_process(&html, &unplaced, input.contents);
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
@@ -304,7 +302,6 @@ pub fn build(input: Input) -> Result<Article, String> {
 /// grouped by macro name.
 fn post_process(
     html: &str,
-    title: &str,
     unplaced: &[&Mount],
     contents_at: ContentsAt,
 ) -> (String, Vec<UndefinedMacro>) {
@@ -320,22 +317,11 @@ fn post_process(
                 .unwrap_or_default();
             return post_process(
                 &format!("<article class=\"ltx_document\">{body}</article>"),
-                title,
                 unplaced,
                 contents_at,
             );
         }
     };
-
-    if !doc
-        .select("article.ltx_document .ltx_title_document")
-        .exists()
-    {
-        article.prepend_html(format!(
-            "<h1 class=\"ltx_title ltx_title_document\">{}</h1>",
-            fold::text(title)
-        ));
-    }
 
     // The page colour is the reader theme's (`--m-paper`), not latexml's.
     page_background(&article);
