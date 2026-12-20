@@ -632,7 +632,10 @@ fn sequence(
 
 /// Fire the exit token (conversions outside jobs stop), cancel every
 /// unfinished job and give the workers a second to kill their children:
-/// the process exit hook calls this.
+/// the process exit hook calls this. Only jobs are waited for: an in-app
+/// article or document-structure conversion whose thread has not yet seen
+/// the token when the process exits leaves its converter, in its own
+/// process group, running until the converter's timeout.
 pub fn shutdown(cx: &Core) {
     cx.exit_token().cancel();
     let jobs = cx.jobs();
