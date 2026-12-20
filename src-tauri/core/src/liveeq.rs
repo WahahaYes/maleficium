@@ -328,13 +328,9 @@ pub(crate) fn add_record(
     }
 }
 
-/// Checks the finished list: every equation has a param (the article finds
-/// live equations by their param tokens), and no id is also a widget's.
+/// Checks the finished list: no equation id is also a widget's.
 pub(crate) fn check_all(eqs: &[Equation], widget_ids: &[&str]) -> Result<(), String> {
     for e in eqs {
-        if e.params.is_empty() {
-            return Err(format!("equation {}: the sidecar records no param", e.id));
-        }
         if widget_ids.contains(&e.id.as_str()) {
             return Err(format!("equation {}: the id is also a widget's", e.id));
         }
