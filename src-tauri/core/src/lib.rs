@@ -42,10 +42,7 @@ pub mod watch;
 pub mod widget_approval;
 pub mod widgets;
 
-pub use compile::{
-    CompileOutcome, JobRecord, JobStatus, Progress, cancel as cancel_job, poll as poll_job,
-    run as run_job,
-};
+pub use compile::{CompileOutcome, JobRecord, JobStatus, Progress};
 pub use fs::{
     FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, remove_path,
     rename_path, resolve_in, resolve_read, resolve_write, save, session_root, stat_path,

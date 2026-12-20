@@ -364,11 +364,9 @@ pub(crate) struct CompileRunOut {
     /// The main file the job compiles (root-relative).
     #[schemars(with = "String")]
     pub(crate) main_rel: Utf8UnixPathBuf,
+    /// What the pre-compile checks found; they never block the compile.
+    pub(crate) prechecks: Vec<maleficium_structure::Finding>,
 }
-
-/// The longest a poll waits for a running job, and how often it looks.
-pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
-pub(crate) const POLL_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct CompilePollOut {
