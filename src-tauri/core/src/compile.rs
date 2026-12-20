@@ -64,7 +64,7 @@ impl JobStatus {
 pub struct CompileOutcome {
     /// Never [`JobStatus::Running`].
     pub status: JobStatus,
-    /// Why there is no pdf; `None` on success and on a cancel.
+    /// Why there is no pdf; `None` on success.
     pub failure: Option<CompileFailure>,
     /// The failure (or cancel) in a sentence; empty on success.
     pub message: String,
@@ -87,7 +87,7 @@ impl CompileOutcome {
     fn cancelled() -> Self {
         Self::ended(
             JobStatus::Cancelled,
-            None,
+            Some(CompileFailure::Cancelled),
             String::from("compile cancelled"),
         )
     }
@@ -272,11 +272,14 @@ impl Task {
     /// `why` it ended (`cancelled`, `superseded`, `worker lost`) named
     /// after the job's kind.
     fn ended(&self, status: JobStatus, why: &str) -> JobOutcome {
-        let failure = (status == JobStatus::Failed).then_some(CompileFailure::EngineError);
+        let failure = match status {
+            JobStatus::Failed => CompileFailure::EngineError,
+            _ => CompileFailure::Cancelled,
+        };
         match self {
             Task::Compile { .. } => JobOutcome::Compile(CompileOutcome::ended(
                 status,
-                failure,
+                Some(failure),
                 format!("compile {why}"),
             )),
             Task::Export(_) => {
@@ -540,7 +543,10 @@ fn outcome_of(
             Some(CompileFailure::EngineError),
             format!("compile timed out after {timeout_secs}s (engine produced no exit — killed)"),
         ),
-        JobStatus::Cancelled | JobStatus::Running => (None, String::from("compile cancelled")),
+        JobStatus::Cancelled | JobStatus::Running => (
+            Some(CompileFailure::Cancelled),
+            String::from("compile cancelled"),
+        ),
     };
     CompileOutcome {
         status: match c.status {
@@ -1090,7 +1096,10 @@ mod tests {
         assert_eq!(r.failure, Some(CompileFailure::EngineError));
         assert!(r.message.contains("120s"));
         let r = outcome_of(&o, Ok(&compiled(JobStatus::Cancelled)), 120);
-        assert_eq!((r.status, r.failure), (JobStatus::Cancelled, None));
+        assert_eq!(
+            (r.status, r.failure),
+            (JobStatus::Cancelled, Some(CompileFailure::Cancelled))
+        );
         assert_eq!(r.message, "compile cancelled");
         let r = outcome_of(&o, Err(String::from("no engine")), 120);
         assert_eq!(r.failure, Some(CompileFailure::SpawnFailed));
@@ -1430,6 +1439,7 @@ mod tests {
         cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
+        assert_eq!(rec.failure, Some(CompileFailure::Cancelled));
         assert_eq!(rec.message, "compile cancelled");
         assert!(
             t0.elapsed() < std::time::Duration::from_secs(10),

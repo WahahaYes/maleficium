@@ -279,14 +279,14 @@ export function useCompile(deps: UseCompileDeps) {
       if (spawnFailed) workspace.setStatus(r.message + ' (engine sidecar failed to start)');
       emit({
         scope: 'compile',
-        kind: 'error',
+        kind: r.failure === 'cancelled' ? 'info' : 'error',
         actor,
         message: failureLine(r).slice(0, 300),
         event: {
           action: 'compile.finish',
           ok: false,
           target,
-          reason: spawnFailed ? 'spawn-failed' : (r.failure ?? 'engine-error'),
+          reason: r.failure ?? 'engine-error',
           ms: elapsedMs(),
         },
       });

@@ -129,7 +129,7 @@ describe('job adapter', () => {
     const cancelled = { ...refusedOutcome('compile cancelled'), status: 'cancelled' as const };
     backend(() => {}, {
       jobCancel: () => {
-        send('job-1', { type: 'done', kind: 'compile', ...cancelled, failure: null });
+        send('job-1', { type: 'done', kind: 'compile', ...cancelled, failure: 'cancelled' });
         return null;
       },
     });

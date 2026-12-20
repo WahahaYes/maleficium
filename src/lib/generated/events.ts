@@ -27,7 +27,7 @@ export type CompileBlockedReason = "large-placeholder" | "non-text-selection" | 
 
 export type CompileRefusedReason = "editor-does-not-own-target";
 
-export type CompileFailure = "spawn-failed" | "engine-error" | "missing-dependency";
+export type CompileFailure = "spawn-failed" | "engine-error" | "missing-dependency" | "cancelled";
 
 export type WarmSkippedReason = "no-cached-output";
 
