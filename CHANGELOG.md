@@ -39,6 +39,7 @@
 
 ### Fixes
 
+- **The Article tab follows View › Widgets decisions.** Approving, revoking or forgetting a runtime, or switching auto-approval, reloads the open article as Reload does, so an approved widget goes live and a revoked one stops at once.
 - **A widget with no caption shows no caption.** In the exported page, a widget outside a captioned figure showed its `alt=` text as a visible caption under it. Alt text is now only the poster's alt, for screen readers, and a numbered or labelled widget shows its number or label alone. The note that a widget failed to load now shows under the figure whether or not it has a caption.
 - **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
