@@ -1881,7 +1881,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     assert!(poster.get("source").is_none(), "{poster}");
 }
 
-/// fig-demo runs the WASM-declaring sample (installed).
+/// fig-demo runs the WASM sample (installed).
 const WASM_LINE: &str = "widget|fig-demo|custom|wasm-sum@1|||house|figures/demo.png|primary=data/grid.csv|height=227.62204pt|A WASM sum";
 
 /// Approve one runtime in the project's store, as the user would.

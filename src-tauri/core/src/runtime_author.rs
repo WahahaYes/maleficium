@@ -99,11 +99,14 @@ pub(crate) fn read_package(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, Stri
                     .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
                 total += bytes.len() as u64;
                 if total > MAX_BYTES {
-                    return Err("the package is larger than 64 MiB".to_string());
+                    return Err(format!(
+                        "the package is larger than {} MiB",
+                        MAX_BYTES / (1024 * 1024)
+                    ));
                 }
                 files.insert(rel, bytes);
                 if files.len() > MAX_FILES {
-                    return Err("the package holds more than 4096 files".to_string());
+                    return Err(format!("the package holds more than {MAX_FILES} files"));
                 }
             }
         }
