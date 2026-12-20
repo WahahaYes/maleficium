@@ -849,7 +849,10 @@ mod tests {
     fn an_outcome_carries_the_pdf_path_or_says_why_there_is_none() {
         let o = outputs_at(std::path::Path::new("/tmp/paper"));
         let r = outcome_of(&o, Ok(&compiled(JobStatus::Success)), 120);
-        assert_eq!(r.pdf_path, Some(String::from("/tmp/paper/out/main.pdf")));
+        let pdf = std::path::Path::new("/tmp/paper")
+            .join("out")
+            .join("main.pdf");
+        assert_eq!(r.pdf_path, Some(pdf.to_string_lossy().into_owned()));
         assert!(r.failure.is_none() && r.message.is_empty());
         let r = outcome_of(&o, Ok(&compiled(JobStatus::TimedOut)), 120);
         assert!(r.pdf_path.is_none());
