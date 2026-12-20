@@ -325,7 +325,10 @@ fn check_custom(r: &Widget) -> Result<(), String> {
 }
 
 /// Where the reader puts the contents list (`paper.reader.contents`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
     /// abstract otherwise.
@@ -366,7 +369,10 @@ impl Contents {
 /// The article column width (`paper.reader.measure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
 /// `--m-measure` (`68ch`) and needs no override.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Measure {
     Narrow,
     #[default]
@@ -407,7 +413,10 @@ impl Measure {
 }
 
 /// Where the reader offers the PDF as a download (`paper.reader.pdfLink`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum PdfLink {
     /// No link: a single-file page carries no PDF at all.
     #[default]

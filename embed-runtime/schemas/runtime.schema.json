@@ -1,0 +1,430 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "maleficium runtime.json",
+  "description": "A package's `runtime.json` as written.",
+  "type": "object",
+  "properties": {
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "capabilities": {
+      "$ref": "#/$defs/Capabilities",
+      "default": {}
+    },
+    "description": {
+      "type": "string"
+    },
+    "extends": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "kit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Kit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "license": {
+      "type": "string",
+      "default": ""
+    },
+    "name": {
+      "type": "string"
+    },
+    "options": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OptionsSchema"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "origins": {
+      "$ref": "#/$defs/WidgetCsp",
+      "default": {
+        "connectDomains": [],
+        "frameDomains": [],
+        "resourceDomains": []
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ParamSpec"
+      },
+      "default": {}
+    },
+    "poster": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PosterStrategy"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "selections": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SelectionSpec"
+      },
+      "default": {}
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SourceRole"
+      }
+    },
+    "title": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "$comment": "Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "version",
+    "title",
+    "description",
+    "authors",
+    "sources"
+  ],
+  "$defs": {
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "players": {
+          "description": "The video players the runtime may ask the reader to frame over it\n(the bridge's `play`): a widget frame has no origin, so a player\ncan only be made by the reader page.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Player"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Kit": {
+      "description": "The kit a runtime runs on, one pin for every module it lists.",
+      "type": "object",
+      "properties": {
+        "modules": {
+          "description": "The modules spliced into the widget (each once, however often\nlisted).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "description": "`m-kit@<major>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "modules"
+      ]
+    },
+    "OptionFormat": {
+      "description": "The canonical form an option's value is checked and\nrewritten to, by the poster parameters' rules ([`crate::widgets::params`]).",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "camera",
+            "size",
+            "background",
+            "scale"
+          ]
+        },
+        {
+          "description": "A moment of the source media, in seconds: an `author` runtime's\nwidget that gives it has its poster rendered from that frame.",
+          "type": "string",
+          "const": "time"
+        }
+      ]
+    },
+    "OptionSpec": {
+      "description": "One option a runtime declares.",
+      "type": "object",
+      "properties": {
+        "default": true,
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enum": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "format": {
+          "description": "The value's canonical form.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OptionFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxLength": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "maximum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minimum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "pdf": {
+          "description": "For the PDF only (the LaTeX package and the exporter\nread it), never the runtime.",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/OptionType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ]
+    },
+    "OptionType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "number",
+        "integer",
+        "boolean"
+      ]
+    },
+    "OptionsSchema": {
+      "description": "The `options` object: a closed JSON-Schema-shaped object.",
+      "type": "object",
+      "properties": {
+        "additionalProperties": {
+          "type": "boolean"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/OptionSpec"
+          }
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "additionalProperties",
+        "properties"
+      ]
+    },
+    "ParamSpec": {
+      "description": "A value the widget owns and draws its own control for,\nprivate unless the document exports it under a document name.",
+      "type": "object",
+      "properties": {
+        "default": true,
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enum": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "maxLength": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "maximum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minimum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step": {
+          "description": "A number or integer param's control step, above 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "type": {
+          "$ref": "#/$defs/OptionType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "default"
+      ]
+    },
+    "Player": {
+      "description": "A video provider whose player the reader frames for a runtime that\ndeclares it.",
+      "type": "string",
+      "enum": [
+        "youtube",
+        "vimeo"
+      ]
+    },
+    "PosterStrategy": {
+      "description": "Where a widget's poster comes from when the document gives\nnone. `render` snapshots the live runtime, `crop` cuts the widget's\ntypeset area from the PDF, `author` requires `poster=`, or a moment of\nthe media when the runtime declares a `time` option and the widget\ngives it (the frame there is rendered).",
+      "type": "string",
+      "enum": [
+        "render",
+        "crop",
+        "author"
+      ]
+    },
+    "SelectionKind": {
+      "description": "What a selection holds. `keys` is a set of data keys\n(strings or numbers), `interval` one numeric range `[low, high]`.",
+      "type": "string",
+      "enum": [
+        "keys",
+        "interval"
+      ]
+    },
+    "SelectionSpec": {
+      "description": "A selection the widget reads and sets (a brush, a picked\nset of points), shared under a document name with every widget that\nbinds the same name. Any of them may set it; none owns it.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/SelectionKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "SourceRole": {
+      "description": "One source role a runtime accepts.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primary": {
+          "type": "boolean",
+          "default": false
+        },
+        "remote": {
+          "description": "A `remote=` https URL with its `sha256=` may stand in for the local\nfile (a built-in's macro records them).",
+          "type": "boolean"
+        },
+        "repeat": {
+          "description": "The role may be given more than once.",
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "required"
+      ]
+    },
+    "WidgetCsp": {
+      "description": "Extra origins a runtime declares it needs, as `runtime.json` and an html\nfolder's `widget.json` write them (an html folder's widget may also give\nframe and resource origins as macro options). A host renders these into\nthat runtime's policy only; they are part of the approval digest, so\nthey widen nothing the user has not approved.",
+      "type": "object",
+      "properties": {
+        "connectDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "frameDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "resourceDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

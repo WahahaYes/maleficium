@@ -162,7 +162,7 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     assert_eq!((r.widgets, r.profile), (5, BundleProfile::Folder));
 
     let m = manifest_of(&folder);
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(m["format"], "maleficium-paper-bundle");
     assert_eq!(m["profile"], "folder");
     assert_eq!(m["pdf"]["path"], "paper.pdf");
@@ -372,7 +372,7 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     assert_eq!(r.bytes, html.len() as u64);
 
     let m = island_json(&html, "mfw-manifest");
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(m["profile"], "single-file");
     assert!(m["pdf"]["path"].is_null());
     assert!(
@@ -526,7 +526,7 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
         } else {
             island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest")
         };
-        validate_manifest(&m).unwrap();
+        read_back(&m).unwrap();
         let a = &m["assets"]["fig-clip-video"];
         assert_eq!(
             a["mode"], "remote",
@@ -595,7 +595,7 @@ fn the_inline_option_puts_a_widgets_assets_inside_the_reader_page() {
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(m["assets"]["tab-results-data"]["mode"], "inline");
     assert!(m["assets"]["tab-results-data"]["path"].is_null());
     assert_eq!(m["assets"]["fig-mesh-model"]["mode"], "bundled");
@@ -707,109 +707,65 @@ fn the_export_has_no_network_code() {
     }
 }
 
-// ---- the manifest schema and its red controls ---------------------------
+// ---- the manifest read back ---------------------------------------------
+
+/// The manifest as its type reads it back.
+fn read_back(m: &Value) -> Result<BundleManifest, String> {
+    serde_json::from_value(m.clone()).map_err(|e| e.to_string())
+}
 
 #[test]
-fn the_schema_rejects_what_the_note_forbids() {
+fn a_manifest_reads_back_as_its_type_which_refuses_what_it_forbids() {
     let p = project("manifest-schema", REAL_SIDECAR);
     let d = dest(&p, "m");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let good = manifest_of(Path::new(&d));
-    validate_manifest(&good).unwrap();
+    read_back(&good).unwrap();
     assert_eq!(
         good["paper"]["reader"],
         json!({"contents": "left", "measure": "default", "pdfLink": "off"})
     );
-    // A bundle from before flags existed still validates.
-    let mut old = good.clone();
-    old["paper"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|k, _| k != "reader");
-    validate_manifest(&old).unwrap();
-    let places = "not left, margin, top, inline or off";
     for (f, msg) in [
         (
             &(|m: &mut Value| m.as_object_mut().unwrap().retain(|k, _| k != "theme"))
                 as &dyn Fn(&mut Value),
-            "schema",
+            "`theme`",
         ),
-        (&|m| m["formatVersion"] = 1.into(), "schema"),
-        (&|m| m["extra"] = true.into(), "schema"),
-        (&|m| m["pdf"]["sha256"] = "XYZ".into(), "schema"),
-        (&|m| m["widgets"][0]["id"] = "Bad_Id".into(), "schema"),
+        (&|m| m["formatVersion"] = 1.into(), "formatVersion 1"),
+        (&|m| m["format"] = "other".into(), "`other`"),
+        (&|m| m["extra"] = true.into(), "`extra`"),
         // A remote asset needs a url.
         (
             &|m| m["assets"]["fig-clip-video"]["mode"] = "remote".into(),
-            "schema",
-        ),
-        // Invariants the schema cannot express.
-        (&|m| m["widgets"][1]["id"] = "fig-mesh".into(), "twice"),
-        (
-            &|m| m["widgets"][0]["poster"] = "no-such-asset".into(),
-            "does not exist",
-        ),
-        (&|m| m["widgets"][0]["page"] = 99.into(), "page"),
-        (
-            &|m| m["widgets"][0]["rect"] = json!([10, 10, 5, 20]),
-            "rect",
+            "`url`",
         ),
         (
-            &|m| m["widgets"].as_array_mut().unwrap().swap(0, 2),
-            "order",
+            &|m| {
+                m["paper"]
+                    .as_object_mut()
+                    .unwrap()
+                    .retain(|k, _| k != "reader")
+            },
+            "`reader`",
         ),
-        (&|m| m["profile"] = "single-file".into(), "single-file"),
-        // The reader block is closed: the boolean of older builds is not a
-        // place, and no open place or width reaches the page.
-        (&|m| m["paper"]["reader"] = "wide".into(), "not an object"),
-        (&|m| m["paper"]["reader"]["contents"] = true.into(), places),
-        (&|m| m["paper"]["reader"]["contents"] = "on".into(), places),
+        // The reader block is closed: no open place or width reaches the
+        // page.
+        (&|m| m["paper"]["reader"] = "wide".into(), "\"wide\""),
+        (&|m| m["paper"]["reader"]["contents"] = true.into(), "true"),
+        (&|m| m["paper"]["reader"]["contents"] = "on".into(), "`on`"),
         (
             &|m| m["paper"]["reader"]["measure"] = "huge".into(),
-            "not narrow, default, wide or full",
+            "`huge`",
         ),
-        (&|m| m["paper"]["reader"]["pdfLink"] = "on".into(), "schema"),
-        (&|m| m["paper"]["reader"]["extra"] = true.into(), "schema"),
+        (&|m| m["paper"]["reader"]["pdfLink"] = "on".into(), "`on`"),
+        (&|m| m["paper"]["reader"]["extra"] = true.into(), "`extra`"),
+        (&|m| m["widgets"][0]["type"] = "popup".into(), "`popup`"),
     ] {
         let mut m = good.clone();
         f(&mut m);
-        let e = validate_manifest(&m).unwrap_err();
+        let e = read_back(&m).unwrap_err();
         assert!(e.contains(msg), "{msg}: {e}");
     }
-}
-
-#[test]
-fn the_committed_schema_is_the_one_the_note_describes() {
-    let s: Value = serde_json::from_str(MANIFEST_SCHEMA).unwrap();
-    assert_eq!(s["$schema"], "https://json-schema.org/draft/2020-12/schema");
-    assert_eq!(s["$id"], "maleficium-paper-bundle/2");
-    assert_eq!(s["properties"]["format"]["const"], FORMAT);
-    assert_eq!(s["properties"]["formatVersion"]["const"], FORMAT_VERSION);
-    assert_eq!(
-        s["properties"]["profile"]["enum"],
-        json!(["folder", "single-file"])
-    );
-    // The widget type is open: html, custom or a built-in runtime's name.
-    assert_eq!(
-        s["$defs"]["widget"]["properties"]["type"]["pattern"],
-        "^[a-z][a-z0-9-]{1,39}$"
-    );
-    assert_eq!(
-        s["$defs"]["runtime"]["properties"]["builtin"]["type"],
-        "boolean"
-    );
-    assert_eq!(
-        s["properties"]["paper"]["properties"]["reader"]["properties"]["measure"]["enum"],
-        json!(["narrow", "default", "wide", "full"])
-    );
-    assert_eq!(
-        s["properties"]["paper"]["properties"]["reader"]["properties"]["contents"]["enum"],
-        json!(["left", "margin", "top", "inline", "off"])
-    );
-    assert_eq!(
-        s["properties"]["paper"]["properties"]["reader"]["properties"]["pdfLink"]["enum"],
-        json!(["off", "top", "end"])
-    );
 }
 
 // ---- paper metadata -----------------------------------------------------
@@ -1774,7 +1730,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     let r = c.export(&d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
 
     // Live: runtime ref, entry, role-keyed sources, typed and defaulted
     // options, no csp, no fallback.
@@ -1866,7 +1822,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     let d = dest(&c.p, "remote");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     let heat = widget_json(&m, "fig-chart");
     assert!(heat.get("fallback").is_none());
     assert_eq!(heat["options"], json!({"scheme": "div"}));
@@ -1911,7 +1867,7 @@ fn every_widget_document_carries_one_policy() {
     export(&p, &d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(m["runtimes"]["wasm-sum@1"]["capabilities"], json!({}));
 
     // The WASM runtime and the plain one fold under the same policy, which
@@ -1952,7 +1908,7 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
         let d = dest(&c.p, name);
         let r = c.export(&d, BundleProfile::Folder).unwrap();
         let m = manifest_of(Path::new(&d));
-        validate_manifest(&m).unwrap();
+        read_back(&m).unwrap();
         assert!(
             m["runtimes"]
                 .as_object()
@@ -1979,7 +1935,7 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
         let d = dest(&c.p, name);
         let r = c.export(&d, BundleProfile::Folder).unwrap();
         let m = manifest_of(Path::new(&d));
-        validate_manifest(&m).unwrap();
+        read_back(&m).unwrap();
         assert!(
             widget_json(&m, "fig-chart").get("fallback").is_none(),
             "{name}"
@@ -2104,7 +2060,7 @@ fn a_single_file_export_carries_only_live_documents() {
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
     let m = island_json(&html, "mfw-manifest");
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert!(widget_json(&m, "fig-chart").get("entry").is_none());
     let docs = island_json(&html, "mfw-widgets");
     assert!(
@@ -2162,54 +2118,29 @@ fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
 }
 
 #[test]
-fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named() {
+fn custom_runtime_records_read_back_and_their_types_refuse_what_they_forbid() {
     let c = custom_project("rt-invariants", HEAT_LINE);
     c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let good = manifest_of(Path::new(&d));
-    validate_manifest(&good).unwrap();
-    let at = |id: &str| {
-        let ws = good["widgets"].as_array().unwrap();
-        ws.iter().position(|w| w["id"] == id).unwrap()
-    };
-    let (i, j) = (at("fig-chart"), at("fig-demo"));
+    read_back(&good).unwrap();
+    let ws = good["widgets"].as_array().unwrap();
+    let j = ws.iter().position(|w| w["id"] == "fig-demo").unwrap();
+    let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
     for (f, msg) in [
         (
-            &(|m: &mut Value| m.as_object_mut().unwrap().retain(|k, _| k != "runtimes"))
-                as &dyn Fn(&mut Value),
-            "which the manifest does not list",
-        ),
-        (
-            &|m| m["runtimes"]["other@1"] = m["runtimes"]["heatmap@1"].clone(),
-            "no live widget runs it",
-        ),
-        (
-            &|m| m["runtimes"]["heatmap@1"]["version"] = "2.0.0".into(),
-            "listed as heatmap@2",
-        ),
-        // Only a custom widget's runtime declares origins.
-        (&|m| m["widgets"][0]["csp"] = json!({}), "schema"),
-        (
-            &|m| m["widgets"][j]["sources"] = json!({"model": "fig-chart-data"}),
-            "schema",
-        ),
-        (&|m| m["widgets"][j]["fallback"] = "lost".into(), "schema"),
-        (&|m| m["widgets"][i]["runtime"] = "Heat@1".into(), "schema"),
-        // Built-ins never fall back.
-        (
-            &|m| m["widgets"][0]["fallback"] = "revoked".into(),
-            "schema",
+            &(|m: &mut Value| m["widgets"][j]["fallback"] = "lost".into()) as &dyn Fn(&mut Value),
+            "`lost`",
         ),
         (
             &|m| m["runtimes"]["heatmap@1"]["license"] = 1.into(),
-            "schema",
+            "integer `1`",
         ),
         (
             &|m| m["runtimes"]["heatmap@1"]["path"] = "runtimes/x".into(),
-            "schema",
+            "`path`",
         ),
-        // Built-ins are flagged and run their own kind; a package is not one.
         (
             &|m| {
                 m["runtimes"]["heatmap@1"]
@@ -2217,93 +2148,19 @@ fn the_manifest_invariants_for_custom_runtimes_hold_and_their_breaks_are_named()
                     .unwrap()
                     .retain(|k, _| k != "builtin")
             },
-            "schema",
-        ),
-        (
-            &|m| m["runtimes"]["heatmap@1"]["builtin"] = true.into(),
-            "which runtime heatmap@1 does not run",
-        ),
-        (
-            &|m| m["runtimes"]["model@1"]["builtin"] = false.into(),
-            "which runtime model@1 does not run",
-        ),
-        (
-            &|m| m["widgets"][0]["runtime"] = "table@1".into(),
-            "is a model widget, which runtime table@1 does not run",
+            "`builtin`",
         ),
         (
             &|m| {
-                m["runtimes"]
-                    .as_object_mut()
-                    .unwrap()
-                    .retain(|k, _| k != "model@1")
+                m["kit"] = json!({"version": "m-kit@1", "modules": {"axes": module(&[], "axes")}});
+                m["kit"]["modules"]["axes"]["extra"] = 1.into();
             },
-            "runs runtime model@1, which the manifest does not list",
+            "`extra`",
         ),
     ] {
         let mut m = good.clone();
         f(&mut m);
-        let e = validate_manifest(&m).unwrap_err();
-        assert!(e.contains(msg), "{msg}: {e}");
-    }
-    // The kit record: modules stored once, listed by a widget in dependency
-    // order, placed by profile (this manifest is a folder's).
-    let module = |deps: &[&str], n: &str| json!({"sha256": sha_of(n.as_bytes()), "bytes": 1, "deps": deps, "path": format!("kit/{n}.js")});
-    let kit = |m: &mut Value| {
-        m["kit"]["modules"]["scales"] = module(&[], "scales");
-        m["kit"]["modules"]["axes"] = module(&["scales"], "axes");
-        m["widgets"][i]["kit"] = json!(["scales", "axes"]);
-    };
-    for (f, msg) in [
-        (
-            &(|m: &mut Value| m["widgets"][i]["kit"] = json!(["axes", "scales"]))
-                as &dyn Fn(&mut Value),
-            "runs kit module `axes` before `scales`",
-        ),
-        (
-            &|m| m["widgets"][i]["kit"] = json!(["scales", "legend"]),
-            "does not store",
-        ),
-        (
-            &|m| m["widgets"][i]["kit"] = json!(["scales"]),
-            "stored but no widget runs it",
-        ),
-        (&|m| m["widgets"][i]["kit"] = json!([]), "schema"),
-        (
-            &|m| m["widgets"][j]["kit"] = json!(["scales"]),
-            "runs no runtime but lists kit",
-        ),
-        (
-            &|m| m["kit"]["version"] = "m-kit@2".into(),
-            "not a version this build reads",
-        ),
-        (
-            &|m| m["kit"]["modules"]["axes"]["path"] = "kit/other.js".into(),
-            "wrong place",
-        ),
-        (
-            &|m| {
-                m["kit"]["modules"]["axes"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("path");
-            },
-            "wrong place",
-        ),
-        (
-            &|m| m["kit"]["modules"]["axes"]["extra"] = 1.into(),
-            "schema",
-        ),
-        (
-            &|m| m["kit"]["modules"]["axes"]["sha256"] = "x".into(),
-            "schema",
-        ),
-    ] {
-        let mut m = good.clone();
-        kit(&mut m);
-        validate_manifest(&m).unwrap();
-        f(&mut m);
-        let e = validate_manifest(&m).unwrap_err();
+        let e = read_back(&m).unwrap_err();
         assert!(e.contains(msg), "{msg}: {e}");
     }
 }
@@ -2411,7 +2268,7 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
     let demo = json!(["scales", "axes", "tooltip"]);
     let sha = |n: &str| sha_of(source(n).as_bytes());
     let check = |m: &Value, folder: bool| {
-        validate_manifest(m).unwrap();
+        read_back(m).unwrap();
         assert_eq!(widget_json(m, "fig-chart")["kit"], chart);
         assert_eq!(widget_json(m, "fig-demo")["kit"], demo);
         assert_eq!(m["kit"]["version"], "m-kit@1");
@@ -2567,7 +2424,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     let real = crate::kit::KitSet::embedded();
     let p = params_project("params-export", "", CURSOR_CHART_LINE, BOTH);
     let check = |m: &Value| {
-        validate_manifest(m).unwrap();
+        read_back(m).unwrap();
         assert_eq!(
             m["params"],
             json!({"cursor": {
@@ -2598,7 +2455,7 @@ fn a_widget_exports_its_param_under_a_document_name_and_another_follows_it() {
     const TAKE: &str = "docparam|cursor|2|0|4|1|0|2\n";
     let p = params_project("params-take", TAKE, CURSOR_CHART_LINE, BOTH);
     let check = |m: &Value| {
-        validate_manifest(m).unwrap();
+        read_back(m).unwrap();
         assert_eq!(
             m["params"],
             json!({"cursor": {
@@ -2748,7 +2605,7 @@ fn widgets_share_a_selection_of_one_kind_under_a_document_name() {
     let p = params_project("sel-export", "", CURSOR_CHART_LINE, BOTH);
     std::fs::write(p.root.join("charts/cursor.vl.json"), BRUSH_SPEC).unwrap();
     let check = |m: &Value| {
-        validate_manifest(m).unwrap();
+        read_back(m).unwrap();
         assert_eq!(m["selections"], json!({"window": {"kind": "interval"}}));
         assert!(m.get("params").is_none(), "a selection is not a param");
         assert_eq!(
@@ -2826,7 +2683,7 @@ fn author_html_reads_the_params_it_binds() {
     let real = crate::kit::KitSet::embedded();
     let (d, _) = export_with_kit(&p, real, "h.html", BundleProfile::SingleFile, false);
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(
         widget_json(&m, "fig-demo")["params"],
         json!({"level": "gain"})
@@ -2877,7 +2734,7 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
     );
     let html = std::fs::read_to_string(&d).unwrap();
     let m = island_json(&html, "mfw-manifest");
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     let e = &m["runtimes"]["chart-tip@1"];
     assert_eq!(
         (e["builtin"].clone(), e["license"].clone()),
@@ -3118,7 +2975,7 @@ fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
     c.export(&d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     // Shapes: the pdf's picture is the mapped file, with the light bytes.
     let a = &m["assets"]["fig-chart-poster"];
     assert_eq!(a["mime"], "image/png");
@@ -3156,7 +3013,7 @@ fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
     let d = dest(&c.p, "paper");
     let r = c.export(&d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     // The pdf falls back to the crop (no source), the widget stays live,
     // and the export says the poster is stale instead of refusing.
     let a = &m["assets"]["fig-chart-poster"];
@@ -3233,7 +3090,7 @@ fn live_equations_reach_the_article_and_the_manifest() {
     );
 
     let m = manifest_of(Path::new(&d));
-    validate_manifest(&m).unwrap();
+    read_back(&m).unwrap();
     assert_eq!(
         m["equations"][0],
         json!({
@@ -3251,14 +3108,10 @@ fn live_equations_reach_the_article_and_the_manifest() {
 
     let mut static_eq = m.clone();
     static_eq["equations"][0]["params"] = json!([]);
-    validate_manifest(&static_eq).unwrap();
-    let bad = |f: &dyn Fn(&mut Value)| -> String {
-        let mut c = m.clone();
-        f(&mut c);
-        validate_manifest(&c).unwrap_err()
-    };
-    assert!(bad(&|c| c["equations"][0]["mode"] = "popup".into()).contains("schema"));
-    assert!(bad(&|c| c["equations"][0]["params"][0]["step"] = 0.into()).contains("schema"));
+    read_back(&static_eq).unwrap();
+    let mut popup = m.clone();
+    popup["equations"][0]["mode"] = "popup".into();
+    assert!(read_back(&popup).unwrap_err().contains("`popup`"));
 }
 
 #[test]

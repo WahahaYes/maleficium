@@ -103,7 +103,7 @@ pub fn valid_path(p: &str) -> bool {
 // ---- runtime.json -----------------------------------------------------------
 
 /// One source role a runtime accepts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceRole {
     #[serde(default)]
@@ -124,7 +124,9 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum OptionType {
     String,
@@ -146,7 +148,7 @@ impl OptionType {
 
 /// The canonical form an option's value is checked and
 /// rewritten to, by the poster parameters' rules ([`crate::widgets::params`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OptionFormat {
     Camera,
@@ -183,7 +185,9 @@ impl OptionFormat {
 /// typeset area from the PDF, `author` requires `poster=`, or a moment of
 /// the media when the runtime declares a `time` option and the widget
 /// gives it (the frame there is rendered).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PosterStrategy {
     #[default]
@@ -193,7 +197,7 @@ pub enum PosterStrategy {
 }
 
 /// One option a runtime declares.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OptionSpec {
     #[serde(rename = "type")]
@@ -220,7 +224,7 @@ pub struct OptionSpec {
 }
 
 /// The `options` object: a closed JSON-Schema-shaped object.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OptionsSchema {
     #[serde(rename = "type")]
@@ -229,19 +233,33 @@ pub struct OptionsSchema {
     pub properties: BTreeMap<String, OptionSpec>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     /// The video players the runtime may ask the reader to frame over it
     /// (the bridge's `play`): a widget frame has no origin, so a player
     /// can only be made by the reader page.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub players: Vec<Player>,
 }
 
 /// A video provider whose player the reader frames for a runtime that
 /// declares it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    ts_rs::TS,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Player {
     Youtube,
@@ -267,7 +285,7 @@ impl Player {
 }
 
 /// The kit a runtime runs on, one pin for every module it lists.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Kit {
     /// `m-kit@<major>`.
@@ -279,7 +297,7 @@ pub struct Kit {
 
 /// A value the widget owns and draws its own control for,
 /// private unless the document exports it under a document name.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParamSpec {
     #[serde(rename = "type")]
@@ -319,7 +337,9 @@ impl ParamSpec {
 
 /// What a selection holds. `keys` is a set of data keys
 /// (strings or numbers), `interval` one numeric range `[low, high]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum SelectionKind {
     Keys,
@@ -338,7 +358,7 @@ impl SelectionKind {
 /// A selection the widget reads and sets (a brush, a picked
 /// set of points), shared under a document name with every widget that
 /// binds the same name. Any of them may set it; none owns it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SelectionSpec {
     pub kind: SelectionKind,
@@ -382,8 +402,10 @@ fn is_default_poster(p: &PosterStrategy) -> bool {
     *p == PosterStrategy::Render
 }
 
-#[derive(Deserialize)]
+/// A package's `runtime.json` as written.
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schemars(title = "maleficium runtime.json")]
 struct ManifestFile {
     name: String,
     version: String,
@@ -578,6 +600,12 @@ fn convert(k: &str, o: &OptionSpec, raw: &str) -> Result<Value, String> {
     };
     check_value(k, o, &v, raw)?;
     Ok(v)
+}
+
+/// The JSON Schema of `runtime.json` as written.
+#[cfg(test)]
+pub(crate) fn file_schema() -> schemars::Schema {
+    schemars::schema_for!(ManifestFile)
 }
 
 /// Parse and check one `runtime.json` of the package `reference`

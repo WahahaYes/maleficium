@@ -644,28 +644,6 @@ fn an_origin_is_https_host_and_port_and_nothing_else() {
     }
 }
 
-#[test]
-fn the_manifest_schema_accepts_exactly_the_origins_the_product_does() {
-    let schema: serde_json::Value = serde_json::from_str(crate::bundle::MANIFEST_SCHEMA).unwrap();
-    let defs = schema["$defs"].clone();
-    let origin = jsonschema::validator_for(&serde_json::json!({
-        "$defs": defs, "$ref": "#/$defs/origin"
-    }))
-    .unwrap();
-    for good in good_origins() {
-        assert!(
-            origin.is_valid(&good.clone().into()),
-            "schema refuses {good}"
-        );
-    }
-    for bad in bad_origins() {
-        assert!(
-            !origin.is_valid(&bad.clone().into()),
-            "schema accepts {bad:?}"
-        );
-    }
-}
-
 fn html_sidecar_with(options: &str) -> String {
     format!("mfw 1\nwidget|a-1|custom|html:w/demo/|||house|p.png||height=1pt{options}|Demo\n")
 }

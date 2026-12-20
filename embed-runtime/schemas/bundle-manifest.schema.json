@@ -1,0 +1,982 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "maleficium paper bundle manifest, format 2",
+  "description": "A paper bundle's `manifest.json` (the single-file page's\n`#mfw-manifest` island).",
+  "type": "object",
+  "properties": {
+    "assets": {
+      "description": "Every poster and source, by key.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/AssetRecord"
+      }
+    },
+    "equations": {
+      "description": "Live equations in document order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EquationRecord"
+      }
+    },
+    "format": {
+      "$ref": "#/$defs/Format"
+    },
+    "formatVersion": {
+      "type": "integer",
+      "format": "uint32",
+      "const": 2,
+      "minimum": 0
+    },
+    "generator": {
+      "$ref": "#/$defs/Generator"
+    },
+    "kit": {
+      "description": "The kit modules the widgets run, stored once each.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KitRecord"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paper": {
+      "$ref": "#/$defs/Paper"
+    },
+    "params": {
+      "description": "Document params by name (bridge protocol 2): each one's rules,\ndefault and one owner.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ParamRecord"
+      }
+    },
+    "pdf": {
+      "$ref": "#/$defs/Pdf"
+    },
+    "players": {
+      "description": "The video players the reader frames when a widget asks; the page's\n`frame-src` names them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Player"
+      },
+      "uniqueItems": true
+    },
+    "profile": {
+      "$ref": "#/$defs/BundleProfile"
+    },
+    "runtimes": {
+      "description": "Every runtime a live widget runs, by ref (`<name>@<major>`, or\n`html:<folder>`), built-in or custom.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/RuntimeRecord"
+      }
+    },
+    "selections": {
+      "description": "Document selections by name (bridge protocol 2): what each holds;\nevery widget that binds one may set it.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/SelectionRecord"
+      }
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "theme": {
+      "$ref": "#/$defs/ThemeRecord"
+    },
+    "widgets": {
+      "description": "In document order: page, then top to bottom.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/WidgetRecord"
+      }
+    }
+  },
+  "$comment": "Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "formatVersion",
+    "generator",
+    "source",
+    "profile",
+    "paper",
+    "pdf",
+    "theme",
+    "widgets",
+    "assets"
+  ],
+  "$defs": {
+    "AssetRecord": {
+      "description": "A poster or source: where its bytes are, and what they are (its\nsha256, size, mime type and the project-relative path it came from).",
+      "oneOf": [
+        {
+          "description": "A file beside a folder's page, `assets/<sha256>.<ext>`.",
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "mime": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "const": "bundled"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "path",
+            "sha256",
+            "bytes",
+            "mime"
+          ]
+        },
+        {
+          "description": "Base64 in the page's `#mfw-assets` island, under its sha256.",
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "mime": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "const": "inline"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "sha256",
+            "bytes",
+            "mime"
+          ]
+        },
+        {
+          "description": "Fetched by the runtime from its https url.",
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "mime": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string",
+              "const": "remote"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "url",
+            "sha256",
+            "bytes",
+            "mime"
+          ]
+        }
+      ]
+    },
+    "Author": {
+      "type": "object",
+      "properties": {
+        "affiliations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "BundleProfile": {
+      "description": "The layout an exported paper bundle takes (bundle spec section 5).",
+      "oneOf": [
+        {
+          "description": "A folder for any static http(s) host.",
+          "type": "string",
+          "const": "folder"
+        },
+        {
+          "description": "One html document with everything inlined: email, archives, file://.",
+          "type": "string",
+          "const": "single-file"
+        }
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "players": {
+          "description": "The video players the runtime may ask the reader to frame over it\n(the bridge's `play`): a widget frame has no origin, so a player\ncan only be made by the reader page.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Player"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Contents": {
+      "description": "Where the reader puts the contents list (`paper.reader.contents`).",
+      "oneOf": [
+        {
+          "description": "Beside the text when `<main>` has room, in the text after the\nabstract otherwise.",
+          "type": "string",
+          "const": "left"
+        },
+        {
+          "description": "Like `Left`, but the text keeps the centre of `<main>` and the list\nhangs in the margin to its left.",
+          "type": "string",
+          "const": "margin"
+        },
+        {
+          "description": "In the text, under the title block and before the abstract.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "In the text, after the abstract.",
+          "type": "string",
+          "const": "inline"
+        },
+        {
+          "description": "No contents list: the nav is not emitted.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
+    "EquationMode": {
+      "description": "How the reader runs an equation.",
+      "oneOf": [
+        {
+          "description": "The reader updates the article's equation in place.",
+          "type": "string",
+          "const": "inline"
+        },
+        {
+          "description": "The equation runs as the `liveeq@1` widget.",
+          "type": "string",
+          "const": "widget"
+        }
+      ]
+    },
+    "EquationParam": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "number",
+          "format": "double"
+        },
+        "document": {
+          "description": "The document param of this name: the equation follows it and draws\nno control for it.",
+          "type": "boolean"
+        },
+        "max": {
+          "type": "number",
+          "format": "double"
+        },
+        "min": {
+          "type": "number",
+          "format": "double"
+        },
+        "name": {
+          "type": "string"
+        },
+        "places": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "step": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "default",
+        "min",
+        "max",
+        "step",
+        "places"
+      ]
+    },
+    "EquationRecord": {
+      "description": "A live equation.",
+      "type": "object",
+      "properties": {
+        "alt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/EquationMode"
+        },
+        "number": {
+          "description": "The typeset number; absent for `liveequation*`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EquationParam"
+          }
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EquationResult"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "mode",
+        "params",
+        "results"
+      ]
+    },
+    "EquationResult": {
+      "type": "object",
+      "properties": {
+        "formula": {
+          "type": "string"
+        },
+        "n": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "places": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "places",
+        "formula"
+      ]
+    },
+    "FallbackCause": {
+      "description": "Why a custom widget exports as its poster.",
+      "type": "string",
+      "enum": [
+        "runtime-missing",
+        "runtime-invalid",
+        "unapproved",
+        "revoked"
+      ]
+    },
+    "Format": {
+      "type": "string",
+      "enum": [
+        "maleficium-paper-bundle"
+      ]
+    },
+    "Generator": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/GeneratorName"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "GeneratorName": {
+      "type": "string",
+      "enum": [
+        "maleficium"
+      ]
+    },
+    "KitModuleRecord": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "deps": {
+          "description": "The kit modules this one reads, spliced before it.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "description": "`kit/<name>.js` in a folder bundle; absent in a single file, whose\npage holds the script.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "bytes",
+        "deps"
+      ]
+    },
+    "KitRecord": {
+      "type": "object",
+      "properties": {
+        "modules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/KitModuleRecord"
+          }
+        },
+        "version": {
+          "description": "`m-kit@<major>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "modules"
+      ]
+    },
+    "Measure": {
+      "description": "The article column width (`paper.reader.measure`): closed tokens only,\nso no author string ever reaches CSS. `Default` is the theme's\n`--m-measure` (`68ch`) and needs no override.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "narrow",
+            "default",
+            "wide"
+          ]
+        },
+        {
+          "description": "The whole window, less the page gutters.",
+          "type": "string",
+          "const": "full"
+        }
+      ]
+    },
+    "OptionType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "number",
+        "integer",
+        "boolean"
+      ]
+    },
+    "Paper": {
+      "type": "object",
+      "properties": {
+        "abstract": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Author"
+          }
+        },
+        "reader": {
+          "$ref": "#/$defs/ReaderRecord"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "authors",
+        "reader"
+      ]
+    },
+    "ParamRecord": {
+      "description": "A document param: its rules, default and one owner.",
+      "type": "object",
+      "properties": {
+        "default": true,
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enum": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "maxLength": {
+          "description": "A string value is at most 200 characters, whatever this says.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "maximum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minimum": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "owner": {
+          "description": "`paper`, or the id of the widget that owns it.",
+          "type": "string"
+        },
+        "places": {
+          "description": "Decimals the article shows, for a paper-owned number.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "type": {
+          "$ref": "#/$defs/OptionType"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "default",
+        "owner"
+      ]
+    },
+    "Pdf": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "pages": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "description": "`paper.pdf` beside a folder's page; null in a single file, which\ncarries the PDF only in `#pdf-link`, when `paper.reader.pdfLink` is\nnot off.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "bytes",
+        "pages"
+      ]
+    },
+    "PdfLink": {
+      "description": "Where the reader offers the PDF as a download (`paper.reader.pdfLink`).",
+      "oneOf": [
+        {
+          "description": "No link: a single-file page carries no PDF at all.",
+          "type": "string",
+          "const": "off"
+        },
+        {
+          "description": "Under the title block, before the abstract and a top contents list.",
+          "type": "string",
+          "const": "top"
+        },
+        {
+          "description": "Ending the article, just before the colophon.",
+          "type": "string",
+          "const": "end"
+        }
+      ]
+    },
+    "Player": {
+      "description": "A video provider whose player the reader frames for a runtime that\ndeclares it.",
+      "type": "string",
+      "enum": [
+        "youtube",
+        "vimeo"
+      ]
+    },
+    "ReaderRecord": {
+      "description": "The document's reader settings.",
+      "type": "object",
+      "properties": {
+        "contents": {
+          "$ref": "#/$defs/Contents"
+        },
+        "measure": {
+          "$ref": "#/$defs/Measure"
+        },
+        "pdfLink": {
+          "$ref": "#/$defs/PdfLink"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "contents",
+        "measure",
+        "pdfLink"
+      ]
+    },
+    "RuntimeRecord": {
+      "description": "A runtime a live widget runs.",
+      "type": "object",
+      "properties": {
+        "builtin": {
+          "description": "True for a runtime the app embeds, false for a project's package or\nhtml folder.",
+          "type": "boolean"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        },
+        "digest": {
+          "description": "A package's approval digest, or a built-in's host document hash.",
+          "type": "string"
+        },
+        "license": {
+          "description": "The licence the runtime names, free text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "builtin",
+        "digest",
+        "capabilities"
+      ]
+    },
+    "SelectionKind": {
+      "description": "What a selection holds. `keys` is a set of data keys\n(strings or numbers), `interval` one numeric range `[low, high]`.",
+      "type": "string",
+      "enum": [
+        "keys",
+        "interval"
+      ]
+    },
+    "SelectionRecord": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SelectionKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "Source": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "`sha256:<hex>` over the project's source files (those a source zip\nholds: no hidden names, poster cache or compile outputs), each as\n`<path>\\0<sha256 hex>\\n` with `/` separators in path order, then\n`profile\\0<profile>\\nmain\\0<main_rel>\\n`: a host compares it to tell\nwhether a frozen export still matches its source.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "digest"
+      ]
+    },
+    "ThemeRecord": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "contractVersion"
+      ]
+    },
+    "WidgetCsp": {
+      "description": "Extra origins a runtime declares it needs, as `runtime.json` and an html\nfolder's `widget.json` write them (an html folder's widget may also give\nframe and resource origins as macro options). A host renders these into\nthat runtime's policy only; they are part of the approval digest, so\nthey widen nothing the user has not approved.",
+      "type": "object",
+      "properties": {
+        "connectDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "frameDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "resourceDomains": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "WidgetRecord": {
+      "description": "One widget as the bundle carries it.",
+      "type": "object",
+      "properties": {
+        "alt": {
+          "description": "The text alternative, empty when the author gave none.",
+          "type": "string"
+        },
+        "csp": {
+          "description": "The origins a live custom widget's runtime declares.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WidgetCsp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entry": {
+          "description": "`widgets/<id>/index.html` in a live folder widget.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fallback": {
+          "description": "Why a custom widget exports as its poster only; absent when live.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FallbackCause"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "figure": {
+          "description": "The float's number as the PDF renders it (`3`, `3b`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kit": {
+          "description": "The kit modules spliced into its document at mount, dependencies\nfirst.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "label": {
+          "description": "The LaTeX `\\label` of the enclosing float.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "description": "The runtime's options, typed and defaulted; absent when the widget\nfalls back.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "page": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "params": {
+          "description": "The document params it binds: local name to the document's.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "poster": {
+          "description": "The poster's asset key.",
+          "type": "string"
+        },
+        "rect": {
+          "description": "`[x0, y0, x1, y1]` in PDF user units, origin bottom-left.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 4,
+          "minItems": 4
+        },
+        "runtime": {
+          "description": "The runtime's ref, listed in `runtimes` when the widget is live.",
+          "type": "string"
+        },
+        "selections": {
+          "description": "The document selections it binds: local name to the document's.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "sources": {
+          "description": "The runtime's inputs by role: asset keys.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "description": "`custom`, or the name of the built-in runtime that runs it.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "runtime",
+        "page",
+        "rect",
+        "poster",
+        "alt",
+        "sources"
+      ]
+    }
+  }
+}

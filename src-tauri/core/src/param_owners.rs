@@ -19,10 +19,10 @@
 //! they all declare it of one kind. A document name is a param or a
 //! selection, never both.
 
+use crate::bundle::manifest::{ParamRecord, SelectionRecord};
 use crate::liveeq::Param;
 use crate::runtimes::{OptionType, ParamSpec, RuntimeManifest, SelectionKind};
 use crate::widgets::Widget;
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// How a widget's runtime stands.
@@ -39,14 +39,14 @@ pub enum Runs<'a> {
 #[derive(Debug, Default)]
 pub struct Owners {
     /// The manifest's `params`: every paper param and every export.
-    pub params: Map<String, Value>,
+    pub params: BTreeMap<String, ParamRecord>,
     /// Each live widget's binds that resolved (its `params`), by widget id.
-    pub binds: BTreeMap<String, Map<String, Value>>,
+    pub binds: BTreeMap<String, BTreeMap<String, String>>,
     /// The manifest's `selections`: each document selection's kind.
-    pub selections: Map<String, Value>,
+    pub selections: BTreeMap<String, SelectionRecord>,
     /// Each live widget's selections (its `selections`: local name to the
     /// document's), by widget id.
-    pub selection_binds: BTreeMap<String, Map<String, Value>>,
+    pub selection_binds: BTreeMap<String, BTreeMap<String, String>>,
     /// Binds dropped because their owner may be a widget that does not run.
     pub warnings: Vec<String>,
 }
@@ -54,9 +54,9 @@ pub struct Owners {
 /// Settles every widget's binds against `paper`, the document's declared
 /// params; the first rule broken refuses, naming the widgets.
 pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, String> {
-    let mut params: Map<String, Value> = paper
+    let mut params: BTreeMap<String, ParamRecord> = paper
         .iter()
-        .map(|p| (p.name.clone(), p.to_document_json()))
+        .map(|p| (p.name.clone(), ParamRecord::paper(p)))
         .collect();
     let mut exported: BTreeMap<&str, &str> = BTreeMap::new();
     for (w, runs) in widgets {
@@ -73,11 +73,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
             }
             let entry = match paper.iter().find(|p| p.name == b.param) {
                 Some(p) => take_over(w, &b.local, spec, p)?,
-                None => {
-                    let mut e = serde_json::to_value(spec).map_err(|e| e.to_string())?;
-                    e["owner"] = w.id.clone().into();
-                    e
-                }
+                None => ParamRecord::exported(spec, &w.id),
             };
             exported.insert(&b.param, &w.id);
             params.insert(b.param.clone(), entry);
@@ -87,7 +83,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
     let mut kinds: BTreeMap<&str, (SelectionKind, &str)> = BTreeMap::new();
     for (w, runs) in widgets {
         let Runs::Live(m) = runs else { continue };
-        let mut joined = Map::new();
+        let mut joined = BTreeMap::new();
         for b in &w.binds {
             let Some(sel) = m.selections.get(&b.local) else {
                 continue;
@@ -113,7 +109,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
                     kinds.insert(&b.param, (sel.kind, &w.id));
                 }
             }
-            joined.insert(b.local.clone(), b.param.clone().into());
+            joined.insert(b.local.clone(), b.param.clone());
         }
         if !joined.is_empty() {
             out.selection_binds.insert(w.id.clone(), joined);
@@ -121,7 +117,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
     }
     out.selections = kinds
         .iter()
-        .map(|(n, (k, _))| (n.to_string(), serde_json::json!({ "kind": k.word() })))
+        .map(|(n, (kind, _))| (n.to_string(), SelectionRecord { kind: *kind }))
         .collect();
     let maybe_owner: BTreeMap<&str, (&str, bool)> = widgets
         .iter()
@@ -135,7 +131,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
         .collect();
     for (w, runs) in widgets {
         let Runs::Live(m) = runs else { continue };
-        let mut kept = Map::new();
+        let mut kept = BTreeMap::new();
         for b in &w.binds {
             if m.selections.contains_key(&b.local) {
                 continue;
@@ -147,7 +143,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
                 ));
             }
             if params.contains_key(&b.param) {
-                kept.insert(b.local.clone(), b.param.clone().into());
+                kept.insert(b.local.clone(), b.param.clone());
                 continue;
             }
             match maybe_owner.get(b.param.as_str()) {
@@ -174,7 +170,7 @@ pub fn settle(widgets: &[(&Widget, Runs)], paper: &[Param]) -> Result<Owners, St
 
 /// The paper's param `p` with widget `w` as its owner, through its
 /// runtime's `local`: a number or integer whose rules hold the paper's.
-fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<Value, String> {
+fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<ParamRecord, String> {
     let fail = |why: String| {
         Err(format!(
             "widget {} cannot take over document param `{}` with its `{local}`: {why}",
@@ -182,8 +178,7 @@ fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<Val
         ))
     };
     let kind = match spec.kind {
-        OptionType::Number => "number",
-        OptionType::Integer => "integer",
+        OptionType::Number | OptionType::Integer => spec.kind,
         _ => return fail("a document param is a number, and it is not".into()),
     };
     if p.control {
@@ -193,7 +188,7 @@ fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<Val
         );
     }
     let whole = |v: f64| v.fract() == 0.0;
-    if kind == "integer" && ![p.default, p.min, p.max, p.step].into_iter().all(whole) {
+    if kind == OptionType::Integer && ![p.default, p.min, p.max, p.step].into_iter().all(whole) {
         return fail(
             "it takes whole numbers, and the paper's default, range or step is not".into(),
         );
@@ -207,10 +202,11 @@ fn take_over(w: &Widget, local: &str, spec: &ParamSpec, p: &Param) -> Result<Val
             spec.maximum.map_or("inf".into(), |v| v.to_string()),
         ));
     }
-    let mut e = p.to_document_json();
-    e["type"] = kind.into();
-    e["owner"] = w.id.clone().into();
-    Ok(e)
+    Ok(ParamRecord {
+        kind,
+        owner: w.id.clone(),
+        ..ParamRecord::paper(p)
+    })
 }
 
 /// The compiled `paper`'s binds settled over the runtimes this project

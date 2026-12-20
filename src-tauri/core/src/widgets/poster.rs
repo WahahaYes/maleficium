@@ -31,7 +31,7 @@ use crate::runtimes::{OptionFormat, PosterStrategy, RuntimeManifest};
 use crate::theme::{Mode, Theme};
 use crate::widget_approval::RuntimeSnapshot;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use typed_path::Utf8UnixPath;
@@ -63,7 +63,7 @@ pub struct PosterJob {
     pub document: String,
     /// The bridge `init` body: sources carry name, mime and sha256; the
     /// child serves each one's bytes from [`sources`](Self::sources).
-    pub init: Value,
+    pub init: BridgeInit,
     /// Each source's bytes under its role key, base64 on the wire.
     #[serde(with = "b64_sources")]
     pub sources: Vec<(String, Vec<u8>)>,
@@ -364,7 +364,7 @@ fn read_source(
 }
 
 /// The `init` record of one source: its file name, mime type and sha256.
-fn source_meta(key: &str, s: &WidgetSource, bytes: &[u8]) -> Value {
+fn source_meta(key: &str, s: &WidgetSource, bytes: &[u8]) -> SourceMeta {
     let p = Path::new(s.path.as_str());
     let name = p
         .file_name()
@@ -373,7 +373,11 @@ fn source_meta(key: &str, s: &WidgetSource, bytes: &[u8]) -> Value {
         .extension()
         .map(|e| e.to_string_lossy().into_owned())
         .unwrap_or_default();
-    json!({ "name": name, "mime": fold::mime_for(&ext), "sha256": sha_of(bytes) })
+    SourceMeta {
+        name,
+        mime: fold::mime_for(&ext).to_string(),
+        sha256: sha_of(bytes),
+    }
 }
 
 /// The jobs that render widget `w`'s poster under cache `key`: one render,
@@ -412,7 +416,7 @@ pub(crate) fn jobs(
     };
 
     let mut sources = Vec::new();
-    let mut meta = Map::new();
+    let mut meta = BTreeMap::new();
     for (key, s, bytes) in read_sources(cx, root_id, main_rel, w)? {
         meta.insert(key.clone(), source_meta(&key, &s, &bytes));
         sources.push((key, bytes));
@@ -456,32 +460,114 @@ fn rect_css(w: &Widget) -> (f64, f64) {
     )
 }
 
+/// The bridge `init` message (docs/RUNTIMES.md, Bridge messages): what a
+/// widget frame gets once it sends `ready`. The poster child sends it in
+/// protocol 1; the reader page adds each source's bytes and, in protocol 2,
+/// the params and selections the widget binds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BridgeInit {
+    #[serde(rename = "type")]
+    pub kind: InitType,
+    #[ts(type = "1 | 2")]
+    pub protocol: u8,
+    pub widget_id: String,
+    pub runtime: String,
+    pub alt: String,
+    /// The runtime's options, typed and defaulted.
+    #[ts(type = "Record<string, unknown>")]
+    pub options: Map<String, Value>,
+    pub theme: InitTheme,
+    /// Each source by role.
+    pub sources: BTreeMap<String, SourceMeta>,
+    /// Protocol 2: the document params the widget binds, by local name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<BTreeMap<String, BoundParam>>,
+    /// Protocol 2: the document selections the widget binds, by local name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selections: Option<BTreeMap<String, BoundSelection>>,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
+)]
+pub enum InitType {
+    #[serde(rename = "init")]
+    Init,
+}
+
+/// The colour mode a widget renders in and its theme's tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct InitTheme {
+    pub mode: Mode,
+    pub tokens: BTreeMap<String, String>,
+}
+
+/// One source as `init` names it; its bytes travel beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct SourceMeta {
+    pub name: String,
+    pub mime: String,
+    pub sha256: String,
+}
+
+/// One document param as a widget binds it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct BoundParam {
+    #[ts(type = "string | number | boolean")]
+    pub value: Value,
+    /// Whether this widget owns the param and may set it.
+    pub writable: bool,
+    #[serde(rename = "type")]
+    pub kind: crate::runtimes::OptionType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<String>>,
+}
+
+/// One document selection as a widget binds it: a set of keys, a
+/// `[low, high]` range, or null when nothing is selected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct BoundSelection {
+    pub kind: crate::runtimes::SelectionKind,
+    #[ts(type = "(string | number)[] | null")]
+    pub value: Value,
+}
+
 /// The bridge `init` body for widget `w`, in one colour mode of its theme
 /// (the widget's own plate, when it names one).
 fn init(
     w: &Widget,
     runtime: &str,
     options: Map<String, Value>,
-    sources: Map<String, Value>,
+    sources: BTreeMap<String, SourceMeta>,
     theme: &Theme,
     mode: Mode,
-) -> Value {
-    let tokens: Map<String, Value> = w
-        .theme_for(theme)
-        .tokens(mode)
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
-        .collect();
-    json!({
-        "type": "init",
-        "protocol": 1,
-        "widgetId": w.id,
-        "runtime": runtime,
-        "alt": w.alt,
-        "options": options,
-        "theme": { "mode": mode, "tokens": tokens },
-        "sources": sources,
-    })
+) -> BridgeInit {
+    BridgeInit {
+        kind: InitType::Init,
+        protocol: 1,
+        widget_id: w.id.clone(),
+        runtime: runtime.to_string(),
+        alt: w.alt.clone(),
+        options,
+        theme: InitTheme {
+            mode,
+            tokens: w.theme_for(theme).tokens(mode).clone(),
+        },
+        sources,
+        params: None,
+        selections: None,
+    }
 }
 
 /// A custom widget's proposal jobs, from the judged snapshot: its files
@@ -511,7 +597,7 @@ fn custom_jobs(
     let (size, exact) = frame(w, manifest, &mut options)?;
     let moment = poster_moment(w, manifest);
     let mut sources = Vec::new();
-    let mut meta = Map::new();
+    let mut meta = BTreeMap::new();
     for (role, s) in &bound.sources {
         let bytes = read_source(cx, root_id, main_rel, w, s)?;
         meta.insert(role.clone(), source_meta(role, s, &bytes));
@@ -528,7 +614,7 @@ fn custom_jobs(
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
     let document = with_kit(&folded.html, manifest)
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
-    let job = |init: Value, pair: Option<Mode>| PosterJob {
+    let job = |init: BridgeInit, pair: Option<Mode>| PosterJob {
         widget: id.clone(),
         key: key.to_string(),
         document: document.clone(),
