@@ -80,6 +80,23 @@ export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scrol
   return { mfw: 1, type: 'article-scroll', id };
 }
 
+/** The project and main file an article page is exported from. */
+export interface ArticleTarget {
+  rootId: string;
+  mainRel: string;
+}
+
+/**
+ * What a reload re-exports: the last load's args while they name the open
+ * project and main file, else null (a switch waits for the new first load).
+ */
+export function reloadArgs<T extends ArticleTarget>(
+  last: T | null,
+  open: ArticleTarget | null,
+): T | null {
+  return last && open && last.rootId === open.rootId && last.mainRel === open.mainRel ? last : null;
+}
+
 /**
  * Whether a new compile stamp should reload the article: a page shown, a
  * newer output stamp, no compile running, and something to load from.

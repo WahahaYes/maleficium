@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { desktopWidgetsIo } from '../lib/widgetApproval.tauri';
 import { transport } from '../lib/event-transport';
-import { createRuntimeModel, runtimeEventFor, type RuntimeModel } from '../lib/widgetApproval';
+import { createRuntimeModel, type RuntimeModel } from '../lib/widgetApproval';
 import { approvalBannerText, pendingRuntimes } from '../lib/widgets.view';
 
 export function useWidgetApproval(deps: { projectId: string | null; mainRel: string | null }) {
@@ -20,13 +20,12 @@ export function useWidgetApproval(deps: { projectId: string | null; mainRel: str
   );
 
   useEffect(() => {
-    if (!model || !projectId) return;
+    if (!model) return;
+    // A compile can add or drop held runtimes.
     return transport().subscribe((e) => {
-      if (runtimeEventFor(e, projectId)) void model.refresh();
-      // A compile can add or drop held runtimes without an approval event.
       if (e.event.action === 'compile.finish') void model.refresh();
     });
-  }, [model, projectId]);
+  }, [model]);
 
   // The article banner reads the same listing the panel shows, so the
   // listing loads with the project and stays current without the panel.
