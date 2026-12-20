@@ -275,14 +275,6 @@ fn same_rect(r: &Rect, w: &WidgetRect) -> bool {
         .all(|(a, b)| (a - b).abs() < 0.01)
 }
 
-/// The type the widget list gives a sidecar widget line: a built-in with no
-/// package hook is recorded custom and listed as itself.
-fn listed_type<'a>(w: &[&'a str]) -> &'a str {
-    let name = w[3].split('@').next().unwrap_or("");
-    let builtin = w[2] == "custom" && maleficium_core::builtins::by_name(name).is_some();
-    if builtin { name } else { w[2] }
-}
-
 /// The lines of a sidecar whose first field is one of `kinds`.
 fn lines_of<'a>(sidecar: &'a str, kinds: &[&str]) -> Vec<&'a str> {
     sidecar
@@ -770,20 +762,17 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: no undefined references and no TeX errors", !undefined.is_match(&log), log}
 
     let sidecar = read(&out, "mfw");
-    let rows: Vec<Vec<&str>> = lines_of(&sidecar, &["widget"])
-        .iter()
-        .map(|l| l.split('|').collect())
-        .collect();
+    let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
+    let parsed = Paper::parse(&sidecar, Some(pdf));
+    check! {c, "playground: the sidecar and the pdf parse as one paper", parsed.is_ok(), parsed}
+    let (widgets, equations) = parsed.map(|p| (p.widgets, p.equations)).unwrap_or_default();
     let ids: Vec<&str> = PG.lines().filter_map(|l| l.split(' ').next()).collect();
-    let mut got: Vec<&str> = rows.iter().map(|w| w[1]).collect();
+    let mut got: Vec<&str> = widgets.iter().map(|w| w.id.as_str()).collect();
     got.sort();
     let mut want = ids.clone();
     want.sort();
-    check! {c, "playground: the sidecar lists every widget, each with alt text", sidecar.starts_with("mfw 1\n") && got == want && rows.iter().all(|w| w.len() == 11 && !w[10].trim().is_empty()), rows}
-    let leqs: Vec<&str> = lines_of(&sidecar, &["liveeq"])
-        .iter()
-        .filter_map(|l| l.split('|').nth(1))
-        .collect();
+    check! {c, "playground: the paper holds every widget, each with alt text", got == want && widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
+    let leqs: Vec<&str> = equations.iter().map(|e| e.id.as_str()).collect();
     let (eqs, docs) = PG_SIDECAR.split_once('\n').unwrap();
     check! {c, "playground: the sidecar records the live equations", leqs.join(" ") == eqs.trim_start_matches("liveeq: "), leqs}
     check! {c, "playground: the sidecar records the document params, their binds and the equations using them", lines_of(&sidecar, &["docparam", "bind", "docref"]).join("\n") == docs, sidecar}
@@ -814,17 +803,16 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         let [id, kind, runtime, label] = l.split(' ').collect::<Vec<_>>()[..] else {
             panic!("{l}");
         };
-        // The sidecar: a widget with no label of its own records no figure
-        // (a pre-caption subfigure's list entry takes its float's).
-        let side = |v: &'static str| if v == "-" { "" } else { v };
-        let row = rows.iter().find(|w| w[1] == id);
+        // A widget with no label records no figure.
+        let given = |v: &'static str| (v != "-").then_some(v);
+        let row = widgets.iter().find(|w| w.id == id);
         let recorded = row.is_some_and(|w| {
-            listed_type(w) == kind
-                && w[3] == side(runtime)
-                && w[4] == side(label)
-                && (label != "-" || w[5].is_empty())
+            w.kind.name() == kind
+                && w.runtime.as_deref() == given(runtime)
+                && w.label.as_deref() == given(label)
+                && (label != "-" || w.figure.is_none())
         });
-        check! {c, format!("playground: {id}'s sidecar line records its type, runtime, label and figure"), recorded, row}
+        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), recorded, row}
         let runtime = (runtime != "-").then_some(runtime);
         let mut want = json!({"type": kind, "runtime": runtime});
         want.as_object_mut().unwrap().extend(
