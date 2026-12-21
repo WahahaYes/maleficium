@@ -101,13 +101,21 @@ pub fn finished(
 }
 
 /// What the export would refuse about the compiled paper's widgets (their
-/// sources and options) and about who owns a document param.
+/// sources and options) and about who owns a document param, as errors; a
+/// `poster=` that named no file, as a warning.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     paper: &Paper,
 ) -> Vec<WidgetDiagnostic> {
+    let lost = paper.widgets.iter().filter_map(|w| {
+        w.lost_poster.as_ref().map(|path| WidgetDiagnostic {
+            widget: w.id.clone(),
+            message: format!("widget {}: poster= file not found: {path}", w.id),
+            severity: Severity::Warning,
+        })
+    });
     crate::bundle::check_compiled(cx, root_id, main_rel, paper)
         .into_iter()
         .chain(crate::param_owners::check_compiled(cx, root_id, paper))
@@ -116,5 +124,6 @@ pub fn diagnostics(
             message,
             severity: Severity::Error,
         })
+        .chain(lost)
         .collect()
 }

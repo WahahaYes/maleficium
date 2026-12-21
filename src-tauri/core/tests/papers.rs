@@ -431,7 +431,17 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
                 && d.message.ends_with("the PDF shows a placeholder")
         })
     };
-    check! {c, "each widget left with a placeholder warns in the compile's diagnostics", warned("gone") && warned("no-still"), r.diagnostics}
+    let lost = |id: &str, path: &str| {
+        let message = format!("widget {id}: poster= file not found: {path}");
+        r.diagnostics
+            .iter()
+            .filter(|d| d.message == message)
+            .count()
+            == 1
+            && !warned(id)
+    };
+    check! {c, "a poster= naming no file warns once on its widget in the compile's diagnostics", lost("gone", "figures/gone.png") && lost("gone-rt", "figures/no-such.png"), r.diagnostics}
+    check! {c, "a widget left with a placeholder warns in the compile's diagnostics", warned("no-still"), r.diagnostics}
 
     // A live equation warns of results undefined in a param's range or that
     // outgrow their static value; the widget list reads its records.

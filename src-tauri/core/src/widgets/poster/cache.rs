@@ -746,6 +746,8 @@ pub(crate) struct PosterPass {
 /// and runtimes waiting for approval (each as an `approval_required`
 /// line), are reported through `say`. The poster child dies on `cancel`,
 /// and a cancelled pass reports nothing rendered and the map unchanged.
+/// A widget whose `poster=` named no file is left out of `failed`:
+/// [`crate::papers::diagnostics`] warns of it.
 pub(crate) fn poster_pass(
     cx: &Core,
     root_id: &str,
@@ -756,6 +758,25 @@ pub(crate) fn poster_pass(
     let Ok(paper) = read(cx, root_id, main_rel) else {
         return PosterPass::default();
     };
+    let mut pass = pass_over(cx, root_id, main_rel, &paper, cancel, say);
+    let lost = |id: &str| {
+        paper
+            .widgets
+            .iter()
+            .any(|w| w.id == id && w.lost_poster.is_some())
+    };
+    pass.failed.retain(|n| !lost(&n.widget));
+    pass
+}
+
+fn pass_over(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: &crate::widgets::Paper,
+    cancel: &CancelToken,
+    say: &mut dyn FnMut(String),
+) -> PosterPass {
     let (list, theme) = (paper.list(), &paper.theme);
     let Ok(o) = crate::outputs::outputs_of(cx, root_id, main_rel) else {
         return PosterPass::default();

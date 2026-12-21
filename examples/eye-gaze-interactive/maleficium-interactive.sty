@@ -1279,6 +1279,11 @@
   % The line the widget sits in: the reader gives the author's width= as
   % this fraction of its column.
   \immediate\write\mfw@sidecar{line|\mfw@s@id|\the\linewidth}%
+  % A poster= that named no file, which the app reports on the widget.
+  \ifx\mfw@lostposter\empty\else
+    \immediate\write\mfw@sidecar{noposter|\mfw@s@id|%
+      \detokenize\expandafter{\mfw@lostposter}}%
+  \fi
   \ifx\mfw@rt@binds\empty\else
     \mfw@rt@map\mfw@rt@bind\mfw@rt@binds
   \fi
@@ -1521,7 +1526,7 @@
 }
 % A poster= naming no file warns and is left out: the pdf shows the
 % widget's rendered poster or its placeholder. A missing poster never
-% stops the compile; \mfw@lostposter keeps its path.
+% stops the compile; \mfw@lostposter keeps its path for the sidecar.
 \newcommand{\mfw@needposter}{%
   \ifx\mfw@poster\empty\else
     \IfFileExists{\mfw@poster}{}{%

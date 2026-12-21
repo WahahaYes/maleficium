@@ -880,6 +880,7 @@ fn widget(sources: &[(&str, &str)], options: &[(&str, &str)]) -> Widget {
         },
         plate: None,
         line_width: None,
+        lost_poster: None,
         binds: Vec::new(),
     }
 }

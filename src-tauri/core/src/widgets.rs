@@ -226,6 +226,12 @@ pub struct Widget {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<WidgetBind>>", optional)]
     pub binds: Vec<WidgetBind>,
+    /// The `poster=` path it gave that named no file (it was left out of
+    /// the PDF); app-side only.
+    #[serde(skip)]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub lost_poster: Option<String>,
 }
 
 impl Widget {
@@ -626,6 +632,21 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             r.line_width = Some(pt);
             continue;
         }
+        if f[0] == "noposter" {
+            // `noposter|<id>|<path>`: a poster= that named no file, after its
+            // widget line; the path is the rest of the record.
+            let mut r = line.splitn(3, '|').skip(1);
+            let (Some(id), Some(path)) = (r.next(), r.next()) else {
+                return Err(format!(
+                    "widget sidecar line {n}: a noposter record names a widget and a path"
+                ));
+            };
+            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                format!("widget sidecar line {n}: lost poster of unknown widget `{id}`")
+            })?;
+            r.lost_poster = Some(path.to_string());
+            continue;
+        }
         if f[0] == "float" {
             // `float|<id>|<label>|<figure>`: the float's \label came after the
             // widget (image, then caption), so its widget line recorded them
@@ -736,6 +757,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             plate: None,
             line_width: None,
             binds: Vec::new(),
+            lost_poster: None,
         };
         if kind == WidgetType::Custom {
             check_custom(&record)?;
