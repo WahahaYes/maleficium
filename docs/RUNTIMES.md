@@ -24,7 +24,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## HTML folders
 
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and is shown once its frame has loaded.
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and the reader shows it once its frame has loaded. Its PDF poster is its widget's `poster=`, or the snapshot it answers over the bridge; a folder that gives neither gets a placeholder, decided as soon as its frame has loaded without sending `ready`.
 
 ## runtime.json
 

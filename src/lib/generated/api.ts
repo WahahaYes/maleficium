@@ -80,7 +80,7 @@ fetched: number,
  */
 fetchFailed: number, };
 
-export type PosterCause = "timeout" | "blank" | "no-display" | "crashed" | "updated" | "invalid";
+export type PosterCause = "timeout" | "blank" | "no-display" | "crashed" | "updated" | "invalid" | "no-bridge";
 
 export type PosterFailure = { widget: string, cause: PosterCause, };
 

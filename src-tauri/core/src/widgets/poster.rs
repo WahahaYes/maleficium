@@ -20,6 +20,9 @@
 //! twice, once per colour mode ([`PosterJob::pair`]): both snapshots must
 //! be sane, non-blank PNGs that differ (the runtime answers the theme), and
 //! the light one is the poster. An html folder and a moment render once.
+//! An html folder need not speak the bridge: one that has not sent `ready`
+//! once its frame has loaded has no rendered poster ([`PosterBridge`]), and
+//! the render ends at once with [`PosterCause::NoBridge`].
 //!
 //! Poster precedence for a widget is [`poster_source`]: an explicit
 //! `poster=` always wins, then a cached auto-poster, then a placeholder.
@@ -78,7 +81,20 @@ pub struct PosterJob {
     pub moment: Option<f64>,
     /// One half of a custom proposal's light and dark pair, in this mode.
     pub pair: Option<Mode>,
+    /// Whether the runtime must answer the bridge.
+    pub bridge: PosterBridge,
     pub timeout_ms: u64,
+}
+
+/// Whether a job's runtime must answer the bridge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PosterBridge {
+    /// A runtime: the renderer waits for `ready` until the time limit.
+    Required,
+    /// An html folder: one that has not sent `ready` once its frame has
+    /// loaded has no rendered poster, and the render ends then.
+    Optional,
 }
 
 mod b64_sources {
@@ -124,6 +140,9 @@ pub enum PosterCause {
     /// The snapshot failed its checks: not a PNG, the wrong size, or a pair
     /// whose light and dark halves match.
     Invalid,
+    /// An html folder that does not answer the bridge: only `poster=` gives
+    /// it a poster.
+    NoBridge,
 }
 
 /// A render that gave no poster: its cause, and the sentence for the log.
@@ -436,6 +455,7 @@ pub(crate) fn jobs(
         exact,
         moment: poster_moment(w, &b.manifest),
         pair: None,
+        bridge: PosterBridge::Required,
         timeout_ms: DEFAULT_TIMEOUT_MS,
     }])
 }
@@ -620,6 +640,12 @@ fn custom_jobs(
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
     let document = with_kit(&folded.html, manifest)
         .map_err(|e| format!("widget {id}: runtime {reference}: {e}"))?;
+    let html_folder = crate::runtimes::html_folder(&reference).is_some();
+    let bridge = if html_folder {
+        PosterBridge::Optional
+    } else {
+        PosterBridge::Required
+    };
     let job = |init: BridgeInit, pair: Option<Mode>| PosterJob {
         widget: id.clone(),
         key: key.to_string(),
@@ -630,6 +656,7 @@ fn custom_jobs(
         exact,
         moment,
         pair,
+        bridge,
         timeout_ms: CUSTOM_TIMEOUT_MS,
     };
     let light = init(
@@ -641,7 +668,7 @@ fn custom_jobs(
         Mode::Light,
     );
     // A frame of the media is the same in both modes: one render.
-    if crate::runtimes::html_folder(&reference).is_some() || moment.is_some() {
+    if html_folder || moment.is_some() {
         return Ok(vec![job(light, None)]);
     }
     // The theme probe: the paper's dark set, never the widget's plate (a
