@@ -121,7 +121,8 @@ mod b64_sources {
     }
 }
 
-/// Why a widget got no poster from its render.
+/// The error tag of a poster child reply: which way a render failed. The
+/// compile reports only the reply's message, as a warning on its widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PosterCause {
