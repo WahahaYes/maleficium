@@ -300,6 +300,20 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .collect();
     assert_eq!(left, ["paper"]);
+
+    // A poster= file deleted since the compile: the export still goes
+    // through, its widget's poster cropped from the PDF, with a warning.
+    std::fs::remove_file(p.root.join("figures/mesh.png")).unwrap();
+    let d = dest(&p, "gone");
+    let r = export(&p, &d, BundleProfile::Folder).unwrap();
+    assert_eq!(
+        placeholders(&r),
+        [
+            "widget fig-mesh: poster= file figures/mesh.png is gone; it exports with its poster cropped from the PDF"
+        ]
+    );
+    let m = manifest_of(&PathBuf::from(&d));
+    assert!(m["assets"]["fig-mesh-poster"].get("source").is_none());
 }
 
 #[test]
