@@ -92,7 +92,7 @@ export type CompileOutcome = {
  */
 status: JobStatus, 
 /**
- * Why there is no pdf; `None` on success and on a cancel.
+ * Why there is no pdf; `None` on success.
  */
 failure: CompileFailure | null, 
 /**

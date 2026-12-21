@@ -85,6 +85,8 @@ pub enum CompileFailure {
     EngineError,
     /// The engine could not get a dependency; `compile.missing` says which.
     MissingDependency,
+    /// The run was cancelled or superseded before it finished.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]

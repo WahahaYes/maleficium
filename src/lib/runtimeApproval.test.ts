@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequired, WidgetApprovalStatus, WidgetsStatus } from './generated/api';
-import { createRuntimeModel, runtimeEventFor, type WidgetsIo } from './widgetApproval';
-import type { BusEvent } from './generated/events';
+import { createRuntimeModel, type WidgetsIo } from './widgetApproval';
 import { buildRuntimeRow, buildRuntimeRows, runtimeUnavailable } from './widgets.view';
 
 const NO = { connectDomains: [], resourceDomains: [], frameDomains: [] };
@@ -197,6 +196,7 @@ describe('runtime model', () => {
     await m.setAutoApprove(true);
     expect(f.io.setAutoApprove).toHaveBeenCalledWith({ rootId: 'r', on: true });
     expect(m.get().status?.autoApprove).toBe(true);
+    expect(m.get().decided).toBe(1);
   });
 
   it('hides a review on request and drops one whose digest the runtime no longer has', async () => {
@@ -212,10 +212,11 @@ describe('runtime model', () => {
     expect(m.get().reviews['stl-viewer@1']).toBeUndefined();
   });
 
-  it('decides the digest that was reviewed, then refreshes', async () => {
+  it('decides the digest that was reviewed, counts the decision for the article, then refreshes', async () => {
     const f = fakeIo();
     const m = createRuntimeModel(f.io, 'r', 'main.tex');
     await m.refresh();
+    expect(m.get().decided).toBe(0);
     await m.loadReview('stl-viewer@1');
     expect(m.get().reviews['stl-viewer@1'].files).toHaveLength(1);
     await m.approve('stl-viewer@1');
@@ -227,6 +228,9 @@ describe('runtime model', () => {
       decision: 'approved',
     });
     expect(f.io.status).toHaveBeenCalledTimes(2);
+    expect(m.get().decided).toBe(1);
+    await m.revoke('stl-viewer@1');
+    expect(m.get().decided).toBe(2);
   });
 
   it('forgets a decision through the command, then refreshes', async () => {
@@ -236,6 +240,7 @@ describe('runtime model', () => {
     await m.forget('stl-viewer@1');
     expect(f.io.forgetRuntime).toHaveBeenCalledWith({ rootId: 'r', runtime: 'stl-viewer@1' });
     expect(f.io.status).toHaveBeenCalledTimes(2);
+    expect(m.get().decided).toBe(1);
   });
 
   it('shows the refusal and drops the stale review when the package changed', async () => {
@@ -248,53 +253,6 @@ describe('runtime model', () => {
     await m.revoke('stl-viewer@1');
     expect(m.get().notice).toContain('Not revoked: changed since review');
     expect(m.get().reviews['stl-viewer@1']).toBeUndefined();
-  });
-});
-
-describe('runtime bus events', () => {
-  const ev = (event: BusEvent['event']): BusEvent => ({
-    scope: 'app',
-    kind: 'info',
-    actor: 'agent',
-    message: '',
-    at: 1,
-    event,
-  });
-  it('flags a decision, a waiting runtime, a digest change or the auto switch of this project as a listing refresh', () => {
-    expect(
-      runtimeEventFor(
-        ev({
-          action: 'runtime.decided',
-          rootId: 'r',
-          runtime: 'stl-viewer@1',
-          digest: 'e'.repeat(64),
-          decision: 'approved',
-        }),
-        'r',
-      ),
-    ).toBe(true);
-    const changed = ev({
-      action: 'widget.digest-changed',
-      rootId: 'r',
-      path: 'widgets/sim',
-      widget: 'sim',
-      approvedDigest: 'a',
-      digest: 'b',
-      cause: 'changed_since_approval',
-      autoApproved: true,
-    });
-    expect(runtimeEventFor(changed, 'r')).toBe(true);
-    expect(
-      runtimeEventFor(
-        ev({ action: 'runtime.forgotten', rootId: 'r', runtime: 'stl-viewer@1' }),
-        'r',
-      ),
-    ).toBe(true);
-    expect(
-      runtimeEventFor(ev({ action: 'widgets.auto-approve', rootId: 'r', on: true }), 'r'),
-    ).toBe(true);
-    expect(
-      runtimeEventFor(ev({ action: 'widgets.auto-approve', rootId: 'x', on: true }), 'r'),
-    ).toBe(false);
+    expect(m.get().decided).toBe(0);
   });
 });

@@ -9,6 +9,7 @@ import type {
 import {
   approvalBannerText,
   AUTO_APPROVE_WARNING,
+  buildRuntimeRow,
   diffLines,
   originLines,
   pendingRuntimes,
@@ -143,6 +144,16 @@ describe('article approval banner', () => {
     expect(approvalBannerText([{ ref: 'a@1' }, { ref: 'b@1' }, { ref: 'c@1' }])).toBe(
       'a@1, b@1 and c@1 are waiting for approval. The article shows their posters instead.',
     );
+  });
+});
+
+describe('runtime row', () => {
+  it('carries the version and licence a runtime names, none for an html folder', () => {
+    expect(buildRuntimeRow(heldRuntime())).toMatchObject({ version: '1.0.0', license: 'MIT' });
+    const html = heldRuntime({
+      runtime: runtimeInfo({ reference: 'html:widgets/mug', version: '', license: '' }),
+    });
+    expect(buildRuntimeRow(html)).toMatchObject({ version: null, license: null });
   });
 });
 

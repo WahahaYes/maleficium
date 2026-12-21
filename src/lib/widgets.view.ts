@@ -186,8 +186,10 @@ export interface RuntimeRow {
   /** `<name>@<major>` or `html:<folder>`, the key the user approves or revokes. */
   ref: string;
   title: string;
-  version: string;
-  license: string;
+  /** The version the runtime names; null when it names none. */
+  version: string | null;
+  /** The licence the runtime names; null when it names none. */
+  license: string | null;
   digest: string;
   /** `runtimes/<ref>` or the html folder, inside the project. */
   path: string;
@@ -228,8 +230,8 @@ export function buildRuntimeRow(s: WidgetApprovalStatus): RuntimeRow {
   return {
     ref: info.reference,
     title: info.title,
-    version: info.version,
-    license: info.license,
+    version: info.version || null,
+    license: info.license || null,
     digest: s.digest,
     path: s.path,
     widgets: info.widgets,
