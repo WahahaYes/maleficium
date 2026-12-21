@@ -226,6 +226,25 @@ pub struct Widget {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<WidgetBind>>", optional)]
     pub binds: Vec<WidgetBind>,
+    /// Where its macro ends in the source; app-side only.
+    #[serde(skip)]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub at: Option<WidgetAt>,
+    /// The `poster=` path it gave that named no file (it was left out of
+    /// the PDF); app-side only.
+    #[serde(skip)]
+    #[schemars(skip)]
+    #[ts(skip)]
+    pub lost_poster: Option<String>,
+}
+
+/// A widget's source position: the 1-based line where its macro ends, in
+/// `file`, a path from the main file's folder (`None`: the main file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetAt {
+    pub file: Option<Utf8UnixPathBuf>,
+    pub line: u32,
 }
 
 impl Widget {
@@ -626,6 +645,45 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             r.line_width = Some(pt);
             continue;
         }
+        if f[0] == "at" {
+            // `at|<id>|<line>|<file>`: where the widget's macro ends, after
+            // its widget line; the file is the rest of the record, empty for
+            // the main file.
+            let mut r = line.splitn(4, '|').skip(1);
+            let (Some(id), Some(at), Some(file)) = (r.next(), r.next(), r.next()) else {
+                return Err(format!(
+                    "widget sidecar line {n}: an at record names a widget, a line and a file"
+                ));
+            };
+            let Ok(at) = at.parse::<u32>() else {
+                return Err(format!(
+                    "widget sidecar line {n}: `{at}` is not a line number"
+                ));
+            };
+            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                format!("widget sidecar line {n}: position of unknown widget `{id}`")
+            })?;
+            r.at = Some(WidgetAt {
+                file: opt(file).map(Utf8UnixPathBuf::from),
+                line: at,
+            });
+            continue;
+        }
+        if f[0] == "noposter" {
+            // `noposter|<id>|<path>`: a poster= that named no file, after its
+            // widget line; the path is the rest of the record.
+            let mut r = line.splitn(3, '|').skip(1);
+            let (Some(id), Some(path)) = (r.next(), r.next()) else {
+                return Err(format!(
+                    "widget sidecar line {n}: a noposter record names a widget and a path"
+                ));
+            };
+            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                format!("widget sidecar line {n}: lost poster of unknown widget `{id}`")
+            })?;
+            r.lost_poster = Some(path.to_string());
+            continue;
+        }
         if f[0] == "float" {
             // `float|<id>|<label>|<figure>`: the float's \label came after the
             // widget (image, then caption), so its widget line recorded them
@@ -736,6 +794,8 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             plate: None,
             line_width: None,
             binds: Vec::new(),
+            at: None,
+            lost_poster: None,
         };
         if kind == WidgetType::Custom {
             check_custom(&record)?;

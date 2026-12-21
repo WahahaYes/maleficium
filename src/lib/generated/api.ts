@@ -80,19 +80,11 @@ fetched: number,
  */
 fetchFailed: number, };
 
-export type PosterCause = "timeout" | "blank" | "no-display" | "crashed" | "updated" | "invalid";
-
-export type PosterFailure = { widget: string, cause: PosterCause, };
-
 export type PapersNotes = { 
 /**
  * The custom runtimes the paper uses that wait for the user's approval.
  */
-approvals: Array<ApprovalRequired>, 
-/**
- * The widgets whose poster failed to render after the last run.
- */
-postersFailed: Array<PosterFailure>, };
+approvals: Array<ApprovalRequired>, };
 
 export type CompileOutcome = { 
 /**
@@ -359,7 +351,7 @@ export type ExportPreviewParams = { rootId: string, mainRel: string, open: boole
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "live-equation";
+export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "live-equation" | "placeholder-poster";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 

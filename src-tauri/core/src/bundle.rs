@@ -152,6 +152,10 @@ pub enum BundleWarningKind {
     /// The article's live equations or document params and the sidecar
     /// disagree; those values show `?` or stay as converted, and static.
     LiveEquation,
+    /// A widget has no poster of its own or rendered, or its `poster=` file
+    /// is gone since the compile: it exports with its area of the PDF as its
+    /// poster. Never refused.
+    PlaceholderPoster,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -1167,8 +1171,16 @@ fn plan_widget(
     // A runtime whose poster is its typeset area ignores `poster=`.
     let crops =
         runtime_manifest(p, w)?.is_some_and(|m| m.poster == crate::runtimes::PosterStrategy::Crop);
-    match source {
+    // A poster= file gone since the compile: the PDF still shows it, so the
+    // crop below exports it.
+    let gone = match &source {
         PosterSource::Explicit(rel) if !crops => {
+            (!p.root.join(p.main_dir_rel.join(rel).as_str()).exists()).then(|| rel.clone())
+        }
+        _ => None,
+    };
+    match source {
+        PosterSource::Explicit(rel) if !crops && gone.is_none() => {
             p.add_local(poster_key.clone(), &id, &rel, inline_opt)?
         }
         PosterSource::Cached(png) => {
@@ -1179,10 +1191,24 @@ fn plan_widget(
             p.add_local(poster_key.clone(), &id, &rel.to_string_lossy(), inline_opt)?
         }
         _ => {
-            if w.kind == WidgetType::Custom
+            if let Some(rel) = &gone {
+                p.warn(
+                    BundleWarningKind::PlaceholderPoster,
+                    format!(
+                        "widget {id}: poster= file {rel} is gone; it exports with its poster cropped from the PDF"
+                    ),
+                );
+            } else if w.kind == WidgetType::Custom
                 && let Some(msg) = stale_custom_poster(p, w)
             {
                 p.warn(BundleWarningKind::RuntimeDigestChanged, msg);
+            } else if !crops {
+                p.warn(
+                    BundleWarningKind::PlaceholderPoster,
+                    format!(
+                        "widget {id} exports with a placeholder poster: give it poster=, or compile with its poster rendered"
+                    ),
+                );
             }
             let png = crate::raster::crop_png(pdf, w.page, &w.rect)
                 .map_err(|e| format!("widget {id}: {e}"))?;

@@ -71,7 +71,9 @@ fn prepared(
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
-        cache::Keyed::Unrendered => Err(format!("{widget}: the cache keys no poster to render")),
+        cache::Keyed::Cropped | cache::Keyed::NeedsPoster(_) => {
+            Err(format!("{widget}: the cache keys no poster to render"))
+        }
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
         }
@@ -105,6 +107,7 @@ fn a_model_job_carries_its_camera_size_sources_theme_and_policy() {
     assert_eq!(job.size, (320, 240));
     assert!(job.exact);
     assert_eq!(job.timeout_ms, DEFAULT_TIMEOUT_MS);
+    assert_eq!(job.bridge, PosterBridge::Required);
     assert_eq!(job.key, "k");
     let o = &wire(&job)["options"];
     assert_eq!(o["camera"], "1 0 0 0 0 1 0 0 0 0 1 0 0 0 3 1");
@@ -248,6 +251,7 @@ fn test_job(exact: bool) -> PosterJob {
         exact,
         moment: None,
         pair: None,
+        bridge: PosterBridge::Required,
         timeout_ms: 1000,
     }
 }
@@ -375,6 +379,8 @@ fn widget(poster: Option<&str>) -> Widget {
         },
         plate: None,
         line_width: None,
+        at: None,
+        lost_poster: None,
         binds: Vec::new(),
     }
 }
@@ -554,6 +560,11 @@ fn an_approved_html_folder_runs_the_bytes_that_were_approved() {
     assert_eq!(wire(j)["widgetId"], "fig-demo");
     assert!(j.sources.is_empty() && !j.exact);
     assert_eq!(j.pair, None, "an html folder renders once");
+    assert_eq!(
+        j.bridge,
+        PosterBridge::Optional,
+        "a folder that never says ready ends its render once it loads"
+    );
     assert_eq!(j.timeout_ms, CUSTOM_TIMEOUT_MS);
 }
 
@@ -874,6 +885,11 @@ fn an_approved_runtime_proposes_the_judged_bytes_in_both_modes() {
         vec![("data".to_string(), GRID.as_bytes().to_vec())]
     );
     assert!(!light.exact);
+    assert_eq!(
+        light.bridge,
+        PosterBridge::Required,
+        "a package answers the bridge"
+    );
     assert_eq!(light.timeout_ms, CUSTOM_TIMEOUT_MS);
 
     // Its poster strategy works as a built-in's: `author` renders the

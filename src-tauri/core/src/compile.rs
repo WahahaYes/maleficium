@@ -595,7 +595,7 @@ fn sequence(
     } else {
         engine(on_line)
     };
-    let mut posters_failed = Vec::new();
+    let mut no_posters = Vec::new();
     if matches!(&compiled, Ok(c) if c.status == JobStatus::Success) && !off() {
         let p = papers::prepare(
             cx,
@@ -605,7 +605,7 @@ fn sequence(
             cancel,
             &mut |t| on_line(&status(t)),
         );
-        posters_failed = p.failed;
+        no_posters = p.no_posters;
         if p.rerun == Rerun::Yes && !off() {
             compiled = engine(on_line);
         }
@@ -626,11 +626,15 @@ fn sequence(
                 .as_ref()
                 .map(|p| papers::finished(cx, root_id, main_rel, p, &mut |t| on_line(&status(t))))
                 .unwrap_or_default(),
-            posters_failed,
         };
     }
     match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX, paper.as_ref()) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
+        Err(e) => on_line(&status(format!("diagnostics: {e}"))),
+    }
+    // The widgets the last poster pass left with a placeholder warn.
+    match crate::structure::placed(cx, root_id, main_rel, paper.as_ref(), no_posters) {
+        Ok(d) => outcome.diagnostics.extend(d),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     outcome
@@ -1301,10 +1305,39 @@ mod tests {
             "the chart's key moved: one rerun"
         );
         assert!(
-            outcome.papers.posters_failed.is_empty(),
-            "{:?}",
-            outcome.papers
+            !outcome
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("has no poster")),
+            "every poster exists: no placeholder warns {:?}",
+            outcome.diagnostics
         );
+    }
+
+    /// A poster that fails to render leaves the compile green and warns on
+    /// its widget that the PDF shows a placeholder.
+    #[test]
+    fn a_poster_that_fails_to_render_warns_on_its_widget() {
+        let cx = &fake_core();
+        let script = concat!(
+            r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "copy": "next.mfw"}}]}"#,
+            "\n",
+            r#"{"render-posters": [{"error": "boom"}, {"error": "boom"}]}"#,
+        );
+        let (id, root, _) = poster_project(cx, "no-poster", script);
+        std::fs::write(root.join("next.mfw"), auto_sidecar()).unwrap();
+        let outcome = compile(cx, &id).compiled();
+        assert_eq!(outcome.status, JobStatus::Success, "{outcome:?}");
+        let warned: Vec<&str> = outcome
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == maleficium_structure::Severity::Warning)
+            .map(|d| d.message.as_str())
+            .collect();
+        for w in ["fig-mesh", "fig-chart"] {
+            let want = format!("widget {w} has no poster: boom; the PDF shows a placeholder");
+            assert!(warned.contains(&want.as_str()), "{warned:?}");
+        }
     }
 
     /// A core whose engine is the fake: each project's `fake-engine.jsonl`

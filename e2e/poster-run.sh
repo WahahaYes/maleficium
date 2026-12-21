@@ -14,14 +14,19 @@
 # agent, and no map entry until its runtime html:widgets/probe is approved
 # in the app data store (as the desktop's decision writes it); approved, its
 # magenta poster is rendered and mapped; edited, it asks again and its
-# cached poster is unmapped. With no display and the cache cleared, a
-# compile's poster lines carry the child's desktop-session text and nothing
-# is mapped. The project is untouched outside .maleficium.
+# cached poster is unmapped. A plain folder that never speaks the bridge,
+# approved, gets no poster as soon as its frame has loaded. With
+# no display and the cache cleared, a compile's poster lines carry the
+# child's desktop-session text and nothing is mapped. The project is
+# untouched outside .maleficium.
 #
 # The poster child itself (`maleficium --render-posters --webview-dir
 # <dir>`, one JSON job per stdin line, one reply per stdout line): a job
-# renders its document's snapshot; the hang@1 test runtime is killed at its
-# job's time limit, its web process is gone, and the next job still renders;
+# renders its document's snapshot; an optional-bridge job whose page never
+# says ready ends with no poster once it loads, and one that does follows
+# the bridge;
+# the hang@1 test runtime is killed at its job's time limit, its web
+# process is gone, and the next job still renders;
 # only a job with a moment turns hardware acceleration off in its window;
 # a document with preconnect links opens no TCP connection (LinkPreconnect
 # is off in every render window); the child exits 0 at end of input; with
@@ -76,6 +81,11 @@ parent.postMessage({ mfw: 1, type: "ready" }, "*");
 JS
 sed -i 's|^\\interactiveruntime\[runtime=table@1|\\interactive[height=3cm, id=html-probe, alt={Probe widget}]{widgets/probe/}\n\n\\interactiveruntime[runtime=table@1|' "$SCRATCH/proj/posters.tex"
 grep -q "id=html-probe" "$SCRATCH/proj/posters.tex" || fail "cannot add the probe widget"
+# The plain folder: a green page with no script, which never speaks the bridge.
+mkdir -p "$SCRATCH/proj/widgets/plain"
+echo '<!doctype html><html><body style="margin:0;background:#00ff00"></body></html>' > "$SCRATCH/proj/widgets/plain/index.html"
+sed -i 's|^\\interactiveruntime\[runtime=table@1|\\interactive[height=3cm, id=html-plain, alt={Plain widget}]{widgets/plain/}\n\n\\interactiveruntime[runtime=table@1|' "$SCRATCH/proj/posters.tex"
+grep -q "id=html-plain" "$SCRATCH/proj/posters.tex" || fail "cannot add the plain widget"
 
 # A private display: the renderer's window is never shown, but GTK needs one.
 exec 3< <(Xvfb -displayfd 1 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null & echo "pid $!")
@@ -326,12 +336,13 @@ def asked(runtime):
     return [dict(e["event"], actor=e.get("actor")) for e in events
             if (e.get("event") or {}).get("action") == "runtime.approval-required"
             and e["event"].get("runtime") == runtime]
-def approve(digest, runtime="html:widgets/probe"):
-    """The decision the desktop's Approve writes (MCP and the poster child cannot)."""
+def approve(digests):
+    """The decisions the desktop's Approve writes (MCP and the poster child
+    cannot), runtime -> digest."""
     os.makedirs(store_dir, exist_ok=True)
     json.dump({"format": 2, "root": REAL, "autoApprove": False, "runtimes": {runtime: {
         "decision": "approved", "digest": digest, "origins": {}, "files": {},
-        "decidedAt": 1}}}, open(os.path.join(store_dir, "store.json"), "w"))
+        "decidedAt": 1} for runtime, digest in digests.items()}}, open(os.path.join(store_dir, "store.json"), "w"))
 MAGENTA = (255, 0, 255)
 
 check("compile: the unapproved probe gets an approval_required line, not a render",
@@ -344,7 +355,8 @@ check("...and is logged for the app with the digest to approve",
       len(DIGEST) == 64 and first[-1].get("widgets") == ["html-probe"], str(first)[:300])
 check("...as asked by the agent", first and first[-1].get("actor") == "agent", str(first[-1:]))
 
-approve(DIGEST)
+plain_asked = asked("html:widgets/plain")
+approve({"html:widgets/probe": DIGEST, "html:widgets/plain": plain_asked[-1].get("digest", "") if plain_asked else ""})
 rec = compile_lines()
 lines = poster_lines(rec)
 check("compile: the approved probe is rendered",
@@ -353,6 +365,10 @@ check("compile: the approved probe is rendered",
 probe = mapped().get("html-probe", "")
 check("...mapped, its poster the probe's magenta snapshot",
       os.path.isfile(probe) and (png_info(probe) or [0] * 5)[4][:3] == MAGENTA, probe)
+check("compile: the approved plain folder, which never says ready, gets no poster once it loads",
+      any(l.startswith("poster html-plain: ") and "does not answer the bridge" in l for l in lines)
+      and not any(l.startswith("poster html-plain: rendered") for l in lines), str(lines)[:400])
+check("...and no map entry: it keeps its placeholder", "html-plain" not in mapped())
 
 js = os.path.join(ROOT, "widgets/probe/probe.js")
 orig = open(js).read()
@@ -400,8 +416,8 @@ def child(env=None):
     return subprocess.Popen([os.environ["APP_BIN"], "--render-posters", "--webview-dir", WEBVIEW],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(APP_LOG, "a"),
                             text=True, env=env)
-def job(widget, document, moment=None, timeout_ms=20000):
-    return {"widget": widget, "key": "0" * 64, "document": document,
+def job(widget, document, moment=None, timeout_ms=20000, bridge="required"):
+    return {"widget": widget, "key": "0" * 64, "document": document, "bridge": bridge,
             "init": {"type": "init", "protocol": 1, "widgetId": widget, "runtime": "test@1", "alt": "a",
                      "options": {}, "theme": {"mode": "light", "tokens": {}}, "sources": {}},
             "sources": [], "size": [64, 48], "exact": False, "moment": moment, "pair": None,
@@ -443,6 +459,18 @@ r, _ = send(app, job("probe", PROBE), "child-again.png")
 check("child: the next job still renders after a kill", magenta("child-again.png"), str(r)[:300])
 r, _ = send(app, job("seek", PROBE, moment=1.0), "child-seek.png")
 check("child: a job with a moment renders", magenta("child-seek.png"), str(r)[:300])
+PLAIN = open(os.path.join(ROOT, "widgets/plain/index.html")).read()
+r, took = send(app, job("plain", PLAIN, bridge="optional"))
+check("child: an optional-bridge job that never says ready ends with no poster once its frame loads",
+      error(r)[0] == "no-bridge" and "does not answer the bridge" in error(r)[1] and took < 5,
+      str((r, round(took, 2)))[:300])
+r, _ = send(app, job("framed-probe", PROBE, bridge="optional"), "child-framed-probe.png")
+check("...and one that says ready follows the bridge", magenta("child-framed-probe.png"), str(r)[:300])
+ONLOAD = PROBE.replace('parent.postMessage({ mfw: 1, type: "ready" }, "*");',
+                       'addEventListener("load", function () { parent.postMessage({ mfw: 1, type: "ready" }, "*"); });')
+r, _ = send(app, job("onload-probe", ONLOAD, bridge="optional"), "child-onload-probe.png")
+check("...and one that says ready from its own load handler still renders",
+      ONLOAD != PROBE and magenta("child-onload-probe.png"), str(r)[:300])
 
 # The preconnect probe: markup asking the engine to preconnect to a loopback
 # listener (static links, as a hostile widget would write them, plus one made
@@ -483,7 +511,7 @@ log_lines = open(APP_LOG).read().splitlines()
 hw = [l for l in log_lines if l.startswith("hardware acceleration off in poster-")]
 windows = [l for l in log_lines if l.startswith("speculative loading off in poster-")]
 check("child: hardware acceleration is off in the moment job's window and no other",
-      len(hw) == 1 and len(windows) == 5, str((len(hw), len(windows))))
+      len(hw) == 1 and len(windows) == 8, str((len(hw), len(windows))))
 check("child: every render window reports LinkPreconnect off",
       windows and all("LinkPreconnect," in l for l in windows), str(windows[:2]))
 

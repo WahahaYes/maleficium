@@ -497,18 +497,9 @@ fn a_failed_render_does_not_ask_for_another_compile() {
     );
     let (done, lines) = pass(cx, &id);
     assert_eq!((done.rendered, done.map_changed), (0, false));
-    let causes: Vec<(&str, PosterCause)> = done
-        .failed
-        .iter()
-        .map(|f| (f.widget.as_str(), f.cause))
-        .collect();
-    assert_eq!(
-        causes,
-        [
-            ("fig-mesh", PosterCause::Crashed),
-            ("fig-chart", PosterCause::Crashed)
-        ]
-    );
+    let failed: Vec<&str> = done.failed.iter().map(|f| f.widget.as_str()).collect();
+    assert_eq!(failed, ["fig-mesh", "fig-chart"]);
+    assert_eq!(done.failed[0].why, "boom", "the widget prefix is dropped");
     assert!(lines.iter().any(|l| l.ends_with("boom")), "{lines:?}");
     assert!(
         lines.iter().any(|l| l.contains("cannot read")),
@@ -609,11 +600,20 @@ fn cached_poster_names_the_file_only_once_it_exists() {
 fn without_a_poster_exe_posters_stay_placeholders() {
     let cx = &Core::default();
     let (id, root) = project(cx, "noproc");
-    let lines = run_before(cx, &id);
+    let (done, lines) = pass(cx, &id);
     assert!(
         lines.iter().any(|l| l
             == "posters: 2 not rendered: no poster renderer beside this program; placeholders stay"),
         "{lines:?}"
+    );
+    assert!(
+        done.failed.len() == 2
+            && done
+                .failed
+                .iter()
+                .all(|f| f.why == "no poster renderer beside this program"),
+        "each widget left with a placeholder says why: {:?}",
+        done.failed
     );
     assert!(parse_map(&std::fs::read_to_string(Cache::at(&root).map("main")).unwrap()).is_empty());
 }

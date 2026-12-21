@@ -6,15 +6,17 @@
 //! puts the runtime document (with its widget policy) into a sandboxed
 //! `srcdoc` frame and speaks bridge protocol 1 to it unchanged: `ready`,
 //! then `init` with the source bytes, then on `status loaded` a
-//! `snapshot-request`; the `snapshot` reply goes back over the scheme. The
-//! scheme answers only the window that owns a live job, so nothing else can
-//! read a job's sources or post its result. The core decides everything
+//! `snapshot-request`; the `snapshot` reply goes back over the scheme. An
+//! html folder need not speak the bridge: if it has not sent `ready` once
+//! its frame has loaded, the host reports `unanswered` and the job ends at
+//! once with no poster. The scheme answers only the window that owns a live
+//! job, so nothing else can read a job's sources or post its result. The core decides everything
 //! about the job (`maleficium_core::widgets::poster`); this module only runs
 //! it. Speculative loading is off in the window before the host loads
 //! (`crate::speculative`). On Linux and Windows each window keeps its
 //! webview data in the folder the parent named (`--webview-dir`).
 
-use maleficium_core::widgets::poster::{PosterCause, PosterError, PosterJob};
+use maleficium_core::widgets::poster::{PosterBridge, PosterCause, PosterError, PosterJob};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,13 +33,14 @@ const LABEL_PREFIX: &str = "poster-";
 /// The largest result body accepted (a data URL under 8 MiB, or a message).
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
-/// The host page. `__W__` and `__H__` are the frame's CSS pixel size.
+/// The host page. `__W__` and `__H__` are the frame's CSS pixel size,
+/// `__OPTIONAL__` whether the runtime may leave the bridge unanswered.
 const HOST: &str = include_str!("poster/host.html");
 
 struct Slot {
     job: Arc<PosterJob>,
     host: String,
-    done: Sender<Result<String, String>>,
+    done: Sender<Result<String, PosterError>>,
     /// How far the bridge got, as the host page reports it.
     stage: Stage,
 }
@@ -144,13 +147,27 @@ pub fn protocol<R: Runtime>(
             }
             reply(204, "text/plain", Vec::new())
         }
+        (true, "/unanswered") if slot.job.bridge == PosterBridge::Optional => {
+            // necro-allow rust/swallowed-error: the receiver goes away once render timed out and returned; a late answer then has no one to hear it
+            let _ = slot.done.send(Err(PosterError::new(
+                PosterCause::NoBridge,
+                format!(
+                    "widget {}: {} does not answer the bridge (docs/RUNTIMES.md, Bridge messages); give it poster=, or answer the bridge, for a rendered poster",
+                    slot.job.widget, slot.job.init.runtime
+                ),
+            )));
+            reply(204, "text/plain", Vec::new())
+        }
         (true, "/done" | "/fail") if req.body().len() <= MAX_BODY => {
             let text = String::from_utf8_lossy(req.body()).into_owned();
             // necro-allow rust/swallowed-error: the receiver goes away once render timed out and returned; a late answer then has no one to hear it
             let _ = slot.done.send(if path == "/done" {
                 Ok(text)
             } else {
-                Err(format!("widget {}: {text}", slot.job.widget))
+                Err(PosterError::new(
+                    PosterCause::Crashed,
+                    format!("widget {}: {text}", slot.job.widget),
+                ))
             });
             reply(204, "text/plain", Vec::new())
         }
@@ -209,7 +226,15 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
     let (w, h) = job.size;
     let host = HOST
         .replace("__W__", &w.to_string())
-        .replace("__H__", &h.to_string());
+        .replace("__H__", &h.to_string())
+        .replace(
+            "__OPTIONAL__",
+            if job.bridge == PosterBridge::Optional {
+                "true"
+            } else {
+                "false"
+            },
+        );
     let timeout = std::time::Duration::from_millis(job.timeout_ms);
     let seek = job.moment.is_some();
     let widget = job.widget.clone();
@@ -258,8 +283,8 @@ pub fn render<R: Runtime>(app: &AppHandle<R>, job: Arc<PosterJob>) -> Result<Str
                     format!("widget {widget}: cannot load the poster host: {e}"),
                 )),
                 Ok(()) => match rx.recv_timeout(timeout) {
-                    // The runtime reported an error instead of a snapshot.
-                    Ok(r) => r.map_err(|e| PosterError::new(PosterCause::Crashed, e)),
+                    // The snapshot, or why there is none.
+                    Ok(r) => r,
                     Err(_) => {
                         let stage = renders
                             .slots

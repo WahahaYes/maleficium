@@ -7,7 +7,6 @@ use crate::Core;
 use crate::proc::CancelToken;
 use crate::widget_approval::ApprovalRequired;
 use crate::widgets::Paper;
-use crate::widgets::poster::PosterFailure;
 use crate::widgets::poster::cache;
 use maleficium_structure::Severity;
 use typed_path::Utf8UnixPath;
@@ -33,8 +32,9 @@ pub enum Rerun {
 pub struct Prepared {
     /// Always [`Rerun::No`] before the first run.
     pub rerun: Rerun,
-    /// The widgets whose render gave no poster.
-    pub failed: Vec<PosterFailure>,
+    /// A warning for each widget the pass left with a placeholder (not
+    /// those waiting for approval, which [`finished`] reports).
+    pub no_posters: Vec<WidgetDiagnostic>,
 }
 
 /// What a finished compile tells its caller about the paper.
@@ -43,11 +43,9 @@ pub struct Prepared {
 pub struct PapersNotes {
     /// The custom runtimes the paper uses that wait for the user's approval.
     pub approvals: Vec<ApprovalRequired>,
-    /// The widgets whose poster failed to render after the last run.
-    pub posters_failed: Vec<PosterFailure>,
 }
 
-/// What the export would refuse about one widget.
+/// What the export would refuse, or the compile warns of, about one widget.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetDiagnostic {
     pub widget: String,
@@ -73,10 +71,19 @@ pub fn prepare(
         Pass::AfterSuccess if done.rendered > 0 || done.map_changed => Rerun::Yes,
         Pass::AfterSuccess | Pass::BeforeFirst => Rerun::No,
     };
-    Prepared {
-        rerun,
-        failed: done.failed,
-    }
+    let no_posters = done
+        .failed
+        .into_iter()
+        .map(|n| WidgetDiagnostic {
+            message: format!(
+                "widget {} has no poster: {}; the PDF shows a placeholder",
+                n.widget, n.why
+            ),
+            widget: n.widget,
+            severity: Severity::Warning,
+        })
+        .collect();
+    Prepared { rerun, no_posters }
 }
 
 /// After the last successful run: rewrites the map from the new widget list,
@@ -94,13 +101,21 @@ pub fn finished(
 }
 
 /// What the export would refuse about the compiled paper's widgets (their
-/// sources and options) and about who owns a document param.
+/// sources and options) and about who owns a document param, as errors; a
+/// `poster=` that named no file, as a warning.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     paper: &Paper,
 ) -> Vec<WidgetDiagnostic> {
+    let lost = paper.widgets.iter().filter_map(|w| {
+        w.lost_poster.as_ref().map(|path| WidgetDiagnostic {
+            widget: w.id.clone(),
+            message: format!("widget {}: poster= file not found: {path}", w.id),
+            severity: Severity::Warning,
+        })
+    });
     crate::bundle::check_compiled(cx, root_id, main_rel, paper)
         .into_iter()
         .chain(crate::param_owners::check_compiled(cx, root_id, paper))
@@ -109,5 +124,6 @@ pub fn diagnostics(
             message,
             severity: Severity::Error,
         })
+        .chain(lost)
         .collect()
 }

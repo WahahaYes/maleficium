@@ -81,7 +81,9 @@ Keys are matched by value, so give the widgets' data one shared key field. The P
 
 ## Posters
 
-In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, custom runtimes and your own HTML). A video needs `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused and leaves a placeholder; H.264 MP4 renders on every platform.
+In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, custom runtimes and your own HTML that answers the bridge). A video takes its poster from `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused; H.264 MP4 renders on every platform.
+
+A widget with no poster never stops the compile or the export. The PDF shows a placeholder in its place, and the compile warns on the widget's line with the reason: a render that failed or timed out, HTML that does not answer the bridge, or no poster renderer beside the program. A `poster=` file that does not exist warns `poster= file not found` on its widget, even when a rendered poster takes its place. A widget whose runtime waits for approval is reported as waiting, as before. An export of such a widget uses the placeholder as its poster and warns `placeholder-poster`, as does one whose `poster=` file was deleted after the compile (its poster is then cropped from the PDF).
 
 Rendered posters are cached in `.maleficium/` beside your main file. It is safe to delete. Commit it if the paper should compile with its posters without Maleficium.
 

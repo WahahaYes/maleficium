@@ -24,7 +24,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## HTML folders
 
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and is shown once its frame has loaded.
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and the reader shows it once its frame has loaded. Its PDF poster is its widget's `poster=`, or the snapshot it answers over the bridge; a folder that answers must send `ready` by the time its frame has loaded (from its own `load` handler at the latest), and one that has not gets a placeholder.
 
 ## runtime.json
 
@@ -140,7 +140,7 @@ Every widget may compile WebAssembly: the one widget policy carries `'wasm-unsaf
 
 ## Proposed posters
 
-An explicit `poster=` always wins. Without one, an approved runtime may propose its poster. During compile the app folds the runtime as an export would and renders it twice, once per colour mode, by sending `snapshot-request`. Both snapshots must be non-blank PNGs that differ (proof the runtime answers the theme); the light one becomes the poster. If the runtime is not approved, either snapshot fails, the pair matches, or it does not answer within the time limit, nothing is written and the PDF shows a placeholder.
+An explicit `poster=` always wins. Without one, an approved runtime may propose its poster. During compile the app folds the runtime as an export would and renders it twice, once per colour mode, by sending `snapshot-request`. Both snapshots must be non-blank PNGs that differ (proof the runtime answers the theme); the light one becomes the poster. If the runtime is not approved, either snapshot fails, the pair matches, or it does not answer within the time limit, nothing is written, the PDF shows a placeholder, and the compile warns on the widget (a runtime waiting for approval is reported as waiting instead). An export of a widget with no poster uses the placeholder and warns `placeholder-poster`; it is never refused.
 
 Proposed posters are cached by the runtime's digest, its bound sources and options, and the theme. Any change to these renders a new poster on the next compile. If an export finds a poster made for an older runtime digest, it uses the placeholder and warns with `runtime-digest-changed`.
 

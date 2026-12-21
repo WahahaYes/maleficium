@@ -522,8 +522,6 @@ pub fn typescript() -> String {
         JobStarted::decl(&cfg),
         crate::compile::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
-        crate::widgets::poster::PosterCause::decl(&cfg),
-        crate::widgets::poster::PosterFailure::decl(&cfg),
         crate::papers::PapersNotes::decl(&cfg),
         crate::compile::CompileOutcome::decl(&cfg),
         crate::compile::ExportOutcome::decl(&cfg),

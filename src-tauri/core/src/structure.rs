@@ -482,16 +482,7 @@ pub fn diagnostics(
     let refusals = paper
         .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
         .unwrap_or_default();
-    if !refusals.is_empty() {
-        let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
-        diagnostics.extend(refusals.into_iter().map(|w| ms::Diagnostic {
-            path: Some(main.clone()),
-            line: widget_line(&tex, &w.widget),
-            message: w.message,
-            severity: w.severity,
-            external: false,
-        }));
-    }
+    diagnostics.extend(placed(cx, root_id, main_rel, paper, refusals)?);
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
     Ok(Diagnostics {
@@ -505,18 +496,43 @@ pub fn diagnostics(
     })
 }
 
-/// The 1-based line of the main file that gives widget `id` its `id=`, or
-/// 0 when another file does.
-fn widget_line(tex: &str, id: &str) -> u32 {
-    let key = format!("id={id}");
-    tex.lines()
-        .position(|l| {
-            l.match_indices(&key).any(|(at, _)| {
-                !l[at + key.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
-            })
+/// Widget diagnostics as diagnostics of their widgets' source: the line
+/// where the widget's macro ends, in the file the paper's widget list
+/// records. A widget the list lacks goes on the main file's first line.
+pub(crate) fn placed(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    paper: Option<&crate::widgets::Paper>,
+    of_widgets: Vec<crate::papers::WidgetDiagnostic>,
+) -> Result<Vec<ms::Diagnostic>, String> {
+    if of_widgets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = super::fs::session_root(cx, root_id)?;
+    let o = super::outputs_of(cx, root_id, main_rel)?;
+    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?;
+    let at = |id: &str| {
+        let at = paper?.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
+        let path = match &at.file {
+            None => main.clone(),
+            Some(f) => super::fs::rel_to(&root, &o.dir.join(f.as_str())).ok()?,
+        };
+        Some((path, at.line))
+    };
+    Ok(of_widgets
+        .into_iter()
+        .map(|w| {
+            let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
+            ms::Diagnostic {
+                path: Some(path),
+                line,
+                message: w.message,
+                severity: w.severity,
+                external: false,
+            }
         })
-        .and_then(|n| u32::try_from(n + 1).ok())
-        .unwrap_or(0)
+        .collect())
 }
 
 /// The warnings only TeX's transcript carries (undefined references and
