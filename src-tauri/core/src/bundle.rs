@@ -152,6 +152,9 @@ pub enum BundleWarningKind {
     /// The article's live equations or document params and the sidecar
     /// disagree; those values show `?` or stay as converted, and static.
     LiveEquation,
+    /// A widget has no poster of its own or rendered: it exports with the
+    /// PDF's placeholder as its poster. Never refused.
+    PlaceholderPoster,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -1183,6 +1186,13 @@ fn plan_widget(
                 && let Some(msg) = stale_custom_poster(p, w)
             {
                 p.warn(BundleWarningKind::RuntimeDigestChanged, msg);
+            } else if !crops {
+                p.warn(
+                    BundleWarningKind::PlaceholderPoster,
+                    format!(
+                        "widget {id} exports with a placeholder poster: give it poster=, or compile with its poster rendered"
+                    ),
+                );
             }
             let png = crate::raster::crop_png(pdf, w.page, &w.rect)
                 .map_err(|e| format!("widget {id}: {e}"))?;

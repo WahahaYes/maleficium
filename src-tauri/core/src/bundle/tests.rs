@@ -149,6 +149,15 @@ fn island_json(html: &str, id: &str) -> Value {
     serde_json::from_str(&html[s..e]).unwrap()
 }
 
+/// The export's placeholder-poster warnings.
+fn placeholders(e: &BundleExported) -> Vec<&str> {
+    e.warnings
+        .iter()
+        .filter(|w| w.kind == BundleWarningKind::PlaceholderPoster)
+        .map(|w| w.message.as_str())
+        .collect()
+}
+
 fn kinds(e: &BundleExported) -> Vec<BundleWarningKind> {
     e.warnings.iter().map(|w| w.kind).collect()
 }
@@ -1820,7 +1829,11 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     std::fs::write(&manifest, text).unwrap();
     c.approve();
     let d = dest(&c.p, "remote");
-    c.export(&d, BundleProfile::SingleFile).unwrap();
+    let r = c.export(&d, BundleProfile::SingleFile).unwrap();
+    assert!(
+        placeholders(&r).is_empty(),
+        "a cropped poster is no placeholder"
+    );
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
     read_back(&m).unwrap();
     let heat = widget_json(&m, "fig-chart");
@@ -2959,6 +2972,16 @@ fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
     let heat = HEAT_LINE.replace("|figures/chart.png|", "||");
     let c = custom_project("rt-propose", &heat);
     c.approve();
+    // Before its poster renders, it exports with the placeholder and says so.
+    let r = c
+        .export(&dest(&c.p, "before"), BundleProfile::Folder)
+        .unwrap();
+    assert_eq!(
+        placeholders(&r),
+        [
+            "widget fig-chart exports with a placeholder poster: give it poster=, or compile with its poster rendered"
+        ]
+    );
     let light = pair_png([200, 10, 10], [10, 10, 200]);
     let dark = pair_png([10, 10, 200], [200, 10, 10]);
     let lines = propose(&c, &light, &dark);
@@ -2972,7 +2995,8 @@ fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
     let key = crate::widgets::poster::cache::map_key_for(&c.p.cx, &c.p.id, main_tex(), "fig-chart")
         .expect("the proposal is mapped");
     let d = dest(&c.p, "paper");
-    c.export(&d, BundleProfile::Folder).unwrap();
+    let r = c.export(&d, BundleProfile::Folder).unwrap();
+    assert!(placeholders(&r).is_empty(), "{:?}", r.warnings);
     let folder = PathBuf::from(&d);
     let m = manifest_of(&folder);
     read_back(&m).unwrap();
@@ -3026,6 +3050,10 @@ fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
         .map(|w| w.message.as_str())
         .collect();
     assert_eq!(stale.len(), 1, "{:?}", r.warnings);
+    assert!(
+        placeholders(&r).is_empty(),
+        "the stale warning says it once"
+    );
     assert!(
         stale[0].contains("older state of runtime heatmap@1"),
         "{}",
