@@ -140,7 +140,7 @@ Every widget may compile WebAssembly: the one widget policy carries `'wasm-unsaf
 
 ## Proposed posters
 
-An explicit `poster=` always wins. Without one, an approved runtime may propose its poster. During compile the app folds the runtime as an export would and renders it twice, once per colour mode, by sending `snapshot-request`. Both snapshots must be non-blank PNGs that differ (proof the runtime answers the theme); the light one becomes the poster. If the runtime is not approved, either snapshot fails, the pair matches, or it does not answer within the time limit, nothing is written and the PDF shows a placeholder.
+An explicit `poster=` always wins. Without one, an approved runtime may propose its poster. During compile the app folds the runtime as an export would and renders it twice, once per colour mode, by sending `snapshot-request`. Both snapshots must be non-blank PNGs that differ (proof the runtime answers the theme); the light one becomes the poster. If the runtime is not approved, either snapshot fails, the pair matches, or it does not answer within the time limit, nothing is written, the PDF shows a placeholder, and the compile warns on the widget (a runtime waiting for approval is reported as waiting instead). An export of a widget with no poster uses the placeholder and warns `placeholder-poster`; it is never refused.
 
 Proposed posters are cached by the runtime's digest, its bound sources and options, and the theme. Any change to these renders a new poster on the next compile. If an export finds a poster made for an older runtime digest, it uses the placeholder and warns with `runtime-digest-changed`.
 
