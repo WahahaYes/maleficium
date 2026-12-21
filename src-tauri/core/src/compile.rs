@@ -633,7 +633,7 @@ fn sequence(
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     // The widgets the last poster pass left with a placeholder warn.
-    match crate::structure::placed(cx, root_id, main_rel, no_posters) {
+    match crate::structure::placed(cx, root_id, main_rel, paper.as_ref(), no_posters) {
         Ok(d) => outcome.diagnostics.extend(d),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }

@@ -424,24 +424,30 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     check! {c, "only the video with no poster= at all warns of neither poster= nor at=", log.matches("A video with neither poster= nor at= has no poster").count() == 1, ""}
     let side = read(&out(cx, IP, "missing-poster.tex"), "mfw");
     check! {c, "a missing poster is left out of the sidecar", lines_of(&side, &["widget"]).iter().all(|l| l.split('|').nth(7) == Some("")), side}
-    let warned = |id: &str| {
-        r.diagnostics.iter().any(|d| {
+    // Each warning sits on its widget's line of the source, once.
+    let on = |start: &str, end: &str, file: &str, line: u32| {
+        let hits: Vec<_> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.starts_with(start) && d.message.ends_with(end))
+            .collect();
+        hits.len() == 1
+            && hits[0].line == line
+            && hits[0].path.as_ref().is_some_and(|p| p.as_str() == file)
+    };
+    let lost = |id: &str, path: &str, line: u32| {
+        on(
+            &format!("widget {id}: poster= file not found: {path}"),
+            path,
+            "missing-poster.tex",
+            line,
+        ) && !r.diagnostics.iter().any(|d| {
             d.message
                 .starts_with(&format!("widget {id} has no poster: "))
-                && d.message.ends_with("the PDF shows a placeholder")
         })
     };
-    let lost = |id: &str, path: &str| {
-        let message = format!("widget {id}: poster= file not found: {path}");
-        r.diagnostics
-            .iter()
-            .filter(|d| d.message == message)
-            .count()
-            == 1
-            && !warned(id)
-    };
-    check! {c, "a poster= naming no file warns once on its widget in the compile's diagnostics", lost("gone", "figures/gone.png") && lost("gone-rt", "figures/no-such.png"), r.diagnostics}
-    check! {c, "a widget left with a placeholder warns in the compile's diagnostics", warned("no-still"), r.diagnostics}
+    check! {c, "a poster= naming no file warns once on its widget in the compile's diagnostics", lost("gone", "figures/gone.png", 6) && lost("gone-rt", "figures/no-such.png", 8), r.diagnostics}
+    check! {c, "a widget left with a placeholder warns on its line of the file the paper inputs", on("widget no-still has no poster: ", "the PDF shows a placeholder", "parts/no-still.tex", 2), r.diagnostics}
 
     // A live equation warns of results undefined in a param's range or that
     // outgrow their static value; the widget list reads its records.

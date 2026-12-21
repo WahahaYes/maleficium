@@ -1279,6 +1279,12 @@
   % The line the widget sits in: the reader gives the author's width= as
   % this fraction of its column.
   \immediate\write\mfw@sidecar{line|\mfw@s@id|\the\linewidth}%
+  % Where its macro ends: the input line, and the file \input from the main
+  % file's folder (empty for the main file itself).
+  \immediate\write\mfw@sidecar{at|\mfw@s@id|\the\inputlineno|%
+    \detokenize\expandafter{\CurrentFilePath}%
+    \ifx\CurrentFilePath\empty\else/\fi
+    \detokenize\expandafter{\CurrentFile}}%
   % A poster= that named no file, which the app reports on the widget.
   \ifx\mfw@lostposter\empty\else
     \immediate\write\mfw@sidecar{noposter|\mfw@s@id|%
