@@ -1519,9 +1519,17 @@
   \IfFileExists{#1}{}{\PackageError{maleficium-interactive}%
     {File `#1' not found}{Put it in the project or fix the path.}}%
 }
-% A poster= given must exist; model, chart and custom-runtime widgets may
-% leave it out (theirs exists only once the user approved the runtime).
-\newcommand{\mfw@needposter}{\ifx\mfw@poster\empty\else\mfw@needfile{\mfw@poster}\fi}
+% A poster= naming no file warns and is left out: the pdf shows the
+% widget's rendered poster or its placeholder. A missing poster never
+% stops the compile.
+\newcommand{\mfw@needposter}{%
+  \ifx\mfw@poster\empty\else
+    \IfFileExists{\mfw@poster}{}{%
+      \PackageWarning{maleficium-interactive}%
+        {Poster `\mfw@poster' not found; it is left out, so the PDF shows a
+         placeholder unless the app renders a poster}%
+      \def\mfw@poster{}}%
+  \fi}
 % Canonicalize height/width through a length: \linewidth resolves, garbage
 % fails here, and the sidecar records unambiguous pt.
 \newcommand{\mfw@sizecanon}{%
@@ -1667,8 +1675,13 @@
   \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
   \mfw@params{at}{video}%
   \mfw@bi@options{loop,muted}{video}%
-  % Without at= the poster is the document's; with it, poster= is optional.
-  \ifx\mfw@p@at\empty\mfw@needfile{\mfw@poster}\else\mfw@needposter\fi
+  % Without at= the poster is the document's; with neither, a placeholder.
+  \mfw@needposter
+  \ifx\mfw@p@at\empty\ifx\mfw@poster\empty
+    \PackageWarning{maleficium-interactive}%
+      {A video with neither poster= nor at= has no poster; the PDF shows a
+       placeholder}%
+  \fi\fi
   \IfFileExists{#2}{%
     \def\mfw@vidsrc{#2}%
     \ifx\mfw@sha\empty\else\fi
@@ -1807,14 +1820,6 @@
     \fi
   \fi
 }
-% poster= is optional for \interactiveruntime: with none, the pdf shows
-% the runtime's proposed poster (once allowed and rendered) or a
-% placeholder. A given poster must exist.
-\newcommand{\mfw@rt@needposter}{%
-  \ifx\mfw@poster\empty\else
-    \mfw@needfile{\mfw@poster}%
-  \fi
-}
 % A vocabulary option: kept in \mfw@p@<key> (where the placeholder reads
 % size), checked, and recorded in the checked form.
 \newcommand{\mfw@rt@vocab}{%
@@ -1896,7 +1901,7 @@
 \newcommand{\mfw@rt@custom}[1]{%
   \def\mfw@type{custom}%
   \mfw@rt@checkref
-  \mfw@rt@needposter
+  \mfw@needposter
   \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
   \ifx\mfw@rt@v\empty
     \def\mfw@srcs{}%

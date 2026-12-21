@@ -38,7 +38,6 @@ const IP: &str = "ip";
 
 const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
-bad-missing.tex: not found
 bad-builtin-option.tex: table widgets take no option `zoom'
 bad-builtin-comma.tex: character `,' is not allowed in columns
 bad-origins.tex: framedomains= `http://a.example.org' is malformed
@@ -47,7 +46,6 @@ bad-size.tex: size= `large' is malformed
 bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
-bad-runtime-missing-file.tex: File `figures/no-such.png' not found
 bad-runtime-source.tex: sources= entry `figures/runtime-texture.png' must be role=path
 bad-runtime-role.tex: source role `Tex' must be a lowercase letter then up to 15 letters or digits, and not primary
 bad-runtime-role-primary.tex: source role `primary' must be a lowercase letter then up to 15 letters or digits, and not primary
@@ -74,11 +72,12 @@ bad-param.tex: camera";
 /// The papers that export, by stem; posters.tex (poster-run's paper) only
 /// compiles.
 const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
-    kit wasm params extends html-origins video";
+    kit wasm params extends html-origins video missing-poster";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
-runtime-noposter: runtime stl-viewer@1 is not installed";
+runtime-noposter: runtime stl-viewer@1 is not installed
+missing-poster: runtime stl-viewer@1 is not installed";
 
 /// The sample runtimes installed in the project, with the kit modules the
 /// kit paper has them list, and the paper approving each live one.
@@ -417,6 +416,23 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     }
     main_paper(c, cx);
 
+    // A poster= naming no file, and a video with neither poster= nor at=,
+    // warn and leave a placeholder; the compile goes on.
+    let (r, _) = &compiled["missing-poster.tex"];
+    let log = read(&out(cx, IP, "missing-poster.tex"), "log").replace('\n', "");
+    check! {c, "a poster= naming no file warns", log.contains("Poster `figures/gone.png' not found") && log.contains("Poster `figures/no-such.png' not found"), ""}
+    check! {c, "a video with neither poster= nor at= warns", log.contains("A video with neither poster= nor at= has no poster"), ""}
+    let side = read(&out(cx, IP, "missing-poster.tex"), "mfw");
+    check! {c, "a missing poster is left out of the sidecar", lines_of(&side, &["widget"]).iter().all(|l| l.split('|').nth(7) == Some("")), side}
+    let warned = |id: &str| {
+        r.diagnostics.iter().any(|d| {
+            d.message
+                .starts_with(&format!("widget {id} has no poster: "))
+                && d.message.ends_with("the PDF shows a placeholder")
+        })
+    };
+    check! {c, "each widget left with a placeholder warns in the compile's diagnostics", warned("gone") && warned("no-still"), r.diagnostics}
+
     // A live equation warns of results undefined in a param's range or that
     // outgrow their static value; the widget list reads its records.
     let log = read(&out(cx, IP, "liveeq.tex"), "log");
@@ -745,6 +761,20 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             warns.len() == want.len() && warns.iter().zip(&want).all(|(g, w)| g.contains(w));
         check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
+        if stem == "missing-poster" {
+            let placeholders: Vec<&str> = r
+                .iter()
+                .flat_map(|r| &r.warnings)
+                .filter(|w| w.kind == BundleWarningKind::PlaceholderPoster)
+                .map(|w| w.message.as_str())
+                .collect();
+            let each = ["gone", "gone-rt", "no-still"].iter().all(|id| {
+                placeholders.iter().any(|m| {
+                    m.starts_with(&format!("widget {id} exports with a placeholder poster"))
+                })
+            });
+            check! {c, format!("{rel}: {name} warns of each placeholder poster"), each, placeholders}
+        }
         check! {c, format!("{rel}: {name} converted placeholders and live equations join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
         // The anchors a host's build edits around: the policy first in head,
         // one title, and body opening on the one main.
