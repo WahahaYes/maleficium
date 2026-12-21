@@ -38,8 +38,7 @@
 //! [`super::jobs`]), so what runs is what was approved.
 
 use super::{
-    PosterCause, PosterError, PosterFailure, PosterJob, PosterReply, PosterSource, poster_source,
-    read_sources,
+    PosterCause, PosterError, PosterJob, PosterReply, PosterSource, poster_source, read_sources,
 };
 use crate::Core;
 use crate::bundle::fold;
@@ -243,9 +242,12 @@ pub(crate) enum Keyed {
     /// A custom widget whose runtime the user has not approved: no key, no
     /// poster.
     Approval(Box<ApprovalRequired>),
-    /// A custom widget whose runtime crops its poster from the PDF, or
-    /// takes it from the document and names no moment: nothing to render.
-    Unrendered,
+    /// A custom widget whose runtime crops its poster from the PDF: nothing
+    /// to render.
+    Cropped,
+    /// A custom widget whose runtime takes its poster from the document,
+    /// which gives none and names no moment: why it has no poster.
+    NeedsPoster(String),
 }
 
 /// `users` is [`widget_approval::runtime_users`] of the paper's widgets.
@@ -298,7 +300,12 @@ fn custom_keyed(
             .unwrap_or_else(|| format!("runtime {reference} is not valid"))
     })?;
     if !super::renders_poster(w, manifest) {
-        return Ok(Keyed::Unrendered);
+        return Ok(match super::unrendered(w, &reference, manifest) {
+            Err(why) if manifest.poster == crate::runtimes::PosterStrategy::Author => {
+                Keyed::NeedsPoster(why)
+            }
+            _ => Keyed::Cropped,
+        });
     }
     let key = custom_material(cx, root_id, main_rel, w, theme, &snap, manifest)?;
     Ok(Keyed::Key(key, Some(Box::new(snap))))
@@ -618,9 +625,32 @@ struct Wanted<'w> {
     judged: Option<Box<RuntimeSnapshot>>,
 }
 
-/// The widgets the cache provides for, and the runtimes that wait for the
-/// user's approval (their widgets get no poster and no map entry). `paper` is
-/// the compile's widget list and the theme its posters are keyed by.
+/// A widget the compile leaves with a placeholder, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoPoster {
+    pub(crate) widget: String,
+    pub(crate) why: String,
+}
+
+impl NoPoster {
+    /// `widget`'s placeholder for the reason `e`, which may start with
+    /// `widget <id>: `.
+    fn new(widget: &str, e: &str) -> Self {
+        let why = e
+            .strip_prefix(&format!("widget {widget}: "))
+            .unwrap_or(e)
+            .to_string();
+        Self {
+            widget: widget.to_string(),
+            why,
+        }
+    }
+}
+
+/// The widgets the cache provides for, the runtimes that wait for the
+/// user's approval (their widgets get no poster and no map entry), and the
+/// widgets that cannot be keyed. `paper` is the compile's widget list and
+/// the theme its posters are keyed by.
 fn wanted<'w>(
     cx: &Core,
     root_id: &str,
@@ -628,11 +658,22 @@ fn wanted<'w>(
     paper: (&'w [Widget], &Theme),
     c: &Cache,
     say: &mut dyn FnMut(String),
-) -> (Vec<Wanted<'w>>, Vec<ApprovalRequired>) {
+) -> (Vec<Wanted<'w>>, Vec<ApprovalRequired>, Vec<NoPoster>) {
     let mut want = Vec::new();
     let mut pending = Vec::new();
+    let mut unkeyed = Vec::new();
     let (list, theme) = paper;
     let users = widget_approval::runtime_users(list);
+    // A built-in that takes its poster from the document and has none.
+    for w in list {
+        if let WidgetType::Builtin(b) = w.kind
+            && b.manifest.poster == crate::runtimes::PosterStrategy::Author
+            && !matches!(poster_source(w, None), PosterSource::Explicit(_))
+            && let Err(why) = super::unrendered(w, b.reference, &b.manifest)
+        {
+            unkeyed.push(NoPoster::new(&w.id, &why));
+        }
+    }
     for w in list.iter().filter(|w| auto(w)) {
         match keyed(cx, root_id, main_rel, w, theme, &users) {
             Ok(Keyed::Key(key, judged)) => want.push(Wanted {
@@ -642,27 +683,37 @@ fn wanted<'w>(
                 judged,
             }),
             Ok(Keyed::Approval(r)) => pending.push(*r),
-            Ok(Keyed::Unrendered) => {}
-            Err(e) => say(format!("poster {}: {e}", w.id)),
+            Ok(Keyed::Cropped) => {}
+            Ok(Keyed::NeedsPoster(why)) => unkeyed.push(NoPoster::new(&w.id, &why)),
+            Err(e) => {
+                say(format!("poster {}: {e}", w.id));
+                unkeyed.push(NoPoster::new(&w.id, &e));
+            }
         }
     }
-    (want, pending)
+    (want, pending, unkeyed)
 }
 
+/// The map entries of the wanted widgets whose poster exists, and those
+/// whose record TeX would misread (they keep the placeholder).
 fn entries(
     want: &[Wanted],
     guards: &BTreeMap<String, String>,
     say: &mut dyn FnMut(String),
-) -> Vec<MapEntry> {
-    want.iter()
+) -> (Vec<MapEntry>, Vec<NoPoster>) {
+    let mut unsafe_records = Vec::new();
+    let map = want
+        .iter()
         .filter(|w| w.png.is_file())
         .filter_map(|w| {
             let guard = guards.get(&w.widget.id)?;
             if !tex_safe(guard) || !tex_safe(&w.widget.id) {
+                let why = "its record holds characters TeX would read differently";
                 say(format!(
-                    "poster {}: its record holds characters TeX would read differently; it keeps the placeholder",
+                    "poster {}: {why}; it keeps the placeholder",
                     w.widget.id
                 ));
+                unsafe_records.push(NoPoster::new(&w.widget.id, why));
                 return None;
             }
             Some(MapEntry {
@@ -671,7 +722,8 @@ fn entries(
                 key: w.key.clone(),
             })
         })
-        .collect()
+        .collect();
+    (map, unsafe_records)
 }
 
 fn job_of(main_file: &str) -> &str {
@@ -680,12 +732,12 @@ fn job_of(main_file: &str) -> &str {
 
 /// What one poster pass did: how many posters it rendered, whether the map
 /// it wrote names other posters than the map the engine last read, and the
-/// renders that gave no poster.
+/// widgets it left with a placeholder (not those waiting for approval).
 #[derive(Debug, Default)]
 pub(crate) struct PosterPass {
     pub(crate) rendered: usize,
     pub(crate) map_changed: bool,
-    pub(crate) failed: Vec<PosterFailure>,
+    pub(crate) failed: Vec<NoPoster>,
 }
 
 /// Renders the posters the last compile's widgets lack and writes the map.
@@ -709,16 +761,27 @@ pub(crate) fn poster_pass(
         return PosterPass::default();
     };
     let c = Cache::at(&o.dir);
-    let (want, pending) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
+    let (want, pending, mut failed) =
+        wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
     for r in &pending {
         say(approval_line(r));
     }
     if want.is_empty() && !c.present() {
-        return PosterPass::default();
+        return PosterPass {
+            failed,
+            ..PosterPass::default()
+        };
     }
     if let Err(e) = c.ensure() {
         say(format!("posters: {e}"));
-        return PosterPass::default();
+        failed.extend(
+            want.iter()
+                .map(|w| NoPoster::new(&w.widget.id, &format!("the poster cache: {e}"))),
+        );
+        return PosterPass {
+            failed,
+            ..PosterPass::default()
+        };
     }
     if let Err(e) = write_readme(&c) {
         say(format!("posters: {e}"));
@@ -730,7 +793,7 @@ pub(crate) fn poster_pass(
     if missing.len() > 1 {
         say(format!("rendering {} posters", missing.len()));
     }
-    let (rendered, failed) = if missing.is_empty() {
+    let (rendered, unrendered) = if missing.is_empty() {
         (0, Vec::new())
     } else {
         render_missing(
@@ -747,7 +810,9 @@ pub(crate) fn poster_pass(
     if cancel.is_cancelled() {
         return PosterPass::default();
     }
-    let map = entries(&want, &paper.guards, say);
+    let (map, unsafe_records) = entries(&want, &paper.guards, say);
+    failed.extend(unrendered);
+    failed.extend(unsafe_records);
     let job = job_of(&o.main_file);
     let read_last = parse_map(&std::fs::read_to_string(c.map(job)).unwrap_or_default());
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
@@ -787,8 +852,8 @@ pub(crate) fn after_compile(
         return;
     }
     let (list, theme) = (paper.list(), &paper.theme);
-    let (want, _) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
-    let map = entries(&want, &paper.guards, say);
+    let (want, _, _) = wanted(cx, root_id, main_rel, (&list.widgets, theme), &c, say);
+    let (map, _) = entries(&want, &paper.guards, say);
     let job = job_of(&o.main_file);
     if let Err(e) = write_map(&c, job, &o.main_file, &map) {
         say(format!("posters: {e}"));
@@ -895,7 +960,8 @@ pub fn display_available() -> bool {
 type Paper<'a> = (&'a str, &'a Utf8UnixPath, &'a Theme);
 
 /// Renders the missing posters in the poster child and writes each one
-/// that passes its checks into the cache. Returns how many it wrote.
+/// that passes its checks into the cache. Returns how many it wrote, and
+/// the widgets left without one.
 fn render_missing(
     cx: &Core,
     paper: Paper,
@@ -903,17 +969,23 @@ fn render_missing(
     missing: &[&Wanted],
     cancel: &CancelToken,
     say: &mut dyn FnMut(String),
-) -> (usize, Vec<PosterFailure>) {
+) -> (usize, Vec<NoPoster>) {
     let (root_id, main_rel, theme) = paper;
     let Some(exe) = cx.poster_exe() else {
         say(format!(
             "posters: {} not rendered: no poster renderer beside this program; placeholders stay",
             missing.len()
         ));
-        return (0, Vec::new());
+        let why = "no poster renderer beside this program";
+        let failed = missing
+            .iter()
+            .map(|w| NoPoster::new(&w.widget.id, why))
+            .collect();
+        return (0, failed);
     };
     let mut owners = Vec::new();
     let mut all = Vec::new();
+    let mut failed = Vec::new();
     for w in missing {
         match super::jobs(
             cx,
@@ -927,7 +999,10 @@ fn render_missing(
                 owners.push((*w, jobs.len()));
                 all.extend(jobs);
             }
-            Err(e) => say(format!("poster {}: {e}", w.widget.id)),
+            Err(e) => {
+                say(format!("poster {}: {e}", w.widget.id));
+                failed.push(NoPoster::new(&w.widget.id, &e));
+            }
         }
     }
     let pngs = render(cx, exe, cwd, &all, cancel);
@@ -935,7 +1010,7 @@ fn render_missing(
         return (0, Vec::new());
     }
     let mut pngs = pngs.into_iter();
-    let (mut at, mut rendered, mut failed) = (0, 0, Vec::new());
+    let (mut at, mut rendered) = (0, 0);
     for (w, n) in owners {
         let checked = check(&all[at..at + n], pngs.by_ref().take(n).collect());
         at += n;
@@ -945,14 +1020,14 @@ fn render_missing(
                     rendered += 1;
                     say(format!("poster {}: rendered {pw}x{ph}", w.widget.id));
                 }
-                Err(e) => say(format!("poster {}: {e}", w.widget.id)),
+                Err(e) => {
+                    say(format!("poster {}: {e}", w.widget.id));
+                    failed.push(NoPoster::new(&w.widget.id, &e));
+                }
             },
             Err(e) => {
                 say(format!("poster {}: {e}", w.widget.id));
-                failed.push(PosterFailure {
-                    widget: w.widget.id.clone(),
-                    cause: e.cause,
-                });
+                failed.push(NoPoster::new(&w.widget.id, &e.message));
             }
         }
     }

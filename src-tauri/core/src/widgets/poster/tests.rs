@@ -71,7 +71,9 @@ fn prepared(
     let w = list.widgets.iter().find(|w| w.id == widget).unwrap();
     match cache::keyed(cx, id, main_tex(), w, &theme, &users_of(cx, id))? {
         cache::Keyed::Approval(r) => Ok(Err(*r)),
-        cache::Keyed::Unrendered => Err(format!("{widget}: the cache keys no poster to render")),
+        cache::Keyed::Cropped | cache::Keyed::NeedsPoster(_) => {
+            Err(format!("{widget}: the cache keys no poster to render"))
+        }
         cache::Keyed::Key(key, judged) => {
             jobs(cx, id, main_tex(), (w, &theme), &key, judged.as_deref()).map(Ok)
         }

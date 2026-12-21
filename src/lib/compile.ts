@@ -21,7 +21,7 @@ export function refusedOutcome(message: string): CompileOutcome {
     missing: null,
     diagnostics: [],
     pdfPath: null,
-    papers: { approvals: [], postersFailed: [] },
+    papers: { approvals: [] },
   };
 }
 

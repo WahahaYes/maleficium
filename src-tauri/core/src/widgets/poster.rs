@@ -122,9 +122,7 @@ mod b64_sources {
 }
 
 /// Why a widget got no poster from its render.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PosterCause {
     /// The runtime, or the poster child, ran past its time limit.
@@ -162,13 +160,6 @@ impl std::fmt::Display for PosterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
-}
-
-/// One widget whose poster failed to render in a compile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, ts_rs::TS)]
-pub struct PosterFailure {
-    pub widget: String,
-    pub cause: PosterCause,
 }
 
 /// The poster child's answer to one job: the runtime's PNG, base64, or why

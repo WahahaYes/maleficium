@@ -482,16 +482,7 @@ pub fn diagnostics(
     let refusals = paper
         .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
         .unwrap_or_default();
-    if !refusals.is_empty() {
-        let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
-        diagnostics.extend(refusals.into_iter().map(|w| ms::Diagnostic {
-            path: Some(main.clone()),
-            line: widget_line(&tex, &w.widget),
-            message: w.message,
-            severity: w.severity,
-            external: false,
-        }));
-    }
+    diagnostics.extend(placed(cx, root_id, main_rel, refusals)?);
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
     Ok(Diagnostics {
@@ -503,6 +494,33 @@ pub fn diagnostics(
         missing: missing_of(cx, last),
         compiled: true,
     })
+}
+
+/// Widget diagnostics as diagnostics of the main file, each on the line
+/// that gives its widget's `id=` (0 when another file does).
+pub(crate) fn placed(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    of_widgets: Vec<crate::papers::WidgetDiagnostic>,
+) -> Result<Vec<ms::Diagnostic>, String> {
+    if of_widgets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let root = super::fs::session_root(cx, root_id)?;
+    let o = super::outputs_of(cx, root_id, main_rel)?;
+    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?;
+    let tex = std::fs::read_to_string(o.dir.join(&o.main_file)).unwrap_or_default();
+    Ok(of_widgets
+        .into_iter()
+        .map(|w| ms::Diagnostic {
+            path: Some(main.clone()),
+            line: widget_line(&tex, &w.widget),
+            message: w.message,
+            severity: w.severity,
+            external: false,
+        })
+        .collect())
 }
 
 /// The 1-based line of the main file that gives widget `id` its `id=`, or
