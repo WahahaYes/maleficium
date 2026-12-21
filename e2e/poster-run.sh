@@ -466,6 +466,11 @@ check("child: an optional-bridge job that never says ready ends with no poster o
       str((r, round(took, 2)))[:300])
 r, _ = send(app, job("framed-probe", PROBE, bridge="optional"), "child-framed-probe.png")
 check("...and one that says ready follows the bridge", magenta("child-framed-probe.png"), str(r)[:300])
+ONLOAD = PROBE.replace('parent.postMessage({ mfw: 1, type: "ready" }, "*");',
+                       'addEventListener("load", function () { parent.postMessage({ mfw: 1, type: "ready" }, "*"); });')
+r, _ = send(app, job("onload-probe", ONLOAD, bridge="optional"), "child-onload-probe.png")
+check("...and one that says ready from its own load handler still renders",
+      ONLOAD != PROBE and magenta("child-onload-probe.png"), str(r)[:300])
 
 # The preconnect probe: markup asking the engine to preconnect to a loopback
 # listener (static links, as a hostile widget would write them, plus one made
@@ -506,7 +511,7 @@ log_lines = open(APP_LOG).read().splitlines()
 hw = [l for l in log_lines if l.startswith("hardware acceleration off in poster-")]
 windows = [l for l in log_lines if l.startswith("speculative loading off in poster-")]
 check("child: hardware acceleration is off in the moment job's window and no other",
-      len(hw) == 1 and len(windows) == 7, str((len(hw), len(windows))))
+      len(hw) == 1 and len(windows) == 8, str((len(hw), len(windows))))
 check("child: every render window reports LinkPreconnect off",
       windows and all("LinkPreconnect," in l for l in windows), str(windows[:2]))
 

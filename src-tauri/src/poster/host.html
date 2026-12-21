@@ -54,15 +54,16 @@
         frame.contentWindow.postMessage(Object.assign({ mfw: 1 }, msg), '*', transfer);
       }
       // An html folder need not speak the bridge: once its frame has loaded,
-      // one that has not sent ready has no poster. The check waits one task,
-      // so a ready posted while the frame finished loading is read first.
+      // one that has not sent ready by then has no poster. The check allows a
+      // short grace, so a ready posted from the frame's own load handler is
+      // read first whichever order the two tasks run in.
       if (__OPTIONAL__) {
         frame.addEventListener('load', () =>
           setTimeout(() => {
             if (initSent || finished) return;
             finished = true;
             post('unanswered', '');
-          }),
+          }, 50),
         );
       }
       addEventListener('message', (e) => {
