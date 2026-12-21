@@ -206,7 +206,7 @@
   \def\mfw@p@camera{}\def\mfw@p@size{}\def\mfw@p@background{}\def\mfw@p@scale{}%
   \def\mfw@p@at{}%
   \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
-  \def\mfw@rt@binds{}%
+  \def\mfw@rt@binds{}\def\mfw@lostposter{}%
 }
 
 % The theme id rides into the sidecar; an unknown id never affects the PDF.
@@ -1521,13 +1521,14 @@
 }
 % A poster= naming no file warns and is left out: the pdf shows the
 % widget's rendered poster or its placeholder. A missing poster never
-% stops the compile.
+% stops the compile; \mfw@lostposter keeps its path.
 \newcommand{\mfw@needposter}{%
   \ifx\mfw@poster\empty\else
     \IfFileExists{\mfw@poster}{}{%
       \PackageWarning{maleficium-interactive}%
         {Poster `\mfw@poster' not found; it is left out, so the PDF shows a
          placeholder unless the app renders a poster}%
+      \let\mfw@lostposter\mfw@poster
       \def\mfw@poster{}}%
   \fi}
 % Canonicalize height/width through a length: \linewidth resolves, garbage
@@ -1677,11 +1678,11 @@
   \mfw@bi@options{loop,muted}{video}%
   % Without at= the poster is the document's; with neither, a placeholder.
   \mfw@needposter
-  \ifx\mfw@p@at\empty\ifx\mfw@poster\empty
+  \ifx\mfw@p@at\empty\ifx\mfw@poster\empty\ifx\mfw@lostposter\empty
     \PackageWarning{maleficium-interactive}%
       {A video with neither poster= nor at= has no poster; the PDF shows a
        placeholder}%
-  \fi\fi
+  \fi\fi\fi
   \IfFileExists{#2}{%
     \def\mfw@vidsrc{#2}%
     \ifx\mfw@sha\empty\else\fi

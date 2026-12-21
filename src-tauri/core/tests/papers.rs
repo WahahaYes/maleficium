@@ -421,7 +421,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     let (r, _) = &compiled["missing-poster.tex"];
     let log = read(&out(cx, IP, "missing-poster.tex"), "log").replace('\n', "");
     check! {c, "a poster= naming no file warns", log.contains("Poster `figures/gone.png' not found") && log.contains("Poster `figures/no-such.png' not found"), ""}
-    check! {c, "a video with neither poster= nor at= warns", log.contains("A video with neither poster= nor at= has no poster"), ""}
+    check! {c, "only the video with no poster= at all warns of neither poster= nor at=", log.matches("A video with neither poster= nor at= has no poster").count() == 1, ""}
     let side = read(&out(cx, IP, "missing-poster.tex"), "mfw");
     check! {c, "a missing poster is left out of the sidecar", lines_of(&side, &["widget"]).iter().all(|l| l.split('|').nth(7) == Some("")), side}
     let warned = |id: &str| {
