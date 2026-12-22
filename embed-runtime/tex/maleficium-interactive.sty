@@ -287,14 +287,33 @@
   \exp_args:NnV \setkeys { mfwi } \l_mfw_keys_tl
 }
 % #2 as plain text into the string #1: an accent makes its letter, an escaped
-% character is the character, and any other command leaves its text.
+% character is the character, a symbol is its character in the text encoding,
+% and any other command leaves its text.
 \cs_new_protected:Npn \mfw@text #1#2 {
   \group_begin:
     \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
     \text_declare_purify_equivalent:Nn \TeX { TeX }
     \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
+    % The symbols LaTeX defines for both text and math.
+    \text_declare_purify_equivalent:Nn \dots { \textellipsis }
+    \text_declare_purify_equivalent:Nn \ldots { \textellipsis }
+    \text_declare_purify_equivalent:Nn \copyright { \textcopyright }
+    \text_declare_purify_equivalent:Nn \pounds { \textsterling }
+    \text_declare_purify_equivalent:Nn \S { \textsection }
+    \text_declare_purify_equivalent:Nn \P { \textparagraph }
+    \text_declare_purify_equivalent:Nn \dag { \textdagger }
+    \text_declare_purify_equivalent:Nn \ddag { \textdaggerdbl }
   \exp_args:NNNx \group_end:
   \str_set:Nn #1 { \text_purify:n {#2} }
+  \regex_replace_all:nnN { \\([A-Za-z]+)\  }
+    { \c{mfw_symbol:n} \cB\{ \1 \cE\} } #1
+  \str_set:Nx #1 {#1}
+}
+% The character of the symbol named #1, or the name as it was.
+\cs_new:Npn \mfw_symbol:n #1 {
+  \exp_args:Nc \token_if_chardef:NTF { TU \c_backslash_str #1 }
+    { \char_generate:nn { \use:c { TU \c_backslash_str #1 } } { 12 } }
+    { \c_backslash_str #1 ~ }
 }
 % The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
 % \mfw@encoded. A ~ is a tilde here.
