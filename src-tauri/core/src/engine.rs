@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use maleficium_events::{CompileLine, CompileStream};
 use maleficium_structure::{
@@ -174,6 +174,26 @@ type RunOne<'a> = dyn for<'e> FnMut(
     ) -> Result<(JobStatus, Vec<CompileLine>), String>
     + 'a;
 
+/// Removes a file an earlier compile left, if it is there.
+fn clear(file: &Path) {
+    if let Err(e) = std::fs::remove_file(file)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("cannot clear {}: {e}", file.display());
+    }
+}
+
+/// Dates `file` far in the past and returns the date the disk keeps: any
+/// later write changes it, however coarse the disk's clock is. `None`
+/// without the file.
+fn backdate(file: &Path) -> Option<SystemTime> {
+    let f = std::fs::File::options().write(true).open(file).ok()?;
+    if let Err(e) = f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)) {
+        eprintln!("cannot backdate {}: {e}", file.display());
+    }
+    f.metadata().ok()?.modified().ok()
+}
+
 /// Compile trying the network whenever the cache cannot answer: with
 /// nothing resolved, compile online at once; otherwise compile from the
 /// cache alone and fetch what it lacks with one online rerun. A file the
@@ -192,28 +212,30 @@ pub fn compile(
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
-    // last compile's warnings standing, and one that writes no sidecar must
-    // not leave the error of one that does not read. A sidecar that reads
-    // outlives a failed run.
-    let mut stale = vec![super::tex_log_file(&out.outdir, &out.main_file)];
+    // last compile's warnings standing.
+    clear(&super::tex_log_file(&out.outdir, &out.main_file));
+    // A sidecar that reads outlives a failed run; the error of one that does
+    // not read ends with the next run.
+    let sidecar = crate::widgets::sidecar_file(out);
     if crate::widgets::recorded(out).is_err() {
-        stale.push(crate::widgets::sidecar_file(out));
+        clear(&sidecar);
     }
-    for file in stale {
-        if let Err(e) = std::fs::remove_file(&file)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!("cannot clear {}: {e}", file.display());
-        }
-    }
-    compile_with(&cache, on_line, &mut |mode, emit| {
+    let backdated = backdate(&sidecar);
+    let compiled = compile_with(&cache, on_line, &mut |mode, emit| {
         run(
             &spec(out, &cache, mode, exe, engine),
             cancel,
             timeout_secs,
             &mut *emit,
         )
-    })
+    })?;
+    // A good run that wrote no sidecar: the document does not load the
+    // package, so the paper has no widgets.
+    let untouched = std::fs::metadata(&sidecar).and_then(|m| m.modified()).ok() == backdated;
+    if compiled.status == JobStatus::Success && untouched {
+        clear(&sidecar);
+    }
+    Ok(compiled)
 }
 
 /// The status line that starts another engine run within one compile. It

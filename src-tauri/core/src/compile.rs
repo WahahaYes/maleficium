@@ -1134,8 +1134,8 @@ mod tests {
 
     /// A paper that does not read, an older package's among them, gets one
     /// error, on its main file. The next engine run clears it, whether that
-    /// run fails or the paper no longer loads the package; a paper that reads
-    /// outlives a failed run.
+    /// run fails or the paper no longer loads the package. A paper that reads
+    /// outlives a failed run, and a good run without the package empties it.
     #[test]
     fn a_paper_that_does_not_read_is_one_error_until_the_next_run() {
         let cx = &fake_core();
@@ -1152,7 +1152,7 @@ mod tests {
         let current = leaves("mfw 2\nmeta|language|en\n");
         let fails = r#"{"compile": [{"err": "error: main.tex:3: Undefined control sequence"}, {"exit": 1}]}"#;
         let bare = r#"{"compile": []}"#;
-        let runs = [&old, fails, &misread, bare, &current, fails];
+        let runs = [&old, fails, &misread, bare, &current, fails, bare];
         let id = scripted(cx, "misread", &runs.join("\n"));
         let error = |line: u32, message: &str| maleficium_structure::Diagnostic {
             path: Some("main.tex".into()),
@@ -1161,18 +1161,26 @@ mod tests {
             severity: maleficium_structure::Severity::Error,
             external: false,
         };
-        let main = Utf8UnixPath::new("main.tex");
         let failed = [error(3, "Undefined control sequence")];
         let told = [error(1, crate::widgets::OLD_PACKAGE)];
         let why = [error(1, &crate::widgets::Paper::parse(bad).unwrap_err())];
-        for (n, want) in [&told[..], &failed, &why, &[], &[], &failed]
-            .into_iter()
-            .enumerate()
+        for (n, (want, language)) in [
+            (&told[..], None),
+            (&failed, None),
+            (&why, None),
+            (&[], None),
+            (&[], Some("en")),
+            (&failed, Some("en")),
+            (&[], None),
+        ]
+        .into_iter()
+        .enumerate()
         {
             assert_eq!(compile(cx, &id).compiled().diagnostics, want, "run {n}");
+            let paper = crate::widgets::read(cx, &id, Utf8UnixPath::new("main.tex")).ok();
+            let kept = paper.and_then(|p| p.meta.language);
+            assert_eq!(kept.as_deref(), language, "run {n}");
         }
-        let kept = crate::widgets::read(cx, &id, main).unwrap();
-        assert_eq!(kept.meta.language.as_deref(), Some("en"));
     }
 
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
