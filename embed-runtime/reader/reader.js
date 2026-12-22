@@ -313,10 +313,11 @@
       return refuse("it is a page of this paper's own site");
     var f = openOver(rec, url.href, SANDBOX + ' allow-same-origin allow-presentation', r);
     // An address elsewhere may lead back here, to a page that need not finish
-    // loading. Only one of this very origin can be read, and it goes.
+    // loading. Only one of this very origin can be read, and it goes. WebKit
+    // can also read another site's about:blank, with a fragment or without.
     var watch = setInterval(function () {
       if (rec.over !== f) clearInterval(watch);
-      else if (f.contentDocument && f.contentDocument.URL !== 'about:blank') {
+      else if (f.contentDocument && !/^about:blank/.test(f.contentDocument.URL)) {
         closeOver(rec, true);
         refuse("the page led back to this paper's own site");
       }
