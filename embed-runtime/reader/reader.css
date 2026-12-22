@@ -70,15 +70,12 @@ body.m-reader {
   overflow: hidden;
 }
 .m-reader :where(main) .frame iframe,
-.m-reader :where(main) .frame img {
+.m-reader :where(main) .frame .poster {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
-}
-.m-reader :where(main) .frame img {
-  object-fit: contain;
 }
 .m-reader :where(main) .frame.sized {
   aspect-ratio: auto;
@@ -87,7 +84,16 @@ body.m-reader {
   they keep the paper's light plate. The live widget is on the mode's
   plate, --m-figure-bg. */
 .m-reader :where(main) .frame .poster {
+  object-fit: contain;
   background: var(--m-paper);
+}
+/* The box of a widget with no poster to show follows the mode. */
+.m-reader :where(main) .frame .m-no-poster {
+  display: grid;
+  place-items: center;
+  font-size: var(--m-size-small);
+  color: var(--m-color-muted);
+  background: var(--m-color-surface);
 }
 .m-reader :where(main) .frame iframe {
   opacity: 0;
@@ -97,8 +103,11 @@ body.m-reader {
   opacity: 1;
   pointer-events: auto;
 }
-.m-reader :where(main) figure.live .poster {
-  display: none;
+/* On screen the live widget takes its poster's place; print keeps the poster. */
+@media screen {
+  .m-reader :where(main) figure.live:not([data-state='poster-only']) .poster {
+    display: none;
+  }
 }
 /* A video player the page frames over its widget, at the rect the widget
   asked for (reader.js, player-open). */
@@ -117,11 +126,8 @@ body.m-reader {
   opacity: 0;
   pointer-events: none;
 }
-.m-reader :where(main) figure[data-state='error'] .poster {
-  display: block;
-}
 .m-reader :where(main) figure[data-state='error']::after {
-  content: 'The interactive view failed; the poster is shown.';
+  content: 'The interactive view failed.';
   display: block;
   margin-top: var(--m-space-2);
   font-size: var(--m-size-small);
@@ -131,9 +137,6 @@ body.m-reader {
   reader does not know) keeps its poster, with a short note why. */
 .m-reader :where(main) figure[data-state='poster-only'] iframe {
   display: none;
-}
-.m-reader :where(main) figure[data-state='poster-only'] .poster {
-  display: block;
 }
 .m-reader .m-widget-note {
   margin: var(--m-space-1) 0 0;
@@ -1160,9 +1163,6 @@ body.m-reader {
   .m-reader :where(main) .frame.sized {
     height: auto !important;
     aspect-ratio: var(--ar, 4/3);
-  }
-  .m-reader :where(main) figure.live .poster {
-    display: block;
   }
   .m-reader :where(main) a {
     color: inherit;
