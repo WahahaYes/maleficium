@@ -591,8 +591,8 @@ fn a_remote_asset_with_a_local_copy_is_hashed_locally_and_not_stored() {
     let p = project("remote-wrong", &wrong);
     let e = export(&p, &dest(&p, "w"), BundleProfile::Folder).unwrap_err();
     assert!(e.contains("does not match"), "{e}");
-    // The compile's diagnostics and widget check say the same first, and
-    // again from the hash they keep while the file is unchanged.
+    // The compile's diagnostics say the same first, and again from the hash
+    // they keep while the file is unchanged.
     for _ in 0..2 {
         assert_eq!(
             check_compiled(&p.cx, &p.id, main_tex(), &paper(&p)),
@@ -1820,11 +1820,11 @@ fn a_bind_error_refuses_the_export() {
         "widget fig-chart: option scheme=hot is not one of seq, div"
     );
     assert!(!PathBuf::from(&d).exists());
-    // The compile's diagnostics and widget check say the same first.
+    // The compile's diagnostics say the same first.
     assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
 }
 
-/// What the compile's diagnostics and widget check report for `c`.
+/// What the compile's diagnostics report for `c`.
 fn said(c: &Custom) -> Vec<(String, String)> {
     check_compiled(&c.p.cx, &c.p.id, main_tex(), &paper(&c.p))
 }
