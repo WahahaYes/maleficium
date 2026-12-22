@@ -1,4 +1,4 @@
-mfw 1
+mfw 2
 widget|fig-mesh|model|model@1|fig:mesh|1|house|figures/mesh.png|model=models/mesh.glb|height=170.71652pt|Avatar mesh before and after protection
 widget|fig-clip|video|video@1|||house|figures/clip.png|video=media/clip.mp4|height=142.26378pt,remote=,sha256=|Session playback
 widget|tab-results|table|table@1|||house||data=data/results.csv|pdfrows=2|Full scores for all configurations

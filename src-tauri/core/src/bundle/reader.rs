@@ -22,17 +22,6 @@ use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
 const JS: &str = include_str!("../../../../embed-runtime/reader/reader.js");
-/// The live-equation formula interpreter (`embed-runtime/src/expr.ts`, built
-/// by `npm run build:runtimes`): inlined only when the paper has live
-/// equations, before `reader.js`, which reads it as `mfwExpr`.
-const EXPR: &str = include_str!("../../../../embed-runtime/built/expr/expr.js");
-/// The `liveeq@1` widget (`embed-runtime/src/liveeq`): the frame the reader
-/// mounts for a `mode=widget` live equation. Not a widget kind an author
-/// places, so it has no `runtime.json`; it ships when an equation uses it,
-/// in the widget island under its ref, or as [`LIVEEQ_ENTRY`] in a folder.
-pub(super) const LIVEEQ: &str = include_str!("../../../../embed-runtime/built/liveeq/index.html");
-pub(super) const LIVEEQ_REF: &str = "liveeq@1";
-pub(super) const LIVEEQ_ENTRY: &str = "equations/index.html";
 /// The Maleficium mark (re-authored as SVG from the CC0 `maleficium-mark.pdf`).
 const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 /// Where the "Made with Maleficium" colophon links, like `\mlHome`.
@@ -82,10 +71,6 @@ pub(super) struct Reader<'a> {
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
-    /// Whether the page carries the formula interpreter: the manifest lists
-    /// live equations or document params (it formats their values as the
-    /// PDF does).
-    pub expr: bool,
     /// Whether a live widget gets kit modules: the reader then mounts it
     /// from a document it has spliced them into (`srcdoc`), in a folder
     /// too.
@@ -213,9 +198,6 @@ pub(super) fn render(r: &Reader) -> String {
     }
     page.push_str(&super::island("mfw-theme", &theme));
     let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
-    if r.expr {
-        page.push_str(&format!("<script>{EXPR}</script>"));
-    }
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
     fold::with_policy(&page, &policy)
 }
@@ -273,7 +255,6 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
-            expr: false,
             plates: &serde_json::Map::new(),
             kit: false,
         })

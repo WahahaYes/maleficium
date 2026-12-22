@@ -473,9 +473,8 @@ fn rect_css(w: &Widget) -> (f64, f64) {
 }
 
 /// The bridge `init` message (docs/RUNTIMES.md, Bridge messages): what a
-/// widget frame gets once it sends `ready`. The poster child sends it in
-/// protocol 1; the reader page adds each source's bytes and, in protocol 2,
-/// the params and selections the widget binds.
+/// widget frame gets once it sends `ready`. The poster child and the reader
+/// page send it in protocol 1; the reader page adds each source's bytes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BridgeInit {

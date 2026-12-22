@@ -546,8 +546,8 @@ fn every_composable_rule_has_its_message() {
             "selections: `rows` is also an option",
         ),
         (
-            with(v.clone(), &["selections", "bind"], json!({"kind": "keys"})),
-            "selections: `bind` is not an allowed selection name",
+            with(v.clone(), &["selections", "plate"], json!({"kind": "keys"})),
+            "selections: `plate` is not an allowed selection name",
         ),
         (
             with(
@@ -882,7 +882,6 @@ fn widget(sources: &[(&str, &str)], options: &[(&str, &str)]) -> Widget {
         line_width: None,
         at: None,
         lost_poster: None,
-        binds: Vec::new(),
     }
 }
 

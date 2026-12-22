@@ -36,20 +36,6 @@ export type BundleManifest = { format: Format, formatVersion: 2, generator: Gene
  */
 widgets: Array<WidgetRecord>, 
 /**
- * Live equations in document order.
- */
-equations?: Array<EquationRecord>, 
-/**
- * Document params by name (bridge protocol 2): each one's rules,
- * default and one owner.
- */
-params?: { [key in string]: ParamRecord }, 
-/**
- * Document selections by name (bridge protocol 2): what each holds;
- * every widget that binds one may set it.
- */
-selections?: { [key in string]: SelectionRecord }, 
-/**
  * The video players the reader frames when a widget asks; the page's
  * `frame-src` names them.
  */
@@ -81,23 +67,6 @@ players?: Array<Player>, };
 export type ColorMode = "light" | "dark";
 
 export type Contents = "left" | "margin" | "top" | "inline" | "off";
-
-export type EquationMode = "inline" | "widget";
-
-export type EquationParam = { name: string, default: number, min: number, max: number, step: number, places: number, 
-/**
- * The document param of this name: the equation follows it and draws
- * no control for it.
- */
-document?: boolean, };
-
-export type EquationRecord = { id: string, label?: string, 
-/**
- * The typeset number; absent for `liveequation*`.
- */
-number?: string, mode: EquationMode, alt?: string, params: Array<EquationParam>, results: Array<EquationResult>, };
-
-export type EquationResult = { n: number, places: number, formula: string, };
 
 export type FallbackCause = "runtime-missing" | "runtime-invalid" | "unapproved" | "revoked";
 
@@ -134,20 +103,6 @@ export type OptionType = "string" | "number" | "integer" | "boolean";
 
 export type Paper = { title: string, authors: Array<Author>, abstract?: string, reader: ReaderRecord, };
 
-export type ParamRecord = { type: OptionType, default: string | number | boolean, 
-/**
- * `paper`, or the id of the widget that owns it.
- */
-owner: string, description?: string, minimum?: number, maximum?: number, step?: number, enum?: Array<string>, 
-/**
- * A string value is at most 200 characters, whatever this says.
- */
-maxLength?: number, 
-/**
- * Decimals the article shows, for a paper-owned number.
- */
-places?: number, };
-
 export type Pdf = { 
 /**
  * `paper.pdf` beside a folder's page; null in a single file, which
@@ -178,8 +133,6 @@ digest: string,
 license?: string, capabilities: Capabilities, };
 
 export type SelectionKind = "keys" | "interval";
-
-export type SelectionRecord = { kind: SelectionKind, };
 
 export type Source = { 
 /**
@@ -248,14 +201,6 @@ sources: { [key in string]: string },
  * falls back.
  */
 options?: Record<string, unknown>, 
-/**
- * The document params it binds: local name to the document's.
- */
-params?: { [key in string]: string }, 
-/**
- * The document selections it binds: local name to the document's.
- */
-selections?: { [key in string]: string }, 
 /**
  * The origins a live custom widget's runtime declares.
  */

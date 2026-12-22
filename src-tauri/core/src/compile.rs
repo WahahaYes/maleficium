@@ -618,7 +618,7 @@ fn sequence(
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
     // One read of the paper for its notes and its diagnostics. One that does
-    // not read gets neither; the widget list reports why.
+    // not read has no notes, and the widget list reports why.
     let paper = crate::widgets::read(cx, root_id, main_rel).ok();
     if outcome.status == JobStatus::Success {
         outcome.papers = PapersNotes {
@@ -1369,6 +1369,39 @@ mod tests {
         let id = format!("scripted-{name}");
         crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
         id
+    }
+
+    /// A paper whose package is older than the app gets one error, on its
+    /// main file. The next engine run clears it, whether that run fails or
+    /// the paper no longer loads the package; a current sidecar outlives a
+    /// failed run.
+    #[test]
+    fn an_old_package_is_one_error_until_the_next_run() {
+        let cx = &fake_core();
+        let old = r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "text": "mfw 1\nwidget|a|custom|html:w/a\nwidget|b|custom|html:w/b\n"}}]}"#;
+        let current =
+            r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "text": "mfw 2\n"}}]}"#;
+        let fails = r#"{"compile": [{"err": "error: main.tex:3: Undefined control sequence"}, {"exit": 1}]}"#;
+        let bare = r#"{"compile": []}"#;
+        let runs = [old, fails, old, bare, current, fails];
+        let id = scripted(cx, "old-package", &runs.join("\n"));
+        let error = |line: u32, message: &str| maleficium_structure::Diagnostic {
+            path: Some("main.tex".into()),
+            line,
+            message: message.into(),
+            severity: maleficium_structure::Severity::Error,
+            external: false,
+        };
+        let told = [error(1, crate::widgets::OLD_PACKAGE)];
+        let failed = [error(3, "Undefined control sequence")];
+        for (n, want) in [&told[..], &failed, &told, &[], &[], &failed]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(compile(cx, &id).compiled().diagnostics, want, "run {n}");
+        }
+        let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        assert!(crate::widgets::sidecar_file(&o).is_file());
     }
 
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;

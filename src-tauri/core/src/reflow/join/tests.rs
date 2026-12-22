@@ -6,7 +6,7 @@ fn span(kind: &str) -> String {
 
 /// A sidecar with one record per `(id, kind)`.
 fn sidecar(rows: &[(&str, &str)]) -> String {
-    let mut s = String::from("mfw 1\n");
+    let mut s = String::from("mfw 2\n");
     for (id, kind) in rows {
         let rt = if *kind == "custom" {
             format!("html:widgets/{id}")
@@ -42,7 +42,7 @@ fn join_sidecar(html: &str, sidecar: &str) -> Result<Vec<Joined>, JoinError> {
 fn no_widgets_joins_nothing() {
     let html = page("<p class=\"ltx_p\">Plain text.</p>");
     assert_eq!(extract_placeholders(&html).unwrap(), vec![]);
-    let j = join_sidecar(&html, "mfw 1\n").unwrap();
+    let j = join_sidecar(&html, "mfw 2\n").unwrap();
     assert!(j.is_empty());
     assert_eq!(apply(&html, &j).unwrap(), html);
 }

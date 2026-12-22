@@ -33,13 +33,13 @@ The manifest names the runtime, the source files it accepts, its options, and wh
 - `name`: matches the folder before `@`. `version`: free text, shown in review.
 - `title`, `description`, `authors`, and an optional `license`, free text, shown in review and in the exported page's licence block.
 - `sources`: the roles the widget binds files to. Each role is `{required, primary?, description?}` and takes a file of any kind. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
-- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `bind`, `remote`, `sha256`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
+- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `remote`, `sha256`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
 - `capabilities`: optional, `{players?}`. `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
 - `origins`: optional, `{frameDomains, resourceDomains, connectDomains}`, the `https` origins the runtime's frame may embed, load images, scripts, styles, fonts and media from, and fetch from; the same shape and checks as an html folder's `widget.json` `csp`. They go into its widgets' policy only and are part of what the user approves: a runtime that declares an origin its approval did not cover always asks the user again, even with auto-approval on.
 
 - `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules come from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
-- `params`: values the widget owns and draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. A param is private, and the runtime starts it at its `default`, unless the author exports it (see "Document params").
-- `selections`: selections the widget reads and sets, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. It does nothing unless the author binds it (see "Document selections").
+- `params`: the values the widget draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. The runtime starts each at its `default`; the host checks the declaration and sends nothing for it.
+- `selections`: the selections the widget's own controls make, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. The host checks the declaration and sends nothing for it.
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
 - Roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`.
 
@@ -51,37 +51,17 @@ The only channel between the widget and its host is `postMessage`. Every message
 
 Host to runtime:
 
-- `init {protocol, widgetId, runtime, alt, options, sources, theme, params?, selections?}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is the highest one both sides speak (see `ready`); `params` and `selections` come with protocol 2.
+- `init {protocol, widgetId, runtime, alt, options, sources, theme}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is 1.
 - `theme {mode, tokens}` when the colour mode changes.
 - `snapshot-request {requestId}`. Never sent before `init`.
-- Protocol 2: `param {name, value}` when a document param this widget binds changes. Never sent before `init`, and never to the widget whose change it was.
-- Protocol 2: `selection {name, value}` when another widget sets a document selection this widget binds. Never sent before `init`, and never to the widget that set it.
 - `player {state: open|closed|refused}`, the answer to a `player-open` or `player-close`.
 
 Runtime to host:
 
-- `ready {protocols?}`, once. `protocols` lists the protocols the runtime speaks, `[1, 2]`; a runtime that lists none gets protocol 1.
+- `ready`, once.
 - `status {state: loading|loaded|error, message?}`, message at most 200 characters.
 - `snapshot {requestId, png}`, a PNG data URL under 8 MiB.
-- Protocol 2: `param-set {name, value}` sets a document param the widget owns.
-- Protocol 2: `select {name, value}` sets a document selection the widget binds; `null` clears it.
 - `player-open {provider, video, rect}` asks the page to frame a provider's player over the widget, `rect` being `[left, top, width, height]` in the widget's CSS pixels; `player-move {rect}` places it again and `player-close` removes it. The provider must be in `capabilities.players` ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime)).
-
-### Document params (protocol 2)
-
-A document param has one owner: the paper, or one widget. The bundle manifest's `params` gives each param's type, rules, default and owner, and each widget's `params` maps its local names to the document's. In protocol 2, `init` carries every param the widget binds under its local name: `{value, writable, type, minimum?, maximum?, step?, enum?}`, where `writable` is true only for the owner. The reader holds the values. It relays an owner's `param-set` to every other widget that binds the param, and a widget that starts later gets the current value in its `init`. A `param-set` from a widget that does not own the param, for a name it does not bind, or with a value outside the param's rules is dropped, and the reader logs a warning. Values are strings of up to 200 characters, finite numbers or booleans.
-
-A paper's own params are declared in its TeX ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md), "Document params"): numbers, owned by `paper`, so no widget may write them. The author binds one to a widget with `bind={<local>=<name>}`, and the runtime decides what its local name means.
-
-When `<local>` is one of the runtime's own `params`, the same key exports it instead: the widget owns document param `<name>`, with the type, rules and default its `runtime.json` gives, and its `init` marks it `writable`. Any other widget may follow it with `bind={<local>=<name>}` under a local name that is not one of its own params. A widget may also take over a param the paper declares, so the text and live equations show it: its runtime's param must be a number or integer whose range holds the paper's, the paper's default, range and decimals apply, and the text may not place a `\paramcontrol` for it. The exporter settles owners once every runtime is read, and refuses the export with the widgets named when two widgets export one name, a takeover does not fit, or a bind names a param nobody owns. The compile's diagnostics run the same check over the runtimes the project installs, so the editor shows it first. A widget left to its poster exports nothing: its followers keep their defaults, and the export warns. `embed-runtime/samples/series@1` is the worked example: its cursor `at` drawn with kit controls, set with `param-set` when exported.
-
-### Document selections (protocol 2)
-
-A selection is what a reader picked in one widget, for the others to show: the points they clicked (`keys`) or the range they brushed (`interval`). The author shares one with the same key as a param, `bind={<local>=<name>}`, where `<local>` is one of the runtime's `selections`. Every widget that binds `<name>` this way shares it, and none owns it: any of them may set it with `select`, and the reader relays the value to every other binder under its own local name. A widget that starts later gets the current value in its `init`, as `{kind, value}` under each local name; nothing is selected at first (`null`).
-
-A `keys` value is an array of up to 1000 strings (each at most 200 characters) or finite numbers; an `interval` value is `[low, high]`, two finite numbers with `low <= high`; `null` clears either. A `select` for a name the widget does not bind, or a value not of the selection's kind, is dropped, and the reader logs a warning. What a key means is up to the widgets: give the data the widgets share one key field, and let each runtime map it to its own rows or marks. A selection has no form in the PDF, which prints every widget's poster unselected.
-
-The exporter settles selections with the params, and refuses the export with the widgets named when two widgets declare one selection name of different kinds, a name is both a param and a selection, or a widget binds a selection under a local name its runtime does not declare as one. The compile's diagnostics say the same first. `series@1` declares the interval `span`, drawn with the kit's `controls.brush`; `chart@1` declares `select` (keys) and `brush` (an interval) and maps them to the spec's own params of those names ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md), "Linked selections").
 
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
 
@@ -89,13 +69,13 @@ The reference implementation is `embed-runtime/src/bridge.ts`. Authors cannot im
 
 ## A runtime with no sources
 
-A runtime that only follows params, such as a readout of a value another widget owns, declares `"sources": {}`. Its widget takes an empty main argument and its `init` carries no sources:
+A runtime that reads no file declares `"sources": {}`. Its widget takes an empty main argument and its `init` carries no sources:
 
 ```latex
-\interactiveruntime[runtime=lag-readout@1, alt={...}, bind={window=window}]{}
+\interactiveruntime[runtime=lag-readout@1, alt={...}]{}
 ```
 
-A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from caption-overlay, set `"sources": {}`, delete `samples/`, and draw from `init`'s `params` instead of its sources.
+A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from caption-overlay, set `"sources": {}`, delete `samples/`, and draw from `init`'s `options` instead of its sources.
 
 ## Layout: width from the host, height from your content
 

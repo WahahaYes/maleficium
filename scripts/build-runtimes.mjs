@@ -8,7 +8,7 @@ import process from 'node:process';
 const runtimes = readdirSync('embed-runtime/src')
   .filter((d) => existsSync(`embed-runtime/src/${d}/runtime.json`))
   .sort();
-for (const mode of [...runtimes, 'liveeq', 'bridge', 'expr', 'kit']) {
+for (const mode of [...runtimes, 'bridge', 'kit']) {
   const r = spawnSync(
     process.execPath,
     [

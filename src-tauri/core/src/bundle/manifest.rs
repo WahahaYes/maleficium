@@ -4,8 +4,7 @@
 //! TypeScript are generated into `embed-runtime/schemas/` with the
 //! `runtime.json` and bridge `init` shapes ([`files`]).
 
-use crate::liveeq::{Equation, Param};
-use crate::runtimes::{Capabilities, OptionType, ParamSpec, Player, SelectionKind};
+use crate::runtimes::{Capabilities, Player};
 use crate::widgets::{Contents, Measure, PdfLink, WidgetCsp, WidgetType};
 use maleficium_events::BundleProfile;
 use schemars::JsonSchema;
@@ -36,17 +35,6 @@ pub struct BundleManifest {
     pub theme: ThemeRecord,
     /// In document order: page, then top to bottom.
     pub widgets: Vec<WidgetRecord>,
-    /// Live equations in document order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub equations: Vec<EquationRecord>,
-    /// Document params by name (bridge protocol 2): each one's rules,
-    /// default and one owner.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, ParamRecord>,
-    /// Document selections by name (bridge protocol 2): what each holds;
-    /// every widget that binds one may set it.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub selections: BTreeMap<String, SelectionRecord>,
     /// The video players the reader frames when a widget asks; the page's
     /// `frame-src` names them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -197,12 +185,6 @@ pub struct WidgetRecord {
     #[ts(optional)]
     #[ts(type = "Record<string, unknown>")]
     pub options: Option<Map<String, Value>>,
-    /// The document params it binds: local name to the document's.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub params: BTreeMap<String, String>,
-    /// The document selections it binds: local name to the document's.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub selections: BTreeMap<String, String>,
     /// The origins a live custom widget's runtime declares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -217,158 +199,6 @@ pub enum FallbackCause {
     RuntimeInvalid,
     Unapproved,
     Revoked,
-}
-
-/// A live equation.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
-pub struct EquationRecord {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub label: Option<String>,
-    /// The typeset number; absent for `liveequation*`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub number: Option<String>,
-    pub mode: crate::liveeq::Mode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub alt: Option<String>,
-    pub params: Vec<EquationParam>,
-    pub results: Vec<EquationResult>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
-pub struct EquationParam {
-    pub name: String,
-    pub default: f64,
-    pub min: f64,
-    pub max: f64,
-    pub step: f64,
-    pub places: u32,
-    /// The document param of this name: the equation follows it and draws
-    /// no control for it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub document: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
-pub struct EquationResult {
-    pub n: u32,
-    pub places: u32,
-    pub formula: String,
-}
-
-impl From<&Equation> for EquationRecord {
-    fn from(e: &Equation) -> Self {
-        Self {
-            id: e.id.clone(),
-            label: e.label.clone(),
-            number: e.number.clone(),
-            mode: e.mode,
-            alt: e.alt.clone(),
-            params: e
-                .params
-                .iter()
-                .map(|p| EquationParam {
-                    name: p.name.clone(),
-                    default: p.default,
-                    min: p.min,
-                    max: p.max,
-                    step: p.step,
-                    places: p.places,
-                    document: p.document,
-                })
-                .collect(),
-            results: e
-                .results
-                .iter()
-                .map(|r| EquationResult {
-                    n: r.n,
-                    places: r.places,
-                    formula: r.formula.clone(),
-                })
-                .collect(),
-        }
-    }
-}
-
-/// A document param: its rules, default and one owner.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ParamRecord {
-    #[serde(rename = "type")]
-    pub kind: OptionType,
-    #[ts(type = "string | number | boolean")]
-    pub default: Value,
-    /// `paper`, or the id of the widget that owns it.
-    pub owner: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub description: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub minimum: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub maximum: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub step: Option<f64>,
-    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub choices: Option<Vec<String>>,
-    /// A string value is at most 200 characters, whatever this says.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub max_length: Option<usize>,
-    /// Decimals the article shows, for a paper-owned number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub places: Option<u32>,
-}
-
-impl ParamRecord {
-    /// The paper's own param `p`: a number.
-    pub fn paper(p: &Param) -> Self {
-        Self {
-            kind: OptionType::Number,
-            default: p.default.into(),
-            owner: "paper".to_string(),
-            description: None,
-            minimum: Some(p.min),
-            maximum: Some(p.max),
-            step: Some(p.step),
-            choices: None,
-            max_length: None,
-            places: Some(p.places),
-        }
-    }
-
-    /// A widget's runtime param `spec`, exported under `owner`.
-    pub fn exported(spec: &ParamSpec, owner: &str) -> Self {
-        Self {
-            kind: spec.kind,
-            default: spec.default.clone(),
-            owner: owner.to_string(),
-            description: spec.description.clone(),
-            minimum: spec.minimum,
-            maximum: spec.maximum,
-            step: spec.step,
-            choices: spec.choices.clone(),
-            max_length: spec.max_length,
-            places: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SelectionRecord {
-    pub kind: SelectionKind,
 }
 
 /// A runtime a live widget runs.

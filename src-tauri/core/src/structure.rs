@@ -452,7 +452,8 @@ pub fn precompile_checks(
 /// returns `compiled: false` with empty diagnostics instead of failing with
 /// a filesystem error: run `start` then `poll` before reading diagnostics.
 /// The compiled paper's widgets are checked when `paper` is given (it is
-/// `None` when the paper does not read).
+/// `None` when the paper does not read). A paper whose package is older than
+/// the app gets one error, on the main file's first line.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
@@ -479,6 +480,15 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
+    if crate::widgets::from_old_package(&o) {
+        diagnostics.push(ms::Diagnostic {
+            path: Some(main.clone()),
+            line: 1,
+            message: crate::widgets::OLD_PACKAGE.to_string(),
+            severity: ms::Severity::Error,
+            external: false,
+        });
+    }
     let refusals = paper
         .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
         .unwrap_or_default();

@@ -101,8 +101,8 @@ pub fn finished(
 }
 
 /// What the export would refuse about the compiled paper's widgets (their
-/// sources and options) and about who owns a document param, as errors; a
-/// `poster=` that named no file, as a warning.
+/// sources and options), as errors; a `poster=` that named no file, as a
+/// warning.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
@@ -118,7 +118,6 @@ pub fn diagnostics(
     });
     crate::bundle::check_compiled(cx, root_id, main_rel, paper)
         .into_iter()
-        .chain(crate::param_owners::check_compiled(cx, root_id, paper))
         .map(|(widget, message)| WidgetDiagnostic {
             widget,
             message,

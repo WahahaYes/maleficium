@@ -149,9 +149,6 @@ pub enum BundleWarningKind {
     /// The author's reader stylesheet was refused (a remote or escaping
     /// url(), @import, or script); the page keeps the theme alone.
     ReaderStyle,
-    /// The article's live equations or document params and the sidecar
-    /// disagree; those values show `?` or stay as converted, and static.
-    LiveEquation,
     /// A widget has no poster of its own or rendered, or its `poster=` file
     /// is gone since the compile: it exports with its area of the PDF as its
     /// poster. Never refused.
@@ -619,9 +616,6 @@ struct Plan<'a> {
     /// The kit modules a live widget runs, spliced in at mount: each is
     /// stored once, whatever the number of widgets listing it.
     kit_used: BTreeSet<String>,
-    /// Each live runtime widget's manifest, by widget id: who owns each
-    /// document param is settled from them once every widget is planned.
-    live: BTreeMap<String, crate::runtimes::RuntimeManifest>,
     /// The video players live runtimes declare (`capabilities.players`):
     /// the reader frames them on a widget's `player-open`, so the page's
     /// `frame-src` names them. The in-app article leaves them out.
@@ -711,9 +705,18 @@ struct ValidRuntime {
     verdict: Option<Fallback>,
 }
 
-/// A runtime widget's folded document, bound options and kit modules, the
-/// first two absent when it falls back to its poster.
-type CustomPlan = (Option<String>, Option<Map<String, Value>>, Vec<String>);
+/// What a live runtime widget runs; empty when it falls back to its poster.
+#[derive(Default)]
+struct CustomPlan {
+    /// The folded document.
+    doc: Option<String>,
+    /// The bound options.
+    options: Option<Map<String, Value>>,
+    kit: Vec<String>,
+    /// The origins its runtime declares, from the snapshot whose files are
+    /// folded: the policy and the code match.
+    origins: crate::widgets::WidgetCsp,
+}
 
 impl Plan<'_> {
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
@@ -1013,7 +1016,7 @@ fn custom_document(
 /// per export), the widget bound to its `runtime.json` (an error refuses
 /// the export), its sources added, its document folded and its runtime
 /// listed. A custom widget whose runtime cannot run is left to its poster
-/// with a note. Returns the document and the bound options when live.
+/// with a note.
 fn plan_runtime(
     p: &mut Plan,
     w: &Widget,
@@ -1039,7 +1042,7 @@ fn plan_runtime(
         (None, Some(RuntimeUse::Valid(v))) => (&v.manifest, Some(&**v)),
         (None, Some(RuntimeUse::Unusable(why))) => {
             p.fall_back(&r, &id, why.clone());
-            return Ok((None, None, Vec::new()));
+            return Ok(CustomPlan::default());
         }
         (None, None) => unreachable!("a custom runtime is always read"),
     };
@@ -1054,9 +1057,8 @@ fn plan_runtime(
             );
             p.gated.insert(id.clone());
         }
-        return Ok((None, None, Vec::new()));
+        return Ok(CustomPlan::default());
     }
-    p.live.insert(id.clone(), m.clone());
     let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
     p.kit_used.extend(kit.iter().cloned());
     if !matches!(p.gate, Gate::Article) {
@@ -1113,7 +1115,12 @@ fn plan_runtime(
         capabilities: m.capabilities.clone(),
     };
     p.runtime_entries.insert(r.clone(), entry);
-    Ok((Some(doc), Some(bound.options), kit))
+    Ok(CustomPlan {
+        doc: Some(doc),
+        options: Some(bound.options),
+        kit,
+        origins: m.origins.clone(),
+    })
 }
 
 /// The manifest of the runtime widget `w` runs, when it has a usable one.
@@ -1217,14 +1224,13 @@ fn plan_widget(
     }
 
     let mut sources = BTreeMap::new();
-    let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
-    // A live widget's declared origins are its runtime's, from the snapshot
-    // whose files are folded: the policy and the code match.
-    let csp = p
-        .live
-        .get(&id)
-        .map(|m| m.origins.clone())
-        .filter(|o| !o.is_empty());
+    let CustomPlan {
+        doc,
+        options,
+        kit,
+        origins,
+    } = plan_runtime(p, w, &mut sources, inline_opt)?;
+    let csp = Some(origins).filter(|o| !o.is_empty());
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
         .then(|| format!("widgets/{id}/index.html"));
     let runtime = w
@@ -1255,8 +1261,6 @@ fn plan_widget(
             alt: w.alt.clone(),
             sources,
             options,
-            params: BTreeMap::new(),
-            selections: BTreeMap::new(),
             csp,
         },
         doc,
@@ -1548,14 +1552,6 @@ fn article_warnings(
             Issue::Join(e) => BundleWarning {
                 kind: BundleWarningKind::WidgetJoin,
                 message: format!("the widgets could not be placed in the article ({e}); they are listed at its end"),
-            },
-            Issue::Equations(why) => BundleWarning {
-                kind: BundleWarningKind::LiveEquation,
-                message: format!("the live equations could not be filled in ({why}); their results show ?"),
-            },
-            Issue::Params(why) => BundleWarning {
-                kind: BundleWarningKind::LiveEquation,
-                message: format!("the document params could not be filled in ({why})"),
             },
             Issue::Figure(w) => BundleWarning {
                 kind: BundleWarningKind::Figure,
@@ -1905,7 +1901,6 @@ fn export_inner(
         runtime_entries: BTreeMap::new(),
         kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
         kit_used: BTreeSet::new(),
-        live: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
         players: BTreeSet::new(),
         notes: BTreeMap::new(),
@@ -1958,27 +1953,6 @@ fn export_inner(
     }
     for (r, (why, ids)) in std::mem::take(&mut plan.fallbacks) {
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
-    }
-    let (equations, doc_params) = (&compiled.equations, &compiled.params);
-    let mut owners = {
-        use crate::param_owners::Runs;
-        let runs: Vec<_> = list
-            .widgets
-            .iter()
-            .map(|w| match plan.live.get(&w.id) {
-                Some(m) => (w, Runs::Live(m)),
-                None => (w, Runs::Poster),
-            })
-            .collect();
-        crate::param_owners::settle(&runs, doc_params)?
-    };
-    for why in &owners.warnings {
-        plan.warn(BundleWarningKind::Runtime, why.clone());
-    }
-    for d in planned.iter_mut() {
-        let w = &mut d.record;
-        w.params = owners.binds.remove(&w.id).unwrap_or_default();
-        w.selections = owners.selection_binds.remove(&w.id).unwrap_or_default();
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -2103,12 +2077,6 @@ fn export_inner(
             contract_version: CONTRACT_VERSION,
         },
         widgets: planned.iter().map(|p| p.record.clone()).collect(),
-        equations: equations
-            .iter()
-            .map(manifest::EquationRecord::from)
-            .collect(),
-        params: std::mem::take(&mut owners.params),
-        selections: std::mem::take(&mut owners.selections),
         players: plan.players.clone(),
         runtimes: std::mem::take(&mut plan.runtime_entries),
         kit: kit_record,
@@ -2124,12 +2092,6 @@ fn export_inner(
     clear_stage(&stage)?;
     let mut total = 0u64;
     let manifest_text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
-
-    // The live-equation widget, once, when some equation runs as one.
-    let liveeq_doc = equations
-        .iter()
-        .any(|e| e.mode == crate::liveeq::Mode::Widget)
-        .then(|| fold::widget_document(reader::LIVEEQ, &fold::widget_policy(None)));
 
     // Every frame origin some widget declared: the reader's own frame-src.
     let frames: Vec<String> = planned
@@ -2155,7 +2117,6 @@ fn export_inner(
             theme,
             theme_css: &theme_css,
             author_css: &author_css,
-            expr: !equations.is_empty() || !doc_params.is_empty(),
             plates: &plates,
             kit: !kit_files.is_empty(),
         })
@@ -2179,13 +2140,10 @@ fn export_inner(
                         .into(),
                 );
             }
-            let mut widgets: Map<String, Value> = planned
+            let widgets: Map<String, Value> = planned
                 .iter()
                 .filter_map(|p| p.doc.clone().map(|d| (p.record.id.clone(), d.into())))
                 .collect();
-            if let Some(doc) = &liveeq_doc {
-                widgets.insert(reader::LIVEEQ_REF.into(), doc.clone().into());
-            }
             let kit_island = if kit_files.is_empty() {
                 String::new()
             } else {
@@ -2232,9 +2190,6 @@ fn export_inner(
                         &mut total,
                     )?;
                 }
-            }
-            if let Some(doc) = &liveeq_doc {
-                put(&stage, reader::LIVEEQ_ENTRY, doc.as_bytes(), &mut total)?;
             }
             for m in &kit_files {
                 put(&stage, &kit_path(&m.name), m.source.as_bytes(), &mut total)?;

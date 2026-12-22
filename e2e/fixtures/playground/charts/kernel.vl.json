@@ -1,6 +1,6 @@
 {
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-  "description": "The trailing moving average's weights by lag, for a window the paper shares",
+  "description": "The trailing moving average's weights by lag, for a window of five points",
   "params": [{ "name": "window", "value": 5 }],
   "data": { "sequence": { "start": 0, "stop": 25, "as": "lag" } },
   "transform": [{ "calculate": "datum.lag < window ? 1 / window : 0", "as": "weight" }],

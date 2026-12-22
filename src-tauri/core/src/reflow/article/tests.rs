@@ -229,7 +229,7 @@ fn undefined_macros_group_by_name_with_spots() {
          <span class=\"ltx_ERROR undefined\">{ffcode}</span> \
          </p></section><section id=\"S2\"><h2>2 Two</h2></section></article></body></html>",
     );
-    let a = build_with(&html, "mfw 1\n", figures::Mode::SingleFile);
+    let a = build_with(&html, "mfw 2\n", figures::Mode::SingleFile);
     let groups = a.issues.iter().find_map(|i| match i {
         Issue::Undefined(g) => Some(g.clone()),
         _ => None,
@@ -295,7 +295,7 @@ fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
         "the article is still there"
     );
     // A paper without widgets but placeholders: the same.
-    let a = build_with(FIXTURE, "mfw 1\n", figures::Mode::SingleFile);
+    let a = build_with(FIXTURE, "mfw 2\n", figures::Mode::SingleFile);
     assert!(a.issues.iter().any(|i| matches!(i, Issue::Join(_))));
 }
 
@@ -354,7 +354,7 @@ fn the_contents_list_sits_under_the_title_or_after_the_abstract_or_nowhere() {
 #[test]
 fn an_article_without_a_title_gets_no_heading_and_no_contents_for_one_section() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 Only</h2><p>x</p></section></article></body></html>";
-    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 2\n", figures::Mode::SingleFile);
     assert!(!a.html.contains("ltx_title_document"));
     assert!(!a.html.contains("m-contents"));
     // Widgets the article has no placeholders for are still on the page.
@@ -365,7 +365,7 @@ fn an_article_without_a_title_gets_no_heading_and_no_contents_for_one_section() 
 fn a_document_that_is_not_latexml_is_wrapped_as_the_article() {
     let a = build_with(
         "<p>plain <b>text</b></p>",
-        "mfw 1\n",
+        "mfw 2\n",
         figures::Mode::SingleFile,
     );
     assert!(
@@ -503,7 +503,7 @@ fn a_proof_without_a_title_gets_the_plain_one() {
 #[test]
 fn a_folded_proof_survives_the_sanitizer_open() {
     let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Done.</p></div></div></section></article></body></html>";
-    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 2\n", figures::Mode::SingleFile);
     assert!(
         a.html.contains("<details class=\"ltx_proof\" open=\"\"><summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6></summary>"),
         "{}",
@@ -521,7 +521,7 @@ fn the_page_colour_leaves_the_math_but_a_boxed_highlight_stays() {
         <mo mathbackground=\"#faf3e8\">=</mo><mn mathbackground=\"#FFFF00\">2</mn></math>\
         <span class=\"ltx_text\" style=\"--ltx-bg-color:#FAF3E8;\"><math class=\"ltx_Math\">\
         <mi mathbackground=\"#FAF3E8\">y</mi></math></span></p></article></body></html>";
-    let a = build_with(html, "mfw 1\n", figures::Mode::SingleFile);
+    let a = build_with(html, "mfw 2\n", figures::Mode::SingleFile);
     assert_eq!(
         a.html.matches("mathbackground").count(),
         2,

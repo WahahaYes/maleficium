@@ -26,23 +26,6 @@
 //   \maleficiumcanonical   no output (the PDF compile records them in the
 //                       sidecar; the article never shows them)
 //   \mfwSlash           no output (the PDF's brand mark)
-//   liveequation(*)     equation (displaymath), options dropped
-//   \maleficiumparam    in math, one number token <mn class="m-param m-param-NAME">,
-//                       the default (or 0 when repeated); the range dropped.
-//                       In text (a document param), one stand-in
-//                       <ltx:text class="m-docparam m-docparam-NAME">
-//   \paramcontrol       one stand-in <ltx:text class="m-paramcontrol m-paramcontrol-NAME">
-// The exporter writes each document param's shown value into its stand-ins
-// by name (core/src/reflow/docparams.rs); the reader turns a control's into
-// the control.
-//   \liveresult         one number token <mn class="m-result">0</mn>
-// Live equations: the converter cannot evaluate a formula, so every value
-// token's text is a stand-in. The exporter joins each <math> holding param
-// or result tokens to the i-th liveeq record of the sidecar, writes the values
-// the PDF typeset into the tokens and numbers the results (see
-// core/src/reflow/equations.rs). It also rewrites the alttext, which holds
-// these macros' expansions: \mathrm{\mfwleqtok{NAME}{X}} and
-// \mathrm{\mfwleqres}. \mathrm keeps the numbers upright.
 // The package's colors are defined so \textcolor{mfwaccent} still works.
 //
 // Packages: the .sty loads graphicx, xcolor and keyval, and hyperref when the
@@ -72,14 +55,3 @@ DefMacro("\\mfwSlash", || "");
 
 DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
 DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
-
-DefConstructor("\\mfwleqtok Semiverbatim Semiverbatim", "<ltx:XMTok role=\"NUMBER\" meaning=\"#2\" class=\"m-param m-param-#1\">#2</ltx:XMTok>");
-DefConstructor("\\mfwleqres", "<ltx:XMTok role=\"NUMBER\" meaning=\"0\" class=\"m-result\">0</ltx:XMTok>");
-DefConstructor("\\mfwdoctok Semiverbatim Semiverbatim", "<ltx:text class=\"m-docparam m-docparam-#1\">#2</ltx:text>");
-DefConstructor("\\paramcontrol Semiverbatim", "<ltx:text class=\"m-paramcontrol m-paramcontrol-#1\">0</ltx:text>");
-RawTeX("\\def\\mfwparamtok#1#2{\\ifmmode\\mathrm{\\mfwleqtok{#1}{#2}}\\else\\mfwdoctok{#1}{#2}\\fi}\\def\\maleficiumparam#1{\\@ifnextchar\\bgroup{\\mfwleqpd{#1}}{\\mfwparamtok{#1}{0}}}\\def\\mfwleqpd#1#2{\\@ifnextchar[{\\mfwleqpr{#1}{#2}}{\\mfwparamtok{#1}{#2}}}\\def\\mfwleqpr#1#2[#3]{\\mfwparamtok{#1}{#2}}");
-DefMacro("\\liveresult[]{}", "\\mathrm{\\mfwleqres}");
-DefMacro("\\liveequation[]", "\\begin{equation}");
-DefMacro("\\endliveequation", "\\end{equation}");
-DefMacro("\\csname liveequation*\\endcsname[]", "\\begin{displaymath}");
-DefMacro("\\csname endliveequation*\\endcsname", "\\end{displaymath}");

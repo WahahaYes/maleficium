@@ -4,8 +4,6 @@
 
 pub mod article;
 pub mod convert;
-pub mod docparams;
-pub mod equations;
 pub mod figures;
 pub mod join;
 pub mod sanitize;

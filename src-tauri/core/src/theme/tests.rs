@@ -219,7 +219,7 @@ fn malformed_theme_lines_are_errors_naming_the_line() {
     )
     .unwrap_err();
     assert!(e.contains("lacks --m-figure-ink"), "{e}");
-    assert_eq!(Paper::parse("mfw 1\n", None).unwrap().theme, Theme::house());
+    assert_eq!(Paper::parse("mfw 2\n", None).unwrap().theme, Theme::house());
 }
 
 #[test]

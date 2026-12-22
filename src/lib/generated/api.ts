@@ -171,8 +171,6 @@ export type WidgetSource = { role: string, path: string, };
 
 export type WidgetOption = { key: string, value: string, };
 
-export type WidgetBind = { local: string, param: string, };
-
 export type WidgetCsp = { connectDomains: Array<string>, resourceDomains: Array<string>, frameDomains: Array<string>, };
 
 export type Widget = { id: string, type: WidgetType, 
@@ -207,13 +205,9 @@ plate?: string,
 /**
  * The line the widget sat in, in points (`\linewidth` where it was
  * placed): the reader gives an author's `width=` as this fraction of
- * its column. Absent from older sidecars.
+ * its column.
  */
-lineWidth?: number, 
-/**
- * The document params it follows; absent when none.
- */
-binds?: Array<WidgetBind>, };
+lineWidth?: number, };
 
 export type WidgetList = { widgets: Array<Widget>, };
 
@@ -351,7 +345,7 @@ export type ExportPreviewParams = { rootId: string, mainRel: string, open: boole
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "live-equation" | "placeholder-poster";
+export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "placeholder-poster";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 

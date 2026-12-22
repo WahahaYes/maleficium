@@ -193,14 +193,18 @@ pub fn compile(
     std::fs::create_dir_all(&cache).map_err(|e| format!("engine cache unreachable: {}", e))?;
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
-    // last compile's warnings standing.
-    let tex_log = super::tex_log_file(&out.outdir, &out.main_file);
-    let cleared = std::fs::remove_file(&tex_log).or_else(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => Ok(()),
-        _ => Err(e),
-    });
-    if let Err(e) = cleared {
-        eprintln!("cannot clear the last TeX log {}: {e}", tex_log.display());
+    // last compile's warnings standing, and one that writes no sidecar must
+    // not leave an older package's. A current sidecar outlives a failed run.
+    let mut stale = vec![super::tex_log_file(&out.outdir, &out.main_file)];
+    if crate::widgets::from_old_package(out) {
+        stale.push(crate::widgets::sidecar_file(out));
+    }
+    for file in stale {
+        if let Err(e) = std::fs::remove_file(&file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("cannot clear {}: {e}", file.display());
+        }
     }
     compile_with(&cache, on_line, &mut |mode, emit| {
         run(

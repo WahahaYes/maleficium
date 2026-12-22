@@ -38,28 +38,6 @@ describe('committed widget runtimes', () => {
     60_000,
   );
 
-  // liveeq has no runtime.json (the reader mounts it): it ships as one file.
-  it.each(['liveeq'])(
-    '%s/index.html matches a fresh build of its source',
-    async (name) => {
-      const out = (await build({
-        configFile: 'embed-runtime/vite.config.ts',
-        mode: name,
-        logLevel: 'silent',
-        build: { write: false },
-      })) as unknown as Output[] | Output;
-      const outputs = Array.isArray(out) ? out.flatMap((o) => o.output) : out.output;
-      const html = outputs.find((o) => o.fileName.endsWith('index.html'));
-      expect(html, `the build produced index.html for ${name}`).toBeDefined();
-      const committed = readFileSync(`embed-runtime/built/${name}/index.html`, 'utf8');
-      expect(
-        committed === (html!.source ?? html!.code),
-        'run npm run build:runtimes and commit the result',
-      ).toBe(true);
-    },
-    60_000,
-  );
-
   // The bridge ships as a classic script authors copy into their own
   // runtimes; like the built-ins it is committed and goes stale loudly.
   it('bridge/bridge.js matches a fresh build of bridge.ts', async () => {
@@ -78,32 +56,6 @@ describe('committed widget runtimes', () => {
       'run npm run build:runtimes and commit the result',
     ).toBe(true);
   }, 60_000);
-
-  // Committed outputs that are not widget runtimes, each against a fresh
-  // build of its mode.
-  it.each([
-    // The formula interpreter the reader inlines for live equations.
-    ['expr', 'expr.js', 'expr/expr.js'],
-  ])(
-    '%s: %s matches a fresh build',
-    async (mode, file, path) => {
-      const out = (await build({
-        configFile: 'embed-runtime/vite.config.ts',
-        mode,
-        logLevel: 'silent',
-        build: { write: false },
-      })) as unknown as Output[] | Output;
-      const outputs = Array.isArray(out) ? out.flatMap((o) => o.output) : out.output;
-      const built = outputs.find((o) => o.fileName === file);
-      expect(built, `the build produced ${file}`).toBeDefined();
-      const committed = readFileSync(`embed-runtime/built/${path}`, 'utf8');
-      expect(
-        committed === (built!.source ?? built!.code),
-        'run npm run build:runtimes and commit the result',
-      ).toBe(true);
-    },
-    60_000,
-  );
 
   // The kit modules widgets get spliced in: every file of the committed
   // kit build is a fresh build of embed-runtime/src/kit, and nothing else

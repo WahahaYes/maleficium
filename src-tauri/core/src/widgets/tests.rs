@@ -267,27 +267,28 @@ fn a_main_that_never_compiled_or_a_bad_pdf_is_an_error() {
 fn a_malformed_sidecar_fails_loudly() {
     let cx = &Core::default();
     let line = "widget|fig-mesh|model|model@1|fig:mesh|1|house|figures/mesh.png|model=models/mesh.glb|height=1pt|Alt";
-    let cases: [(&str, String, &str); 6] = [
+    let cases: [(&str, String, &str); 7] = [
         (
             "hdr",
-            format!("mfw 2\n{line}\n"),
+            format!("mfw 3\n{line}\n"),
             "unsupported widget sidecar",
         ),
+        ("old", format!("mfw 1\n{line}\n"), OLD_PACKAGE),
         (
             "fields",
-            "mfw 1\nwidget|a|model\n".to_string(),
+            "mfw 2\nwidget|a|model\n".to_string(),
             "3 fields, expected 11",
         ),
-        ("kind", "mfw 1\nthing|a\n".to_string(), "unknown record"),
-        ("dup", format!("mfw 1\n{line}\n{line}\n"), "duplicate id"),
+        ("kind", "mfw 2\nthing|a\n".to_string(), "unknown record"),
+        ("dup", format!("mfw 2\n{line}\n{line}\n"), "duplicate id"),
         (
             "type",
-            format!("mfw 1\n{}\n", line.replace("|model|", "|sphere|")),
+            format!("mfw 2\n{}\n", line.replace("|model|", "|sphere|")),
             "unknown type `sphere`",
         ),
         (
             "pair",
-            format!("mfw 1\n{}\n", line.replace("height=1pt", "height")),
+            format!("mfw 2\n{}\n", line.replace("height=1pt", "height")),
             "malformed option",
         ),
     ];
@@ -387,7 +388,7 @@ fn only_widget_annotations_count_and_reversed_rects_are_normalised() {
 }
 
 fn html_sidecar(bundle: &str) -> String {
-    format!("mfw 1\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt|Demo\n")
+    format!("mfw 2\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt|Demo\n")
 }
 
 /// The origins of the one html folder `main`'s widgets use, as its runtime
@@ -645,7 +646,7 @@ fn an_origin_is_https_host_and_port_and_nothing_else() {
 }
 
 fn html_sidecar_with(options: &str) -> String {
-    format!("mfw 1\nwidget|a-1|custom|html:w/demo/|||house|p.png||height=1pt{options}|Demo\n")
+    format!("mfw 2\nwidget|a-1|custom|html:w/demo/|||house|p.png||height=1pt{options}|Demo\n")
 }
 
 /// One widget on the html folder `w/demo/` whose sidecar options end with `options`.
@@ -756,7 +757,7 @@ fn an_html_folder_is_named_from_the_project_root() {
 const CUSTOM_LINE: &str = "widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange";
 
 fn custom(line: &str) -> Result<Paper, String> {
-    Paper::parse(&format!("mfw 1\n{line}\n"), None)
+    Paper::parse(&format!("mfw 2\n{line}\n"), None)
 }
 
 #[test]
@@ -911,7 +912,7 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
 /// theme (house when the sidecar has no theme lines), one file per record.
 #[test]
 fn a_style_record_rides_on_the_theme() {
-    let s = Paper::parse("mfw 1\nstyle|reader.css\n", None).unwrap();
+    let s = Paper::parse("mfw 2\nstyle|reader.css\n", None).unwrap();
     let t = s.theme;
     assert_eq!(t.style.as_deref(), Some("reader.css"));
     assert_eq!(
@@ -919,11 +920,11 @@ fn a_style_record_rides_on_the_theme() {
         crate::theme::Theme::house().css().unwrap()
     );
     assert_eq!(
-        Paper::parse("mfw 1\n", None).unwrap().theme,
+        Paper::parse("mfw 2\n", None).unwrap().theme,
         crate::theme::Theme::house()
     );
     for bad in ["style|", "style|a.css|b.css", "style| "] {
-        let e = Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
+        let e = Paper::parse(&format!("mfw 2\n{bad}\n"), None).unwrap_err();
         assert!(e.contains("names one file"), "{bad}: {e}");
     }
 }
