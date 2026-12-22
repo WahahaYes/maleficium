@@ -8,6 +8,9 @@ body.m-reader {
   font: var(--m-size-base)/var(--m-leading) var(--m-font-body);
   color-scheme: light dark;
 }
+.m-reader[data-theme='light'] {
+  color-scheme: light;
+}
 .m-reader[data-theme='dark'] {
   color-scheme: dark;
 }
