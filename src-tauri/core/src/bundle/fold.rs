@@ -281,6 +281,17 @@ impl Page<'_> {
                         inlined.push_str(&format!(" {name}=\"{d}\""));
                     }
                 }
+                let srcset = attr_value(&written, "srcset").unwrap_or_default();
+                if patterns::SRCSET_URL
+                    .captures_iter(&srcset)
+                    .any(|u| relative(&u[1]).is_some())
+                {
+                    kept = without_attr(&kept, "srcset");
+                    self.folded.notes.insert(
+                        "an image's srcset names files, which is not folded: its src shows"
+                            .to_string(),
+                    );
+                }
                 if kept == written {
                     return c[0].to_string();
                 }

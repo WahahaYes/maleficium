@@ -154,6 +154,8 @@ patterns! {
     /// One attribute of a tag: (1) the name, then the value, if it has one,
     /// double (2) or single (3) quoted, or bare (4).
     ATTR = r#"(?s)([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#;
+    /// One candidate of a `srcset`: (1) its address.
+    SRCSET_URL = r"(?:^|,)[\s,]*([^\s,](?:\S*[^\s,])?)";
     /// An `<img>` tag, quoted values may hold `>`.
     IMG_TAG = r#"(?is)<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>"#;
     /// A quoted attribute: (1) the name, then the value double (2) or

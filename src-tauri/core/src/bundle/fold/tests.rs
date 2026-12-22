@@ -25,7 +25,7 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
             "index.html",
             br#"<!doctype html><html><head><title>t</title>
 <link rel="stylesheet" href="css/a.css"><script src="js/app.js" defer></script></head>
-<body><img src="img/p.png" alt="p > q src=x"/><video poster='img/p.png' src="v.mp4"></video>
+<body><img src="img/p.png" alt="p > q src=x" srcset="data:image/png;base64,cA== 1x, img/p.png 2x"/><video poster='img/p.png' src="v.mp4"></video>
 <link hreflang="de" href="img/p.png"><video-player src="v2.mp4"></video-player><script async src="js/app.js"></script></body></html>"#,
         ),
         ("css/a.css", b"body{background:url(../img/p.png)}"),
@@ -53,6 +53,8 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
     ] {
         assert!(f.html.contains(held), "{held}: {}", f.html);
     }
+    assert_eq!(f.notes.len(), 1, "{:?}", f.notes);
+    assert!(f.notes.iter().any(|n| n.contains("srcset")));
     assert_eq!(
         listed(&f.named),
         ["css/a.css", "img/p.png", "index.html", "js/app.js"]
@@ -154,7 +156,7 @@ fn a_scripts_text_and_a_comment_are_left_as_written() {
 
 #[test]
 fn an_address_stays_as_written_and_module_imports_are_reported() {
-    let page = b"<script src=\"https://cdn.example.org/x.js\"></script><img src=\"//cdn.example.org/a.png\"><img src=\"data:image/png;base64,cA==\"><script type=\"module\" src=\"m.js\"></script><style>@import 'x.css';a{fill:url(#g)}</style>";
+    let page = b"<script src=\"https://cdn.example.org/x.js\"></script><img src=\"//cdn.example.org/a.png\" srcset=\"https://cdn.example.org/b.png 2x\"><img src=\"data:image/png;base64,cA==\"><script type=\"module\" src=\"m.js\"></script><style>@import 'x.css';a{fill:url(#g)}</style>";
     let remote = String::from_utf8_lossy(page).replace("'x.css'", "url(//cdn.example.org/x.css)");
     let f = fold(&[
         ("index.html", remote.as_bytes()),
