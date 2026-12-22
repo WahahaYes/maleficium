@@ -1382,12 +1382,14 @@ await probes(`${folder.origin}/`, 'folder');
   article.server.close();
 }
 
-// ---- a folder's widget page opened at its own address ----
-// Its first script shows the page in a sandboxed frame of the same address
-// instead, so the widget has no origin there either.
+// ---- a folder's files opened at their own addresses ----
+// A widget may open any of them on a click, as a page of its own.
 {
   const page = await browser.newPage();
-  await page.goto(`${folder.origin}/widgets/fig-demo/index.html`);
+  const widgetPage = `${folder.origin}/widgets/fig-demo/index.html`;
+  // A widget page's first script shows the page in a sandboxed frame of the
+  // same address instead, so the widget has no origin there either.
+  await page.goto(widgetPage);
   const shown = await until(() =>
     frameOf(page, () => self !== top && document.body?.innerText.includes('demo widget')),
   );
@@ -1400,6 +1402,27 @@ await probes(`${folder.origin}/`, 'folder');
     'a widget page at its own address runs with origin null, and nothing of it outside its frame',
     origin === 'null' && outer.text === '' && outer.sandbox === SANDBOX,
     JSON.stringify([origin, outer]),
+  );
+  // A host whose policy refuses the first script's write.
+  await page.route(widgetPage, async (route) => {
+    const response = await route.fetch();
+    const headers = {
+      ...response.headers(),
+      'content-security-policy': "require-trusted-types-for 'script'",
+    };
+    await route.fulfill({ response, headers });
+  });
+  // The page stops itself, so its load event may never come.
+  await page.goto(widgetPage, { waitUntil: 'commit' });
+  await sleep(500);
+  const stopped = await page.evaluate(() => ({
+    frames: document.querySelectorAll('iframe').length,
+    text: document.documentElement.textContent.includes('demo widget'),
+  }));
+  check(
+    'a widget page whose first script the host blocks shows nothing',
+    stopped.frames === 0 && !stopped.text,
+    JSON.stringify(stopped),
   );
   await page.close();
 }

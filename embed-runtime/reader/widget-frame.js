@@ -3,10 +3,14 @@
 // each is for.
 (function () {
   if (self.origin !== 'null') {
-    document.write(
-      '<body style="margin:0"><iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals" style="border:0;width:100%;height:100vh"></iframe><plaintext style="display:none">',
-    );
-    document.querySelector('iframe').src = location.href;
+    try {
+      document.write(
+        '<body style="margin:0"><iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals" style="border:0;width:100%;height:100vh"></iframe><plaintext style="display:none">',
+      );
+      document.querySelector('iframe').src = location.href;
+    } catch (e) {
+      window.stop();
+    }
     return;
   }
   if (parent === window) return;
