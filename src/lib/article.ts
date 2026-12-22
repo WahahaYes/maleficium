@@ -1,10 +1,10 @@
 // article.ts — view logic for the in-app Article tab.
 //
 // The article renders its bundle bytes in a sandboxed frame: opaque origin,
-// scripts only, no Tauri bridge inside. The main window already runs with
-// speculative loading off, which the frame inherits; there is no second
-// window and so no capability set to grant. The bytes keep the reader's own
-// CSP meta intact.
+// scripts only, no Tauri bridge inside. It is in the main window, so there is
+// no second window and no capability set to grant. The bytes keep the
+// reader's own CSP meta intact, and the window holds what no policy does
+// (src-tauri/src/offline.rs).
 //
 // Editor-to-article sync is forward-only: the caret's section maps to an
 // anchor (below) and the frame scrolls there. There is no inverse sync:

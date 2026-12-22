@@ -6,7 +6,8 @@
 // the `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the
 // window's CSP, which refuses the reader's inline script, so nothing would
 // mount. From its URL the page runs under its own CSP meta, which its widgets
-// inherit: they run without asking and reach no network.
+// inherit. They run without asking; that policy and the window's own settings
+// (src-tauri/src/offline.rs) keep them off the network.
 // Editor-to-article sync is forward-only: the caret's anchor posts into the
 // frame and the bytes scroll to it; the article reports back only where
 // each figure settled, which the app logs (article.widget).

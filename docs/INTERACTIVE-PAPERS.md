@@ -42,7 +42,7 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 
 **In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. The exception is a runtime on the widget kit in a folder export, a built-in or [your own](RUNTIMES.md#runtimejson): it runs under the page's own policy, with no network and no `eval`. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
 
-**In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there. Check a widget that needs them with **File > Preview in Browser**.
+**In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Check a widget that needs them with **File > Preview in Browser**.
 
 ## Preview and export
 
@@ -102,4 +102,4 @@ The theme tokens on those two selectors also reach every widget. For example, `-
 
 - Interactive papers are tested on Linux.
 - Preview in Browser runs a paper's widgets with the network, whoever wrote them.
-- On macOS and Windows a widget in the Article tab may still make the webview look up or connect to a host it names, for example with a preconnect. No request is sent. The webview has no setting to turn this off, as the Linux one has.
+- The Article tab's block is tested on Linux only. It has two parts, the page's policy and a proxy address that nothing serves, which takes what the policy does not cover. macOS and Windows have the same two. On Windows the webview does not send requests to your own computer (`localhost`) through a proxy, so there only the policy covers those.

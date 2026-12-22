@@ -55,7 +55,7 @@ pub(super) struct Reader<'a> {
     pub pdf_link: PdfLink,
     /// The `<script type="application/json">` islands the page reads.
     pub islands: &'a str,
-    /// The page of the app's Article tab: it and its widgets stay offline.
+    /// The page of the app's Article tab, which takes the offline policy.
     pub article_tab: bool,
     /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
     /// page is styled by the one and hands the other's values to every

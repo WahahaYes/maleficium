@@ -19,9 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https:; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// The reader page of the app's Article tab, which runs a project's widgets
-/// without asking. Every widget inherits it, so none reaches the network:
-/// it names no host, and `frame-src` lists none a widget could navigate its
-/// own frame to.
+/// without asking. Every widget inherits it: it names no host, and
+/// `frame-src` lists none a widget could navigate its own frame to. The app's
+/// window holds what no policy does (`src-tauri/src/offline.rs`).
 pub const ARTICLE_TAB_POLICY: &str = "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; frame-src blob:; form-action 'none'; base-uri 'none'";
 
 pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";

@@ -17,7 +17,7 @@
 //! folder) exports live unless its runtime is missing or invalid; then it
 //! exports as its poster with a note, and the export says why. The browser
 //! preview is the single-file export; the app's Article tab shows the same
-//! page kept offline ([`article_page`]).
+//! page under a policy that names no host ([`article_page`]).
 
 pub(crate) mod fold;
 pub(crate) mod manifest;
@@ -1388,9 +1388,8 @@ pub fn preview_bundle(
 
 /// The page of the app's Article tab: the single-file bundle of
 /// `main_rel`'s last compile without the PDF link and the video players,
-/// under the policy that keeps it and its widgets offline
-/// ([`fold::ARTICLE_TAB_POLICY`]), since the tab runs a project's widgets
-/// without asking.
+/// under the policy that names no host ([`fold::ARTICLE_TAB_POLICY`]), since
+/// the tab runs a project's widgets without asking.
 pub fn article_page(
     cx: &Core,
     root_id: &str,
