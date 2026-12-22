@@ -401,10 +401,14 @@ fn attr_value(attrs: &str, name: &str) -> Option<String> {
     Some(value.map_or("", |m| m.as_str()).to_string())
 }
 
-/// `attrs` without attribute `name`.
+/// `attrs` without attribute `name`, a space in its place: the next one may
+/// follow it with none (`src="p.png"id="i"`).
 fn without_attr(attrs: &str, name: &str) -> String {
     match attribute(attrs, name).map(|c| c.get_match().range()) {
-        Some(at) => format!("{}{}", attrs[..at.start].trim_end(), &attrs[at.end..]),
+        Some(at) => {
+            let (before, after) = (attrs[..at.start].trim_end(), attrs[at.end..].trim_start());
+            format!("{before} {after}").trim_end().to_string()
+        }
         None => attrs.to_string(),
     }
 }
