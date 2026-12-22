@@ -18,7 +18,7 @@ name = "maleficium_lib"
 tauri-build = { version = "2.8.0", features = [] }
 
 [dependencies]
-tauri = { version = "2.13.0", features = [] }
+tauri = { version = "2.13.0", features = ["macos-proxy"] }
 tauri-plugin-fs = { version = "2.8.0" }
 tauri-plugin-dialog = "2.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -29,10 +29,6 @@ mfw-cli = { path = "cli" }
 maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }
-
-# speculative.rs turns WebKitGTK features off.
-[target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "3.1.0"
 
 [dev-dependencies]
 maleficium-core = { path = "core", features = ["test-support"] }

@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useEffectEvent, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { anchorForLine, shouldRefreshArticle } from '../lib/article';
 import { emit } from '../lib/events';
 import { sourceFor } from '../lib/preview-bus';
 import { useArticle } from './useArticle';
-import type { useWidgetApproval } from './useWidgetApproval';
-
-type Widgets = Pick<ReturnType<typeof useWidgetApproval>, 'awaiting' | 'openPanel' | 'state'>;
 
 // The Article tab kept in step with the project: reloads after a newer
-// compile, follows the caret's section, names held widgets, and reloads
-// when the approval model's decision counter grows.
+// compile and follows the caret's section.
 export function useArticleSync({
   mainFile,
   root,
@@ -18,7 +14,6 @@ export function useArticleSync({
   compiling,
   currentLine,
   sections,
-  widgets,
 }: {
   mainFile: string | null;
   root: string | null;
@@ -29,7 +24,6 @@ export function useArticleSync({
   currentLine: number;
   /** The active buffer's outline sections. */
   sections: { line: number; title: string }[];
-  widgets: Widgets;
 }) {
   const mainDoc = useMemo(
     () =>
@@ -40,7 +34,7 @@ export function useArticleSync({
   );
   // The Article tab's bytes: loaded on demand, reloaded by hand.
   const article = useArticle();
-  const { src, stamp, load, anchors, reload } = article;
+  const { src, stamp, load, anchors } = article;
   // Auto-refresh: when the article shows bytes older than the preview,
   // reload it. Never loads on its own: the first visit stays manual (see
   // shouldRefreshArticle).
@@ -71,34 +65,5 @@ export function useArticleSync({
     });
   }, []);
 
-  // The banner names the held widgets and runtimes from the same listing
-  // the Widgets panel shows; approving there clears it.
-  const approvalText = widgets.awaiting.text;
-  // Approve round-trip: the bytes' Approve button opens the Widgets panel
-  // (approval wants the panel's review, never a blind click-through); the
-  // approval settled there re-exports the article.
-  const { openPanel } = widgets;
-  const onApproveRequest = useCallback(
-    (widget: string) => {
-      emit({
-        scope: 'preview',
-        kind: 'info',
-        actor: 'user',
-        message: `article asks approval for ${widget}`,
-        event: { action: 'article.approve-request', widget },
-      });
-      openPanel();
-    },
-    [openPanel],
-  );
-  // A decision settled in the Widgets panel (approve, revoke, forget, the
-  // auto switch) reloads the shown page the way Reload does: the frame
-  // drops while the page re-exports, so revoked code stops at once.
-  const decided = widgets.state?.decided ?? 0;
-  const reloadOpen = useEffectEvent(() => reload(mainDoc));
-  useEffect(() => {
-    if (decided > 0) reloadOpen();
-  }, [decided]);
-
-  return { article, mainDoc, loadNow, anchor, onSync, approvalText, onApproveRequest };
+  return { article, mainDoc, loadNow, anchor, onSync };
 }

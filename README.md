@@ -42,7 +42,7 @@ sudo apt install ./Maleficium_*_amd64.deb
 
 Anywhere else, use the AppImage (`chmod +x` it, then run it). If it fails with a FUSE error, set `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-**macOS (preview).** Open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag Maleficium to Applications. The app is unsigned: on first launch, allow it in **System Settings > Privacy & Security**. If macOS calls it damaged, run:
+**macOS 14 or later (preview).** Open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag Maleficium to Applications. The app is unsigned: on first launch, allow it in **System Settings > Privacy & Security**. If macOS calls it damaged, run:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Maleficium.app
@@ -66,7 +66,7 @@ Your paper still compiles to a normal PDF, and Maleficium can also export it as 
 2. Use its macros: `\interactiveruntime[runtime=model@1]` (or `chart@1`, `table@1`, `video@1`, or a runtime of your own) and `\interactive` for a folder of your own HTML. Give each a `poster=`, the picture the PDF shows.
 3. **File > Preview in Browser**, or **File > Export Paper Bundle**.
 
-Posters, widget approval, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
+Posters, what a widget may load, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
 
 ## Use with an AI agent
 

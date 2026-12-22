@@ -31,7 +31,6 @@ fn validate_root_id(id: &str) -> Result<&str, String> {
 pub fn grant_root(cx: &Core, id: &str, root: &str) -> Result<PathBuf, String> {
     validate_root_id(id)?;
     let canon = crate::guard::canonical_root(root)?;
-    cx.dirs().refuse_reserved(&canon)?;
     cx.sessions()
         .0
         .lock()

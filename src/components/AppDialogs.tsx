@@ -2,7 +2,6 @@ import type { ComponentProps } from 'react';
 import type { Dialogs } from '../hooks/useDialogs';
 import type { useExport } from '../hooks/useExport';
 import type { useRevisionHistory } from '../hooks/useRevisionHistory';
-import type { useWidgetApproval } from '../hooks/useWidgetApproval';
 import type { PrecheckFindings } from '../hooks/useCompile';
 import type { AppearancePrefs } from '../lib/appearance';
 import { baseName } from '../lib/paths';
@@ -16,7 +15,6 @@ import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
 import { AboutDialog, GoToLineDialog, RenameDialog } from './SimpleDialogs';
 import TemplateGallery from './TemplateGallery';
-import WidgetsPanel from './WidgetsPanel';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
 
@@ -29,7 +27,6 @@ export default function AppDialogs({
   settings,
   history,
   exporter,
-  widgets,
   templates,
   conflicts,
   precheck,
@@ -53,7 +50,6 @@ export default function AppDialogs({
   };
   history: ReturnType<typeof useRevisionHistory>;
   exporter: ReturnType<typeof useExport>;
-  widgets: ReturnType<typeof useWidgetApproval>;
   templates: Omit<ComponentProps<typeof TemplateGallery>, 'open' | 'onClose'>;
   /** Files changed on disk under unsaved edits, project-relative labels. */
   conflicts: { labels: string[]; resolve: (choice: 'reload' | 'keep') => void };
@@ -115,12 +111,6 @@ export default function AppDialogs({
         open={dialogs.templateOpen}
         onClose={() => dialogs.template(false)}
         {...templates}
-      />
-      <WidgetsPanel
-        open={widgets.panelOpen}
-        onClose={widgets.closePanel}
-        model={widgets.model}
-        state={widgets.state}
       />
       {conflicts.labels.length > 0 ? (
         <ExternalChangeDialog

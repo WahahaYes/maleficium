@@ -169,23 +169,12 @@ so it takes the paper's style. The second brings its own template, and
 
 Figure~\ref{fig:bridge} speaks the bridge: it announces readiness and
 status and draws the paper's tokens, so the reader stylesheet reaches it.
-Figure~\ref{fig:framed} declares the origins it may frame or load from, in
-its \texttt{widget.json} and in the macro's \texttt{framedomains=} and
-\texttt{resourcedomains=} (the two join); it fetches nothing.
 \begin{figure}[ht]
 \centering
 \caption{An HTML widget that answers the bridge, drawn from the paper's tokens.}
 \label{fig:bridge}
 \interactive[poster=figures/bridge-poster.png, height=4cm, id=fig-bridge,
   alt={Swatches of the paper accent and four palette steps}]{widgets/bridge/}
-\end{figure}
-\begin{figure}[ht]
-\centering
-\caption{An HTML widget declaring the origins it may frame or load from.}
-\label{fig:framed}
-\interactive[height=3cm, id=fig-framed, framedomains=https://example.org,
-  resourcedomains=https://cdn.example.org,
-  alt={A widget declaring frame and resource origins}]{widgets/framed/}
 \end{figure}
 
 \subsection{Custom runtime}
@@ -367,9 +356,7 @@ so its main argument is empty.
 \item[HTML] \verb|\interactive| embeds a folder with an \texttt{index.html} in a
   sandboxed frame (Figure~\ref{fig:html}). One page answers the bridge, with
   readiness and status, and draws the paper's tokens
-  (Figure~\ref{fig:bridge}); another declares the origins it may frame or
-  load from, in its \texttt{widget.json} with the macro's
-  \verb|framedomains=| and \verb|resourcedomains=| (Figure~\ref{fig:framed}).
+  (Figure~\ref{fig:bridge}).
 \item[Custom runtime] \verb|\interactiveruntime| with a project runtime runs
   the project's own page under the bridge: readiness, status and the
   paper's tokens, with its sources bound from files

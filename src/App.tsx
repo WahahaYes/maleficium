@@ -29,7 +29,6 @@ import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';
-import { useWidgetApproval } from './hooks/useWidgetApproval';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
 import type { ActionGroups } from './lib/actionGroups';
 import { FileHistory } from './lib/file-history';
@@ -259,10 +258,6 @@ export default function App({
     const base = baseName(t) || t;
     return relOf(t) === t ? base : `${relOf(t)}`;
   })();
-  const widgetApproval = useWidgetApproval({
-    projectId,
-    mainRel: mainFile ? relInProject(mainFile) : null,
-  });
   const exporter = useExport({
     pdf: previewDoc?.source ?? null,
     project: root && projectId ? { rootId: projectId, path: root } : null,
@@ -342,7 +337,7 @@ export default function App({
       zoom: requestZoom,
     },
     exporter,
-    dialogs: { ...dialogs, widgets: widgetApproval.openPanel },
+    dialogs,
   };
   const menuSections = buildMenus(menuCtx, () => actionGroups);
   // The empty editor's hint names the Go to File chord as the menu shows it.
@@ -369,7 +364,6 @@ export default function App({
     compiling: compilePhase === 'compiling',
     currentLine,
     sections: outline.sections,
-    widgets: widgetApproval,
   });
   const { article, mainDoc } = articleSync;
 
@@ -502,9 +496,6 @@ export default function App({
               onLoad: articleSync.loadNow,
               anchor: articleSync.anchor,
               onSync: articleSync.onSync,
-              onApproveRequest: articleSync.onApproveRequest,
-              approvalText: articleSync.approvalText,
-              onReviewApprovals: widgetApproval.openPanel,
             }}
           />
         }
@@ -532,9 +523,6 @@ export default function App({
         messageTitle={compilePhase === 'compiling' ? undefined : compileLogTitle(log, compiled)}
         warnings={precheck?.findings.length ?? 0}
         onOpenWarnings={openPrecheck}
-        approvals={widgetApproval.awaiting.count}
-        approvalsText={widgetApproval.awaiting.text}
-        onOpenApprovals={widgetApproval.openPanel}
       />
       <AppDialogs
         dialogs={dialogs}
@@ -556,7 +544,6 @@ export default function App({
         settings={{ prefs, onPrefs, precheckPopup, onPrecheckPopup: setPrecheckPopup }}
         history={history}
         exporter={exporter}
-        widgets={widgetApproval}
         templates={{ openRoot: (r, main) => openRoot(r, { main }) }}
         conflicts={{
           labels: conflicts.map((c) => relInProject(c) ?? c),

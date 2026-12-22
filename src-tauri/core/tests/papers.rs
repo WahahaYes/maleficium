@@ -3,15 +3,12 @@
 //! list read as the papers say, and the exportable papers export in both
 //! profiles into `target/papers-bundles/` with each converted widget
 //! placeholder joined to its record and the runtime warnings they expect,
-//! over the sample runtimes installed and approved.
+//! over the sample runtimes installed, and as the Article tab shows them.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
-use maleficium_core::widget_approval::{
-    Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
-};
 use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
+    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList, WidgetOption,
 };
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
@@ -39,8 +36,6 @@ const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
 bad-builtin-option.tex: table widgets take no option `zoom'
 bad-builtin-comma.tex: character `,' is not allowed in columns
-bad-origins.tex: framedomains= `http://a.example.org' is malformed
-bad-origins-type.tex: framedomains= does not apply to video widgets
 bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
@@ -63,7 +58,7 @@ bad-option.tex: runtime model@1 has no option `zoom`";
 
 /// The papers that export, by stem.
 const EXPORTS: &str = "main plain runtime builtin-options reader-flags \
-    kit wasm extends html-origins video missing-poster";
+    kit wasm extends video missing-poster";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed";
@@ -89,11 +84,11 @@ const PLACEHOLDERS: [(&str, u32, &str); 3] = [
 ];
 
 /// The sample runtimes installed in the project, with the kit modules the
-/// kit paper has them list, and the paper approving each live one.
-const RUNTIMES: [(&str, &[&str], &str); 3] = [
-    ("heatmap@1", &["controls", "axes"], "runtime.tex"),
-    ("wasm-sum@1", &["axes", "tooltip"], "wasm.tex"),
-    ("chart-tip@1", &[], "extends.tex"),
+/// kit paper has them list.
+const RUNTIMES: [(&str, &[&str]); 3] = [
+    ("heatmap@1", &["controls", "axes"]),
+    ("wasm-sum@1", &["axes", "tooltip"]),
+    ("chart-tip@1", &[]),
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
@@ -114,7 +109,6 @@ fig-plotly-tradeoff plotly plotly@1 fig:plotly-tradeoff
 fig-plotly-latency plotly plotly@1 fig:plotly-latency
 fig-html custom html:widgets/demo fig:html
 fig-bridge custom html:widgets/bridge fig:bridge
-fig-framed custom html:widgets/framed fig:framed
 fig-wave custom wave@1 fig:wave
 chart-bare chart chart@1 -
 chart-inline chart chart@1 -
@@ -124,28 +118,38 @@ fig-smooth custom smooth@1 fig:smooth
 fig-kernel custom chart-kernel@1 fig:kernel
 fig-lag custom lag-readout@1 fig:lag";
 
-/// More of what the playground's widget list says, by id: each field as
-/// given (null: absent); `options` lists keys that must hold these values
-/// (`*`: any value).
-const PG_LIST: &str = r##"{
-"fig-model": {"sources": [{"role": "model", "path": "models/mesh.glb"}]},
-"fig-model-pose": {"sources": [{"role": "model", "path": "models/mesh.glb"}], "options": {"size": "640x480", "background": "#ffffff", "camera": "*"}},
-"fig-video": {"options": {"loop": "true", "muted": "true"}},
-"fig-video-remote": {"options": {"remote": "https://example.org/media/clip.mp4", "sha256": "20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738", "at": "1"}},
-"tab-results": {"options": {"pdfrows": "3", "sort": "accuracy desc", "filter": "ours", "columns": "method;accuracy;latency", "format": "accuracy=fixed:2;latency=fixed:0", "maxrows": "3"}},
-"fig-chart-split": {"sources": [{"role": "spec", "path": "charts/compare.vl.json"}, {"role": "data", "path": "data/accuracy.csv"}, {"role": "data", "path": "data/latency.csv"}]},
-"fig-chart-styled": {"poster": "figures/chart-poster.png", "plate": "#FFF4E0", "options": {"width": "*"}},
-"fig-wave": {"sources": [{"role": "greeting", "path": "words/greeting.txt"}], "plate": "#1A1233", "options": {"width": "*"}},
-"fig-smooth": {"sources": [{"role": "data", "path": "data/loss.csv"}]},
-"fig-kernel": {"sources": [{"role": "spec", "path": "charts/kernel.vl.json"}]},
-"fig-lag": {"sources": []},
-"fig-html": {"sources": []},
-"fig-bridge": {"poster": "figures/bridge-poster.png"},
-"chart-bare": {"label": null},
-"chart-inline": {"label": null},
-"fig-pair-a": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]},
-"fig-pair-b": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]}
-}"##;
+/// More of what the playground's widget list says: `<id>: <field> <value>`,
+/// `-` for no sources; an `option` line gives one option, `*` for any value.
+const PG_LIST: &str = "fig-model: sources model=models/mesh.glb
+fig-model-pose: sources model=models/mesh.glb
+fig-model-pose: option size=640x480
+fig-model-pose: option background=#ffffff
+fig-model-pose: option camera=*
+fig-video: option loop=true
+fig-video: option muted=true
+fig-video-remote: option remote=https://example.org/media/clip.mp4
+fig-video-remote: option sha256=20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738
+fig-video-remote: option at=1
+tab-results: option pdfrows=3
+tab-results: option sort=accuracy desc
+tab-results: option filter=ours
+tab-results: option columns=method;accuracy;latency
+tab-results: option format=accuracy=fixed:2;latency=fixed:0
+tab-results: option maxrows=3
+fig-chart-split: sources spec=charts/compare.vl.json,data=data/accuracy.csv,data=data/latency.csv
+fig-chart-styled: poster figures/chart-poster.png
+fig-chart-styled: plate #FFF4E0
+fig-chart-styled: option width=*
+fig-wave: sources primary=words/greeting.txt
+fig-wave: plate #1A1233
+fig-wave: option width=*
+fig-smooth: sources primary=data/loss.csv
+fig-kernel: sources primary=charts/kernel.vl.json
+fig-lag: sources -
+fig-html: sources -
+fig-bridge: poster figures/bridge-poster.png
+fig-pair-a: sources spec=charts/ablation.vl.json
+fig-pair-b: sources spec=charts/ablation.vl.json";
 
 const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
 const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
@@ -194,7 +198,7 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
 }
 
 fn list(cx: &Core, rel: &str) -> Result<WidgetList, String> {
-    widgets::listed(cx, IP, path(rel))
+    widgets::widgets(cx, IP, path(rel))
 }
 
 fn repo() -> PathBuf {
@@ -306,7 +310,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
-    for (r, kit, _) in RUNTIMES {
+    for (r, kit) in RUNTIMES {
         let dir = root.join("runtimes").join(r);
         std::fs::create_dir_all(&dir).unwrap();
         walk(&repo().join("embed-runtime/samples").join(r), Some(&dir));
@@ -318,10 +322,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
             std::fs::write(&json, m.to_string()).unwrap();
         }
     }
-    // A committed widget.json may not name loopback (necro): html-origins'
-    // fig-embed declares its origin here.
-    let embed = r#"{"csp": {"frameDomains": ["https://127.0.0.1:47601"]}}"#;
-    std::fs::write(root.join("widgets/embed/widget.json"), embed).unwrap();
     let before = walk(root, None);
     let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
@@ -346,7 +346,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
     let wn = list(cx, "bad-id.tex");
     check! {c, "widget list before any compile is an error", wn.as_ref().is_err_and(|e| e.contains("compile it first")), wn}
-    let wu = widgets::listed(cx, "nope", path("main.tex"));
+    let wu = widgets::widgets(cx, "nope", path("main.tex"));
     check! {c, "widget list refuses unknown roots", wu.is_err(), wu}
     let early = root.with_file_name("early");
     let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
@@ -435,36 +435,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         check! {c, format!("the compile of {rel} says why, once"), told, d}
     }
 
-    let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
-    let st = Reader(cx)
-        .status(IP, path("html-origins.tex"))
-        .map(|s| s.runtimes);
-    let awaiting: Vec<_> = st
-        .iter()
-        .flatten()
-        .map(|s| match s {
-            WidgetApprovalStatus::ApprovalRequired(r) => {
-                Some(r.declared_origins.frame_domains.clone())
-            }
-            WidgetApprovalStatus::Approved(_) => None,
-        })
-        .collect();
-    check! {c, "both html folders await approval with their own declared origins", awaiting == want, st}
-
-    // The user approves the runtimes the live papers run.
-    for (r, _, rel) in RUNTIMES {
-        let d = Reader(cx).check(IP, r, &Users::default()).and_then(|k| {
-            let p = RuntimeDecisionParams {
-                root_id: IP.into(),
-                main_rel: rel.into(),
-                runtime: r.into(),
-                digest: k.snapshot.digest,
-                decision: RuntimeDecision::Approved,
-            };
-            Writer(cx).decide(&p)
-        });
-        check! {c, format!("approve {r}"), d.is_ok(), d}
-    }
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
@@ -475,7 +445,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .is_some_and(|(f, _)| f.contains(" alt=\"\">"));
     check! {c, "main: a widget without alt= has an empty img alt", alt, ""}
     reader_flags(c, cx, &bundles.join("reader-flags/folder"));
-    framed(c, &bundles.join("html-origins"));
 
     // SOURCE_DATE_EPOCH (make test-papers sets it): a second compile and
     // export of main.tex is byte-identical to the first.
@@ -487,6 +456,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         (BundleProfile::SingleFile, "single.html"),
     ]
     .map(|(p, name)| export_to(cx, "main.tex", &again.join(name), p));
+    article_to(c, cx, IP, "main.tex", &again);
     let first = walk(&bundles.join("main"), None).into_values();
     let same = e.iter().all(Result::is_ok) && first.eq(walk(&again, None).into_values());
     check! {c, "a second compile and export of main.tex is byte-identical", r.failure.is_none() && same, e}
@@ -503,65 +473,11 @@ fn export_to(
     bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile)
 }
 
-/// The first content security policy in `html`.
-fn policy(html: &str) -> &str {
-    let tag = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
-    html.split_once(tag)
-        .and_then(|(_, r)| r.split_once('"'))
-        .map_or("", |(p, _)| p)
-}
-
-/// html-origins' bundles: the manifest records each widget's declared
-/// origin (A for fig-embed, B for fig-macro) as its csp, each widget's
-/// policy frames its own and never U, the single-file reader's frame-src is
-/// the union, the folder reader's 'self'.
-fn framed(c: &mut Vec<String>, dir: &Path) {
-    let [a, b, u] = [47601, 47602, 47603].map(|p| format!("https://127.0.0.1:{p}"));
-    let html = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap_or_default();
-    let m: serde_json::Value =
-        serde_json::from_str(&html("folder/manifest.json")).unwrap_or_default();
-    let got: Vec<serde_json::Value> = m["widgets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|w| json!([w["id"], w["csp"], w["options"]["framedomains"]]))
-        .collect();
-    let csp = |o: &str| json!({"connectDomains": [], "resourceDomains": [], "frameDomains": [o]});
-    let want = [
-        json!(["fig-embed", csp(&a), null]),
-        json!(["fig-macro", csp(&b), null]),
-    ];
-    check! {c, "html-origins: the manifest records each widget's origins as its csp", got == want, got}
-    let single = html("single.html");
-    let island = single
-        .split_once(r#"<script type="application/json" id="mfw-widgets">"#)
-        .and_then(|(_, r)| r.split_once("</script>"))
-        .map_or("{}", |(j, _)| j);
-    let docs: HashMap<String, String> = serde_json::from_str(island).unwrap_or_default();
-    for (id, own, other) in [("fig-embed", &a, &b), ("fig-macro", &b, &a)] {
-        let folder = html(&format!("folder/widgets/{id}/index.html"));
-        for (profile, doc) in [
-            ("folder", &folder),
-            ("single-file", docs.get(id).unwrap_or(&String::new())),
-        ] {
-            let p = policy(doc);
-            let ok = p.contains(&format!("frame-src {own};"))
-                && !p.contains(other.as_str())
-                && !p.contains(&u);
-            check! {c, format!("html-origins: {profile} {id} frames {own} only"), ok, p}
-        }
-    }
-    let folder = html("folder/index.html");
-    for (profile, reader, want) in [
-        ("folder", &folder, "'self'".into()),
-        ("single-file", &single, format!("{a} {b}")),
-    ] {
-        let p = policy(reader);
-        let ok = p.contains(&format!("frame-src {want}"))
-            && p.matches("frame-src").count() == 1
-            && !p.contains(&u);
-        check! {c, format!("html-origins: the {profile} reader's frame-src is {want}"), ok, p}
-    }
+/// Write `rel`'s Article tab page to `dir` as `article.html`.
+fn article_to(c: &mut Vec<String>, cx: &Core, id: &str, rel: &str, dir: &Path) {
+    let page = bundle::article_page(cx, id, path(rel)).map(|a| a.html);
+    check! {c, format!("{rel}: the Article tab's page builds"), page.is_ok(), page}
+    std::fs::write(dir.join("article.html"), page.unwrap_or_default()).unwrap();
 }
 
 /// main.tex: its sidecar, its pdf text and its widget list.
@@ -657,14 +573,16 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
     check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide", "pdfLink": "end"}) && head && link, (&manifest["paper"], page.get(..600))}
 }
 
-/// Export `<stem>.tex` in both profiles into `dir`; every converted widget
-/// placeholder must join a widget record, and the runtime warnings are WARNS'.
+/// Export `<stem>.tex` in both profiles into `dir`, the Article tab's page
+/// beside them; every converted widget placeholder must join a widget record,
+/// and the runtime warnings are WARNS'.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
         .map(|l| l.widgets.len())
         .unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
+    article_to(c, cx, IP, &rel, dir);
     for (profile, name, reader) in [
         (BundleProfile::Folder, "folder", "folder/index.html"),
         (BundleProfile::SingleFile, "single.html", "single.html"),
@@ -713,13 +631,17 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             check! {c, format!("{rel}: {name} shows the PDF and PNG posters and a named box for the rest"), shown && boxes, ""}
         }
         check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document") && html.matches("data-widget=").count() == count, r}
-        // The anchors a host's build edits around: the policy first in head,
-        // one title, and body opening on the one main.
+        // The anchors a host's build edits around: a folder's policy first in
+        // head, one title, and body opening on the one main.
         let page = html
             .split("<script type=\"application/json\"")
             .next()
             .unwrap_or("");
-        let anchors = html.contains("<head><meta http-equiv=\"Content-Security-Policy\"")
+        let first = match profile {
+            BundleProfile::Folder => "<head><meta http-equiv=\"Content-Security-Policy\"",
+            _ => "<head><meta charset=\"utf-8\"><title>",
+        };
+        let anchors = html.contains(first)
             && page.matches("<title>").count() == 1
             && page.matches("<main").count() == 1
             && page
@@ -732,8 +654,8 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
 
 /// The playground paper (e2e/fixtures/playground): it compiles clean with
 /// its bibliography, its sidecar, pdf and widget list say what the paper
-/// does, and its single-file export goes to `dir` for article-run.mjs and
-/// article-frame-run.mjs.
+/// does, and its single-file export and Article tab page go to `dir` for
+/// article-run.mjs and article-frame-run.mjs.
 fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     walk(&repo().join("e2e/fixtures/playground"), Some(root));
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
@@ -760,7 +682,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let pdf = out.with_extension("pdf");
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
-    let wl = widgets::listed(cx, "pg", path("main.tex"))
+    let wl = widgets::widgets(cx, "pg", path("main.tex"))
         .map(|l| l.widgets)
         .unwrap_or_default();
     let types: std::collections::BTreeSet<&str> = wl.iter().map(|w| w.kind.name()).collect();
@@ -772,54 +694,46 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
-    let by: HashMap<&str, serde_json::Value> = wl
-        .iter()
-        .map(|w| (w.id.as_str(), serde_json::to_value(w).unwrap()))
-        .collect();
-    let extra: HashMap<String, serde_json::Value> = serde_json::from_str(PG_LIST).unwrap();
+    // `-` in the tables stands for nothing.
+    let given = |v: &'static str| (v != "-").then_some(v);
+    let by: HashMap<&str, &Widget> = wl.iter().map(|w| (w.id.as_str(), w)).collect();
     for l in PG.lines() {
         let [id, kind, runtime, label] = l.split(' ').collect::<Vec<_>>()[..] else {
             panic!("{l}");
         };
         // A widget with no label records no figure.
-        let given = |v: &'static str| (v != "-").then_some(v);
-        let row = widgets.iter().find(|w| w.id == id);
-        let recorded = row.is_some_and(|w| {
+        let says = |w: &&Widget| {
             w.kind.name() == kind
                 && w.runtime.as_deref() == given(runtime)
                 && w.label.as_deref() == given(label)
                 && (label != "-" || w.figure.is_none())
-        });
-        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), recorded, row}
-        let runtime = (runtime != "-").then_some(runtime);
-        let mut want = json!({"type": kind, "runtime": runtime});
-        want.as_object_mut().unwrap().extend(
-            extra
-                .get(id)
-                .and_then(|e| e.as_object())
-                .cloned()
-                .unwrap_or_default(),
-        );
-        let w = by.get(id).cloned().unwrap_or_default();
-        let bad: Vec<&String> = want
-            .as_object()
-            .unwrap()
-            .iter()
-            .filter(|(k, v)| match k.as_str() {
-                "options" => v.as_object().unwrap().iter().any(|(ok, ov)| {
-                    !w["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|o| o["key"] == ok.as_str() && (ov == "*" || o["value"] == *ov))
-                }),
-                _ => w[k.as_str()] != **v,
-            })
-            .map(|(k, _)| k)
-            .collect();
-        check! {c, format!("playground: {id} is listed as the paper says"), bad.is_empty(), (bad, w)}
+        };
+        let row = widgets.iter().find(|w| w.id == id);
+        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), row.is_some_and(|w| says(&w)), row}
+        let row = by.get(id);
+        check! {c, format!("playground: {id} is listed with the same ones"), row.is_some_and(says), row}
     }
-    let fig = |id: &str| by.get(id).map(|w| w["figure"].is_string());
+    for (id, fact) in table(PG_LIST) {
+        let (field, want) = fact.split_once(' ').unwrap();
+        let w = by.get(id);
+        let holds = w.is_some_and(|w| match field {
+            "sources" => {
+                let given = given(want).into_iter().flat_map(|s| s.split(','));
+                let listed = w.sources.iter().map(|s| format!("{}={}", s.role, s.path));
+                listed.eq(given)
+            }
+            "option" => {
+                let (key, value) = want.split_once('=').unwrap();
+                let set = |o: &WidgetOption| o.key == key && (value == "*" || o.value == value);
+                w.options.iter().any(set)
+            }
+            "poster" => w.poster.as_deref() == Some(want),
+            "plate" => w.plate.as_deref() == Some(want),
+            _ => false,
+        });
+        check! {c, format!("playground: {id} is listed with {fact}"), holds, w}
+    }
+    let fig = |id: &str| by.get(id).is_some_and(|w| w.figure.is_some());
     let captioned = [
         "fig-model",
         "fig-video",
@@ -828,29 +742,10 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         "fig-plotly-latency",
         "fig-html",
     ];
-    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
-    let declaring: Vec<String> = Reader(cx)
-        .status("pg", path("main.tex"))
-        .map(|s| s.runtimes)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|s| match s {
-            WidgetApprovalStatus::Approved(a) => {
-                (a.declared_origins != Default::default()).then_some(a.widget)
-            }
-            WidgetApprovalStatus::ApprovalRequired(r) => {
-                (r.declared_origins != Default::default()).then_some(r.widget)
-            }
-        })
-        .collect();
-    check! {c, "playground: origins stay with the html folders that declare them", declaring.len() == 2, declaring}
+    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id)), ""}
     let camera = by.get("fig-model-pose").and_then(|w| {
-        w["options"]
-            .as_array()?
-            .iter()
-            .find(|o| o["key"] == "camera")?["value"]
-            .as_str()
-            .map(|v| v.split(' ').count())
+        let camera = w.options.iter().find(|o| o.key == "camera")?;
+        Some(camera.value.split(' ').count())
     });
     check! {c, "playground: the posed model's camera is a 4x4 matrix", camera == Some(16), camera}
     let half = |id: &str| wl.iter().find(|w| w.id == id).map(|w| w.line_width);
@@ -884,6 +779,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         BundleProfile::SingleFile,
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
+    article_to(c, cx, "pg", "main.tex", dir);
     let figures: Vec<_> = e
         .iter()
         .flat_map(|e| &e.warnings)

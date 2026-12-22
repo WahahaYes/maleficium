@@ -140,15 +140,13 @@ pub enum SyncDirection {
 }
 
 /// Where a figure of the Article tab's reader settled: its widget painted
-/// (`ready`), failed (`error`), cannot run in this copy (`poster-only`), or
-/// is held back until the user approves it (`approval-required`).
+/// (`ready`), failed (`error`), or cannot run in this copy (`poster-only`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum ArticleWidgetState {
     Ready,
     Error,
     PosterOnly,
-    ApprovalRequired,
 }
 
 /// Where a compile line came from: the engine's two streams, or the app's
@@ -187,29 +185,6 @@ pub enum ZoomKind {
 pub enum ExportKind {
     Pdf,
     Zip,
-}
-
-/// Why a custom runtime is not approved to run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum WidgetApprovalCause {
-    /// The user never approved this runtime in this project.
-    NeverApproved,
-    /// Its content changed since the user approved it.
-    ChangedSinceApproval,
-    /// It declares an origin the user's approval did not cover.
-    DeclaredOriginsChanged,
-    /// The user revoked its approval;
-    /// auto-approval does not bring it back.
-    Revoked,
-}
-
-/// The user's decision on a custom runtime of a project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeDecision {
-    Approved,
-    Revoked,
 }
 
 /// The layout an exported paper bundle takes (bundle spec section 5).
@@ -589,10 +564,6 @@ pub enum AppEvent {
     /// section. Forward only: the article never reports back.
     #[serde(rename = "article.sync")]
     ArticleSync { anchor: String },
-    /// The Article tab's Approve button asked for a widget: the Widgets
-    /// panel opens so the user reviews and approves it there.
-    #[serde(rename = "article.approve-request")]
-    ArticleApproveRequest { widget: String },
     /// The Article tab loaded the reader bytes; `anchors` is how many
     /// heading anchors the editor-to-article sync can scroll to.
     #[serde(rename = "article.load")]
@@ -675,48 +646,6 @@ pub enum AppEvent {
         max_events: u32,
         max_line_bytes: u32,
     },
-    /// The widgets of a compiled main file were read: how many the document
-    /// declares (sidecar and pdf annotations agreeing).
-    #[serde(rename = "widgets.read")]
-    WidgetsRead { main: String, count: u32 },
-    /// The widget list could not be produced (never compiled, a stale or
-    /// malformed sidecar, a bad bundle manifest).
-    #[serde(rename = "widgets.failed")]
-    WidgetsFailed {
-        #[schemars(with = "String")]
-        #[ts(as = "String")]
-        main: Utf8UnixPathBuf,
-        error: String,
-    },
-    /// An approved runtime no longer matches its approved digest (`path`:
-    /// `runtimes/<ref>` or the html folder; `widget`: its first widget).
-    /// `autoApproved`: the project's auto-approval covers the change.
-    #[serde(rename = "widget.digest-changed")]
-    WidgetDigestChanged {
-        root_id: String,
-        #[schemars(with = "String")]
-        #[ts(as = "String")]
-        path: Utf8UnixPathBuf,
-        widget: String,
-        approved_digest: String,
-        digest: String,
-        cause: WidgetApprovalCause,
-        auto_approved: bool,
-    },
-    /// The user approved or revoked a custom runtime at this digest.
-    #[serde(rename = "runtime.decided")]
-    RuntimeDecided {
-        root_id: String,
-        runtime: String,
-        digest: String,
-        decision: RuntimeDecision,
-    },
-    /// The user dropped their decision on a custom runtime: it asks again.
-    #[serde(rename = "runtime.forgotten")]
-    RuntimeForgotten { root_id: String, runtime: String },
-    /// The user turned the project's widget auto-approval on or off.
-    #[serde(rename = "widgets.auto-approve")]
-    WidgetsAutoApprove { root_id: String, on: bool },
     /// An automation-surface tool call and its outcome, logged with actor
     /// `agent` through the same writer as the app's events.
     #[serde(rename = "mcp.call")]
@@ -784,8 +713,6 @@ pub fn typescript() -> String {
         CompileLine::decl(&cfg),
         ZoomKind::decl(&cfg),
         ExportKind::decl(&cfg),
-        WidgetApprovalCause::decl(&cfg),
-        RuntimeDecision::decl(&cfg),
         BundleProfile::decl(&cfg),
         PrecheckPanelVia::decl(&cfg),
         Revision::decl(&cfg),

@@ -34,9 +34,7 @@
 //! - the mount unit: `data-widget`, `data-type` and the one `style` the page
 //!   needs (`--ar:W / H`, then the author's width as `; --fw:0.NNN`)
 //!   are kept only on a `figure` whose `data-widget`
-//!   names a widget of this export, at most once per widget; the in-app
-//!   article's `data-approval="required"` marker passes on the same figures,
-//!   with that exact value only.
+//!   names a widget of this export, at most once per widget.
 
 use std::collections::BTreeSet;
 
@@ -215,10 +213,7 @@ pub const ELEMENT_ATTRS: &[(&str, &[&str])] = &[
     ("col", &["span"]),
     ("colgroup", &["span"]),
     ("details", &["open"]),
-    (
-        "figure",
-        &["data-widget", "data-type", "data-approval", "style"],
-    ),
+    ("figure", &["data-widget", "data-type", "style"]),
     ("img", &["alt", "height", "src", "width"]),
     ("li", &["value"]),
     ("ol", &["reversed", "start", "type"]),
@@ -417,9 +412,6 @@ fn kept_attrs(
             ("a", "href") => safe_href(value),
             ("img", "src") => safe_src(value),
             ("figure", "data-widget" | "data-type") => mount,
-            // The in-app article marks custom widgets held back for approval;
-            // only the exact marker passes, never author text.
-            ("figure", "data-approval") => mount && value == "required",
             ("figure", "style") => mount && aspect_style(value),
             _ => true,
         };

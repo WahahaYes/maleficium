@@ -5,10 +5,9 @@
 // inside. The frame loads the page from its own URL (the core's shelf, via
 // the `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the
 // window's CSP, which refuses the reader's inline script, so nothing would
-// mount. From its URL the page runs under the reader's own CSP meta. An unapproved widget
-// shows its poster with an Approve button from the bytes themselves; the
-// button only asks the app (the Widgets panel opens so the user reviews
-// and approves there, then the article re-exports and re-renders).
+// mount. From its URL the page runs under its own CSP meta, which its widgets
+// inherit. They run without asking; that policy and the window's own settings
+// (src-tauri/src/offline.rs) keep them off the network.
 // Editor-to-article sync is forward-only: the caret's anchor posts into the
 // frame and the bytes scroll to it; the article reports back only where
 // each figure settled, which the app logs (article.widget).
@@ -22,10 +21,8 @@ import {
   articleSandbox,
   articleScrollMessage,
   articleWidgetState,
-  isArticleMessage,
 } from '../lib/article';
 import { emit } from '../lib/events';
-import ArticleApprovalBanner from './ArticleApprovalBanner';
 
 export interface ArticleViewProps {
   /** The reader page's URL, or null before the first load. */
@@ -42,12 +39,6 @@ export interface ArticleViewProps {
   anchorId: string | null;
   /** Fires when the caret section is posted into the frame. */
   onSync?: (anchorId: string) => void;
-  /** Fires when the page's Approve button asks for a widget. */
-  onApproveRequest?: (widgetId: string) => void;
-  /** Pending-approval sentence naming the held items, or null when none. */
-  approvalText: string | null;
-  /** Opens View > Widgets to review the held items. */
-  onReviewApprovals: () => void;
   /** The colour mode the article shows (the frame's own toggle hides). */
   mode: 'light' | 'dark';
 }
@@ -62,35 +53,26 @@ export default function ArticleView({
   onLoad,
   anchorId,
   onSync,
-  onApproveRequest,
-  approvalText,
-  onReviewApprovals,
   mode,
 }: ArticleViewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const synced = useEffectEvent((anchor: string) => onSync?.(anchor));
-  const approvalAsked = useEffectEvent((widgetId: string) => onApproveRequest?.(widgetId));
 
-  // Denial point for frame messages. Validates origin, source and shape,
-  // then logs a figure's settled state, or hands the approval ask to the
-  // Widgets panel round-trip.
+  // Denial point for frame messages: logs a figure's settled state once its
+  // origin, source and shape hold, and drops everything else.
   useEffect(() => {
     if (!src) return;
     const onMessage = (e: MessageEvent) => {
       const frame = frameRef.current?.contentWindow;
       const settled = articleWidgetState(e.data, e.origin, e.source, frame);
-      if (settled) {
-        emit({
-          scope: 'preview',
-          kind: settled.state === 'error' ? 'warn' : 'info',
-          actor: 'system',
-          message: `article figure ${settled.widgetId}: ${settled.state}`,
-          event: { action: 'article.widget', widget: settled.widgetId, state: settled.state },
-        });
-        return;
-      }
-      if (!isArticleMessage(e.data, e.origin, e.source, frame)) return;
-      approvalAsked(e.data.widgetId);
+      if (!settled) return;
+      emit({
+        scope: 'preview',
+        kind: settled.state === 'error' ? 'warn' : 'info',
+        actor: 'system',
+        message: `article figure ${settled.widgetId}: ${settled.state}`,
+        event: { action: 'article.widget', widget: settled.widgetId, state: settled.state },
+      });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -138,8 +120,6 @@ export default function ArticleView({
     if (anchorId) win.postMessage(articleScrollMessage(anchorId), '*');
   };
 
-  // The pending-approval banner wraps every article state, so the held
-  // items are named even before the first load or beside a load error.
   let body: React.ReactNode = null;
   if (loading) body = <Typography variant="body1">Loading article…</Typography>;
   if (!body && error)
@@ -197,16 +177,5 @@ export default function ArticleView({
     );
   }
 
-  // The banner sits above every article state: it names the held items
-  // wherever the article would show posters.
-  return (
-    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {approvalText ? (
-        <Box sx={{ px: 2, pt: 1 }}>
-          <ArticleApprovalBanner text={approvalText} onReview={onReviewApprovals} />
-        </Box>
-      ) : null}
-      {body}
-    </Box>
-  );
+  return <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{body}</Box>;
 }

@@ -8,7 +8,7 @@
 #    scripts/macos-brew.txt. The cache
 #    restores and saves only when save is passed, so other runs install the
 #    same lists uncached and can never orphan a package-list key. Jobs needing extra
-#    packages install them uncached in their own steps (the e2e job does
+#    packages install them uncached in their own steps (the papers job does
 #    this), keeping a single shared apt cache key.
 #  - rust: dtolnay installs the pinned channels (read from the two
 #    rust-toolchain.toml files, so the pins stay single-sourced) before

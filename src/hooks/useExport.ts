@@ -140,9 +140,6 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       : await dialog().openDirectory({ title: 'Export Paper Bundle: choose a parent folder' });
     if (!picked) return;
     const dest = single ? picked : joinPath(picked, stem(src.mainRel) + '-bundle');
-    // No approval gate: approval decides what runs inside the app, and an
-    // export ships every widget live under the reader's sandbox (a revoked
-    // or invalid runtime as its poster, with a warning).
     const o = await runJob(`${profile} bundle`, () =>
       exportBundle(src.rootId, src.mainRel, dest, profile),
     );

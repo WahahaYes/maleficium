@@ -826,12 +826,15 @@ fn read_dir(dir: &std::path::Path, prefix: &str, out: &mut BTreeMap<String, Vec<
 
 /// The documented samples, as lane C ships them.
 pub(crate) fn sample(reference: &str) -> BTreeMap<String, Vec<u8>> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../embed-runtime/samples")
-        .join(reference);
     let mut out = BTreeMap::new();
-    read_dir(&dir, "", &mut out);
+    read_dir(&sample_dir(reference), "", &mut out);
     out
+}
+
+fn sample_dir(reference: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../embed-runtime/samples")
+        .join(reference)
 }
 
 #[test]
@@ -1185,4 +1188,211 @@ fn kit_modules_are_the_module_files_under_embed_runtime() {
     let mut listed: Vec<&str> = KIT_MODULES.to_vec();
     listed.sort();
     assert_eq!(listed, found);
+}
+
+// ---- reading a package from the project -----------------------------------
+
+const RT: &str = "heatmap@1";
+const HTML: &str = "html:widgets/demo";
+
+/// A project with the heatmap sample installed and one html folder.
+struct Project {
+    cx: Core,
+    id: String,
+    root: std::path::PathBuf,
+}
+
+fn project(name: &str) -> Project {
+    let name = format!("runtimes-{name}");
+    let dir = crate::test_scratch::dir(&name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("widgets/demo")).unwrap();
+    std::fs::write(
+        dir.join("widgets/demo/index.html"),
+        "<!doctype html><p>demo</p>",
+    )
+    .unwrap();
+    let root = dunce::canonicalize(&dir).unwrap();
+    let cx = Core::default();
+    crate::fs::grant_root(&cx, &name, &root.to_string_lossy()).unwrap();
+    let p = Project { cx, id: name, root };
+    p.install();
+    p
+}
+
+impl Project {
+    fn read(&self, reference: &str) -> Result<RuntimeSnapshot, String> {
+        snapshot_runtime(&self.cx, &self.id, reference)
+    }
+    /// Why `reference`, which is there, is invalid.
+    fn why(&self, reference: &str) -> String {
+        self.read(reference).unwrap().manifest.unwrap_err()
+    }
+    fn demo(&self) -> std::path::PathBuf {
+        self.root.join("widgets/demo")
+    }
+    fn package(&self) -> std::path::PathBuf {
+        self.root.join("runtimes").join(RT)
+    }
+    fn install(&self) {
+        crate::test_scratch::copy_dir(&sample_dir(RT), &self.package());
+    }
+}
+
+fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
+    pairs
+        .iter()
+        .map(|(p, b)| (p.to_string(), b.as_bytes().to_vec()))
+        .collect()
+}
+
+#[test]
+fn the_digest_covers_every_path_and_byte_without_ambiguity() {
+    // Pinned against an independent Python implementation.
+    assert_eq!(
+        digest(&files(&[("index.html", "<p>hi</p>"), ("js/app.js", "x()")])),
+        "19ef22c6490b9a39594c96333b0f8e1bb5dfad50d8af4f091c3709e85def6e06"
+    );
+    let base = digest(&files(&[("ab", "c")]));
+    for other in [
+        files(&[("a", "bc")]),
+        files(&[("ab", "c ")]),
+        files(&[("AB", "c")]),
+        files(&[("ab", "c"), ("empty", "")]),
+        files(&[("x/ab", "c")]),
+    ] {
+        assert_ne!(digest(&other), base, "{other:?}");
+    }
+}
+
+#[test]
+fn a_package_is_read_once_with_every_file() {
+    let p = project("package");
+    let snap = p.read(RT).unwrap();
+    assert_eq!(snap.path, "runtimes/heatmap@1");
+    assert_eq!(snap.manifest.as_ref().unwrap().name, "heatmap");
+    for f in ["runtime.json", "index.html", "LICENSE", "samples/data.csv"] {
+        assert!(snap.files.contains_key(f), "{f}");
+    }
+    std::fs::write(p.package().join("samples/data.csv"), "9,9\n").unwrap();
+    assert_ne!(p.read(RT).unwrap().digest, snap.digest);
+    // One that is not there is an error, not an invalid package.
+    let e = p.read("nosuch@1").unwrap_err();
+    assert!(e.contains("not installed in this project"), "{e}");
+}
+
+#[test]
+fn an_html_folder_is_read_once_as_its_anonymous_runtime() {
+    let p = project("html");
+    std::fs::create_dir_all(p.demo().join("js")).unwrap();
+    std::fs::write(p.demo().join("js/app.js"), "run()").unwrap();
+    let s = p.read(HTML).unwrap();
+    assert_eq!(s.path, "widgets/demo");
+    assert_eq!(
+        s.files.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["index.html", "js/app.js"]
+    );
+    let m = s.manifest.as_ref().unwrap();
+    assert_eq!(m.name, HTML);
+    assert!(m.sources.is_empty() && m.params.is_empty() && m.kit.is_none());
+    // Another spelling of the same folder reads the same files.
+    let again = p.read("html:widgets/../widgets/demo/").unwrap();
+    assert_eq!((again.path, again.digest), (s.path, s.digest));
+    // A folder without index.html is no runtime.
+    std::fs::remove_file(p.demo().join("index.html")).unwrap();
+    let e = p.why(HTML);
+    assert!(e.contains("index.html is missing"), "{e}");
+}
+
+#[test]
+fn an_html_folder_outside_the_project_is_refused() {
+    let p = project("escape");
+    let outside = crate::test_scratch::dir("runtimes-escape-outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("index.html"), "x").unwrap();
+    let mut bad: Vec<String> = crate::test_scratch::escapes()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    bad.extend([
+        "../runtimes-escape-outside".to_string(),
+        outside.to_string_lossy().into_owned(),
+        "widgets/demo/index.html".to_string(),
+        "widgets/missing".to_string(),
+        "a\0b".to_string(),
+        ".".to_string(),
+        String::new(),
+    ]);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, p.root.join("widgets/linked")).unwrap();
+        bad.push("widgets/linked".to_string());
+    }
+    for path in bad {
+        assert!(p.read(&format!("html:{path}")).is_err(), "{path:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_html_folder_with_a_symlink_or_special_file_is_invalid() {
+    let p = project("links");
+    std::fs::create_dir_all(p.demo().join("sub")).unwrap();
+    // A link to a file inside the folder is refused like one out of it.
+    for (to, at) in [
+        ("index.html", "alias.html"),
+        ("/etc/hostname", "secret.txt"),
+        ("/etc", "sub/etc"),
+    ] {
+        std::os::unix::fs::symlink(to, p.demo().join(at)).unwrap();
+        let e = p.why(HTML);
+        assert!(e.contains("symlink") && e.contains(at), "{at}: {e}");
+        std::fs::remove_file(p.demo().join(at)).unwrap();
+    }
+    let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: a plain mkfifo on a path we own.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let e = p.why(HTML);
+    assert!(e.contains("not a regular file"), "{e}");
+}
+
+#[cfg(unix)]
+#[test]
+fn hostile_packages_are_invalid() {
+    use std::os::unix::fs::symlink;
+    let p = project("hostile");
+    let at = p.package();
+    // A symlink inside the package.
+    symlink("/etc/passwd", at.join("vendor-link")).unwrap();
+    let e = p.why(RT);
+    assert!(
+        e.contains("the runtime folder holds a symlink (vendor-link)"),
+        "{e}"
+    );
+    std::fs::remove_dir_all(&at).unwrap();
+    // The package folder itself a link to another folder of the project.
+    let real = p.root.join("elsewhere");
+    crate::test_scratch::copy_dir(&sample_dir(RT), &real);
+    symlink(&real, &at).unwrap();
+    let e = p.why(RT);
+    assert!(
+        e.contains("runtimes/heatmap@1 is a link or not a folder"),
+        "{e}"
+    );
+    std::fs::remove_file(&at).unwrap();
+    // A link out of the project.
+    let outside = crate::test_scratch::dir("runtimes-hostile-outside");
+    crate::test_scratch::copy_dir(&sample_dir(RT), &outside);
+    symlink(&outside, &at).unwrap();
+    let e = p.why(RT);
+    assert!(e.contains("forbidden path (outside project)"), "{e}");
+    std::fs::remove_file(&at).unwrap();
+    // More than a package may hold.
+    p.install();
+    std::fs::write(at.join("big.bin"), vec![0u8; (MAX_BYTES + 1) as usize]).unwrap();
+    let e = p.why(RT);
+    assert!(
+        e.starts_with("runtime heatmap@1: the runtime folder is larger than 64 MiB"),
+        "{e}"
+    );
 }

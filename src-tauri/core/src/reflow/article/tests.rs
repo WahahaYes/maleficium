@@ -38,7 +38,6 @@ fn mounts() -> Vec<Mount<'static>> {
         fraction: None,
         poster,
         note: None,
-        approval_required: false,
     })
     .collect()
 }
@@ -450,19 +449,6 @@ fn anchors_follow_the_contents_flattened_and_ignore_outside_markup() {
         ]
     );
     assert!(anchors_of("<p>no article here</p>").is_empty());
-}
-
-#[test]
-fn a_mount_unit_held_back_for_approval_carries_the_marker_and_its_note() {
-    let mut all = mounts();
-    let held = &mut all[4];
-    held.approval_required = true;
-    held.note = Some("This interactive figure needs your approval before it runs here.".into());
-    let html = mount_unit(held, None);
-    assert!(html.contains(" data-approval=\"required\""), "{html}");
-    assert!(html.contains("<p class=\"m-widget-note\">"), "{html}");
-    let plain = mount_unit(&mounts()[4], None);
-    assert!(!plain.contains("data-approval"), "{plain}");
 }
 
 #[test]

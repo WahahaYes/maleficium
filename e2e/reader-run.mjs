@@ -3,32 +3,22 @@
 // http; from file:// it must say it is unsupported). Asserts widgets mount
 // lazily (a figure below the fold stays its poster, with no frame and, in a
 // folder, no request for its document, until scrolled to), every widget frame
-// is mounted once inside the reflowed article, sandbox="allow-scripts" exactly,
+// is mounted once inside the reflowed article with exactly the widget sandbox,
 // every widget reaches ready (its poster is then replaced), the poster is
 // shown with scripts off, the article itself (title, headings, one contents
 // nav, footnotes collected into a list, the pdf offered as a download link
 // under the title, as main.tex's \maleficiumpdflink{top} asks, and not
-// embedded; the folder's link is followed once), the reader's meta CSP, no
-// request beyond the bundle's own files, and the spike's controls: an unsandboxed and an
-// allow-same-origin frame read their parent (red), a widget that navigates its
-// own frame off-site is stopped by the reader's CSP but not by a copy of the
-// page with the CSP removed (red).
+// embedded; the folder's link is followed once), the page's own policy, no
+// request beyond the bundle's own files, and the sandbox controls: an
+// unsandboxed and an allow-same-origin frame read their parent (red), a frame
+// with the widget sandbox does not. A widget reaches the network from both
+// exports and not from the Article tab's page (--article), and a folder's
+// widget page opened at its own address runs with no origin.
 //
-//   node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]
+//   node e2e/reader-run.mjs --single <file.html> --folder <dir> --article <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the bundles (tests/papers.rs) and calls this with them. Needs a
 // browser for playwright-core (npx playwright-core install firefox chromium webkit).
-//
-// With --embed-single, --embed-folder, --embed-ports A,B,U, --cert and --key it
-// also runs the declared-origin cells over the html-origins paper:
-// three https listeners on 127.0.0.1 (one self-signed certificate, which the
-// browser context is told to accept) play fig-embed's widget.json origin (A),
-// fig-macro's macro-option origin (B) and an origin nobody declared (U).
-// Declared frames must load and render; U, and A framed by fig-macro, must
-// not; fig-macro navigating its own frame to A must not either (the
-// single-file reader's frame-src is the union, so a per-widget wrapper
-// policy holds it). Copies of the bundles with each policy removed show
-// which layer holds (red controls).
 //
 // With --video-single and --video-folder it plays fig-clip, a youtube@1
 // widget, in each profile, the provider answered by a stub: nothing is
@@ -37,7 +27,6 @@
 // declare.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
 import { extname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -60,15 +49,13 @@ const kitFolder = arg('--kit-folder');
 const extendsProof = arg('--extends-proof');
 const videoSingle = arg('--video-single');
 const videoFolder = arg('--video-folder');
-const embedSingle = arg('--embed-single');
-const embedFolder = arg('--embed-folder');
-const embedPorts = arg('--embed-ports');
 const folderDir = arg('--folder');
+const articleFile = arg('--article');
 // Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
 // GPU-less CI runner), which leaves the model widget in error; force it on.
 const browser = await launch(
-  'e2e/reader-run.mjs --single <file.html> --folder <dir>',
-  ['--single', '--folder'],
+  'e2e/reader-run.mjs --single <file.html> --folder <dir> --article <file.html>',
+  ['--single', '--folder', '--article'],
   engineName === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {},
 );
 
@@ -81,20 +68,9 @@ const MIME = {
   '.css': 'text/css',
 };
 
-// One static host per bundle, plus a listener that must never be reached.
-// `nocsp` serves the same index.html with its reader CSP meta removed, and
-// `hosted` with a host's head script that sets the colour mode to dark and
-// a host's header before <main>; `inline` with paper.reader.contents set to
-// inline in its manifest (the nav already sits after the abstract, where the
-// exporter puts an inline list).
-const leaks = [];
-const leakServer = createServer((req, res) => {
-  leaks.push(req.url);
-  res.statusCode = 404;
-  res.end();
-});
-await new Promise((r) => leakServer.listen(0, '127.0.0.1', r));
-const leakOrigin = `http://127.0.0.1:${leakServer.address().port}`;
+// The sandbox of every widget's frame.
+const SANDBOX =
+  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
 
 // A listener on 127.0.0.1 answering each path with handler(path), a
 // { type, body } or null for a 404, and recording the paths asked for.
@@ -122,10 +98,14 @@ function fileIn(root, rel) {
   return { type: MIME[extname(p)] ?? 'application/octet-stream', body: readFileSync(p) };
 }
 
+// One static host per bundle. `hosted` serves the same index.html with a
+// host's head script that sets the colour mode to dark and a host's header
+// before <main>; `inline` with paper.reader.contents set to inline in its
+// manifest (the nav already sits after the abstract, where the exporter puts
+// an inline list).
 const pages = {
   '/': (html) => html,
   '/index.html': (html) => html,
-  '/nocsp.html': (html) => html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''),
   '/inline.html': (html) => html.replace('"contents":"left"', '"contents":"inline"'),
   '/hosted.html': (html) =>
     html
@@ -232,9 +212,7 @@ const atLoad = (page) =>
 
 // What a loaded reader looks like, read from its live DOM.
 // A chart widget's hover tooltip (`#tip`): whether the page has one, whether
-// hovering its marks shows it, and its text. Single-file nests the widget
-// document inside a per-widget wrapper frame, so it scans every frame rather
-// than the figure's own iframe.
+// hovering its marks shows it, and its text.
 async function chartTip(page) {
   let found = false;
   let shown = false;
@@ -403,8 +381,8 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.order),
   );
   check(
-    `${label}: every frame is sandbox="allow-scripts" exactly`,
-    s.frames.every((f) => f.sandbox === 'allow-scripts') && !s.anyUnsafeFrame,
+    `${label}: every frame has exactly the widget sandbox`,
+    s.frames.every((f) => f.sandbox === SANDBOX) && !s.anyUnsafeFrame,
     JSON.stringify(s.frames.map((f) => f.sandbox)),
   );
   check(
@@ -467,8 +445,7 @@ async function reader(label, url, expectCsp, requests = null) {
       s.frames.every((f) => f.plate.opaque),
     JSON.stringify([s.plateToken, s.frames.map((f) => f.plate.bg)]),
   );
-  // Chart hover tooltip: only pages with a chart widget have one to hover
-  // (the embed variant has none, so absence there is a skip, not a pass).
+  // Chart hover tooltip.
   {
     const { found, shown, text } = await chartTip(page);
     check(
@@ -515,7 +492,7 @@ async function reader(label, url, expectCsp, requests = null) {
       found ? JSON.stringify(text.slice(0, 120)) : 'no plotly widget on this page',
     );
   }
-  check(`${label}: the reader's meta CSP is the exporter's`, s.csp === expectCsp, s.csp);
+  check(`${label}: the page's policy is its profile's`, s.csp === expectCsp, s.csp);
   const broken = await violations(page);
   check(
     `${label}: the reader's own page breaks no CSP directive`,
@@ -527,16 +504,15 @@ async function reader(label, url, expectCsp, requests = null) {
 
 const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
-const SINGLE_CSP = constant('SINGLE_FILE_READER_POLICY');
 // The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
-// widgets as srcdoc, so its reader policy carries what they inherit: their
-// media and the WebAssembly token every widget policy has.
+// widgets as srcdoc, so its page's policy carries what they inherit: their
+// media and WebAssembly. A single file has no policy.
 const FOLDER_CSP = constant('FOLDER_READER_POLICY')
   .replace('font-src', 'media-src data: blob:; font-src')
   .replace("'unsafe-inline'; style-src", "'unsafe-inline' 'wasm-unsafe-eval'; style-src");
 
 // ---- the three loads ----
-const sH = await reader('single-file over http', `${single.origin}/`, SINGLE_CSP);
+const sH = await reader('single-file over http', `${single.origin}/`, undefined);
 check(
   'single-file over http: the pdf link is the inline data url',
   sH.s.pdfLink.startsWith('data:application/pdf'),
@@ -549,7 +525,7 @@ check(
 );
 await sH.ctx.close();
 
-const sF = await reader('single-file from file://', pathToFileURL(singleFile).href, SINGLE_CSP);
+const sF = await reader('single-file from file://', pathToFileURL(singleFile).href, undefined);
 await sF.ctx.close();
 
 const fH = await reader('folder over http', `${folder.origin}/`, FOLDER_CSP, folder.requests);
@@ -880,12 +856,12 @@ parent.postMessage({ forged: n }, '*');
 
 // ---- custom runtimes: one live widget, one fallback poster ----
 // --custom-proof points at the runtime paper's single-file bundle
-// (tests/papers.rs exports it): heatmap@1 approved and live, stl-viewer@1
+// (tests/papers.rs exports it): heatmap@1 installed and live, stl-viewer@1
 // missing and poster-only.
 if (customProof) {
   const proofManifest = manifestOf(readFileSync(customProof, 'utf8'));
   check(
-    'custom proof: the manifest carries the approved runtime entry, flagged a package',
+    'custom proof: the manifest carries the installed runtime entry, flagged a package',
     !!proofManifest.runtimes?.['heatmap@1']?.digest &&
       proofManifest.runtimes['heatmap@1'].license === 'MIT-0' &&
       proofManifest.runtimes['heatmap@1'].builtin === false,
@@ -929,8 +905,8 @@ if (customProof) {
     [heatId, stlId],
   );
   check(
-    'custom proof: the approved runtime mounts live, sandboxed exactly allow-scripts',
-    st.heatLive === true && st.heatSandbox === 'allow-scripts' && st.heatPosterShown === false,
+    'custom proof: the installed runtime mounts live in the widget sandbox',
+    st.heatLive === true && st.heatSandbox === SANDBOX && st.heatPosterShown === false,
     JSON.stringify(st),
   );
   check(
@@ -941,9 +917,9 @@ if (customProof) {
     JSON.stringify(st),
   );
   check(
-    'custom proof: the reader CSP is the single-file policy with no violations',
-    c?.csp === SINGLE_CSP && (await violations(page)).length === 0,
-    JSON.stringify([c?.csp?.slice(0, 60), await violations(page)]),
+    'custom proof: no CSP violation',
+    (await violations(page)).length === 0,
+    JSON.stringify(await violations(page)),
   );
   await ctx.close();
 }
@@ -999,7 +975,6 @@ if (kitSingle && kitFolder) {
       !!settled,
       JSON.stringify(settled?.frames),
     );
-    // The widget's own document is the innermost frame: it holds its modules.
     const spliced = [];
     for (const f of page.frames()) {
       const got = await f
@@ -1107,8 +1082,6 @@ if (videoSingle && videoFolder) {
     await scrollThrough(page);
     const fig = page.locator('figure[data-widget="fig-clip"]');
     await until(async () => (await fig.getAttribute('data-state')) === 'ready' || null);
-    // The runtime's document: in a single-file bundle it sits inside the
-    // widget's policy wrapper, one frame deeper.
     const runtime = await until(async () => {
       for (const f of page.frames()) if (await f.$('#play').catch(() => null)) return f;
       return null;
@@ -1273,7 +1246,7 @@ if (extendsProof) {
 }
 
 // ---- controls: the browser enforces what the page asks for ----
-async function probes(origin, label, expectNavLeak) {
+async function probes(origin, label) {
   const { ctx, page } = await opened(origin);
   await until(async () => (await inspect(page)).frames.every((f) => f.live));
   const readsParent = (sandbox) =>
@@ -1297,8 +1270,8 @@ async function probes(origin, label, expectNavLeak) {
     await readsParent('allow-scripts allow-same-origin'),
   );
   check(
-    `${label}: green, allow-scripts alone cannot read its parent`,
-    !(await readsParent('allow-scripts')),
+    `${label}: green, a frame with the widget sandbox cannot read its parent`,
+    !(await readsParent(SANDBOX)),
   );
   check(
     `${label}: the real widget frames are opaque to the reader`,
@@ -1312,219 +1285,185 @@ async function probes(origin, label, expectNavLeak) {
       }),
     ),
   );
-  // A sandboxed widget that navigates its own frame off-site.
-  const before = leaks.length;
-  await page.evaluate((u) => {
-    const f = document.createElement('iframe');
-    f.setAttribute('sandbox', 'allow-scripts');
-    f.srcdoc =
-      `<script>setTimeout(function(){location.href=${JSON.stringify(u)}},50)<` + '/script>';
-    document.body.append(f);
-  }, `${leakOrigin}/nav`);
-  await new Promise((r) => setTimeout(r, 2500));
-  const leaked = leaks.length - before;
-  check(
-    expectNavLeak
-      ? `${label}: red control, without the reader CSP a widget navigates off-site`
-      : `${label}: the reader CSP stops a widget navigating its frame off-site`,
-    expectNavLeak ? leaked > 0 : leaked === 0,
-    `${leaked} requests`,
-  );
   await ctx.close();
 }
-await probes(`${single.origin}/`, 'single-file', false);
-await probes(`${single.origin}/nocsp.html`, 'single-file without CSP', true);
-await probes(`${folder.origin}/`, 'folder', false);
-await probes(`${folder.origin}/nocsp.html`, 'folder without CSP', true);
+await probes(`${single.origin}/`, 'single-file');
+await probes(`${folder.origin}/`, 'folder');
 
-check(
-  'no request reached the egress listener from the readers or their widgets',
-  leaks.every((u) => u === '/nav'),
-  leaks.join(','),
-);
-
-// ---- declared origins: an embed variant with two html folders ----
-if (embedSingle && embedFolder && embedPorts) {
-  const tls = { cert: readFileSync(arg('--cert')), key: readFileSync(arg('--key')) };
-  const [pa, pb, pu] = embedPorts.split(',').map(Number);
-  // Each listener records the paths it served; a page it serves loads one
-  // image from its own origin, so `<path>.rendered` proves the frame rendered.
-  const hits = { A: [], B: [], U: [] };
-  const origins = {};
-  const listeners = [];
-  for (const [name, port] of [
-    ['A', pa],
-    ['B', pb],
-    ['U', pu],
-  ]) {
-    const server = createHttpsServer(tls, (req, res) => {
-      const path = new URL(req.url, 'https://x').pathname;
-      hits[name].push(path);
-      if (path.endsWith('.rendered')) {
-        res.setHeader('content-type', 'image/png');
-        res.end(
-          Buffer.from(
-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
-            'base64',
-          ),
-        );
-        return;
-      }
-      res.setHeader('content-type', 'text/html');
-      res.end(`<!doctype html><title>${name}</title><img src="${path}.rendered">`);
+// ---- the network: open in an export, shut in the Article tab ----
+// A widget tries fetch, an image, a script and then its own location against
+// an https address the route below answers. All of them arrive from both
+// exports. From the Article tab's page none does, whichever widget tries: its
+// page is loaded from its own address in a sandbox="allow-scripts" frame, as
+// ArticleView does.
+{
+  const OUT = 'https://out.example';
+  const article = await serve((path) =>
+    path === '/'
+      ? {
+          type: 'text/html',
+          body: '<!doctype html><iframe sandbox="allow-scripts" src="/article.html" style="width:900px;height:900px"></iframe>',
+        }
+      : path === '/article.html'
+        ? { type: 'text/html', body: readFileSync(articleFile, 'utf8') }
+        : null,
+  );
+  // What the page heard back from each try but the last, which unloads it.
+  const tryAll = (out) => {
+    const heard = (el, src) =>
+      new Promise((done) => {
+        el.onload = () => done('loaded');
+        el.onerror = () => done('blocked');
+        el.src = src;
+        document.body.append(el);
+      });
+    return Promise.all([
+      fetch(`${out}/fetch`).then(
+        () => 'loaded',
+        () => 'blocked',
+      ),
+      heard(document.createElement('img'), `${out}/image`),
+      heard(document.createElement('script'), `${out}/script`),
+    ]).then((said) => {
+      setTimeout(() => (location.href = `${out}/location`), 50);
+      return said;
     });
-    await new Promise((r) => server.listen(port, '127.0.0.1', r));
-    listeners.push(server);
-    origins[name] = `https://127.0.0.1:${port}`;
-  }
-
-  const CSP_META = /<meta http-equiv="Content-Security-Policy"[^>]*>/;
-  // The reader script's wrapper policy for a single-file widget; its
-  // directive name plus ` *` admits every origin.
-  const WRAPPER_POLICY = "var WRAP_DIRECTIVE = 'frame-src";
-  const noWrapper = (html) => html.replace(WRAPPER_POLICY, WRAPPER_POLICY + ' *');
-  const noReaderCsp = (html) => html.replace(CSP_META, '');
-  // Single-file: the widget documents ride in the mfw-widgets island.
-  const noWidgetCsp = (html) =>
-    html.replace(
-      /(<script type="application\/json" id="mfw-widgets">)(.*?)(<\/script>)/s,
-      (_, open, body, close) => {
-        const docs = JSON.parse(body);
-        for (const k of Object.keys(docs)) docs[k] = docs[k].replace(CSP_META, '');
-        return open + JSON.stringify(docs).replace(/</g, '\\u003c') + close;
-      },
-    );
-  const singleText = readFileSync(embedSingle, 'utf8');
-  const singleVariants = {
-    '/': singleText,
-    '/nowidgetcsp.html': noWidgetCsp(singleText),
-    '/noreadercsp.html': noReaderCsp(singleText),
-    '/nocsp.html': noReaderCsp(noWidgetCsp(noWrapper(singleText))),
-    // The reader policy without its frame-src: what a reader that ignored
-    // the declared origins would ship.
-    '/nounion.html': singleText.replace(/; frame-src [^"]*"/, '"'),
-    // Each widget's wrapper document without its own policy: what a reader
-    // that mounted widgets straight under the union would allow.
-    '/nowrapper.html': noWrapper(singleText),
   };
-  check(
-    'embed: the wrapper-policy red control changes the reader',
-    singleVariants['/nowrapper.html'] !== singleText,
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
+    'base64',
   );
-  const eSingle = await serve((p) =>
-    singleVariants[p] ? { type: 'text/html', body: singleVariants[p] } : null,
-  );
-  // Folder: under /nwc/ the same bundle is served with every widget
-  // document's own policy removed (the reader page keeps its own).
-  const eFolder = await serve((p) => {
-    const strip = p.startsWith('/nwc/');
-    const rel = (strip ? p.slice(4) : p).replace(/^\/$/, '/index.html');
-    const r = fileIn(embedFolder, rel);
-    return r && strip && rel.startsWith('/widgets/')
-      ? { ...r, body: r.body.toString('utf8').replace(CSP_META, '') }
-      : r;
-  });
-
-  const seen = (o, path) => hits[o].includes(path);
-  async function cell(label, url, expect) {
-    for (const k of Object.keys(hits)) hits[k].length = 0;
-    const { ctx, page } = await opened(url, { ignoreHTTPSErrors: true });
-    const mounted = await until(async () => {
-      const n = await page.evaluate(
-        () =>
-          [...document.querySelectorAll('figure[data-widget] iframe')].filter(
-            (f) => f.srcdoc || f.getAttribute('src'),
-          ).length,
-      );
-      return n === 2;
+  const answers = {
+    '/fetch': ['text/plain', 'x'],
+    '/image': ['image/png', PNG],
+    '/script': ['text/javascript', ''],
+    '/location': ['text/html', '<!doctype html>'],
+  };
+  for (const [label, url, tried, open] of [
+    ['single-file', `${single.origin}/`, ['fig-demo'], true],
+    ['folder', `${folder.origin}/`, ['fig-demo'], true],
+    ['Article tab', `${article.origin}/`, ids, false],
+  ]) {
+    const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
+    const arrived = [];
+    await ctx.route(`${OUT}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      arrived.push(path);
+      const [contentType, body] = answers[path];
+      return route.fulfill({
+        contentType,
+        body,
+        headers: { 'access-control-allow-origin': '*' },
+      });
     });
-    check(`${label}: both embed widgets are mounted`, !!mounted);
-    // Wait for every frame that should load to render, then a quiet spell
-    // for any that should not.
-    const want = Object.entries(expect).filter(([, v]) => v);
-    await until(
-      async () => want.every(([k]) => seen(k.split(' ')[0], `${k.split(' ')[1]}.rendered`)),
-      15_000,
+    const page = await ctx.newPage();
+    await page.goto(url);
+    const reader = await until(() =>
+      frameOf(page, () => !!document.querySelector('figure[data-widget]')),
     );
-    await new Promise((r) => setTimeout(r, 2000));
-    for (const [k, should] of Object.entries(expect)) {
-      const [o, path] = k.split(' ');
-      const got = seen(o, path);
-      const rendered = seen(o, `${path}.rendered`);
+    for (const id of tried) {
+      const fig = reader.locator(`figure[data-widget="${id}"]`);
+      await fig.scrollIntoViewIfNeeded();
+      const ready = await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+      const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+      const said = await frame.evaluate(tryAll, OUT);
+      if (open) await until(() => arrived.includes('/location'), 10_000);
+      else await sleep(1000);
       check(
-        `${label}: ${path} on ${o} ${should ? 'loads and renders' : 'is blocked (no request)'}`,
-        should ? got && rendered : !got && !rendered,
-        JSON.stringify(hits),
+        `${label}: ${id} runs, and ${open ? 'reaches' : 'cannot reach'} the network four ways`,
+        !!ready &&
+          said.every((s) => s === (open ? 'loaded' : 'blocked')) &&
+          arrived.sort().join() === (open ? Object.keys(answers).sort().join() : ''),
+        JSON.stringify([ready, said, arrived]),
       );
     }
     await ctx.close();
   }
-  const GREEN = {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false,
-    'B /w2-declared': true,
-    'A /w2-cross': false,
-    'A /w2-selfnav': false, // the wrapper's frame-src names fig-macro's origin only
-  };
-  await cell('embed single-file over http', `${eSingle.origin}/`, GREEN);
-  await cell('embed single-file from file://', pathToFileURL(embedSingle).href, GREEN);
-  await cell('embed folder over http', `${eFolder.origin}/`, GREEN); // frame-src 'self'
-  // Red controls: remove one policy at a time.
-  await cell('embed single-file without widget CSPs', `${eSingle.origin}/nowidgetcsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false, // the reader's frame-src, inherited by the srcdoc widget
-    'B /w2-declared': true,
-    'A /w2-cross': false, // the wrapper's policy, inherited too
-    'A /w2-selfnav': false,
-  });
-  await cell('embed single-file without the reader CSP', `${eSingle.origin}/noreadercsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false, // the widget's own policy and its wrapper's hold
-    'B /w2-declared': true,
-    'A /w2-cross': false,
-    'A /w2-selfnav': false, // the wrapper alone holds
-  });
-  await cell('embed single-file without the wrapper policy', `${eSingle.origin}/nowrapper.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': false,
-    'B /w2-declared': true,
-    'A /w2-cross': false, // fig-macro's own policy
-    'A /w2-selfnav': true, // red: the reader's union admits fig-embed's origin
-  });
-  await cell(
-    'embed single-file whose reader lacks the frame-src union',
-    `${eSingle.origin}/nounion.html`,
-    {
-      'A /w1-declared': false, // a srcdoc widget inherits the reader's policy
-      'U /w1-undeclared': false,
-      'B /w2-declared': false,
-      'A /w2-cross': false,
-      'A /w2-selfnav': false,
-    },
+  article.server.close();
+}
+
+// ---- a folder's files opened at their own addresses ----
+// A widget may open any of them on a click, as a page of its own.
+{
+  const page = await browser.newPage();
+  const widgetPage = `${folder.origin}/widgets/fig-demo/index.html`;
+  // A widget page's first script shows the page in a sandboxed frame of the
+  // same address instead, so the widget has no origin there either.
+  await page.goto(widgetPage);
+  const shown = await until(() =>
+    frameOf(page, () => self !== top && document.body?.innerText.includes('demo widget')),
   );
-  await cell('embed single-file with no CSP at all', `${eSingle.origin}/nocsp.html`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': true, // red: the undeclared origin loads
-    'B /w2-declared': true,
-    'A /w2-cross': true,
-    'A /w2-selfnav': true,
+  const origin = await shown?.evaluate(() => self.origin);
+  const outer = await page.evaluate(() => ({
+    text: document.body.innerText.trim(),
+    sandbox: document.querySelector('iframe')?.getAttribute('sandbox'),
+  }));
+  check(
+    'a widget page at its own address runs with origin null, and nothing of it outside its frame',
+    origin === 'null' && outer.text === '' && outer.sandbox === SANDBOX,
+    JSON.stringify([origin, outer]),
+  );
+  // A host whose policy refuses the first script's write.
+  await page.route(widgetPage, async (route) => {
+    const response = await route.fetch();
+    const headers = {
+      ...response.headers(),
+      'content-security-policy': "require-trusted-types-for 'script'",
+    };
+    await route.fulfill({ response, headers });
   });
-  await cell('embed folder without widget CSPs', `${eFolder.origin}/nwc/`, {
-    'A /w1-declared': true,
-    'U /w1-undeclared': true, // red: a folder widget does not inherit the reader policy
-    'B /w2-declared': true,
-    'A /w2-cross': true,
-    'A /w2-selfnav': false, // the folder reader's frame-src 'self'
-  });
-  for (const s of listeners) s.close();
-  eSingle.server.close();
-  eFolder.server.close();
-} else if (embedSingle || embedFolder || embedPorts) {
-  check('embed cells need --embed-single, --embed-folder and --embed-ports together', false);
+  // The page stops itself, so its load event may never come.
+  await page.goto(widgetPage, { waitUntil: 'commit' });
+  await sleep(500);
+  const stopped = await page.evaluate(() => ({
+    frames: document.querySelectorAll('iframe').length,
+    text: document.documentElement.textContent.includes('demo widget'),
+  }));
+  check(
+    'a widget page whose first script the host blocks shows nothing',
+    stopped.frames === 0 && !stopped.text,
+    JSON.stringify(stopped),
+  );
+  await page.close();
+}
+{
+  // The chart's second source is a web page that asks its host for /ran.
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
+  const source = Object.values(
+    manifestOf(readFileSync(join(folderDir, 'index.html'), 'utf8')).assets,
+  ).find((a) => a.source === 'data/page.html');
+  const ran = () => folder.requests.filter((p) => p === '/ran').length;
+  await ctx.route(`${folder.origin}/control`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: readFileSync(join(folderDir, source.path)) }),
+  );
+  const page = await ctx.newPage();
+  await page.goto(`${folder.origin}/`);
+  const fig = page.locator('figure[data-widget="fig-demo"]');
+  await fig.scrollIntoViewIfNeeded();
+  await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+  const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+  // One click in the widget opens `path` as a page of its own.
+  const click = async (path) => {
+    await frame.evaluate((url) => {
+      document.onclick = () => window.open(url);
+    }, `${folder.origin}/${path}`);
+    await frame.locator('p').click();
+  };
+  await click(source.path);
+  await until(() => folder.requests.includes(`/${source.path}`), 5000);
+  await sleep(1000);
+  const asSource = ran();
+  await click('control');
+  await until(() => ran() > asSource, 5000);
+  check(
+    'a web page among the sources does not run when a widget opens it, and would as a web page',
+    folder.requests.includes(`/${source.path}`) && asSource === 0 && ran() === 1,
+    JSON.stringify([source, asSource, ran()]),
+  );
+  await ctx.close();
 }
 
 await browser.close();
 single.server.close();
 folder.server.close();
-leakServer.close();
 finish('READER RUN');

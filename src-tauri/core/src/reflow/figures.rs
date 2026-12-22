@@ -4,8 +4,10 @@
 //! Ghostscript), so the converter hands over `<img class="ltx_graphics">`
 //! elements. [`embed`] turns each into a file or inline data:
 //!
-//! - raster and SVG files are inlined as `data:` URIs (single-file) or copied
-//!   to `figures/<content hash>.<ext>` (folder, deduplicated);
+//! - raster files are inlined as `data:` URIs (single-file) or copied to
+//!   `figures/<content hash>.<ext>` (folder, deduplicated);
+//! - SVG files are inlined in both: one opened at its own address would run
+//!   its scripts as the site that hosts the folder;
 //! - a PDF figure is rasterized (first page, 150 dpi, 2400 px longest side);
 //! - EPS, other formats, missing files, remote references and anything
 //!   outside the project become a visible placeholder plus a typed warning.
@@ -50,7 +52,7 @@ pub enum Mode {
     /// Inline every figure as a `data:` URI.
     SingleFile,
     /// Write figures into `<dir>/figures/` and reference them as
-    /// `figures/<hash>.<ext>`. `dir` is the bundle folder, chosen by the app.
+    /// `figures/<hash>.<ext>`, but for SVG, inlined as above. `dir` is the bundle folder, chosen by the app.
     Folder { dir: PathBuf },
 }
 
@@ -183,7 +185,7 @@ pub fn embed(
 
 #[derive(Clone)]
 struct Embedding {
-    /// `figures/<hash>.<ext>` in folder mode, else the data URI.
+    /// `figures/<hash>.<ext>` for a raster in folder mode, else the data URI.
     src: String,
 }
 
@@ -264,15 +266,10 @@ impl Figures {
                 }));
             }
         };
-        let src = match &self.figures_dir {
-            None => format!(
-                "data:{};base64,{}",
-                kind.mime(),
-                base64::engine::general_purpose::STANDARD.encode(&bytes)
-            ),
-            Some(dir) => {
+        let src = match (&self.figures_dir, kind.file_ext()) {
+            (Some(dir), Some(ext)) => {
                 let hash = hex(&Sha256::digest(&bytes));
-                let name = format!("{}.{}", &hash[..24], kind.ext());
+                let name = format!("{}.{ext}", &hash[..24]);
                 let target = dir.join(&name);
                 if !target.exists() {
                     let tmp = dir.join(format!("{name}.part"));
@@ -282,6 +279,11 @@ impl Figures {
                 }
                 format!("figures/{name}")
             }
+            _ => format!(
+                "data:{};base64,{}",
+                kind.mime(),
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            ),
         };
         Ok(Embedding { src })
     }
@@ -396,13 +398,14 @@ impl RasterKind {
             RasterKind::Svg => "image/svg+xml",
         }
     }
-    fn ext(self) -> &'static str {
+    /// The extension of its file in `figures/`; an SVG gets none.
+    fn file_ext(self) -> Option<&'static str> {
         match self {
-            RasterKind::Png => "png",
-            RasterKind::Jpeg => "jpg",
-            RasterKind::Gif => "gif",
-            RasterKind::Webp => "webp",
-            RasterKind::Svg => "svg",
+            RasterKind::Png => Some("png"),
+            RasterKind::Jpeg => Some("jpg"),
+            RasterKind::Gif => Some("gif"),
+            RasterKind::Webp => Some("webp"),
+            RasterKind::Svg => None,
         }
     }
 }

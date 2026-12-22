@@ -472,7 +472,7 @@ impl Maleficium {
                     "create requires `name`: the new project's folder name".to_string()
                 })?;
                 Ok(Json(ScaffoldOut::Created(core::templates::instantiate(
-                    &self.cx, template, parent_dir, name,
+                    template, parent_dir, name,
                 )?)))
             }
             ScaffoldAction::AddInteractivePackage => {
@@ -502,109 +502,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Three views of one thing: the interactive widgets of main_rel's last compile. `list` shows every widget in document order; `status` reports the approval state of each custom runtime (a package, or an html folder as html:<folder>) so you can ask the user about all of them at once; `check` reports whether one widget may run: first what the export would refuse about its sources and options, then the approval of its runtime. Read-only: only the user approves, in the app's View > Widgets.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    pub(crate) fn widget(
-        &self,
-        Parameters(p): Parameters<WidgetParams>,
-    ) -> Result<Json<WidgetOut>, String> {
-        self.tool("widget", || match p.action {
-            WidgetAction::List => {
-                if p.widget.is_some() {
-                    return Err(
-                        "list takes no `widget`: it lists every widget; `check` reads one"
-                            .to_string(),
-                    );
-                }
-                let r = core::widgets::listed(&self.cx, &p.root_id, &p.main_rel);
-                if let Err(e) = core::eventlog::append(
-                    &self.cx,
-                    std::slice::from_ref(&core::widgets::event(
-                        &p.main_rel,
-                        &r,
-                        maleficium_events::Actor::Agent,
-                    )),
-                ) {
-                    eprintln!("widget list not logged: {e}");
-                }
-                Ok(Json(WidgetOut::Listed(r?)))
-            }
-            WidgetAction::Status => {
-                if p.widget.is_some() {
-                    return Err(
-                        "status takes no `widget`: it reports every widget; `check` reads one"
-                            .to_string(),
-                    );
-                }
-                let s = core::widget_approval::Reader(&self.cx).status(&p.root_id, &p.main_rel)?;
-                let changed: Vec<_> = s
-                    .runtimes
-                    .iter()
-                    .filter_map(|w| {
-                        core::widget_approval::digest_changed_event(
-                            &p.root_id,
-                            w,
-                            maleficium_events::Actor::Agent,
-                        )
-                    })
-                    .collect();
-                if let Err(e) = core::eventlog::append(&self.cx, &changed) {
-                    eprintln!("widget status changes not logged: {e}");
-                }
-                Ok(Json(WidgetOut::Status(Box::new(s))))
-            }
-            WidgetAction::Check => {
-                let widget = p.widget.as_deref().ok_or_else(|| {
-                    "check requires `widget`: the widget id, as `list` lists it".to_string()
-                })?;
-                let list = core::widgets::widgets(&self.cx, &p.root_id, &p.main_rel)?;
-                let w = list
-                    .widgets
-                    .iter()
-                    .find(|w| w.id == widget)
-                    .ok_or_else(|| format!("{} has no widget {}", p.main_rel, widget))?;
-                // What the export would refuse comes first, in its words.
-                core::bundle::check_widget(&self.cx, &p.root_id, &p.main_rel, &list.widgets, w)?;
-                let status = match (w.kind, &w.runtime) {
-                    (core::widgets::WidgetType::Custom, Some(r)) => {
-                        let users = core::widget_approval::runtime_users(&list.widgets)
-                            .remove(r)
-                            .unwrap_or_default();
-                        let checked =
-                            core::widget_approval::Reader(&self.cx).check(&p.root_id, r, &users)?;
-                        checked
-                            .status
-                            .ok_or_else(|| checked.snapshot.invalid.clone().unwrap_or_default())?
-                    }
-                    _ => {
-                        return Err(format!(
-                            "widget {widget} runs a first-party runtime: it needs no approval"
-                        ));
-                    }
-                };
-                if let Some(e) = core::widget_approval::digest_changed_event(
-                    &p.root_id,
-                    &status,
-                    maleficium_events::Actor::Agent,
-                ) && let Err(err) = core::eventlog::append(&self.cx, std::slice::from_ref(&e))
-                {
-                    eprintln!("widget digest change not logged: {err}");
-                }
-                Ok(Json(WidgetOut::Checked(Box::new(WidgetCheckOut {
-                    status,
-                }))))
-            }
-        })
-    }
-
-    #[tool(
-        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest and entry, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes, installs or approves: runtime_install copies a package that validates, and the user reviews and approves it in the app (View > Widgets).",
+        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest and entry, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes or installs: runtime_install copies a package that validates.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -720,7 +618,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Install a custom widget runtime into a project: copies the package folder `from` (absolute) to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a package that validates installs (check it with runtime_read validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged. Installing never approves. When the result has ask_user true, ask the user to approve the runtime in the app (View > Widgets) as its hint says: auto-approval covers only an update to a runtime the user already allowed, never a first install.",
+        description = "Install a custom widget runtime into a project: copies the package folder `from` (absolute) to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a package that validates installs (check it with runtime_read validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -740,26 +638,11 @@ impl Maleficium {
                 &p.reference,
                 p.replace.unwrap_or(false),
             )?;
-            let status = core::widget_approval::Reader(&self.cx)
-                .check(
-                    &p.root_id,
-                    &p.reference,
-                    &core::widget_approval::Users::default(),
-                )?
-                .status
-                .ok_or_else(|| {
-                    format!("{} installed but does not read as a runtime", p.reference)
-                })?;
-            let next = core::runtime_author::after_install(&p.reference, &status);
             Ok(Json(RuntimeInstallOut {
                 reference: done.reference,
                 path: done.rel,
                 files: done.files,
                 outcome: done.outcome.as_str().to_string(),
-                approved: next.approved,
-                auto_approve: next.auto_approve,
-                ask_user: next.ask_user,
-                hint: next.hint,
             }))
         })
     }

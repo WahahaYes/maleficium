@@ -30,9 +30,8 @@ async function ready(page, id) {
   }
   return state;
 }
-// The widget document inside figure `id`'s wrapper frame.
-const widget = (page, id) =>
-  page.frameLocator(`figure[data-widget="${id}"] iframe`).frameLocator('iframe');
+// The widget document inside figure `id`'s frame.
+const widget = (page, id) => page.frameLocator(`figure[data-widget="${id}"] iframe`);
 
 const proofsOf = (page) =>
   page.evaluate(() =>
@@ -249,9 +248,11 @@ const proofsOf = (page) =>
     (await smooth.locator('html').getAttribute('data-window')) === '9',
   );
   const kernel = widget(page, 'fig-kernel');
-  await kernel.locator('.mark-rect path').first().hover();
   let tip = '';
+  // The page may still be scrolling the chart into view: hover until it is
+  // under the pointer.
   for (let i = 0; i < 20 && !tip.startsWith('Kernel'); i++) {
+    await kernel.locator('.mark-rect path').first().hover();
     await sleep(100);
     tip = (await kernel.locator('#tip').textContent()) ?? '';
   }

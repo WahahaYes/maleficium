@@ -5,11 +5,10 @@
 //! The converter ([`crate::reflow::convert`]) turns the main file into one
 //! HTML document; [`parse`] reads the six categories out of that HTML, and
 //! [`document_structure`] runs the two ends (convert, then parse) against a
-//! session root. Nothing here parses the PDF: widget geometry and full
-//! widget records stay with the [`crate::widgets`] tool, which reads the
-//! compiled output. What this reports for widgets is the conversion's own
-//! placeholders in document order (each entry's `index` and `kind`), so the
-//! call works before any compile.
+//! session root. Nothing here parses the PDF. What this reports for widgets
+//! is the conversion's own placeholders in document order (each entry's
+//! `index` and `kind`), so the call works before any compile; the last
+//! compile's sidecar gives their ids.
 //!
 //! Two honest limits of reading the conversion. Citation keys are latexml's
 //! bibliography ids (`bib.bib1`), not the `\cite` keys as written: the
@@ -92,13 +91,18 @@ pub struct Figure {
 }
 
 /// One widget placeholder of the conversion in document order: its position
-/// and its kind. Ids, pages and rects are the `widgets` tool's job.
+/// and its kind.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetRef {
     pub index: u32,
-    #[ts(as = "crate::widgets::WidgetTypeName")]
+    #[ts(as = "String")]
     pub kind: crate::widgets::WidgetType,
+    /// Its `id=` as the last compile recorded it: absent before a compile
+    /// and when the paper's widgets have changed since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
 }
 
 /// The six categories of one paper, in document order within each.
@@ -197,6 +201,7 @@ fn widget_refs(found: Vec<super::reflow::join::Placeholder>) -> Result<Vec<Widge
             Ok(WidgetRef {
                 index,
                 kind: h.kind,
+                id: None,
             })
         })
         .collect()
@@ -367,7 +372,8 @@ pub fn parse(html: &str) -> Parts {
 /// The six categories of a main file's conversion. Converts the main file
 /// from its saved files (`source` is always `disk`), then parses the
 /// result; a conversion that produced no HTML is an error, never an empty
-/// document. Needs no compile: widgets are the conversion's placeholders.
+/// document. Needs no compile: widgets are the conversion's placeholders,
+/// named by the last compile's sidecar when it records the same ones.
 pub fn document_structure(
     cx: &Core,
     root_id: &str,
@@ -389,6 +395,14 @@ pub fn document_structure(
         super::reflow::join::extract_placeholders(&html).map_err(|e| e.to_string())?;
     let mut p = parse(&html);
     p.widgets = widget_refs(placeholders)?;
+    let recorded = crate::widgets::widgets(cx, root_id, main_rel)
+        .map(|l| l.widgets)
+        .unwrap_or_default();
+    if let Ok(joined) = super::reflow::join::join(&html, &recorded) {
+        for (w, j) in p.widgets.iter_mut().zip(joined) {
+            w.id = Some(j.id);
+        }
+    }
     let truncated = cap(&mut p.sections)
         + cap(&mut p.theorems)
         + cap(&mut p.equations)
@@ -461,7 +475,7 @@ mod tests {
                 ),
             ]
         );
-        // Placeholders name kinds only; the widgets tool owns ids and rects.
+        // Placeholders name kinds only.
         assert_eq!(p.widgets.len(), 5);
         let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
         assert_eq!(kinds, ["model", "video", "table", "chart", "custom"]);
@@ -578,6 +592,26 @@ mod tests {
         );
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains("\"main\":\"main.tex\""), "{json}");
+
+        // A compile's sidecar names the widgets.
+        assert!(d.widgets.iter().all(|w| w.id.is_none()));
+        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        std::fs::create_dir_all(&o.outdir).unwrap();
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF").unwrap();
+        let sidecar = include_str!("../testdata/interactive/main.mfw");
+        std::fs::write(o.outdir.join("main.mfw"), sidecar).unwrap();
+        let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let ids: Vec<&str> = d.widgets.iter().filter_map(|w| w.id.as_deref()).collect();
+        assert_eq!(
+            ids,
+            [
+                "fig-mesh",
+                "fig-clip",
+                "tab-results",
+                "fig-chart",
+                "fig-demo"
+            ]
+        );
     }
 
     #[test]

@@ -4,11 +4,9 @@
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
 // compile's reader bundle in a sandboxed frame (no bridge inside). Sync is
 // forward-only: the caret's section posts its anchor into the frame and the
-// bytes scroll there; the article never reports back. The bytes' Approve
-// button opens the Widgets panel; an approval settled there re-exports and
-// re-renders the article. For now the Article tab loads on demand,
-// reloads by hand, and its reload stays off while a compile runs. The
-// article has no pages, so only zoom carries over.
+// bytes scroll there; the article never reports back. The Article tab loads
+// on demand, reloads by hand, and its reload stays off while a compile runs.
+// The article has no pages, so only zoom carries over.
 
 import type { ComponentProps } from 'react';
 import { useState } from 'react';
@@ -54,12 +52,6 @@ export interface ArticlePaneProps {
   anchor: string | null;
   /** Fires when the caret section is posted into the article frame. */
   onSync: (anchorId: string) => void;
-  /** Fires when the bytes' Approve button asks for a widget. */
-  onApproveRequest: (widgetId: string) => void;
-  /** Pending-approval sentence naming the held items, or null when none. */
-  approvalText: string | null;
-  /** Opens View > Widgets to review the held items. */
-  onReviewApprovals: () => void;
 }
 
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
@@ -208,9 +200,6 @@ export default function PreviewPane({
           onLoad={article.onLoad}
           anchorId={article.anchor}
           onSync={article.onSync}
-          onApproveRequest={article.onApproveRequest}
-          approvalText={article.approvalText}
-          onReviewApprovals={article.onReviewApprovals}
           mode={resolveArticleMode(articleMode, appDark)}
         />
       )}

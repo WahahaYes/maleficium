@@ -4,87 +4,23 @@ import {
   anchorForLine,
   anchorMatchesSection,
   articleAvailable,
-  articleCspOf,
   articleModeMessage,
   articleSandbox,
   articleScrollMessage,
   articleWidgetState,
   articleZoomLabel,
   clampArticleZoom,
-  hasTauriInternals,
-  isArticleMessage,
-  reloadArgs,
   resolveArticleMode,
   shouldRefreshArticle,
   stepArticleZoom,
 } from './article';
 
-// The reader e2e probes pin sandbox="allow-scripts" exactly: an unsandboxed
-// or allow-same-origin frame reads its parent (red), allow-scripts alone
-// cannot (green). The Article tab mounts the same shape in-app.
+// The frame keeps the article's code from the app's window: with
+// allow-same-origin it would run as the app.
 describe('article sandbox', () => {
   it('is allow-scripts exactly, never allow-same-origin', () => {
     expect(articleSandbox()).toBe('allow-scripts');
     expect(ARTICLE_SANDBOX).not.toContain('allow-same-origin');
-  });
-});
-
-describe('article CSP', () => {
-  it('reads the reader policy intact from the bytes', () => {
-    const html =
-      '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head>' +
-      '<body><article class="ltx_document"><h1>T</h1></article></body></html>';
-    expect(articleCspOf(html)).toBe("default-src 'none'");
-  });
-  it('is null when the bytes carry no policy', () => {
-    expect(articleCspOf('<html><body><article>plain</article></body></html>')).toBeNull();
-  });
-});
-
-describe('bridge denial', () => {
-  const readerBytes =
-    '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">' +
-    '</head><body><article class="ltx_document"><h1>T</h1></article>' +
-    '<script>window.addEventListener("message",function(e){})</script></body></html>';
-  it('finds no bridge tokens in reader-shaped bytes', () => {
-    expect(hasTauriInternals(readerBytes)).toBe(false);
-  });
-  it.each([
-    ['internals object', '<script>window.__TAURI_INTERNALS__.invoke("x")</script>'],
-    ['metadata object', '<script>window.__TAURI_METADATA__.x</script>'],
-    ['legacy bridge', '<script>window.__TAURI__.invoke("core_request")</script>'],
-    ['custom scheme', '<a href="tauri://localhost/x">x</a>'],
-    ['ipc host', '<!-- http://ipc.localhost -->'],
-  ])('flags the red control: %s', (_label, hostile) => {
-    expect(hasTauriInternals(readerBytes + hostile)).toBe(true);
-  });
-});
-
-describe('frame message gate', () => {
-  const frame = { __frame: true };
-  const good = () => ({ mfw: 1, type: 'approve-widget', widgetId: 'fig-demo' });
-  it('accepts only the exact approve shape from the frame at origin null', () => {
-    expect(isArticleMessage(good(), 'null', frame, frame)).toBe(true);
-  });
-  it.each([
-    ['foreign source', [good(), 'null', { __other: true }, frame]],
-    ['no source', [good(), 'null', null, frame]],
-    ['non-null origin', [good(), 'https://x.example', frame, frame]],
-    ['empty origin', [good(), '', frame, frame]],
-    ['missing marker', [{ type: 'approve-widget', widgetId: 'fig-demo' }, 'null', frame, frame]],
-    [
-      'wrong marker',
-      [{ mfw: 2, type: 'approve-widget', widgetId: 'fig-demo' }, 'null', frame, frame],
-    ],
-    ['wrong type', [{ mfw: 1, type: 'ready', widgetId: 'fig-demo' }, 'null', frame, frame]],
-    ['missing widget', [{ mfw: 1, type: 'approve-widget' }, 'null', frame, frame]],
-    ['empty widget', [{ mfw: 1, type: 'approve-widget', widgetId: '' }, 'null', frame, frame]],
-    ['non-string widget', [{ mfw: 1, type: 'approve-widget', widgetId: 7 }, 'null', frame, frame]],
-    ['null body', [null, 'null', frame, frame]],
-    ['string body', ['approve-widget', 'null', frame, frame]],
-  ])('drops the hostile message: %s', (_label, args) => {
-    const [data, origin, source, expected] = args as [unknown, string, unknown, unknown];
-    expect(isArticleMessage(data, origin, source, expected)).toBe(false);
   });
 });
 
@@ -96,7 +32,7 @@ describe('figure state gate', () => {
     widgetId: 'fig-mesh',
     state,
   });
-  it.each(['ready', 'error', 'poster-only', 'approval-required'])(
+  it.each(['ready', 'error', 'poster-only'])(
     'reads the %s state from the frame at origin null',
     (state) => {
       expect(articleWidgetState(good(state), 'null', frame, frame)).toEqual({
@@ -107,16 +43,17 @@ describe('figure state gate', () => {
   );
   it.each([
     ['foreign source', [good(), 'null', { __other: true }, frame]],
+    ['no source', [good(), 'null', null, frame]],
     ['non-null origin', [good(), 'https://x.example', frame, frame]],
+    ['empty origin', [good(), '', frame, frame]],
+    ['wrong marker', [{ ...good(), mfw: 2 }, 'null', frame, frame]],
+    ['wrong type', [{ ...good(), type: 'ready' }, 'null', frame, frame]],
     ['unknown state', [good('loading'), 'null', frame, frame]],
     ['non-string state', [good(1), 'null', frame, frame]],
-    [
-      'approval ask',
-      [{ mfw: 1, type: 'approve-widget', widgetId: 'fig-mesh' }, 'null', frame, frame],
-    ],
     ['empty widget', [{ ...good(), widgetId: '' }, 'null', frame, frame]],
     ['long widget', [{ ...good(), widgetId: 'w'.repeat(64) }, 'null', frame, frame]],
     ['null body', [null, 'null', frame, frame]],
+    ['string body', ['article-widget', 'null', frame, frame]],
   ])('drops the hostile message: %s', (_label, args) => {
     const [data, origin, source, expected] = args as [unknown, string, unknown, unknown];
     expect(articleWidgetState(data, origin, source, expected)).toBeNull();
@@ -203,21 +140,6 @@ describe('article auto-refresh', () => {
       boolean,
     ];
     expect(shouldRefreshArticle(html, loaded, stamp, compiling, canLoad)).toBe(false);
-  });
-});
-
-describe('article reload after a decision', () => {
-  const last = { rootId: 'a', mainRel: 'main.tex', stamp: 3 };
-  it('re-exports the last load while it names the open project and main file', () => {
-    expect(reloadArgs(last, { rootId: 'a', mainRel: 'main.tex' })).toBe(last);
-  });
-  it.each([
-    ['before any load', null, { rootId: 'a', mainRel: 'main.tex' }],
-    ['after a project switch', last, { rootId: 'b', mainRel: 'main.tex' }],
-    ['after a main file switch', last, { rootId: 'a', mainRel: 'other.tex' }],
-    ['with nothing open', last, null],
-  ])('does nothing %s', (_label, from, open) => {
-    expect(reloadArgs(from, open)).toBeNull();
   });
 });
 

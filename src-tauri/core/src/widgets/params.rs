@@ -14,9 +14,6 @@
 //!   decimal.
 //! - `at` (video): the moment, in seconds, the view starts on. Canonical: a
 //!   short decimal.
-//! - `framedomains`, `resourcedomains` (an html folder's widget): origins it declares,
-//!   space separated, as `widget.json`'s `frameDomains` and
-//!   `resourceDomains`. Canonical: sorted, deduplicated, space separated.
 
 use super::WidgetType;
 use crate::runtimes::OptionFormat;
@@ -259,17 +256,13 @@ fn format_of(kind: WidgetType, key: &str) -> Option<OptionFormat> {
 }
 
 /// Checks one recorded option and returns its canonical value: by the
-/// format the kind's runtime declares for it, by a vocabulary key's own
-/// format, or as an html folder's widget's origins (`html`). Any other
-/// option passes through; its runtime checks it.
-pub fn canonical(kind: WidgetType, html: bool, key: &str, value: &str) -> Result<String, String> {
-    if let Some(f) = format_of(kind, key).or_else(|| vocabulary_format(key)) {
-        return canonical_format(f, key, value);
+/// format the kind's runtime declares for it, or by a vocabulary key's own
+/// format. Any other option passes through; its runtime checks it.
+pub fn canonical(kind: WidgetType, key: &str, value: &str) -> Result<String, String> {
+    match format_of(kind, key).or_else(|| vocabulary_format(key)) {
+        Some(f) => canonical_format(f, key, value),
+        None => Ok(value.to_string()),
     }
-    if html && crate::runtimes::origins::ORIGIN_OPTIONS.contains(&key) {
-        return crate::runtimes::origins::canonical_origins(key, value);
-    }
-    Ok(value.to_string())
 }
 
 #[cfg(test)]
@@ -384,34 +377,31 @@ mod tests {
     fn canonical_forms_and_type_checks() {
         let m = WidgetType::parse("model").unwrap();
         assert_eq!(
-            canonical(m, false, "camera", "pos=0,0,5 target=0,0,0").unwrap(),
+            canonical(m, "camera", "pos=0,0,5 target=0,0,0").unwrap(),
             "1 0 0 0 0 1 0 0 0 0 1 0 0 0 5 1"
         );
-        assert_eq!(canonical(m, false, "size", "640x480").unwrap(), "640x480");
-        assert_eq!(canonical(m, false, "background", "FFF").unwrap(), "#ffffff");
+        assert_eq!(canonical(m, "size", "640x480").unwrap(), "640x480");
+        assert_eq!(canonical(m, "background", "FFF").unwrap(), "#ffffff");
         assert_eq!(
-            canonical(WidgetType::parse("chart").unwrap(), false, "scale", "2.50").unwrap(),
+            canonical(WidgetType::parse("chart").unwrap(), "scale", "2.50").unwrap(),
             "2.5"
         );
         assert_eq!(
-            canonical(WidgetType::parse("video").unwrap(), false, "at", "1.50").unwrap(),
+            canonical(WidgetType::parse("video").unwrap(), "at", "1.50").unwrap(),
             "1.5"
         );
         // Other options pass through verbatim.
         assert_eq!(
-            canonical(m, false, "height", "170.71652pt").unwrap(),
+            canonical(m, "height", "170.71652pt").unwrap(),
             "170.71652pt"
         );
         // A vocabulary key is checked by its own format for any kind; whether
         // the runtime takes it is the binding's question.
         let custom = WidgetType::Custom;
-        assert_eq!(canonical(custom, false, "scale", "2.0").unwrap(), "2");
-        assert_eq!(
-            canonical(custom, false, "background", "FFF").unwrap(),
-            "#ffffff"
-        );
-        assert!(canonical(custom, false, "size", "big").is_err());
-        assert_eq!(canonical(custom, false, "pdfrows", "3").unwrap(), "3");
+        assert_eq!(canonical(custom, "scale", "2.0").unwrap(), "2");
+        assert_eq!(canonical(custom, "background", "FFF").unwrap(), "#ffffff");
+        assert!(canonical(custom, "size", "big").is_err());
+        assert_eq!(canonical(custom, "pdfrows", "3").unwrap(), "3");
         assert_eq!(num(-0.0000001), "0");
         assert_eq!(num(0.1 + 0.2), "0.3");
         assert_eq!(num(-2.5), "-2.5");

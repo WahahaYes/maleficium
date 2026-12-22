@@ -1,22 +1,22 @@
 // Article frame check: the in-app Article tab's frame under the app window's
 // real CSP (src-tauri/tauri.conf.json, app.security.csp). A host page served
-// with that policy loads the reader page into a sandbox="allow-scripts"
+// with that policy loads the Article tab's page into a sandbox="allow-scripts"
 // frame the way ArticleView does: from its own URL (the maleficium-article
 // scheme, here its Windows http://maleficium-article.localhost form), where
-// the reader's own CSP meta governs it. Every widget figure must mount, with
+// the page's own CSP meta governs it. Every widget figure must mount, with
 // no CSP violation. The control loads the same bytes as srcdoc, which
 // inherits the window's policy: the reader's inline script is refused and
 // nothing mounts. If the control ever mounts, this check no longer proves
 // why the frame needs its own URL.
 //
-//   node e2e/article-frame-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
+//   node e2e/article-frame-run.mjs --article <file.html> [--browser chromium|firefox|webkit]
 //
-// make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
+// make test-papers builds the playground paper's page (tests/papers.rs) and calls this with it.
 import { readFileSync } from 'node:fs';
 import { arg, check, finish, launch, sleep } from './browser.mjs';
 
-const browser = await launch('e2e/article-frame-run.mjs --single <file.html>', ['--single']);
-const html = readFileSync(arg('--single'), 'utf8');
+const browser = await launch('e2e/article-frame-run.mjs --article <file.html>', ['--article']);
+const html = readFileSync(arg('--article'), 'utf8');
 const conf = JSON.parse(
   readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
 );

@@ -41,7 +41,6 @@ closePlayer();
 - **The page checks every request.** It refuses a provider the runtime does not declare, an id the provider does not issue, and every request in the app's Article tab. Your code never sees the player's address.
 - **The player sits on top.** Your widget cannot draw over it. Close it to show your own content there again.
 - **Draw your own thumbnails** from your sources, so nothing loads from the provider before a reader asks. A carousel of videos, for instance, shows thumbnails and opens a player only for the one the reader plays.
-- **Approval shows the players.** View > Widgets lists them beside the runtime's other facts, and the export adds only the declared providers to the page's `frame-src`.
 - **An html folder plays none.** The folder `\interactive` names runs as the runtime `html:<folder>`, which has no `runtime.json` and so declares no providers. A widget that plays videos needs a runtime of its own.
 
 `youtube@1` (`embed-runtime/src/youtube/`) is the worked example.

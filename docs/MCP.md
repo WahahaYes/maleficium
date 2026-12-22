@@ -57,7 +57,7 @@ claude mcp add maleficium -- /usr/bin/maleficium --mcp
 
 The server uses the same core as the editor: compile with structured diagnostics, outline, search, references, SyncTeX jumps, cross-file replace with preview and undo, export, and file operations, all scoped to the project folders the agent grants. Agents write text with their own file tools.
 
-It sees which project your open app window holds, so an agent can join the folder you're in. It can ask the window to open another project, which happens only when you click Open. While the app is open, its preview reloads whenever the agent compiles.
+While the app is open, its preview reloads whenever the agent compiles.
 
 ## One-shot export command
 
@@ -96,4 +96,4 @@ maleficium export /path/to/project --main main.tex --out /path/to/bundle.html --
 # produces: /path/to/bundle.html (self-contained, with inlined manifest and PDF)
 ```
 
-It uses the same compile and export path as the MCP `paper` and `export_write` actions, with the same trust rules: nothing is approved from the command line. Custom runtimes, HTML folders included, export live, except one the user revoked in the app, whose widgets ship their posters. Each warning is one stderr line, `kind: message`.
+It uses the same compile and export path as the MCP `paper` and `export_write` actions. Each warning is one stderr line, `kind: message`.

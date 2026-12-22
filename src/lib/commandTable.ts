@@ -11,7 +11,6 @@ import type { MenuContext } from './commands';
 import { emitFailure } from './events';
 import { baseName } from './paths';
 import { pruneRecentProjects } from './recentProjects';
-import { WIDGETS_PANEL_TITLE } from './widgets.view';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -466,14 +465,6 @@ export const COMMANDS = [
     label: 'Outline',
     checked: (ctx) => ctx.outlineVisible,
     run: (g) => g.shell.toggleOutline(),
-  },
-  {
-    id: 'view.widgets',
-    section: 'view',
-    group: 'panels',
-    label: WIDGETS_PANEL_TITLE,
-    enabled: hasProject,
-    run: (g) => g.dialogs.widgets(),
   },
   {
     id: 'view.zoom',
