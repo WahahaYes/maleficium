@@ -136,7 +136,7 @@ pub enum BundleWarningKind {
     /// disagree; the widgets are listed at the end of the article.
     WidgetJoin,
     /// A figure the article shows as a placeholder (missing, outside the
-    /// main file's folder, EPS, too large).
+    /// project, EPS, too large).
     Figure,
     /// A custom runtime's widgets export as posters only (not installed,
     /// invalid or revoked; in the in-app article also not approved); one
@@ -1804,7 +1804,8 @@ fn export_inner(
     let mount_units = mounts(&list.widgets, &plan.notes, &plan.gated);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
-        root: &main_dir,
+        root: &root,
+        main_dir: &main_dir,
         mode: if single {
             reflow::figures::Mode::SingleFile
         } else {

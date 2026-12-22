@@ -325,6 +325,38 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     );
 }
 
+/// The same paper in a folder of its own, reaching its files through `..`,
+/// exports what it exports from the root.
+#[test]
+fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
+    let p = project("in-a-folder", REAL_SIDECAR);
+    let at_root = export(&p, &dest(&p, "root"), BundleProfile::Folder).unwrap();
+
+    let main = Utf8UnixPath::new("paper/main.tex");
+    std::fs::create_dir(p.root.join("paper")).unwrap();
+    std::fs::copy(p.root.join("main.tex"), p.root.join("paper/main.tex")).unwrap();
+    let up = |text: &str| {
+        [
+            "charts/", "data/", "figures/", "media/", "models/", "widgets/",
+        ]
+        .iter()
+        .fold(text.to_string(), |t, dir| {
+            t.replace(dir, &format!("../{dir}"))
+        })
+    };
+    let o = crate::outputs::outputs_of(&p.cx, &p.id, main).unwrap();
+    std::fs::create_dir_all(&o.outdir).unwrap();
+    std::fs::write(o.outdir.join("main.pdf"), REAL_PDF).unwrap();
+    std::fs::write(o.outdir.join("main.mfw"), up(REAL_SIDECAR)).unwrap();
+    converts_to(&p, Ok(up(&clean_conversion())), &[]);
+    let d = dest(&p, "folder");
+    let r = export_bundle(&p.cx, &p.id, main, &d, BundleProfile::Folder).unwrap();
+
+    assert_eq!(r.warnings, at_root.warnings);
+    let files = |d: &str| files_under(&Path::new(d).join("figures"));
+    assert_eq!(files(&d), files(&dest(&p, "root")));
+}
+
 #[test]
 fn every_widget_is_one_inline_document_with_its_policy_first() {
     let p = project("fold", REAL_SIDECAR);

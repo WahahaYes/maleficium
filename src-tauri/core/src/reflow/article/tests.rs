@@ -50,6 +50,7 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
     build(Input {
         html,
         root: &root,
+        main_dir: &root,
         mode,
         paper: &paper,
         mounts: &m,

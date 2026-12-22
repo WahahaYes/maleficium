@@ -41,7 +41,7 @@ pub struct Mount<'a> {
     /// The author's `width=` as a fraction of the line (`--fw`), when it is
     /// less than the full line.
     pub fraction: Option<f64>,
-    /// Its `poster=` file, relative to [`Input::root`], or why it has none
+    /// Its `poster=` file, relative to [`Input::main_dir`], or why it has none
     /// to show.
     pub poster: Result<&'a str, String>,
     /// Why the widget shows only its poster (a custom runtime left out of
@@ -121,12 +121,13 @@ fn group_undefined(texts: Vec<String>) -> Vec<UndefinedMacro> {
 pub struct Input<'a> {
     /// The converted HTML document.
     pub html: &'a str,
-    /// The directory figures resolve against: the main file's, inside the
-    /// project. A figure outside it becomes a placeholder; it is never widened.
+    /// The project: a figure outside it becomes a placeholder.
     pub root: &'a Path,
+    /// The main file's folder, which figure paths start from.
+    pub main_dir: &'a Path,
     pub mode: figures::Mode,
     /// The compiled paper: its widgets and `\graphicspath` entries
-    /// (relative to `root`).
+    /// (relative to `main_dir`).
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
     /// Where the contents list goes, if anywhere.
@@ -214,13 +215,14 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
 }
 
 /// Runs steps 2 to 6. Fails only when the figures cannot be written at all
-/// (the root is not a directory, or `figures/` cannot be created).
+/// (the project or the main file's folder is not a directory, or `figures/`
+/// cannot be created).
 pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
     let opts = figures::Options {
         graphics_paths: input.paper.graphics_paths.clone(),
     };
-    let mut embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
+    let mut embedded = figures::embed(input.html, input.root, input.main_dir, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
     let joined = join::join(&embedded.html, &input.paper.widgets)
