@@ -449,15 +449,14 @@ pub fn precompile_checks(
 /// TeX's transcript. Before any compile there is no engine log yet, so this
 /// returns `compiled: false` with empty diagnostics instead of failing with
 /// a filesystem error: run `start` then `poll` before reading diagnostics.
-/// The compiled paper's widgets are checked when `paper` is given (it is
-/// `None` when the paper does not read). A paper whose package is older than
-/// the app gets one error, on the main file's first line.
+/// Once a compile has left a PDF, the compiled paper's widgets are checked; a
+/// paper that does not read ([`crate::widgets::read`]) is one error, on the
+/// main file's first line.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     max: usize,
-    paper: Option<&crate::widgets::Paper>,
 ) -> Result<Diagnostics, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
@@ -478,17 +477,17 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
-    if crate::widgets::from_old_package(&o) {
-        diagnostics.push(ms::Diagnostic {
-            path: Some(main.clone()),
-            line: 1,
-            message: crate::widgets::OLD_PACKAGE.to_string(),
-            severity: ms::Severity::Error,
-            external: false,
-        });
-    }
-    if let Some(p) = paper {
-        diagnostics.extend(of_widgets(cx, root_id, main_rel, p, &root, &o, &main));
+    if o.outdir.join(&o.pdf_name).is_file() {
+        match crate::widgets::read(cx, root_id, main_rel) {
+            Ok(p) => diagnostics.extend(of_widgets(cx, root_id, main_rel, &p, &root, &o, &main)),
+            Err(message) => diagnostics.push(ms::Diagnostic {
+                path: Some(main.clone()),
+                line: 1,
+                message,
+                severity: ms::Severity::Error,
+                external: false,
+            }),
+        }
     }
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
@@ -650,7 +649,7 @@ mod tests {
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }
-        let d = diagnostics(cx, id, paper_main(), max, None).unwrap();
+        let d = diagnostics(cx, id, paper_main(), max).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         d
     }

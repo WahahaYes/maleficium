@@ -193,9 +193,10 @@ pub fn compile(
     std::fs::create_dir_all(&out.outdir).map_err(|e| format!("outdir unreachable: {}", e))?;
     // A run that stops before TeX writes its transcript must not leave the
     // last compile's warnings standing, and one that writes no sidecar must
-    // not leave an older package's. A current sidecar outlives a failed run.
+    // not leave the error of one that does not read. A sidecar that reads
+    // outlives a failed run.
     let mut stale = vec![super::tex_log_file(&out.outdir, &out.main_file)];
-    if crate::widgets::from_old_package(out) {
+    if crate::widgets::recorded(out).is_err() {
         stale.push(crate::widgets::sidecar_file(out));
     }
     for file in stale {

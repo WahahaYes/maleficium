@@ -754,11 +754,14 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
     ))
 }
 
-/// Whether the last compile's sidecar comes from an older package, whose
-/// paper reads as [`OLD_PACKAGE`].
-pub(crate) fn from_old_package(o: &crate::MainOutputs) -> bool {
-    std::fs::read_to_string(sidecar_file(o))
-        .is_ok_and(|text| text.lines().next() == Some(OLD_SIDECAR_HEADER))
+/// The paper as the sidecar in `o` records it; an empty one without a
+/// sidecar.
+pub(crate) fn recorded(o: &crate::MainOutputs) -> Result<Paper, String> {
+    match std::fs::read_to_string(sidecar_file(o)) {
+        Ok(text) => Paper::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
+        Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
+    }
 }
 
 /// The widgets of `main_rel`'s last compile (see [`read`]).
@@ -812,12 +815,7 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     if !o.outdir.join(&o.pdf_name).is_file() {
         return Err(format!("{main_rel} has no compiled pdf: compile it first"));
     }
-    let text = match std::fs::read_to_string(sidecar_file(&o)) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SIDECAR_HEADER.to_string(),
-        Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
-    };
-    let mut paper = Paper::parse(&text).map_err(|e| format!("{main_rel}: {e}"))?;
+    let mut paper = recorded(&o)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
     // The reader stylesheet's tokens reach the widgets as they reach the
     // page; one the page refuses changes nothing here either.

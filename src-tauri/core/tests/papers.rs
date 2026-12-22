@@ -425,10 +425,14 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     ];
     check! {c, "table options ride to the widget list as written", want.iter().all(|(k, v)| ts.get(k) == Some(v)), ts}
     // A mistyped built-in option, or a key a hookless built-in's runtime does
-    // not declare, still compiles; the widget list refuses it.
+    // not declare, still compiles; the widget list refuses it, and the
+    // compile says why once, on the main file's first line.
     for (rel, words) in table(REFUSED) {
         let w = list(cx, rel);
         check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
+        let d = &compiled[rel].0.diagnostics;
+        let told = matches!(&d[..], [d] if d.path.as_deref() == Some(path(rel)) && d.line == 1 && Some(&d.message) == w.as_ref().err());
+        check! {c, format!("the compile of {rel} says why, once"), told, d}
     }
 
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
@@ -763,10 +767,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let mut listed: Vec<&str> = wl.iter().map(|w| w.id.as_str()).collect();
     listed.sort();
     check! {c, "playground: the widget list holds every widget and no other", listed == want, listed}
-    let paper = widgets::read(cx, "pg", path("main.tex")).ok();
-    let d =
-        maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500, paper.as_ref())
-            .map(|d| json!(d.diagnostics));
+    let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
+        .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
