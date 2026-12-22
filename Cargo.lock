@@ -2139,7 +2139,6 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
  "typed-path",
- "webkit2gtk",
 ]
 
 [[package]]
