@@ -6,7 +6,6 @@
 // rerun `npm run build:runtimes` after editing one (embed-runtime/src/
 // fresh.test.ts fails on a stale build).
 import { defineConfig } from 'vite';
-import { viteSingleFile } from 'vite-plugin-singlefile';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import process from 'node:process';
@@ -361,46 +360,15 @@ export default defineConfig(({ mode }) => {
       },
     };
   }
-  // The live-equation formula interpreter the reader page inlines when a
-  // paper has live equations: expr.ts as one classic script, committed so
-  // the exporter can include it.
-  if (mode === 'expr') {
-    return {
-      build: {
-        outDir: 'embed-runtime/built/expr',
-        emptyOutDir: true,
-        target: 'es2020',
-        lib: {
-          entry: 'embed-runtime/src/expr.ts',
-          formats: ['iife'],
-          name: 'mfwExpr',
-          fileName: () => 'expr.js',
-        },
-      },
-    };
-  }
-  if (RUNTIMES.includes(process.env.RUNTIME ?? mode)) {
-    const runtime = process.env.RUNTIME ?? mode;
-    return {
-      plugins: [runtimePackage(runtime)],
-      build: {
-        outDir: `embed-runtime/built/${runtime}`,
-        emptyOutDir: true,
-        target: 'es2020',
-        rollupOptions: { input: 'runtime-entry' },
-      },
-    };
-  }
-  // liveeq has no runtime.json: the reader mounts it for mode=widget
-  // equations, and no author places it as a widget. It stays one file.
+  const runtime = process.env.RUNTIME ?? mode;
+  if (!RUNTIMES.includes(runtime)) throw new Error(`embed-runtime/src has no runtime ${runtime}`);
   return {
-    root: 'embed-runtime/src/liveeq',
-    plugins: [viteSingleFile()],
+    plugins: [runtimePackage(runtime)],
     build: {
-      outDir: '../../built/liveeq',
+      outDir: `embed-runtime/built/${runtime}`,
       emptyOutDir: true,
       target: 'es2020',
-      rollupOptions: { input: 'embed-runtime/src/liveeq/index.html' },
+      rollupOptions: { input: 'runtime-entry' },
     },
   };
 });
