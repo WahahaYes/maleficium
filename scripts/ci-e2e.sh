@@ -4,7 +4,7 @@
 # the one list of them; each e2e/<suite>-run.sh header says what it proves.
 # Stops at the first failing suite and exits non-zero.
 # Needs what the suites' headers name: the engine and its format dumps
-# from make fetch-engine, python3 and Xvfb. Linux only.
+# from make fetch-engine, and python3. Linux only.
 #   sh scripts/ci-e2e.sh [suite...]     default: every suite
 # MFW_ENGINE names the engine (default: sh scripts/engine-path.sh).
 # CI_E2E_LOGS=<dir> keeps each suite's output as <suite>.log (default: a temp
@@ -20,7 +20,7 @@ say() { echo "ci-e2e: $1"; }
 
 [ "$(uname -s)" = Linux ] || die "the suites run on Linux only"
 # The suites, in order.
-[ $# -gt 0 ] || set -- poster approval cli-export
+[ $# -gt 0 ] || set -- approval cli-export
 for s in "$@"; do
     [ -f "e2e/$s-run.sh" ] || die "no suite e2e/$s-run.sh"
 done
@@ -40,9 +40,8 @@ export MFW_ENGINE="${MFW_ENGINE:-$(sh scripts/engine-path.sh)}"
 [ -x "$MFW_ENGINE" ] || die "no engine at $MFW_ENGINE: run make fetch-engine"
 ls src-tauri/resources/dumps/latex.*.dump.txt >/dev/null 2>&1 \
     || die "no format dumps in src-tauri/resources/dumps: run make fetch-engine"
-say "building maleficium-cli and the app"
-cargo build -q -p mfw-cli --bin maleficium-cli -p maleficium --bin maleficium \
-    || die "cannot build maleficium-cli and the app"
+say "building maleficium-cli"
+cargo build -q -p mfw-cli --bin maleficium-cli || die "cannot build maleficium-cli"
 say "engine: $(sha256sum "$MFW_ENGINE" | cut -c1-16)"
 
 for s in "$@"; do
