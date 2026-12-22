@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -350,7 +349,6 @@ fn run(
             };
             on_line(&line);
             lines.push(line);
-            ControlFlow::Continue(())
         },
     );
     let status = match ended {
@@ -364,7 +362,7 @@ fn run(
             JobStatus::Failed
         }
         Ended::TimedOut => JobStatus::TimedOut,
-        Ended::Cancelled | Ended::Stopped => JobStatus::Cancelled,
+        Ended::Cancelled => JobStatus::Cancelled,
         Ended::SpawnFailed(e) => return Err(e),
         Ended::Updated(_) => return Err(String::from(proc::UPDATED)),
     };

@@ -7,7 +7,6 @@ use crate::Core;
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -72,7 +71,6 @@ fn run_sidecar(cx: &Core, dir: &Path, args: &[String]) -> Result<String, String>
         if stream == Stream::Stdout {
             lines.push(line.to_string());
         }
-        ControlFlow::Continue(())
     });
     match ended {
         Ended::Exited(_) => Ok(lines
@@ -82,7 +80,7 @@ fn run_sidecar(cx: &Core, dir: &Path, args: &[String]) -> Result<String, String>
             .cloned()
             .collect::<Vec<_>>()
             .join("\n")),
-        Ended::TimedOut | Ended::Cancelled | Ended::Stopped => Err(format!(
+        Ended::TimedOut | Ended::Cancelled => Err(format!(
             "the SyncTeX query took longer than {}s and was stopped",
             TIMEOUT.as_secs()
         )),
