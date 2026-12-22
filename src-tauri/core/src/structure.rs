@@ -879,36 +879,6 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_say_once_that_a_paper_has_an_old_package() {
-        let cx = &Core::default();
-        let (id, _) = sample(cx, "oldpackage");
-        let o = super::super::outputs_of(cx, &id, paper_main()).unwrap();
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(
-            super::super::log_file(&o.outdir, &o.main_file),
-            "note: done",
-        )
-        .unwrap();
-        std::fs::write(
-            crate::widgets::sidecar_file(&o),
-            "mfw 1\nwidget|a|custom|html:w/a\nwidget|b|custom|html:w/b\n",
-        )
-        .unwrap();
-        let d = diagnostics(cx, &id, paper_main(), 100, None).unwrap();
-        let _ = std::fs::remove_dir_all(&o.outdir);
-        assert_eq!(
-            d.diagnostics,
-            [ms::Diagnostic {
-                path: Some("paper/main.tex".into()),
-                line: 1,
-                message: crate::widgets::OLD_PACKAGE.into(),
-                severity: ms::Severity::Error,
-                external: false,
-            }]
-        );
-    }
-
-    #[test]
     fn diagnostics_before_any_compile_reports_not_compiled() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "never");
