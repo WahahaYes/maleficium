@@ -1426,6 +1426,42 @@ await probes(`${folder.origin}/`, 'folder');
   );
   await page.close();
 }
+{
+  // The chart's second source is a web page that asks its host for /ran.
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
+  const source = Object.values(
+    manifestOf(readFileSync(join(folderDir, 'index.html'), 'utf8')).assets,
+  ).find((a) => a.source === 'data/page.html');
+  const ran = () => folder.requests.filter((p) => p === '/ran').length;
+  await ctx.route(`${folder.origin}/control`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: readFileSync(join(folderDir, source.path)) }),
+  );
+  const page = await ctx.newPage();
+  await page.goto(`${folder.origin}/`);
+  const fig = page.locator('figure[data-widget="fig-demo"]');
+  await fig.scrollIntoViewIfNeeded();
+  await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+  const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+  // One click in the widget opens `path` as a page of its own.
+  const click = async (path) => {
+    await frame.evaluate((url) => {
+      document.onclick = () => window.open(url);
+    }, `${folder.origin}/${path}`);
+    await frame.locator('p').click();
+  };
+  await click(source.path);
+  await until(() => folder.requests.includes(`/${source.path}`), 5000);
+  await sleep(1000);
+  const asSource = ran();
+  await click('control');
+  await until(() => ran() > asSource, 5000);
+  check(
+    'a web page among the sources does not run when a widget opens it, and would as a web page',
+    folder.requests.includes(`/${source.path}`) && asSource === 0 && ran() === 1,
+    JSON.stringify([source, asSource, ran()]),
+  );
+  await ctx.close();
+}
 
 await browser.close();
 single.server.close();

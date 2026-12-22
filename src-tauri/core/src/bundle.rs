@@ -193,15 +193,17 @@ struct Asset {
     sha: String,
     bytes: u64,
     mime: String,
-    ext: String,
     source: Utf8UnixPathBuf,
     /// The file its bytes come from at write time.
     file: PathBuf,
 }
 
 impl Asset {
+    /// Its file in a folder export. One extension for every type, one that
+    /// hosts serve as bytes: a web page or an SVG the author gave as a source
+    /// must not run as the site when a reader opens its address.
     fn path(&self) -> String {
-        format!("assets/{}.{}", self.sha, self.ext)
+        format!("assets/{}.bin", self.sha)
     }
 
     fn record(&self) -> AssetRecord {
@@ -292,23 +294,6 @@ fn hash_file(path: &Path) -> Result<(String, u64), String> {
         n_total += n as u64;
     }
     Ok((hex(&h.finalize()), n_total))
-}
-
-/// A file extension safe for the `assets/<sha256>.<ext>` pattern.
-fn safe_ext(path: &str) -> String {
-    let ext: String = Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .collect();
-    if ext.is_empty() {
-        "bin".to_string()
-    } else {
-        ext
-    }
 }
 
 fn truthy(v: &str) -> bool {
@@ -751,13 +736,11 @@ impl Plan<'_> {
     ) -> Result<(), String> {
         let (canon, source) = self.local(widget, rel)?;
         let (sha, bytes) = hash_file(&canon)?;
-        let ext = safe_ext(rel);
         let a = Asset {
             mode: self.mode_for(inline_opt),
-            mime: fold::mime_for(&ext).to_string(),
+            mime: fold::mime_for(rel).to_string(),
             sha,
             bytes,
-            ext,
             source,
             file: canon,
         };
@@ -778,7 +761,6 @@ impl Plan<'_> {
         if let Some(why) = remote_url_refusal(widget, role, url) {
             return Err(why);
         }
-        let ext = safe_ext(url.split(['?', '#']).next().unwrap_or(url));
         let Some(rel) = local else {
             return Err(format!(
                 "widget {widget}: remote asset {role} ({url}) has no local copy, so hashing it needs a download, and Maleficium does not fetch. Put a local copy of the file next to the paper."
@@ -791,10 +773,9 @@ impl Plan<'_> {
         }
         let a = Asset {
             mode: Mode::Remote(url.to_string()),
-            mime: fold::mime_for(&ext).to_string(),
+            mime: fold::mime_for(url.split(['?', '#']).next().unwrap_or(url)).to_string(),
             sha,
             bytes,
-            ext,
             source,
             file: canon,
         };

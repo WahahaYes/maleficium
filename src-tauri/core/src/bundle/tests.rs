@@ -216,7 +216,7 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         );
     }
 
-    // Content addressing: every bundled asset sits at <sha256>.<ext>, its
+    // Content addressing: every bundled asset sits at <sha256>.bin, its
     // bytes hash to the name, and a source file hashes to the same value.
     let assets = m["assets"].as_object().unwrap();
     for (key, a) in assets {
@@ -227,11 +227,7 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         assert_eq!(bytes.len() as u64, a["bytes"].as_u64().unwrap(), "{key}");
         assert_eq!(
             path,
-            format!(
-                "assets/{}.{}",
-                a["sha256"].as_str().unwrap(),
-                path.rsplit('.').next().unwrap()
-            )
+            format!("assets/{}.bin", a["sha256"].as_str().unwrap())
         );
         if let Some(src) = a["source"].as_str() {
             assert!(!src.starts_with('/') && !src.contains(".."), "{src}");
@@ -1191,6 +1187,7 @@ fn reader_html(d: &str, profile: BundleProfile) -> String {
 #[test]
 fn the_reader_is_the_article_and_the_pdf_a_download() {
     let p = project("article", REAL_SIDECAR);
+    let given = files_under(&p.root);
     let figure = regex::Regex::new(r#"<img src="([^"]+)" id="S1\.F3\.g1""#).unwrap();
     for (name, profile) in [
         ("one.html", BundleProfile::SingleFile),
@@ -1246,11 +1243,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
             .flatten()
             .any(|e| e.file_name().to_string_lossy().starts_with("reader-export"))
     );
-    assert!(
-        !files_under(&p.root)
-            .iter()
-            .any(|f| f.ends_with(".html") && !f.starts_with("widgets/"))
-    );
+    assert_eq!(files_under(&p.root), given);
 }
 
 // ---- reader flags -------------------------------------------------------

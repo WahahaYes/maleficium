@@ -235,7 +235,7 @@ pub struct KitModuleRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
 pub enum AssetRecord {
-    /// A file beside a folder's page, `assets/<sha256>.<ext>`.
+    /// A file beside a folder's page, `assets/<sha256>.bin` whatever its type.
     Bundled {
         path: String,
         sha256: String,

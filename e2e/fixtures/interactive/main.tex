@@ -19,7 +19,8 @@
 \label{fig:clip}
 \end{figure}
 \interactiveruntime[runtime=table@1, pdfrows=2, id=tab-results, alt={Full scores for all configurations}]{data/results.csv}
-\interactiveruntime[runtime=chart@1, poster=figures/chart.png, height=5cm, id=fig-chart, alt={Ablation chart}]{charts/ablation.vl.json}
+% reader-run.mjs opens the web page among its sources at its own address.
+\interactiveruntime[runtime=chart@1, poster=figures/chart.png, height=5cm, id=fig-chart, alt={Ablation chart}, sources={data=data/page.html}]{charts/ablation.vl.json}
 % A widget without alt= compiles with a warning and an empty alt.
 \interactiveruntime[runtime=plotly@1, poster=figures/chart.png, height=5cm, id=fig-plotly]{charts/ablation.plotly.json}
 \interactive[poster=figures/demo.png, height=8cm, id=fig-demo, alt={Live demo widget}]{widgets/demo/}

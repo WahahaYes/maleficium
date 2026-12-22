@@ -82,8 +82,10 @@ pub fn text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// The media type an extension stands for; unknown ones are opaque bytes.
-pub fn mime_for(ext: &str) -> &'static str {
+/// The media type the extension of `path` stands for; without one, or with an
+/// unknown one, it is opaque bytes.
+pub fn mime_for(path: &str) -> &'static str {
+    let ext = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     match ext.to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -186,8 +188,7 @@ impl<'a> Folder<'a> {
 
     fn as_data_url(&mut self, from_dir: &str, reference: &str) -> Option<String> {
         let (path, bytes) = self.read(from_dir, reference)?;
-        let ext = path.rsplit_once('.').map_or("", |(_, e)| e);
-        Some(data_url(mime_for(ext), bytes))
+        Some(data_url(mime_for(&path), bytes))
     }
 
     /// `url(...)` references in css, rewritten to data URLs relative to the

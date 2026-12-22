@@ -126,6 +126,6 @@ fn text_and_attribute_escapes_cover_markup_characters() {
     assert_eq!(text("a<b>&"), "a&lt;b&gt;&amp;");
     assert_eq!(attr("a\"<b>&"), "a&quot;&lt;b&gt;&amp;");
     assert_eq!(percent_decode("a%20b%zz%"), "a b%zz%");
-    assert_eq!(mime_for("GLB"), "model/gltf-binary");
-    assert_eq!(mime_for("weird"), "application/octet-stream");
+    assert_eq!(mime_for("models/mesh.v2.GLB"), "model/gltf-binary");
+    assert_eq!(mime_for("glb"), "application/octet-stream");
 }

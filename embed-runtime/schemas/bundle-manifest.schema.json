@@ -91,7 +91,7 @@
       "description": "A source: where its bytes are, and what they are (its\nsha256, size, mime type and the project-relative path it came from).",
       "oneOf": [
         {
-          "description": "A file beside a folder's page, `assets/<sha256>.<ext>`.",
+          "description": "A file beside a folder's page, `assets/<sha256>.bin` whatever its type.",
           "type": "object",
           "properties": {
             "bytes": {
