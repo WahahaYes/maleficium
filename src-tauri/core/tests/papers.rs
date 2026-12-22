@@ -8,7 +8,7 @@
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
+    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList, WidgetOption,
 };
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
@@ -118,28 +118,38 @@ fig-smooth custom smooth@1 fig:smooth
 fig-kernel custom chart-kernel@1 fig:kernel
 fig-lag custom lag-readout@1 fig:lag";
 
-/// More of what the playground's widget list says, by id: each field as
-/// given (null: absent); `options` lists keys that must hold these values
-/// (`*`: any value).
-const PG_LIST: &str = r##"{
-"fig-model": {"sources": [{"role": "model", "path": "models/mesh.glb"}]},
-"fig-model-pose": {"sources": [{"role": "model", "path": "models/mesh.glb"}], "options": {"size": "640x480", "background": "#ffffff", "camera": "*"}},
-"fig-video": {"options": {"loop": "true", "muted": "true"}},
-"fig-video-remote": {"options": {"remote": "https://example.org/media/clip.mp4", "sha256": "20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738", "at": "1"}},
-"tab-results": {"options": {"pdfrows": "3", "sort": "accuracy desc", "filter": "ours", "columns": "method;accuracy;latency", "format": "accuracy=fixed:2;latency=fixed:0", "maxrows": "3"}},
-"fig-chart-split": {"sources": [{"role": "spec", "path": "charts/compare.vl.json"}, {"role": "data", "path": "data/accuracy.csv"}, {"role": "data", "path": "data/latency.csv"}]},
-"fig-chart-styled": {"poster": "figures/chart-poster.png", "plate": "#FFF4E0", "options": {"width": "*"}},
-"fig-wave": {"sources": [{"role": "primary", "path": "words/greeting.txt"}], "plate": "#1A1233", "options": {"width": "*"}},
-"fig-smooth": {"sources": [{"role": "primary", "path": "data/loss.csv"}]},
-"fig-kernel": {"sources": [{"role": "primary", "path": "charts/kernel.vl.json"}]},
-"fig-lag": {"sources": []},
-"fig-html": {"sources": []},
-"fig-bridge": {"poster": "figures/bridge-poster.png"},
-"chart-bare": {"label": null},
-"chart-inline": {"label": null},
-"fig-pair-a": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]},
-"fig-pair-b": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]}
-}"##;
+/// More of what the playground's widget list says: `<id>: <field> <value>`,
+/// `-` for no sources; an `option` line gives one option, `*` for any value.
+const PG_LIST: &str = "fig-model: sources model=models/mesh.glb
+fig-model-pose: sources model=models/mesh.glb
+fig-model-pose: option size=640x480
+fig-model-pose: option background=#ffffff
+fig-model-pose: option camera=*
+fig-video: option loop=true
+fig-video: option muted=true
+fig-video-remote: option remote=https://example.org/media/clip.mp4
+fig-video-remote: option sha256=20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738
+fig-video-remote: option at=1
+tab-results: option pdfrows=3
+tab-results: option sort=accuracy desc
+tab-results: option filter=ours
+tab-results: option columns=method;accuracy;latency
+tab-results: option format=accuracy=fixed:2;latency=fixed:0
+tab-results: option maxrows=3
+fig-chart-split: sources spec=charts/compare.vl.json,data=data/accuracy.csv,data=data/latency.csv
+fig-chart-styled: poster figures/chart-poster.png
+fig-chart-styled: plate #FFF4E0
+fig-chart-styled: option width=*
+fig-wave: sources primary=words/greeting.txt
+fig-wave: plate #1A1233
+fig-wave: option width=*
+fig-smooth: sources primary=data/loss.csv
+fig-kernel: sources primary=charts/kernel.vl.json
+fig-lag: sources -
+fig-html: sources -
+fig-bridge: poster figures/bridge-poster.png
+fig-pair-a: sources spec=charts/ablation.vl.json
+fig-pair-b: sources spec=charts/ablation.vl.json";
 
 const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
 const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
@@ -684,54 +694,46 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
-    let by: HashMap<&str, serde_json::Value> = wl
-        .iter()
-        .map(|w| (w.id.as_str(), serde_json::to_value(w).unwrap()))
-        .collect();
-    let extra: HashMap<String, serde_json::Value> = serde_json::from_str(PG_LIST).unwrap();
+    // `-` in the tables stands for nothing.
+    let given = |v: &'static str| (v != "-").then_some(v);
+    let by: HashMap<&str, &Widget> = wl.iter().map(|w| (w.id.as_str(), w)).collect();
     for l in PG.lines() {
         let [id, kind, runtime, label] = l.split(' ').collect::<Vec<_>>()[..] else {
             panic!("{l}");
         };
         // A widget with no label records no figure.
-        let given = |v: &'static str| (v != "-").then_some(v);
-        let row = widgets.iter().find(|w| w.id == id);
-        let recorded = row.is_some_and(|w| {
+        let says = |w: &&Widget| {
             w.kind.name() == kind
                 && w.runtime.as_deref() == given(runtime)
                 && w.label.as_deref() == given(label)
                 && (label != "-" || w.figure.is_none())
-        });
-        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), recorded, row}
-        let runtime = (runtime != "-").then_some(runtime);
-        let mut want = json!({"type": kind, "runtime": runtime});
-        want.as_object_mut().unwrap().extend(
-            extra
-                .get(id)
-                .and_then(|e| e.as_object())
-                .cloned()
-                .unwrap_or_default(),
-        );
-        let w = by.get(id).cloned().unwrap_or_default();
-        let bad: Vec<&String> = want
-            .as_object()
-            .unwrap()
-            .iter()
-            .filter(|(k, v)| match k.as_str() {
-                "options" => v.as_object().unwrap().iter().any(|(ok, ov)| {
-                    !w["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|o| o["key"] == ok.as_str() && (ov == "*" || o["value"] == *ov))
-                }),
-                _ => w[k.as_str()] != **v,
-            })
-            .map(|(k, _)| k)
-            .collect();
-        check! {c, format!("playground: {id} is listed as the paper says"), bad.is_empty(), (bad, w)}
+        };
+        let row = widgets.iter().find(|w| w.id == id);
+        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), row.is_some_and(|w| says(&w)), row}
+        let row = by.get(id);
+        check! {c, format!("playground: {id} is listed with the same ones"), row.is_some_and(says), row}
     }
-    let fig = |id: &str| by.get(id).map(|w| w["figure"].is_string());
+    for (id, fact) in table(PG_LIST) {
+        let (field, want) = fact.split_once(' ').unwrap();
+        let w = by.get(id);
+        let holds = w.is_some_and(|w| match field {
+            "sources" => {
+                let given = given(want).into_iter().flat_map(|s| s.split(','));
+                let listed = w.sources.iter().map(|s| format!("{}={}", s.role, s.path));
+                listed.eq(given)
+            }
+            "option" => {
+                let (key, value) = want.split_once('=').unwrap();
+                let set = |o: &WidgetOption| o.key == key && (value == "*" || o.value == value);
+                w.options.iter().any(set)
+            }
+            "poster" => w.poster.as_deref() == Some(want),
+            "plate" => w.plate.as_deref() == Some(want),
+            _ => false,
+        });
+        check! {c, format!("playground: {id} is listed with {fact}"), holds, w}
+    }
+    let fig = |id: &str| by.get(id).is_some_and(|w| w.figure.is_some());
     let captioned = [
         "fig-model",
         "fig-video",
@@ -740,14 +742,10 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         "fig-plotly-latency",
         "fig-html",
     ];
-    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id) == Some(true)), ""}
+    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id)), ""}
     let camera = by.get("fig-model-pose").and_then(|w| {
-        w["options"]
-            .as_array()?
-            .iter()
-            .find(|o| o["key"] == "camera")?["value"]
-            .as_str()
-            .map(|v| v.split(' ').count())
+        let camera = w.options.iter().find(|o| o.key == "camera")?;
+        Some(camera.value.split(' ').count())
     });
     check! {c, "playground: the posed model's camera is a 4x4 matrix", camera == Some(16), camera}
     let half = |id: &str| wl.iter().find(|w| w.id == id).map(|w| w.line_width);

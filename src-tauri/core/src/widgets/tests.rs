@@ -116,10 +116,6 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     );
     assert!(html.sources.is_empty());
 
-    let json = serde_json::to_value(mesh).unwrap();
-    assert_eq!(json["type"], "model");
-    assert_eq!(json["width"], mesh.width);
-    assert!(serde_json::to_value(clip).unwrap().get("label").is_none());
     let _ = std::fs::remove_dir_all(out);
 }
 
@@ -443,7 +439,6 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
         (WidgetType::Custom, Some("stl-viewer@1"))
     );
     assert!(!root.join("runtimes").exists());
-    assert_eq!(serde_json::to_value(w).unwrap()["type"], "custom");
     let _ = std::fs::remove_dir_all(out);
 }
 

@@ -102,7 +102,7 @@ impl schemars::JsonSchema for WidgetType {
 /// A runtime input: its role (`model`, `video`, `data`, `spec`, `bundle`)
 /// and the path the document gave, relative to the main file's folder. A
 /// role can repeat (a chart's data files).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetSource {
     pub role: String,
     pub path: Utf8UnixPathBuf,
@@ -110,34 +110,28 @@ pub struct WidgetSource {
 
 /// A runtime option as the document gave it (`height` in pt, `pdfrows`,
 /// `remote`, `sha256`). Options left empty are not listed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetOption {
     pub key: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Widget {
     pub id: String,
-    #[serde(rename = "type")]
     pub kind: WidgetType,
     /// Runtime and major version: built-in (`model@1`) or, for `custom`,
     /// the project's `<name>@<major>` or an html folder's `html:<folder>`
     /// (root-relative).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// LaTeX label of the enclosing float; absent when the macro sat before
     /// the caption (recorded empty rather than guessed).
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// The float's rendered number, absent with the label.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub figure: Option<String>,
     pub theme: String,
     /// The `poster=` picture, relative to the main file's folder; absent when
     /// the widget has none that can be shown.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
     pub sources: Vec<WidgetSource>,
     pub options: Vec<WidgetOption>,
@@ -152,13 +146,10 @@ pub struct Widget {
     pub line_width: f64,
     /// The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
     /// modes instead of the paper's. Absent: the paper's plate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plate: Option<String>,
-    /// Where its macro ends in the source; app-side only.
-    #[serde(skip)]
+    /// Where its macro ends in the source.
     pub at: Option<WidgetAt>,
-    /// The `poster=` it gave that cannot be shown; app-side only.
-    #[serde(skip)]
+    /// The `poster=` it gave that cannot be shown.
     pub lost_poster: Option<LostPoster>,
 }
 
