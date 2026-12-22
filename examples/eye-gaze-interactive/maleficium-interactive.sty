@@ -360,14 +360,16 @@
   \regex_replace_all:nnN { [^a-z0-9] } {} \l_mfw_font_str
   \tl_set:Nx \mfw@key { \l_mfw_font_str }
 }
-% Whether file #1 is a picture XeTeX loads: a pdf, png, jpg or jpeg whose
-% first bytes say so too, since a WebP named .png would stop the compile.
+% Whether file #1 is a picture XeTeX loads: a pdf, png, jpg or jpeg, its
+% extension all lower or all upper case (.Png would stop the compile), whose
+% first bytes say so too (a WebP named .png would as well).
 \cs_new_protected:Npn \mfw@isposter #1 {
   \bool_set_false:N \l_mfw_ok_bool
   \exp_args:NV \file_get_hex_dump:nnnNT #1 { 1 } { 8 } \l_tmpa_tl {
     \str_set:Nx \l_mfw_work_str { #1 = \l_tmpa_tl }
     \exp_args:NnV \regex_match:nnT
-      { (?i)\.(?:pdf=25504446|(?:png|jpe?g)=(?:89504E470D0A1A0A|FFD8FF))[0-9A-F]*\Z }
+      { \.(?:(?:pdf|PDF)=25504446
+        |(?:png|PNG|jpe?g|JPE?G)=(?:89504E470D0A1A0A|FFD8FF))[0-9A-F]*\Z }
       \l_mfw_work_str { \bool_set_true:N \l_mfw_ok_bool }
   }
   \mfw_syncok:
@@ -783,9 +785,10 @@
   \IfFileExists{#1}{}{\PackageError{maleficium-interactive}%
     {File `#1' not found}{Put it in the project or fix the path.}}%
 }
-% A poster= that names no file, or no PDF, PNG or JPEG, is left out, so it
-% never stops the compile; \mfw@lostposter and \mfw@lostwhy keep its path and
-% the reason (missing or format) for the sidecar.
+% A poster= that names no file, or no PDF, PNG or JPEG, is left out and the
+% compile goes on; a damaged file that starts like one of them still stops it.
+% \mfw@lostposter and \mfw@lostwhy keep the path of the one left out and the
+% reason (missing or format) for the sidecar.
 \newcommand{\mfw@needposter}{%
   \ifx\mfw@poster\empty\else
     \IfFileExists{\mfw@poster}%
