@@ -75,7 +75,7 @@ pub fn export_pdf(
     })
 }
 
-/// Every file of the project but hidden names and their folders.
+/// Every file under `root` but hidden names and their folders.
 pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut stack = vec![Utf8UnixPathBuf::new()];

@@ -28,7 +28,7 @@
 <div id="S1.p1" class="ltx_para">
 <p class="ltx_p"><span class="ltx_text m-widget m-widget-table"></span>
 <span class="ltx_text m-widget m-widget-chart"></span>
-<span class="ltx_text m-widget m-widget-custom"></span></p>
+<span class="ltx_text m-widget m-widget-folder"></span></p>
 </div>
 <section id="S1.SS1" class="ltx_subsection">
 <h3 class="ltx_title ltx_title_subsection"><span class="ltx_tag ltx_tag_subsection">1.1 </span>Plain figures</h3>

@@ -49,11 +49,19 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// that bans inline scripts but allows its own files bans the guard too, and
 /// the reader's script with it, so no widget mounts there.
 ///
+/// The theme: it asks the host for the page's (`theme`), and puts each one
+/// the host sends on the root element: `data-theme`, `color-scheme` and the
+/// tokens as custom properties. It listens before any script of the author's,
+/// which can read the new values from the root as it hears the same message.
+///
 /// The height reporter: the host owns the frame's width, the widget's
-/// content owns its height. It posts the document's laid-out height as
-/// `size {height}` whenever it changes by 2 px or more, at most every 30 ms.
-/// It wakes on a resize, a DOM change, the load and every message (the
-/// host's `init` and `theme`), and on timers, not animation frames: Chromium
+/// content owns its height. Once the page has loaded and has its theme (or a
+/// runtime's `init`), it posts the document's laid-out height as
+/// `size {height}`, and again whenever that changes by 2 px or more, at most
+/// every 30 ms. The first height is posted even when it is 0, as in a page of
+/// only fixed content: a host shows a folder widget on it.
+/// It wakes on a resize, a DOM change, the load and every message, and on
+/// timers, not animation frames: Chromium
 /// holds animation frames and resize observations in an off-screen
 /// cross-origin frame, which left widgets below the fold at the recorded
 /// shape until scrolled to, and the page jumping then. The root element's

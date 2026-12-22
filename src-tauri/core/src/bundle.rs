@@ -13,9 +13,10 @@
 //! Widgets are folded into one inline document each in every profile (the
 //! 2026-09-30 browser export spike): see [`fold`].
 //!
-//! A custom runtime widget (a package under `runtimes/<ref>/`, or an html
-//! folder) exports live unless its runtime is missing or invalid; then it
-//! exports as its poster with a note, and the export says why. The browser
+//! A folder widget's page is folded once, however many figures name the
+//! folder. A custom runtime's widget (a package under `runtimes/<ref>/`)
+//! exports live unless its runtime is missing or invalid; then it exports as
+//! its poster with a note, and the export says why. The browser
 //! preview is the single-file export; the app's Article tab shows the same
 //! page under a policy that names no host ([`article_page`]).
 
@@ -26,7 +27,7 @@ mod reader;
 use crate::Core;
 use crate::proc::CancelToken;
 use crate::reflow;
-use crate::widgets::{Contents, PdfLink, Widget, WidgetType};
+use crate::widgets::{Contents, PdfLink, Widget};
 use manifest::{AssetRecord, BundleManifest, FallbackCause, RuntimeRecord, WidgetRecord};
 
 pub use maleficium_events::BundleProfile;
@@ -478,30 +479,56 @@ fn cached_sha(path: &Path) -> Result<String, String> {
     Ok(sha)
 }
 
-/// What the export would refuse about runtime widget `w` of `main_rel`'s
-/// last compile, in the export's own words: its record bound to its runtime
+/// The page of a widget's folder, as a path from the project root: a file of
+/// the project, in a folder of its own.
+fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String> {
+    if folder == "." {
+        return Err(
+            "the project's own folder cannot be a widget: give its page a folder of its own"
+                .to_string(),
+        );
+    }
+    let page = format!("{folder}/{}", fold::ENTRY);
+    let outside = match crate::fs::resolve_in(cx, root_id, &page) {
+        Ok(file) if file.is_file() => return Ok(page),
+        Ok(_) => false,
+        Err(_) => {
+            Utf8UnixPath::new(folder).starts_with("..")
+                || crate::fs::session_root(cx, root_id)?.join(&page).exists()
+        }
+    };
+    Err(if outside {
+        format!("{folder} is outside the project")
+    } else {
+        format!("there is no {page} in the project")
+    })
+}
+
+/// What the export would refuse about widget `w` of `main_rel`'s last
+/// compile, in the export's own words: a folder without a page
+/// ([`folder_page`]); a runtime's widget, its record bound to its runtime
 /// (a built-in, or a custom one that is there and valid; a missing or
 /// invalid one exports as its poster, so it binds nothing here), every
 /// bound file a regular file inside the project, and a remote role's
 /// `remote=` an https url whose declared `sha256=` its local copy matches.
-/// Widgets without a runtime pass.
 fn check_widget(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     w: &Widget,
 ) -> Result<(), String> {
-    let Some(r) = w.runtime.as_deref() else {
-        return Ok(());
-    };
-    let m = match w.kind {
-        WidgetType::Custom => {
-            match crate::runtimes::snapshot_runtime(cx, root_id, r).and_then(|s| s.manifest) {
-                Ok(m) => m,
-                Err(_) => return Ok(()),
-            }
-        }
-        WidgetType::Builtin(b) => b.manifest.clone(),
+    if let Some(folder) = &w.folder {
+        return folder_page(cx, root_id, folder)
+            .map(|_| ())
+            .map_err(|e| format!("widget {}: {e}", w.id));
+    }
+    let r = w.runtime.as_deref().unwrap_or_default();
+    let m = match w.kind.builtin() {
+        Some(b) => b.manifest.clone(),
+        None => match crate::runtimes::snapshot_runtime(cx, root_id, r).and_then(|s| s.manifest) {
+            Ok(m) => m,
+            Err(_) => return Ok(()),
+        },
     };
     let bound = crate::runtimes::bind(w, &m)?;
     let root = crate::fs::session_root(cx, root_id)?;
@@ -561,6 +588,9 @@ struct Plan<'a> {
     warnings: Vec<BundleWarning>,
     /// This is the page of the app's Article tab.
     article_tab: bool,
+    /// Each widget folder's document, by its page's path from the project
+    /// root.
+    folders: BTreeMap<String, String>,
     /// Each custom runtime read once per export.
     runtimes: BTreeMap<String, std::rc::Rc<RuntimeUse>>,
     /// The manifest's `runtimes` map: every runtime a live widget runs.
@@ -844,6 +874,27 @@ fn warn_folded(
     }
 }
 
+/// Folds the page of a widget's folder, unless a widget before it named the
+/// same folder. A file it names is any file of the project.
+fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
+    let page = folder_page(p.cx, p.root_id, folder)?;
+    if p.folders.contains_key(&page) {
+        return Ok(());
+    }
+    let (cx, root_id) = (p.cx, p.root_id);
+    let folded = fold::inline(&page, &|path| {
+        let file = crate::fs::resolve_in(cx, root_id, path).ok()?;
+        // A pipe or a device would hold the export up.
+        file.is_file().then(|| std::fs::read(file).ok())?
+    })?;
+    let unnamed = crate::export::walk_sources(&p.root.join(folder))?
+        .into_iter()
+        .filter(|f| !folded.named.contains(&format!("{folder}/{f}")));
+    warn_folded(p, folder, &folded, unnamed);
+    p.folders.insert(page, fold::widget_document(&folded.html));
+    Ok(())
+}
+
 /// A custom runtime's widget document: the files that were hashed, folded,
 /// and its licences, when it has one.
 fn custom_document(p: &mut Plan, id: &str, r: &str, v: &ValidRuntime) -> Result<String, String> {
@@ -942,7 +993,6 @@ fn plan_runtime(
         version: m.version.clone(),
         builtin: builtin.is_some(),
         digest,
-        // An html folder declares no licence.
         license: (!m.license.is_empty()).then(|| m.license.clone()),
         capabilities: m.capabilities.clone(),
     };
@@ -958,22 +1008,26 @@ fn plan_widget(p: &mut Plan, w: &Widget) -> Result<Planned, String> {
     let id = w.id.clone();
     let inline_opt = option(w, "inline").is_some_and(truthy);
     let mut sources = BTreeMap::new();
-    let CustomPlan { doc, options, kit } = plan_runtime(p, w, &mut sources, inline_opt)?;
+    let CustomPlan { doc, options, kit } = match &w.folder {
+        Some(folder) => {
+            plan_folder(p, folder).map_err(|e| format!("widget {id}: {e}"))?;
+            CustomPlan::default()
+        }
+        None => plan_runtime(p, w, &mut sources, inline_opt)?,
+    };
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
         .then(|| format!("widgets/{id}/index.html"));
-    let runtime = w
-        .runtime
-        .clone()
-        .ok_or_else(|| format!("widget {id} names no runtime"))?;
-    let fallback = match options {
-        Some(_) => None,
-        None => p.fallbacks.get(&runtime).map(|(f, _)| f.cause()),
+    let fallback = match (&w.runtime, &options) {
+        (Some(r), None) => p.fallbacks.get(r).map(|(f, _)| f.cause()),
+        _ => None,
     };
     Ok(Planned {
         record: WidgetRecord {
             id,
             kind: w.kind,
-            runtime,
+            folder: w.folder.clone(),
+            fragment: option(w, "options").map(str::to_string),
+            runtime: w.runtime.clone(),
             fallback,
             entry,
             kit,
@@ -1273,15 +1327,20 @@ fn read_verified(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
+/// Writes `rel` of a folder export. A widget's folder may have the path of
+/// another file the export writes, which is refused.
 fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), String> {
+    use std::io::ErrorKind::{AlreadyExists, NotADirectory};
     let p = root.join(rel);
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    std::fs::File::create(&p)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| format!("cannot write {}: {e}", p.display()))?;
+    p.parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::File::create_new(&p)?.write_all(bytes))
+        .map_err(|e| match e.kind() {
+            AlreadyExists | NotADirectory => {
+                format!("the export has two files at {rel}: rename the widget's folder")
+            }
+            _ => format!("cannot write {}: {e}", p.display()),
+        })?;
     *total += bytes.len() as u64;
     Ok(())
 }
@@ -1575,6 +1634,7 @@ fn export_inner(
         assets: BTreeMap::new(),
         warnings: Vec::new(),
         article_tab,
+        folders: BTreeMap::new(),
         runtimes: BTreeMap::new(),
         runtime_entries: BTreeMap::new(),
         kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
@@ -1805,7 +1865,9 @@ fn export_inner(
             }
             let widgets: Map<String, Value> = planned
                 .iter()
-                .filter_map(|p| p.doc.clone().map(|d| (p.record.id.clone(), d.into())))
+                .filter_map(|p| p.doc.clone().map(|d| (p.record.id.clone(), d)))
+                .chain(plan.folders.clone())
+                .map(|(k, d)| (k, d.into()))
                 .collect();
             let kit_island = if kit_files.is_empty() {
                 String::new()
@@ -1853,6 +1915,9 @@ fn export_inner(
                         &mut total,
                     )?;
                 }
+            }
+            for (page, doc) in &plan.folders {
+                put(&stage, page, doc.as_bytes(), &mut total)?;
             }
             for m in &kit_files {
                 put(&stage, &kit_path(&m.name), m.source.as_bytes(), &mut total)?;

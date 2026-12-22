@@ -52,7 +52,7 @@
       "$ref": "#/$defs/BundleProfile"
     },
     "runtimes": {
-      "description": "Every runtime a live widget runs, by ref (`<name>@<major>`, or\n`html:<folder>`), built-in or custom.",
+      "description": "Every runtime a live widget runs, by ref (`<name>@<major>`), built-in\nor custom.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/RuntimeRecord"
@@ -493,7 +493,7 @@
       "type": "object",
       "properties": {
         "builtin": {
-          "description": "True for a runtime the app embeds, false for a project's package or\nhtml folder.",
+          "description": "True for a runtime the app embeds, false for a project's package.",
           "type": "boolean"
         },
         "capabilities": {
@@ -566,7 +566,7 @@
           "type": "string"
         },
         "entry": {
-          "description": "`widgets/<id>/index.html` in a live folder widget.",
+          "description": "`widgets/<id>/index.html` in a folder bundle, when a runtime runs it.",
           "type": [
             "string",
             "null"
@@ -585,6 +585,20 @@
         },
         "figure": {
           "description": "The float's number as the PDF renders it (`3`, `3b`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "folder": {
+          "description": "A folder widget's folder, from the project root. Its page is\n`<folder>/index.html`, a file of a folder bundle and a document of a\nsingle file.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fragment": {
+          "description": "A folder widget's options, percent-encoded as `name=value&...`: the\nfragment of its page's address.",
           "type": [
             "string",
             "null"
@@ -617,7 +631,10 @@
         },
         "runtime": {
           "description": "The runtime's ref, listed in `runtimes` when the widget is live.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "sources": {
           "description": "The runtime's inputs by role: asset keys.",
@@ -627,7 +644,7 @@
           }
         },
         "type": {
-          "description": "`custom`, or the name of the built-in runtime that runs it.",
+          "description": "`folder`, `custom`, or the name of the built-in runtime that runs it.",
           "type": "string"
         }
       },
@@ -635,7 +652,6 @@
       "required": [
         "id",
         "type",
-        "runtime",
         "alt",
         "sources"
       ]

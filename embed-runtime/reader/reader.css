@@ -146,11 +146,6 @@ body.m-reader {
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
 }
-.m-reader :where(main) .unsupported {
-  padding: var(--m-space-3);
-  background: var(--m-color-target);
-  border-radius: var(--m-radius);
-}
 
 /* ---- The article: latexml's ltx_* classes are the hooks (reader contract). ---- */
 .m-reader {

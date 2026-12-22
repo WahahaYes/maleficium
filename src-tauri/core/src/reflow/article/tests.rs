@@ -24,7 +24,7 @@ fn mounts() -> Vec<Mount<'static>> {
             Err("it has no poster=".into()),
         ),
         ("fig-chart", "chart", None, Ok("figures/gone.png")),
-        ("fig-demo", "custom", None, Ok("figures/demo.png")),
+        ("fig-demo", "folder", None, Ok("figures/demo.png")),
     ]
     .into_iter()
     .map(|(id, kind, figure, poster)| Mount {

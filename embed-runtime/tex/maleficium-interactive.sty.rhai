@@ -8,7 +8,7 @@
 //
 //     <span class="ltx_text m-widget m-widget-KIND"></span>
 //
-// with KIND html (\interactive) or custom (\interactiveruntime, built-in
+// with KIND folder (\interactive) or custom (\interactiveruntime, built-in
 // runtimes included). `ltx:text` takes no
 // arbitrary attributes, so the kind rides in a class token and the element
 // itself is the mount point. The element carries no id, options or path: the
@@ -53,5 +53,5 @@ DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
-DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");
+DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-folder\"/>");
 DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");

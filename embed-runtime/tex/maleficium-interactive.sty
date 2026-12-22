@@ -30,7 +30,8 @@
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf]{charts/ablation.vl.json}
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, alt={...},
 %     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
-%   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}  % runtime html:widgets/demo
+%   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
+%   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=lag-readout@1, poster=figures/lag.pdf, alt={...}]{}  % a runtime with no sources
@@ -38,6 +39,9 @@
 % Sidecar line (pipe-separated, one per widget):
 %   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
 % sources is role=path,... and options is k=v,...; empty fields are empty.
+% \interactive records the type folder and its folder, as written, in the
+% runtime's place. Its options= is one option, options=<name>=<value>&...,
+% each name and value percent-encoded.
 % A built-in runtime (model@1, video@1, table@1, chart@1) records its name
 % as the type and its own source roles. A custom runtime's widget has type
 % custom, runtime <name>@<major> and its
@@ -153,6 +157,13 @@
 \define@key{mfwrt}{id}{\def\mfw@id{#1}}
 \define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
 \define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
+% \interactive takes these keys and no other.
+\define@key{mfwi}{poster}{\def\mfw@poster{#1}}
+\define@key{mfwi}{width}{\def\mfw@width{#1}}
+\define@key{mfwi}{height}{\def\mfw@height{#1}}
+\define@key{mfwi}{id}{\def\mfw@id{#1}}
+\define@key{mfwi}{alt}{\def\mfw@alt{#1}}
+\define@key{mfwi}{options}{\mfw@encode{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
@@ -267,13 +278,57 @@
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
-% An html folder's runtime ref, expanded as the file check expands it,
-% into \mfw@htmlref: html:<folder>, without the trailing slashes.
-\cs_new_protected:Npn \mfw@sethtmlref #1 {
-  \str_set:Nx \l_mfw_work_str { html: #1 }
-  \regex_replace_once:nnN { /+\Z } { } \l_mfw_work_str
-  \tl_set:Nx \mfw@htmlref { \l_mfw_work_str }
+% \interactive's keys with every bare # made a plain character, which the
+% definitions a key's value goes through can hold, into \mfw@keys.
+\cs_new_protected:Npn \mfw@plainhash #1 {
+  \tl_set:Nn \mfw@keys {#1}
+  \regex_replace_all:nnN { \cP\# } { \cO\# } \mfw@keys
 }
+% The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
+% \mfw@encoded. Commands in a value expand; \#, \%, \&, \_ and ~ are their
+% characters.
+\seq_new:N \l_mfw_names_seq
+\str_new:N \l_mfw_name_str
+\cs_new_protected:Npn \mfw@encode #1 {
+  \group_begin:
+    \cs_set_eq:NN \# \c_hash_str
+    \cs_set_eq:NN \% \c_percent_str
+    \cs_set_eq:NN \& \c_ampersand_str
+    \cs_set_eq:NN \_ \c_underscore_str
+    \char_set_active_eq:nN { 126 } \c_tilde_str
+    \seq_clear:N \l_mfw_names_seq
+    \str_clear:N \mfw@encoded
+    \keyval_parse:NNn \mfw_option:n \mfw_option:nn {#1}
+  \exp_args:NNNV \group_end:
+  \tl_set:Nn \mfw@encoded \mfw@encoded
+}
+\cs_new_protected:Npn \mfw_percent:Nn #1#2 {
+  \str_set:Nx #1 {#2}
+  \str_set_convert:NVnn #1 #1 { } { utf8 }
+  \regex_replace_all:nnN { [^\w.-] }
+    { \% \c{int_to_Hex:n} \cB\{ ` \0 \cE\} } #1
+  \str_set:Nx #1 {#1}
+}
+\cs_new_protected:Npn \mfw_option:nn #1#2 {
+  \mfw_percent:Nn \l_mfw_name_str {#1}
+  \mfw_percent:Nn \l_mfw_work_str {#2}
+  \seq_if_in:NVTF \l_mfw_names_seq \l_mfw_name_str
+    {
+      \PackageError{maleficium-interactive}
+        {options=~gives~`\tl_to_str:n {#1}'~twice}{Give~each~option~once.}
+    }
+    {
+      \seq_put_right:NV \l_mfw_names_seq \l_mfw_name_str
+      \str_if_empty:NF \mfw@encoded { \str_put_right:Nn \mfw@encoded { & } }
+      \str_put_right:Nx \mfw@encoded { \l_mfw_name_str = \l_mfw_work_str }
+    }
+}
+\cs_new_protected:Npn \mfw_option:n #1 {
+  \PackageError{maleficium-interactive}
+    {option~`\tl_to_str:n {#1}'~needs~a~value:~write~\tl_to_str:n {#1}=...}
+    {A~value~with~a~comma~goes~in~braces.}
+}
+\cs_generate_variant:Nn \str_set_convert:Nnnn { NV }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
 % app checks the same ones again). The reserved names are html and custom;
 % the app also reserves the built-ins' names. The reserved keys are the
@@ -930,21 +985,21 @@
   \mfw@emit
 }
 
-% \interactive: an html folder of the project, run as the anonymous custom
-% runtime html:<folder>, recorded with no sources.
+% \interactive: a folder of the project whose index.html is the widget. The
+% app checks the folder, so a missing one is an error on the widget's line and
+% the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
-  \mfw@resetkeys\setkeys{mfw}{#1}%
-  \def\mfw@type{custom}%
-  \mfw@needposter\mfw@needfile{#2/index.html}%
-  \mfw@sethtmlref{#2}%
+  \mfw@resetkeys\def\mfw@encoded{}%
+  \mfw@plainhash{#1}\expandafter\mfw@setkeys\expandafter{\mfw@keys}%
+  \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt}%
+  \mfw@snap@fig
   \mfw@posterbox
-  \mfw@record{\mfw@type}{\mfw@htmlref}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{}{\mfw@opts}%
+  \mfw@record{folder}{#2}{\mfw@floatlabel}{\mfw@figno}{\mfw@poster}{}%
+    {\mfw@dims@opt\ifx\mfw@encoded\empty\else,options=\mfw@encoded\fi}%
   \mfw@emit
 }
+\newcommand{\mfw@setkeys}[1]{\setkeys{mfwi}{#1}}
 
 % \interactiveruntime: a widget run by the runtime named by runtime=
 % <name>@<major>. A built-in goes to its \mfw@kind@<name> above; the rest of

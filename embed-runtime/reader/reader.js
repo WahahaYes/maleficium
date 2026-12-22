@@ -8,7 +8,8 @@
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} TokenSets */
 /** @typedef {TokenSets & {plates?: Record<string, TokenSets & {mode: ColorMode}>}} ThemeIsland */
 /** A mounted widget's frame.
- *  @typedef {{id: string, fig: Element, win: Window, started: boolean,
+ *  `folder`: a folder widget's, not a runtime's.
+ *  @typedef {{id: string, fig: Element, win: Window, folder: boolean, started: boolean,
  *    player?: HTMLIFrameElement | null, height?: number, sizing?: boolean,
  *    applied?: number}} Frame */
 (function () {
@@ -28,17 +29,10 @@
       return {};
     }
   }
-  if (FOLDER && location.protocol === 'file:') {
-    var main = document.querySelector('main');
-    if (!main) return;
-    main.textContent = '';
-    var p = document.createElement('p');
-    p.className = 'unsupported';
-    p.textContent =
-      'This is the folder export, and it needs to be served over http or https (a static host such as GitHub Pages). Browsers do not let a page opened from a file read its own assets. Open the single-file export instead, or serve this folder.';
-    main.appendChild(p);
-    return;
-  }
+  // What a widget's frame may do: never act as the page's site
+  // (allow-same-origin).
+  var SANDBOX =
+    'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
   var manifest = /** @type {Partial<BundleManifest>} */ (island('mfw-manifest'));
   // The single-file widget documents are read on the first mount, not at
   // load: a page whose widgets stay off screen never parses them.
@@ -180,9 +174,7 @@
           sources: sources,
         };
         rec.win.postMessage(msg, '*', bufs);
-        // An html folder that also speaks the bridge went live when its
-        // frame loaded: it stays live, never back to loading.
-        if (!rec.fig.classList.contains('live')) rec.fig.setAttribute('data-state', 'loading');
+        rec.fig.setAttribute('data-state', 'loading');
       })
       .catch(function () {
         fail(rec.fig);
@@ -193,7 +185,8 @@
     if (e.origin !== 'null' || !d || d.mfw !== 1) return;
     for (var i = 0; i < frames.length; i++) {
       if (frames[i].win !== e.source) continue;
-      if (d.type === 'ready' && !frames[i].started) {
+      if (frames[i].folder) heard(frames[i], d);
+      else if (d.type === 'ready' && !frames[i].started) {
         frames[i].started = true;
         try {
           init(frames[i]);
@@ -216,6 +209,27 @@
       return;
     }
   });
+  // What a folder widget's frame script says: it asks for the theme and
+  // reports the height.
+  /** @param {Frame} rec @param {{type?: unknown, height?: unknown}} d */
+  function heard(rec, d) {
+    if (d.type === 'theme') sendTheme(rec);
+    else if (d.type === 'size') size(rec, d.height);
+  }
+  // The tokens a folder widget gets, as the page itself computes them.
+  var TOKENS = Object.keys(themes.light || {}).filter(function (name) {
+    return /^--m-(color-|font-|size-base$|radius$)/.test(name);
+  });
+  /** @param {Frame} rec */
+  function sendTheme(rec) {
+    var style = getComputedStyle(body);
+    /** @type {Record<string, string>} */
+    var tokens = {};
+    TOKENS.forEach(function (name) {
+      tokens[name] = style.getPropertyValue(name).trim();
+    });
+    rec.win.postMessage({ mfw: 1, type: 'theme', mode: mode(), tokens: tokens }, '*');
+  }
   // Video players. A widget frame has no origin, so a provider's player
   // cannot run inside it: a runtime that declares the provider
   // (capabilities.players) asks with `player-open`, and the page frames the
@@ -252,7 +266,7 @@
   /** @param {Frame} rec @param {{provider?: unknown, video?: unknown, rect?: unknown}} d */
   function openPlayer(rec, d) {
     var w = widgets[rec.id];
-    var listed = w && (manifest.runtimes || {})[w.runtime];
+    var listed = w && (manifest.runtimes || {})[w.runtime || ''];
     var rt = (listed && listed.capabilities) || {};
     var provider = typeof d.provider === 'string' ? d.provider : '';
     var p = Object.prototype.hasOwnProperty.call(PLAYERS, provider) ? PLAYERS[provider] : null;
@@ -315,11 +329,19 @@
   // Reports are held until the figure is live: until then the poster
   // covers the frame at the poster's shape, and a widget reads that shape
   // while it starts (its loading text would otherwise shrink the frame
-  // under it first).
+  // under it first). A folder widget's first report comes once its page has
+  // loaded with its theme on, and puts the figure live; a height of 0, a page
+  // of only fixed content, keeps the poster's shape.
   /** @param {Frame} rec @param {unknown} h */
   function size(rec, h) {
-    if (typeof h !== 'number' || !isFinite(h) || h <= 0) return;
+    if (typeof h !== 'number' || !isFinite(h) || h < 0) return;
     rec.height = h;
+    if (rec.folder && !rec.fig.classList.contains('live')) {
+      rec.fig.classList.add('live');
+      rec.fig.setAttribute('data-state', 'ready');
+      applySize(rec);
+      return;
+    }
     if (rec.sizing || !rec.fig.classList.contains('live')) return;
     rec.sizing = true;
     requestAnimationFrame(function () {
@@ -348,6 +370,7 @@
   function applyMode() {
     paint();
     frames.forEach(function (f) {
+      if (f.folder) sendTheme(f);
       if (!f.started) return;
       var t = theme(f.id);
       f.win.postMessage({ mfw: 1, type: 'theme', mode: t.mode, tokens: t.tokens }, '*');
@@ -405,33 +428,61 @@
   /** @param {Element} fig @param {WidgetRecord | undefined} w */
   function posterOnly(fig, w) {
     fig.setAttribute('data-state', 'poster-only');
-    if (fig.querySelector('.m-widget-note')) return;
     var name = (w && (w.runtime || w.type)) || fig.getAttribute('data-type') || 'unknown';
+    note(
+      fig,
+      'Interactive version unavailable: this reader does not know runtime ' + String(name) + '.',
+    );
+  }
+  // One line under a figure, its first.
+  /** @param {Element} fig @param {string} text */
+  function note(fig, text) {
+    if (fig.querySelector('.m-widget-note')) return;
     var p = document.createElement('p');
     p.className = 'm-widget-note';
-    p.textContent =
-      'Interactive version unavailable: this reader does not know runtime ' + String(name) + '.';
+    p.textContent = text;
     fig.appendChild(p);
   }
-  // Every widget runs a runtime the manifest lists: built-in, custom or an
-  // html folder's.
+  // A folder widget runs as it is; any other needs its runtime in the manifest.
   /** @param {WidgetRecord | undefined} w @returns {w is WidgetRecord} */
   function runnable(w) {
     if (!w || w.fallback) return false;
-    return Object.prototype.hasOwnProperty.call(manifest.runtimes || {}, w.runtime);
+    return (
+      !!w.folder || Object.prototype.hasOwnProperty.call(manifest.runtimes || {}, w.runtime || '')
+    );
   }
-  // The document a widget's frame gets: the folded document of a
+  // One of a single file's widget documents: a runtime's by the widget's id,
+  // a folder's by its page's path.
+  /** @param {string} key @returns {string | null} */
+  function carried(key) {
+    var all = docs || (docs = /** @type {Record<string, unknown>} */ (island('mfw-widgets')));
+    var doc = all[key];
+    return typeof doc === 'string' ? doc : null;
+  }
+  // The address of a folder's page, one for every figure that shows it: the
+  // bundle's own file, or a blob of a single file's document.
+  /** @type {Record<string, string>} */
+  var pages = {};
+  /** @param {string} folder @returns {string | null} */
+  function pageOf(folder) {
+    var path = folder + '/index.html';
+    if (FOLDER) return path.split('/').map(encodeURIComponent).join('/');
+    if (!pages[path]) {
+      var doc = carried(path);
+      if (doc === null) return null;
+      pages[path] = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+    }
+    return pages[path];
+  }
+  // The document a runtime's frame gets: the folded document of a
   // single-file bundle (null when it carries none), or the folder's own
   // file. Read only here, at mount.
   /** @param {WidgetRecord} w @returns {string | null} */
   function documentOf(w) {
-    if (FOLDER) return w.entry || null;
-    var all = docs || (docs = /** @type {Record<string, unknown>} */ (island('mfw-widgets')));
-    var doc = all[w.id];
-    return typeof doc === 'string' ? doc : null;
+    return FOLDER ? w.entry || null : carried(w.id);
   }
   // The kit modules a widget runs, in the order they are spliced in
-  // (dependencies first); html folders have none.
+  // (dependencies first).
   /** @param {WidgetRecord} w @returns {string[]} */
   function kitOf(w) {
     return Array.isArray(w.kit) ? w.kit : [];
@@ -563,6 +614,11 @@
   flush();
   /** @param {Element} fig @param {WidgetRecord} w */
   function mount(fig, w) {
+    if (w.folder) {
+      var page = pageOf(w.folder);
+      mountFrame(fig, w, page && page + (w.fragment ? '#' + w.fragment : ''), false);
+      return;
+    }
     var names = kitOf(w);
     if (names.length === 0) {
       mountFrame(fig, w, documentOf(w), false);
@@ -583,8 +639,8 @@
       },
     );
   }
-  // Mounts the frame. A folder widget without the kit is its own file; every
-  // other document is the frame's own text.
+  // Mounts the frame. `doc` is the address of a folder's page or of a folder
+  // bundle's file, or the frame's own text.
   /** @param {Element} fig @param {WidgetRecord} w @param {string | null} doc @param {boolean} spliced */
   function mountFrame(fig, w, doc, spliced) {
     var frame = fig.querySelector('.frame');
@@ -594,28 +650,22 @@
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
-    f.setAttribute(
-      'sandbox',
-      'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals',
-    );
+    f.setAttribute('sandbox', SANDBOX);
     f.setAttribute('title', w.alt || w.id);
     f.setAttribute('referrerpolicy', 'no-referrer');
+    if (w.folder || (FOLDER && !spliced)) f.src = doc;
+    else f.srcdoc = doc;
     frame.appendChild(f);
     if (!f.contentWindow) return;
     /** @type {Frame} */
-    var rec = { id: w.id, fig: fig, win: f.contentWindow, started: false };
+    var rec = {
+      id: w.id,
+      fig: fig,
+      win: f.contentWindow,
+      folder: !!w.folder,
+      started: false,
+    };
     frames.push(rec);
-    // An html folder need not speak the host protocol: it is shown once it has loaded.
-    if (String(w.runtime).indexOf('html:') === 0) {
-      f.addEventListener('load', function () {
-        if (fig.getAttribute('data-state') === 'error') return;
-        fig.classList.add('live');
-        fig.setAttribute('data-state', 'ready');
-        applySize(rec);
-      });
-    }
-    if (FOLDER && !spliced) f.src = doc;
-    else f.srcdoc = doc;
   }
 })();
 

@@ -7,7 +7,7 @@ widget|tab-results|table|table@1|||house||data=data/results.csv|pdfrows=2|Full s
 size|tab-results|69.64003pt|37.19998pt|345.0pt
 widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart
 size|fig-chart|142.26378pt|142.26378pt|345.0pt
-widget|fig-demo|custom|html:widgets/demo|||house|figures/demo.png||height=227.62204pt|Live demo widget
+widget|fig-demo|folder|widgets/demo/|||house|figures/demo.png||height=227.62204pt|Live demo widget
 size|fig-demo|227.62204pt|227.62204pt|345.0pt
 reader|contents|left
 reader|measure|default

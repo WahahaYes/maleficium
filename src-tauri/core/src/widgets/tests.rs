@@ -109,12 +109,12 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
         }]
     );
 
-    let html = by_id(&l, "fig-demo");
+    let demo = by_id(&l, "fig-demo");
     assert_eq!(
-        (html.kind, html.runtime.as_deref()),
-        (WidgetType::Custom, Some("html:widgets/demo"))
+        (demo.kind, demo.folder.as_deref(), demo.runtime.as_deref()),
+        (WidgetType::Folder, Some("widgets/demo"), None)
     );
-    assert!(html.sources.is_empty());
+    assert!(demo.sources.is_empty());
 
     let _ = std::fs::remove_dir_all(out);
 }
@@ -256,8 +256,8 @@ fn size_line(id: &str) -> String {
 }
 
 #[test]
-fn an_html_folder_is_named_from_the_project_root() {
-    let main = |m: &str, f: &str| html_root_relative(Utf8UnixPath::new(m), f);
+fn a_widgets_folder_is_named_from_the_project_root() {
+    let main = |m: &str, f: &str| root_relative(Utf8UnixPath::new(m), f);
     assert_eq!(main("", "widgets/demo/"), "widgets/demo");
     assert_eq!(main("paper", "widgets/demo"), "paper/widgets/demo");
     assert_eq!(main("paper", "./w/../shared/x/"), "paper/shared/x");
