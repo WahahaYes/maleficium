@@ -1,21 +1,19 @@
-//! Poster parameters a widget may carry: what its runtime shows when the
-//! app renders it to a still image, and where a live view starts. The
-//! package records them as the author wrote them (commas in a camera turned
-//! into spaces, since the sidecar splits options on commas); here they are
-//! checked and put in one canonical form, so every reader of the widget list
-//! (the poster renderer, the bundle exporter, the runtimes) sees the same
-//! values.
+//! Widget options with one canonical form: where a view starts and how it is
+//! drawn. The package records them as the author wrote them; here they are
+//! checked and rewritten, so the bundle exporter and the runtimes see the
+//! same values.
 //!
 //! - `camera` (model): a camera-to-world matrix, 16 numbers in column-major
-//!   order (as glTF and three.js store it), or `pos=x,y,z target=x,y,z
-//!   up=x,y,z` (`up` defaults to +y). Canonical: 16 numbers of a rigid
+//!   order (as glTF and three.js store it), or `pos=x y z target=x y z
+//!   up=x y z` (`up` defaults to +y). Canonical: 16 numbers of a rigid
 //!   transform, space separated.
-//! - `size` (model): the poster's pixel size, `WxH`.
+//! - `size` (model): a size in pixels, `WxH`.
 //! - `background` (model): `transparent` or an HTML hex colour without `#`
 //!   (the package cannot carry `#`). Canonical: `transparent` or `#rrggbb`.
-//! - `scale` (chart): the poster's pixels per CSS pixel.
-//! - `at` (video): the moment, in seconds, the view starts on and the
-//!   poster is taken from. Canonical: a short decimal.
+//! - `scale` (chart): a number above 0 and at most 8. Canonical: a short
+//!   decimal.
+//! - `at` (video): the moment, in seconds, the view starts on. Canonical: a
+//!   short decimal.
 //! - `framedomains`, `resourcedomains` (an html folder's widget): origins it declares,
 //!   space separated, as `widget.json`'s `frameDomains` and
 //!   `resourceDomains`. Canonical: sorted, deduplicated, space separated.
@@ -23,10 +21,10 @@
 use super::WidgetType;
 use crate::runtimes::OptionFormat;
 
-/// The smallest and largest poster side in pixels.
-pub const MIN_SIDE: u32 = 16;
-pub const MAX_SIDE: u32 = 4096;
-/// The largest chart scale.
+/// The smallest and largest side of a `size=`, in pixels.
+const MIN_SIDE: u32 = 16;
+const MAX_SIDE: u32 = 4096;
+/// The largest `scale=`.
 const MAX_SCALE: f64 = 8.0;
 
 type V3 = [f64; 3];
@@ -110,8 +108,8 @@ pub fn camera(s: &str) -> Result<[f64; 16], String> {
             }
             *slot = Some(three(k, &numbers(v)?)?);
         }
-        let pos = pos.ok_or("the camera needs pos=x,y,z")?;
-        let target = target.ok_or("the camera needs target=x,y,z")?;
+        let pos = pos.ok_or("the camera needs pos=x y z")?;
+        let target = target.ok_or("the camera needs target=x y z")?;
         let up = up.unwrap_or([0.0, 1.0, 0.0]);
         return rigid(pos, sub(target, pos), up).map_err(|e| {
             format!("{e} (pos and target must differ, up must not point along them)")
@@ -120,7 +118,7 @@ pub fn camera(s: &str) -> Result<[f64; 16], String> {
     let m = numbers(s)?;
     if m.len() != 16 {
         return Err(format!(
-            "a camera matrix has 16 numbers, found {} (or use pos=x,y,z target=x,y,z up=x,y,z)",
+            "a camera matrix has 16 numbers, found {} (or use pos=x y z target=x y z up=x y z)",
             m.len()
         ));
     }
@@ -191,7 +189,7 @@ pub fn background(s: &str) -> Result<String, String> {
     }
 }
 
-/// A chart poster's pixels per CSS pixel, above 0 and at most 8.
+/// A scale factor, above 0 and at most 8.
 pub fn scale(s: &str) -> Result<f64, String> {
     let v: f64 = s
         .trim()
@@ -235,8 +233,8 @@ pub fn canonical_format(format: OptionFormat, key: &str, value: &str) -> Result<
     })
 }
 
-/// Option keys with one meaning for every runtime that declares them: the
-/// package checks their shape and the app canonicalizes them by this format.
+/// Option keys with one meaning, and so one format, for every runtime that
+/// declares them.
 pub const VOCABULARY: [(&str, OptionFormat); 4] = [
     ("camera", OptionFormat::Camera),
     ("size", OptionFormat::Size),
@@ -258,21 +256,6 @@ fn format_of(kind: WidgetType, key: &str) -> Option<OptionFormat> {
         .properties
         .get(key)?
         .format
-}
-
-/// The option a built-in's runtime declares with `format`, by key.
-pub fn option_with(kind: WidgetType, format: OptionFormat) -> Option<&'static str> {
-    option_in(&kind.builtin()?.manifest, format)
-}
-
-/// The option runtime `m` declares with `format`, by key.
-pub fn option_in(m: &crate::runtimes::RuntimeManifest, format: OptionFormat) -> Option<&str> {
-    m.options
-        .as_ref()?
-        .properties
-        .iter()
-        .find(|(_, o)| o.format == Some(format))
-        .map(|(k, _)| k.as_str())
 }
 
 /// Checks one recorded option and returns its canonical value: by the

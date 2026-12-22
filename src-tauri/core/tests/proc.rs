@@ -2,7 +2,6 @@
 //! open, tree kill, cancel, and the stale-install precheck.
 
 use maleficium_core::proc::{self, CancelToken, ChildSpec, Ended, Identity, Stream};
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,39 +41,30 @@ fn run(
     let mut lines = Vec::new();
     let ended = proc::run(spec, deadline, cancel, &mut |s, l| {
         lines.push((s, l.to_string()));
-        ControlFlow::Continue(())
     });
     (ended, lines)
 }
 
 #[test]
-fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
+fn a_run_streams_both_pipes_and_reports_the_exit() {
     let dir = scratch("stream");
-    let mut spec = spec(
+    let spec = spec(
         &dir,
         Path::new(FAKE),
-        r#"[{"out": "one"}, {"err": "two"}, {"error": "no poster"}, {"exit": 3}]"#,
+        r#"[{"out": "one"}, {"err": "two"}, {"exit": 3}]"#,
     );
-    spec.stdin = Some(b"{\"widget\": \"w\"}\n".to_vec());
-    let (ended, lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
+    let (ended, mut lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
     let Ended::Exited(status) = ended else {
         panic!("{ended:?}");
     };
     assert_eq!(status.code(), Some(3));
-    let on = |stream| -> Vec<&str> {
-        lines
-            .iter()
-            .filter(|(s, _)| *s == stream)
-            .map(|(_, l)| l.as_str())
-            .collect()
-    };
-    assert_eq!(on(Stream::Stderr), ["two"]);
-    let out = on(Stream::Stdout);
-    assert_eq!(out[0], "one");
-    let answer: serde_json::Value = serde_json::from_str(out[1]).unwrap();
+    lines.sort_by_key(|(s, _)| *s == Stream::Stderr);
     assert_eq!(
-        answer,
-        serde_json::json!({"widget": "w", "error": {"cause": "crashed", "message": "no poster"}})
+        lines,
+        [
+            (Stream::Stdout, "one".to_string()),
+            (Stream::Stderr, "two".to_string())
+        ]
     );
 }
 
@@ -104,7 +94,6 @@ fn a_hang_with_the_pipes_open_or_nonstop_output_times_out_within_the_deadline_an
         seen += 1;
         let t = Instant::now();
         while t.elapsed() < Duration::from_micros(10) {}
-        ControlFlow::Continue(())
     });
     assert_eq!(ended, Ended::TimedOut);
     assert!(start.elapsed() < deadline + GRACE, "{:?}", start.elapsed());
@@ -142,38 +131,6 @@ fn a_timeout_kills_the_grandchild_holding_the_pipes() {
         .parse()
         .unwrap();
     assert_gone(pid);
-}
-
-/// A caller that has what it needs breaks: the run kills the tree at once,
-/// though the child would keep running until the deadline.
-#[test]
-fn a_break_kills_the_tree_and_ends_the_run_as_stopped() {
-    let dir = scratch("break");
-    let spec = spec(
-        &dir,
-        Path::new(FAKE),
-        r#"[{"spawn_holder": true}, {"hang": "pipes-open"}]"#,
-    );
-    let start = Instant::now();
-    let mut holder = None;
-    let ended = proc::run(
-        &spec,
-        Duration::from_secs(60),
-        &CancelToken::new(),
-        &mut |_, l| {
-            holder = l
-                .strip_prefix("holder ")
-                .and_then(|p| p.parse::<u32>().ok());
-            if holder.is_some() {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        },
-    );
-    assert_eq!(ended, Ended::Stopped);
-    assert!(start.elapsed() < GRACE, "{:?}", start.elapsed());
-    assert_gone(holder.expect("the fake names its holder"));
 }
 
 /// Wait out the grace for `pid` to die.

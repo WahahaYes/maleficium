@@ -703,18 +703,6 @@ pub enum AppEvent {
         cause: WidgetApprovalCause,
         auto_approved: bool,
     },
-    /// A compile or an export found a custom runtime waiting for the user
-    /// (never approved, changed, revoked, or declaring origins the approval
-    /// did not cover). The window
-    /// counts it among those waiting; `widgets` are the ids that use it.
-    #[serde(rename = "runtime.approval-required")]
-    RuntimeApprovalRequired {
-        root_id: String,
-        runtime: String,
-        digest: String,
-        cause: WidgetApprovalCause,
-        widgets: Vec<String>,
-    },
     /// The user approved or revoked a custom runtime at this digest.
     #[serde(rename = "runtime.decided")]
     RuntimeDecided {

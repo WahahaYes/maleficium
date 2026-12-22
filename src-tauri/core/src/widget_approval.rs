@@ -23,8 +23,8 @@
 //! unreadable store fails closed: nothing is approved and auto is off.
 //!
 //! Check and use share one read: [`Reader::check`] returns the snapshot it
-//! judged, and the exporter and the poster renderer fold exactly those
-//! files. An invalid or missing runtime is never judged.
+//! judged, and the exporter folds exactly those files. An invalid or missing
+//! runtime is never judged.
 
 use crate::Core;
 use crate::runtimes::RuntimeManifest;
@@ -1243,23 +1243,6 @@ pub fn auto_event(root_id: &str, on: bool) -> BusEvent {
         AppEvent::WidgetsAutoApprove {
             root_id: root_id.to_string(),
             on,
-        },
-    )
-}
-
-/// A compile or an export found a runtime waiting for the user: the window
-/// refreshes its count of waiting runtimes from this.
-pub fn approval_required_event(root_id: &str, r: &ApprovalRequired, actor: Actor) -> BusEvent {
-    bus(
-        EventKind::Warn,
-        actor,
-        format!("runtime {} needs approval", r.runtime.reference),
-        AppEvent::RuntimeApprovalRequired {
-            root_id: root_id.to_string(),
-            runtime: r.runtime.reference.clone(),
-            digest: r.digest.clone(),
-            cause: r.cause,
-            widgets: r.runtime.widgets.clone(),
         },
     )
 }

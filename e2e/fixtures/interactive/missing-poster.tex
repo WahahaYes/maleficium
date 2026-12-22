@@ -1,11 +1,24 @@
 \documentclass{article}
 \usepackage{maleficium-interactive}
+\title{Posters}
+\author{Maleficium}
 \begin{document}
-% Posters that do not exist, and a video with neither poster= nor at=: each
-% warns and the PDF shows a placeholder; the compile goes on.
-\interactiveruntime[runtime=video@1, poster=figures/gone.png, height=3cm, id=gone, alt={Missing poster}]{media/clip.mp4}
+\maketitle
+\begin{abstract}
+A widget shows its poster until it runs.
+\end{abstract}
+% A PDF and a PNG poster show in the PDF and on the page. A WebP poster, a
+% missing file and no poster= at all leave a placeholder and one warning
+% each, on the line the widget's macro ends on; the compile goes on.
+\interactiveruntime[runtime=model@1, poster=figures/still.pdf, height=3cm, id=pdf-still, alt={A PDF still}]{models/mesh.glb}
 
-\interactiveruntime[runtime=stl-viewer@1, poster=figures/no-such.png, id=gone-rt, alt={x}]{models/mesh.glb}
+\interactiveruntime[runtime=video@1, poster=figures/still.png, height=3cm, id=png-still, alt={A PNG still}]{media/clip.mp4}
+
+\interactiveruntime[runtime=chart@1, poster=figures/still.webp,
+  height=3cm, width=6cm, id=webp-still,
+  alt={A WebP still}]{charts/ablation.vl.json}
+
+\interactiveruntime[runtime=video@1, poster=figures/gone.png, height=3cm, id=gone, alt={A missing still}]{media/clip.mp4}
 
 \input{parts/no-still}
 \end{document}

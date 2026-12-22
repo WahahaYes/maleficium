@@ -382,10 +382,6 @@ pub(crate) struct JobPollOut {
     /// A finished run's errors and warnings, as `diagnostics` reads them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) diagnostics: Vec<maleficium_structure::Diagnostic>,
-    /// A finished run's runtimes waiting for the user's approval and the
-    /// widgets whose poster failed to render.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) papers: Option<core::papers::PapersNotes>,
     /// A finished export job's bundle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) bundle: Option<core::bundle::BundleExported>,

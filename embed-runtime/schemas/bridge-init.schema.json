@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "BridgeInit",
-  "description": "The bridge `init` message (docs/RUNTIMES.md, Bridge messages): what a\nwidget frame gets once it sends `ready`. The poster child and the reader\npage send it in protocol 1; the reader page adds each source's bytes.",
+  "description": "The bridge `init` message (docs/RUNTIMES.md, Bridge messages): what a\nwidget frame gets once it sends `ready`. The reader page sends it in\nprotocol 1, with each source's bytes.",
   "type": "object",
   "properties": {
     "alt": {

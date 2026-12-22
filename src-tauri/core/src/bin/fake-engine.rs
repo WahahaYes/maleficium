@@ -1,10 +1,10 @@
-//! A scripted stand-in for the engine and the poster child, for tests.
+//! A scripted stand-in for the engine, for tests.
 //!
 //! `FAKE_ENGINE_SCRIPT` names a file of JSON lines, each one entry
 //! `{"<subcommand>": [step, …]}`; unset, it is `fake-engine.jsonl` in the
 //! working directory if present, for runs the core spawns in a project.
 //! The n-th run of a subcommand plays its n-th entry (the last one
-//! repeats); a count per subcommand is kept beside the script. `--render-posters` is the subcommand `render-posters`.
+//! repeats); a count per subcommand is kept beside the script.
 //! Each run first appends `{argv, cwd, env}` (the `MALEFICIUM_*` and
 //! `TECTONIC_*` variables) to `FAKE_ENGINE_LOG`. With no script it exits 0.
 //!
@@ -14,20 +14,15 @@
 //! `{"sleep_ms": n}`; `{"hang": "pipes-open"}` or `{"hang": "pipes-closed"}`;
 //! `{"spawn_holder": true}` (a grandchild holding stdout and stderr, whose
 //! pid is printed as `holder <pid>`); `{"spam": s}` (`s` on stdout
-//! nonstop until killed); `{"abort": true}`. For the poster
-//! child, `{"png": f}` and `{"error": s}` answer the next job line on
-//! stdin, and `{"render": true}` answers every job left with a PNG of the
-//! job's size, two colours split top and bottom (swapped for a dark pair
-//! half). In `path`, `{outdir}`, `{out}`, `{log}` and `{cwd}` stand for the
+//! nonstop until killed); `{"abort": true}`. In `path`, `{outdir}`, `{out}`, `{log}` and `{cwd}` stand for the
 //! `--outdir`, `--out` and `--log` arguments and the working directory; relative
 //! `copy` files resolve against the script's folder. A run with no `exit`
 //! step exits 0.
 
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use maleficium_core::widgets::poster::{PosterCause, PosterError, PosterReply};
 use serde_json::{Value, json};
 
 /// How long a hang lasts: long past any test deadline, short enough that a
@@ -40,11 +35,7 @@ fn main() {
         std::thread::sleep(HANG);
         return;
     }
-    let sub = match argv.get(1).map(String::as_str) {
-        Some("--render-posters") => "render-posters".to_string(),
-        Some(s) => s.to_string(),
-        None => String::new(),
-    };
+    let sub = argv.get(1).cloned().unwrap_or_default();
     if let Err(e) = log(&argv) {
         fail(&format!("cannot write FAKE_ENGINE_LOG: {e}"));
     }
@@ -59,9 +50,8 @@ fn main() {
         Err(e) => fail(&e),
     };
     let base = script.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let mut requests = std::io::stdin().lock().lines();
     for step in steps {
-        if let Err(e) = play(&step, &argv, &base, &mut requests) {
+        if let Err(e) = play(&step, &argv, &base) {
             fail(&format!("step {step}: {e}"));
         }
     }
@@ -117,12 +107,7 @@ fn entry(script: &Path, sub: &str) -> Result<Vec<Value>, String> {
         .unwrap_or_default())
 }
 
-fn play(
-    step: &Value,
-    argv: &[String],
-    base: &Path,
-    requests: &mut impl Iterator<Item = std::io::Result<String>>,
-) -> Result<(), String> {
+fn play(step: &Value, argv: &[String], base: &Path) -> Result<(), String> {
     let obj = step.as_object().ok_or("a step is an object")?;
     let (kind, arg) = obj.iter().next().ok_or("an empty step")?;
     match kind.as_str() {
@@ -174,17 +159,6 @@ fn play(
             Ok(())
         }
         "abort" => std::process::abort(),
-        "png" => {
-            let png = base.join(text(arg)?);
-            answer(requests, |_| {
-                std::fs::read(&png).map_err(|e| format!("cannot read {}: {e}", png.display()))
-            })
-        }
-        "error" => answer(requests, |_| Err(text(arg)?.to_string())),
-        "render" => {
-            while answer(requests, split_png).is_ok() {}
-            Ok(())
-        }
         other => Err(format!("unknown step {other}")),
     }
 }
@@ -252,66 +226,4 @@ fn close_pipes() {
             drop(unsafe { OwnedHandle::from_raw_handle(h) });
         }
     }
-}
-
-/// Read the next job line and print the poster child's reply: `f`'s PNG,
-/// or its error.
-fn answer(
-    jobs: &mut impl Iterator<Item = std::io::Result<String>>,
-    f: impl FnOnce(&Value) -> Result<Vec<u8>, String>,
-) -> Result<(), String> {
-    use base64::Engine;
-    let line = loop {
-        match jobs.next() {
-            Some(Ok(l)) if l.trim().is_empty() => continue,
-            Some(Ok(l)) => break l,
-            Some(Err(e)) => return Err(e.to_string()),
-            None => return Err("no job left on stdin".into()),
-        }
-    };
-    let job: Value = serde_json::from_str(&line).map_err(|e| format!("bad job: {e}"))?;
-    let widget = text(&job["widget"])?;
-    let png = f(&job)
-        .map(|b| {
-            format!(
-                "data:image/png;base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(b)
-            )
-        })
-        .map_err(|e| PosterError::new(PosterCause::Crashed, e));
-    let reply = serde_json::to_string(&PosterReply::of(widget, png)).map_err(|e| e.to_string())?;
-    let mut o = std::io::stdout().lock();
-    writeln!(o, "{reply}").map_err(|e| e.to_string())?;
-    o.flush().map_err(|e| e.to_string())
-}
-
-/// A PNG of the job's size, red over blue (blue over red for a dark pair
-/// half).
-fn split_png(job: &Value) -> Result<Vec<u8>, String> {
-    let side = |i: usize| -> Result<u32, String> {
-        job["size"][i]
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| format!("job size {} is not two sides", job["size"]))
-    };
-    let (w, h) = (side(0)?, side(1)?);
-    let (top, bottom) = if job["pair"] == "dark" {
-        ([10, 10, 200], [200, 10, 10])
-    } else {
-        ([200, 10, 10], [10, 10, 200])
-    };
-    let mut px = Vec::with_capacity(w as usize * h as usize * 3);
-    for y in 0..h {
-        for _ in 0..w {
-            px.extend_from_slice(if y < h.div_ceil(2) { &top } else { &bottom });
-        }
-    }
-    let mut buf = Vec::new();
-    let mut enc = png::Encoder::new(&mut buf, w, h);
-    enc.set_color(png::ColorType::Rgb);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .and_then(|mut wr| wr.write_image_data(&px))
-        .map_err(|e| e.to_string())?;
-    Ok(buf)
 }

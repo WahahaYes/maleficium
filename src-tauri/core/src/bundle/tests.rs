@@ -203,8 +203,8 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         ids,
         [
             "fig-mesh",
-            "tab-results",
             "fig-clip",
+            "tab-results",
             "fig-chart",
             "fig-demo"
         ]
@@ -244,22 +244,36 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     }
     assert_eq!(assets["fig-mesh-model"]["mime"], "model/gltf-binary");
     assert_eq!(assets["fig-mesh-model"]["source"], "models/mesh.glb");
-    // The table's poster is cropped from the pdf: a png with no source.
-    assert!(assets["tab-results-poster"].get("source").is_none());
-    assert_eq!(assets["tab-results-poster"]["mime"], "image/png");
+    // Posters are the page's, not assets: each goes beside the page like any
+    // figure, and the table, which gives none, has a placeholder.
+    assert!(!assets.keys().any(|k| k.ends_with("-poster")));
+    let index = reader_html(&d, BundleProfile::Folder);
+    let poster = |id: &str| {
+        let fig = &index[index.find(&format!("data-widget=\"{id}\"")).unwrap()..];
+        fig.split("<img class=\"poster\" src=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap()
+            .to_string()
+    };
+    let src = poster("fig-mesh");
+    assert!(src.starts_with("figures/"), "{src}");
     assert_eq!(
-        &std::fs::read(folder.join(assets["tab-results-poster"]["path"].as_str().unwrap()))
-            .unwrap()[..4],
-        b"\x89PNG"
+        std::fs::read(folder.join(src)).unwrap(),
+        std::fs::read(p.root.join("figures/mesh.png")).unwrap()
+    );
+    assert_eq!(
+        placeholders(&r),
+        ["widget tab-results shows a placeholder: it has no poster="]
     );
     let chart = m["widgets"][3].clone();
     assert_eq!(chart["sources"]["spec"], "fig-chart-spec");
     // Format 2: every widget a runtime runs binds through its runtime.json.
     // The table's pdfrows is the PDF's only; its declared defaults ride.
     assert_eq!(m["formatVersion"], 2);
-    assert_eq!(m["widgets"][1]["options"], json!({"maxrows": 0}));
+    assert_eq!(m["widgets"][2]["options"], json!({"maxrows": 0}));
     assert_eq!(
-        m["widgets"][2]["options"],
+        m["widgets"][1]["options"],
         json!({"loop": false, "muted": false})
     );
     let runtimes = m["runtimes"].as_object().unwrap();
@@ -285,7 +299,6 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         assert_eq!(e["digest"], sha_of(b.host.as_bytes()), "{r}");
         assert_eq!(e["license"], "MIT-0", "{r}");
     }
-    assert_eq!(m["widgets"][0]["rect"].as_array().unwrap().len(), 4);
     let digest = source_digest(&p.root, main_tex(), BundleProfile::Folder).unwrap();
     assert_eq!(m["source"], json!({ "digest": digest }));
 
@@ -299,18 +312,49 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     assert_eq!(left, ["paper"]);
 
     // A poster= file deleted since the compile: the export still goes
-    // through, its widget's poster cropped from the PDF, with a warning.
+    // through, its widget showing a placeholder, with a warning.
     std::fs::remove_file(p.root.join("figures/mesh.png")).unwrap();
     let d = dest(&p, "gone");
     let r = export(&p, &d, BundleProfile::Folder).unwrap();
     assert_eq!(
         placeholders(&r),
         [
-            "widget fig-mesh: poster= file figures/mesh.png is gone; it exports with its poster cropped from the PDF"
+            "widget fig-mesh shows a placeholder: poster= figures/mesh.png: file not found",
+            "widget tab-results shows a placeholder: it has no poster="
         ]
     );
-    let m = manifest_of(&PathBuf::from(&d));
-    assert!(m["assets"]["fig-mesh-poster"].get("source").is_none());
+}
+
+/// The same paper in a folder of its own, reaching its files through `..`,
+/// exports what it exports from the root.
+#[test]
+fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
+    let p = project("in-a-folder", REAL_SIDECAR);
+    let at_root = export(&p, &dest(&p, "root"), BundleProfile::Folder).unwrap();
+
+    let main = Utf8UnixPath::new("paper/main.tex");
+    std::fs::create_dir(p.root.join("paper")).unwrap();
+    std::fs::copy(p.root.join("main.tex"), p.root.join("paper/main.tex")).unwrap();
+    let up = |text: &str| {
+        [
+            "charts/", "data/", "figures/", "media/", "models/", "widgets/",
+        ]
+        .iter()
+        .fold(text.to_string(), |t, dir| {
+            t.replace(dir, &format!("../{dir}"))
+        })
+    };
+    let o = crate::outputs::outputs_of(&p.cx, &p.id, main).unwrap();
+    std::fs::create_dir_all(&o.outdir).unwrap();
+    std::fs::write(o.outdir.join("main.pdf"), REAL_PDF).unwrap();
+    std::fs::write(o.outdir.join("main.mfw"), up(REAL_SIDECAR)).unwrap();
+    converts_to(&p, Ok(up(&clean_conversion())), &[]);
+    let d = dest(&p, "folder");
+    let r = export_bundle(&p.cx, &p.id, main, &d, BundleProfile::Folder).unwrap();
+
+    assert_eq!(r.warnings, at_root.warnings);
+    let files = |d: &str| files_under(&Path::new(d).join("figures"));
+    assert_eq!(files(&d), files(&dest(&p, "root")));
 }
 
 #[test]
@@ -836,7 +880,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
 
     // The meta lines win over the defaults; a url keeps what TeX escaped.
     let meta = |lines: &str| {
-        crate::widgets::Paper::parse(&format!("mfw 2\n{lines}"), None)
+        crate::widgets::Paper::parse(&format!("mfw 2\n{lines}"))
             .unwrap()
             .meta
     };
@@ -1112,7 +1156,14 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
             .collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{name}: document order");
         assert_eq!(html.matches("data-widget=").count(), ids.len());
-        assert_eq!(html.matches("class=\"poster\"").count(), ids.len());
+        assert_eq!(
+            (
+                html.matches("<img class=\"poster\"").count(),
+                html.matches("<div class=\"poster m-no-poster\"").count()
+            ),
+            (4, 1),
+            "{name}: the table gives no poster"
+        );
         let article = html.find("<article class=\"ltx_document\">").unwrap();
         assert!(article < at[0] && at[4] < html.find("</article>").unwrap());
         // The only urls are the css and the widgets' own policies' origins.
@@ -1281,9 +1332,10 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
             "{name}"
         );
         assert!(
-            r.warnings
-                .iter()
-                .all(|w| w.kind == BundleWarningKind::Metadata),
+            r.warnings.iter().all(|w| matches!(
+                w.kind,
+                BundleWarningKind::Metadata | BundleWarningKind::PlaceholderPoster
+            )),
             "{name}: {:?}",
             r.warnings
         );
@@ -1367,7 +1419,7 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
         "reader|pdflink|on",
         "reader|width|wide",
     ] {
-        let e = crate::widgets::Paper::parse(&format!("mfw 2\n{bad}\n"), None).unwrap_err();
+        let e = crate::widgets::Paper::parse(&format!("mfw 2\n{bad}\n")).unwrap_err();
         assert!(e.contains("a reader record"), "{bad}: {e}");
     }
 }
@@ -1590,7 +1642,7 @@ fn themed_sidecar() -> String {
 #[test]
 fn the_page_css_and_every_widgets_tokens_come_from_the_sidecars_theme() {
     let p = project("themed", &themed_sidecar());
-    let theme = crate::widgets::Paper::parse(CREAM, None).unwrap().theme;
+    let theme = crate::widgets::Paper::parse(CREAM).unwrap().theme;
     let d = dest(&p, "paper.html");
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -1810,7 +1862,6 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     }
     assert!(!folder.join("widgets/fig-demo").exists());
     assert!(m["assets"].get("fig-demo-primary").is_none());
-    assert!(m["assets"].get("fig-demo-poster").is_some());
     assert_eq!(runtime_warnings(&r), [STL_MISSING]);
     let index = reader_html(&d, BundleProfile::Folder);
     assert!(index.contains(
@@ -1818,8 +1869,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     ));
 
     // A package takes what a built-in takes: a remote role given as
-    // remote= with sha256= over its local copy, and a cropped poster that
-    // ignores poster=.
+    // remote= with sha256= over its local copy.
     let sha = sha_of(GRID.as_bytes());
     let line = HEAT_LINE.replace(
         "scheme=div",
@@ -1827,24 +1877,14 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     );
     let c = custom_project("rt-remote", &line);
     let manifest = c.rt().join("runtime.json");
-    let text = std::fs::read_to_string(&manifest)
-        .unwrap()
-        .replace(
-            "\"required\": true,",
-            "\"required\": true,\n      \"remote\": true,",
-        )
-        .replace(
-            "\"license\": \"MIT-0\",",
-            "\"license\": \"MIT-0\",\n  \"poster\": \"crop\",",
-        );
+    let text = std::fs::read_to_string(&manifest).unwrap().replace(
+        "\"required\": true,",
+        "\"required\": true,\n      \"remote\": true,",
+    );
     std::fs::write(&manifest, text).unwrap();
     c.approve();
     let d = dest(&c.p, "remote");
-    let r = c.export(&d, BundleProfile::SingleFile).unwrap();
-    assert!(
-        placeholders(&r).is_empty(),
-        "a cropped poster is no placeholder"
-    );
+    c.export(&d, BundleProfile::SingleFile).unwrap();
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
     read_back(&m).unwrap();
     let heat = widget_json(&m, "fig-chart");
@@ -1857,8 +1897,6 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
         (a["source"].as_str(), &a["sha256"]),
         (Some("data/grid.csv"), &json!(sha))
     );
-    let poster = &m["assets"]["fig-chart-poster"];
-    assert!(poster.get("source").is_none(), "{poster}");
 }
 
 /// fig-demo runs the WASM sample (installed).
@@ -2476,8 +2514,8 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
     let chart = &chart[..chart.find("</figure>").unwrap()];
     assert!(!chart.contains("m-widget-note"));
     // The author's height is the box on the page only: on screen the
-    // widget's content sets the height, and without a recorded line there
-    // is no width fraction.
+    // widget's content sets the height, and without a width= there is no
+    // width fraction.
     assert!(
         chart.contains("style=\"--ar:") && !chart.contains("--ah:") && !chart.contains("--fw:"),
         "{chart}"
@@ -2586,163 +2624,6 @@ fn an_article_for_an_unknown_root_fails_without_naming_a_path() {
     assert!(preview_bundle(&cx, "no-such-root", main_tex(), &CancelToken::new()).is_err());
 }
 
-// ---- custom runtimes: proposed posters in the export ------------------------
-
-/// A 4x3 PNG split across two colours: never blank.
-fn pair_png(top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
-    use png::{BitDepth, ColorType, Encoder};
-    let mut buf = Vec::new();
-    {
-        let mut enc = Encoder::new(&mut buf, 4, 3);
-        enc.set_color(ColorType::Rgb);
-        enc.set_depth(BitDepth::Eight);
-        let mut w = enc.write_header().unwrap();
-        let mut px = Vec::with_capacity(36);
-        for y in 0..3 {
-            for _ in 0..4 {
-                px.extend_from_slice(if y < 2 { &top } else { &bottom });
-            }
-        }
-        w.write_image_data(&px).unwrap();
-    }
-    buf
-}
-
-/// The compile's poster pass over a custom project, its poster child the
-/// fake engine answering the proposal with `light`, then `dark`. Returns
-/// the lines it said.
-fn propose(c: &Custom, light: &[u8], dark: &[u8]) -> Vec<String> {
-    let cx = Core::new(crate::CoreConfig {
-        dirs: c.p.cx.dirs().clone(),
-        engine: crate::EngineCfg::default(),
-        poster_exe: Some(crate::testing::fake_engine()),
-    });
-    crate::fs::grant_root(&cx, &c.p.id, &c.p.root.to_string_lossy()).unwrap();
-    let files = [
-        ("light.png", light),
-        ("dark.png", dark),
-        (
-            "fake-engine.jsonl",
-            br#"{"render-posters": [{"png": "light.png"}, {"png": "dark.png"}]}"#,
-        ),
-    ];
-    for (name, bytes) in files {
-        std::fs::write(c.p.root.join(name), bytes).unwrap();
-    }
-    let mut lines = Vec::new();
-    crate::papers::prepare(
-        &cx,
-        &c.p.id,
-        main_tex(),
-        crate::papers::Pass::BeforeFirst,
-        &crate::proc::CancelToken::new(),
-        &mut |l| lines.push(l),
-    );
-    for name in [
-        "light.png",
-        "dark.png",
-        "fake-engine.jsonl",
-        "fake-engine.count-render-posters",
-    ] {
-        let _ = std::fs::remove_file(c.p.root.join(name));
-    }
-    lines
-}
-
-#[test]
-fn an_approved_custom_widget_exports_its_proposed_poster_from_the_map() {
-    let heat = HEAT_LINE.replace("|figures/chart.png|", "||");
-    let c = custom_project("rt-propose", &heat);
-    c.approve();
-    // Before its poster renders, it exports with the placeholder and says so.
-    let r = c
-        .export(&dest(&c.p, "before"), BundleProfile::Folder)
-        .unwrap();
-    assert_eq!(
-        placeholders(&r),
-        [
-            "widget fig-chart exports with a placeholder poster: give it poster=, or compile with its poster rendered"
-        ]
-    );
-    let light = pair_png([200, 10, 10], [10, 10, 200]);
-    let dark = pair_png([10, 10, 200], [200, 10, 10]);
-    let lines = propose(&c, &light, &dark);
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("poster fig-chart: rendered")),
-        "{lines:?}"
-    );
-    // The map names the widget's current key (map-match).
-    let key = crate::widgets::poster::cache::map_key_for(&c.p.cx, &c.p.id, main_tex(), "fig-chart")
-        .expect("the proposal is mapped");
-    let d = dest(&c.p, "paper");
-    let r = c.export(&d, BundleProfile::Folder).unwrap();
-    assert!(placeholders(&r).is_empty(), "{:?}", r.warnings);
-    let folder = PathBuf::from(&d);
-    let m = manifest_of(&folder);
-    read_back(&m).unwrap();
-    // Shapes: the pdf's picture is the mapped file, with the light bytes.
-    let a = &m["assets"]["fig-chart-poster"];
-    assert_eq!(a["mime"], "image/png");
-    assert_eq!(a["source"], format!(".maleficium/posters/{key}.png"));
-    let bytes = std::fs::read(folder.join(a["path"].as_str().unwrap())).unwrap();
-    assert_eq!(bytes, light, "the light snapshot is the poster");
-    // The proposal only pictures the pdf: the widget itself stays live.
-    assert_eq!(widget_json(&m, "fig-chart")["runtime"], "heatmap@1");
-    assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
-}
-
-#[test]
-fn a_proposal_for_an_older_state_warns_and_holds_the_placeholder() {
-    let heat = HEAT_LINE.replace("|figures/chart.png|", "||");
-    let c = custom_project("rt-stale", &heat);
-    c.approve();
-    let light = pair_png([200, 10, 10], [10, 10, 200]);
-    let dark = pair_png([10, 10, 200], [200, 10, 10]);
-    propose(&c, &light, &dark);
-    assert!(
-        crate::widgets::poster::cache::map_key_for(&c.p.cx, &c.p.id, main_tex(), "fig-chart")
-            .is_some()
-    );
-    // New options (the runtime untouched, so still approved): the mapped
-    // key no longer matches, and no new poster was rendered.
-    let o = crate::outputs::outputs_of(&c.p.cx, &c.p.id, main_tex()).unwrap();
-    let side = o.outdir.join("main.mfw");
-    std::fs::write(
-        &side,
-        std::fs::read_to_string(&side)
-            .unwrap()
-            .replace("scheme=div", "scheme=seq"),
-    )
-    .unwrap();
-    let d = dest(&c.p, "paper");
-    let r = c.export(&d, BundleProfile::Folder).unwrap();
-    let m = manifest_of(Path::new(&d));
-    read_back(&m).unwrap();
-    // The pdf falls back to the crop (no source), the widget stays live,
-    // and the export says the poster is stale instead of refusing.
-    let a = &m["assets"]["fig-chart-poster"];
-    assert!(a.get("source").is_none(), "{a}");
-    assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
-    let stale: Vec<&str> = r
-        .warnings
-        .iter()
-        .filter(|w| w.kind == BundleWarningKind::RuntimeDigestChanged)
-        .map(|w| w.message.as_str())
-        .collect();
-    assert_eq!(stale.len(), 1, "{:?}", r.warnings);
-    assert!(
-        placeholders(&r).is_empty(),
-        "the stale warning says it once"
-    );
-    assert!(
-        stale[0].contains("older state of runtime heatmap@1"),
-        "{}",
-        stale[0]
-    );
-}
-
 #[test]
 fn the_source_digest_follows_the_sources_and_nothing_else() {
     let base = crate::test_scratch::dir("bundle-source-digest");
@@ -2767,15 +2648,11 @@ fn the_source_digest_follows_the_sources_and_nothing_else() {
         first,
         "a copied project has the same digest"
     );
-    // Hidden folders, the poster cache among them, are not sources.
-    std::fs::create_dir_all(a.join(".maleficium/posters")).unwrap();
-    std::fs::write(a.join(".maleficium/posters/fig.png"), "png").unwrap();
+    // Hidden files and folders are not sources.
+    std::fs::create_dir_all(a.join(".cache/sub")).unwrap();
+    std::fs::write(a.join(".cache/sub/fig.png"), "png").unwrap();
     std::fs::write(a.join(".hidden"), "x").unwrap();
-    assert_eq!(
-        d(&a, "main.tex"),
-        first,
-        "hidden files and posters do not count"
-    );
+    assert_eq!(d(&a, "main.tex"), first, "hidden files do not count");
     assert_ne!(d(&a, "other.tex"), first, "the main file counts");
     assert_ne!(
         source_digest(&a, main_tex(), BundleProfile::SingleFile).unwrap(),

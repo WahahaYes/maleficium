@@ -1,27 +1,16 @@
 //! One compiled main file as a [`Paper`]: the sidecar
 //! `maleficium-interactive.sty` leaves in the outdir (each widget, the
-//! theme, the reader flags and head), parsed once and joined with the named
-//! annotations in the compiled PDF (where each widget sits). Neither half
-//! is trusted alone: an id on one side only means the pair is stale or
-//! broken, and that is an error, never a shorter list.
-//!
-//! Annotations live in object streams, so they are read through the PDF
-//! parser (which decompresses them), never by scanning bytes.
+//! theme, the reader flags and head), parsed once.
 
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 pub mod params;
-pub mod poster;
 
-use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::{Array, Dict, Rect, String as PdfString};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-/// The annotation name prefix the package writes: `/NM (mfw:<id>)`.
-const NAME_PREFIX: &str = "mfw:";
 /// The sidecar's first line: the format and its version.
 const SIDECAR_HEADER: &str = "mfw 2";
 /// The first line an older package writes.
@@ -121,16 +110,6 @@ pub struct WidgetTypeName(
     #[expect(dead_code, reason = "only ts-rs reads it, to emit the type")] String,
 );
 
-/// An axis-aligned rectangle in PDF user units, origin bottom-left,
-/// `x0 < x1` and `y0 < y1`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-pub struct WidgetRect {
-    pub x0: f64,
-    pub y0: f64,
-    pub x1: f64,
-    pub y1: f64,
-}
-
 /// A runtime input: its role (`model`, `video`, `data`, `spec`, `bundle`)
 /// and the path the document gave, relative to the main file's folder. A
 /// role can repeat (a chart's data files).
@@ -196,38 +175,52 @@ pub struct Widget {
     #[ts(optional)]
     pub figure: Option<String>,
     pub theme: String,
-    /// Poster image path; absent for a table (the typeset rows are it).
+    /// The `poster=` picture, relative to the main file's folder; absent when
+    /// the widget has none that can be shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub poster: Option<String>,
     pub sources: Vec<WidgetSource>,
     pub options: Vec<WidgetOption>,
     pub alt: String,
-    /// 1-based page of the annotation.
-    pub page: u32,
-    pub rect: WidgetRect,
+    /// The typeset box in points: the poster, the placeholder, or a table's
+    /// rows.
+    pub width: f64,
+    pub height: f64,
+    /// The line the box sits in, in points (`\linewidth` where it was
+    /// placed): the reader gives an author's `width=` as this fraction of
+    /// its column.
+    pub line_width: f64,
     /// The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
     /// modes instead of the paper's. Absent: the paper's plate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plate: Option<String>,
-    /// The line the widget sat in, in points (`\linewidth` where it was
-    /// placed): the reader gives an author's `width=` as this fraction of
-    /// its column.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub line_width: Option<f64>,
     /// Where its macro ends in the source; app-side only.
     #[serde(skip)]
     #[schemars(skip)]
     #[ts(skip)]
     pub at: Option<WidgetAt>,
-    /// The `poster=` path it gave that named no file (it was left out of
-    /// the PDF); app-side only.
+    /// The `poster=` it gave that cannot be shown; app-side only.
     #[serde(skip)]
     #[schemars(skip)]
     #[ts(skip)]
-    pub lost_poster: Option<String>,
+    pub lost_poster: Option<LostPoster>,
+}
+
+/// A `poster=` the package left out, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostPoster {
+    pub path: String,
+    pub why: PosterLoss,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PosterLoss {
+    /// No such file.
+    Missing,
+    /// Not a PDF, PNG or JPEG.
+    Format,
 }
 
 /// A widget's source position: the 1-based line where its macro ends, in
@@ -249,9 +242,8 @@ impl Widget {
     }
 }
 
-/// Every widget of one compiled main file, in document order (page, then
-/// top to bottom, then left to right). Empty only when the document
-/// declares none.
+/// Every widget of one compiled main file, in document order. Empty only
+/// when the document declares none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetList {
@@ -297,9 +289,7 @@ fn pairs(field: &str, what: &str, id: &str) -> Result<Vec<(String, String)>, Str
 /// A custom widget's record checked without its runtime (the widget list
 /// never reads `runtime.json`): a valid runtime ref, at most one `primary`
 /// source (none for an empty main argument), plain roles and plain option
-/// keys. Its poster is
-/// optional: an approved runtime may propose one, else the pdf shows the
-/// mapped auto-poster or a placeholder.
+/// keys.
 fn check_custom(r: &Widget) -> Result<(), String> {
     let id = &r.id;
     let fail = |e: String| Err(format!("widget {id}: {e}"));
@@ -430,11 +420,10 @@ pub struct Meta {
     pub canonical: Option<String>,
 }
 
-/// One compiled paper: its sidecar, parsed once, joined with the named
-/// annotations of its pdf.
+/// One compiled paper: its sidecar, parsed once.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paper {
-    /// In document (sidecar) order.
+    /// In document order.
     pub widgets: Vec<Widget>,
     /// The recorded theme, or [`Theme::house`](crate::theme::Theme::house)
     /// when the sidecar records none.
@@ -444,418 +433,317 @@ pub struct Paper {
     /// The `\graphicspath` directories in force at the end of the
     /// document, as written, in order.
     pub graphics_paths: Vec<String>,
-    /// Each widget's record as the package wrote it, runtime, sources and
-    /// options joined by `|`, by id: the guard a poster map entry carries,
-    /// so the package uses a cached poster only for the exact record it was
-    /// rendered from.
-    pub guards: BTreeMap<String, String>,
 }
 
 impl Paper {
-    /// Parses a `<jobname>.mfw` sidecar and joins its widgets with the
-    /// `/NM (mfw:<id>)` annotations of `pdf`: an id on one side only is an
-    /// error. Without a pdf the widgets keep page 0 and an empty rect.
-    pub fn parse(text: &str, pdf: Option<Vec<u8>>) -> Result<Paper, String> {
-        let mut paper = parse_sidecar(text)?;
-        if let Some(pdf) = pdf {
-            place(&mut paper.widgets, marks(pdf)?)?;
-        }
-        Ok(paper)
-    }
-
-    /// The widgets in reading order: page, then top to bottom, then left
-    /// to right.
-    pub fn list(&self) -> WidgetList {
-        let mut widgets = self.widgets.clone();
-        widgets.sort_by(|a, b| {
-            a.page
-                .cmp(&b.page)
-                .then(b.rect.y1.total_cmp(&a.rect.y1))
-                .then(a.rect.x0.total_cmp(&b.rect.x0))
-        });
-        WidgetList { widgets }
-    }
-}
-
-fn parse_sidecar(text: &str) -> Result<Paper, String> {
-    let mut lines = text.lines();
-    match lines.next() {
-        Some(SIDECAR_HEADER) => {}
-        Some(OLD_SIDECAR_HEADER) => return Err(OLD_PACKAGE.to_string()),
-        other => {
-            return Err(format!(
-                "unsupported widget sidecar: expected `{SIDECAR_HEADER}`, found `{}`",
-                other.unwrap_or("")
-            ));
-        }
-    }
-    let mut out: Vec<Widget> = Vec::new();
-    let mut theme = crate::theme::Lines::default();
-    let mut style: Option<String> = None;
-    let mut reader = ReaderFlags::default();
-    let mut meta = Meta::default();
-    let mut graphics_paths = Vec::new();
-    let mut guards = BTreeMap::new();
-    for (n, line) in lines.enumerate() {
-        let n = n + 2;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let f: Vec<&str> = line.split('|').collect();
-        if f[0] == "theme" {
-            theme.add(n, &f[1..])?;
-            continue;
-        }
-        if f[0] == "reader" {
-            // `reader|<contents|measure|pdflink>|<token>`.
-            let bad = || {
-                format!(
-                    "widget sidecar line {n}: a reader record names contents, measure or pdflink and its value"
-                )
-            };
-            let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
-            match f[1] {
-                "contents" => {
-                    reader.contents = from_token(value).ok_or_else(bad)?;
-                }
-                "measure" => {
-                    reader.measure = from_token(value).ok_or_else(bad)?;
-                }
-                "pdflink" => {
-                    reader.pdf_link = from_token(value).ok_or_else(bad)?;
-                }
-                _ => return Err(bad()),
+    /// Parses a `<jobname>.mfw` sidecar.
+    pub fn parse(text: &str) -> Result<Paper, String> {
+        let mut lines = text.lines();
+        match lines.next() {
+            Some(SIDECAR_HEADER) => {}
+            Some(OLD_SIDECAR_HEADER) => return Err(OLD_PACKAGE.to_string()),
+            other => {
+                return Err(format!(
+                    "unsupported widget sidecar: expected `{SIDECAR_HEADER}`, found `{}`",
+                    other.unwrap_or("")
+                ));
             }
-            continue;
         }
-        if f[0] == "meta" {
-            // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
-            // `\detokenize` doubles a `#`, so `##` reads as one.
-            let mut kv = line.splitn(3, '|').skip(1);
-            let slot = match kv.next() {
-                Some("description") => &mut meta.description,
-                Some("language") => &mut meta.language,
-                Some("canonical") => &mut meta.canonical,
-                _ => {
+        let mut out: Vec<Widget> = Vec::new();
+        let mut theme = crate::theme::Lines::default();
+        let mut style: Option<String> = None;
+        let mut reader = ReaderFlags::default();
+        let mut meta = Meta::default();
+        let mut graphics_paths = Vec::new();
+        for (n, line) in lines.enumerate() {
+            let n = n + 2;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let f: Vec<&str> = line.split('|').collect();
+            if f[0] == "theme" {
+                theme.add(n, &f[1..])?;
+                continue;
+            }
+            if f[0] == "reader" {
+                // `reader|<contents|measure|pdflink>|<token>`.
+                let bad = || {
+                    format!(
+                        "widget sidecar line {n}: a reader record names contents, measure or pdflink and its value"
+                    )
+                };
+                let value = f.get(2).filter(|_| f.len() == 3).ok_or_else(bad)?;
+                match f[1] {
+                    "contents" => {
+                        reader.contents = from_token(value).ok_or_else(bad)?;
+                    }
+                    "measure" => {
+                        reader.measure = from_token(value).ok_or_else(bad)?;
+                    }
+                    "pdflink" => {
+                        reader.pdf_link = from_token(value).ok_or_else(bad)?;
+                    }
+                    _ => return Err(bad()),
+                }
+                continue;
+            }
+            if f[0] == "meta" {
+                // `meta|<key>|<value>`: the value as TeX wrote it, `|` and all;
+                // `\detokenize` doubles a `#`, so `##` reads as one.
+                let mut kv = line.splitn(3, '|').skip(1);
+                let slot = match kv.next() {
+                    Some("description") => &mut meta.description,
+                    Some("language") => &mut meta.language,
+                    Some("canonical") => &mut meta.canonical,
+                    _ => {
+                        return Err(format!(
+                            "widget sidecar line {n}: a meta record names description, language or canonical"
+                        ));
+                    }
+                };
+                *slot = kv.next().map(|v| v.replace("##", "#"));
+                continue;
+            }
+            if let Some(dir) = line.strip_prefix("graphics|") {
+                // `graphics|<dir>`: one `\graphicspath` entry, `|` and all.
+                graphics_paths.push(dir.to_string());
+                continue;
+            }
+            if f[0] == "plate" {
+                // `plate|<id>|#RRGGBB`: a widget's own plate, after its widget line.
+                let (Some(id), Some(hex)) = (f.get(1), f.get(2)) else {
                     return Err(format!(
-                        "widget sidecar line {n}: a meta record names description, language or canonical"
+                        "widget sidecar line {n}: a plate record names a widget and a colour"
+                    ));
+                };
+                let ok = f.len() == 3
+                    && hex.len() == 7
+                    && hex.starts_with('#')
+                    && hex[1..].chars().all(|c| c.is_ascii_hexdigit());
+                if !ok {
+                    return Err(format!(
+                        "widget sidecar line {n}: plate `{hex}` is not #RRGGBB"
                     ));
                 }
-            };
-            *slot = kv.next().map(|v| v.replace("##", "#"));
-            continue;
-        }
-        if let Some(dir) = line.strip_prefix("graphics|") {
-            // `graphics|<dir>`: one `\graphicspath` entry, `|` and all.
-            graphics_paths.push(dir.to_string());
-            continue;
-        }
-        if f[0] == "plate" {
-            // `plate|<id>|#RRGGBB`: a widget's own plate, after its widget line.
-            let (Some(id), Some(hex)) = (f.get(1), f.get(2)) else {
-                return Err(format!(
-                    "widget sidecar line {n}: a plate record names a widget and a colour"
-                ));
-            };
-            let ok = f.len() == 3
-                && hex.len() == 7
-                && hex.starts_with('#')
-                && hex[1..].chars().all(|c| c.is_ascii_hexdigit());
-            if !ok {
-                return Err(format!(
-                    "widget sidecar line {n}: plate `{hex}` is not #RRGGBB"
-                ));
-            }
-            let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
-                format!("widget sidecar line {n}: plate for unknown widget `{id}`")
-            })?;
-            r.plate = Some(hex.to_ascii_uppercase());
-            continue;
-        }
-        if f[0] == "line" {
-            // `line|<id>|<N>pt`: the \linewidth where the widget sat, after
-            // its widget line.
-            let (Some(id), Some(len)) = (f.get(1), f.get(2)) else {
-                return Err(format!(
-                    "widget sidecar line {n}: a line record names a widget and a length"
-                ));
-            };
-            let pt = len
-                .strip_suffix("pt")
-                .and_then(|v| v.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0);
-            let Some(pt) = pt.filter(|_| f.len() == 3) else {
-                return Err(format!(
-                    "widget sidecar line {n}: line width `{len}` is not a length in pt"
-                ));
-            };
-            let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
-                format!("widget sidecar line {n}: line width for unknown widget `{id}`")
-            })?;
-            r.line_width = Some(pt);
-            continue;
-        }
-        if f[0] == "at" {
-            // `at|<id>|<line>|<file>`: where the widget's macro ends, after
-            // its widget line; the file is the rest of the record, empty for
-            // the main file.
-            let mut r = line.splitn(4, '|').skip(1);
-            let (Some(id), Some(at), Some(file)) = (r.next(), r.next(), r.next()) else {
-                return Err(format!(
-                    "widget sidecar line {n}: an at record names a widget, a line and a file"
-                ));
-            };
-            let Ok(at) = at.parse::<u32>() else {
-                return Err(format!(
-                    "widget sidecar line {n}: `{at}` is not a line number"
-                ));
-            };
-            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
-                format!("widget sidecar line {n}: position of unknown widget `{id}`")
-            })?;
-            r.at = Some(WidgetAt {
-                file: opt(file).map(Utf8UnixPathBuf::from),
-                line: at,
-            });
-            continue;
-        }
-        if f[0] == "noposter" {
-            // `noposter|<id>|<path>`: a poster= that named no file, after its
-            // widget line; the path is the rest of the record.
-            let mut r = line.splitn(3, '|').skip(1);
-            let (Some(id), Some(path)) = (r.next(), r.next()) else {
-                return Err(format!(
-                    "widget sidecar line {n}: a noposter record names a widget and a path"
-                ));
-            };
-            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
-                format!("widget sidecar line {n}: lost poster of unknown widget `{id}`")
-            })?;
-            r.lost_poster = Some(path.to_string());
-            continue;
-        }
-        if f[0] == "float" {
-            // `float|<id>|<label>|<figure>`: the float's \label came after the
-            // widget (image, then caption), so its widget line recorded them
-            // empty. Fills only what is still empty.
-            let (Some(id), Some(label), Some(figure)) = (f.get(1), f.get(2), f.get(3)) else {
-                return Err(format!(
-                    "widget sidecar line {n}: a float record names a widget, a label and a figure"
-                ));
-            };
-            if f.len() != 4 {
-                return Err(format!(
-                    "widget sidecar line {n}: a float record names a widget, a label and a figure"
-                ));
-            }
-            let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
-                format!("widget sidecar line {n}: float for unknown widget `{id}`")
-            })?;
-            if r.label.is_none() {
-                r.label = opt(label);
-            }
-            if r.figure.is_none() {
-                r.figure = opt(figure);
-            }
-            continue;
-        }
-        if f[0] == "style" {
-            // `style|<path>`: the author's reader stylesheet. The path is
-            // only recorded here; the exporter confines and checks it.
-            let path = f.get(1).copied().unwrap_or("").trim();
-            if f.len() != 2 || path.is_empty() {
-                return Err(format!(
-                    "widget sidecar line {n}: a style record names one file"
-                ));
-            }
-            style = Some(path.to_string());
-            continue;
-        }
-        if f[0] != "widget" {
-            return Err(format!(
-                "widget sidecar line {n}: unknown record `{}`",
-                f[0]
-            ));
-        }
-        if f.len() != SIDECAR_FIELDS {
-            return Err(format!(
-                "widget sidecar line {n}: {} fields, expected {SIDECAR_FIELDS}",
-                f.len()
-            ));
-        }
-        let id = f[1];
-        if !valid_id(id) {
-            return Err(format!("widget sidecar line {n}: invalid id `{id}`"));
-        }
-        if out.iter().any(|r| r.id == id) {
-            return Err(format!("widget sidecar line {n}: duplicate id `{id}`"));
-        }
-        let mut kind = WidgetType::parse(f[2])
-            .ok_or_else(|| format!("widget {id}: unknown type `{}` in the sidecar", f[2]))?;
-        let html = kind == WidgetType::Custom && crate::runtimes::html_folder(f[3]).is_some();
-        // A built-in the package has no hook for is recorded as custom with
-        // its ref and its main file as primary: it is that built-in, and
-        // primary is its primary role.
-        let unhooked = match kind {
-            WidgetType::Custom => crate::builtins::by_ref(f[3]),
-            _ => None,
-        };
-        if let Some(b) = unhooked {
-            kind = WidgetType::Builtin(b);
-        }
-        guards.insert(id.to_string(), format!("{}|{}|{}", f[3], f[8], f[9]));
-        let record = Widget {
-            id: id.to_string(),
-            kind,
-            runtime: opt(f[3]),
-            label: opt(f[4]),
-            figure: opt(f[5]),
-            theme: f[6].to_string(),
-            poster: opt(f[7]),
-            sources: pairs(f[8], "source", id)?
-                .into_iter()
-                .map(|(role, path)| match unhooked {
-                    Some(b) if role == crate::runtimes::PRIMARY => WidgetSource {
-                        role: b.manifest.primary_role().to_string(),
-                        path: Utf8UnixPathBuf::from(path),
-                    },
-                    _ => WidgetSource {
-                        role,
-                        path: Utf8UnixPathBuf::from(path),
-                    },
-                })
-                .collect(),
-            options: pairs(f[9], "option", id)?
-                .into_iter()
-                .map(|(key, value)| {
-                    params::canonical(kind, html, &key, &value)
-                        .map(|value| WidgetOption { key, value })
-                        .map_err(|e| format!("widget {id}: {e}"))
-                })
-                .collect::<Result<_, _>>()?,
-            alt: f[10].to_string(),
-            page: 0,
-            rect: WidgetRect {
-                x0: 0.0,
-                y0: 0.0,
-                x1: 0.0,
-                y1: 0.0,
-            },
-            plate: None,
-            line_width: None,
-            at: None,
-            lost_poster: None,
-        };
-        if kind == WidgetType::Custom {
-            check_custom(&record)?;
-        }
-        // A built-in's options are checked against its runtime.json here,
-        // so an undeclared or mistyped one fails the widget list, not only
-        // the export.
-        if let Some(b) = kind.builtin() {
-            crate::runtimes::bind_options(b.reference, &b.manifest, &record.options)
-                .map_err(|e| format!("widget {id}: {e}"))?;
-        }
-        out.push(record);
-    }
-    let mut theme = theme.finish()?.unwrap_or_else(crate::theme::Theme::house);
-    theme.style = style;
-    Ok(Paper {
-        widgets: out,
-        theme,
-        reader,
-        meta,
-        graphics_paths,
-        guards,
-    })
-}
-
-/// A named annotation found on a page.
-struct Mark {
-    id: String,
-    page: u32,
-    rect: WidgetRect,
-}
-
-fn round3(v: f64) -> f64 {
-    (v * 1000.0).round() / 1000.0
-}
-
-/// Every `/NM (mfw:<id>)` annotation of the PDF with its page and `/Rect`.
-/// The parser resolves object streams; annotations carrying other names are
-/// not ours and are left alone.
-fn marks(bytes: Vec<u8>) -> Result<Vec<Mark>, String> {
-    let pdf = Pdf::new(bytes).map_err(|e| format!("cannot read the pdf: {e:?}"))?;
-    let mut out: Vec<Mark> = Vec::new();
-    for (i, page) in pdf.pages().iter().enumerate() {
-        let page_no = u32::try_from(i + 1).map_err(|_| "the pdf has too many pages".to_string())?;
-        let Some(annots) = page.raw().get::<Array>("Annots") else {
-            continue;
-        };
-        for annot in annots.iter::<Dict>() {
-            let Some(name) = annot.get::<PdfString>("NM") else {
+                let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: plate for unknown widget `{id}`")
+                })?;
+                r.plate = Some(hex.to_ascii_uppercase());
                 continue;
-            };
-            let Some(id) = std::str::from_utf8(name.as_bytes())
-                .ok()
-                .and_then(|n| n.strip_prefix(NAME_PREFIX))
-            else {
+            }
+            if f[0] == "size" {
+                // `size|<id>|<width>|<height>|<linewidth>`, each in pt: the typeset
+                // box and the line it sits in, after its widget line.
+                let pt = |i: usize| {
+                    f.get(i)
+                        .and_then(|v| v.strip_suffix("pt")?.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                };
+                let line_width = pt(4).filter(|v| *v > 0.0);
+                let (Some(width), Some(height), Some(line_width), 5) =
+                    (pt(2), pt(3), line_width, f.len())
+                else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a size record names a widget and three lengths in pt"
+                    ));
+                };
+                let id = f[1];
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: size of unknown widget `{id}`")
+                })?;
+                (r.width, r.height, r.line_width) = (width, height, line_width);
                 continue;
-            };
-            let r = annot.get::<Rect>("Rect").ok_or_else(|| {
-                format!("annotation {NAME_PREFIX}{id} on page {page_no} has no /Rect")
-            })?;
-            if out.iter().any(|m| m.id == id) {
+            }
+            if f[0] == "at" {
+                // `at|<id>|<line>|<file>`: where the widget's macro ends, after
+                // its widget line; the file is the rest of the record, empty for
+                // the main file.
+                let mut r = line.splitn(4, '|').skip(1);
+                let (Some(id), Some(at), Some(file)) = (r.next(), r.next(), r.next()) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: an at record names a widget, a line and a file"
+                    ));
+                };
+                let Ok(at) = at.parse::<u32>() else {
+                    return Err(format!(
+                        "widget sidecar line {n}: `{at}` is not a line number"
+                    ));
+                };
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: position of unknown widget `{id}`")
+                })?;
+                r.at = Some(WidgetAt {
+                    file: opt(file).map(Utf8UnixPathBuf::from),
+                    line: at,
+                });
+                continue;
+            }
+            if f[0] == "noposter" {
+                // `noposter|<id>|<missing or format>|<path>`: a poster= left out,
+                // after its widget line; the path is the rest of the record.
+                let mut r = line.splitn(4, '|').skip(1);
+                let (Some(id), Some(why), Some(path)) = (r.next(), r.next(), r.next()) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a noposter record names a widget, a reason and a path"
+                    ));
+                };
+                let why = match why {
+                    "missing" => PosterLoss::Missing,
+                    "format" => PosterLoss::Format,
+                    _ => {
+                        return Err(format!(
+                            "widget sidecar line {n}: `{why}` is no reason a poster is left out"
+                        ));
+                    }
+                };
+                let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: lost poster of unknown widget `{id}`")
+                })?;
+                r.lost_poster = Some(LostPoster {
+                    path: path.to_string(),
+                    why,
+                });
+                continue;
+            }
+            if f[0] == "float" {
+                // `float|<id>|<label>|<figure>`: the float's \label came after the
+                // widget (image, then caption), so its widget line recorded them
+                // empty. Fills only what is still empty.
+                let (Some(id), Some(label), Some(figure)) = (f.get(1), f.get(2), f.get(3)) else {
+                    return Err(format!(
+                        "widget sidecar line {n}: a float record names a widget, a label and a figure"
+                    ));
+                };
+                if f.len() != 4 {
+                    return Err(format!(
+                        "widget sidecar line {n}: a float record names a widget, a label and a figure"
+                    ));
+                }
+                let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
+                    format!("widget sidecar line {n}: float for unknown widget `{id}`")
+                })?;
+                if r.label.is_none() {
+                    r.label = opt(label);
+                }
+                if r.figure.is_none() {
+                    r.figure = opt(figure);
+                }
+                continue;
+            }
+            if f[0] == "style" {
+                // `style|<path>`: the author's reader stylesheet. The path is
+                // only recorded here; the exporter confines and checks it.
+                let path = f.get(1).copied().unwrap_or("").trim();
+                if f.len() != 2 || path.is_empty() {
+                    return Err(format!(
+                        "widget sidecar line {n}: a style record names one file"
+                    ));
+                }
+                style = Some(path.to_string());
+                continue;
+            }
+            if f[0] != "widget" {
                 return Err(format!(
-                    "annotation {NAME_PREFIX}{id} appears twice in the pdf"
+                    "widget sidecar line {n}: unknown record `{}`",
+                    f[0]
                 ));
             }
-            out.push(Mark {
+            if f.len() != SIDECAR_FIELDS {
+                return Err(format!(
+                    "widget sidecar line {n}: {} fields, expected {SIDECAR_FIELDS}",
+                    f.len()
+                ));
+            }
+            let id = f[1];
+            if !valid_id(id) {
+                return Err(format!("widget sidecar line {n}: invalid id `{id}`"));
+            }
+            if out.iter().any(|r| r.id == id) {
+                return Err(format!("widget sidecar line {n}: duplicate id `{id}`"));
+            }
+            let mut kind = WidgetType::parse(f[2])
+                .ok_or_else(|| format!("widget {id}: unknown type `{}` in the sidecar", f[2]))?;
+            let html = kind == WidgetType::Custom && crate::runtimes::html_folder(f[3]).is_some();
+            // A built-in the package has no hook for is recorded as custom with
+            // its ref and its main file as primary: it is that built-in, and
+            // primary is its primary role.
+            let unhooked = match kind {
+                WidgetType::Custom => crate::builtins::by_ref(f[3]),
+                _ => None,
+            };
+            if let Some(b) = unhooked {
+                kind = WidgetType::Builtin(b);
+            }
+            let record = Widget {
                 id: id.to_string(),
-                page: page_no,
-                rect: WidgetRect {
-                    x0: round3(r.x0),
-                    y0: round3(r.y0),
-                    x1: round3(r.x1),
-                    y1: round3(r.y1),
-                },
-            });
+                kind,
+                runtime: opt(f[3]),
+                label: opt(f[4]),
+                figure: opt(f[5]),
+                theme: f[6].to_string(),
+                poster: opt(f[7]),
+                sources: pairs(f[8], "source", id)?
+                    .into_iter()
+                    .map(|(role, path)| match unhooked {
+                        Some(b) if role == crate::runtimes::PRIMARY => WidgetSource {
+                            role: b.manifest.primary_role().to_string(),
+                            path: Utf8UnixPathBuf::from(path),
+                        },
+                        _ => WidgetSource {
+                            role,
+                            path: Utf8UnixPathBuf::from(path),
+                        },
+                    })
+                    .collect(),
+                options: pairs(f[9], "option", id)?
+                    .into_iter()
+                    .map(|(key, value)| {
+                        params::canonical(kind, html, &key, &value)
+                            .map(|value| WidgetOption { key, value })
+                            .map_err(|e| format!("widget {id}: {e}"))
+                    })
+                    .collect::<Result<_, _>>()?,
+                alt: f[10].to_string(),
+                // The size record that follows fills these.
+                width: 0.0,
+                height: 0.0,
+                line_width: 0.0,
+                plate: None,
+                at: None,
+                lost_poster: None,
+            };
+            if kind == WidgetType::Custom {
+                check_custom(&record)?;
+            }
+            // A built-in's options are checked against its runtime.json here,
+            // so an undeclared or mistyped one fails the widget list, not only
+            // the export.
+            if let Some(b) = kind.builtin() {
+                crate::runtimes::bind_options(b.reference, &b.manifest, &record.options)
+                    .map_err(|e| format!("widget {id}: {e}"))?;
+            }
+            out.push(record);
         }
+        if let Some(w) = out.iter().find(|w| w.line_width == 0.0) {
+            return Err(format!("widget {}: no size in the sidecar", w.id));
+        }
+        let mut theme = theme.finish()?.unwrap_or_else(crate::theme::Theme::house);
+        theme.style = style;
+        Ok(Paper {
+            widgets: out,
+            theme,
+            reader,
+            meta,
+            graphics_paths,
+        })
     }
-    Ok(out)
-}
 
-/// Gives each widget the page and rect of its annotation mark.
-fn place(widgets: &mut [Widget], marks: Vec<Mark>) -> Result<(), String> {
-    let mut by_id: BTreeMap<String, Mark> = marks.into_iter().map(|m| (m.id.clone(), m)).collect();
-    let mut missing = Vec::new();
-    for w in widgets.iter_mut() {
-        match by_id.remove(&w.id) {
-            Some(m) => (w.page, w.rect) = (m.page, m.rect),
-            None => missing.push(w.id.clone()),
+    /// The widgets as a list.
+    pub fn list(&self) -> WidgetList {
+        WidgetList {
+            widgets: self.widgets.clone(),
         }
     }
-    let orphans: Vec<String> = by_id.into_keys().collect();
-    if !missing.is_empty() || !orphans.is_empty() {
-        let mut parts = Vec::new();
-        if !missing.is_empty() {
-            parts.push(format!(
-                "in the sidecar but not the pdf: {}",
-                missing.join(", ")
-            ));
-        }
-        if !orphans.is_empty() {
-            parts.push(format!(
-                "in the pdf but not the sidecar: {}",
-                orphans.join(", ")
-            ));
-        }
-        return Err(format!(
-            "the widget sidecar and the pdf disagree ({}); recompile the document",
-            parts.join("; ")
-        ));
-    }
-    Ok(())
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
@@ -866,15 +754,17 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
     ))
 }
 
-/// Whether the last compile's sidecar comes from an older package, whose
-/// paper reads as [`OLD_PACKAGE`].
-pub(crate) fn from_old_package(o: &crate::MainOutputs) -> bool {
-    std::fs::read_to_string(sidecar_file(o))
-        .is_ok_and(|text| text.lines().next() == Some(OLD_SIDECAR_HEADER))
+/// The paper as the sidecar in `o` records it; an empty one without a
+/// sidecar.
+pub(crate) fn recorded(o: &crate::MainOutputs) -> Result<Paper, String> {
+    match std::fs::read_to_string(sidecar_file(o)) {
+        Ok(text) => Paper::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
+        Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
+    }
 }
 
-/// The widgets of `main_rel`'s last compile, in reading order (see
-/// [`read`]).
+/// The widgets of `main_rel`'s last compile (see [`read`]).
 pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
     read(cx, root_id, main_rel).map(|p| p.list())
 }
@@ -918,23 +808,17 @@ pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widge
 /// The paper of `main_rel`'s last compile, its html folders made
 /// root-relative and its theme with the reader stylesheet's tokens on top
 /// ([`crate::reader_style::tokens`]). Fails when the document was never
-/// compiled, when the sidecar is unreadable or malformed, and when the pdf
-/// carries widgets its sidecar does not (or the reverse). A compile of a
-/// document without the package leaves neither sidecar nor annotations: an
-/// empty paper.
+/// compiled and when the sidecar is unreadable or malformed. A compile of a
+/// document without the package leaves no sidecar: an empty paper.
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
-    let pdf = std::fs::read(o.outdir.join(&o.pdf_name))
-        .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
-    let text = match std::fs::read_to_string(sidecar_file(&o)) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SIDECAR_HEADER.to_string(),
-        Err(e) => return Err(format!("{main_rel}: cannot read the widget sidecar: {e}")),
-    };
-    let mut paper = Paper::parse(&text, Some(pdf)).map_err(|e| format!("{main_rel}: {e}"))?;
+    if !o.outdir.join(&o.pdf_name).is_file() {
+        return Err(format!("{main_rel} has no compiled pdf: compile it first"));
+    }
+    let mut paper = recorded(&o)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    // The reader stylesheet's tokens reach the widgets and their posters as
-    // they reach the page; one the page refuses changes nothing here either.
+    // The reader stylesheet's tokens reach the widgets as they reach the
+    // page; one the page refuses changes nothing here either.
     if let Some(style) = paper.theme.style.clone()
         && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
     {

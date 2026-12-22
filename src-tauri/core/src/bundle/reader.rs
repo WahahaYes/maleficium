@@ -1,8 +1,8 @@
 //! The reader of an exported bundle: `index.html`, the paper itself as a
 //! reflowed article (built by [`crate::reflow::article`]: title, authors,
 //! abstract, contents, sections, math, figures, bibliography) with each
-//! widget mounted where its figure sits, a sandboxed frame over its poster,
-//! the poster being the pre-load and no-script view. A folder ships
+//! widget mounted where its figure sits: a sandboxed frame over its poster or
+//! placeholder, which is the pre-load and no-script view. A folder ships
 //! `paper.pdf` beside the page; a single file carries it only when the paper
 //! asks for the download link (`\\maleficiumpdflink`). One static page:
 //! inline css and script, no CDN, no request beyond the bundle's own files.
@@ -12,7 +12,7 @@
 //! bundle mounts each folded widget document as `srcdoc`; a folder bundle
 //! points the frame at `widgets/<id>/index.html` (http or https only: over
 //! file:// the page says so instead of showing a broken view). A widget
-//! mounts lazily: its poster stands until the figure nears the screen while
+//! mounts lazily: the poster stands until the figure nears the screen while
 //! the page is visible, and only then does its frame get its document.
 
 use super::fold;
@@ -176,7 +176,7 @@ pub(super) fn render(r: &Reader) -> String {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
     }
     page.push_str("><main>");
-    page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures show their posters.</p></noscript>");
+    page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
     match r.pdf_link {
         PdfLink::Off => page.push_str(r.article),
         PdfLink::Top | PdfLink::End => {

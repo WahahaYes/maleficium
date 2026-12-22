@@ -303,7 +303,10 @@ const inspect = (page) =>
               f.parentElement?.closest('figure')?.querySelector(':scope > figcaption')
             )?.textContent ?? '',
           id: f.dataset.widget,
-          alt: f.querySelector('.poster')?.getAttribute('alt') ?? '',
+          // A placeholder is a box, not an image: its alt text is its label.
+          alt: ((p) => p?.getAttribute('alt') ?? p?.getAttribute('aria-label') ?? '')(
+            f.querySelector('.poster'),
+          ),
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
           plate: (() => {
             // The plate is the .frame box inside the figure, not the
@@ -720,11 +723,12 @@ check(
 await fF.close();
 
 // ---- the model and the chart under input ----
-// The model's snapshot (asked for over the bridge, as the poster renderer
-// does) follows the reader into dark mode and changes as a drag orbits its
-// camera. A sibling frame posting a forged init and a magenta theme to every
-// frame reaches none of them. Hovering the chart's bar fires its mouseover
-// param (a red stroke) and shows the tooltip; leaving hides it.
+// The model's snapshot (asked for over the bridge) follows the reader into
+// dark mode and changes as a drag orbits its camera. A sibling frame posting
+// a forged init and a magenta theme to every frame reaches none of them.
+// Hovering the chart's bar fires its mouseover param (a red stroke) and shows
+// the tooltip; leaving hides it. In print each live widget gives its place
+// back to its poster.
 {
   const { ctx, page } = await opened(`${single.origin}/`, {
     colorScheme: 'light',
@@ -856,6 +860,20 @@ parent.postMessage({ forged: n }, '*');
     'input: the chart tooltip shows only while the pointer is over a bar',
     before === true && !!shown && (await until(async () => (await tip()) === null, 5000)) === true,
     JSON.stringify([before, shown, await tip()]),
+  );
+  await page.emulateMedia({ media: 'print' });
+  const printed = await page.evaluate(() => {
+    const shows = (e) => getComputedStyle(e).display !== 'none';
+    return [...document.querySelectorAll('figure[data-widget]')].map((f) => [
+      f.classList.contains('live'),
+      shows(f.querySelector('.poster')),
+      [...f.querySelectorAll('iframe')].some(shows),
+    ]);
+  });
+  check(
+    'input: print shows every poster and no live view',
+    printed.some(([live]) => live) && printed.every(([, poster, frame]) => poster && !frame),
+    JSON.stringify(printed),
   );
   await ctx.close();
 }
@@ -1232,11 +1250,15 @@ if (extendsProof) {
   await page.goto(`${single.origin}/`);
   const posters = await page.evaluate(() =>
     [...document.querySelectorAll('figure[data-widget] .poster')].map(
-      (i) => getComputedStyle(i).display !== 'none' && i.complete && i.naturalWidth > 0,
+      (p) =>
+        getComputedStyle(p).display !== 'none' &&
+        (p instanceof HTMLImageElement
+          ? p.complete && p.naturalWidth > 0
+          : p.textContent === 'Interactive figure' && p.offsetHeight > 0),
     ),
   );
   check(
-    'scripts off: every widget shows its poster and no frame is mounted',
+    'scripts off: every widget shows its poster or its placeholder and no frame is mounted',
     posters.length === ids.length &&
       posters.every(Boolean) &&
       (await page.locator('iframe').count()) === 0,

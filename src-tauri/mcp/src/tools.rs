@@ -268,7 +268,6 @@ impl Maleficium {
                         log: log.unwrap_or_default(),
                         missing: c.and_then(|c| c.missing.clone()),
                         diagnostics: c.map(|c| c.diagnostics.clone()).unwrap_or_default(),
-                        papers: c.map(|c| c.papers.clone()),
                         bundle,
                         lines: r.lines,
                         progress: r.progress,
@@ -315,13 +314,11 @@ impl Maleficium {
                         "diagnostics requires `main_rel`: the main file whose last compile to read"
                             .to_string()
                     })?;
-                    let paper = core::widgets::read(&self.cx, root_id, main_rel).ok();
                     Ok(Json(PaperOut::Diagnostics(core::structure::diagnostics(
                         &self.cx,
                         root_id,
                         main_rel,
                         p.max.unwrap_or(100),
-                        paper.as_ref(),
                     )?)))
                 }
                 PaperAction::Prechecks => {

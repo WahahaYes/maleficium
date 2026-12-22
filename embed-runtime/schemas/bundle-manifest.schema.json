@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "assets": {
-      "description": "Every poster and source, by key.",
+      "description": "Every source, by key.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/AssetRecord"
@@ -65,7 +65,7 @@
       "$ref": "#/$defs/ThemeRecord"
     },
     "widgets": {
-      "description": "In document order: page, then top to bottom.",
+      "description": "In document order.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/WidgetRecord"
@@ -88,7 +88,7 @@
   ],
   "$defs": {
     "AssetRecord": {
-      "description": "A poster or source: where its bytes are, and what they are (its\nsha256, size, mime type and the project-relative path it came from).",
+      "description": "A source: where its bytes are, and what they are (its\nsha256, size, mime type and the project-relative path it came from).",
       "oneOf": [
         {
           "description": "A file beside a folder's page, `assets/<sha256>.<ext>`.",
@@ -113,10 +113,7 @@
               "type": "string"
             },
             "source": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           "additionalProperties": false,
@@ -125,7 +122,8 @@
             "path",
             "sha256",
             "bytes",
-            "mime"
+            "mime",
+            "source"
           ]
         },
         {
@@ -148,10 +146,7 @@
               "type": "string"
             },
             "source": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           "additionalProperties": false,
@@ -159,7 +154,8 @@
             "mode",
             "sha256",
             "bytes",
-            "mime"
+            "mime",
+            "source"
           ]
         },
         {
@@ -182,10 +178,7 @@
               "type": "string"
             },
             "source": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             },
             "url": {
               "type": "string"
@@ -197,7 +190,8 @@
             "url",
             "sha256",
             "bytes",
-            "mime"
+            "mime",
+            "source"
           ]
         }
       ]
@@ -538,7 +532,7 @@
       "type": "object",
       "properties": {
         "digest": {
-          "description": "`sha256:<hex>` over the project's source files (those a source zip\nholds: no hidden names, poster cache or compile outputs), each as\n`<path>\\0<sha256 hex>\\n` with `/` separators in path order, then\n`profile\\0<profile>\\nmain\\0<main_rel>\\n`: a host compares it to tell\nwhether a frozen export still matches its source.",
+          "description": "`sha256:<hex>` over the project's source files (those a source zip\nholds: no hidden names or compile outputs), each as\n`<path>\\0<sha256 hex>\\n` with `/` separators in path order, then\n`profile\\0<profile>\\nmain\\0<main_rel>\\n`: a host compares it to tell\nwhether a frozen export still matches its source.",
           "type": "string"
         }
       },
@@ -662,25 +656,6 @@
           ],
           "additionalProperties": true
         },
-        "page": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "poster": {
-          "description": "The poster's asset key.",
-          "type": "string"
-        },
-        "rect": {
-          "description": "`[x0, y0, x1, y1]` in PDF user units, origin bottom-left.",
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "maxItems": 4,
-          "minItems": 4
-        },
         "runtime": {
           "description": "The runtime's ref, listed in `runtimes` when the widget is live.",
           "type": "string"
@@ -702,9 +677,6 @@
         "id",
         "type",
         "runtime",
-        "page",
-        "rect",
-        "poster",
         "alt",
         "sources"
       ]

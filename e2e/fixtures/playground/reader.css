@@ -1,6 +1,6 @@
 /* Playground reader restyle: a warmer paper and accent, in both modes.
-   The tokens below also reach every widget and the posters Maleficium
-   renders, so the bridge widget's accent chip shows them. */
+   The tokens below also reach every widget, so the bridge widget's accent
+   chip shows them. */
 .m-reader {
   --m-color-bg: #faf3e8;
   --m-color-accent: #7a4a1e;

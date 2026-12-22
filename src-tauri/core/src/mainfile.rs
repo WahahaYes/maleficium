@@ -91,8 +91,8 @@ fn has_documentclass(content: &str) -> bool {
     patterns::DOCUMENTCLASS.is_match(content)
 }
 
-/// Folders the scan never descends into: version control, build outputs,
-/// the trash staging dir and the poster cache.
+/// Folders the scan never descends into: version control, build outputs
+/// and the trash staging dir.
 fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -101,11 +101,7 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name == ".git"
-                || name == "out"
-                || name == ".maleficium-trash"
-                || name == ".maleficium"
-            {
+            if name == ".git" || name == "out" || name == ".maleficium-trash" {
                 continue;
             }
             walk_tex(&path, out);

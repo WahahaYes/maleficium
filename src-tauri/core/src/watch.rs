@@ -420,8 +420,8 @@ fn process_batch(cx: &Core, root_id: &str, root: &Path, events: Vec<Event>) -> b
         if is_echo(cx, &root.join(&rel)) {
             continue;
         }
-        // Hidden paths (the poster cache, build outputs, version control)
-        // are never shown, so a change there is nothing to react to.
+        // Hidden paths (build outputs, version control) are never shown, so a
+        // change there is nothing to react to.
         if rel.split('/').any(crate::is_hidden_name) {
             continue;
         }
@@ -530,13 +530,13 @@ mod tests {
     }
 
     #[test]
-    fn watcher_never_queues_poster_cache_writes() {
+    fn watcher_never_queues_hidden_paths() {
         let cx = &Core::default();
         let (id, dir) = grant_tmp(cx, "hidden");
         start_with_mode(cx, &id, Mode::Recommended).unwrap();
         std::thread::sleep(Duration::from_millis(500));
-        std::fs::create_dir_all(dir.join(".maleficium/posters")).unwrap();
-        std::fs::write(dir.join(".maleficium/posters/a.png"), "png").unwrap();
+        std::fs::create_dir_all(dir.join(".cache/sub")).unwrap();
+        std::fs::write(dir.join(".cache/sub/a.png"), "png").unwrap();
         std::fs::write(dir.join("seen.tex"), "x").unwrap();
         let mut got = Vec::new();
         for _ in 0..25 {
@@ -548,9 +548,8 @@ mod tests {
         }
         assert!(got.iter().any(|e| e.rel == "seen.tex"), "{got:?}");
         assert!(
-            !got.iter()
-                .any(|e| e.rel.as_str().starts_with(".maleficium")),
-            "cache write queued in {got:?}"
+            !got.iter().any(|e| e.rel.as_str().starts_with(".cache")),
+            "hidden path queued in {got:?}"
         );
         stop(cx, &id).unwrap();
     }

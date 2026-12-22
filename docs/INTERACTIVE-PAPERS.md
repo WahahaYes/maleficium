@@ -22,7 +22,7 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 
 The main argument (`{file}`) is the runtime's primary file: the model, the chart's spec, the table's CSV, a video's thumbnail ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). `sources={<role>=<file>, ...}` gives files for the runtime's other roles, such as a chart's data files: `sources={data=data/a.csv, data=data/b.csv}`. The main argument already fills the primary role, so `sources=` does not name it: the same file there again is the same source, and another file is an error, which the compile's diagnostics and the widget check report as the export does. A runtime that declares no sources takes an empty main argument: `\interactiveruntime[runtime=lag-readout@1, alt={...}]{}` ([RUNTIMES.md](RUNTIMES.md#a-runtime-with-no-sources)).
 
-Give each `alt=` text, the poster's text alternative in the exported page; a widget without it compiles with a warning and an empty alt. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
+Give each `alt=` text, its text alternative in the exported page; a widget without it compiles with a warning and an empty alt. The package's header comments show their options by example. A built-in runtime also takes the options its runtime declares, such as `loop=true` for a video or `sort={score desc}` and `columns={name;score}` for a table. Separate the items of a list with `;`. A Plotly figure is what Python's `fig.write_json()` writes; WebGL, 3D and map traces are refused (large scatter plots fall back to SVG).
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
@@ -30,11 +30,11 @@ A Plotly figure takes the paper's style in both colour modes: backdrop, ink, fon
 
 ## Posters
 
-In the PDF, each widget is a still poster. Give one with `poster=`, or let Maleficium render it when you compile (models, charts, custom runtimes and your own HTML that answers the bridge). A video takes its poster from `poster=` or `at=`: `\interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}` makes the frame 2.5 seconds in its poster, and the live video starts there too. A frame that renders blank is refused; H.264 MP4 renders on every platform.
+The PDF shows a still picture of each widget, its poster. `poster=` names it: a PDF, PNG or JPEG file of the project, drawn at the widget's size. The exported page shows the same picture until the widget runs, with scripts off, and in print. A table is the exception in the PDF, which prints its first rows (`pdfrows=`); its `poster=` is for the page.
 
-A widget with no poster never stops the compile or the export. The PDF shows a placeholder in its place, and the compile warns on the widget's line with the reason: a render that failed or timed out, HTML that does not answer the bridge, or no poster renderer beside the program. A `poster=` file that does not exist warns `poster= file not found` on its widget, even when a rendered poster takes its place. A widget whose runtime waits for approval is reported as waiting, as before. An export of such a widget uses the placeholder as its poster and warns `placeholder-poster`, as does one whose `poster=` file was deleted after the compile (its poster is then cropped from the PDF).
+The path starts from the main file's folder, and `\graphicspath` does not apply to it. It may climb with `../` but not out of the project, where the exported page shows a placeholder instead. The file ends in `.pdf`, `.png`, `.jpg` or `.jpeg`, all lower or all upper case.
 
-Rendered posters are cached in `.maleficium/` beside your main file. It is safe to delete. Commit it if the paper should compile with its posters without Maleficium.
+A widget with no `poster=`, or one whose file is missing or in another format, shows a box labelled "Interactive figure" in the PDF and on the page. The compile and the export each warn once about it, the compile on the widget's line of the source, and neither stops.
 
 ## Approving your own widgets
 
@@ -51,7 +51,7 @@ Your own HTML folder may declare `https` origins it frames (`framedomains=`) or 
 - **The origins are part of the approval.** View > Widgets shows them, and changing them asks for approval again. Auto-approval never approves an origin the last approval did not include.
 - **One approval per folder.** If two documents use the same folder with different macro origins, approving one leaves the other unapproved. Give each its own copy, or declare the origins in `widget.json`.
 - **Accepted origins** are `https://`, a lowercase host name or IPv4 address, and an optional port, such as `https://media.example.org:8443`. Other schemes, wildcards, CSP keywords, paths, queries, credentials, uppercase hosts, trailing dots and bad ports are refused.
-- **Policies are not egress-proof.** A content security policy limits what a page may load, not every connection the browser opens (preconnects, prerenders, blocked frames). Inside the app, on Linux, the editor window and the poster renderer turn speculative loading off; on macOS and Windows the webview offers no setting for it.
+- **Policies are not egress-proof.** A content security policy limits what a page may load, not every connection the browser opens (preconnects, prerenders, blocked frames). Inside the app, on Linux, the editor window turns speculative loading off; on macOS and Windows the webview offers no setting for it.
 
 ## Preview and export
 
@@ -104,11 +104,11 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 
 It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
-The theme tokens on those two selectors also reach every widget and the posters Maleficium renders. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF changes only in posters Maleficium renders.
+The theme tokens on those two selectors also reach every widget. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF does not change.
 
 ## Limits
 
-- Interactive papers are tested on Linux. Poster rendering on macOS and Windows is untested.
+- Interactive papers are tested on Linux.
 - Preview in Browser and exported bundles run every widget without asking. Approval gates code inside the app only.
 - A bundle's content security policy limits what widgets load, not every connection a browser makes ([details](#declared-origins)).
 - In a single-file bundle, a widget can use only its declared frame origins ([details](#declared-origins)).

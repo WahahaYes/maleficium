@@ -11,14 +11,14 @@ use maleficium_core::widget_approval::{
     Reader, RuntimeDecision, RuntimeDecisionParams, Users, WidgetApprovalStatus, Writer,
 };
 use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList, WidgetRect,
+    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
 };
 
 use hayro::hayro_syntax::Pdf;
-use hayro::hayro_syntax::object::{Array, Dict, Rect, String as PdfString};
+use hayro::hayro_syntax::object::{Array, Dict};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -41,7 +41,6 @@ bad-builtin-option.tex: table widgets take no option `zoom'
 bad-builtin-comma.tex: character `,' is not allowed in columns
 bad-origins.tex: framedomains= `http://a.example.org' is malformed
 bad-origins-type.tex: framedomains= does not apply to video widgets
-bad-size.tex: size= `large' is malformed
 bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
 bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
 bad-runtime-reserved.tex: runtime name `html' is reserved
@@ -60,18 +59,34 @@ bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
 /// The papers that compile but whose widget list refuses them:
 /// `<paper>: <words>|<words>`, every part in the refusal.
 const REFUSED: &str = r"builtin-option-type.tex: fig-yes|option loop=`yes` is not a boolean
-bad-option.tex: runtime model@1 has no option `zoom`
-bad-param.tex: camera";
+bad-option.tex: runtime model@1 has no option `zoom`";
 
-/// The papers that export, by stem; posters.tex (poster-run's paper) only
-/// compiles.
-const EXPORTS: &str = "main plain runtime runtime-noposter builtin-options reader-flags \
+/// The papers that export, by stem.
+const EXPORTS: &str = "main plain runtime builtin-options reader-flags \
     kit wasm extends html-origins video missing-poster";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
-const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
-runtime-noposter: runtime stl-viewer@1 is not installed
-missing-poster: runtime stl-viewer@1 is not installed";
+const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed";
+
+/// missing-poster.tex's widgets with no poster to show: the file and line
+/// each one's macro ends on, and what its warning says.
+const PLACEHOLDERS: [(&str, u32, &str); 3] = [
+    (
+        "missing-poster.tex",
+        19,
+        "widget webp-still shows a placeholder: poster= figures/still.webp: not a PDF, PNG or JPEG",
+    ),
+    (
+        "missing-poster.tex",
+        21,
+        "widget gone shows a placeholder: poster= figures/gone.png: file not found",
+    ),
+    (
+        "parts/no-still.tex",
+        2,
+        "widget no-still shows a placeholder: it has no poster=",
+    ),
+];
 
 /// The sample runtimes installed in the project, with the kit modules the
 /// kit paper has them list, and the paper approving each live one.
@@ -84,9 +99,7 @@ const RUNTIMES: [(&str, &[&str], &str); 3] = [
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
 const EXACT: &str = r"runtime.tex
 widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
-widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
-runtime-noposter.tex
-widget|fig-noposter|custom|stl-viewer@1|||house||primary=models/mesh.glb|height=170.71652pt|Orbitable flange";
+widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap";
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
@@ -120,8 +133,6 @@ const PG_LIST: &str = r##"{
 "fig-video": {"options": {"loop": "true", "muted": "true"}},
 "fig-video-remote": {"options": {"remote": "https://example.org/media/clip.mp4", "sha256": "20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738", "at": "1"}},
 "tab-results": {"options": {"pdfrows": "3", "sort": "accuracy desc", "filter": "ours", "columns": "method;accuracy;latency", "format": "accuracy=fixed:2;latency=fixed:0", "maxrows": "3"}},
-"fig-chart": {"options": {"scale": "2"}},
-"fig-plotly-tradeoff": {"options": {"scale": "2"}},
 "fig-chart-split": {"sources": [{"role": "spec", "path": "charts/compare.vl.json"}, {"role": "data", "path": "data/accuracy.csv"}, {"role": "data", "path": "data/latency.csv"}]},
 "fig-chart-styled": {"poster": "figures/chart-poster.png", "plate": "#FFF4E0", "options": {"width": "*"}},
 "fig-wave": {"sources": [{"role": "greeting", "path": "words/greeting.txt"}], "plate": "#1A1233", "options": {"width": "*"}},
@@ -213,38 +224,32 @@ fn walk(from: &Path, to: Option<&Path>) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-/// The `mfw:` annotations of a pdf with their rects, and whether any
-/// annotation is a uri link.
-fn annotations(pdf: &Path) -> (Vec<(String, Rect)>, bool) {
+/// Whether any annotation of a pdf is a uri link.
+fn has_links(pdf: &Path) -> bool {
     let pdf = Pdf::new(std::fs::read(pdf).unwrap()).unwrap();
-    let (mut named, mut links) = (Vec::new(), false);
-    for page in pdf.pages().iter() {
-        for a in page
-            .raw()
+    pdf.pages().iter().any(|page| {
+        page.raw()
             .get::<Array>("Annots")
             .iter()
             .flat_map(|a| a.iter::<Dict>())
-        {
-            links |= a.get::<Dict>("A").is_some_and(|d| d.contains_key("URI"));
-            let name = a.get::<PdfString>("NM");
-            if let Some(id) = name
-                .as_ref()
-                .and_then(|n| n.as_bytes().strip_prefix(b"mfw:"))
-            {
-                named.push((
-                    String::from_utf8_lossy(id).into_owned(),
-                    a.get::<Rect>("Rect").unwrap(),
-                ));
-            }
-        }
-    }
-    (named, links)
+            .any(|a| a.get::<Dict>("A").is_some_and(|d| d.contains_key("URI")))
+    })
 }
 
-fn same_rect(r: &Rect, w: &WidgetRect) -> bool {
-    [(r.x0, w.x0), (r.y0, w.y0), (r.x1, w.x1), (r.y1, w.y1)]
-        .iter()
-        .all(|(a, b)| (a - b).abs() < 0.01)
+/// A pdf's text, as mutool draws it.
+fn pdf_text(pdf: &Path) -> String {
+    let drawn = std::process::Command::new("mutool")
+        .args(["draw", "-F", "txt", "-o", "-"])
+        .arg(pdf)
+        .output()
+        .unwrap();
+    assert!(drawn.status.success(), "{drawn:?}");
+    String::from_utf8_lossy(&drawn.stdout).into_owned()
+}
+
+/// Whether a widget's typeset box and line have a size.
+fn sized(w: &Widget) -> bool {
+    w.width > 0.0 && w.height > 0.0 && w.line_width > 0.0
 }
 
 /// The lines of a sidecar whose first field is one of `kinds`.
@@ -281,7 +286,6 @@ fn fixture_papers() {
     let cx = Core::new(CoreConfig {
         dirs: os_dirs(Some(&scratch.join("data"))),
         engine: EngineCfg::from_env(),
-        poster_exe: None,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {
@@ -335,7 +339,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .chain(table(REFUSED))
         .map(|f| f.0.to_string())
         .chain(exports)
-        .chain(["posters.tex".into()])
         .collect();
     papers.sort();
     expected.sort();
@@ -379,38 +382,22 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     }
     main_paper(c, cx);
 
-    // A poster= naming no file, and a video with neither poster= nor at=,
-    // warn and leave a placeholder; the compile goes on.
+    // Each widget with no poster to show is a placeholder in the pdf and one
+    // warning on its line of the source; the compile goes on.
     let (r, _) = &compiled["missing-poster.tex"];
-    let log = read(&out(cx, IP, "missing-poster.tex"), "log").replace('\n', "");
-    check! {c, "a poster= naming no file warns", log.contains("Poster `figures/gone.png' not found") && log.contains("Poster `figures/no-such.png' not found"), ""}
-    check! {c, "only the video with no poster= at all warns of neither poster= nor at=", log.matches("A video with neither poster= nor at= has no poster").count() == 1, ""}
-    let side = read(&out(cx, IP, "missing-poster.tex"), "mfw");
-    check! {c, "a missing poster is left out of the sidecar", lines_of(&side, &["widget"]).iter().all(|l| l.split('|').nth(7) == Some("")), side}
-    // Each warning sits on its widget's line of the source, once.
-    let on = |start: &str, end: &str, file: &str, line: u32| {
-        let hits: Vec<_> = r
-            .diagnostics
-            .iter()
-            .filter(|d| d.message.starts_with(start) && d.message.ends_with(end))
-            .collect();
-        hits.len() == 1
-            && hits[0].line == line
-            && hits[0].path.as_ref().is_some_and(|p| p.as_str() == file)
-    };
-    let lost = |id: &str, path: &str, line: u32| {
-        on(
-            &format!("widget {id}: poster= file not found: {path}"),
-            path,
-            "missing-poster.tex",
-            line,
-        ) && !r.diagnostics.iter().any(|d| {
-            d.message
-                .starts_with(&format!("widget {id} has no poster: "))
+    let said: Vec<(&str, u32, &str)> = r
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let file = d.path.as_ref().map_or("", |p| p.as_str());
+            (file, d.line, d.message.as_str())
         })
-    };
-    check! {c, "a poster= naming no file warns once on its widget in the compile's diagnostics", lost("gone", "figures/gone.png", 6) && lost("gone-rt", "figures/no-such.png", 8), r.diagnostics}
-    check! {c, "a widget left with a placeholder warns on its line of the file the paper inputs", on("widget no-still has no poster: ", "the PDF shows a placeholder", "parts/no-still.tex", 2), r.diagnostics}
+        .collect();
+    check! {c, "each placeholder warns once on its widget's line", said == PLACEHOLDERS, r.diagnostics}
+    let boxes = pdf_text(&out(cx, IP, "missing-poster.tex").with_extension("pdf"))
+        .matches("Interactive figure")
+        .count();
+    check! {c, "the pdf draws a placeholder for each", boxes == PLACEHOLDERS.len(), boxes}
 
     let wp = list(cx, "plain.tex");
     check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.widgets.is_empty()), wp}
@@ -438,10 +425,14 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     ];
     check! {c, "table options ride to the widget list as written", want.iter().all(|(k, v)| ts.get(k) == Some(v)), ts}
     // A mistyped built-in option, or a key a hookless built-in's runtime does
-    // not declare, still compiles; the widget list refuses it.
+    // not declare, still compiles; the widget list refuses it, and the
+    // compile says why once, on the main file's first line.
     for (rel, words) in table(REFUSED) {
         let w = list(cx, rel);
         check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
+        let d = &compiled[rel].0.diagnostics;
+        let told = matches!(&d[..], [d] if d.path.as_deref() == Some(path(rel)) && d.line == 1 && Some(&d.message) == w.as_ref().err());
+        check! {c, format!("the compile of {rel} says why, once"), told, d}
     }
 
     let want = ["47601", "47602"].map(|p| Some(vec![format!("https://127.0.0.1:{p}")]));
@@ -573,19 +564,15 @@ fn framed(c: &mut Vec<String>, dir: &Path) {
     }
 }
 
-/// main.tex: its sidecar, its pdf annotations and text, its widget list,
-/// and the list's errors for a stale or missing sidecar.
+/// main.tex: its sidecar, its pdf text and its widget list.
 fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let out = out(cx, IP, "main.tex");
     let text = read(&out, "mfw");
-    let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
-    let paper = Paper::parse(&text, Some(pdf));
-    check! {c, "the sidecar and the pdf parse as one paper", paper.is_ok(), paper}
+    let paper = Paper::parse(&text);
+    check! {c, "the sidecar parses", paper.is_ok(), paper}
     let records = paper.map(|p| p.widgets).unwrap_or_default();
     let by_id: HashMap<&str, &Widget> = records.iter().map(|w| (w.id.as_str(), w)).collect();
-    let mut want_ids: Vec<&str> = MAIN_IDS.split_whitespace().collect();
-    check! {c, "the paper's widgets are the document's, in document order", records.iter().map(|w| w.id.as_str()).eq(want_ids.iter().copied()), records}
-    want_ids.sort();
+    check! {c, "the paper's widgets are the document's, in document order", records.iter().map(|w| w.id.as_str()).eq(MAIN_IDS.split_whitespace()), records}
     let mut runtimes: Vec<&str> = records
         .iter()
         .filter_map(|w| w.runtime.as_deref())
@@ -604,16 +591,9 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     check! {c, "pre-caption float fills its label and figure", float("fig-clip") == Some((Some("fig:clip"), Some("2"))), float("fig-clip")}
     check! {c, "widgets outside a captioned float record no label or figure", UNFLOATED.split_whitespace().all(|id| float(id) == Some((None, None))), text}
 
-    let (named, links) = annotations(&out.with_extension("pdf"));
-    let mut names: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
-    names.sort();
-    check! {c, "pdf carries six named annotations", names == want_ids, names}
-    check! {c, "the pdf carries no text links", !links, ""}
-    check! {c, "annotation rects are well-formed", named.len() >= 5 && named.iter().all(|(_, r)| r.x0 < r.x1 && r.y0 < r.y1), named.len()}
+    let pdf = out.with_extension("pdf");
+    check! {c, "the pdf carries no text links", !has_links(&pdf), ""}
 
-    // The core joins the sidecar with the annotation rects: one typed list.
-    // Both floats fit on page 1, so the pre-caption clip float sorts before
-    // the inline widgets that follow.
     let w = list(cx, "main.tex");
     check! {c, "widget list shows the compiled fixture", w.is_ok(), w}
     let wl = w.map(|l| l.widgets).unwrap_or_default();
@@ -624,8 +604,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
             .is_some_and(|w| x.kind == w.kind && x.runtime == w.runtime)
     };
     check! {c, "widget list agrees with the paper on type and runtime", wl.iter().all(agrees), wl}
-    check! {c, "widget rects are the pdf annotation rects", wl.iter().all(|x| named.iter().any(|(id, r)| *id == x.id && same_rect(r, &x.rect))), wl}
-    check! {c, "widget pages and rects are well-formed", wl.iter().all(|x| x.page >= 1 && x.rect.x0 < x.rect.x1 && x.rect.y0 < x.rect.y1), wl}
+    check! {c, "every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wby: HashMap<&str, &Widget> = wl.iter().map(|x| (x.id.as_str(), x)).collect();
     let mesh = wby.get("fig-mesh").is_some_and(|m| {
         m.sources.len() == 1
@@ -643,28 +622,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     check! {c, "pre-caption widget takes its float's label and figure number", clip.is_some_and(|w| w.label.as_deref() == Some("fig:clip") && w.figure.as_deref() == Some("2")), clip}
     check! {c, "widgets outside a float list no label or figure", UNFLOATED.split_whitespace().all(|id| wby.get(id).is_some_and(|w| w.label.is_none() && w.figure.is_none())), wby}
 
-    // A sidecar that lost track of the pdf is an error, not a shorter list.
-    let sidecar = out.with_extension("mfw");
-    std::fs::write(
-        &sidecar,
-        format!("{text}widget|ghost|chart|chart@1|||house|p.png|spec=a.json|height=1pt|Ghost\n"),
-    )
-    .unwrap();
-    let ws = list(cx, "main.tex");
-    check! {c, "stale sidecar is an error naming the id", ws.as_ref().is_err_and(|e| e.contains("ghost") && e.contains("recompile")), ws}
-    std::fs::remove_file(&sidecar).unwrap();
-    let wm = list(cx, "main.tex");
-    check! {c, "missing sidecar beside an annotated pdf is an error", wm.as_ref().is_err_and(|e| e.contains("in the pdf but not the sidecar")), wm}
-    std::fs::write(&sidecar, &text).unwrap();
-
-    let drawn = std::process::Command::new("mutool")
-        .args(["draw", "-F", "txt", "-o", "-"])
-        .arg(out.with_extension("pdf"))
-        .output();
-    check! {c, "mutool draws the pdf as text", drawn.as_ref().is_ok_and(|o| o.status.success()), drawn}
-    let txt = drawn
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let txt = pdf_text(&pdf);
     check! {c, "no bundle url in the text", !txt.contains("example.org/papers/demo"), txt}
     check! {c, "no interactive mark in the text", !txt.contains("Interactive version"), txt}
     check! {c, "table keeps the header and two rows", txt.contains("alpha") && txt.contains("beta"), txt}
@@ -674,7 +632,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
 /// reader-flags.tex: the paper records the last value of each flag and the
 /// head as written, and its bundle carries them.
 fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
-    let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"), None);
+    let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"));
     let want = (
         ReaderFlags {
             contents: Contents::Off,
@@ -730,20 +688,31 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
         check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
         if stem == "missing-poster" {
-            let placeholders: Vec<&str> = r
+            let said: Vec<(BundleWarningKind, &str)> = r
                 .iter()
                 .flat_map(|r| &r.warnings)
-                .filter(|w| w.kind == BundleWarningKind::PlaceholderPoster)
-                .map(|w| w.message.as_str())
+                .map(|w| (w.kind, w.message.as_str()))
                 .collect();
-            let each = ["gone", "gone-rt", "no-still"].iter().all(|id| {
-                placeholders.iter().any(|m| {
-                    m.starts_with(&format!("widget {id} exports with a placeholder poster"))
+            let want = PLACEHOLDERS.map(|p| (BundleWarningKind::PlaceholderPoster, p.2));
+            check! {c, format!("{rel}: {name} warns of each placeholder and nothing else"), said == want, said}
+            // A poster is a figure of the page: the PDF one as a PNG.
+            let src = match profile {
+                BundleProfile::Folder => "figures/",
+                _ => "data:image/png;base64,",
+            };
+            let shown = ["A PDF still", "A PNG still"].iter().all(|alt| {
+                html.split("<img class=\"poster\" src=\"").any(|p| {
+                    p.starts_with(src)
+                        && p.split_once('"')
+                            .is_some_and(|(_, r)| r.starts_with(&format!(" alt=\"{alt}\"")))
                 })
             });
-            check! {c, format!("{rel}: {name} warns of each placeholder poster"), each, placeholders}
+            let boxes = ["A WebP still", "A missing still", "No still"].iter().all(|alt| {
+                html.contains(&format!("<div class=\"poster m-no-poster\" role=\"img\" aria-label=\"{alt}\">Interactive figure</div>"))
+            });
+            check! {c, format!("{rel}: {name} shows the PDF and PNG posters and a named box for the rest"), shown && boxes, ""}
         }
-        check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
+        check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document") && html.matches("data-widget=").count() == count, r}
         // The anchors a host's build edits around: the policy first in head,
         // one title, and body opening on the one main.
         let page = html
@@ -778,9 +747,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: no undefined references and no TeX errors", !undefined.is_match(&log), log}
 
     let sidecar = read(&out, "mfw");
-    let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
-    let parsed = Paper::parse(&sidecar, Some(pdf));
-    check! {c, "playground: the sidecar and the pdf parse as one paper", parsed.is_ok(), parsed}
+    let parsed = Paper::parse(&sidecar);
+    check! {c, "playground: the sidecar parses", parsed.is_ok(), parsed}
     let widgets = parsed.map(|p| p.widgets).unwrap_or_default();
     let ids: Vec<&str> = PG.lines().filter_map(|l| l.split(' ').next()).collect();
     let mut got: Vec<&str> = widgets.iter().map(|w| w.id.as_str()).collect();
@@ -789,10 +757,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     want.sort();
     check! {c, "playground: the paper holds every widget, each with alt text", got == want && widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
 
-    let (named, links) = annotations(&out.with_extension("pdf"));
-    let mut marks: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
-    marks.sort();
-    check! {c, "playground: the pdf carries one annotation per widget and no text links", marks == want && !links, marks}
+    let pdf = out.with_extension("pdf");
+    check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
     let wl = widgets::listed(cx, "pg", path("main.tex"))
         .map(|l| l.widgets)
@@ -801,13 +767,11 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let mut listed: Vec<&str> = wl.iter().map(|w| w.id.as_str()).collect();
     listed.sort();
     check! {c, "playground: the widget list holds every widget and no other", listed == want, listed}
-    let paper = widgets::read(cx, "pg", path("main.tex")).ok();
-    let d =
-        maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500, paper.as_ref())
-            .map(|d| json!(d.diagnostics));
+    let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
+        .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
-    check! {c, "playground: the widget list follows the pdf, page by page, with well-formed rects", wl.is_sorted_by_key(|w| w.page) && wl.iter().all(|w| w.page >= 1 && w.rect.x0 < w.rect.x1 && w.rect.y0 < w.rect.y1), wl}
+    check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let by: HashMap<&str, serde_json::Value> = wl
         .iter()
         .map(|w| (w.id.as_str(), serde_json::to_value(w).unwrap()))
@@ -889,20 +853,11 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
             .map(|v| v.split(' ').count())
     });
     check! {c, "playground: the posed model's camera is a 4x4 matrix", camera == Some(16), camera}
-    let rect = |id: &str| {
-        wl.iter()
-            .find(|w| w.id == id)
-            .map(|w| (w.page, w.rect.x0, w.rect.x1))
-    };
-    let side = matches!((rect("fig-pair-a"), rect("fig-pair-b")), (Some((p, a0, a1)), Some((q, b0, b1))) if p == q && (a1 <= b0 || b1 <= a0));
-    check! {c, "playground: subfigure widgets sit side by side", side, (rect("fig-pair-a"), rect("fig-pair-b"))}
+    let half = |id: &str| wl.iter().find(|w| w.id == id).map(|w| w.line_width);
+    let (a, full) = (half("fig-pair-a"), half("fig-model"));
+    check! {c, "playground: a subfigure widget records its own line", a.is_some() && a == half("fig-pair-b") && a < full, (a, full)}
 
-    let txt = std::process::Command::new("mutool")
-        .args(["draw", "-F", "txt", "-o", "-"])
-        .arg(out.with_extension("pdf"))
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let txt = pdf_text(&pdf);
     let printed = [
         "theory of communication",
         "[1]",
@@ -935,8 +890,5 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         .filter(|w| w.kind == BundleWarningKind::Figure)
         .collect();
     check! {c, "playground: every figure resolves, one through the \\graphicspath of an \\input file", figures.is_empty(), figures}
-    let poster_cache = root.join(".maleficium");
-    let mut after = walk(root, None);
-    after.retain(|p, _| !p.starts_with(&poster_cache));
-    check! {c, "playground: no project writes apart from the poster cache", after == before, after.keys()}
+    check! {c, "playground: no project writes", walk(root, None) == before, ""}
 }

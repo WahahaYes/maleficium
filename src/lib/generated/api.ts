@@ -80,12 +80,6 @@ fetched: number,
  */
 fetchFailed: number, };
 
-export type PapersNotes = { 
-/**
- * The custom runtimes the paper uses that wait for the user's approval.
- */
-approvals: Array<ApprovalRequired>, };
-
 export type CompileOutcome = { 
 /**
  * Never [`JobStatus::Running`].
@@ -105,13 +99,13 @@ message: string,
  */
 missing: MissingDependency | null, 
 /**
- * The structure and papers diagnostics read after the compile.
+ * The structure and widget diagnostics read after the compile.
  */
 diagnostics: Array<Diagnostic>, 
 /**
  * The pdf's absolute path, on success.
  */
-pdfPath: string | null, papers: PapersNotes, };
+pdfPath: string | null, };
 
 export type ExportOutcome = { 
 /**
@@ -165,8 +159,6 @@ export type WidgetsParams = { rootId: string, mainRel: string, };
 
 export type WidgetType = string;
 
-export type WidgetRect = { x0: number, y0: number, x1: number, y1: number, };
-
 export type WidgetSource = { role: string, path: string, };
 
 export type WidgetOption = { key: string, value: string, };
@@ -190,24 +182,26 @@ label?: string,
  */
 figure?: string, theme: string, 
 /**
- * Poster image path; absent for a table (the typeset rows are it).
+ * The `poster=` picture, relative to the main file's folder; absent when
+ * the widget has none that can be shown.
  */
 poster?: string, sources: Array<WidgetSource>, options: Array<WidgetOption>, alt: string, 
 /**
- * 1-based page of the annotation.
+ * The typeset box in points: the poster, the placeholder, or a table's
+ * rows.
  */
-page: number, rect: WidgetRect, 
+width: number, height: number, 
+/**
+ * The line the box sits in, in points (`\linewidth` where it was
+ * placed): the reader gives an author's `width=` as this fraction of
+ * its column.
+ */
+lineWidth: number, 
 /**
  * The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
  * modes instead of the paper's. Absent: the paper's plate.
  */
-plate?: string, 
-/**
- * The line the widget sat in, in points (`\linewidth` where it was
- * placed): the reader gives an author's `width=` as this fraction of
- * its column.
- */
-lineWidth?: number, };
+plate?: string, };
 
 export type WidgetList = { widgets: Array<Widget>, };
 
@@ -345,7 +339,7 @@ export type ExportPreviewParams = { rootId: string, mainRel: string, open: boole
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "runtime-digest-changed" | "reader-style" | "placeholder-poster";
+export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "reader-style" | "placeholder-poster";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 

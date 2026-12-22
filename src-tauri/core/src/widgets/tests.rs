@@ -2,19 +2,16 @@ use super::*;
 use crate::runtimes::origins::origin_ok;
 use std::path::PathBuf;
 
-/// A real compile of e2e/fixtures/interactive (Tectonic, the shipped
-/// package): its pdf keeps the annotations in object streams.
-const REAL_PDF: &[u8] = include_bytes!("../../testdata/interactive/main.pdf");
+/// What the package records for a paper like e2e/fixtures/interactive.
 const REAL_SIDECAR: &str = include_str!("../../testdata/interactive/main.mfw");
 
 /// A project with `main` (relative, e.g. `main.tex` or `paper/main.tex`)
-/// and its outdir holding the given pdf and sidecar. Returns the root id,
+/// and its outdir holding a pdf and the given sidecar. Returns the root id,
 /// the project root and the outdir (to clean up).
 fn compiled(
     cx: &Core,
     name: &str,
     main: &str,
-    pdf: Option<&[u8]>,
     sidecar: Option<&str>,
 ) -> (String, PathBuf, PathBuf) {
     let dir = crate::test_scratch::dir(&format!("widgets-{name}"));
@@ -29,9 +26,7 @@ fn compiled(
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     let stem = o.main_file.strip_suffix(".tex").unwrap();
-    if let Some(pdf) = pdf {
-        std::fs::write(o.outdir.join(&o.pdf_name), pdf).unwrap();
-    }
+    std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.5").unwrap();
     if let Some(side) = sidecar {
         std::fs::write(o.outdir.join(format!("{stem}.mfw")), side).unwrap();
     }
@@ -43,62 +38,21 @@ fn by_id<'a>(l: &'a WidgetList, id: &str) -> &'a Widget {
 }
 
 #[test]
-fn the_real_pdf_yields_every_rect_through_its_object_streams() {
-    // Annotations sit inside compressed object streams: a byte scan finds
-    // no /NM at all, so the parser has to decompress them.
-    assert!(
-        !REAL_PDF.windows(8).any(|w| w == b"mfw:fig-"),
-        "the fixture pdf was meant to hide its annotations in object streams"
-    );
-    let found = marks(REAL_PDF.to_vec()).unwrap();
-    let got: Vec<(&str, u32, [f64; 4])> = found
-        .iter()
-        .map(|m| {
-            (
-                m.id.as_str(),
-                m.page,
-                [m.rect.x0, m.rect.y0, m.rect.x1, m.rect.y1],
-            )
-        })
-        .collect();
-    let want: [(&str, u32, [f64; 4]); 5] = [
-        ("fig-mesh", 1, [305.624, 476.975, 476.007, 647.054]),
-        ("tab-results", 1, [133.768, 323.662, 203.148, 360.723]),
-        ("fig-clip", 2, [305.624, 525.466, 447.61, 667.198]),
-        ("fig-chart", 2, [148.712, 271.056, 290.698, 412.788]),
-        ("fig-demo", 3, [148.712, 440.426, 375.89, 667.198]),
-    ];
-    assert_eq!(got.len(), want.len(), "{got:?}");
-    for (id, page, rect) in want {
-        let (_, p, r) = got
-            .iter()
-            .find(|g| g.0 == id)
-            .unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(*p, page, "{id}");
-        for (a, b) in r.iter().zip(rect) {
-            assert!((a - b).abs() < 0.01, "{id}: {r:?} vs {rect:?}");
-        }
-        assert!(r[0] < r[2] && r[1] < r[3], "{id}");
-    }
-}
-
-#[test]
 fn the_fixture_joins_into_a_typed_list_in_document_order() {
     let cx = &Core::default();
-    let (id, root, out) = compiled(cx, "full", "main.tex", Some(REAL_PDF), Some(REAL_SIDECAR));
+    let (id, root, out) = compiled(cx, "full", "main.tex", Some(REAL_SIDECAR));
     let bundle = root.join("widgets/demo");
     std::fs::create_dir_all(&bundle).unwrap();
     std::fs::write(bundle.join("index.html"), "<p>hi</p>").unwrap();
 
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
     let order: Vec<&str> = l.widgets.iter().map(|w| w.id.as_str()).collect();
-    // Page, then top to bottom: page 1 mesh (y 647) above the table (y 360).
     assert_eq!(
         order,
         [
             "fig-mesh",
-            "tab-results",
             "fig-clip",
+            "tab-results",
             "fig-chart",
             "fig-demo"
         ]
@@ -107,8 +61,8 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     assert_eq!(mesh.kind, WidgetType::parse("model").unwrap());
     assert_eq!(mesh.runtime.as_deref(), Some("model@1"));
     assert_eq!(
-        (mesh.page, mesh.label.as_deref(), mesh.figure.as_deref()),
-        (1, Some("fig:mesh"), Some("1"))
+        (mesh.label.as_deref(), mesh.figure.as_deref()),
+        (Some("fig:mesh"), Some("1"))
     );
     assert_eq!(
         mesh.sources,
@@ -120,14 +74,14 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     assert_eq!(mesh.poster.as_deref(), Some("figures/mesh.png"));
     assert!(mesh.alt.starts_with("Avatar mesh"));
     assert_eq!(mesh.theme, "house");
-    assert!((mesh.rect.x0 - 305.624).abs() < 0.01 && mesh.rect.y1 > mesh.rect.y0);
+    assert_eq!(
+        (mesh.width, mesh.height, mesh.line_width),
+        (170.71652, 170.71652, 345.0)
+    );
 
     // A pre-caption widget records no label rather than a stale one.
     let clip = by_id(&l, "fig-clip");
-    assert_eq!(
-        (clip.page, clip.label.clone(), clip.figure.clone()),
-        (2, None, None)
-    );
+    assert_eq!((clip.label.clone(), clip.figure.clone()), (None, None));
     // Widgets outside a captioned float record no label or figure either:
     // the previous float's caption must not leak into them.
     for id in ["tab-results", "fig-chart", "fig-demo"] {
@@ -158,22 +112,22 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
 
     let html = by_id(&l, "fig-demo");
     assert_eq!(
-        (html.kind, html.runtime.as_deref(), html.page),
-        (WidgetType::Custom, Some("html:widgets/demo"), 3)
+        (html.kind, html.runtime.as_deref()),
+        (WidgetType::Custom, Some("html:widgets/demo"))
     );
     assert!(html.sources.is_empty());
 
     let json = serde_json::to_value(&l).unwrap();
     assert_eq!(json["widgets"][0]["type"], "model");
-    assert_eq!(json["widgets"][0]["rect"]["x0"], mesh.rect.x0);
-    assert!(json["widgets"][2].get("label").is_none());
+    assert_eq!(json["widgets"][0]["width"], mesh.width);
+    assert!(json["widgets"][1].get("label").is_none());
     let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
-fn a_plain_pdf_without_a_sidecar_lists_nothing_but_an_annotated_one_fails() {
+fn a_compile_without_a_sidecar_lists_nothing() {
     let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "plain", "main.tex", Some(&plain_pdf()), None);
+    let (id, _r, out) = compiled(cx, "plain", "main.tex", None);
     assert_eq!(
         widgets(cx, &id, Utf8UnixPath::new("main.tex"))
             .unwrap()
@@ -181,82 +135,19 @@ fn a_plain_pdf_without_a_sidecar_lists_nothing_but_an_annotated_one_fails() {
         []
     );
     let _ = std::fs::remove_dir_all(out);
-
-    let (id, _r, out) = compiled(cx, "nosidecar", "main.tex", Some(REAL_PDF), None);
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(
-        e.contains("in the pdf but not the sidecar") && e.contains("fig-mesh"),
-        "{e}"
-    );
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
-fn a_sidecar_that_disagrees_with_the_pdf_is_stale_and_names_the_ids() {
+fn a_main_that_never_compiled_is_an_error() {
     let cx = &Core::default();
-    // A widget the sidecar knows that the pdf never drew.
-    let extra = format!(
-        "{REAL_SIDECAR}widget|gone|chart|chart@1|||house|p.png|spec=a.json|height=1pt|Gone\n"
-    );
-    let (id, _r, out) = compiled(cx, "stale1", "main.tex", Some(REAL_PDF), Some(&extra));
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(
-        e.contains("in the sidecar but not the pdf: gone") && e.contains("recompile"),
-        "{e}"
-    );
-    let _ = std::fs::remove_dir_all(out);
-
-    // A pdf annotation the sidecar lost.
-    let short: String = REAL_SIDECAR
-        .lines()
-        .filter(|l| !l.starts_with("widget|fig-clip|"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let (id, _r, out) = compiled(cx, "stale2", "main.tex", Some(REAL_PDF), Some(&short));
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(
-        e.contains("in the pdf but not the sidecar: fig-clip"),
-        "{e}"
-    );
-    let _ = std::fs::remove_dir_all(out);
-
-    // All widgets removed and recompiled: the old sidecar outlives them.
-    let (id, _r, out) = compiled(
-        cx,
-        "stale3",
-        "main.tex",
-        Some(&plain_pdf()),
-        Some(REAL_SIDECAR),
-    );
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
-    assert!(e.contains("in the sidecar but not the pdf"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
-}
-
-#[test]
-fn a_main_that_never_compiled_or_a_bad_pdf_is_an_error() {
-    let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "none", "main.tex", None, Some(REAL_SIDECAR));
+    let (id, _r, out) = compiled(cx, "none", "main.tex", Some(REAL_SIDECAR));
+    std::fs::remove_file(out.join("main.pdf")).unwrap();
     let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
     assert!(e.contains("no compiled pdf"), "{e}");
     let _ = std::fs::remove_dir_all(out);
 
-    let (id, _r, out) = compiled(
-        cx,
-        "garbage",
-        "main.tex",
-        Some(b"not a pdf"),
-        Some(REAL_SIDECAR),
-    );
-    assert!(
-        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
-            .unwrap_err()
-            .contains("cannot read the pdf")
-    );
-    let _ = std::fs::remove_dir_all(out);
-
     assert!(widgets(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
-    let (id, _r, out) = compiled(cx, "esc", "main.tex", None, None);
+    let (id, _r, out) = compiled(cx, "esc", "main.tex", None);
     for bad in crate::test_scratch::escapes() {
         assert!(widgets(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
     }
@@ -293,13 +184,7 @@ fn a_malformed_sidecar_fails_loudly() {
         ),
     ];
     for (name, side, want) in cases {
-        let (id, _r, out) = compiled(
-            cx,
-            &format!("bad-{name}"),
-            "main.tex",
-            Some(REAL_PDF),
-            Some(&side),
-        );
+        let (id, _r, out) = compiled(cx, &format!("bad-{name}"), "main.tex", Some(&side));
         let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(e.contains(want), "{name}: {e}");
         let _ = std::fs::remove_dir_all(out);
@@ -307,7 +192,7 @@ fn a_malformed_sidecar_fails_loudly() {
 }
 
 #[test]
-fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
+fn options_with_a_format_are_canonical_in_the_list_and_bad_ones_fail() {
     let cx = &Core::default();
     let side = REAL_SIDECAR
         .replace(
@@ -318,7 +203,7 @@ fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
             "|spec=charts/ablation.vl.json|height=142.26378pt|",
             "|spec=charts/ablation.vl.json|height=142.26378pt,scale=1.50|",
         );
-    let (id, root, out) = compiled(cx, "params", "main.tex", Some(REAL_PDF), Some(&side));
+    let (id, root, out) = compiled(cx, "params", "main.tex", Some(&side));
     std::fs::create_dir_all(root.join("widgets/demo")).unwrap();
     std::fs::write(root.join("widgets/demo/index.html"), "<p>hi</p>").unwrap();
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -362,7 +247,6 @@ fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
             cx,
             &format!("params-{name}"),
             "main.tex",
-            Some(REAL_PDF),
             Some(&REAL_SIDECAR.replace(from, to)),
         );
         let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
@@ -371,24 +255,16 @@ fn poster_parameters_are_canonical_in_the_list_and_bad_ones_fail() {
     }
 }
 
-#[test]
-fn only_widget_annotations_count_and_reversed_rects_are_normalised() {
-    let marks = marks(annotated_pdf()).unwrap();
-    assert_eq!(marks.len(), 1);
-    assert_eq!((marks[0].id.as_str(), marks[0].page), ("a-1", 1));
-    assert_eq!(
-        marks[0].rect,
-        WidgetRect {
-            x0: 10.5,
-            y0: 20.0,
-            x1: 110.5,
-            y1: 220.0
-        }
-    );
+/// The size record that follows widget `id`'s line.
+fn size_line(id: &str) -> String {
+    format!("size|{id}|100.0pt|50.0pt|345.0pt")
 }
 
-fn html_sidecar(bundle: &str) -> String {
-    format!("mfw 2\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt|Demo\n")
+fn html_sidecar(bundle: &str, options: &str) -> String {
+    format!(
+        "mfw 2\nwidget|a-1|custom|html:{bundle}|||house|p.png||height=1pt{options}|Demo\n{}\n",
+        size_line("a-1")
+    )
 }
 
 /// The origins of the one html folder `main`'s widgets use, as its runtime
@@ -412,8 +288,7 @@ fn an_html_folders_origins_come_from_its_widget_json_beside_the_main_file() {
         cx,
         "csp",
         "paper/main.tex",
-        Some(&annotated_pdf()),
-        Some(&html_sidecar("w/demo/")),
+        Some(&html_sidecar("w/demo/", "")),
     );
     let b = root.join("paper/w/demo");
     std::fs::create_dir_all(&b).unwrap();
@@ -488,13 +363,7 @@ fn an_html_folder_that_is_missing_or_outside_the_project_is_unavailable() {
         ("escbundle", "../../..", "outside project"),
         ("rootbundle", ".", "the project itself"),
     ] {
-        let (id, _r, out) = compiled(
-            cx,
-            name,
-            "main.tex",
-            Some(&annotated_pdf()),
-            Some(&html_sidecar(folder)),
-        );
+        let (id, _r, out) = compiled(cx, name, "main.tex", Some(&html_sidecar(folder, "")));
         // The list reads; the folder is an unavailable runtime of its widget.
         assert_eq!(
             widgets(cx, &id, Utf8UnixPath::new("main.tex"))
@@ -530,50 +399,6 @@ fn outcomes_become_typed_events() {
     );
     assert_eq!((err.kind, err.actor), (EventKind::Error, Actor::User));
     assert!(matches!(err.event, AppEvent::WidgetsFailed { ref error, .. } if error == "stale"));
-}
-
-/// A one-page pdf with no annotations.
-fn plain_pdf() -> Vec<u8> {
-    build_pdf("/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]")
-}
-
-/// A one-page pdf with three annotations: ours (reversed rect), someone
-/// else's name, and a link with no name at all.
-fn annotated_pdf() -> Vec<u8> {
-    build_pdf(
-        "/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [\
-         << /Type /Annot /Subtype /Link /Border [0 0 0] /NM (mfw:a-1) /Rect [110.5 220 10.5 20] >> \
-         << /Type /Annot /Subtype /Text /NM (other:b) /Rect [1 2 3 4] >> \
-         << /Type /Annot /Subtype /Link /Rect [5 6 7 8] >>]",
-    )
-}
-
-fn build_pdf(page: &str) -> Vec<u8> {
-    let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        format!("<< {page} >>"),
-    ];
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, o) in objs.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).as_bytes());
-    }
-    let xref = out.len();
-    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
-    for off in offsets {
-        out.extend(format!("{off:010} 00000 n \n").as_bytes());
-    }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-            objs.len() + 1,
-            xref
-        )
-        .as_bytes(),
-    );
-    out
 }
 
 fn good_origins() -> Vec<String> {
@@ -645,18 +470,13 @@ fn an_origin_is_https_host_and_port_and_nothing_else() {
     }
 }
 
-fn html_sidecar_with(options: &str) -> String {
-    format!("mfw 2\nwidget|a-1|custom|html:w/demo/|||house|p.png||height=1pt{options}|Demo\n")
-}
-
 /// One widget on the html folder `w/demo/` whose sidecar options end with `options`.
 fn embed_project(cx: &Core, name: &str, options: &str) -> (String, PathBuf, PathBuf) {
     let (id, root, out) = compiled(
         cx,
         name,
         "main.tex",
-        Some(&annotated_pdf()),
-        Some(&html_sidecar_with(options)),
+        Some(&html_sidecar("w/demo/", options)),
     );
     let b = root.join("w/demo");
     std::fs::create_dir_all(&b).unwrap();
@@ -756,8 +576,10 @@ fn an_html_folder_is_named_from_the_project_root() {
 /// The custom runtime line the package writes (lane B's fixture, verbatim).
 const CUSTOM_LINE: &str = "widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange";
 
+/// A paper of the one widget `line` records, with its size.
 fn custom(line: &str) -> Result<Paper, String> {
-    Paper::parse(&format!("mfw 2\n{line}\n"), None)
+    let id = line.split('|').nth(1).unwrap();
+    Paper::parse(&format!("mfw 2\n{line}\n{}\n", size_line(id)))
 }
 
 #[test]
@@ -801,11 +623,31 @@ fn a_custom_record_reads_with_its_runtime_sources_and_options_verbatim() {
 }
 
 #[test]
-fn a_custom_record_without_a_poster_reads_for_a_proposed_one() {
-    // poster= is optional: an approved runtime may propose the poster, else
-    // the pdf shows the mapped auto-poster or a placeholder.
-    let s = custom(&CUSTOM_LINE.replace("|figures/runtime-poster.png|", "||")).unwrap();
-    assert!(s.widgets[0].poster.is_none());
+fn a_lost_poster_is_kept_apart_from_the_poster() {
+    let line = CUSTOM_LINE.replace("|figures/runtime-poster.png|", "||");
+    assert!(custom(&line).unwrap().widgets[0].lost_poster.is_none());
+    for (word, why) in [
+        ("missing", PosterLoss::Missing),
+        ("format", PosterLoss::Format),
+    ] {
+        let s = custom(&format!("{line}\nnoposter|fig-part|{word}|a|b.webp")).unwrap();
+        assert!(s.widgets[0].poster.is_none());
+        assert_eq!(
+            s.widgets[0].lost_poster,
+            Some(LostPoster {
+                path: "a|b.webp".into(),
+                why
+            })
+        );
+    }
+    for (bad, says) in [
+        ("noposter|fig-other|missing|a.png", "unknown widget"),
+        ("noposter|fig-part|lost|a.png", "`lost` is no reason"),
+        ("noposter|fig-part|missing", "a reason and a path"),
+    ] {
+        let e = custom(&format!("{line}\n{bad}")).unwrap_err();
+        assert!(e.contains(says), "{bad}: {e}");
+    }
 }
 
 #[test]
@@ -885,7 +727,7 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
     let html_kind = "<p><span class=\"ltx_text m-widget m-widget-model\"></span></p>";
     assert!(crate::reflow::join::join(html_kind, &side).is_err());
 
-    // In the real pdf's place of fig-chart: listed, no csp, no runtime read
+    // In the fixture's place of fig-chart: listed, no csp, no runtime read
     // (the project has no runtimes/ folder at all).
     let line = CUSTOM_LINE.replace("fig-part", "fig-chart");
     let sidecar = REAL_SIDECAR.replace(
@@ -894,7 +736,7 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
     );
     assert_ne!(sidecar, REAL_SIDECAR);
     let cx = &Core::default();
-    let (id, root, out) = compiled(cx, "custom", "main.tex", Some(REAL_PDF), Some(&sidecar));
+    let (id, root, out) = compiled(cx, "custom", "main.tex", Some(&sidecar));
     std::fs::create_dir_all(root.join("widgets/demo")).unwrap();
     std::fs::write(root.join("widgets/demo/index.html"), "<p>hi</p>").unwrap();
     let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
@@ -912,7 +754,7 @@ fn a_custom_widget_joins_its_placeholder_and_lists_without_its_runtime() {
 /// theme (house when the sidecar has no theme lines), one file per record.
 #[test]
 fn a_style_record_rides_on_the_theme() {
-    let s = Paper::parse("mfw 2\nstyle|reader.css\n", None).unwrap();
+    let s = Paper::parse("mfw 2\nstyle|reader.css\n").unwrap();
     let t = s.theme;
     assert_eq!(t.style.as_deref(), Some("reader.css"));
     assert_eq!(
@@ -920,11 +762,11 @@ fn a_style_record_rides_on_the_theme() {
         crate::theme::Theme::house().css().unwrap()
     );
     assert_eq!(
-        Paper::parse("mfw 2\n", None).unwrap().theme,
+        Paper::parse("mfw 2\n").unwrap().theme,
         crate::theme::Theme::house()
     );
     for bad in ["style|", "style|a.css|b.css", "style| "] {
-        let e = Paper::parse(&format!("mfw 2\n{bad}\n"), None).unwrap_err();
+        let e = Paper::parse(&format!("mfw 2\n{bad}\n")).unwrap_err();
         assert!(e.contains("names one file"), "{bad}: {e}");
     }
 }
@@ -958,22 +800,26 @@ fn a_float_record_fills_a_label_and_figure_recorded_empty() {
     }
 }
 
-/// `line|<id>|<N>pt` records the \linewidth where the widget sat; it must
-/// follow that widget's line and be a length in points.
+/// `size|<id>|<width>|<height>|<line width>` gives the typeset box and the
+/// line it sits in; it must follow that widget's line and be three lengths
+/// in points.
 #[test]
-fn a_line_record_names_its_widget_and_a_length() {
-    let s = custom(&format!("{CUSTOM_LINE}\nline|fig-part|241.14749pt")).unwrap();
-    assert_eq!(s.widgets[0].line_width, Some(241.14749));
-    assert!(custom(CUSTOM_LINE).unwrap().widgets[0].line_width.is_none());
+fn a_size_record_names_its_widget_and_three_lengths() {
+    let w = |record: &str| {
+        Paper::parse(&format!("mfw 2\n{CUSTOM_LINE}\n{record}\n")).map(|p| p.widgets[0].clone())
+    };
+    let s = w("size|fig-part|241.14749pt|0.0pt|345.0pt").unwrap();
+    assert_eq!((s.width, s.height, s.line_width), (241.14749, 0.0, 345.0));
     for (bad, says) in [
-        ("line|fig-other|200pt", "unknown widget"),
-        ("line|fig-part|200", "not a length in pt"),
-        ("line|fig-part|0pt", "not a length in pt"),
-        ("line|fig-part|-3pt", "not a length in pt"),
-        ("line|fig-part|200pt|x", "not a length in pt"),
-        ("line|fig-part", "names a widget and a length"),
+        ("", "widget fig-part: no size in the sidecar"),
+        ("size|fig-other|1pt|2pt|3pt", "unknown widget"),
+        ("size|fig-part|1pt|2|3pt", "three lengths in pt"),
+        ("size|fig-part|1pt|-2pt|3pt", "three lengths in pt"),
+        ("size|fig-part|1pt|2pt|0pt", "three lengths in pt"),
+        ("size|fig-part|1pt|2pt", "three lengths in pt"),
+        ("size|fig-part|1pt|2pt|3pt|x", "three lengths in pt"),
     ] {
-        let e = custom(&format!("{CUSTOM_LINE}\n{bad}")).unwrap_err();
+        let e = w(bad).unwrap_err();
         assert!(e.contains(says), "{bad}: {e}");
     }
 }

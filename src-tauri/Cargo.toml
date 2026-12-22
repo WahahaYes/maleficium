@@ -22,7 +22,6 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-fs = { version = "2.8.0" }
 tauri-plugin-dialog = "2.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
 anyhow = "1.0.104"
 typed-path = { version = "0.13.0", features = ["serde"] }
 maleficium-core = { path = "core" }
@@ -31,9 +30,9 @@ maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }
 
-# The poster renderer kills a render window's web process on timeout.
+# speculative.rs turns WebKitGTK features off.
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "3.1.0", features = ["v2_40"] }
+webkit2gtk = "3.1.0"
 
 [dev-dependencies]
 maleficium-core = { path = "core", features = ["test-support"] }

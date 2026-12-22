@@ -42,7 +42,7 @@ and theorems follow.
 \subsection{Model}
 \begin{figure}[ht]
 \centering
-\caption{A three-dimensional model widget; the PDF shows a render of the model.}
+\caption{A three-dimensional model widget.}
 \label{fig:model}
 \interactiveruntime[runtime=model@1, height=5cm, id=fig-model,
   alt={A colored cube, the interactive 3D mesh}]{models/mesh.glb}
@@ -50,16 +50,15 @@ and theorems follow.
 
 \subsection{Model from a posed camera}
 Figure~\ref{fig:model-pose} shows the same cube through a posed camera: a
-\texttt{size=} in pixels shapes the poster, a white \texttt{background=}
-sits behind the cube, and a \texttt{camera=} puts the eye at $(0,1,3)$
-looking at the origin. The PDF shows the rendered poster; the live view
-starts from that camera.
+\texttt{size=} shapes the view, a white \texttt{background=} sits behind the
+cube, and a \texttt{camera=} puts the eye at $(0,1,3)$ looking at the origin.
+The live view starts from that camera.
 \begin{figure}[ht]
 \centering
 \caption{The cube from the front at eye level, on a white backdrop.}
 \label{fig:model-pose}
 \interactiveruntime[runtime=model@1, height=5cm, id=fig-model-pose, size=640x480,
-  background=ffffff, camera={pos=0,1,3 target=0,0,0 up=0,1,0},
+  background=ffffff, camera={pos=0 1 3 target=0 0 0 up=0 1 0},
   alt={The colored cube from the front at eye level on a white backdrop}]{models/mesh.glb}
 \end{figure}
 
@@ -68,7 +67,7 @@ The clip loops quietly: \texttt{loop=true} plays it again from the start
 and \texttt{muted=true} starts it silent. Figure~\ref{fig:video-remote} also
 names a hosted copy: \texttt{remote=} with its \texttt{sha256=} is the copy
 used when the file does not travel with the paper, and \texttt{at=} starts
-the live view (and draws its poster) one second in.
+the live view one second in.
 \begin{figure}[ht]
 \centering
 \caption{A video widget; the PDF shows a frame of the clip.}
@@ -103,13 +102,12 @@ three rows; the interactive view starts sorted by accuracy, filtered to the
 
 \subsection{Chart from a Vega-Lite spec}
 Figure~\ref{fig:chart} draws accuracy by method from a Vega-Lite
-specification; \texttt{scale=2} renders its poster at twice the pixels per
-CSS pixel.
+specification.
 \begin{figure}[ht]
 \centering
 \caption{Accuracy by method, drawn from a Vega-Lite specification.}
 \label{fig:chart}
-\interactiveruntime[runtime=chart@1, height=5cm, id=fig-chart, scale=2,
+\interactiveruntime[runtime=chart@1, height=5cm, id=fig-chart,
   alt={Bar chart of accuracy rising from 0.71 for baseline to 0.89 for ours-xl}]{charts/ablation.vl.json}
 \end{figure}
 
@@ -143,14 +141,13 @@ colour.
 Figures~\ref{fig:plotly-tradeoff} and~\ref{fig:plotly-latency} are what
 Python's \texttt{fig.write\_json()} saves, written from the same CSV by
 \texttt{tools/plotly\_figures.py}. The first keeps Plotly Express defaults,
-so it takes the paper's style, and its poster renders at \texttt{scale=2}.
-The second brings its own template, and
+so it takes the paper's style. The second brings its own template, and
 \texttt{template=figure} keeps it.
 \begin{figure}[ht]
 \centering
 \caption{Accuracy against latency, a scatter plot in the paper's style.}
 \label{fig:plotly-tradeoff}
-\interactiveruntime[runtime=plotly@1, height=5cm, id=fig-plotly-tradeoff, scale=2,
+\interactiveruntime[runtime=plotly@1, height=5cm, id=fig-plotly-tradeoff,
   alt={Line of accuracy against latency, from baseline at 12 ms to ours-xl at 58 ms}]{charts/tradeoff.plotly.json}
 \end{figure}
 \begin{figure}[ht]
@@ -171,12 +168,10 @@ The second brings its own template, and
 \end{figure}
 
 Figure~\ref{fig:bridge} speaks the bridge: it announces readiness and
-status and answers snapshots, drawing the paper's tokens so the reader
-stylesheet reaches it. Figure~\ref{fig:framed} declares the origins it may
-frame or load from, in its \texttt{widget.json} and in the macro's
-\texttt{framedomains=} and \texttt{resourcedomains=} (the two join); it
-fetches nothing, and its PDF poster is a placeholder until the widget is
-approved and Maleficium renders it.
+status and draws the paper's tokens, so the reader stylesheet reaches it.
+Figure~\ref{fig:framed} declares the origins it may frame or load from, in
+its \texttt{widget.json} and in the macro's \texttt{framedomains=} and
+\texttt{resourcedomains=} (the two join); it fetches nothing.
 \begin{figure}[ht]
 \centering
 \caption{An HTML widget that answers the bridge, drawn from the paper's tokens.}
@@ -197,11 +192,10 @@ approved and Maleficium renders it.
 Figure~\ref{fig:wave} runs a custom runtime: the waving robot from the
 author's website as a real runtime with its own \texttt{runtime.json}. It
 speaks the bridge, takes the paper's figure tokens, and reads its speech
-bubble from a greeting file; the runtime is not approved in a fresh
-checkout, so the PDF holds a placeholder where its proposed poster will go.
+bubble from a greeting file.
 \begin{figure}[ht]
 \centering
-\caption{A waving robot, a custom runtime; its poster arrives with approval.}
+\caption{A waving robot, a custom runtime.}
 \label{fig:wave}
 \interactiveruntime[runtime=wave@1, height=5cm, width=0.75\linewidth, plate=1A1233,
   id=fig-wave,
@@ -347,39 +341,38 @@ so its main argument is empty.
 \section{What each widget does}\label{sec:guide}
 \begin{description}
 \item[Model] \verb|runtime=model@1| loads a glTF model (\texttt{.glb}) for orbiting
-  and zooming. The PDF shows the poster (Figure~\ref{fig:model}). A posed
-  camera starts the live view from \verb|camera=|, with a \verb|size=| poster
-  in pixels and a \verb|background=| behind the model (Figure~\ref{fig:model-pose}).
+  and zooming (Figure~\ref{fig:model}). A posed camera starts the live view
+  from \verb|camera=|, with a \verb|size=| that shapes it and a
+  \verb|background=| behind the model (Figure~\ref{fig:model-pose}).
 \item[Video] \verb|runtime=video@1| plays a clip, with an optional remote URL
   and checksum for large files; \verb|loop=true| plays it again and
   \verb|muted=true| starts it silent (Figure~\ref{fig:video}). With
-  \verb|at=| the live view starts seconds in and the poster is that frame,
-  and \verb|remote=| with \verb|sha256=| names the hosted copy used when the
-  file does not travel with the paper (Figure~\ref{fig:video-remote}).
+  \verb|at=| the live view starts seconds in, and \verb|remote=| with
+  \verb|sha256=| names the hosted copy used when the file does not travel
+  with the paper (Figure~\ref{fig:video-remote}).
 \item[Table] \verb|runtime=table@1| reads a CSV into a sortable table. The PDF
   prints only the first \texttt{pdfrows} rows (Table~\ref{tab:results}); the
   live view starts sorted by \verb|sort=|, filtered by \verb|filter=|, showing
   the \verb|columns=| in order with the \verb|format=| each names and at most
   \verb|maxrows| rows.
 \item[Chart] \verb|runtime=chart@1| renders a Vega-Lite specification with
-  hover details, its poster at \verb|scale=| pixels per CSS pixel
-  (Figure~\ref{fig:chart}). A chart's \verb|data| source may repeat, with the
-  spec naming each file it reads (Figure~\ref{fig:chart-split}); an author
-  poster, a narrower \verb|width=| and a \verb|plate=| of its own style one
-  widget (Figure~\ref{fig:chart-styled}).
+  hover details (Figure~\ref{fig:chart}). A chart's \verb|data| source may
+  repeat, with the spec naming each file it reads
+  (Figure~\ref{fig:chart-split}); an author poster, a narrower
+  \verb|width=| and a \verb|plate=| of its own style one widget
+  (Figure~\ref{fig:chart-styled}).
 \item[Plotly] \verb|runtime=plotly@1| draws a figure saved from Python with
   Plotly's hover, in the paper's style unless \verb|template=figure|
-  (Figures~\ref{fig:plotly-tradeoff} and~\ref{fig:plotly-latency}); its
-  poster also takes \verb|scale=|.
+  (Figures~\ref{fig:plotly-tradeoff} and~\ref{fig:plotly-latency}).
 \item[HTML] \verb|\interactive| embeds a folder with an \texttt{index.html} in a
   sandboxed frame (Figure~\ref{fig:html}). One page answers the bridge, with
-  readiness, status and snapshots drawn from the paper's tokens
+  readiness and status, and draws the paper's tokens
   (Figure~\ref{fig:bridge}); another declares the origins it may frame or
   load from, in its \texttt{widget.json} with the macro's
   \verb|framedomains=| and \verb|resourcedomains=| (Figure~\ref{fig:framed}).
 \item[Custom runtime] \verb|\interactiveruntime| with a project runtime runs
-  the project's own page under the bridge: readiness, status, snapshots and
-  the paper's tokens, with its sources bound from files
+  the project's own page under the bridge: readiness, status and the
+  paper's tokens, with its sources bound from files
   (Figure~\ref{fig:wave}).
 \item[Composed widgets] A runtime lists kit modules in its
   \texttt{runtime.json} and draws with them (Figure~\ref{fig:smooth}). A
@@ -387,15 +380,14 @@ so its main argument is empty.
   (Figure~\ref{fig:kernel}). A runtime that reads no file declares no
   sources and takes an empty main argument, \verb|{}| (Figure~\ref{fig:lag}).
 \item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
-  reader in light and dark mode alike; its tokens reach every widget and the
-  posters Maleficium renders (the bridge widget's accent chip shows them).
+  reader in light and dark mode alike; its tokens reach every widget (the
+  bridge widget's accent chip shows them).
 \end{description}
 A widget's \texttt{alt=} text becomes the image description in the HTML
-view; leaving it out compiles with a warning. The app renders the PDF's picture of a
-model, chart, Plotly figure or HTML widget from the widget itself, so these carry no
-\texttt{poster=}; a video takes a \texttt{poster=} frame or an \texttt{at=}
-moment, and a widget whose poster needs an approval the checkout does not
-have yet shows a placeholder (Figures~\ref{fig:framed} and~\ref{fig:wave}).
+view; leaving it out compiles with a warning. \texttt{poster=} names the
+picture the PDF shows, and the HTML view until the widget runs
+(Figures~\ref{fig:video}, \ref{fig:chart-styled} and~\ref{fig:bridge}). A
+widget without one shows a placeholder.
 
 \bibliographystyle{plain}
 \bibliography{refs}

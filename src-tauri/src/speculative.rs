@@ -1,5 +1,5 @@
-//! Speculative loading off in every app webview that can load widget or
-//! author content: the editor window and each poster render window.
+//! Speculative loading off in the editor window, whose Article tab loads
+//! widget and author content.
 //!
 //! A preconnect, prefetch or DNS prefetch reaches the network outside any
 //! content security policy: WebKit opens a TCP connection for
@@ -8,9 +8,7 @@
 //! do.
 //!
 //! - Linux (WebKitGTK): the five features in [`SPECULATIVE`] are turned off
-//!   through the settings feature list (WebKitGTK 2.42 and later). The poster
-//!   driver (`e2e/poster-run.sh`) pins it: a widget with preconnect links to
-//!   a loopback listener renders and the listener sees no connection.
+//!   through the settings feature list (WebKitGTK 2.42 and later).
 //! - macOS (WKWebView): the flags are private API (`_features`); there is no
 //!   public switch, so nothing is set. UNVERIFIED whether WKWebView leaks.
 //! - Windows (WebView2, Chromium): Chromium did not preconnect under the

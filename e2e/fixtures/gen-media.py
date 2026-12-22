@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate the model and video fixtures of the interactive and playground papers.
+"""Regenerate the model, video and poster fixtures of the interactive and playground papers.
 
 Run from the repo root: python3 e2e/fixtures/gen-media.py
 
-Provenance: both files are generated here, with no third-party asset, and are
+Provenance: every file is generated here, with no third-party asset, and is
 dedicated to the public domain under CC0 1.0.
   models/mesh.glb  a 24-vertex colored cube as binary glTF 2.0 (about 2 KB),
                    written with the standard library only.
@@ -11,11 +11,11 @@ dedicated to the public domain under CC0 1.0.
                    `testsrc2` generator (needs ffmpeg with libx264).
   playground/figures/clip.png  frame 1 s into clip.mp4, scaled to 640x360: the
                    video's poster, a picture of the real clip.
-  media/frames.mp4, media/frames.webm  frame-indexed clips for at= posters:
-                   96x54, 30 fps, 4 s, a keyframe every 60 frames (H.264 and
-                   VP9). Frame N is flat grey in two halves, left
-                   (N mod 20)*12+8 and right floor(N/20)*12+8 (luma), so one
-                   sample per half reads N back.
+  interactive/figures/still.pdf   one hand-written page of flat shapes: a
+                   vector poster.
+  interactive/figures/still.png, still.webp  frame 1 s into clip.mp4, 160x90:
+                   the same poster in a format XeTeX takes and in one it does
+                   not (needs ffmpeg with libwebp).
 Never write these through a text tool: the bytes are binary.
 """
 import json
@@ -96,6 +96,33 @@ def cube() -> bytes:
     )
 
 
+def still_pdf() -> bytes:
+    page = b"0.94 0.93 0.91 rg 0 0 160 90 re f 0.36 0.16 0.53 rg 20 20 30 50 re f 0.17 0.47 0.84 rg 90 15 m 140 15 l 115 75 l h f"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 90] /Contents 4 0 R /Resources << >> >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(page), page),
+    ]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (i, o)
+    size = len(objects) + 1
+    table = b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"xref\n0 %d\n0000000000 65535 f \n%strailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        size, table, size, len(out))
+
+
+def frame(clip: Path, width: int, height: int, to: Path) -> None:
+    """The frame 1 s into `clip`, scaled, as the picture `to` names."""
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(clip), "-frames:v", "1",
+         "-vf", f"scale={width}:{height}:flags=lanczos", "-fflags", "+bitexact", "-flags:v", "+bitexact", str(to)],
+        check=True,
+    )
+
+
 def main() -> None:
     glb = cube()
     for t in TARGETS:
@@ -109,27 +136,15 @@ def main() -> None:
          "-movflags", "+faststart", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", str(clip)],
         check=True,
     )
-    lum = "if(lt(X\\,48)\\,mod(N\\,20)*12+8\\,floor(N/20)*12+8)"
-    src = f"color=c=black:s=96x54:r=30:d=4,format=gray,geq=lum='{lum}',format=yuv420p"
-    for name, codec in [
-        ("frames.mp4", ["-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
-                        "-crf", "10", "-movflags", "+faststart"]),
-        ("frames.webm", ["-c:v", "libvpx-vp9", "-g", "60", "-crf", "10", "-b:v", "0"]),
-    ]:
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *codec, "-map_metadata", "-1",
-             "-fflags", "+bitexact", "-flags:v", "+bitexact", str(clip.parent / name)],
-            check=True,
-        )
+    figures = TARGETS[0] / "figures"
+    (figures / "still.pdf").write_bytes(still_pdf())
+    for name in ["still.png", "still.webp"]:
+        frame(clip, 160, 90, figures / name)
     for t in TARGETS[1:]:
         (t / "media").mkdir(exist_ok=True)
         (t / "media" / "clip.mp4").write_bytes(clip.read_bytes())
         (t / "figures").mkdir(exist_ok=True)
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(t / "media" / "clip.mp4"), "-frames:v", "1",
-             "-vf", "scale=640:360:flags=lanczos", str(t / "figures" / "clip.png")],
-            check=True,
-        )
+        frame(clip, 640, 360, t / "figures" / "clip.png")
 
 
 if __name__ == "__main__":

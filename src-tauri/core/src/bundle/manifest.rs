@@ -4,7 +4,8 @@
 //! TypeScript are generated into `embed-runtime/schemas/` with the
 //! `runtime.json` and bridge `init` shapes ([`files`]).
 
-use crate::runtimes::{Capabilities, Player};
+use crate::runtimes::{Capabilities, OptionType, Player, SelectionKind};
+use crate::theme::Mode;
 use crate::widgets::{Contents, Measure, PdfLink, WidgetCsp, WidgetType};
 use maleficium_events::BundleProfile;
 use schemars::JsonSchema;
@@ -33,7 +34,7 @@ pub struct BundleManifest {
     pub paper: Paper,
     pub pdf: Pdf,
     pub theme: ThemeRecord,
-    /// In document order: page, then top to bottom.
+    /// In document order.
     pub widgets: Vec<WidgetRecord>,
     /// The video players the reader frames when a widget asks; the page's
     /// `frame-src` names them.
@@ -47,7 +48,7 @@ pub struct BundleManifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kit: Option<KitRecord>,
-    /// Every poster and source, by key.
+    /// Every source, by key.
     pub assets: BTreeMap<String, AssetRecord>,
 }
 
@@ -84,7 +85,7 @@ pub enum GeneratorName {
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// `sha256:<hex>` over the project's source files (those a source zip
-    /// holds: no hidden names, poster cache or compile outputs), each as
+    /// holds: no hidden names or compile outputs), each as
     /// `<path>\0<sha256 hex>\n` with `/` separators in path order, then
     /// `profile\0<profile>\nmain\0<main_rel>\n`: a host compares it to tell
     /// whether a frozen export still matches its source.
@@ -162,9 +163,6 @@ pub struct WidgetRecord {
     /// first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kit: Vec<String>,
-    pub page: u32,
-    /// `[x0, y0, x1, y1]` in PDF user units, origin bottom-left.
-    pub rect: [f64; 4],
     /// The LaTeX `\label` of the enclosing float.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -173,8 +171,6 @@ pub struct WidgetRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub figure: Option<String>,
-    /// The poster's asset key.
-    pub poster: String,
     /// The text alternative, empty when the author gave none.
     pub alt: String,
     /// The runtime's inputs by role: asset keys.
@@ -241,7 +237,7 @@ pub struct KitModuleRecord {
     pub path: Option<String>,
 }
 
-/// A poster or source: where its bytes are, and what they are (its
+/// A source: where its bytes are, and what they are (its
 /// sha256, size, mime type and the project-relative path it came from).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
@@ -252,18 +248,14 @@ pub enum AssetRecord {
         sha256: String,
         bytes: u64,
         mime: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        source: Option<String>,
+        source: String,
     },
     /// Base64 in the page's `#mfw-assets` island, under its sha256.
     Inline {
         sha256: String,
         bytes: u64,
         mime: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        source: Option<String>,
+        source: String,
     },
     /// Fetched by the runtime from its https url.
     Remote {
@@ -271,10 +263,94 @@ pub enum AssetRecord {
         sha256: String,
         bytes: u64,
         mime: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
-        source: Option<String>,
+        source: String,
     },
+}
+
+/// The bridge `init` message (docs/RUNTIMES.md, Bridge messages): what a
+/// widget frame gets once it sends `ready`. The reader page sends it in
+/// protocol 1, with each source's bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BridgeInit {
+    #[serde(rename = "type")]
+    pub kind: InitType,
+    #[ts(type = "1 | 2")]
+    pub protocol: u8,
+    pub widget_id: String,
+    pub runtime: String,
+    pub alt: String,
+    /// The runtime's options, typed and defaulted.
+    #[ts(type = "Record<string, unknown>")]
+    pub options: Map<String, Value>,
+    pub theme: InitTheme,
+    /// Each source by role.
+    pub sources: BTreeMap<String, SourceMeta>,
+    /// Protocol 2: the document params the widget binds, by local name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub params: Option<BTreeMap<String, BoundParam>>,
+    /// Protocol 2: the document selections the widget binds, by local name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selections: Option<BTreeMap<String, BoundSelection>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub enum InitType {
+    #[serde(rename = "init")]
+    Init,
+}
+
+/// The colour mode a widget renders in and its theme's tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct InitTheme {
+    pub mode: Mode,
+    pub tokens: BTreeMap<String, String>,
+}
+
+/// One source as `init` names it; its bytes travel beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SourceMeta {
+    pub name: String,
+    pub mime: String,
+    pub sha256: String,
+}
+
+/// One document param as a widget binds it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BoundParam {
+    #[ts(type = "string | number | boolean")]
+    pub value: Value,
+    /// Whether this widget owns the param and may set it.
+    pub writable: bool,
+    #[serde(rename = "type")]
+    pub kind: OptionType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub minimum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub maximum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step: Option<f64>,
+    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub choices: Option<Vec<String>>,
+}
+
+/// One document selection as a widget binds it: a set of keys, a
+/// `[low, high]` range, or null when nothing is selected.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BoundSelection {
+    pub kind: SelectionKind,
+    #[ts(type = "(string | number)[] | null")]
+    pub value: Value,
 }
 
 #[cfg(test)]
@@ -285,7 +361,6 @@ mod tests {
     /// the bundle manifest, `runtime.json` and the bridge `init` message, and
     /// the TypeScript of the manifest and `init` with every type they use.
     fn files() -> Vec<(&'static str, String)> {
-        use crate::widgets::poster::BridgeInit;
         const NOTE: &str = "Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test";
         let schema = |mut s: schemars::Schema| {
             s.insert("$comment".into(), NOTE.into());

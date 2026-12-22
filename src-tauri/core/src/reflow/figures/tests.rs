@@ -39,7 +39,7 @@ fn img(graphic: &str) -> String {
 }
 
 fn single(html: &str, root: &Path, opts: &Options) -> Embedded {
-    embed(html, root, &Mode::SingleFile, opts).unwrap()
+    embed(html, root, root, &Mode::SingleFile, opts).unwrap()
 }
 
 fn src_of(html: &str) -> String {
@@ -251,10 +251,10 @@ fn a_missing_file_is_a_placeholder_and_a_warning() {
 #[test]
 fn paths_out_of_the_root_are_rejected_even_when_the_file_exists() {
     let (root, other) = project("escapes");
-    write(&root, "a/b.png", PNG);
+    fs::create_dir_all(root.join("figs")).unwrap();
     write(&other, "out.png", PNG);
     let abs = other.join("out.png").to_string_lossy().into_owned();
-    // Absolute paths; `..`, even when it stays inside; empty and NUL.
+    // Absolute paths; `..` past the root, a file there or not; empty and NUL.
     for raw in [
         abs.as_str(),
         "/etc/passwd",
@@ -262,9 +262,8 @@ fn paths_out_of_the_root_are_rejected_even_when_the_file_exists() {
         "C:\\x.png",
         "C:/x.png",
         "../other/out.png",
-        "a/../a/b.png",
-        "a/..\\a/b.png",
         "figs/../../other/out.png",
+        "../other/gone.png",
         "..",
         "",
         "a\0b.png",
@@ -273,6 +272,41 @@ fn paths_out_of_the_root_are_rejected_even_when_the_file_exists() {
         assert_placeholder(&e);
         assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
     }
+}
+
+#[test]
+fn paths_start_from_the_main_files_folder_and_may_climb_to_the_root() {
+    let (root, other) = project("climb");
+    write(&root, "figures/a.png", PNG);
+    write(&root, "a.png", JPG);
+    write(&other, "out.png", PNG);
+    let paper = root.join("paper");
+    fs::create_dir_all(&paper).unwrap();
+    let from_paper = |raw: &str, paths: &[&str]| {
+        let opts = Options {
+            graphics_paths: paths.iter().map(|p| p.to_string()).collect(),
+        };
+        embed(&img(raw), &root, &paper, &Mode::SingleFile, &opts).unwrap()
+    };
+    for (raw, paths, kind) in [
+        ("../figures/a.png", &[][..], "png"),
+        ("../figures/a", &[], "png"),
+        ("../a.png", &[], "jpeg"),
+        ("a.png", &["../figures/"], "png"),
+        // Past the root from one folder, inside it from the next.
+        ("../../a.png", &["../figures/deep/"], "jpeg"),
+    ] {
+        fs::create_dir_all(root.join("figures/deep")).unwrap();
+        let e = from_paper(raw, paths);
+        assert!(e.warnings.is_empty(), "{raw}: {:?}", e.warnings);
+        let src = src_of(&e.html);
+        assert!(src.starts_with(&format!("data:image/{kind}")), "{raw}");
+    }
+    let e = from_paper("../../other/out.png", &[]);
+    assert_placeholder(&e);
+    assert_eq!(only_warning(&e).reason, FigureReason::Escapes);
+    let e = from_paper("a.png", &[]);
+    assert_eq!(only_warning(&e).reason, FigureReason::Missing);
 }
 
 #[cfg(unix)]
@@ -286,7 +320,8 @@ fn a_symlink_leaving_the_root_is_rejected() {
     symlink(other.join("dir"), root.join("linkdir")).unwrap();
     // A link to a file, a path through a linked directory, and a dangling link
     // are all kept out (the dangling one reads as missing).
-    for raw in ["link.png", "linkdir/inner.png", "link"] {
+    fs::create_dir_all(root.join("figs")).unwrap();
+    for raw in ["link.png", "linkdir/inner.png", "link", "figs/../link.png"] {
         let e = single(&img(raw), &root, &Options::default());
         assert_placeholder(&e);
         assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
@@ -377,6 +412,7 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     let e = embed(
         &html,
         &root,
+        &root,
         &Mode::Folder { dir: out.clone() },
         &Options::default(),
     )
@@ -416,6 +452,7 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     let again = embed(
         &html,
         &root,
+        &root,
         &Mode::Folder { dir: out },
         &Options::default(),
     )
@@ -435,6 +472,7 @@ fn the_figure_file_names_do_not_come_from_the_author() {
     write(&root, name, PNG);
     let e = embed(
         &img(name),
+        &root,
         &root,
         &Mode::Folder { dir: out },
         &Options::default(),
@@ -461,22 +499,10 @@ fn a_hostile_file_name_cannot_break_out_of_the_placeholder_markup() {
 #[test]
 fn an_unusable_root_is_an_error() {
     let (root, _) = project("badroot");
-    assert!(
-        embed(
-            "",
-            &root.join("nope"),
-            &Mode::SingleFile,
-            &Options::default()
-        )
-        .is_err()
-    );
-    assert!(
-        embed(
-            "",
-            Path::new("relative"),
-            &Mode::SingleFile,
-            &Options::default()
-        )
-        .is_err()
-    );
+    let gone = root.join("nope");
+    let relative = Path::new("relative");
+    for (root, main_dir) in [(&*gone, &*root), (relative, &root), (&root, &gone)] {
+        let e = embed("", root, main_dir, &Mode::SingleFile, &Options::default());
+        assert!(e.is_err(), "{} {}", root.display(), main_dir.display());
+    }
 }

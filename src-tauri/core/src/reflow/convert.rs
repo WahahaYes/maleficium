@@ -23,7 +23,6 @@ use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::{Core, EngineCfg};
 
 use std::ffi::OsString;
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,14 +118,13 @@ fn convert_within(
             {
                 reason = Some(why.trim().to_string());
             }
-            ControlFlow::Continue(())
         },
     );
     let status = match ended {
         Ended::Exited(s) if s.success() => JobStatus::Success,
         Ended::Exited(_) => JobStatus::Failed,
         Ended::TimedOut => JobStatus::TimedOut,
-        Ended::Cancelled | Ended::Stopped => JobStatus::Cancelled,
+        Ended::Cancelled => JobStatus::Cancelled,
         Ended::SpawnFailed(e) => return failed(e),
         Ended::Updated(_) => return failed(String::from(proc::UPDATED)),
     };
@@ -417,7 +415,6 @@ mod tests {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
             },
-            poster_exe: None,
         });
         let paper = work(name);
         std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();

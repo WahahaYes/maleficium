@@ -4,8 +4,7 @@
 //! spawn ([`Identity`]).
 
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::ops::ControlFlow;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -27,7 +26,7 @@ const QUEUE: usize = 1024;
 /// Run before a spawn: the file that changed since start, if any.
 pub type Precheck = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
-/// One child to run.
+/// One child to run, with no stdin.
 #[derive(Clone)]
 pub struct ChildSpec {
     pub program: PathBuf,
@@ -35,9 +34,6 @@ pub struct ChildSpec {
     /// Added to the inherited environment.
     pub env: Vec<(OsString, OsString)>,
     pub cwd: PathBuf,
-    /// Written to the child's stdin, which is then closed; `None` gives
-    /// it no stdin.
-    pub stdin: Option<Vec<u8>>,
     pub precheck: Option<Precheck>,
 }
 
@@ -49,7 +45,6 @@ impl ChildSpec {
             args: Vec::new(),
             env: Vec::new(),
             cwd: cwd.into(),
-            stdin: None,
             precheck: None,
         }
     }
@@ -63,8 +58,6 @@ pub enum Ended {
     TimedOut,
     /// Killed on cancel, or cancelled before it started.
     Cancelled,
-    /// Killed because `on_line` had what it needed and broke.
-    Stopped,
     SpawnFailed(String),
     /// The precheck found this file changed: nothing was spawned.
     Updated(PathBuf),
@@ -95,15 +88,14 @@ impl CancelToken {
 }
 
 /// Run `spec` until it exits, `deadline` passes or `cancel` fires, giving
-/// each output line to `on_line` on this thread until it breaks. A timeout,
-/// cancel or break kills the child's whole tree; readers then get
-/// [`READER_GRACE`] to drain and are left behind if something outside the
-/// tree still holds the pipes.
+/// each output line to `on_line` on this thread. A timeout or cancel kills
+/// the child's whole tree; readers then get [`READER_GRACE`] to drain and are
+/// left behind if something outside the tree still holds the pipes.
 pub fn run(
     spec: &ChildSpec,
     deadline: Duration,
     cancel: &CancelToken,
-    on_line: &mut dyn FnMut(Stream, &str) -> ControlFlow<()>,
+    on_line: &mut dyn FnMut(Stream, &str),
 ) -> Ended {
     if cancel.is_cancelled() {
         return Ended::Cancelled;
@@ -117,14 +109,7 @@ pub fn run(
     };
     let start = Instant::now();
     let lines = readers(&mut child);
-    if let (Some(bytes), Some(mut stdin)) = (spec.stdin.clone(), child.stdin.take()) {
-        std::thread::spawn(move || {
-            // necro-allow rust/swallowed-error: a failed write means the child exited or closed stdin; its exit status says what happened
-            let _ = stdin.write_all(&bytes);
-        });
-    }
     let mut open = true;
-    let mut stopped = false;
     let killed = loop {
         // Deliver lines until this tick ends, then check.
         let tick = Instant::now() + POLL;
@@ -138,19 +123,10 @@ pub fn run(
                 break;
             }
             match lines.recv_timeout(left) {
-                Ok((stream, line)) => {
-                    if on_line(stream, &line).is_break() {
-                        stopped = true;
-                        break;
-                    }
-                }
+                Ok((stream, line)) => on_line(stream, &line),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => open = false,
             }
-        }
-        if stopped {
-            tree.kill(&mut child);
-            break Some(Ended::Stopped);
         }
         match tree.exited(&mut child) {
             Ok(true) => break None,
@@ -173,11 +149,8 @@ pub fn run(
         }
     };
     if let Some(ended) = killed {
-        // After a break the caller wants no more lines; otherwise readers
-        // still open after the grace are left behind.
-        if !stopped {
-            drain(&lines, on_line);
-        }
+        // Readers still open after the grace are left behind.
+        drain(&lines, on_line);
         return ended;
     }
     if !drain(&lines, on_line) {
@@ -190,12 +163,9 @@ pub fn run(
     }
 }
 
-/// Deliver lines until both readers finish, the grace runs out or `on_line`
-/// breaks; whether the readers finished.
-fn drain(
-    lines: &Receiver<(Stream, String)>,
-    on_line: &mut dyn FnMut(Stream, &str) -> ControlFlow<()>,
-) -> bool {
+/// Deliver lines until both readers finish or the grace runs out; whether
+/// the readers finished.
+fn drain(lines: &Receiver<(Stream, String)>, on_line: &mut dyn FnMut(Stream, &str)) -> bool {
     let until = Instant::now() + READER_GRACE;
     loop {
         let left = until.saturating_duration_since(Instant::now());
@@ -204,11 +174,7 @@ fn drain(
             return false;
         }
         match lines.recv_timeout(left) {
-            Ok((s, l)) => {
-                if on_line(s, &l).is_break() {
-                    return false;
-                }
-            }
+            Ok((s, l)) => on_line(s, &l),
             Err(RecvTimeoutError::Disconnected) => return true,
             Err(RecvTimeoutError::Timeout) => return false,
         }
@@ -252,11 +218,7 @@ fn spawn(spec: &ChildSpec) -> Result<(Child, Tree), String> {
     cmd.args(&spec.args)
         .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&spec.cwd)
-        .stdin(if spec.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     Tree::spawn(cmd, &spec.program)
