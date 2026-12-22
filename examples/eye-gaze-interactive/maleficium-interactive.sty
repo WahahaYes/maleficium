@@ -294,15 +294,18 @@
     \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
     \text_declare_purify_equivalent:Nn \TeX { TeX }
     \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
-    % The symbols LaTeX defines for both text and math.
-    \text_declare_purify_equivalent:Nn \dots { \textellipsis }
-    \text_declare_purify_equivalent:Nn \ldots { \textellipsis }
-    \text_declare_purify_equivalent:Nn \copyright { \textcopyright }
-    \text_declare_purify_equivalent:Nn \pounds { \textsterling }
-    \text_declare_purify_equivalent:Nn \S { \textsection }
-    \text_declare_purify_equivalent:Nn \P { \textparagraph }
-    \text_declare_purify_equivalent:Nn \dag { \textdagger }
-    \text_declare_purify_equivalent:Nn \ddag { \textdaggerdbl }
+    % The symbols LaTeX defines for both text and math, and babel's quotes.
+    \keyval_parse:NNn \use_none:n \text_declare_purify_equivalent:Nn
+      {
+        \dots = \textellipsis, \ldots = \textellipsis,
+        \copyright = \textcopyright, \pounds = \textsterling,
+        \S = \textsection, \P = \textparagraph,
+        \dag = \textdagger, \ddag = \textdaggerdbl,
+        \glqq = \quotedblbase, \grqq = \textquotedblleft,
+        \glq = \quotesinglbase, \grq = \textquoteleft,
+        \flqq = \guillemotleft, \frqq = \guillemotright,
+        \flq = \guilsinglleft, \frq = \guilsinglright
+      }
   \exp_args:NNNx \group_end:
   \str_set:Nn #1 { \text_purify:n {#2} }
   \regex_replace_all:nnN { \\([A-Za-z]+)\  }
