@@ -57,7 +57,7 @@ claude mcp add maleficium -- /usr/bin/maleficium --mcp
 
 The server uses the same core as the editor: compile with structured diagnostics, outline, search, references, SyncTeX jumps, cross-file replace with preview and undo, export, and file operations, all scoped to the project folders the agent grants. Agents write text with their own file tools.
 
-It sees which project your open app window holds, so an agent can join the folder you're in. It can ask the window to open another project, which happens only when you click Open. While the app is open, its preview reloads whenever the agent compiles.
+While the app is open, its preview reloads whenever the agent compiles.
 
 ## One-shot export command
 
