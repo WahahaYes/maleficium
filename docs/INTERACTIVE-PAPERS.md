@@ -26,7 +26,7 @@ Give each `alt=` text, its text alternative in the exported page; a widget witho
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
-**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. The page runs with no `eval` or `new Function`, so a library that compiles code at run time will not work. Anything from another site needs its origin declared (see [Declared origins](#declared-origins)). A YouTube or Vimeo player will not play inside your page: use `youtube@1`, or a runtime that declares players ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
+**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. What the page loads from other sites works in the exported page and not in the app's Article tab ([What a widget may load](#what-a-widget-may-load)). A YouTube or Vimeo player will not play inside your page: use `youtube@1`, or a runtime that declares players ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
 
 ## Posters
 
@@ -36,22 +36,13 @@ The path starts from the main file's folder, and `\graphicspath` does not apply 
 
 A widget with no `poster=`, or one whose file is missing or in another format, shows a box labelled "Interactive figure" in the PDF and on the page. The compile and the export each warn once about it, the compile on the widget's line of the source, and neither stops.
 
-## Approving your own widgets
+## What a widget may load
 
-A custom runtime, your own HTML folder included, is code, so it runs in the app only after you approve its exact content in **View > Widgets**. Any edit asks again. While any wait, the status bar shows how many; click the count to open the panel. An agent cannot approve.
+A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-Auto-approval is a per-project setting, off by default. It approves changes to a runtime you approved before. It never approves a runtime's first run or a new origin.
+**In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
 
-### Declared origins
-
-Your own HTML folder may declare `https` origins it frames (`framedomains=`) or loads images, scripts, styles, fonts and media from (`resourcedomains=`), in the macro or as `frameDomains` and `resourceDomains` in the folder's `widget.json`; the lists are merged. `connectDomains` is declared in `widget.json` only. A custom runtime declares the same three lists as `origins` in its `runtime.json` ([RUNTIMES.md](RUNTIMES.md)). A YouTube or Vimeo player is not one of these: it will not play inside a widget's frame ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)).
-
-- **It covers one runtime.** The origins go into the content security policy of that runtime's widgets; no other widget in the bundle can use them. Chromium, Firefox and WebKit enforce this.
-- **Resource and connect origins work only in a folder bundle.** In a single-file bundle each widget runs inside the reader page and is held to its policy too, which allows declared frame origins and nothing else from outside. Export the folder profile, or put the files in the widget's folder.
-- **The origins are part of the approval.** View > Widgets shows them, and changing them asks for approval again. Auto-approval never approves an origin the last approval did not include.
-- **One approval per folder.** If two documents use the same folder with different macro origins, approving one leaves the other unapproved. Give each its own copy, or declare the origins in `widget.json`.
-- **Accepted origins** are `https://`, a lowercase host name or IPv4 address, and an optional port, such as `https://media.example.org:8443`. Other schemes, wildcards, CSP keywords, paths, queries, credentials, uppercase hosts, trailing dots and bad ports are refused.
-- **Policies are not egress-proof.** A content security policy limits what a page may load, not every connection the browser opens (preconnects, prerenders, blocked frames). Inside the app, on Linux, the editor window turns speculative loading off; on macOS and Windows the webview offers no setting for it.
+**In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there. Check a widget that needs them with **File > Preview in Browser**.
 
 ## Preview and export
 
@@ -78,7 +69,7 @@ An exported bundle is a static site. Upload the folder, or the one file, and let
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
 - A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
-- The bundle's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
+- A folder's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title; a single file has none. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 
 A format bump never moves those anchors, changes the mode attribute, lets the reader's rules out of `<main>` or takes `<main>`'s box back from the host. The rest of the reader's markup and classes may change between format versions.
 
@@ -109,6 +100,5 @@ The theme tokens on those two selectors also reach every widget. For example, `-
 ## Limits
 
 - Interactive papers are tested on Linux.
-- Preview in Browser and exported bundles run every widget without asking. Approval gates code inside the app only.
-- A bundle's content security policy limits what widgets load, not every connection a browser makes ([details](#declared-origins)).
-- In a single-file bundle, a widget can use only its declared frame origins ([details](#declared-origins)).
+- Preview in Browser runs a paper's widgets with the network, whoever wrote them.
+- On macOS and Windows a widget in the Article tab may still make the webview look up or connect to a host it names, for example with a preconnect. No request is sent. The webview has no setting to turn this off, as the Linux one has.

@@ -66,7 +66,7 @@ Your paper still compiles to a normal PDF, and Maleficium can also export it as 
 2. Use its macros: `\interactiveruntime[runtime=model@1]` (or `chart@1`, `table@1`, `video@1`, or a runtime of your own) and `\interactive` for a folder of your own HTML. Give each a `poster=`, the picture the PDF shows.
 3. **File > Preview in Browser**, or **File > Export Paper Bundle**.
 
-Posters, widget approval, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
+Posters, what a widget may load, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
 
 ## Use with an AI agent
 

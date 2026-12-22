@@ -5,10 +5,10 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 ## What stays on your machine
 
 - Your projects stay in your own folders. The app never writes build files, history, or logs into them.
-- Everything else the app keeps lives in your system's app-data and cache folders, outside your projects: build outputs, revision history, the trash, the structured event log (rotated, so only recent lines remain), widget approvals, widget runtimes, and the browser-preview copy of a paper bundle.
+- Everything else the app keeps lives in your system's app-data and cache folders, outside your projects: build outputs, revision history, the trash, the structured event log (rotated, so only recent lines remain), and the browser-preview copy of a paper bundle.
 - Those folders are named after the app id, `io.github.wahahayes.maleficium`:
 
-  | OS | App data (history, logs, approvals) | Cache (TeX support files, build outputs) |
+  | OS | App data (history, logs) | Cache (TeX support files, build outputs) |
   | --- | --- | --- |
   | Linux | `~/.local/share/<app id>` (or `$XDG_DATA_HOME`) | `~/.cache/<app id>` (or `$XDG_CACHE_HOME`) |
   | macOS | `~/Library/Application Support/<app id>` | `~/Library/Caches/<app id>` |
@@ -22,14 +22,13 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 
 The only network traffic the app makes is the bundled Tectonic engine downloading TeX support files it has not cached: on the first compile, and later only to fill cache gaps while the machine is online. After that everything works offline.
 
-Preview in Browser and exported paper bundles open in a browser, outside the app, where a widget can load from the `https` origins it declares ([details](docs/VIDEO-EMBEDS.md)).
+A paper's widgets are code its author wrote. In the app's Article tab they have no network. Preview in Browser and exported paper bundles open in a browser, outside the app, where a widget may load from any site and send it what the widget holds; a site it contacts sees the reader's IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)).
 
 ## The MCP server
 
 - It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
 - It works only inside the project folders its agent grants for the session, and refuses paths that escape them. It also reads which project and files your open app windows hold (the file above). It can ask a window to open a project folder, but nothing opens unless you click Open.
 - Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and installing a validated widget runtime as `runtimes/<name>@<major>/`. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project. To validate or install a widget runtime it reads the draft from an absolute folder the agent names; installing copies it into the project's `runtimes/`.
-- It cannot approve a widget for you.
 - Every tool call is appended to the same event log, marked as the agent's, so the log shows what the agent did.
 
 Questions about this policy: open an issue on the Maleficium repository.

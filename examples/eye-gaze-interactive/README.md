@@ -19,8 +19,8 @@ The only changes to the source are the `\usepackage{maleficium-interactive}` blo
 
 ## Open it
 
-1. Open this folder in Maleficium and compile `main.tex`. The PDF needs no approval.
-2. In View > Widgets, approve the html widget and allow the two custom runtimes. Until you do, the reader shows their posters.
+1. Open this folder in Maleficium and compile `main.tex`.
+2. The Article tab shows the paper with its four figures live.
 3. File > Preview in Browser shows the reader. File > Export Paper Bundle saves it as a folder for web hosting or as one file.
 
 ## Where the numbers come from

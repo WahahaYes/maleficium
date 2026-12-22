@@ -6,7 +6,7 @@ Working samples live in `embed-runtime/samples/`. Read them alongside this guide
 
 ## Folder layout
 
-Export reads the project copy at `runtimes/<name>@<major>/`. A draft can sit in any folder until it is installed there (see [Authoring flow](#authoring-flow-write-validate-install-approve-export)).
+Export reads the project copy at `runtimes/<name>@<major>/`. A draft can sit in any folder until it is installed there (see [Authoring flow](#authoring-flow-write-validate-install-export)).
 
 ```
 runtimes/caption-overlay@1/
@@ -18,26 +18,24 @@ runtimes/caption-overlay@1/
   README.md, LICENSE  optional
 ```
 
-The package holds regular files only, no symlinks. File-count and size limits are `MAX_FILES` and `MAX_BYTES` in `src-tauri/core/src/widget_approval.rs`.
+The package holds regular files only, no symlinks. File-count and size limits are `MAX_FILES` and `MAX_BYTES` in `src-tauri/core/src/runtimes.rs`.
 
-Metadata is carried for review but never exported into the page: `runtime.json`, `samples/`, `README.md` and `LICENSE`. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a `sandbox="allow-scripts"` frame with no `eval`, no storage, no workers, no module `import`, and no network beyond the origins the runtime declares (`origins`, below).
+`runtime.json`, `samples/` and `README.md` are not exported, and `LICENSE` goes into a comment. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a sandboxed frame with no origin of its own, so it has no storage and cannot reach the page around it. None of the package's files are beside it: code cannot `fetch` or `import` them while it runs. What it may load from other sites is in [INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md#what-a-widget-may-load).
 
 ## HTML folders
 
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and the reader shows it once its frame has loaded.
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. It is exported as a package is, by that ref. It need not answer the bridge: the reader shows it once its frame has loaded.
 
 ## runtime.json
 
 The manifest names the runtime, the source files it accepts, its options, and what else it uses. Built-ins and packages share one manifest. Unknown fields are refused. The parser and its checks (name shape, reserved option keys, option and param rules) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`); its JSON Schema, generated from that code, is [`embed-runtime/schemas/runtime.schema.json`](../embed-runtime/schemas/runtime.schema.json). The fields:
 
-- `name`: matches the folder before `@`. `version`: free text, shown in review.
-- `title`, `description`, `authors`, and an optional `license`, free text, shown in review and in the exported page's licence block.
+- `name`: matches the folder before `@`. `version`: free text.
+- `title`, `description`, `authors`, and an optional `license`: free text.
 - `sources`: the roles the widget binds files to. Each role is `{required, primary?, description?}` and takes a file of any kind. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
 - `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `remote`, `sha256`). Four keys mean the same for every runtime, and the app checks their shape: `camera` (a string: 16 numbers, or `pos=x y z target=x y z up=x y z`), `size` (a string, `WxH`), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
 - `capabilities`: optional, `{players?}`. `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
-- `origins`: optional, `{frameDomains, resourceDomains, connectDomains}`, the `https` origins the runtime's frame may embed, load images, scripts, styles, fonts and media from, and fetch from; the same shape and checks as an html folder's `widget.json` `csp`. They go into its widgets' policy only and are part of what the user approves: a runtime that declares an origin its approval did not cover always asks the user again, even with auto-approval on.
-
-- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. Modules come from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
+- `kit`: `{"version": "m-kit@1", "modules": [...]}`, the shared widget kit the runtime runs on. One pin covers every module. In a folder export such a widget runs under the page's own policy, with no network and no `eval`. Modules come from `KIT_MODULES`, one per file under `embed-runtime/src/kit/` (documented in `docs/KIT.md`).
 - `params`: the values the widget draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. The runtime starts each at its `default`; the host checks the declaration and sends nothing for it.
 - `selections`: the selections the widget's own controls make, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. The host checks the declaration and sends nothing for it.
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
@@ -114,7 +112,7 @@ The main argument fills the primary role, `image`, so `sources=` does not name i
 
 ## WebAssembly
 
-Every widget may compile WebAssembly: the one widget policy carries `'wasm-unsafe-eval'` in `script-src`, and nothing in the manifest declares it. Approving a runtime vouches for its WebAssembly as for the rest of its code. `embed-runtime/samples/wasm-sum@1/` sums a CSV with an embedded module.
+Every widget may compile WebAssembly, and nothing in the manifest declares it. `embed-runtime/samples/wasm-sum@1/` sums a CSV with an embedded module.
 
 ## Extending a built-in
 
@@ -126,14 +124,13 @@ The parts are the extension points. Each runs in order and they share only globa
 - `model@1`: `viewer.js`, the whole viewer.
 - `plotly@1`: `main.js`, the whole runtime.
 
-`embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. Approval and export cover the layered result, so an app update that changes the built-in asks for approval again.
+`embed-runtime/samples/chart-tip@1/` is the worked example: chart@1 with only its `tooltip.js` replaced. An app update that changes the built-in changes the package's widget too.
 
-## Authoring flow: write, validate, install, approve, export
+## Authoring flow: write, validate, install, export
 
-An agent drafts and installs the package through the app's MCP tools. Approval is the user's alone.
+An agent drafts and installs the package through the app's MCP tools.
 
 1. **Write.** Start a draft in any folder: copy caption-overlay for a plain package, or write a `runtime.json` with `"extends": "chart@1"` (or `model@1`, `plotly@1`) which validates untouched since every part and field is the built-in's until you replace one ([Extending a built-in](#extending-a-built-in)). A package on the kit pins `m-kit@1` with the [kit modules](KIT.md) it uses. `describe` with `cluster: runtime_read` returns this document, the kit's API and the sources of the worked examples series@1 and chart-tip@1, and with `cluster: widget` the paper side ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md)), so an agent with only the MCP tools has the whole reference.
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest, or why the package does not pass, for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
-3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to approve it in View > Widgets. A first install always needs this.
-4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers an update to an approved runtime that declares no new origin. Approval controls what runs inside the app, in the Article tab.
-5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy. Only a revoked, invalid or missing runtime exports as its poster, with a warning.
+3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true.
+4. **Export.** The runtime runs live in the export, and in the app's Article tab without a network. An invalid or missing one shows its poster, with a warning.
