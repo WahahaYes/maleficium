@@ -129,8 +129,8 @@ jobs:
               - 'e2e/article-frame-run.mjs'
               - '.github/workflows/build.yml'
               - '.github/actions/**'
-            # The interactive-papers suites: everything src covers, plus the
-            # suites themselves, their fixture and the browser driver's pin.
+            # scripts/ci-e2e.sh: everything src covers, plus the suites
+            # themselves and their fixture.
             e2e:
               - 'src/**'
               - 'src-tauri/**'
@@ -410,8 +410,7 @@ jobs:
           path: ${{ runner.temp }}/smoke-logs/*.log
           if-no-files-found: ignore
 
-  # make test-papers (e2e/README.md). No app build: the bundles carry poster
-  # placeholders, and the app tier checks posters at phase ends.
+  # make test-papers (e2e/README.md). No app build.
   papers:
     needs: [changes, engine]
     if: (needs.changes.outputs.papers == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
@@ -469,9 +468,8 @@ jobs:
           path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
           key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
 
-  # The interactive-papers suites (e2e/README.md), as scripts/ci-e2e.sh lists
-  # and runs them, locally too. Linux only, in a debug build (the poster run
-  # needs the debug-only hanging runtime).
+  # The e2e suites (e2e/README.md), as scripts/ci-e2e.sh lists and runs them,
+  # locally too. Linux only, in a debug build of the CLI, with no display.
   e2e:
     needs: [changes, engine, lint]
     if: (needs.changes.outputs.e2e == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
@@ -482,18 +480,12 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The engine and a debug app build crowd the runner's free disk; drop
-      # toolchains this job never uses.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-      # Xvfb for the poster run's display and Mesa's software GL for the
-      # posters WebKitGTK renders (only recommended by it). The engine is
-      # fetched after setup, before any cargo build (tauri-build's
-      # externalBin needs it); ci-e2e.sh passes it to the suites as
-      # MFW_ENGINE.
+      # Core and the CLI link no system libraries. The engine is fetched after
+      # setup; ci-e2e.sh passes it to the suites as MFW_ENGINE.
       - uses: ./.github/actions/setup
         with:
-          with-python: 'true'
+          with-system-deps: 'false'
+          with-npm: 'false'
           save: ${{ needs.changes.outputs.save }}
           # The Linux app job's entry, restore-only. It holds clippy
           # metadata, not debug builds, so this job's cargo build starts
@@ -503,13 +495,6 @@ jobs:
       - uses: ./.github/actions/fetch-engine
         with:
           engine: ${{ toJSON(needs.engine.outputs) }}
-      # The display helpers and the GStreamer codecs the poster child's
-      # WebKit decodes video with install uncached: routing them through
-      # the setup action's cached apt install would mint a second full apt
-      # cache copy keyed on the longer package list. The setup step above
-      # already ran apt-get update, so this resolves without another one.
-      - name: E2E-only system packages (uncached)
-        run: sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
       - name: TeX bundle key
         id: bundle-key
         run: |
@@ -524,7 +509,7 @@ jobs:
           path: ~/.cache/io.github.wahahayes.maleficium/maleficium-tectonic/${{ steps.bundle-key.outputs.digest }}
           key: tex-bundle-${{ steps.bundle-key.outputs.tectonic }}-${{ steps.bundle-key.outputs.digest }}
           restore-keys: tex-bundle-
-      - name: Interactive-papers suites
+      - name: E2E suites
         env:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
         run: sh scripts/ci-e2e.sh

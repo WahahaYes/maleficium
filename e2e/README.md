@@ -10,7 +10,7 @@ Each script's header comment or docstring says what it proves, what it needs, an
 
 Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `make fetch-engine` to have run.
 
-`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`src-tauri/core/tests/papers.rs`, bundles in `target/papers-bundles/`), with the sample runtimes installed, runs `reader-run.mjs` and `wasm-cells.mjs` over them and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's bundle (`fixtures/playground/`), then `papers-run.py --brief`.
+`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`src-tauri/core/tests/papers.rs`, bundles in `target/papers-bundles/`), with the sample runtimes installed, runs `reader-run.mjs` and `wasm-cells.mjs` over them and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's pages (`fixtures/playground/`), then `papers-run.py --brief`. Beside each paper's two exports it writes `article.html`, the page the app's Article tab loads.
 
 ## Display
 
@@ -20,7 +20,7 @@ The browser suites run headless, but headless Firefox has no WebGL without a dis
 
 ## In CI
 
-The `e2e` job in `.github/workflows/build.yml` runs the interactive-papers suites on Linux through `scripts/ci-e2e.sh`. That script's header lists the suites, what they need, and how to run one locally. It works the same way locally once `make fetch-engine` has run. Other jobs in `build.yml` run further harnesses; read it for which.
+The `e2e` job in `.github/workflows/build.yml` runs `scripts/ci-e2e.sh` on Linux. That script lists its suites, and its header says what they need and how to run one locally. It works the same way locally once `make fetch-engine` has run. Other jobs in `build.yml` run further harnesses; read it for which.
 
 ## Reading the app's event log
 

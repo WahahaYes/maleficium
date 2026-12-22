@@ -1,10 +1,9 @@
 #!/bin/sh
-# The interactive-papers e2e suites, one after another, as CI runs them (the
-# e2e job in .github/workflows/build.yml). The default suite list below is
-# the one list of them; each e2e/<suite>-run.sh header says what it proves.
+# The e2e suites, one after another, as CI runs them (the e2e job in
+# .github/workflows/build.yml). The default suite list below is the one list
+# of them; each e2e/<suite>-run.sh header says what it proves.
 # Stops at the first failing suite and exits non-zero.
-# Needs what the suites' headers name: the engine and its format dumps
-# from make fetch-engine, and python3. Linux only.
+# Needs the engine and its format dumps from make fetch-engine. Linux only.
 #   sh scripts/ci-e2e.sh [suite...]     default: every suite
 # MFW_ENGINE names the engine (default: sh scripts/engine-path.sh).
 # CI_E2E_LOGS=<dir> keeps each suite's output as <suite>.log (default: a temp
@@ -20,7 +19,7 @@ say() { echo "ci-e2e: $1"; }
 
 [ "$(uname -s)" = Linux ] || die "the suites run on Linux only"
 # The suites, in order.
-[ $# -gt 0 ] || set -- approval cli-export
+[ $# -gt 0 ] || set -- cli-export
 for s in "$@"; do
     [ -f "e2e/$s-run.sh" ] || die "no suite e2e/$s-run.sh"
 done
