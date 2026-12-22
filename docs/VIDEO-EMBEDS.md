@@ -1,6 +1,6 @@
 # YouTube and Vimeo videos
 
-A paper can show a YouTube video as a figure. The PDF shows its thumbnail with a play mark. The exported page shows the same thumbnail with a play button, and plays the video in place when a reader clicks it. Your own runtime can play YouTube or Vimeo videos the same way, anywhere inside its widget.
+A paper can show a YouTube video as a figure. The PDF shows a still picture of it. The exported page shows its thumbnail with a play button, and plays the video in place when a reader clicks it. Your own runtime can play YouTube or Vimeo videos the same way, anywhere inside its widget.
 
 If you can ship the video file, use `\interactiveruntime[runtime=video@1]` with a local file instead. The bundle then stays offline and hashed, with no third party involved.
 
@@ -9,14 +9,15 @@ If you can ship the video file, use `\interactiveruntime[runtime=video@1]` with 
 ```latex
 \begin{figure}
 \centering
-\interactiveruntime[runtime=youtube@1, video=ANOevQ_9mPg, alt={Recorded talk}]{figures/talk.webp}
+\interactiveruntime[runtime=youtube@1, video=ANOevQ_9mPg, poster=figures/talk.jpg,
+  alt={Recorded talk}]{figures/talk.jpg}
 \caption{The talk. Video: \url{https://www.youtube.com/watch?v=ANOevQ_9mPg}}
 \end{figure}
 ```
 
 - The main argument is the thumbnail, a PNG, JPEG or WebP file. Take it from the video yourself: Maleficium fetches nothing.
 - `video=` is the video's id, the 11 characters after `watch?v=`.
-- The PDF's poster is rendered from the widget: the thumbnail with a play mark. `poster=` overrides it.
+- The PDF shows the `poster=`. A PNG or JPEG thumbnail can be both.
 
 ## Players in your own runtime
 

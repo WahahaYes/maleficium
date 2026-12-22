@@ -24,7 +24,7 @@ Metadata is carried for review but never exported into the page: `runtime.json`,
 
 ## HTML folders
 
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and the reader shows it once its frame has loaded. Its PDF poster is its widget's `poster=`, or the snapshot it answers over the bridge; a folder that answers must send `ready` by the time its frame has loaded (from its own `load` handler at the latest), and one that has not gets a placeholder.
+`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. Its origins are the folder's `widget.json` `csp` joined with the macro's `framedomains=` and `resourcedomains=` across the widgets that use it. It is approved, revoked, reviewed and exported as a package is, by that ref; it need not answer the bridge, and the reader shows it once its frame has loaded.
 
 ## runtime.json
 
@@ -33,7 +33,7 @@ The manifest names the runtime, the source files it accepts, its options, and wh
 - `name`: matches the folder before `@`. `version`: free text, shown in review.
 - `title`, `description`, `authors`, and an optional `license`, free text, shown in review and in the exported page's licence block.
 - `sources`: the roles the widget binds files to. Each role is `{required, primary?, description?}` and takes a file of any kind. Exactly one role is `primary: true`, and it must be required: the macro's main argument fills it. `sources` may be `{}` (see [A runtime with no sources](#a-runtime-with-no-sources)).
-- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `remote`, `sha256`). Four keys mean the same for every runtime, and the package checks their shape at compile time: `camera` (a string: 16 numbers, or `pos=x,y,z target=x,y,z up=x,y,z`, sent with spaces), `size` (a string, `WxH`, which also shapes the PDF placeholder), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
+- `options`: an optional closed schema of string, number, integer and boolean properties, each with a default. The host sends them typed and defaulted. A string value is at most 200 characters, whatever `maxLength` says. Any key may be an option except the macro's own arguments (`runtime`, `poster`, `height`, `width`, `id`, `alt`, `sources`, `plate`, `inline`, `primary`, `remote`, `sha256`). Four keys mean the same for every runtime, and the app checks their shape: `camera` (a string: 16 numbers, or `pos=x y z target=x y z up=x y z`), `size` (a string, `WxH`), `background` (a string, a hex colour or `transparent`) and `scale` (a number above 0, at most 8).
 - `capabilities`: optional, `{players?}`. `players` lists the video providers (`youtube`, `vimeo`) the runtime may ask the page to play; see [VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime).
 - `origins`: optional, `{frameDomains, resourceDomains, connectDomains}`, the `https` origins the runtime's frame may embed, load images, scripts, styles, fonts and media from, and fetch from; the same shape and checks as an html folder's `widget.json` `csp`. They go into its widgets' policy only and are part of what the user approves: a runtime that declares an origin its approval did not cover always asks the user again, even with auto-approval on.
 
@@ -41,7 +41,7 @@ The manifest names the runtime, the source files it accepts, its options, and wh
 - `params`: the values the widget draws its own controls for, each `{type, default, description?, enum?, minimum?, maximum?, step?, maxLength?}` with the same rules as an option. `step` is above 0, for number and integer params. A param may not share a name with an option or the macro's arguments. The runtime starts each at its `default`; the host checks the declaration and sends nothing for it.
 - `selections`: the selections the widget's own controls make, each `{kind, description?}`: `kind` is `keys` (a set of data keys, such as picked points) or `interval` (one numeric range, such as a brush). A selection may not share a name with an option, a param or the macro's arguments. The host checks the declaration and sends nothing for it.
 - `extends`: the built-in this package layers on, such as `chart@1` (see [Extending a built-in](#extending-a-built-in)).
-- Roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` is `render`, `crop` or `author`.
+- Roles may `repeat` or take a `remote` URL, options may name a `format` or be `pdf`-only, and `poster` may be `render`, `crop` or `author`, with no effect.
 
 The built-in runtimes' manifests are in `embed-runtime/src/<name>/runtime.json`. A built-in extends nothing. `chart@1` (on `chart` and `tooltip`), `table@1` (`table`), `model@1` (`scene3d`), `plotly@1` (`plotly` and `layout`), `video@1` and `youtube@1` (`layout`) are thin shells over kit modules, and the worked examples of a runtime built on the kit ([KIT.md](KIT.md)).
 
@@ -53,14 +53,12 @@ Host to runtime:
 
 - `init {protocol, widgetId, runtime, alt, options, sources, theme}`. Each source arrives as bytes (`ArrayBuffer`) under its role name. `protocol` is 1.
 - `theme {mode, tokens}` when the colour mode changes.
-- `snapshot-request {requestId}`. Never sent before `init`.
 - `player {state: open|closed|refused}`, the answer to a `player-open` or `player-close`.
 
 Runtime to host:
 
 - `ready`, once.
 - `status {state: loading|loaded|error, message?}`, message at most 200 characters.
-- `snapshot {requestId, png}`, a PNG data URL under 8 MiB.
 - `player-open {provider, video, rect}` asks the page to frame a provider's player over the widget, `rect` being `[left, top, width, height]` in the widget's CSS pixels; `player-move {rect}` places it again and `player-close` removes it. The provider must be in `capabilities.players` ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md#players-in-your-own-runtime)).
 
 Any other type is dropped. Do not send `size`: the exporter adds a reporter to every widget document that posts its height whenever it changes.
@@ -79,7 +77,7 @@ A file in the main argument or `sources=` of such a widget is an error. The play
 
 ## Layout: width from the host, height from your content
 
-The reader gives a widget its column's width (or the author's `width=` fraction of it, at least 20rem when the column allows). The frame then follows your content's height, held between 120 px and the larger of 960 px and twice the window; past that it scrolls. Until the first height report the frame keeps the poster's shape. In a poster render the frame is the poster box: fill it as you would at that width.
+The reader gives a widget its column's width (or the author's `width=` fraction of it, at least 20rem when the column allows). The frame then follows your content's height, held between 120 px and the larger of 960 px and twice the window; past that it scrolls. Until the first height report the frame keeps the poster's shape.
 
 - **Size from width, never from height.** No `height: 100%`, `100vh` or `innerHeight`: the frame follows the document, so a height taken from the frame grows until the cap. Give media `width: 100%` and an `aspect-ratio`, with a px `max-height` if needed.
 - **Mobile first, one breakpoint.** The frame's viewport is your width, so `@media (min-width: 560px)` works. Below it, one column: controls, media, readout. Above it, side by side.
@@ -99,13 +97,13 @@ Draw with the figure tokens:
 - **Plate:** `--m-figure-bg` (backdrop), `--m-figure-surface`, `--m-figure-ink`, `--m-figure-accent`.
 - **Palettes:** categorical `--m-cat-*`, sequential `--m-seq-*`, diverging `--m-div-{low,mid,high}`.
 
-The plate is the widget's default backdrop. It is the page colour in the PDF poster, the reader's colour in the live page, or the author's `plate=` on that widget, which comes with an ink that reads on it. A runtime may offer its own background option; the plate is what it gets otherwise.
+The plate is the widget's default backdrop. It is the reader's colour, or the author's `plate=` on that widget, which comes with an ink that reads on it. A runtime may offer its own background option; the plate is what it gets otherwise.
 
 Fonts do not cross origins: the frame gets the font token's family names, not the font files.
 
 ## Worked example: caption-overlay@1
 
-`embed-runtime/samples/caption-overlay@1/` draws an image with a caption bar. It shows a manifest with one required source role and two options, an `index.html` that answers `init`, `theme` and `snapshot-request`, and a sample file. Copy it to start a plain draft. To try it, copy the folder to `runtimes/caption-overlay@1/` in a project and write:
+`embed-runtime/samples/caption-overlay@1/` draws an image with a caption bar. It shows a manifest with one required source role and two options, an `index.html` that answers `init` and `theme`, and a sample file. Copy it to start a plain draft. To try it, copy the folder to `runtimes/caption-overlay@1/` in a project and write:
 
 ```latex
 \interactiveruntime[runtime=caption-overlay@1, poster=figures/photo.png,
@@ -118,15 +116,9 @@ The main argument fills the primary role, `image`, so `sources=` does not name i
 
 Every widget may compile WebAssembly: the one widget policy carries `'wasm-unsafe-eval'` in `script-src`, and nothing in the manifest declares it. Approving a runtime vouches for its WebAssembly as for the rest of its code. `embed-runtime/samples/wasm-sum@1/` sums a CSV with an embedded module.
 
-## Proposed posters
-
-An explicit `poster=` always wins. Without one, an approved runtime may propose its poster. During compile the app folds the runtime as an export would and renders it twice, once per colour mode, by sending `snapshot-request`. Both snapshots must be non-blank PNGs that differ (proof the runtime answers the theme); the light one becomes the poster. If the runtime is not approved, either snapshot fails, the pair matches, or it does not answer within the time limit, nothing is written, the PDF shows a placeholder, and the compile warns on the widget (a runtime waiting for approval is reported as waiting instead). An export of a widget with no poster uses the placeholder and warns `placeholder-poster`; it is never refused.
-
-Proposed posters are cached by the runtime's digest, its bound sources and options, and the theme. Any change to these renders a new poster on the next compile. If an export finds a poster made for an older runtime digest, it uses the placeholder and warns with `runtime-digest-changed`.
-
 ## Extending a built-in
 
-A built-in is a package like any other: `embed-runtime/built/<name>/` holds its `index.html`, one readable classic script per part, and its samples. A package with `"extends": "<builtin>"` runs as that package with its own files on top: a file at the same path replaces the built-in's, a new path adds one. Its manifest is the built-in's with its own top-level fields on top: each field it gives replaces the built-in's whole. It always gives its own `name`, `version`, `title`, `description` and `authors`, and never inherits the built-in's `license`. Fields it inherits keep the meaning the built-in gives them (repeated roles, option formats, the poster strategy); fields it gives itself are checked as a package's. `table@1` and `video@1` cannot be extended: their PDF side runs hooks by runtime name.
+A built-in is a package like any other: `embed-runtime/built/<name>/` holds its `index.html`, one readable classic script per part, and its samples. A package with `"extends": "<builtin>"` runs as that package with its own files on top: a file at the same path replaces the built-in's, a new path adds one. Its manifest is the built-in's with its own top-level fields on top: each field it gives replaces the built-in's whole. It always gives its own `name`, `version`, `title`, `description` and `authors`, and never inherits the built-in's `license`. Fields it inherits keep the meaning the built-in gives them (repeated roles, option formats); fields it gives itself are checked as a package's. `table@1` and `video@1` cannot be extended: their PDF side runs hooks by runtime name.
 
 The parts are the extension points. Each runs in order and they share only globals:
 
@@ -143,5 +135,5 @@ An agent drafts and installs the package through the app's MCP tools. Approval i
 1. **Write.** Start a draft in any folder: copy caption-overlay for a plain package, or write a `runtime.json` with `"extends": "chart@1"` (or `model@1`, `plotly@1`) which validates untouched since every part and field is the built-in's until you replace one ([Extending a built-in](#extending-a-built-in)). A package on the kit pins `m-kit@1` with the [kit modules](KIT.md) it uses. `describe` with `cluster: runtime_read` returns this document, the kit's API and the sources of the worked examples series@1 and chart-tip@1, and with `cluster: widget` the paper side ([INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md)), so an agent with only the MCP tools has the whole reference.
 2. **Validate.** `runtime_read` with the `validate` action reports the manifest, or why the package does not pass, for the folder given as `from` (an absolute path), or for a project's installed copy when given `root_id`. It changes nothing.
 3. **Install.** `runtime_install` copies a folder that validates, `from`, into a project as `runtimes/<ref>/`; copying the folder by hand works too. A different copy already there is kept unless `replace` is true. Installing is not approving: when the runtime is not approved, the result sets `ask_user`, and the agent asks the user to approve it in View > Widgets. A first install always needs this.
-4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers an update to an approved runtime that declares no new origin. Approval controls what runs inside the app: the in-app article and poster proposals.
+4. **Approve.** The user approves the exact package content in View > Widgets, and can revoke it, or forget the decision so it asks again, there later. Auto-approval covers an update to an approved runtime that declares no new origin. Approval controls what runs inside the app, in the Article tab.
 5. **Export.** An export ships the runtime live whether or not it is approved, under the reader's sandbox and the widget's policy. Only a revoked, invalid or missing runtime exports as its poster, with a warning.
