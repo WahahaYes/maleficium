@@ -583,7 +583,7 @@
   \mfw@safe{#5}{mfw@s@poster}%
   \mfw@safe{#6}{mfw@s@src}%
   \mfw@safe{#7}{mfw@s@opt}%
-  \mfw@safe{\mfw@alt}{mfw@s@alt}%
+  \mfw@text\mfw@s@alt{\mfw@alt}\mfw@nobar{mfw@s@alt}%
   \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@type|\mfw@s@rt|%
     \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@src|\mfw@s@opt|\mfw@s@alt}%
   % The box as typeset and the line it sits in: the reader keeps the box's

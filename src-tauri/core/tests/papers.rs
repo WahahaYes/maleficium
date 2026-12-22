@@ -118,7 +118,7 @@ widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=m
 widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
 folders.tex
 widget|one|folder|widgets/shared sheet/|||house|figures/demo.png||height=170.71652pt,options=label=plain|The plain sheet
-widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The marked sheet
+widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet
 widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
 widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
 
