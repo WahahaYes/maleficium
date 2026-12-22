@@ -33,7 +33,8 @@ READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 	--custom-proof $(BUNDLES)/runtime/single.html \
 	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
 	--extends-proof $(BUNDLES)/extends/single.html \
-	--video-single $(BUNDLES)/video/single.html --video-folder $(BUNDLES)/video/folder
+	--video-single $(BUNDLES)/video/single.html --video-folder $(BUNDLES)/video/folder \
+	--folders $(BUNDLES)/folders
 
 .PHONY: test-papers
 test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles and articles, score the real papers

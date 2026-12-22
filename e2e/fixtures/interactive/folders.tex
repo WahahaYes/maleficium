@@ -1,0 +1,12 @@
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\begin{document}
+% Two figures of one folder, each with its own options.
+\interactive[id=one, poster=figures/demo.png, height=6cm, alt={The plain sheet}, options={label=plain}]{widgets/shared sheet/}
+\interactive[id=two, poster=figures/demo.png, height=6cm, alt={The marked sheet},
+  options={label={a \& b\# 50\%+c_d}, note={x # y, z}}]{widgets/shared sheet}
+% Only fixed content, so its page has no height, and a script of another site.
+\interactive[id=fixed, height=5cm, alt={A fixed panel}]{widgets/fixed/}
+% Taller than its frame, whatever the frame's height.
+\interactive[id=tall, height=5cm, alt={A tall page}]{widgets/tall/}
+\end{document}

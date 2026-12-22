@@ -1,0 +1,9 @@
+\documentclass{article}
+\usepackage{maleficium-interactive}
+\begin{document}
+\interactive[id=missing, height=2cm, alt={A missing folder}]{widgets/missing/}
+\interactive[id=no-page, height=2cm, alt={A folder without a page}]{figures/}
+\interactive[id=root, height=2cm,
+  alt={The project's own folder}]{./}
+\interactive[id=outside, height=2cm, alt={A folder outside}]{../outside/}
+\end{document}

@@ -1,6 +1,6 @@
 // Reader check: a headless browser (Firefox unless --browser says otherwise) loads the index.html of an exported
 // single-file bundle (over http and from file://) and of a folder bundle (over
-// http; from file:// it must say it is unsupported). Asserts widgets mount
+// http). Asserts widgets mount
 // lazily (a figure below the fold stays its poster, with no frame and, in a
 // folder, no request for its document, until scrolled to), every widget frame
 // is mounted once inside the reflowed article with exactly the widget sandbox,
@@ -25,6 +25,9 @@
 // requested before the click, and after it the page frames the player over
 // the widget; it moves, closes, and refuses a provider the runtime does not
 // declare.
+//
+// With --folders it reads the folders paper's exports in dark mode, the folder
+// one from file:// too, and its Article tab page (see "folder widgets").
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -50,6 +53,7 @@ const extendsProof = arg('--extends-proof');
 const videoSingle = arg('--video-single');
 const videoFolder = arg('--video-folder');
 const folderDir = arg('--folder');
+const foldersDir = arg('--folders');
 const articleFile = arg('--article');
 // Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
 // GPU-less CI runner), which leaves the model widget in error; force it on.
@@ -118,11 +122,26 @@ const pages = {
         '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
       ),
 };
+// A bundle's page of widget `w`, from the bundle's root.
+const pageOf = (w) => (w.folder ? `/${w.folder}/index.html` : `/${w.entry}`);
 const host = (root, indexFile) =>
   serve((rel) =>
     pages[rel]
       ? { type: 'text/html', body: pages[rel](readFileSync(indexFile, 'utf8')) }
       : fileIn(root, rel),
+  );
+
+// An Article tab page, at /article.html in the frame ArticleView gives it.
+const articleHost = (file) =>
+  serve((path) =>
+    path === '/'
+      ? {
+          type: 'text/html',
+          body: '<!doctype html><iframe sandbox="allow-scripts" src="/article.html" style="width:900px;height:900px"></iframe>',
+        }
+      : path === '/article.html'
+        ? { type: 'text/html', body: readFileSync(file, 'utf8') }
+        : null,
   );
 
 const singleHtml = readFileSync(singleFile, 'utf8');
@@ -334,7 +353,6 @@ const inspect = (page) =>
       }),
       csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content,
       title: document.title,
-      unsupported: document.querySelector('.unsupported')?.textContent ?? '',
       anyUnsafeFrame: [...document.querySelectorAll('iframe')].some((f) =>
         (f.getAttribute('sandbox') ?? '').includes('allow-same-origin'),
       ),
@@ -361,7 +379,8 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(inView),
   );
   if (requests) {
-    const early = far.filter((f) => requests.includes(`/widgets/${f.id}/index.html`));
+    const pageFor = Object.fromEntries(folderManifest.widgets.map((w) => [w.id, pageOf(w)]));
+    const early = far.filter((f) => requests.includes(pageFor[f.id]));
     check(
       `${label}: an off-screen widget's document is not requested until it mounts`,
       early.length === 0,
@@ -683,20 +702,6 @@ await fH.ctx.close();
   );
   await ctx.close();
 }
-
-const fF = await browser.newContext();
-const fFP = await fF.newPage();
-await fFP.goto(pathToFileURL(join(folderDir, 'index.html')).href);
-const fFs = await until(async () => {
-  const s = await inspect(fFP);
-  return s.unsupported ? s : null;
-}, 5000);
-check(
-  'folder from file://: the page says it is unsupported and shows no frame',
-  !!fFs && /http/.test(fFs.unsupported) && (await fFP.locator('iframe').count()) === 0,
-  fFs?.unsupported,
-);
-await fF.close();
 
 // ---- the model and the chart under input ----
 // The model's snapshot (asked for over the bridge) follows the reader into
@@ -1089,7 +1094,7 @@ if (videoSingle && videoFolder) {
     check(
       `${label}: the widget shows its play button and no player before a click`,
       (await runtime.locator('#play').isVisible()) &&
-        (await fig.locator('iframe.m-player').count()) === 0 &&
+        (await fig.locator('iframe.m-over').count()) === 0 &&
         provider.length === 0,
       provider.join(' '),
     );
@@ -1099,8 +1104,8 @@ if (videoSingle && videoFolder) {
         page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
     );
     const box = async (sel) => fig.locator(sel).first().boundingBox();
-    const [w, pl] = [await box('.frame iframe:not(.m-player)'), await box('iframe.m-player')];
-    const attrs = await fig.locator('iframe.m-player').evaluate((f) => ({
+    const [w, pl] = [await box('.frame iframe:not(.m-over)'), await box('iframe.m-over')];
+    const attrs = await fig.locator('iframe.m-over').evaluate((f) => ({
       src: f.getAttribute('src'),
       sandbox: f.getAttribute('sandbox'),
       referrer: f.getAttribute('referrerpolicy'),
@@ -1149,14 +1154,14 @@ if (videoSingle && videoFolder) {
       parent.postMessage({ mfw: 1, type: 'player-move', rect: [10, 20, 100, 50] }, '*'),
     );
     const moved = await until(async () => {
-      const b = await box('iframe.m-player');
+      const b = await box('iframe.m-over');
       return b && Math.abs(b.x - w.x - 10) < 1 && Math.abs(b.width - 100) < 1 ? b : null;
     }, 5_000);
     check(`${label}: player-move places the player again`, !!moved, JSON.stringify(moved));
     const closed = await ask({ type: 'player-close' });
     check(
       `${label}: player-close removes it and answers closed`,
-      closed === 'closed' && (await fig.locator('iframe.m-player').count()) === 0,
+      closed === 'closed' && (await fig.locator('iframe.m-over').count()) === 0,
       closed,
     );
     const refused = await ask({
@@ -1175,7 +1180,7 @@ if (videoSingle && videoFolder) {
       `${label}: an undeclared provider and a bad id are refused`,
       refused === 'refused' &&
         badId === 'refused' &&
-        (await fig.locator('iframe.m-player').count()) === 0,
+        (await fig.locator('iframe.m-over').count()) === 0,
       `${refused} ${badId}`,
     );
     check(
@@ -1290,6 +1295,348 @@ async function probes(origin, label) {
 await probes(`${single.origin}/`, 'single-file');
 await probes(`${folder.origin}/`, 'folder');
 
+// ---- folder widgets ----
+// --folders holds the folders paper as tests/papers.rs exports it: `one` and
+// `two` show one folder with different options, `fixed` has only fixed content
+// and names another site's script, and `tall` is always taller than its frame.
+if (foldersDir) {
+  const LIBRARY = 'https://cdn.example.org:8443/library.js';
+  const PLAYER = 'https://player.example/watch?v=1';
+  const LABELS = { one: 'plain', two: 'a & b# 50%+c_d' };
+  // The widget's own frame, once it is live.
+  const widgetFrame = async (reader, id) => {
+    const fig = reader.locator(`figure[data-widget="${id}"]`);
+    await fig.scrollIntoViewIfNeeded();
+    await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+    return (await fig.locator('iframe').first().elementHandle()).contentFrame();
+  };
+  // Posts a message as the widget does; the reader's `embed` answer.
+  const ask = (frame, message) =>
+    frame.evaluate(
+      (m) =>
+        new Promise((done) => {
+          const heard = (e) => {
+            if (e.data?.type !== 'embed') return;
+            removeEventListener('message', heard);
+            done(e.data.state);
+          };
+          addEventListener('message', heard);
+          parent.postMessage({ mfw: 1, ...m }, '*');
+          setTimeout(() => done('no answer'), 3000);
+        }),
+      message,
+    );
+  const FULL = [0, 0, 300, 150];
+  const open = (frame, url, rect = FULL) => ask(frame, { type: 'embed-open', url, rect });
+  // What the widget drew and set, and the token it should have.
+  const look = (frame) =>
+    frame.evaluate(() => {
+      const root = document.documentElement;
+      const [r, g, b] = document
+        .querySelector('canvas')
+        .getContext('2d')
+        .getImageData(5, 5, 1, 1).data;
+      return {
+        mode: root.dataset.theme,
+        scheme: root.style.colorScheme,
+        token: getComputedStyle(root).getPropertyValue('--m-color-text').toLowerCase(),
+        drawn: `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`,
+      };
+    });
+
+  const folderRoot = join(foldersDir, 'folder');
+  const sites = [
+    await host(folderRoot, join(folderRoot, 'index.html')),
+    await host(foldersDir, join(foldersDir, 'single.html')),
+  ];
+  // A name, not a number, so that it can end in a dot.
+  const [inFolder, inSingle] = sites.map((site) => site.origin.replace('127.0.0.1', 'localhost'));
+  for (const [label, origin, url] of [
+    ['folder', inFolder, `${inFolder}/`],
+    ['single-file', inSingle, `${inSingle}/`],
+    ['folder from file://', null, pathToFileURL(join(folderRoot, 'index.html')).href],
+  ]) {
+    const ctx = await cspContext(browser, {
+      colorScheme: 'dark',
+      viewport: { width: 900, height: 700 },
+    });
+    // When each widget's page got its first theme and each figure went live,
+    // and the origin each page framed over a widget says it has. The reader
+    // hears a widget ask for its theme a second late, as a busy page would.
+    await ctx.addInitScript(() => {
+      const late = (e) => {
+        if (!e.isTrusted || self !== top || e.data?.type !== 'theme') return;
+        e.stopImmediatePropagation();
+        const { data, origin, source } = e;
+        const again = new MessageEvent('message', { data, origin });
+        // Firefox takes no window of another site as a new event's source.
+        Object.defineProperty(again, 'source', { value: source });
+        setTimeout(() => dispatchEvent(again), 1000);
+      };
+      addEventListener('message', late, true);
+      window.__origins = {};
+      addEventListener('message', (e) => {
+        if (e.data?.from) window.__origins[e.data.from] = e.data.origin;
+      });
+      window.__when = {};
+      new MutationObserver(() => {
+        const now = performance.timeOrigin + performance.now();
+        const mode = document.documentElement.dataset.theme;
+        if (mode) window.__when.themed ??= [mode, now];
+        for (const f of document.querySelectorAll('figure.live'))
+          window.__when[f.dataset.widget] ??= now;
+      }).observe(document, { subtree: true, attributeFilter: ['data-theme', 'class'] });
+    });
+    await ctx.route(/^https:/, (route) => {
+      const to = route.request().url();
+      if (to === LIBRARY)
+        return route.fulfill({ contentType: 'text/javascript', body: 'window.library = 1' });
+      // A page that names its origin, and one that leads back to the paper's site.
+      const script = to.includes('away.example')
+        ? `location.replace('${origin}/landed.html')`
+        : 'parent.postMessage({ from: location.href, origin: self.origin }, "*")';
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><script>${script}</script>`,
+      });
+    });
+    await ctx.route('**/landed.html', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+    );
+    const page = await ctx.newPage();
+    await page.goto(url);
+    const frames = {};
+    for (const id of ['one', 'two', 'fixed', 'tall']) frames[id] = await widgetFrame(page, id);
+
+    for (const [id, want] of Object.entries(LABELS)) {
+      const seen = await until(async () => {
+        const got = await frames[id].evaluate(async () => {
+          await document.fonts.load('20px Sheet');
+          const text = (name) => document.getElementById(name).textContent;
+          return {
+            label: text('label'),
+            read: text('read'),
+            image: document.querySelector('img').naturalWidth > 0,
+            // Its one glyph is two ems wide.
+            glyph: document.getElementById('mark').getBoundingClientRect().width,
+          };
+        });
+        return got.read ? got : null;
+      }, 10_000);
+      check(
+        `folders ${label}: ${id} shows its own option, a ../ image, a font and a data file`,
+        seen?.label === want &&
+          seen.read === 'name,score alpha,1' &&
+          seen.image &&
+          Math.abs(seen.glyph - 40) < 0.1,
+        JSON.stringify(seen),
+      );
+    }
+
+    const when = await page.evaluate(() => window.__when);
+    const late = {};
+    for (const [id, frame] of Object.entries(frames)) {
+      const [mode, at] = (await frame.evaluate(() => window.__when.themed)) ?? [];
+      if (mode !== 'dark' || !(at <= when[id])) late[id] = [mode, at, when[id]];
+    }
+    check(
+      `folders ${label}: in dark mode every widget is dark before it is shown`,
+      Object.keys(late).length === 0,
+      JSON.stringify(late),
+    );
+    const dark = await look(frames.one);
+    await page.click('.m-mode');
+    const light = await until(async () => {
+      const now = await look(frames.one);
+      return now.mode === 'light' && now.drawn !== dark.drawn ? now : null;
+    }, 5000);
+    check(
+      `folders ${label}: a widget drawn in script follows the mode`,
+      [dark, light].every((l) => l && l.scheme === l.mode && l.drawn === l.token) &&
+        dark.mode === 'dark',
+      JSON.stringify([dark, light]),
+    );
+
+    const shape = (id) =>
+      page.evaluate((id) => {
+        const frame = document.querySelector(`figure[data-widget="${id}"] .frame`);
+        return { sized: frame.classList.contains('sized'), height: frame.clientHeight };
+      }, id);
+    const fixed = await shape('fixed');
+    check(
+      `folders ${label}: a page of only fixed content goes live at its poster's shape, its script loaded`,
+      !fixed.sized &&
+        fixed.height > 100 &&
+        (await frames.fixed.evaluate(() => window.library)) === 1,
+      JSON.stringify(fixed),
+    );
+    const cap = 1400; // twice the window
+    await until(async () => (await shape('tall')).height >= cap, 10_000);
+    await sleep(500);
+    const tall = await shape('tall');
+    check(
+      `folders ${label}: a page taller than its frame stops growing at the cap`,
+      tall.height === cap,
+      JSON.stringify(tall),
+    );
+
+    // Pages framed over a widget.
+    const fig = page.locator('figure[data-widget="one"]');
+    await fig.scrollIntoViewIfNeeded();
+    const over = fig.locator('iframe.m-over');
+    const gone = () => until(async () => (await over.count()) === 0, 5000);
+    // Opens `url` and says the origin its page gave.
+    const originOf = async (url) => {
+      const state = await open(frames.one, url);
+      if (state !== 'open') return state;
+      return until(() => page.evaluate((from) => window.__origins[from], url), 10_000);
+    };
+    const first = await originOf(PLAYER);
+    const frameBox = await fig.locator('.frame').boundingBox();
+    const near = (a, b) => Math.abs(a - b) < 2;
+    const at = await over.boundingBox();
+    check(
+      `folders ${label}: a page opens over the widget where it asked, with its own origin`,
+      first === 'https://player.example' &&
+        near(at.x, frameBox.x) &&
+        near(at.y, frameBox.y) &&
+        near(at.width, 300) &&
+        near(at.height, 150),
+      JSON.stringify([first, at, frameBox]),
+    );
+    const move = (rect) =>
+      frames.one.evaluate(
+        (r) => parent.postMessage({ mfw: 1, type: 'embed-move', rect: r }, '*'),
+        rect,
+      );
+    await move([20, 30, 100, 50]);
+    const moved = await until(async () => {
+      const b = await over.boundingBox();
+      return near(b.x, frameBox.x + 20) && near(b.y, frameBox.y + 30) && near(b.width, 100)
+        ? b
+        : null;
+    }, 5000);
+    check(`folders ${label}: it moves`, !!moved, JSON.stringify(await over.boundingBox()));
+    await move([-5000, -5000, 1e9, 1e9]);
+    await until(async () => (await over.boundingBox()).width > 1e4, 5000);
+    const covered = await page.evaluate(() => {
+      const box = document
+        .querySelector('figure[data-widget="one"] .frame')
+        .getBoundingClientRect();
+      const at = (x, y) => document.elementFromPoint(x, y)?.classList.contains('m-over') ?? false;
+      const x = box.x + box.width / 2;
+      return [
+        at(x, box.y + 20),
+        at(x, box.y - 4),
+        at(x, box.bottom + 4),
+        at(box.x - 4, box.y + 20),
+      ];
+    });
+    check(
+      `folders ${label}: a rect of any size stays inside the widget's own box`,
+      covered.join() === 'true,false,false,false',
+      covered.join(),
+    );
+    check(
+      `folders ${label}: a second page takes the first one's place, and closes`,
+      (await open(frames.one, `${PLAYER}&next`)) === 'open' &&
+        (await over.count()) === 1 &&
+        (await ask(frames.one, { type: 'embed-close' })) === 'closed' &&
+        (await over.count()) === 0,
+    );
+    const refused = {};
+    for (const [url, rect] of [
+      ['javascript:parent.document.title=1'],
+      [`blob:${origin ?? 'https://player.example'}/x`],
+      ['data:text/html,x'],
+      ['http://player.example/'],
+      ['/index.html'],
+      [[PLAYER]],
+      [PLAYER, [0, 0, 0, 10]],
+      [PLAYER, [0, 0, '1px;', 10]],
+      [PLAYER, null],
+    ])
+      refused[`${url} ${rect}`] = await open(frames.one, url, rect);
+    check(
+      `folders ${label}: only an https: address and a real rect open a page`,
+      Object.values(refused).every((s) => s === 'refused') && (await over.count()) === 0,
+      JSON.stringify(refused),
+    );
+    if (origin) {
+      const own = [];
+      for (const at of ['https://localhost/x', 'https://localhost:8443/x', 'https://localhost./x'])
+        own.push(await originOf(at));
+      check(
+        `folders ${label}: a page of the paper's own site has no origin`,
+        own.join() === 'null,null,null',
+        own.join(),
+      );
+      await open(frames.one, 'https://away.example/');
+      check(`folders ${label}: a page that leads back to the paper's site goes`, await gone());
+    }
+    await open(frames.one, PLAYER);
+    await frames.one.evaluate((to) => void (location.href = to), PLAYER);
+    check(`folders ${label}: a page goes with the widget that opened it`, await gone());
+    await frames.two.evaluate(() =>
+      parent.postMessage({ mfw: 1, type: 'blocked', address: 'https://x.example/' }, '*'),
+    );
+    await sleep(200);
+    check(
+      `folders ${label}: an exported page says nothing of blocked addresses`,
+      (await page.locator('.m-widget-note').count()) === 0,
+    );
+    await ctx.close();
+  }
+  for (const site of sites) site.server.close();
+
+  // The Article tab: nothing loads, and the figure says what would.
+  const tab = await articleHost(join(foldersDir, 'article.html'));
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
+  const arrived = [];
+  await ctx.route(/^https:/, (route) => {
+    arrived.push(route.request().url());
+    return route.fulfill({ body: '' });
+  });
+  const page = await ctx.newPage();
+  await page.goto(`${tab.origin}/`);
+  const reader = await until(() =>
+    frameOf(page, () => !!document.querySelector('figure[data-widget]')),
+  );
+  await widgetFrame(reader, 'fixed');
+  const one = await widgetFrame(reader, 'one');
+  const states = [await open(one, PLAYER), await open(one, 'https://other.example/')];
+  const notes = () =>
+    reader.evaluate(() =>
+      Object.fromEntries(
+        [...document.querySelectorAll('figure[data-widget]')].map((f) => [
+          f.dataset.widget,
+          [...f.querySelectorAll('.m-widget-note')].map((n) => n.textContent),
+        ]),
+      ),
+    );
+  const line = (host) => [`Loads from ${host}. It works in the exported page.`];
+  const want = {
+    one: line('player.example'),
+    two: [],
+    fixed: line('cdn.example.org:8443'),
+    tall: [],
+  };
+  const said = await until(async () => {
+    const n = await notes();
+    return JSON.stringify(n) === JSON.stringify(want) ? n : null;
+  }, 5000);
+  check(
+    'folders Article tab: a blocked script and a refused page each leave one line naming the host',
+    !!said &&
+      states.join() === 'refused,refused' &&
+      arrived.length === 0 &&
+      (await one.evaluate(() => document.getElementById('label').textContent)) === LABELS.one,
+    JSON.stringify([await notes(), states, arrived]),
+  );
+  await ctx.close();
+  tab.server.close();
+}
+
 // ---- the network: open in an export, shut in the Article tab ----
 // A widget tries fetch, an image, a script and then its own location against
 // an https address the route below answers. All of them arrive from both
@@ -1298,16 +1645,7 @@ await probes(`${folder.origin}/`, 'folder');
 // ArticleView does.
 {
   const OUT = 'https://out.example';
-  const article = await serve((path) =>
-    path === '/'
-      ? {
-          type: 'text/html',
-          body: '<!doctype html><iframe sandbox="allow-scripts" src="/article.html" style="width:900px;height:900px"></iframe>',
-        }
-      : path === '/article.html'
-        ? { type: 'text/html', body: readFileSync(articleFile, 'utf8') }
-        : null,
-  );
+  const article = await articleHost(articleFile);
   // What the page heard back from each try but the last, which unloads it.
   const tryAll = (out) => {
     const heard = (el, src) =>
@@ -1386,7 +1724,7 @@ await probes(`${folder.origin}/`, 'folder');
 // A widget may open any of them on a click, as a page of its own.
 {
   const page = await browser.newPage();
-  const widgetPage = `${folder.origin}/widgets/fig-demo/index.html`;
+  const widgetPage = `${folder.origin}/widgets/demo/index.html`;
   // A widget page's first script shows the page in a sandboxed frame of the
   // same address instead, so the widget has no origin there either.
   await page.goto(widgetPage);
