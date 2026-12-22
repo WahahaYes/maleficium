@@ -70,7 +70,7 @@ pub(crate) fn cluster_docs(cluster: &str) -> Option<(String, String)> {
             ),
         )),
         "scaffold" => Some((
-            "docs carries INTERACTIVE-PAPERS.md: the widget macros of the package add_interactive_package adds, posters and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
+            "docs carries INTERACTIVE-PAPERS.md: the widget macros of the package add_interactive_package adds, what a widget may load and what is refused, posters and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
             PAPERS_DOCS.to_string(),
         )),
         _ => None,

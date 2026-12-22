@@ -106,16 +106,17 @@ epoch,ours,baseline
 3,70,58
 ```
 
-**Keys.** `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. Any other key is an error. A folder with no `index.html`, one outside the project, one with a `:` or `\` in its path and the project's own folder are errors on the widget's line. The PDF still compiles, and the export stops.
+**Keys.** `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. Any other key is an error. A folder with no `index.html`, a hidden one (below), one outside the project, one with a `:` or `\` in its path and the project's own folder are errors on the widget's line. The PDF still compiles, and the export stops.
 
 **Options** are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&`, `\_`, `\$`, `\{` and `\}` for those characters, and put a value that holds a comma in braces. An accent or a symbol, such as `\'e`, `\textdegree` or `\ldots`, arrives as its character. Any other command goes and leaves the text it holds: `\textbf{ours}` arrives as `ours`. A length is text too, so `\hspace{1cm}` leaves `1cm`. Any number of figures may show one folder with different options, and an export holds the folder's page once.
 
 **Files.** An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
 
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. A file that only a script names is not carried.
+- **Hidden files:** a file is hidden when its name, or the name of a folder on its path, starts with a dot, as in `.env` and `.git/config`. A link to a hidden file counts as one too. The page never carries one, because hidden files often hold keys and tokens and an exported page is public. To use such a file, give it another name, and only if it may be published.
 - **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
-- **Warnings:** the export lists each path that names no file, and each file of the folder that the page does not name, apart from its README and licences.
+- **Warnings:** the export lists each path that names no file or a hidden one, and each file of the folder that the page does not name, apart from its README, licences and hidden files.
 
 **Colours and fonts.** The page's root element gets the reader's colour mode, as `data-theme="light"` or `"dark"` and as `color-scheme`, and these custom properties:
 
@@ -144,7 +145,11 @@ addEventListener('message', (event) => {
 ```
 
 - `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
-- The address starts with `https://`. A page on the paper's own host has no origin there. An address elsewhere that leads back to the paper's site is closed when it arrives, and the widget hears `refused`.
+- The address starts with `https://` and is on another site than the paper.
+- **A page of the paper's own site is refused**, whatever its port. The reader is part of that site, so the site's own protection against framing would let the page in, and a widget could show part of a page that the person reading is signed in to. A page elsewhere that leads back to the paper's address is closed when it arrives, and the widget hears `refused`.
+- To show a page of the paper's own site, link to it with `target="_blank"`, or put an `<iframe>` in the widget. In the `<iframe>` the page has no origin, and it stays out if the site forbids framing. The browser may still send the reader's cookies with it.
+- A preview opened from disk cannot know the paper's site. A page of that site opens in the preview and is refused once the paper is published.
+- The browser's console gives the reason each time a page is refused.
 - The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
 - Open it on a click, so that nothing loads from the other site before a reader asks.
 
@@ -163,6 +168,23 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 **In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. The exception is a runtime on the widget kit in a folder export, a built-in or [your own](RUNTIMES.md#runtimejson): it runs under the page's own policy, with no `eval`, and it loads nothing from other sites except an `https` page in a frame. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
 
 **In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Under a folder widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
+
+### What is refused
+
+| Refused | What you see | What to do |
+| --- | --- | --- |
+| a [hidden file](#a-folder-widget), such as `.env` | the export's warning names it | give it another name, if it may be published |
+| a file outside the project | the export's warning names it | copy it into the project |
+| a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
+| a page and files of more than 64 MiB | the export stops | make the files smaller, or load them from another site |
+| a widget folder that is hidden, is outside the project, is the project's own or has a `:` or `\` in its path | an error on the widget's line, and the export stops | move or rename the folder |
+| requests to other sites, links, downloads and forms in the Article tab | a line under the figure names the site of a request | use **File > Preview in Browser** |
+| a file that only a script names | the export's warning names it if it is in the folder, and `fetch` fails | name it with `<link rel="data">` |
+| `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
+| cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
+| a link with `target="_top"` | nothing opens | use `target="_blank"` |
+| `embed-open` with an address that is not `https://`, or a `rect` with no size | the widget hears `refused`, and the console gives the reason | correct the message |
+| `embed-open` of a page of the paper's own site | the widget hears `refused`, and the console gives the reason | [link to it or use an `<iframe>`](#a-folder-widget) |
 
 ## Preview and export
 
