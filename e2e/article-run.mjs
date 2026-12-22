@@ -30,9 +30,8 @@ async function ready(page, id) {
   }
   return state;
 }
-// The widget document inside figure `id`'s wrapper frame.
-const widget = (page, id) =>
-  page.frameLocator(`figure[data-widget="${id}"] iframe`).frameLocator('iframe');
+// The widget document inside figure `id`'s frame.
+const widget = (page, id) => page.frameLocator(`figure[data-widget="${id}"] iframe`);
 
 const proofsOf = (page) =>
   page.evaluate(() =>
