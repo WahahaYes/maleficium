@@ -8,9 +8,10 @@
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} TokenSets */
 /** @typedef {TokenSets & {plates?: Record<string, TokenSets & {mode: ColorMode}>}} ThemeIsland */
 /** A mounted widget's frame.
- *  `folder`: a folder widget's, not a runtime's.
+ *  `folder`: a folder widget's, not a runtime's. `over`: the page or player
+ *  framed over it.
  *  @typedef {{id: string, fig: Element, win: Window, folder: boolean, started: boolean,
- *    player?: HTMLIFrameElement | null, height?: number, sizing?: boolean,
+ *    over?: HTMLIFrameElement | null, height?: number, sizing?: boolean,
  *    applied?: number}} Frame */
 (function () {
   'use strict';
@@ -109,7 +110,7 @@
   /** @param {Element} fig */
   function fail(fig) {
     frames.forEach(function (r) {
-      if (r.fig === fig) closePlayer(r);
+      if (r.fig === fig) closeOver(r);
     });
     fig.classList.remove('live');
     fig.setAttribute('data-state', 'error');
@@ -204,17 +205,20 @@
       } else if (d.type === 'status' && d.state === 'error') fail(frames[i].fig);
       else if (d.type === 'size') size(frames[i], d.height);
       else if (d.type === 'player-open') openPlayer(frames[i], d);
-      else if (d.type === 'player-move') movePlayer(frames[i], d.rect);
-      else if (d.type === 'player-close') closePlayer(frames[i]);
+      else if (d.type === 'player-move') moveOver(frames[i], d.rect);
+      else if (d.type === 'player-close') closeOver(frames[i]);
       return;
     }
   });
-  // What a folder widget's frame script says: it asks for the theme and
-  // reports the height.
-  /** @param {Frame} rec @param {{type?: unknown, height?: unknown}} d */
+  // What a folder widget says: its frame script asks for the theme and
+  // reports the height; the author's own script asks for an embedded page.
+  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, url?: unknown, rect?: unknown}} d */
   function heard(rec, d) {
     if (d.type === 'theme') sendTheme(rec);
     else if (d.type === 'size') size(rec, d.height);
+    else if (d.type === 'embed-open') openEmbed(rec, d);
+    else if (d.type === 'embed-move') moveOver(rec, d.rect);
+    else if (d.type === 'embed-close') closeOver(rec);
   }
   // The tokens a folder widget gets, as the page itself computes them.
   var TOKENS = Object.keys(themes.light || {}).filter(function (name) {
@@ -230,14 +234,22 @@
     });
     rec.win.postMessage({ mfw: 1, type: 'theme', mode: mode(), tokens: tokens }, '*');
   }
-  // Video players. A widget frame has no origin, so a provider's player
-  // cannot run inside it: a runtime that declares the provider
-  // (capabilities.players) asks with `player-open`, and the page frames the
-  // player over the widget at the rect it gives, in the widget's own
-  // pixels. One player per widget; `player-move` places it again and
-  // `player-close` removes it. The page answers `player` with the state:
-  // `open`, `closed`, or `refused` (a provider the widget or this page does
-  // not allow, such as in the app's Article tab, or an id it does not issue).
+  /** @param {unknown} s @returns {URL | null} */
+  function addressOf(s) {
+    try {
+      return typeof s === 'string' ? new URL(s) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  // Pages a widget has the reader frame over it. A widget's frame has no
+  // origin, and some pages, video players among them, do not run without
+  // one. The widget asks with a message, giving the rect in its own pixels;
+  // `-move` places the page again and `-close` removes it. One per widget.
+  // A folder widget may open any https: page (`embed-open {url, rect}`) and is
+  // answered `embed {state}`: `open`, `closed` or `refused`. A runtime opens a
+  // player of a provider it declares (capabilities.players), with
+  // `player-open`, and is answered `player`.
   /** @type {Record<string, {id: RegExp, url: string}>} */
   var PLAYERS = {
     youtube: {
@@ -248,7 +260,8 @@
   };
   /** @param {Frame} rec @param {string} state */
   function tell(rec, state) {
-    rec.win.postMessage({ mfw: 1, type: 'player', state: state }, '*');
+    var type = rec.folder ? 'embed' : 'player';
+    rec.win.postMessage({ mfw: 1, type: type, state: state }, '*');
   }
   /** @param {unknown} r @returns {number[] | null} */
   function rectOf(r) {
@@ -262,6 +275,31 @@
     f.style.top = r[1] + 'px';
     f.style.width = r[2] + 'px';
     f.style.height = r[3] + 'px';
+  }
+  /** @param {Frame} rec @param {{url?: unknown, rect?: unknown}} d */
+  function openEmbed(rec, d) {
+    var url = addressOf(d.url);
+    var r = rectOf(d.rect);
+    if (!url || url.protocol !== 'https:' || !r) {
+      tell(rec, 'refused');
+      return;
+    }
+    // A page of this site with its origin could act as the site: whatever
+    // its port, and with or without the dot that ends a full host name.
+    var own = url.hostname.replace(/\.$/, '') === location.hostname.replace(/\.$/, '');
+    var f = openOver(
+      rec,
+      url.href,
+      SANDBOX + (own ? '' : ' allow-same-origin') + ' allow-presentation',
+      r,
+    );
+    // An address elsewhere may lead back here. Only a page of this very
+    // origin can be read, and it goes.
+    f.addEventListener('load', function () {
+      if (rec.over !== f || !f.contentDocument) return;
+      closeOver(rec, true);
+      tell(rec, 'refused');
+    });
   }
   /** @param {Frame} rec @param {{provider?: unknown, video?: unknown, rect?: unknown}} d */
   function openPlayer(rec, d) {
@@ -288,32 +326,44 @@
       tell(rec, 'refused');
       return;
     }
-    closePlayer(rec, true);
+    openOver(
+      rec,
+      p.url.replace('{id}', d.video),
+      'allow-scripts allow-same-origin allow-popups allow-presentation',
+      r,
+    );
+  }
+  /** @param {Frame} rec @param {string} url @param {string} sandbox @param {number[]} r */
+  function openOver(rec, url, sandbox, r) {
+    closeOver(rec, true);
     var f = document.createElement('iframe');
-    f.className = 'm-player';
-    f.setAttribute('title', w.alt || 'Video');
-    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation');
+    f.className = 'm-over';
+    f.setAttribute('title', widgets[rec.id].alt || 'Video');
+    f.setAttribute('sandbox', sandbox);
     f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
     f.setAttribute('allowfullscreen', '');
     f.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    f.src = p.url.replace('{id}', d.video);
+    f.src = url;
     place(f, r);
+    // The keyboard goes with a click in the widget, never from elsewhere.
+    var clicked = rec.fig.contains(document.activeElement);
     var frame = rec.fig.querySelector('.frame');
     if (frame) frame.appendChild(f);
-    rec.player = f;
-    f.focus();
+    rec.over = f;
+    if (clicked) f.focus({ preventScroll: true });
     tell(rec, 'open');
+    return f;
   }
   /** @param {Frame} rec @param {unknown} rect */
-  function movePlayer(rec, rect) {
+  function moveOver(rec, rect) {
     var r = rectOf(rect);
-    if (rec.player && r) place(rec.player, r);
+    if (rec.over && r) place(rec.over, r);
   }
   /** @param {Frame} rec @param {boolean} [quiet] */
-  function closePlayer(rec, quiet) {
-    if (!rec.player) return;
-    rec.player.remove();
-    rec.player = null;
+  function closeOver(rec, quiet) {
+    if (!rec.over) return;
+    rec.over.remove();
+    rec.over = null;
     if (!quiet) tell(rec, 'closed');
   }
   // The widget owns its height: it reports its content's (`size`, which
@@ -666,6 +716,11 @@
       started: false,
     };
     frames.push(rec);
+    // A widget that leaves its page takes the page framed over it along.
+    var loads = 0;
+    f.addEventListener('load', function () {
+      if (loads++) closeOver(rec);
+    });
   }
 })();
 
