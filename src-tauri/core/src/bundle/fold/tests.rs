@@ -25,7 +25,8 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
             "index.html",
             br#"<!doctype html><html><head><title>t</title>
 <link rel="stylesheet" href="css/a.css"><script src="js/app.js" defer></script></head>
-<body><img src="img/p.png" alt="p"/><video poster='img/p.png' src="v.mp4"></video></body></html>"#,
+<body><img src="img/p.png" alt="p > q src=x"/><video poster='img/p.png' src="v.mp4"></video>
+<link hreflang="de" href="img/p.png"><video-player src="v2.mp4"></video-player><script async src="js/app.js"></script></body></html>"#,
         ),
         ("css/a.css", b"body{background:url(../img/p.png)}"),
         ("js/app.js", b"document.title='</script>x';"),
@@ -40,22 +41,17 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
         "{}",
         f.html
     );
-    assert!(
-        f.html.contains("<\\/script>x"),
-        "script content cannot close its element"
-    );
-    assert!(
-        f.html.contains("<script defer>"),
-        "other attributes survive: {}",
-        f.html
-    );
-    assert!(
-        f.html
-            .contains("<img alt=\"p\" src=\"data:image/png;base64,"),
-        "{}",
-        f.html
-    );
-    assert!(f.html.contains("poster=\"data:image/png"));
+    for held in [
+        // A script's text cannot close its element.
+        "<script async>document.title='<\\/script>x';</script>",
+        "<script defer>document.title=",
+        "<img alt=\"p > q src=x\" src=\"data:image/png;base64,iVBORw==\">",
+        "<video src=\"v.mp4\" poster=\"data:image/png;base64,iVBORw==\">",
+        "<link hreflang=\"de\" href=\"data:image/png;base64,iVBORw==\">",
+        "<video-player src=\"v2.mp4\">",
+    ] {
+        assert!(f.html.contains(held), "{held}: {}", f.html);
+    }
     assert_eq!(
         listed(&f.named),
         ["css/a.css", "img/p.png", "index.html", "js/app.js"]

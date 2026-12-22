@@ -167,8 +167,6 @@ struct Page<'a> {
     /// The page's folder.
     dir: &'a str,
     folded: Folded,
-    script_close: Regex,
-    style_close: Regex,
 }
 
 /// The folder part of a `/`-separated path (`""` at the top).
@@ -254,7 +252,7 @@ impl Page<'_> {
             format!(
                 "<style{}>{}</style>",
                 &c[1],
-                escape_raw(&css, &self.style_close)
+                escape_raw(&css, &patterns::STYLE_CLOSE)
             )
         });
         // <link rel=stylesheet href=...> and other local link targets.
@@ -264,17 +262,21 @@ impl Page<'_> {
         // Media elements: src and poster.
         patterns::MEDIA_TAG
             .replace_all(&html, |c: &Captures| {
-                let mut tag = c[0].to_string();
-                let mut attrs = format!(" {}", c[2].trim().trim_end_matches('/'));
+                let written = format!(" {}", c[2].trim().trim_end_matches('/'));
+                let mut kept = written.clone();
+                let mut inlined = String::new();
                 for name in ["src", "poster"] {
-                    if let Some(v) = attr_value(&attrs, name)
+                    if let Some(v) = attr_value(&written, name)
                         && let Some(d) = self.as_data_url(self.dir, &v)
                     {
-                        attrs = without_attr(&attrs, name) + &format!(" {name}=\"{d}\"");
-                        tag = format!("<{}{attrs}>", &c[1]);
+                        kept = without_attr(&kept, name);
+                        inlined.push_str(&format!(" {name}=\"{d}\""));
                     }
                 }
-                tag
+                if kept == written {
+                    return c[0].to_string();
+                }
+                format!("<{}{kept}{inlined}>", &c[1])
             })
             .into_owned()
     }
@@ -295,7 +297,7 @@ impl Page<'_> {
                 .unwrap_or_default();
             return Some(format!(
                 "<style{media}>{}</style>",
-                escape_raw(&css, &self.style_close)
+                escape_raw(&css, &patterns::STYLE_CLOSE)
             ));
         }
         let url = self.as_data_url(self.dir, &href)?;
@@ -309,20 +311,18 @@ impl Page<'_> {
     fn script(&mut self, attrs: &str) -> Option<String> {
         let src = attr_value(attrs, "src")?;
         let (_, bytes) = self.read(self.dir, &src)?;
-        let body = String::from_utf8_lossy(&bytes);
+        let kept = ["src", "integrity", "crossorigin"]
+            .iter()
+            .fold(attrs.to_string(), |attrs, name| without_attr(&attrs, name));
         let is_module = attr_value(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
+        let body = String::from_utf8_lossy(&bytes);
         if is_module && patterns::JS_MODULE_IMPORT.is_match(&body) {
             self.folded.notes.push(format!(
                 "module script {src} imports other files: bundle it to one classic script, or it will not run"
             ));
         }
-        let kept = ["src", "integrity", "crossorigin"]
-            .iter()
-            .fold(attrs.to_string(), |attrs, name| without_attr(&attrs, name));
-        Some(format!(
-            "<script{kept}>{}</script>",
-            escape_raw(&body, &self.script_close)
-        ))
+        let body = escape_raw(&body, &patterns::SCRIPT_CLOSE);
+        Some(format!("<script{kept}>{body}</script>"))
     }
 }
 
@@ -347,29 +347,30 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Content that sits inside `<script>` or `<style>` must not close it:
-/// `closing` is that element's [`patterns::closing_tag`].
+/// `closing` matches the start of that element's closing tag.
 fn escape_raw(s: &str, closing: &Regex) -> String {
     closing.replace_all(s, "<\\/$1").into_owned()
 }
 
-/// The value of attribute `name` in `tag`; `None` when it is absent or its
-/// pattern does not compile.
-fn attr_value(tag: &str, name: &str) -> Option<String> {
-    let c = patterns::attr_assignment(name).ok()?.captures(tag)?;
-    Some(
-        c.get(1)
-            .or_else(|| c.get(2))
-            .or_else(|| c.get(3))
-            .map_or(String::new(), |m| m.as_str().to_string()),
-    )
+/// Attribute `name` of a tag's attributes, as [`patterns::ATTR`] matches it.
+fn attribute<'a>(attrs: &'a str, name: &str) -> Option<Captures<'a>> {
+    patterns::ATTR
+        .captures_iter(attrs)
+        .find(|c| c[1].eq_ignore_ascii_case(name))
 }
 
-/// `attrs` without attribute `name`; unchanged when its pattern does not
-/// compile.
+/// The value of attribute `name`, empty when it is written without one.
+fn attr_value(attrs: &str, name: &str) -> Option<String> {
+    let c = attribute(attrs, name)?;
+    let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4));
+    Some(value.map_or("", |m| m.as_str()).to_string())
+}
+
+/// `attrs` without attribute `name`.
 fn without_attr(attrs: &str, name: &str) -> String {
-    match patterns::attr(name) {
-        Ok(re) => re.replace_all(attrs, "").into_owned(),
-        Err(_) => attrs.to_string(),
+    match attribute(attrs, name).map(|c| c.get_match().range()) {
+        Some(at) => format!("{}{}", attrs[..at.start].trim_end(), &attrs[at.end..]),
+        None => attrs.to_string(),
     }
 }
 
@@ -389,8 +390,6 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
         read,
         dir: parent(entry),
         folded: Folded::default(),
-        script_close: patterns::closing_tag("script").map_err(|e| e.to_string())?,
-        style_close: patterns::closing_tag("style").map_err(|e| e.to_string())?,
     };
     f.folded.named.insert(entry.to_string());
     let mut html = String::with_capacity(page.len());
