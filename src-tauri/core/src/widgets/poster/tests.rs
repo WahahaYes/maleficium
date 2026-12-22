@@ -416,7 +416,7 @@ fn a_job_takes_its_tokens_from_the_sidecars_theme_record() {
     let o = crate::outputs::outputs_of(cx, &id, main_tex()).unwrap();
     let cream = include_str!("../../../testdata/theme/cream-times.mfw");
     let side = std::fs::read_to_string(o.outdir.join("main.mfw")).unwrap();
-    let themed = format!("{side}{}", cream.strip_prefix("mfw 1\n").unwrap());
+    let themed = format!("{side}{}", cream.strip_prefix("mfw 2\n").unwrap());
     std::fs::write(o.outdir.join("main.mfw"), themed).unwrap();
     let job = job_of(cx, &id, "fig-chart");
     assert_eq!(wire(&job)["theme"]["mode"], "light");

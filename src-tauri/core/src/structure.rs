@@ -452,7 +452,8 @@ pub fn precompile_checks(
 /// returns `compiled: false` with empty diagnostics instead of failing with
 /// a filesystem error: run `start` then `poll` before reading diagnostics.
 /// The compiled paper's widgets are checked when `paper` is given (it is
-/// `None` when the paper does not read).
+/// `None` when the paper does not read). A paper whose package is older than
+/// the app gets one error, on the main file's first line.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
@@ -479,6 +480,15 @@ pub fn diagnostics(
     let tex = super::tex_log(cx, root_id, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
+    if crate::widgets::from_old_package(&o) {
+        diagnostics.push(ms::Diagnostic {
+            path: Some(main.clone()),
+            line: 1,
+            message: crate::widgets::OLD_PACKAGE.to_string(),
+            severity: ms::Severity::Error,
+            external: false,
+        });
+    }
     let refusals = paper
         .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
         .unwrap_or_default();
@@ -866,6 +876,36 @@ mod tests {
         );
         assert_eq!(d.truncated, 1);
         assert!(d.compiled);
+    }
+
+    #[test]
+    fn diagnostics_say_once_that_a_paper_has_an_old_package() {
+        let cx = &Core::default();
+        let (id, _) = sample(cx, "oldpackage");
+        let o = super::super::outputs_of(cx, &id, paper_main()).unwrap();
+        std::fs::create_dir_all(&o.outdir).unwrap();
+        std::fs::write(
+            super::super::log_file(&o.outdir, &o.main_file),
+            "note: done",
+        )
+        .unwrap();
+        std::fs::write(
+            crate::widgets::sidecar_file(&o),
+            "mfw 1\nwidget|a|custom|html:w/a\nwidget|b|custom|html:w/b\n",
+        )
+        .unwrap();
+        let d = diagnostics(cx, &id, paper_main(), 100, None).unwrap();
+        let _ = std::fs::remove_dir_all(&o.outdir);
+        assert_eq!(
+            d.diagnostics,
+            [ms::Diagnostic {
+                path: Some("paper/main.tex".into()),
+                line: 1,
+                message: crate::widgets::OLD_PACKAGE.into(),
+                severity: ms::Severity::Error,
+                external: false,
+            }]
+        );
     }
 
     #[test]

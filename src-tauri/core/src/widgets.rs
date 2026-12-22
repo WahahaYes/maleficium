@@ -23,7 +23,12 @@ use ts_rs::TS;
 /// The annotation name prefix the package writes: `/NM (mfw:<id>)`.
 const NAME_PREFIX: &str = "mfw:";
 /// The sidecar's first line: the format and its version.
-const SIDECAR_HEADER: &str = "mfw 1";
+const SIDECAR_HEADER: &str = "mfw 2";
+/// The first line an older package writes.
+const OLD_SIDECAR_HEADER: &str = "mfw 1";
+/// What a paper with an older package gets, once, instead of its widgets.
+pub(crate) const OLD_PACKAGE: &str =
+    "this paper's maleficium-interactive.sty is older than the app, replace it";
 /// Fields of one `widget|...` line, the tag included.
 const SIDECAR_FIELDS: usize = 11;
 /// The optional declaration beside an html folder's `index.html`.
@@ -476,6 +481,7 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
     let mut lines = text.lines();
     match lines.next() {
         Some(SIDECAR_HEADER) => {}
+        Some(OLD_SIDECAR_HEADER) => return Err(OLD_PACKAGE.to_string()),
         other => {
             return Err(format!(
                 "unsupported widget sidecar: expected `{SIDECAR_HEADER}`, found `{}`",
@@ -858,6 +864,13 @@ pub(crate) fn sidecar_file(o: &crate::MainOutputs) -> std::path::PathBuf {
         "{}.mfw",
         o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
     ))
+}
+
+/// Whether the last compile's sidecar comes from an older package, whose
+/// paper reads as [`OLD_PACKAGE`].
+pub(crate) fn from_old_package(o: &crate::MainOutputs) -> bool {
+    std::fs::read_to_string(sidecar_file(o))
+        .is_ok_and(|text| text.lines().next() == Some(OLD_SIDECAR_HEADER))
 }
 
 /// The widgets of `main_rel`'s last compile, in reading order (see

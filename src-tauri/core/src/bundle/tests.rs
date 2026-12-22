@@ -836,7 +836,7 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
 
     // The meta lines win over the defaults; a url keeps what TeX escaped.
     let meta = |lines: &str| {
-        crate::widgets::Paper::parse(&format!("mfw 1\n{lines}"), None)
+        crate::widgets::Paper::parse(&format!("mfw 2\n{lines}"), None)
             .unwrap()
             .meta
     };
@@ -1367,7 +1367,7 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
         "reader|pdflink|on",
         "reader|width|wide",
     ] {
-        let e = crate::widgets::Paper::parse(&format!("mfw 1\n{bad}\n"), None).unwrap_err();
+        let e = crate::widgets::Paper::parse(&format!("mfw 2\n{bad}\n"), None).unwrap_err();
         assert!(e.contains("a reader record"), "{bad}: {e}");
     }
 }
@@ -1584,7 +1584,7 @@ const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 
 /// The real sidecar with the theme a cream page in Times records.
 fn themed_sidecar() -> String {
-    format!("{REAL_SIDECAR}{}", CREAM.strip_prefix("mfw 1\n").unwrap())
+    format!("{REAL_SIDECAR}{}", CREAM.strip_prefix("mfw 2\n").unwrap())
 }
 
 #[test]

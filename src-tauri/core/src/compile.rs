@@ -618,7 +618,7 @@ fn sequence(
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
     // One read of the paper for its notes and its diagnostics. One that does
-    // not read gets neither; the widget list reports why.
+    // not read has no notes, and the widget list reports why.
     let paper = crate::widgets::read(cx, root_id, main_rel).ok();
     if outcome.status == JobStatus::Success {
         outcome.papers = PapersNotes {
