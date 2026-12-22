@@ -53,14 +53,6 @@
       ],
       "default": null
     },
-    "origins": {
-      "$ref": "#/$defs/WidgetCsp",
-      "default": {
-        "connectDomains": [],
-        "frameDomains": [],
-        "resourceDomains": []
-      }
-    },
     "params": {
       "type": "object",
       "additionalProperties": {
@@ -397,34 +389,6 @@
       "required": [
         "required"
       ]
-    },
-    "WidgetCsp": {
-      "description": "Extra origins a runtime declares it needs, as `runtime.json` and an html\nfolder's `widget.json` write them (an html folder's widget may also give\nframe and resource origins as macro options). A host renders these into\nthat runtime's policy only; they are part of the approval digest, so\nthey widen nothing the user has not approved.",
-      "type": "object",
-      "properties": {
-        "connectDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        },
-        "frameDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        },
-        "resourceDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "additionalProperties": false
     }
   }
 }

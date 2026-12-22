@@ -59,7 +59,7 @@ pub(crate) fn cluster_docs(cluster: &str) -> Option<(String, String)> {
     match cluster {
         "runtime_read" => Some((
             format!(
-                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, layout, tokens, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactive, \\interactiveruntime) is describe widget's docs, INTERACTIVE-PAPERS.md.",
+                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, layout, tokens, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactive, \\interactiveruntime) is describe scaffold's docs, INTERACTIVE-PAPERS.md.",
                 core::runtimes::KIT_NAME,
                 core::runtimes::KIT_MAJOR,
                 core::runtimes::KIT_MODULES.join(", ")
@@ -69,8 +69,8 @@ pub(crate) fn cluster_docs(cluster: &str) -> Option<(String, String)> {
                 worked_examples()
             ),
         )),
-        "widget" => Some((
-            "docs carries INTERACTIVE-PAPERS.md: the widget macros, posters, approval and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
+        "scaffold" => Some((
+            "docs carries INTERACTIVE-PAPERS.md: the widget macros of the package add_interactive_package adds, posters and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
             PAPERS_DOCS.to_string(),
         )),
         _ => None,
@@ -99,7 +99,6 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
         "replace" => Some(&["preview", "apply", "undo"]),
         "export_read" => Some(&["stamp", "status", "cancel"]),
         "export_write" => Some(&["pdf", "zip", "bundle", "preview", "open"]),
-        "widget" => Some(&["list", "status", "check"]),
         "runtime_read" => Some(&["validate"]),
         "paper" => Some(&[
             "start",
@@ -162,7 +161,7 @@ pub(crate) fn action_notes(
             json!({"root_id": "agent", "action": "citations", "main_rel": "main.tex"}),
         ),
         ("structure", "document_structure") => (
-            "document_structure takes only `main_rel`: the conversion's sections, theorems, equations, figures and widget placeholders.",
+            "document_structure takes only `main_rel`: the conversion's sections, theorems, equations, figures and widgets (their ids once the paper has compiled).",
             json!({"root_id": "agent", "action": "document_structure", "main_rel": "main.tex"}),
         ),
         ("structure", "definition") => (
@@ -241,20 +240,8 @@ pub(crate) fn action_notes(
             "open takes only `main_rel`: previews, then opens the path in the OS browser.",
             json!({"root_id": "agent", "action": "open", "main_rel": "main.tex"}),
         ),
-        ("widget", "list") => (
-            "list takes only `main_rel`: every widget of the last compile in document order, empty when the document declares none.",
-            json!({"root_id": "agent", "action": "list", "main_rel": "main.tex"}),
-        ),
-        ("widget", "status") => (
-            "status takes only `main_rel`: the approval state of each custom runtime (html folders as html:<folder>), so you can ask the user about all of them at once.",
-            json!({"root_id": "agent", "action": "status", "main_rel": "main.tex"}),
-        ),
-        ("widget", "check") => (
-            "check needs `main_rel` and `widget` (the id, as list shows it): whether it may run, or approval_required as a normal result. Do not poll it: it only changes when the user acts.",
-            json!({"root_id": "agent", "action": "check", "main_rel": "main.tex", "widget": "fig-demo"}),
-        ),
         ("runtime_read", "validate") => (
-            "validate needs `reference` (the package ref) and exactly one of `from` (the package folder's absolute path) or `root_id` (the project's installed copy). Read-only: it never approves or installs.",
+            "validate needs `reference` (the package ref) and exactly one of `from` (the package folder's absolute path) or `root_id` (the project's installed copy). Read-only: it never installs.",
             json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"}),
         ),
         ("paper", "start") => (
@@ -373,20 +360,11 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
             vec![json!({"root_id": "agent", "action": "pdf", "main_rel": "main.tex", "dest": "/abs/paper.pdf"})],
             "Each action writes outside the project. preview writes to a scratch folder and returns its path; open previews then opens it.".to_string(),
         ),
-        "widget" => (
-            vec![
-                "Three views of one reading: compile first (paper start, then poll); the list reads the records, status and check read the approval store.",
-                "check returns approval_required as a normal result, never an error: relay its message and userAction, do not poll it.",
-                "Review-like reads map here: list and status show what the user reviews; validate a runtime package with runtime_read, and only the user approves in View > Widgets.",
-            ],
-            vec![json!({"root_id": "agent", "action": "status", "main_rel": "main.tex"})],
-            "Stateless readings of the last compile. status covers every widget and runtime at once; check covers one widget by id.".to_string(),
-        ),
         "runtime_read" => (
             vec![
                 "Write a draft anywhere (start from a sample in describe runtime_read's docs, or extend a built-in), validate it with `from`, fix what it reports, repeat.",
                 "validate a project's installed copy with root_id instead of from.",
-                "Validate before install (runtime_install copies only a package that validates, and installing never approves: ask the user to approve it in View > Widgets).",
+                "Validate before install (runtime_install copies only a package that validates).",
             ],
             vec![json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"})],
             "Stateless: validate by reference with from or root_id. install stays a separate trust-gated tool.".to_string(),

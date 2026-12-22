@@ -41,7 +41,7 @@
       "$ref": "#/$defs/Pdf"
     },
     "players": {
-      "description": "The video players the reader frames when a widget asks; the page's\n`frame-src` names them.",
+      "description": "The video players the reader frames when a widget asks.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Player"
@@ -277,9 +277,7 @@
       "type": "string",
       "enum": [
         "runtime-missing",
-        "runtime-invalid",
-        "unapproved",
-        "revoked"
+        "runtime-invalid"
       ]
     },
     "Format": {
@@ -502,7 +500,7 @@
           "$ref": "#/$defs/Capabilities"
         },
         "digest": {
-          "description": "A package's approval digest, or a built-in's host document hash.",
+          "description": "A package's content digest, or a built-in's host document hash.",
           "type": "string"
         },
         "license": {
@@ -559,34 +557,6 @@
         "contractVersion"
       ]
     },
-    "WidgetCsp": {
-      "description": "Extra origins a runtime declares it needs, as `runtime.json` and an html\nfolder's `widget.json` write them (an html folder's widget may also give\nframe and resource origins as macro options). A host renders these into\nthat runtime's policy only; they are part of the approval digest, so\nthey widen nothing the user has not approved.",
-      "type": "object",
-      "properties": {
-        "connectDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        },
-        "frameDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        },
-        "resourceDomains": {
-          "type": "array",
-          "default": [],
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
     "WidgetRecord": {
       "description": "One widget as the bundle carries it.",
       "type": "object",
@@ -594,17 +564,6 @@
         "alt": {
           "description": "The text alternative, empty when the author gave none.",
           "type": "string"
-        },
-        "csp": {
-          "description": "The origins a live custom widget's runtime declares.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WidgetCsp"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "entry": {
           "description": "`widgets/<id>/index.html` in a live folder widget.",

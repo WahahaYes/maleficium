@@ -7,8 +7,8 @@
 //! asks for the download link (`\\maleficiumpdflink`). One static page:
 //! inline css and script, no CDN, no request beyond the bundle's own files.
 //!
-//! Frames are `sandbox="allow-scripts"` and nothing else, never
-//! `allow-same-origin` (the 2026-09-30 browser export spike). A single-file
+//! A widget's frame may run scripts and open links, downloads, forms and
+//! dialogs, but never has an origin (`allow-same-origin`). A single-file
 //! bundle mounts each folded widget document as `srcdoc`; a folder bundle
 //! points the frame at `widgets/<id>/index.html` (http or https only: over
 //! file:// the page says so instead of showing a broken view). A widget
@@ -55,11 +55,8 @@ pub(super) struct Reader<'a> {
     pub pdf_link: PdfLink,
     /// The `<script type="application/json">` islands the page reads.
     pub islands: &'a str,
-    /// Every frame origin a widget declared, sorted and deduplicated.
-    pub frames: &'a [String],
-    /// The video player origins the reader frames over widgets that ask
-    /// (`player-open`), sorted.
-    pub players: &'a [&'a str],
+    /// The page of the app's Article tab: it and its widgets stay offline.
+    pub article_tab: bool,
     /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
     /// page is styled by the one and hands the other's values to every
     /// widget, so chrome and widgets agree.
@@ -77,55 +74,28 @@ pub(super) struct Reader<'a> {
     pub kit: bool,
 }
 
-/// The reader page's policy. A single-file widget is a `srcdoc` document,
-/// which inherits this policy, so a frame it embeds must pass the reader's
-/// `frame-src` as well as its own: that directive is exactly the union of
-/// the declared frame origins, and absent (`default-src 'none'`) when none
-/// is declared. WebAssembly inherits the same way, so the single-file
-/// reader's `script-src` carries `'wasm-unsafe-eval'` as every widget's own
-/// policy does. Each widget's own policy still names only its declaration,
-/// and `reader.js` mounts each widget inside a wrapper document whose
-/// `frame-src` names only that widget's, so a widget cannot navigate its
-/// own frame to another widget's origin. A folder widget is a document of
-/// its own and does not inherit, so the folder reader stays
-/// `frame-src 'self'` with no token, unless a widget gets kit modules: the
-/// reader then srcdocs it like a single file, and the folder reader's
-/// policy carries what such a widget inherits (media and the token). Its
-/// frame origins stay `'self'`: only a runtime widget gets the kit, and a
-/// runtime declares none.
-pub(super) fn policy(folder: bool, frames: &[String], kit: bool) -> String {
-    if folder && !kit {
-        return fold::FOLDER_READER_POLICY.to_string();
+/// The reader page's policy. A `srcdoc` widget inherits it, so a single
+/// file has none, the Article tab's is offline, and a folder whose widgets
+/// get kit modules (the reader then srcdocs them) carries what they need:
+/// media and WebAssembly. A folder's other widgets are documents of their
+/// own.
+fn policy(folder: bool, article_tab: bool, kit: bool) -> Option<String> {
+    if article_tab {
+        return Some(fold::ARTICLE_TAB_POLICY.to_string());
     }
-    let policy = if folder {
-        fold::FOLDER_READER_POLICY
-            .replace("font-src", "media-src data: blob:; font-src")
-            .replace(
-                "'unsafe-inline'; style-src",
-                "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
-            )
-    } else {
-        fold::SINGLE_FILE_READER_POLICY.to_string()
-    };
-    if frames.is_empty() || folder {
-        return policy;
+    if !folder {
+        return None;
     }
-    format!("{}; frame-src {}", policy, frames.join(" "))
-}
-
-/// `policy` with the video players the reader itself frames added to its
-/// `frame-src`, or a `frame-src` of them when it has none.
-fn with_players(policy: String, players: &[&str]) -> String {
-    if players.is_empty() {
-        return policy;
+    if !kit {
+        return Some(fold::FOLDER_READER_POLICY.to_string());
     }
-    let players = players.join(" ");
-    let mut parts: Vec<String> = policy.split("; ").map(str::to_string).collect();
-    match parts.iter_mut().find(|d| d.starts_with("frame-src ")) {
-        Some(d) => *d = format!("{d} {players}"),
-        None => parts.push(format!("frame-src {players}")),
-    }
-    parts.join("; ")
+    let policy = fold::FOLDER_READER_POLICY
+        .replace("font-src", "media-src data: blob:; font-src")
+        .replace(
+            "'unsafe-inline'; style-src",
+            "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
+        );
+    Some(policy)
 }
 
 /// The download link paragraph: the PDF inline as a `data:` url in a single
@@ -145,12 +115,13 @@ fn pdf_link(pdf: Option<&[u8]>) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
-    let policy = with_players(policy(folder, r.frames, r.kit), r.players);
-    let mut page = String::new();
-    page.push_str(&format!(
-        "<!doctype html><html lang=\"{}\"><head><title>",
-        fold::attr(&r.head.language)
-    ));
+    let policy = policy(folder, r.article_tab, r.kit).map(|p| fold::meta_csp(&p));
+    let mut page = format!(
+        "<!doctype html><html lang=\"{}\"><head>{}{}<title>",
+        fold::attr(&r.head.language),
+        policy.unwrap_or_default(),
+        fold::CHARSET_META
+    );
     page.push_str(&fold::text(r.title));
     page.push_str("</title>");
     if let Some(d) = &r.head.description {
@@ -199,7 +170,7 @@ pub(super) fn render(r: &Reader) -> String {
     page.push_str(&super::island("mfw-theme", &theme));
     let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
-    fold::with_policy(&page, &policy)
+    page
 }
 
 #[cfg(test)]
@@ -250,8 +221,7 @@ mod tests {
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             pdf_link,
             islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
-            frames: &[],
-            players: &[],
+            article_tab: false,
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
@@ -305,8 +275,7 @@ mod tests {
             assert!(main.contains(ARTICLE), "the article goes in as given");
             assert!(h.contains("<title>T &amp; &lt;title&gt;</title>"));
             // A browser reads a page with no charset in its head as
-            // windows-1252 and the math turns to mojibake; the wrapper markup
-            // the script carries names one, which must not count.
+            // windows-1252 and the math turns to mojibake.
             let head = &h[..h.find("</head>").unwrap()];
             assert!(head.contains("<meta charset=\"utf-8\">"), "{head}");
             assert!(h.contains("<noscript>"));
@@ -317,14 +286,14 @@ mod tests {
     }
 
     #[test]
-    fn widget_frames_are_sandboxed_to_scripts_only() {
+    fn a_widget_frame_has_no_origin_and_may_not_move_the_page() {
+        let tokens = "'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals'";
+        // The guard frames a widget opened on its own the same way.
+        let guard = fold::widget_document("");
+        assert!(guard.contains(&format!("sandbox=\"{}\"", tokens.trim_matches('\''))));
         for folder in [false, true] {
             let h = page(folder);
-            assert_eq!(
-                h.matches("setAttribute('sandbox', 'allow-scripts')")
-                    .count(),
-                1
-            );
+            assert_eq!(h.matches(tokens).count(), 1);
             // The one frame with an origin is a video player the page makes.
             assert_eq!(h.matches("allow-same-origin").count(), 1);
             assert!(h.contains(
@@ -332,17 +301,11 @@ mod tests {
             ));
         }
         let h = page(false);
-        let (markup, script) = h.split_once("<script>").unwrap();
+        let (markup, _) = h.split_once("<script>").unwrap();
         assert!(
             !markup.contains("<iframe"),
             "frames are made by the page's own script, after its listener"
         );
-        // A single-file widget's wrapper frames it with the same sandbox and
-        // names only its own frame origins.
-        assert!(
-            script.contains("<iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\"")
-        );
-        assert!(script.contains("var WRAP_DIRECTIVE = 'frame-src';"));
     }
 
     #[test]
@@ -416,19 +379,17 @@ mod tests {
                 h.contains("Made with Maleficium</span></a></footer></main>"),
                 "{folder}"
             );
-            // 3. The policy is first in head and allows inline styles, so a
-            // host's <style> keeps working (JSON-LD is data, never run).
-            assert!(
-                after_head.starts_with("<meta http-equiv=\"Content-Security-Policy\""),
-                "{folder}: {after_head}"
-            );
-            let policy = fold::policy_of(&h);
-            let style = &policy[policy.find("style-src ").unwrap()..];
-            assert!(
-                style[..style.find(';').unwrap_or(style.len())].contains("'unsafe-inline'"),
-                "{folder}: {policy}"
-            );
+            // 3. A folder's policy is first in head and allows inline styles,
+            // so a host's <style> keeps working (JSON-LD is data, never run).
+            // A single file has none.
+            let first = if folder {
+                "<meta http-equiv=\"Content-Security-Policy\""
+            } else {
+                "<meta charset=\"utf-8\"><title>"
+            };
+            assert!(after_head.starts_with(first), "{folder}: {after_head}");
         }
+        assert!(fold::FOLDER_READER_POLICY.contains("style-src 'self' 'unsafe-inline';"));
     }
 
     #[test]
@@ -448,8 +409,6 @@ mod tests {
                 h.contains("</title><meta name=\"description\" content=\"Gaze &quot;picks&quot; &lt;objects&gt; &amp; more\"><link rel=\"canonical\" href=\"https://example.org/posts/gaze/?a=1&amp;b=2\"><meta name=\"viewport\""),
                 "{folder}: {h}"
             );
-            let after_head = &h[h.find("<head>").unwrap() + "<head>".len()..];
-            assert!(after_head.starts_with("<meta http-equiv=\"Content-Security-Policy\""));
             assert_eq!(h.matches("<title>").count(), 1);
         }
         // With none set, the head holds neither tag.
@@ -458,85 +417,31 @@ mod tests {
     }
 
     #[test]
-    fn the_reader_policy_is_the_first_element_and_matches_the_profile() {
-        let single = page(false);
+    fn each_page_has_the_policy_its_widgets_may_inherit() {
+        // A folder's widgets are documents of their own, which may leave for
+        // any https address.
         let folder = page(true);
-        for h in [&single, &folder] {
-            assert!(h.starts_with("<!doctype html><html lang=\"en\"><head><meta http-equiv=\"Content-Security-Policy\""));
+        assert_eq!(fold::policy_of(&folder), fold::FOLDER_READER_POLICY);
+        assert!(folder.contains("frame-src 'self' https:;"));
+        // A single file's inherit the page's, so it has none.
+        assert!(!page(false).contains("http-equiv"));
+        // The Article tab's is the offline one in either profile and with
+        // kit widgets: no host, and no frame but the page's own.
+        for (folder, kit) in [(false, false), (true, false), (true, true)] {
+            assert_eq!(policy(folder, true, kit).unwrap(), fold::ARTICLE_TAB_POLICY);
         }
-        assert!(single.contains(&format!("content=\"{}\"", fold::SINGLE_FILE_READER_POLICY)));
-        assert!(folder.contains(&format!("content=\"{}\"", fold::FOLDER_READER_POLICY)));
-        assert!(!fold::policy_of(&single).contains("frame-src"));
-        assert!(fold::policy_of(&folder).contains("frame-src 'self'"));
-        assert!(single.contains("default-src 'none'") && single.contains("connect-src 'none'"));
-        assert!(single.contains("object-src 'none'") && folder.contains("object-src 'none'"));
-    }
-
-    #[test]
-    fn the_single_file_frame_src_is_exactly_the_declared_union() {
-        let frames = [
-            "https://a.org".to_string(),
-            "https://b.org:8443".to_string(),
-        ];
-        assert_eq!(policy(false, &[], false), fold::SINGLE_FILE_READER_POLICY);
-        let p = policy(false, &frames, false);
-        assert!(p.starts_with(fold::SINGLE_FILE_READER_POLICY));
-        assert!(p.ends_with("; frame-src https://a.org https://b.org:8443"));
-        assert_eq!(p.matches("frame-src").count(), 1);
-        // A folder widget is its own document: the reader adds nothing.
-        assert_eq!(policy(true, &frames, false), fold::FOLDER_READER_POLICY);
-    }
-
-    #[test]
-    fn the_reader_may_frame_the_video_players_its_widgets_declare() {
-        let yt = ["https://www.youtube-nocookie.com"];
-        assert_eq!(
-            with_players(fold::FOLDER_READER_POLICY.to_string(), &yt),
-            fold::FOLDER_READER_POLICY.replace(
-                "frame-src 'self'",
-                "frame-src 'self' https://www.youtube-nocookie.com"
-            )
-        );
-        let frames = ["https://a.org".to_string()];
         assert!(
-            with_players(policy(false, &frames, false), &yt)
-                .ends_with("; frame-src https://a.org https://www.youtube-nocookie.com")
+            ["http:", "https:", "ws", "'self'", "*"]
+                .iter()
+                .all(|open| !fold::ARTICLE_TAB_POLICY.contains(open)),
+            "{}",
+            fold::ARTICLE_TAB_POLICY
         );
-        assert_eq!(
-            with_players(fold::SINGLE_FILE_READER_POLICY.to_string(), &yt),
-            format!(
-                "{}; frame-src https://www.youtube-nocookie.com",
-                fold::SINGLE_FILE_READER_POLICY
-            )
-        );
-        assert_eq!(
-            with_players(fold::SINGLE_FILE_READER_POLICY.to_string(), &[]),
-            fold::SINGLE_FILE_READER_POLICY
-        );
-    }
-
-    #[test]
-    fn a_reader_that_srcdocs_widgets_carries_the_token_once() {
-        // Single file: the profile policy carries it for every widget.
-        let p = policy(false, &[], false);
-        assert!(
-            p.contains("script-src 'unsafe-inline' 'wasm-unsafe-eval';"),
-            "{p}"
-        );
-        assert_eq!(
-            fold::policy_of(&page(false))
-                .matches("wasm-unsafe-eval")
-                .count(),
-            1
-        );
-        // A folder reader frames documents of their own: no token, unless a
-        // kit widget is srcdoc'd under it.
-        assert!(!policy(true, &[], false).contains("wasm-unsafe-eval"));
-        let k = policy(true, &[], true);
-        assert!(
-            k.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
-            "{k}"
-        );
+        // Kit widgets are srcdoc'd under a folder's page: it carries the
+        // media and WebAssembly they need.
+        let kit = policy(true, false, true).unwrap();
+        assert!(kit.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"));
+        assert!(kit.contains("media-src data: blob:;"));
     }
 
     #[test]
@@ -613,11 +518,10 @@ mod tests {
     }
 
     #[test]
-    fn widgets_mount_when_near_the_screen_and_visible_never_when_held_back() {
+    fn widgets_mount_when_near_the_screen_and_visible() {
         let h = page(false);
         assert!(h.contains("new IntersectionObserver("));
         assert!(h.contains("document.visibilityState === 'hidden'"));
-        assert!(h.contains("fig.getAttribute('data-approval') === 'required'"));
         assert!(h.contains("fig.setAttribute('data-state', 'deferred')"));
         // The widget documents are read at the first mount, not at load.
         assert!(h.contains("var docs = null;"));

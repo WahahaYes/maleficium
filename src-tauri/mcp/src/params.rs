@@ -28,7 +28,7 @@ impl<'de> Deserialize<'de> for SessionAction {
 }
 
 /// Unknown fields are refused: a session call names a root and an action,
-/// nothing that could approve, fetch or write.
+/// nothing that could fetch or write.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SessionParams {
@@ -65,7 +65,7 @@ impl<'de> Deserialize<'de> for FileAction {
 }
 
 /// Unknown fields are refused: a file call names a project, an action and
-/// a path, nothing that could approve, fetch or write.
+/// a path, nothing that could fetch or write.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileParams {
@@ -127,7 +127,7 @@ impl<'de> Deserialize<'de> for FileMutateAction {
 }
 
 /// Unknown fields are refused: a mutation names a project, an action and
-/// the path that action needs, nothing that could approve or fetch.
+/// the path that action needs, nothing that could fetch.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FileMutateParams {
@@ -218,8 +218,8 @@ impl<'de> Deserialize<'de> for StructureAction {
 }
 
 /// Unknown fields are refused: a structure call names a project, an action
-/// and the file or key that action needs, nothing that could approve,
-/// fetch or write.
+/// and the file or key that action needs, nothing that could fetch or
+/// write.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StructureParams {
@@ -446,7 +446,7 @@ impl<'de> Deserialize<'de> for ExportReadAction {
 }
 
 /// Unknown fields are refused: the read takes a project, a main file and an
-/// action, nothing that could approve, fetch or write.
+/// action, nothing that could fetch or write.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExportReadParams {
@@ -511,7 +511,7 @@ impl<'de> Deserialize<'de> for ScaffoldAction {
 }
 
 /// Unknown fields are refused: a scaffold call names an action and the
-/// template or project it needs, nothing that could approve, fetch or write
+/// template or project it needs, nothing that could fetch or write
 /// elsewhere. Templates are global and `create` takes an absolute parent
 /// folder; only `add_interactive_package` names a session root.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -563,70 +563,6 @@ impl schemars::JsonSchema for ScaffoldOut {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum WidgetAction {
-    List,
-    Status,
-    Check,
-}
-
-impl<'de> Deserialize<'de> for WidgetAction {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        match s.as_str() {
-            "list" => Ok(Self::List),
-            "status" => Ok(Self::Status),
-            "check" => Ok(Self::Check),
-            other => Err(serde::de::Error::custom(unknown_action(
-                other,
-                &["list", "status", "check"],
-            ))),
-        }
-    }
-}
-
-/// Unknown fields are refused: there is no approval argument for an agent
-/// to pass, so an `approve` (or anything like it) is an error. A widget
-/// call names a project, an action and the main file that action reads;
-/// only `check` names one widget, as `list` lists it.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WidgetParams {
-    pub(crate) root_id: String,
-    pub(crate) action: WidgetAction,
-    #[serde(deserialize_with = "core::fs::de::rel")]
-    #[schemars(with = "String")]
-    pub(crate) main_rel: Utf8UnixPathBuf,
-    /// Required iff action is check: the widget id, as `list` lists it.
-    pub(crate) widget: Option<String>,
-}
-
-/// The `widget` result for one action, verbatim: `list` the widgets in
-/// document order, `status` the approval state of each, `check` whether one
-/// widget may run (or approval_required as a normal result).
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub(crate) enum WidgetOut {
-    Listed(core::widgets::WidgetList),
-    Status(Box<core::widget_approval::WidgetsStatus>),
-    Checked(Box<WidgetCheckOut>),
-}
-
-// An untagged union has no object schema of its own; name the object shape
-// explicitly so `opencode mcp list` keeps accepting the server.
-impl schemars::JsonSchema for WidgetOut {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "WidgetOut".into()
-    }
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "description": "Per-action result, verbatim: `list` returns the widgets, `status` their approval state, `check` whether one widget may run.",
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
 pub(crate) enum RuntimeReadAction {
     Validate,
 }
@@ -645,7 +581,7 @@ impl<'de> Deserialize<'de> for RuntimeReadAction {
 }
 
 /// Unknown fields are refused: a runtime read names an action and the
-/// package it checks, nothing that could approve or install. `validate`
+/// package it checks, nothing that could install. `validate`
 /// takes the package ref and exactly one of `from` (any folder) or
 /// `root_id` (the project's installed copy).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -659,13 +595,6 @@ pub(crate) struct RuntimeReadParams {
     /// The project whose installed `runtimes/<ref>/` to check. Give this
     /// or `from`.
     pub(crate) root_id: Option<String>,
-}
-
-// Flatten keeps the wire shape (`status` at top level) as an object schema.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct WidgetCheckOut {
-    #[serde(flatten)]
-    pub status: core::widget_approval::WidgetApprovalStatus,
 }
 
 /// Unknown fields are refused: an introspection names a tool, nothing more.
@@ -690,14 +619,14 @@ pub(crate) struct DescribeOut {
     pub(crate) token_flow: String,
     /// The reference a cluster's work needs beyond its calls: for
     /// runtime_read, the runtime contract and the kit's module API
-    /// (docs/RUNTIMES.md, docs/KIT.md); for widget, the paper side
+    /// (docs/RUNTIMES.md, docs/KIT.md); for scaffold, the paper side
     /// (docs/INTERACTIVE-PAPERS.md).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) docs: Option<String>,
 }
 
 /// Unknown fields are refused: the install copies one validated package
-/// folder, and nothing it takes could approve or revoke.
+/// folder.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RuntimeInstallParams {
@@ -720,15 +649,6 @@ pub(crate) struct RuntimeInstallOut {
     pub(crate) files: usize,
     /// `installed`, `replaced`, or `unchanged` (already exactly these files).
     pub(crate) outcome: String,
-    /// Whether this copy may run now: the user approved this exact content
-    /// before, or auto-approval covers it.
-    pub(crate) approved: bool,
-    /// The user's auto-approval setting for this project.
-    pub(crate) auto_approve: bool,
-    /// True when the user has to approve it in the app: ask them to.
-    pub(crate) ask_user: bool,
-    /// What happens next, written for the agent to act on or relay.
-    pub(crate) hint: String,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -772,9 +692,8 @@ impl<'de> Deserialize<'de> for ExportWriteAction {
     }
 }
 
-/// Unknown fields are refused: the export has no approval argument for an
-/// agent to pass, so an `approved_fetch` (or anything like it) is an error,
-/// not something quietly ignored.
+/// Unknown fields are refused: an export never fetches, so an argument
+/// asking it to is an error, not something quietly ignored.
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ExportWriteParams {

@@ -399,51 +399,12 @@
     choice = d.mode;
     applyMode();
   });
-  // A single-file widget is mounted inside a wrapper document of its own.
-  // Navigating a frame is checked against its parent's frame-src, and the
-  // reader's is the union of every widget's frame origins; the wrapper's
-  // names this widget's only, so a widget cannot navigate its own frame to
-  // another widget's origin. The wrapper relays the bridge both ways (the
-  // widget's parent is the wrapper) and keeps the widget's sandbox.
-  var WRAP_DIRECTIVE = 'frame-src';
-  var RELAY =
-    'addEventListener("message",function(e){var f=document.querySelector("iframe");if(!f)return;' +
-    'var d=e.data,t=[];if(e.source===f.contentWindow){parent.postMessage(d,"*");return}' +
-    'if(e.source!==parent)return;if(d&&d.sources)for(var k in d.sources)' +
-    'if(d.sources[k]&&d.sources[k].bytes instanceof ArrayBuffer)t.push(d.sources[k].bytes);' +
-    'f.contentWindow.postMessage(d,"*",t)})';
-  /** @param {string} s */
-  function attr(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  }
-  /** @param {WidgetRecord} w @param {string} doc */
-  function wrap(w, doc) {
-    var origins = ((w.csp || {}).frameDomains || []).join(' ') || "'none'";
-    return (
-      '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
-      attr(WRAP_DIRECTIVE + ' ' + origins) +
-      '"><style>html,body{margin:0;height:100%;overflow:hidden}' +
-      'iframe{border:0;display:block;width:100%;height:100%}</style><script>' +
-      RELAY +
-      '<\/script><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="' +
-      attr(w.alt || w.id) +
-      '" srcdoc="' +
-      attr(doc) +
-      '"></iframe>'
-    );
-  }
   // A widget this copy cannot run keeps its poster and says why: no record,
   // a fallback, a runtime the manifest does not list, or no document to
-  // mount. A figure the in-app article marked for approval keeps
-  // its poster and offers approval instead: the button only asks the app
-  // (a message the app may ignore); the widget itself never runs here.
+  // mount.
   /** @param {Element} fig @param {WidgetRecord | undefined} w */
   function posterOnly(fig, w) {
     fig.setAttribute('data-state', 'poster-only');
-    if (fig.getAttribute('data-approval') === 'required') {
-      approvalButton(fig);
-      return;
-    }
     if (fig.querySelector('.m-widget-note')) return;
     var name = (w && (w.runtime || w.type)) || fig.getAttribute('data-type') || 'unknown';
     var p = document.createElement('p');
@@ -451,24 +412,6 @@
     p.textContent =
       'Interactive version unavailable: this reader does not know runtime ' + String(name) + '.';
     fig.appendChild(p);
-  }
-  /** @param {Element} fig */
-  function approvalButton(fig) {
-    if (fig.querySelector('.m-approve')) return;
-    var b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'm-approve';
-    var id = fig.getAttribute('data-widget') || 'this widget';
-    b.textContent = 'Approve';
-    b.setAttribute('aria-label', 'Approve ' + id + ' so it can run here');
-    b.addEventListener('click', function () {
-      try {
-        parent.postMessage({ mfw: 1, type: 'approve-widget', widgetId: id }, '*');
-      } catch (_) {
-        /* no app listening: the poster stays */
-      }
-    });
-    fig.appendChild(b);
   }
   // Every widget runs a runtime the manifest lists: built-in, custom or an
   // html folder's.
@@ -554,8 +497,8 @@
   }
   // Widgets mount lazily: each figure shows its poster until it comes near
   // the screen (half a screen ahead) while the page is visible, and only
-  // then gets its frame and its runtime. A figure held back for approval
-  // never mounts. Once mounted a widget stays mounted.
+  // then gets its frame and its runtime. Once mounted a widget stays
+  // mounted.
   /** @typedef {{fig: Element, w: WidgetRecord, near: boolean}} Waiting */
   /** @type {Waiting[]} */
   var waiting = [];
@@ -601,7 +544,7 @@
   Array.prototype.forEach.call(document.querySelectorAll('figure[data-widget]'), function (fig) {
     var w = widgets[fig.getAttribute('data-widget')];
     try {
-      if (!runnable(w) || fig.getAttribute('data-approval') === 'required') {
+      if (!runnable(w)) {
         posterOnly(fig, w);
         return;
       }
@@ -651,7 +594,10 @@
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
-    f.setAttribute('sandbox', 'allow-scripts');
+    f.setAttribute(
+      'sandbox',
+      'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals',
+    );
     f.setAttribute('title', w.alt || w.id);
     f.setAttribute('referrerpolicy', 'no-referrer');
     frame.appendChild(f);
@@ -669,14 +615,13 @@
       });
     }
     if (FOLDER && !spliced) f.src = doc;
-    else f.srcdoc = wrap(w, doc);
+    else f.srcdoc = doc;
   }
 })();
 
 // An embedding app (the in-app Article tab) hears where each figure
-// settled: its widget painted, failed, keeps its poster, or waits for the
-// user's approval. Each state is told once per figure; a page that is not
-// framed tells nothing.
+// settled: its widget painted, failed or keeps its poster. Each state is
+// told once per figure; a page that is not framed tells nothing.
 (function () {
   'use strict';
   if (window.parent === window) return;
@@ -689,8 +634,6 @@
     var id = fig.getAttribute('data-widget');
     var state = fig.getAttribute('data-state');
     if (!id || !state || SETTLED.indexOf(state) < 0) return;
-    if (state === 'poster-only' && fig.getAttribute('data-approval') === 'required')
-      state = 'approval-required';
     if (told[id] === state) return;
     told[id] = state;
     try {

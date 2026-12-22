@@ -358,11 +358,11 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
 }
 
 #[test]
-fn every_widget_is_one_inline_document_with_its_policy_first() {
+fn every_widget_is_one_inline_document_behind_the_guard() {
     let p = project("fold", REAL_SIDECAR);
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
-    let prologue = regex::Regex::new(r"(?i)<!doctype[^>]*>|<html[^>]*>|<head[^>]*>").unwrap();
+    let guard = fold::widget_document("");
     for id in [
         "fig-mesh",
         "tab-results",
@@ -373,20 +373,8 @@ fn every_widget_is_one_inline_document_with_its_policy_first() {
         let html =
             std::fs::read_to_string(PathBuf::from(&d).join(format!("widgets/{id}/index.html")))
                 .unwrap();
-        let at = html
-            .find("<meta http-equiv=\"Content-Security-Policy\"")
-            .unwrap();
-        let before = prologue.replace_all(&html[..at], "").trim().to_string();
-        assert!(
-            before.is_empty(),
-            "{id}: the policy is the first element: {before}"
-        );
-        assert!(html.contains("default-src 'none'"), "{id}");
-        assert!(html.contains("connect-src 'none'"), "{id}");
-        assert!(
-            !html.contains("'self'"),
-            "{id}: folded documents need no 'self'"
-        );
+        assert!(html.starts_with(&guard), "{id}");
+        assert!(!html.contains("http-equiv"), "{id}: no policy of its own");
         assert!(!html.contains("<script src"), "{id}");
     }
     let host = |id: &str| {
@@ -401,11 +389,8 @@ fn every_widget_is_one_inline_document_with_its_policy_first() {
             !html.contains("type=\"module\""),
             "{id}: one classic script"
         );
-        // The runtime's script, and the size reporter right behind the policy.
+        // The guard's script, then the runtime's.
         assert_eq!(html.matches("<script").count(), 2, "{id}");
-        assert_eq!(html.matches(fold::SIZE_REPORTER).count(), 1, "{id}");
-        let policy = html.find("Content-Security-Policy").unwrap();
-        assert!(html.find(fold::SIZE_REPORTER).unwrap() > policy, "{id}");
     }
     // The table and chart hosts are the generated runtimes.
     let table =
@@ -480,10 +465,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
             .unwrap()
             .contains("demo widget")
     );
-    // The reader carries the single-file policy, and a document string can
-    // never close its island.
-    assert!(html.contains("<meta http-equiv=\"Content-Security-Policy\""));
-    assert!(!fold::policy_of(&html).contains("frame-src"));
     // No theme record: the house theme.
     let house = crate::theme::Theme::house();
     assert!(html.contains(&house.css().unwrap()));
@@ -491,7 +472,8 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     let digest = source_digest(&p.root, main_tex(), BundleProfile::SingleFile).unwrap();
     assert_eq!(m["source"], json!({ "digest": digest }));
     // Islands: manifest, widgets, assets, theme, the kit modules (table@1
-    // and chart@1 run on them); then the script.
+    // and chart@1 run on them); then the script. A document string never
+    // closes its island.
     assert_eq!(html.matches("</script>").count(), 6);
 }
 
@@ -1166,97 +1148,18 @@ fn the_reader_mounts_every_widget_in_article_order_with_no_external_load() {
         );
         let article = html.find("<article class=\"ltx_document\">").unwrap();
         assert!(article < at[0] && at[4] < html.find("</article>").unwrap());
-        // The only urls are the css and the widgets' own policies' origins.
         assert!(!outside.is_match(&html), "{name}: no external load");
     }
 }
 
-/// The fixture with its chart turned into a second html folder whose macro
-/// options declare a frame origin, beside fig-demo's `widget.json` one.
-fn two_embeds() -> Project {
-    let sidecar = REAL_SIDECAR.replace(
-        "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|",
-        "widget|fig-chart|custom|html:widgets/other|||house|figures/chart.png||height=142.26378pt,framedomains=https://b.example.org|",
-    );
-    assert_ne!(sidecar, REAL_SIDECAR);
-    let p = project("embeds", &sidecar);
-    std::fs::write(
-        p.root.join("widgets/demo/widget.json"),
-        r#"{"csp":{"frameDomains":["https://a.example.org:8443"]}}"#,
-    )
-    .unwrap();
-    let other = p.root.join("widgets/other");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join("index.html"), "<!doctype html><p>other</p>").unwrap();
-    p
-}
-
 #[test]
-fn declared_frame_origins_reach_only_their_own_widget_and_the_reader_union() {
-    let p = two_embeds();
-    let doc_policy = |html: &str| {
-        regex::Regex::new(r#"<meta http-equiv="Content-Security-Policy" content="([^"]*)">"#)
-            .unwrap()
-            .captures(html)
-            .unwrap()[1]
-            .to_string()
-    };
-    // Each html folder framing only its own origins, and the manifest
-    // recording them as its csp, are the papers test's (html-origins.tex).
-    // Here: the other widgets frame nothing, and the readers' exact policies.
-    let d = dest(&p, "folder");
-    export(&p, &d, BundleProfile::Folder).unwrap();
-    for id in ["fig-mesh", "tab-results", "fig-clip"] {
-        let path = PathBuf::from(&d).join(format!("widgets/{id}/index.html"));
-        let pol = doc_policy(&std::fs::read_to_string(path).unwrap());
-        assert!(
-            !pol.contains("frame-src") && !pol.contains("example.org"),
-            "{id}: {pol}"
-        );
-    }
-    let m = manifest_of(Path::new(&d));
-    assert!(widget_json(&m, "fig-mesh").get("csp").is_none());
-    let folder_reader = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
-    // Its kit widgets (chart@1, table@1) mount as srcdoc, so the reader's
-    // policy carries their media and WebAssembly.
-    assert_eq!(
-        doc_policy(&folder_reader),
-        fold::FOLDER_READER_POLICY
-            .replace("font-src", "media-src data: blob:; font-src")
-            .replace(
-                "'unsafe-inline'; style",
-                "'unsafe-inline' 'wasm-unsafe-eval'; style"
-            )
-    );
-
-    // Single-file: the reader's frame-src is exactly the union.
-    let s = dest(&p, "one.html");
-    export(&p, &s, BundleProfile::SingleFile).unwrap();
-    let html = std::fs::read_to_string(&s).unwrap();
-    assert_eq!(
-        doc_policy(&html),
-        format!(
-            "{}; frame-src https://a.example.org:8443 https://b.example.org",
-            fold::SINGLE_FILE_READER_POLICY
-        )
-    );
-}
-
-#[test]
-fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
+fn a_runtime_declaring_a_player_gets_it_in_exports_only() {
     let sidecar = REAL_SIDECAR.replace(
         "widget|fig-clip|video|video@1|||house|figures/clip.png|video=media/clip.mp4|height=142.26378pt,remote=,sha256=|",
         "widget|fig-clip|custom|youtube@1|||house|figures/clip.png|primary=figures/clip.png|height=142.26378pt,video=ANOevQ_9mPg|",
     );
     assert_ne!(sidecar, REAL_SIDECAR);
     let p = project("youtube", &sidecar);
-    let policy_of = |html: &str| {
-        regex::Regex::new(r#"<meta http-equiv="Content-Security-Policy" content="([^"]*)">"#)
-            .unwrap()
-            .captures(html)
-            .unwrap()[1]
-            .to_string()
-    };
     let d = dest(&p, "folder");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
@@ -1265,22 +1168,6 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
         m["runtimes"]["youtube@1"]["capabilities"],
         json!({"players": ["youtube"]})
     );
-    let folder = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
-    assert!(
-        policy_of(&folder).contains("frame-src 'self' https://www.youtube-nocookie.com;"),
-        "{}",
-        policy_of(&folder)
-    );
-
-    let s = dest(&p, "one.html");
-    export(&p, &s, BundleProfile::SingleFile).unwrap();
-    let html = std::fs::read_to_string(&s).unwrap();
-    assert!(
-        policy_of(&html).ends_with("; frame-src https://www.youtube-nocookie.com"),
-        "{}",
-        policy_of(&html)
-    );
-
     // The in-app article frames no player: the widget runs, the page refuses.
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     assert!(
@@ -1288,7 +1175,6 @@ fn a_runtime_declaring_a_player_lets_the_reader_frame_it_in_exports_only() {
             .get("players")
             .is_none()
     );
-    assert!(!policy_of(&view.html).contains("youtube"));
 }
 
 // ---- the article --------------------------------------------------------
@@ -1743,33 +1629,6 @@ impl Custom {
     fn export(&self, d: &str, profile: BundleProfile) -> Result<BundleExported, String> {
         export_bundle(&self.p.cx, &self.p.id, main_tex(), d, profile)
     }
-    fn check(&self) -> crate::widget_approval::RuntimeChecked {
-        crate::widget_approval::Reader(&self.p.cx)
-            .check(
-                &self.p.id,
-                "heatmap@1",
-                &crate::widget_approval::Users {
-                    widgets: vec!["fig-chart".into()],
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-    }
-    fn decide(&self, decision: crate::widget_approval::RuntimeDecision) {
-        let digest = self.check().snapshot.digest;
-        crate::widget_approval::Writer(&self.p.cx)
-            .decide(&crate::widget_approval::RuntimeDecisionParams {
-                root_id: self.p.id.clone(),
-                main_rel: "main.tex".into(),
-                runtime: "heatmap@1".into(),
-                digest,
-                decision,
-            })
-            .unwrap();
-    }
-    fn approve(&self) {
-        self.decide(crate::widget_approval::RuntimeDecision::Approved);
-    }
     fn rt(&self) -> PathBuf {
         self.p.root.join("runtimes/heatmap@1")
     }
@@ -1795,9 +1654,8 @@ fn runtime_warnings(r: &BundleExported) -> Vec<&str> {
 const STL_MISSING: &str = "runtime stl-viewer@1 is not installed in this project (no runtimes/stl-viewer@1/runtime.json): fig-demo export as posters only.";
 
 #[test]
-fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
+fn a_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     let c = custom_project("rt-live", HEAT_LINE);
-    c.approve();
     let d = dest(&c.p, "paper");
     let r = c.export(&d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
@@ -1805,14 +1663,14 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     read_back(&m).unwrap();
 
     // Live: runtime ref, entry, role-keyed sources, typed and defaulted
-    // options, no csp, no fallback.
+    // options, no fallback.
     let heat = widget_json(&m, "fig-chart");
     assert_eq!(heat["type"], "custom");
     assert_eq!(heat["runtime"], "heatmap@1");
     assert_eq!(heat["entry"], "widgets/fig-chart/index.html");
     assert_eq!(heat["sources"], json!({"data": "fig-chart-data"}));
     assert_eq!(heat["options"], json!({"scheme": "div"}));
-    assert!(heat.get("csp").is_none() && heat.get("fallback").is_none());
+    assert!(heat.get("fallback").is_none());
     let a = &m["assets"]["fig-chart-data"];
     assert_eq!(
         (a["mime"].as_str(), a["source"].as_str()),
@@ -1820,25 +1678,20 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     );
     assert_eq!(a["sha256"], sha_of(GRID.as_bytes()));
 
-    // The runtimes entry carries the digest the approval judged.
-    let judged = c.check().snapshot.digest;
+    // The runtimes entry carries the digest of the files it was read with.
+    let read = crate::runtimes::snapshot_runtime(&c.p.cx, &c.p.id, "heatmap@1").unwrap();
     assert_eq!(
         m["runtimes"]["heatmap@1"],
-        json!({"name": "heatmap", "version": "1.0.0", "builtin": false, "digest": judged,
+        json!({"name": "heatmap", "version": "1.0.0", "builtin": false, "digest": read.digest,
             "license": "MIT-0", "capabilities": {}})
     );
     // The missing runtime is not listed; the built-ins the paper runs are.
     assert!(m["runtimes"].get("stl-viewer@1").is_none());
     assert_eq!(m["runtimes"]["model@1"]["builtin"], true);
 
-    // The folded document: policy first, the package's own page inlined,
-    // its metadata left out, the licence block last.
+    // The folded document: the package's own page inlined, its metadata left
+    // out, the licence block last.
     let doc = std::fs::read_to_string(folder.join("widgets/fig-chart/index.html")).unwrap();
-    let at = doc
-        .find("<meta http-equiv=\"Content-Security-Policy\"")
-        .unwrap();
-    assert!(!doc[..at].contains("<script") && !doc[..at].contains("<meta charset"));
-    assert_eq!(fold::policy_of(&doc), fold::widget_policy(None));
     let sample = std::fs::read_to_string(c.rt().join("index.html")).unwrap();
     let probe = sample
         .lines()
@@ -1857,7 +1710,7 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
     let stl = widget_json(&m, "fig-demo");
     assert_eq!(stl["fallback"], "runtime-missing");
     assert_eq!(stl["sources"], json!({}));
-    for gone in ["entry", "options", "csp"] {
+    for gone in ["entry", "options"] {
         assert!(stl.get(gone).is_none(), "{gone}");
     }
     assert!(!folder.join("widgets/fig-demo").exists());
@@ -1882,7 +1735,6 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
         "\"required\": true,\n      \"remote\": true,",
     );
     std::fs::write(&manifest, text).unwrap();
-    c.approve();
     let d = dest(&c.p, "remote");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let m = island_json(&std::fs::read_to_string(&d).unwrap(), "mfw-manifest");
@@ -1902,52 +1754,10 @@ fn an_approved_custom_runtime_exports_live_and_a_missing_one_as_its_poster() {
 /// fig-demo runs the WASM sample (installed).
 const WASM_LINE: &str = "widget|fig-demo|custom|wasm-sum@1|||house|figures/demo.png|primary=data/grid.csv|height=227.62204pt|A WASM sum";
 
-/// Approve one runtime in the project's store, as the user would.
-fn allow_runtime(p: &Project, runtime: &str) {
-    let list = crate::widgets::widgets(&p.cx, &p.id, main_tex()).unwrap();
-    let users = crate::widget_approval::runtime_users(&list.widgets)
-        .remove(runtime)
-        .unwrap();
-    let checked = crate::widget_approval::Reader(&p.cx)
-        .check(&p.id, runtime, &users)
-        .unwrap();
-    crate::widget_approval::Writer(&p.cx)
-        .decide(&crate::widget_approval::RuntimeDecisionParams {
-            root_id: p.id.clone(),
-            main_rel: "main.tex".into(),
-            runtime: runtime.into(),
-            digest: checked.snapshot.digest,
-            decision: crate::widget_approval::RuntimeDecision::Approved,
-        })
-        .unwrap();
-}
-
-#[test]
-fn every_widget_document_carries_one_policy() {
-    let p = heat_wasm_project("rt-wasm", false);
-    let d = dest(&p, "paper");
-    export(&p, &d, BundleProfile::Folder).unwrap();
-    let folder = PathBuf::from(&d);
-    let m = manifest_of(&folder);
-    read_back(&m).unwrap();
-    assert_eq!(m["runtimes"]["wasm-sum@1"]["capabilities"], json!({}));
-
-    // The WASM runtime and the plain one fold under the same policy, which
-    // lets both compile WebAssembly.
-    for fig in ["fig-chart", "fig-demo"] {
-        let doc =
-            std::fs::read_to_string(folder.join(format!("widgets/{fig}/index.html"))).unwrap();
-        let policy = fold::policy_of(&doc);
-        assert_eq!(policy, fold::widget_policy(None), "{fig}");
-        assert!(policy.contains("'wasm-unsafe-eval'"), "{fig}: {policy}");
-    }
-}
-
 #[test]
 fn the_licence_block_cannot_close_its_comment() {
     let c = custom_project("rt-licence", HEAT_LINE);
     std::fs::write(c.rt().join("LICENSE"), "MIT -- see --> and <!-- and ---x-").unwrap();
-    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let doc =
@@ -1964,78 +1774,29 @@ fn the_licence_block_cannot_close_its_comment() {
 }
 
 #[test]
-fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs() {
-    let c = custom_project("rt-gate", HEAT_LINE);
-    let run = |name: &str| {
-        let d = dest(&c.p, name);
-        let r = c.export(&d, BundleProfile::Folder).unwrap();
-        let m = manifest_of(Path::new(&d));
-        read_back(&m).unwrap();
-        assert!(
-            m["runtimes"]
-                .as_object()
-                .unwrap()
-                .values()
-                .all(|e| e["builtin"] == true),
-            "no live custom widget, no custom runtime listed"
-        );
-        assert!(!PathBuf::from(&d).join("widgets/fig-chart").exists());
-        assert!(m["assets"].get("fig-chart-data").is_none());
-        let index = reader_html(&d, BundleProfile::Folder);
-        (
-            widget_json(&m, "fig-chart")["fallback"].clone(),
-            runtime_warnings(&r)
-                .into_iter()
-                .map(str::to_string)
-                .collect::<Vec<_>>(),
-            index,
-        )
-    };
-    // Approval gates running a runtime in the app, not an export: never
-    // approved, or changed since, it ships live.
-    let live = |name: &str| {
-        let d = dest(&c.p, name);
-        let r = c.export(&d, BundleProfile::Folder).unwrap();
-        let m = manifest_of(Path::new(&d));
-        read_back(&m).unwrap();
-        assert!(
-            widget_json(&m, "fig-chart").get("fallback").is_none(),
-            "{name}"
-        );
-        assert!(m["runtimes"].get("heatmap@1").is_some(), "{name}");
-        assert!(
-            PathBuf::from(&d)
-                .join("widgets/fig-chart/index.html")
-                .is_file()
-        );
-        assert_eq!(runtime_warnings(&r), [STL_MISSING], "{name}");
-    };
-    live("unapproved");
-
-    c.decide(crate::widget_approval::RuntimeDecision::Revoked);
-    let (why, warns, _) = run("revoked");
-    assert_eq!(why, "revoked");
-    assert_eq!(
-        warns[0],
-        "runtime heatmap@1 is revoked in this project: fig-chart export as posters only. Approve it in View > Widgets to export it live."
-    );
-
-    // Approved, then changed with auto off: unapproved again, and live.
-    c.approve();
-    std::fs::write(
-        c.rt().join("index.html"),
-        std::fs::read_to_string(c.rt().join("index.html")).unwrap() + "<!-- edit -->",
-    )
-    .unwrap();
-    live("changed");
-
+fn an_invalid_runtime_exports_as_its_poster_everywhere() {
+    let c = custom_project("rt-invalid", HEAT_LINE);
     let m = c.rt().join("runtime.json");
     let text = std::fs::read_to_string(&m)
         .unwrap()
         .replace("\"heatmap\"", "\"heatmop\"");
     std::fs::write(&m, text).unwrap();
-    let (why, warns, index) = run("invalid");
-    assert_eq!(why, "runtime-invalid");
+    let d = dest(&c.p, "invalid");
+    let r = c.export(&d, BundleProfile::Folder).unwrap();
+    let m = manifest_of(Path::new(&d));
+    read_back(&m).unwrap();
+    assert!(
+        m["runtimes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|e| e["builtin"] == true),
+        "no live custom widget, no custom runtime listed"
+    );
+    assert!(!PathBuf::from(&d).join("widgets/fig-chart").exists());
+    assert!(m["assets"].get("fig-chart-data").is_none());
+    assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
+    let warns = runtime_warnings(&r);
     assert!(
         warns[0]
             .starts_with("runtime heatmap@1 is invalid (name `heatmop` does not match its folder"),
@@ -2047,26 +1808,27 @@ fn a_revoked_or_invalid_runtime_exports_as_its_poster_and_an_unapproved_one_runs
         "{}",
         warns[0]
     );
-    assert!(index.contains("runtime heatmap@1 did not pass validation."));
+    assert!(
+        reader_html(&d, BundleProfile::Folder)
+            .contains("runtime heatmap@1 did not pass validation.")
+    );
+    let view = article_page(&c.p.cx, &c.p.id, main_tex()).unwrap();
+    let m = island_json(&view.html, "mfw-manifest");
+    assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
 }
 
 #[test]
-fn a_bind_error_refuses_the_export_approved_or_not() {
+fn a_bind_error_refuses_the_export() {
     let c = custom_project("rt-bind", &HEAT_LINE.replace("scheme=div", "scheme=hot"));
     let d = dest(&c.p, "paper");
-    for approve in [false, true] {
-        if approve {
-            c.approve();
-        }
-        let e = c.export(&d, BundleProfile::Folder).unwrap_err();
-        assert_eq!(
-            e,
-            "widget fig-chart: option scheme=hot is not one of seq, div"
-        );
-        assert!(!PathBuf::from(&d).exists());
-        // The compile's diagnostics and widget check say the same first.
-        assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
-    }
+    let e = c.export(&d, BundleProfile::Folder).unwrap_err();
+    assert_eq!(
+        e,
+        "widget fig-chart: option scheme=hot is not one of seq, div"
+    );
+    assert!(!PathBuf::from(&d).exists());
+    // The compile's diagnostics and widget check say the same first.
+    assert_eq!(said(&c), [("fig-chart".to_string(), e)]);
 }
 
 /// What the compile's diagnostics and widget check report for `c`.
@@ -2085,14 +1847,13 @@ fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early
         ),
     );
     assert!(said(&c).is_empty(), "{:?}", said(&c));
-    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let m = manifest_of(Path::new(&d));
     let sources = widget_json(&m, "fig-chart")["sources"].as_object().unwrap();
     assert_eq!(sources.keys().collect::<Vec<_>>(), ["data"]);
     // Another file under that role: the compile says what the export
-    // refuses, in the same words, approved or not.
+    // refuses, in the same words.
     let c = custom_project(
         "rt-dup-other",
         &HEAT_LINE.replace(
@@ -2117,7 +1878,6 @@ fn the_main_argument_given_again_is_one_source_and_another_file_is_refused_early
 #[test]
 fn a_single_file_export_carries_only_live_documents() {
     let c = custom_project("rt-single", HEAT_LINE);
-    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -2136,25 +1896,6 @@ fn a_single_file_export_carries_only_live_documents() {
 }
 
 #[test]
-fn the_preview_runs_custom_runtimes_without_the_approval_gate() {
-    let c = custom_project("rt-preview", HEAT_LINE);
-    // No decision at all: the export gates it, the preview does not.
-    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex(), &CancelToken::new()).unwrap();
-    let html = std::fs::read_to_string(&r.path).unwrap();
-    let m = island_json(&html, "mfw-manifest");
-    assert!(widget_json(&m, "fig-chart").get("fallback").is_none());
-    assert!(island_json(&html, "mfw-widgets")["fig-chart"].is_string());
-    assert_eq!(runtime_warnings(&r), [STL_MISSING], "missing stays missing");
-    // Invalid stays invalid in the preview too.
-    let mf = c.rt().join("runtime.json");
-    std::fs::write(&mf, "{").unwrap();
-    let r = preview_bundle(&c.p.cx, &c.p.id, main_tex(), &CancelToken::new()).unwrap();
-    let html = std::fs::read_to_string(&r.path).unwrap();
-    let m = island_json(&html, "mfw-manifest");
-    assert_eq!(widget_json(&m, "fig-chart")["fallback"], "runtime-invalid");
-}
-
-#[test]
 fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
     let hostile = "</script><img src=x onerror=alert(1)>";
     let c = custom_project(
@@ -2167,7 +1908,6 @@ fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
         "\"properties\": {\n      \"caption\": { \"type\": \"string\" },",
     );
     std::fs::write(&m, text).unwrap();
-    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -2182,7 +1922,6 @@ fn option_values_reach_the_runtime_as_json_and_never_as_markup() {
 #[test]
 fn custom_runtime_records_read_back_and_their_types_refuse_what_they_forbid() {
     let c = custom_project("rt-invariants", HEAT_LINE);
-    c.approve();
     let d = dest(&c.p, "paper");
     c.export(&d, BundleProfile::Folder).unwrap();
     let good = manifest_of(Path::new(&d));
@@ -2271,8 +2010,8 @@ fn synthetic_kit() -> crate::kit::KitSet {
     synthetic_kit_of(&names)
 }
 
-/// fig-chart runs heatmap@1 and fig-demo wasm-sum@1, both approved. With
-/// `kit`, heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip:
+/// fig-chart runs heatmap@1 and fig-demo wasm-sum@1. With `kit`,
+/// heatmap@1 lists controls and axes, wasm-sum@1 axes and tooltip:
 /// three kit declarations of the four stored modules, `axes` shared.
 fn heat_wasm_project(name: &str, kit: bool) -> Project {
     let sidecar = REAL_SIDECAR
@@ -2295,8 +2034,6 @@ fn heat_wasm_project(name: &str, kit: bool) -> Project {
         std::fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     }
     converts_to(&p, Ok(custom_conversion()), &[]);
-    allow_runtime(&p, "heatmap@1");
-    allow_runtime(&p, "wasm-sum@1");
     p
 }
 
@@ -2312,12 +2049,7 @@ fn export_with_kit(
         kit: Some(kit),
         ..BundleOptions::default()
     };
-    let gate = if article {
-        Gate::Article
-    } else {
-        Gate::Approvals
-    };
-    let r = export_inner(&p.cx, &p.id, main_tex(), &d, profile, &opts, gate).unwrap();
+    let r = export_inner(&p.cx, &p.id, main_tex(), &d, profile, &opts, article).unwrap();
     (d, r)
 }
 
@@ -2418,7 +2150,6 @@ fn kit_modules_are_stored_once_and_listed_for_each_widget_in_every_profile() {
         policy.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"),
         "{policy}"
     );
-    assert!(policy.contains("frame-src 'self';"), "{policy}");
     assert!(!index.contains("id=\"mfw-kit\""));
 
     // A module the kit lacks leaves its widget a poster, with the reason.
@@ -2454,7 +2185,6 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
         Ok(clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")),
         &[],
     );
-    allow_runtime(&p, "chart-tip@1");
     let kit = crate::kit::KitSet::embedded();
     let chart = crate::builtins::by_ref("chart@1").unwrap();
     let part = |f: &str| String::from_utf8(chart.files[f].clone()).unwrap();
@@ -2497,7 +2227,6 @@ fn a_runtime_extending_chart_replaces_its_tooltip_only_and_exports() {
 #[test]
 fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
     let c = custom_project("rt-article", HEAT_LINE);
-    c.approve();
     let d = dest(&c.p, "paper.html");
     c.export(&d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
@@ -2532,22 +2261,39 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
 
 // ---- in-app article ---------------------------------------------------------
 
-fn approve_demo(p: &Project) {
-    allow_runtime(p, "html:widgets/demo");
-}
-
-fn demo_figure(html: &str) -> &str {
-    let demo = &html[html.find("data-widget=\"fig-demo\"").unwrap()..];
-    &demo[..demo.find("</figure>").unwrap()]
-}
-
 #[test]
-fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
-    let p = project(
-        "article-gate",
+fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
+    // One of each kind of widget: an html folder and built-ins with and
+    // without kit modules, then custom runtimes.
+    let html_folder = project(
+        "article-offline",
         &format!("{REAL_SIDECAR}reader|pdflink|top\n"),
     );
+    let custom = heat_wasm_project("article-offline-custom", false);
+    for p in [&html_folder, &custom] {
+        let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
+        // The page's policy is the offline one, ahead of everything it runs,
+        // and the only one: its widgets are srcdoc and inherit it.
+        let head = &view.html[view.html.find("<head>").unwrap() + "<head>".len()..];
+        assert!(head.starts_with(&fold::meta_csp(fold::ARTICLE_TAB_POLICY)));
+        let docs = island_json(&view.html, "mfw-widgets");
+        assert_eq!(docs.as_object().unwrap().len(), 5, "every widget runs");
+        let m = island_json(&view.html, "mfw-manifest");
+        assert!(
+            m["widgets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|w| w.get("entry").is_none() && w.get("fallback").is_none())
+        );
+        // The browser preview is another page, with no policy.
+        let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
+        let html = std::fs::read_to_string(&r.path).unwrap();
+        assert!(!html.contains("http-equiv"));
+        assert_eq!(island_json(&html, "mfw-widgets"), docs);
+    }
 
+    let p = &html_folder;
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     // The article's frame cannot download: no link and no pdf bytes, though
     // the manifest keeps the author's flag.
@@ -2559,16 +2305,6 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
         island_json(&view.html, "mfw-manifest")["paper"]["reader"]["pdfLink"],
         "top"
     );
-    let demo = demo_figure(&view.html);
-    assert!(demo.contains("data-approval=\"required\""), "{demo}");
-    assert!(demo.contains("class=\"poster\""), "the poster stays");
-    assert!(demo.contains("needs your approval"), "{demo}");
-    assert!(
-        island_json(&view.html, "mfw-widgets")
-            .get("fig-demo")
-            .is_none(),
-        "no document until it is approved"
-    );
     assert_eq!(
         view.anchors
             .iter()
@@ -2577,21 +2313,9 @@ fn an_unapproved_html_widget_is_held_back_in_the_article_only() {
         ["S1", "S1.SS1", "bib"],
         "sync still lists the headings"
     );
-
-    approve_demo(&p);
-    let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
-    assert!(
-        !demo_figure(&view.html).contains("data-approval"),
-        "an approved widget runs"
-    );
-    assert!(island_json(&view.html, "mfw-widgets")["fig-demo"].is_string());
-
-    // The browser preview never holds an html folder back.
     let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let html = std::fs::read_to_string(&r.path).unwrap();
-    assert!(!demo_figure(&html).contains("data-approval"));
     assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
-    assert!(island_json(&html, "mfw-widgets")["fig-demo"].is_string());
 }
 
 #[test]

@@ -76,92 +76,6 @@ fn server_names_itself_with_the_app_version() {
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
 }
 
-/// Grouped `widget` folds the three views of one reading: `list` the
-/// widgets, `status` their approval state, `check` one widget. Every
-/// action only reads, so the tool stays honestly read-only, and an
-/// unknown action names the valid list with a did-you-mean hint. Its
-/// failures reach the client as tool errors, never as an empty list.
-#[test]
-fn widget_validates_per_action() {
-    let tools = Maleficium::tool_router().list_all();
-    let t = tools.iter().find(|t| t.name == "widget").expect("widget");
-    let a = t.annotations.as_ref().expect("annotations");
-    assert_eq!(a.read_only_hint, Some(true));
-    assert_eq!(a.destructive_hint, Some(false));
-    assert_eq!(a.idempotent_hint, Some(true));
-    assert_eq!(a.open_world_hint, Some(false));
-    assert!(t.output_schema.is_some());
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    let mut props: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    props.sort();
-    assert_eq!(props, ["action", "main_rel", "root_id", "widget"]);
-    assert_eq!(schema["additionalProperties"], false);
-    assert!(
-        serde_json::from_value::<WidgetParams>(
-            serde_json::json!({"root_id": "r", "action": "list", "main_rel": "m.tex"})
-        )
-        .is_ok()
-    );
-    assert!(
-        serde_json::from_value::<WidgetParams>(
-            serde_json::json!({"root_id": "r", "action": "list", "main_rel": "m.tex", "approve": true})
-        )
-        .is_err()
-    );
-
-    let m = Maleficium::default();
-    let list = |widget: Option<&str>| {
-        m.widget(Parameters(WidgetParams {
-            root_id: "nope".into(),
-            action: WidgetAction::List,
-            main_rel: "main.tex".into(),
-            widget: widget.map(Into::into),
-        }))
-    };
-    let err = list(None).err().expect("an ungranted root fails");
-    assert!(!err.is_empty());
-    let err = list(Some("w")).err().expect("list rejects a widget");
-    assert!(err.contains("takes no `widget`"), "{err}");
-
-    let err = m
-        .widget(Parameters(WidgetParams {
-            root_id: "nope".into(),
-            action: WidgetAction::Status,
-            main_rel: "main.tex".into(),
-            widget: Some("w".into()),
-        }))
-        .err()
-        .expect("status rejects a widget");
-    assert!(err.contains("takes no `widget`"), "{err}");
-
-    let err = m
-        .widget(Parameters(WidgetParams {
-            root_id: "nope".into(),
-            action: WidgetAction::Check,
-            main_rel: "main.tex".into(),
-            widget: None,
-        }))
-        .err()
-        .expect("check without a widget fails");
-    assert!(err.contains("widget"), "{err}");
-
-    let err = serde_json::from_value::<WidgetParams>(serde_json::json!({
-        "root_id": "r", "action": "chek", "main_rel": "m.tex", "widget": "w",
-    }))
-    .expect_err("a near-miss action fails");
-    assert!(err.to_string().contains("did you mean `check`?"), "{err}");
-    let err = serde_json::from_value::<WidgetParams>(serde_json::json!({
-        "root_id": "r", "action": "stats", "main_rel": "m.tex",
-    }))
-    .expect_err("an unknown action fails");
-    assert!(err.to_string().contains("[list, status, check]"), "{err}");
-}
-
 /// The structure tool only reads: hosts may call it without
 /// confirmation. Its parameters refuse unknown fields, and its
 /// failures reach the client as tool errors, never as an empty
@@ -203,7 +117,7 @@ fn structure_is_a_read_only_tool_with_per_action_params() {
     );
     assert!(
         serde_json::from_value::<StructureParams>(
-            serde_json::json!({"root_id": "r", "action": "outline", "rel": "main.tex", "approve": true})
+            serde_json::json!({"root_id": "r", "action": "outline", "rel": "main.tex", "force": true})
         )
         .is_err()
     );
@@ -256,8 +170,7 @@ fn structure_is_a_read_only_tool_with_per_action_params() {
 
 /// The export split is honest about effects: reading state never writes,
 /// writing always can, and neither reaches the network. The read takes a
-/// project, a main file and an action, nothing that could approve or
-/// fetch; the write has no approval argument either.
+/// project, a main file and an action, nothing that could fetch.
 #[test]
 fn export_read_is_read_only_and_export_write_is_destructive() {
     let tools = Maleficium::tool_router().list_all();
@@ -318,18 +231,12 @@ fn export_read_is_read_only_and_export_write_is_destructive() {
 }
 
 #[test]
-fn export_write_cannot_be_given_an_approval_and_fails_closed() {
+fn export_write_refuses_unknown_fields_and_fails_closed() {
     let base = serde_json::json!({
         "root_id": "r", "action": "bundle", "main_rel": "main.tex", "dest": "/tmp/x", "profile": "folder"
     });
     assert!(serde_json::from_value::<ExportWriteParams>(base.clone()).is_ok());
-    for extra in [
-        "approved_fetch",
-        "approve_fetch",
-        "approve",
-        "fetch",
-        "network",
-    ] {
+    for extra in ["fetch", "network"] {
         let mut v = base.clone();
         v[extra] = serde_json::json!(["https://media.example.org/clip.mp4"]);
         assert!(
@@ -495,14 +402,13 @@ fn export_write_validates_per_action_and_refuses_inside_project_dest() {
     assert!(err.to_string().contains("did you mean `bundle`?"), "{err}");
 }
 
-/// Grouped `runtime_read` stays on its side of the approval boundary:
-/// the validator only reads, from any folder or a project's installed
-/// copy, and the install (a separate, trust-gated tool) only copies a
-/// folder that validates into a granted project. None takes a parameter
-/// that approves or allows, and an unknown action names the valid list
-/// with a did-you-mean hint.
+/// Grouped `runtime_read` only reads, from any folder or a project's
+/// installed copy, and the install (a separate, trust-gated tool) only
+/// copies a folder that validates into a granted project. Both refuse
+/// unknown fields, and an unknown action names the valid list with a
+/// did-you-mean hint.
 #[test]
-fn runtime_read_cannot_approve() {
+fn runtime_read_only_reads_and_install_only_copies() {
     let tools = Maleficium::tool_router().list_all();
     let props = |name: &str| {
         let t = tools.iter().find(|t| t.name == name).expect(name);
@@ -530,21 +436,18 @@ fn runtime_read_cannot_approve() {
     assert_eq!(a.open_world_hint, Some(false));
     assert_eq!(install, ["from", "reference", "replace", "root_id"]);
 
-    for extra in ["approve", "allow", "decide", "digest", "revoke", "mode"] {
-        let mut v =
-            serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "/x"});
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<RuntimeReadParams>(v).is_err(),
-            "{extra}"
-        );
-        let mut v = serde_json::json!({"root_id": "r", "from": "/x", "reference": "orbit-view@1"});
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<RuntimeInstallParams>(v).is_err(),
-            "{extra}"
-        );
-    }
+    assert!(
+        serde_json::from_value::<RuntimeReadParams>(serde_json::json!({
+            "action": "validate", "reference": "orbit-view@1", "from": "/x", "install": true,
+        }))
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<RuntimeInstallParams>(serde_json::json!({
+            "root_id": "r", "from": "/x", "reference": "orbit-view@1", "force": true,
+        }))
+        .is_err()
+    );
     let err = serde_json::from_value::<RuntimeReadParams>(serde_json::json!({
         "action": "validat", "reference": "orbit-view@1",
     }))
@@ -598,134 +501,16 @@ fn runtime_read_cannot_approve() {
     );
 }
 
-/// The approval boundary: no tool approves, revokes or switches
-/// auto-approval. No tool is named for it, no tool takes a parameter
-/// for it (and the approval tools refuse unknown fields), and this
-/// crate never calls the core's user-action functions.
+/// Every output schema is an object, so `opencode mcp list` accepts the
+/// server.
 #[test]
-fn no_tool_can_approve_revoke_or_change_auto_approval() {
-    let tools = Maleficium::tool_router().list_all();
-    let banned = ["approv", "revok", "auto", "mode", "trust", "allow"];
-    for t in &tools {
-        let name = t.name.to_lowercase();
-        assert!(!banned.iter().any(|b| name.contains(b)), "tool {name}");
-        let schema = serde_json::to_value(&*t.input_schema).unwrap();
-        let props = schema["properties"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        for key in props.keys() {
-            let k = key.to_lowercase();
-            assert!(
-                !banned.iter().any(|b| k.contains(b)),
-                "tool {name} takes `{key}`"
-            );
-        }
-    }
-    let t = tools.iter().find(|t| t.name == "widget").expect("widget");
-    let a = t.annotations.as_ref().expect("annotations");
-    assert_eq!(a.read_only_hint, Some(true), "widget");
-    assert_eq!(a.open_world_hint, Some(false), "widget");
-    let schema = serde_json::to_value(&*t.input_schema).unwrap();
-    assert_eq!(schema["additionalProperties"], false, "widget");
-    // Every output schema is an object, so `opencode mcp list` accepts the server.
-    for t in &tools {
+fn every_output_schema_is_an_object() {
+    for t in &Maleficium::tool_router().list_all() {
         if let Some(out) = t.output_schema.as_ref() {
             let schema = serde_json::to_value(&**out).unwrap();
             assert_eq!(schema["type"], "object", "tool {}", t.name);
         }
     }
-    let base = serde_json::json!({"root_id": "r", "action": "check", "main_rel": "main.tex", "widget": "w"});
-    assert!(serde_json::from_value::<WidgetParams>(base.clone()).is_ok());
-    for extra in [
-        "approve",
-        "approved",
-        "auto_approve",
-        "digest",
-        "revoke",
-        "mode",
-    ] {
-        let mut v = base.clone();
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<WidgetParams>(v).is_err(),
-            "{extra}"
-        );
-        let mut v = serde_json::json!({"root_id": "r", "action": "status", "main_rel": "main.tex"});
-        v[extra] = serde_json::json!(true);
-        assert!(
-            serde_json::from_value::<WidgetParams>(v).is_err(),
-            "{extra}"
-        );
-    }
-    for src in [include_str!("lib.rs"), include_str!("tools.rs")] {
-        assert!(
-            !src.contains("Writer"),
-            "the MCP crate names the approval Writer"
-        );
-    }
-}
-
-/// A widget nobody approved is a normal result naming what the user
-/// must do, never a tool error; a first-party one is an error.
-#[test]
-fn widget_check_action_returns_approval_required_as_a_normal_result() {
-    let m = Maleficium::default();
-    let dir = core::test_scratch::dir("mcp-approval");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("widgets/demo")).unwrap();
-    std::fs::write(dir.join("main.tex"), "x").unwrap();
-    std::fs::write(dir.join("widgets/demo/index.html"), "<p>demo</p>").unwrap();
-    let root = dunce::canonicalize(&dir).unwrap();
-    core::grant_root(&m.cx, "ap", &root.to_string_lossy()).unwrap();
-    let o = core::outputs::outputs_of(&m.cx, "ap", Utf8UnixPath::new("main.tex")).unwrap();
-    std::fs::create_dir_all(&o.outdir).unwrap();
-    std::fs::write(
-        o.outdir.join(&o.pdf_name),
-        include_bytes!("../../core/testdata/interactive/main.pdf"),
-    )
-    .unwrap();
-    std::fs::write(
-        o.outdir.join("main.mfw"),
-        include_str!("../../core/testdata/interactive/main.mfw"),
-    )
-    .unwrap();
-    let p = |widget: &str| {
-        Parameters(WidgetParams {
-            root_id: "ap".into(),
-            action: WidgetAction::Check,
-            main_rel: "main.tex".into(),
-            widget: Some(widget.into()),
-        })
-    };
-    let r = m.widget(p("fig-demo")).expect("a normal result").0;
-    let WidgetOut::Checked(r) = r else {
-        panic!("check returns whether the widget may run");
-    };
-    let v = serde_json::to_value(&r).unwrap();
-    assert_eq!(v["status"], "approval_required", "{v}");
-    assert_eq!(v["widget"], "fig-demo");
-    assert_eq!(v["path"], "widgets/demo");
-    assert_eq!(v["cause"], "never_approved");
-    assert_eq!(v["digest"].as_str().unwrap().len(), 64);
-    assert!(v["userAction"].as_str().unwrap().contains("View > Widgets"));
-    assert!(m.widget(p("fig-mesh")).is_err());
-    assert!(m.widget(p("nope")).is_err());
-    let s = m
-        .widget(Parameters(WidgetParams {
-            root_id: "ap".into(),
-            action: WidgetAction::Status,
-            main_rel: "main.tex".into(),
-            widget: None,
-        }))
-        .expect("status")
-        .0;
-    let WidgetOut::Status(s) = s else {
-        panic!("status returns the approval state");
-    };
-    assert_eq!(s.pending, 1);
-    assert_eq!(s.exempt.len(), 4);
-    let _ = std::fs::remove_dir_all(&o.outdir);
 }
 
 /// `paper` poll reports the phase and downloads.
@@ -1281,18 +1066,6 @@ fn every_registered_tool_has_a_case_and_runs() {
     assert!(!diagnosed.compiled);
     assert!(diagnosed.diagnostics.is_empty());
 
-    // Never compiled: the widget actions fail closed, none returns an empty list.
-    let widget = |action: WidgetAction, widget: Option<&str>| {
-        m.widget(Parameters(WidgetParams {
-            root_id: "cov".into(),
-            action,
-            main_rel: "main.tex".into(),
-            widget: widget.map(Into::into),
-        }))
-    };
-    assert!(widget(WidgetAction::List, None).is_err());
-    assert!(widget(WidgetAction::Status, None).is_err());
-    assert!(widget(WidgetAction::Check, Some("w")).is_err());
     // Bundle and preview start jobs that poll and cancel through paper;
     // with no compile behind them they fail.
     let exported = |action, dest: Option<&str>, profile| {
@@ -1331,7 +1104,7 @@ fn every_registered_tool_has_a_case_and_runs() {
     assert_eq!(polled.status, "failed");
 
     // The runtime read fails closed on an ungranted root and on a
-    // missing folder. It writes nothing, and cannot approve.
+    // missing folder.
     let read = |root_id: Option<&str>, from: Option<&str>| {
         m.runtime_read(Parameters(RuntimeReadParams {
             action: RuntimeReadAction::Validate,
@@ -1355,7 +1128,6 @@ fn every_registered_tool_has_a_case_and_runs() {
         "structure",
         "search",
         "replace",
-        "widget",
         "runtime_read",
         "runtime_install",
         "describe",
@@ -1662,7 +1434,7 @@ fn file_mutate_keeps_the_two_call_confirm_gate() {
     assert!(err.to_string().contains("did you mean `delete`?"), "{err}");
     assert!(
         serde_json::from_value::<FileMutateParams>(serde_json::json!({
-            "root_id": "r", "action": "delete", "rel": "v.txt", "approve": true,
+            "root_id": "r", "action": "delete", "rel": "v.txt", "force": true,
         }))
         .is_err()
     );
@@ -1852,7 +1624,7 @@ fn sync_view_validates_per_action() {
     assert!(err.to_string().contains("did you mean `forward`?"), "{err}");
     assert!(
         serde_json::from_value::<SyncViewParams>(serde_json::json!({
-            "root_id": "r", "action": "inverse", "main_rel": "m.tex", "page": 1, "approve": true,
+            "root_id": "r", "action": "inverse", "main_rel": "m.tex", "page": 1, "force": true,
         }))
         .is_err()
     );
@@ -2026,7 +1798,7 @@ fn scaffold_validates_per_action() {
 /// the valid list with a did-you-mean hint; single-purpose tools take
 /// no action. Every registered tool resolves, every grouped action has a
 /// calling-rules note, and widget authoring's reference documents ride
-/// on runtime_read and widget.
+/// on runtime_read and scaffold.
 #[test]
 fn describe_reports_every_cluster_and_action() {
     let tools = Maleficium::tool_router().list_all();
@@ -2075,7 +1847,7 @@ fn describe_reports_every_cluster_and_action() {
         assert!(!out.token_flow.is_empty(), "{}", tool.name);
     }
     // Widget authoring reads its whole reference over MCP: runtime_read
-    // carries the runtime contract and the kit, widget the paper side,
+    // carries the runtime contract and the kit, scaffold the paper side,
     // each pointing at the other; other clusters carry none.
     let rt = describe("runtime_read", None).unwrap().0;
     let docs = rt.docs.expect("runtime_read docs");
@@ -2090,12 +1862,12 @@ fn describe_reports_every_cluster_and_action() {
     ] {
         assert!(docs.contains(part), "runtime_read docs lack {part}");
     }
-    assert!(rt.hints.iter().any(|h| h.contains("describe widget")));
-    let w = describe("widget", None).unwrap().0;
-    let docs = w.docs.expect("widget docs");
+    assert!(rt.hints.iter().any(|h| h.contains("describe scaffold")));
+    let s = describe("scaffold", None).unwrap().0;
+    let docs = s.docs.expect("scaffold docs");
     assert!(docs.starts_with("# Interactive papers"));
     assert!(docs.contains("## Posters"));
-    assert!(w.hints.iter().any(|h| h.contains("describe runtime_read")));
+    assert!(s.hints.iter().any(|h| h.contains("describe runtime_read")));
     assert!(describe("paper", None).unwrap().0.docs.is_none());
     // Every grouped action validates and carries its calling rules.
     let mut noted = 0;
@@ -2399,7 +2171,7 @@ fn search_and_replace_reject_unknown_fields() {
     );
     assert!(
         serde_json::from_value::<ReplaceParams>(serde_json::json!({
-            "root_id": "r", "action": "apply", "token": "t", "approve": true,
+            "root_id": "r", "action": "apply", "token": "t", "force": true,
         }))
         .is_err()
     );
@@ -2462,7 +2234,7 @@ fn paper_validates_per_action() {
     );
     assert!(
         serde_json::from_value::<PaperParams>(
-            serde_json::json!({"action": "poll", "job_id": "job-1", "approve": true})
+            serde_json::json!({"action": "poll", "job_id": "job-1", "force": true})
         )
         .is_err()
     );
@@ -2561,11 +2333,11 @@ fn paper_validates_per_action() {
 /// Grouped tools stay under the token budget: every registered tool
 /// costs under 1000 tokens of input schema plus description (chars/4),
 /// so a later noun tool that creeps over fails here instead of in a
-/// rescan. The count is pinned at 15 tools.
+/// rescan. The count is pinned at 14 tools.
 #[test]
 fn grouped_tools_stay_under_token_budget() {
     let tools = Maleficium::tool_router().list_all();
-    assert_eq!(tools.len(), 15, "the server registers 15 tools");
+    assert_eq!(tools.len(), 14, "the server registers 14 tools");
     for t in &tools {
         let schema = serde_json::to_value(&*t.input_schema).unwrap().to_string();
         let desc = t.description.as_deref().unwrap_or("");

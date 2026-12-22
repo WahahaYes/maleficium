@@ -47,10 +47,6 @@ pub struct Mount<'a> {
     /// Why the widget shows only its poster (a custom runtime left out of
     /// this copy), shown as text under the caption.
     pub note: Option<String>,
-    /// A custom widget the in-app article holds back for approval: its figure
-    /// carries `data-approval="required"` so the page can offer approval
-    /// without running the widget.
-    pub approval_required: bool,
 }
 
 /// What the pipeline found wrong; never a reason to drop the article.
@@ -202,13 +198,8 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
             format!("<div class=\"poster m-no-poster\"{label}>Interactive figure</div>")
         }
     };
-    let approval = if m.approval_required {
-        " data-approval=\"required\""
-    } else {
-        ""
-    };
     format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\"{approval} style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}{note}</figure>",
+        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\" style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}{note}</figure>",
         id = fold::attr(m.id),
         kind = fold::attr(m.kind),
     )

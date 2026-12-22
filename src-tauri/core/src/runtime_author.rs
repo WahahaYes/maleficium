@@ -1,11 +1,9 @@
 //! Custom widget runtime authoring: validate a package wherever it sits,
 //! and install one that validates from any folder into a project.
 //! Validation runs the package check over a folder.
-//! Neither approves anything: approval stays a user action in the app.
 
 use crate::Core;
-use crate::runtimes::{self, RuntimeManifest};
-use crate::widget_approval::{MAX_BYTES, MAX_FILES};
+use crate::runtimes::{self, MAX_BYTES, MAX_FILES, RuntimeManifest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
@@ -126,8 +124,7 @@ fn absolute(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Validate the package folder `dir` (absolute) as `reference` (never
-/// approves).
+/// Validate the package folder `dir` (absolute) as `reference`.
 pub fn validate_dir(reference: &str, dir: &Path) -> Result<Validation, String> {
     if !runtimes::valid_ref(reference) {
         return Ok(validate_files(reference, &BTreeMap::new()));
@@ -145,7 +142,7 @@ pub fn validate_dir(reference: &str, dir: &Path) -> Result<Validation, String> {
     Ok(v)
 }
 
-/// Validate the project's installed copy of `reference` (never approves).
+/// Validate the project's installed copy of `reference`.
 pub fn validate_project(cx: &Core, root_id: &str, reference: &str) -> Result<Validation, String> {
     let root = crate::fs::session_root(cx, root_id)?;
     if !runtimes::valid_ref(reference) {
@@ -153,7 +150,7 @@ pub fn validate_project(cx: &Core, root_id: &str, reference: &str) -> Result<Val
     }
     let dir = root.join(runtimes::RUNTIMES_DIR).join(reference);
     if !dir.is_dir() {
-        return Err(crate::widget_approval::not_installed(reference));
+        return Err(runtimes::not_installed(reference));
     }
     validate_dir(reference, &dir)
 }
@@ -191,8 +188,7 @@ pub struct Installed {
 /// Copy the package folder `from` (absolute) into the project as
 /// `runtimes/<ref>/`. Only a package that validates (no error) installs,
 /// and a different copy already in the project is replaced only with
-/// `replace`. Installing is copying reviewed files, not approving them:
-/// the runtime runs only once the user approves its digest in the app.
+/// `replace`.
 pub fn install(
     cx: &Core,
     root_id: &str,
@@ -306,74 +302,6 @@ fn remove_link(cx: &Core, root: &Path, link: &Path) -> Result<(), String> {
         .map_err(|e| format!("remove failed: {e}"))?;
     crate::watch::mark_removed(cx, link);
     Ok(())
-}
-
-/// What an agent does after an install, from the runtime's approval state.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AfterInstall {
-    /// It runs on the next compile.
-    pub approved: bool,
-    /// The project's auto-approval setting.
-    pub auto_approve: bool,
-    /// The user has to approve it: the agent asks them to.
-    pub ask_user: bool,
-    /// What to do or relay next.
-    pub hint: String,
-}
-
-/// The agent's next step once `reference` is installed: nothing when the
-/// user approved these exact files or auto-approval covers the change, else
-/// ask the user. Auto-approval covers only an update to a runtime the user
-/// already approved, never a first install or a revoked runtime, so the
-/// setting alone does not decide.
-pub fn after_install(
-    reference: &str,
-    status: &crate::widget_approval::WidgetApprovalStatus,
-) -> AfterInstall {
-    use crate::widget_approval::{ApprovedVia, WidgetApprovalStatus};
-    use maleficium_events::WidgetApprovalCause as Cause;
-    let r = reference;
-    match status {
-        WidgetApprovalStatus::Approved(a) => AfterInstall {
-            approved: true,
-            auto_approve: a.auto_approve,
-            ask_user: false,
-            hint: match a.via {
-                ApprovedVia::Auto => format!(
-                    "The user approved {r} before and auto-approval is on, so this update runs on the next compile. Nothing to ask the user."
-                ),
-                ApprovedVia::User => format!(
-                    "The user already approved exactly these files of {r}: it runs on the next compile. Nothing to ask the user."
-                ),
-            },
-        },
-        WidgetApprovalStatus::ApprovalRequired(q) => {
-            let why = match q.cause {
-                Cause::NeverApproved if q.auto_approve => format!(
-                    "{r} is new to this project; auto-approval is on but only covers updates to a runtime the user already approved."
-                ),
-                Cause::NeverApproved => format!("{r} is new to this project."),
-                Cause::Revoked => format!(
-                    "The user revoked {r} in this project; tell them it is installed, and leave it to them."
-                ),
-                Cause::DeclaredOriginsChanged => format!(
-                    "{r} now declares origins the user's approval did not cover, which always needs the user, even with auto-approval on."
-                ),
-                Cause::ChangedSinceApproval => format!(
-                    "{r} changed since the user approved it, and auto-approval is off for this project."
-                ),
-            };
-            AfterInstall {
-                approved: false,
-                auto_approve: q.auto_approve,
-                ask_user: true,
-                hint: format!(
-                    "Ask the user to approve {r}. {why} After the next compile, the status bar and the banner above the article link to {}, where they review and approve it. Do not retry, poll, or rework the runtime to get around this.",
-                    q.panel
-                ),
-            }
-        }
-    }
 }
 
 #[cfg(test)]

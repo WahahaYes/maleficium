@@ -6,7 +6,7 @@
 
 use crate::runtimes::{Capabilities, OptionType, Player, SelectionKind};
 use crate::theme::Mode;
-use crate::widgets::{Contents, Measure, PdfLink, WidgetCsp, WidgetType};
+use crate::widgets::{Contents, Measure, PdfLink, WidgetType};
 use maleficium_events::BundleProfile;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -36,8 +36,7 @@ pub struct BundleManifest {
     pub theme: ThemeRecord,
     /// In document order.
     pub widgets: Vec<WidgetRecord>,
-    /// The video players the reader frames when a widget asks; the page's
-    /// `frame-src` names them.
+    /// The video players the reader frames when a widget asks.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub players: BTreeSet<Player>,
     /// Every runtime a live widget runs, by ref (`<name>@<major>`, or
@@ -181,10 +180,6 @@ pub struct WidgetRecord {
     #[ts(optional)]
     #[ts(type = "Record<string, unknown>")]
     pub options: Option<Map<String, Value>>,
-    /// The origins a live custom widget's runtime declares.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub csp: Option<WidgetCsp>,
 }
 
 /// Why a custom widget exports as its poster.
@@ -193,8 +188,6 @@ pub struct WidgetRecord {
 pub enum FallbackCause {
     RuntimeMissing,
     RuntimeInvalid,
-    Unapproved,
-    Revoked,
 }
 
 /// A runtime a live widget runs.
@@ -206,7 +199,7 @@ pub struct RuntimeRecord {
     /// True for a runtime the app embeds, false for a project's package or
     /// html folder.
     pub builtin: bool,
-    /// A package's approval digest, or a built-in's host document hash.
+    /// A package's content digest, or a built-in's host document hash.
     pub digest: String,
     /// The licence the runtime names, free text.
     #[serde(default, skip_serializing_if = "Option::is_none")]

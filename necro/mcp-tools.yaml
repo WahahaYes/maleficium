@@ -6,8 +6,8 @@ rules:
       lines = open(p).readlines()
       ends = [i for i, l in enumerate(lines) if re.match(r"\s*\)\]\s*$", l)]
       starts = [i for i, l in enumerate(lines) if l.lstrip().startswith("#[tool(")]
-      if len(starts) != 15:
-          print(f"{p}:1: router carries {len(starts)} #[tool( blocks, want 15 (the grouped landing)")
+      if len(starts) != 14:
+          print(f"{p}:1: router carries {len(starts)} #[tool( blocks, want 14 (the grouped landing)")
       tools = {}
       for s in starts:
           e = min(x for x in ends if x > s)
@@ -33,14 +33,11 @@ rules:
       ow = sorted(n for n in tools if hv(n, "open_world_hint"))
       if ow != ["paper"]:
           print(f"{p}:1: open-world tools are {ow}, want only [paper]")
-      for name in ["widget"]:
-          if name in tools and not (hv(name, "read_only_hint") and not hv(name, "open_world_hint")):
-              print(f"{p}:{tools[name][0]}: tool `{name}` must stay read-only and closed-world")
       '
     files: '^src-tauri/mcp/src/tools\.rs$'
     message: an MCP tool without explicit worst-case-honest hints
     why: >-
-      every registered tool carries all four annotation hints explicitly, so a new tool without them fails here instead of in a rescan (twin every_tool_carries_all_four_hints at src-tauri/mcp/src/tests.rs). Worst-case honesty is pinned where the regroup decided it: search, export_read and runtime_read read, replace, export_write and runtime_install destroy, and only paper (the fetcher) is open-world; widget stays read-only and closed-world (twin no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs).
+      every registered tool carries all four annotation hints explicitly, so a new tool without them fails here instead of in a rescan (twin every_tool_carries_all_four_hints at src-tauri/mcp/src/tests.rs). Worst-case honesty is pinned where the regroup decided it: search, export_read and runtime_read read, replace, export_write and runtime_install destroy, and only paper (the fetcher) is open-world.
     fix: >-
       name all four hints on the #[tool] attribute with the effect the worst action can have, and keep network use on paper alone.
 
@@ -58,52 +55,22 @@ rules:
           only_tool = [t for t in routed if t not in covered]
           only_list = [t for t in covered if t not in routed]
           print(f"{pt}:1: router/list drift: unlisted {only_tool}, unrouted {only_list}")
-      if len(routed) != 15:
-          print(f"{pt}:1: router carries {len(routed)} tools, want 15 (the grouped landing)")
+      if len(routed) != 14:
+          print(f"{pt}:1: router carries {len(routed)} tools, want 14 (the grouped landing)")
       '
     files: '^src-tauri/mcp/src/(tools|tests)\.rs$'
     message: the registered-tool coverage list drifted from the router
     why: >-
-      every_registered_tool_has_a_case_and_runs (src-tauri/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (src-tauri/mcp/src/tests.rs) pins the count at 15.
+      every_registered_tool_has_a_case_and_runs (src-tauri/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (src-tauri/mcp/src/tests.rs) pins the count at 14.
     fix: >-
-      register the tool once, add its case beside the others, and keep the count at 15 (or move the pin deliberately with the twins).
-
-  mcp-no-approval-words:
-    command: |-
-      python3 -c 'import re
-      p = "src-tauri/mcp/src/tools.rs"
-      src = open(p).read()
-      pp = "src-tauri/mcp/src/params.rs"
-      psrc = open(pp).read()
-      banned = ["approv", "revok", "auto", "mode", "trust", "allow"]
-      def bad(name):
-          n = name.lower()
-          return [b for b in banned if b in n]
-      for t in sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src))):
-          if bad(t):
-              print(f"{p}:1: tool `{t}` names an approval word {bad(t)}")
-      for m in re.finditer(r"struct (\w*Params) \{(.*?)\n\}", psrc, re.S):
-          for f in re.findall(r"^    (?:pub\(crate\) )?(\w+):", m.group(2), re.M):
-              if bad(f):
-                  print(f"{pp}:1: `{m.group(1)}` takes `{f}`, an approval word {bad(f)}")
-      for m in re.finditer(r"enum (\w*Action) \{(.*?)\n\}", psrc, re.S):
-          for v in re.findall(r"^    ([A-Z]\w*),?\s*$", m.group(2), re.M):
-              if bad(v):
-                  print(f"{pp}:1: `{m.group(1)}` has action `{v}`, an approval word {bad(v)}")
-      '
-    files: '^src-tauri/mcp/src/(tools|params)\.rs$'
-    message: an approval word in a tool, parameter or action name
-    why: >-
-      no tool is named for approval and no tool takes a parameter for it (twin no_tool_can_approve_revoke_or_change_auto_approval at src-tauri/mcp/src/tests.rs checks tool names, param names, widget params and the core Request enum at src-tauri/core/src/api.rs:717). The regroup names (search, replace, export_read, export_write, widget, runtime_read, paper with actions search|find_files, preview|apply|undo, stamp|status, pdf|zip|bundle|preview|open, list|status|check, validate, start|poll|cancel|diagnostics|prechecks|output|log) contain none of approv|revok|auto|mode|trust|allow; keep it that way.
-    fix: >-
-      rename the tool, parameter or action so it says what it does, not what it permits.
+      register the tool once, add its case beside the others, and keep the count at 14 (or move the pin deliberately with the twins).
 
   mcp-closed-schema:
     command: |-
       python3 -c 'import re
       p = "src-tauri/mcp/src/params.rs"
       lines = open(p).readlines()
-      closed = ["ExportReadParams", "ExportWriteParams", "RuntimeReadParams", "RuntimeInstallParams", "WidgetParams", "PaperParams", "SearchParams", "ReplaceParams"]
+      closed = ["ExportReadParams", "ExportWriteParams", "RuntimeReadParams", "RuntimeInstallParams", "PaperParams", "SearchParams", "ReplaceParams"]
       for i, l in enumerate(lines):
           m = re.match(r"(?:pub\(crate\) )?struct (\w+)", l)
           if m and m.group(1) in closed:
@@ -119,7 +86,7 @@ rules:
     files: '^src-tauri/mcp/src/params\.rs$'
     message: a twin-closed MCP params struct without deny_unknown_fields
     why: >-
-      the approval-adjacent and grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an approve (or anything like it) is an error, never a silent extra (twins search_and_replace_reject_unknown_fields, widget_validates_per_action, runtime_read_cannot_approve, no_tool_can_approve_revoke_or_change_auto_approval and describe_reports_every_cluster_and_action at src-tauri/mcp/src/tests.rs). These eight structs are the closed set; other params predate the rule.
+      the grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an argument a tool does not have is an error, never a silent extra (twins search_and_replace_reject_unknown_fields, runtime_read_only_reads_and_install_only_copies and describe_reports_every_cluster_and_action at src-tauri/mcp/src/tests.rs). These seven structs are the closed set; other params predate the rule.
     fix: >-
       restore #[serde(deny_unknown_fields)] above the struct (and keep the per-action handler checks for fields the schema cannot see).
 
@@ -155,7 +122,7 @@ rules:
     files: '^src-tauri/mcp/src/(tools|params)\.rs$'
     message: a gated write lost its gate
     why: >-
-      file_mutate's delete needs the absolute path back as confirm before it trashes (two calls) and undo restores only by trash_path, replace applies only by preview token and undoes only by batch, and install copies only a package folder that validates (check it with runtime_read validate first). The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (src-tauri/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file), the token state machine in replace_token_flow (same file), install-never-approves in runtime_read_cannot_approve (same file).
+      file_mutate's delete needs the absolute path back as confirm before it trashes (two calls) and undo restores only by trash_path, replace applies only by preview token and undoes only by batch, and install copies only a package folder that validates (check it with runtime_read validate first). The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (src-tauri/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file), the token state machine in replace_token_flow (same file), install copying only what validates in runtime_read_only_reads_and_install_only_copies (same file).
     fix: >-
       restore the two-call confirm, the token/batch threading, or the validate-before-install wording and call.
 
@@ -170,7 +137,7 @@ rules:
       for t in sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src))):
           if t.endswith("_schema"):
               print(f"{p}:1: per-noun `{t}` tool: fold it into the noun tool as an action")
-      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "WidgetAction": ["List", "Status", "Check"], "RuntimeReadAction": ["Validate"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Output", "Log"]}
+      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "RuntimeReadAction": ["Validate"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Output", "Log"]}
       for enum, want in want_actions.items():
           m = re.search(r"enum %s \{(.*?)\n\}" % enum, psrc, re.S)
           got = re.findall(r"^    ([A-Z]\w*),?\s*$", m.group(1), re.M)
@@ -178,7 +145,7 @@ rules:
               print(f"{pp}:1: `{enum}` carries {got}, want closed {want}")
           if len(got) >= 12:
               print(f"{pp}:1: `{enum}` has {len(got)} variants, keep noun tools under 12")
-      want_params = {"SearchParams": "SearchAction", "ReplaceParams": "ReplaceAction", "ExportReadParams": "ExportReadAction", "ExportWriteParams": "ExportWriteAction", "WidgetParams": "WidgetAction"}
+      want_params = {"SearchParams": "SearchAction", "ReplaceParams": "ReplaceAction", "ExportReadParams": "ExportReadAction", "ExportWriteParams": "ExportWriteAction"}
       for struct, action in want_params.items():
           m = re.search(r"struct %s \{(.*?)\n\}" % struct, psrc, re.S)
           body = m.group(1)
@@ -206,7 +173,7 @@ rules:
           while not re.match(r"\s*(?:pub\(crate\)\s+)?(?:async\s+)?fn (\w+)", lines[k]):
               k += 1
           name = re.match(r"\s*(?:pub\(crate\)\s+)?(?:async\s+)?fn (\w+)", lines[k]).group(1)
-          if name in ["search", "replace", "export_read", "export_write", "widget", "runtime_read", "paper"]:
+          if name in ["search", "replace", "export_read", "export_write", "runtime_read", "paper"]:
               d = re.search(r"description = \"(.*)\"", "".join(lines[s:e + 1]), re.S).group(1)
               n = len([x for x in re.split(r"\.\s+", d.strip()) if x])
               if not 2 <= n <= 4:
@@ -215,6 +182,6 @@ rules:
     files: '^src-tauri/mcp/src/(tools|params)\.rs$'
     message: a grouped noun tool drifted from the flat-object recipe
     why: >-
-      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars (project paths are strings on the wire) and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, widget_validates_per_action, runtime_read_cannot_approve, paper_validates_per_action and search_and_replace_reject_unknown_fields at src-tauri/mcp/src/tests.rs).
+      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars (project paths are strings on the wire) and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, runtime_read_only_reads_and_install_only_copies, paper_validates_per_action and search_and_replace_reject_unknown_fields at src-tauri/mcp/src/tests.rs).
     fix: >-
       add the action to the noun tool's enum with its per-action validation, or split the noun deliberately with the twins.

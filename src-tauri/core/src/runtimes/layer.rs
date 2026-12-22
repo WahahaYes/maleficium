@@ -7,8 +7,7 @@
 //! whole. Its identity and licence are always its own: the built-in's
 //! licence is never inherited. A built-in whose PDF side runs hooks by name
 //! (a `pdf` option or a `remote` role) cannot be a base. [`layered`] makes
-//! the package the checks, the fold and the approval digest then see, so
-//! approval covers the layered result.
+//! the package the checks, the fold and the digest then see.
 
 use super::MANIFEST;
 use serde_json::{Map, Value};

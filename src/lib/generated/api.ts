@@ -2,7 +2,7 @@
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
-import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';
+import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';
 import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';
 
@@ -155,191 +155,13 @@ export type TemplateWelcomeParams = Record<symbol, never>;
 
 export type PackageAddInteractiveParams = { rootId: string, mainRel: string, };
 
-export type WidgetsParams = { rootId: string, mainRel: string, };
-
-export type WidgetType = string;
-
-export type WidgetSource = { role: string, path: string, };
-
-export type WidgetOption = { key: string, value: string, };
-
-export type WidgetCsp = { connectDomains: Array<string>, resourceDomains: Array<string>, frameDomains: Array<string>, };
-
-export type Widget = { id: string, type: WidgetType, 
-/**
- * Runtime and major version: built-in (`model@1`) or, for `custom`,
- * the project's `<name>@<major>` or an html folder's `html:<folder>`
- * (root-relative).
- */
-runtime?: string, 
-/**
- * LaTeX label of the enclosing float; absent when the macro sat before
- * the caption (recorded empty rather than guessed).
- */
-label?: string, 
-/**
- * The float's rendered number, absent with the label.
- */
-figure?: string, theme: string, 
-/**
- * The `poster=` picture, relative to the main file's folder; absent when
- * the widget has none that can be shown.
- */
-poster?: string, sources: Array<WidgetSource>, options: Array<WidgetOption>, alt: string, 
-/**
- * The typeset box in points: the poster, the placeholder, or a table's
- * rows.
- */
-width: number, height: number, 
-/**
- * The line the box sits in, in points (`\linewidth` where it was
- * placed): the reader gives an author's `width=` as this fraction of
- * its column.
- */
-lineWidth: number, 
-/**
- * The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
- * modes instead of the paper's. Absent: the paper's plate.
- */
-plate?: string, };
-
-export type WidgetList = { widgets: Array<Widget>, };
-
-export type WidgetsStatusParams = { rootId: string, mainRel: string, };
-
-export type ApprovedVia = "user" | "auto";
-
-export type RuntimeInfo = { 
-/**
- * `<name>@<major>`.
- */
-reference: string, version: string, title: string, description: string, authors: Array<string>, license: string, 
-/**
- * The video players it may ask the reader to frame (`youtube`, `vimeo`).
- */
-players: Array<string>, 
-/**
- * The widgets of the document that use it, in document order.
- */
-widgets: Array<string>, };
-
-export type WidgetApproved = { 
-/**
- * The first widget of the document using the runtime.
- */
-widget: string, path: string, digest: string, via: ApprovedVia, declaredOrigins: WidgetCsp, 
-/**
- * The digest the user last approved, when it differs (auto-approved).
- */
-approvedDigest?: string, autoApprove: boolean, runtime: RuntimeInfo, };
-
-export type ApprovalRequired = { 
-/**
- * The first widget of the document using the runtime.
- */
-widget: string, path: string, digest: string, cause: WidgetApprovalCause, declaredOrigins: WidgetCsp, 
-/**
- * The digest the user last approved, if any.
- */
-approvedDigest?: string, 
-/**
- * The origins that approval covered, if any.
- */
-approvedOrigins?: WidgetCsp, autoApprove: boolean, 
-/**
- * Where in the app the user approves it.
- */
-panel: string, 
-/**
- * What the calling operation did instead of running the widget.
- */
-whatHappens: string, userAction: string, agentMustNot: Array<string>, 
-/**
- * Plain language an agent can relay to the user.
- */
-message: string, runtime: RuntimeInfo, };
-
-export type WidgetApprovalStatus = { "status": "approved" } & WidgetApproved | { "status": "approval_required" } & ApprovalRequired;
-
-export type WidgetUnavailable = { 
-/**
- * `<name>@<major>` or `html:<folder>`.
- */
-runtime: string, widget: string, path: string, error: string, };
-
-export type WidgetsStatus = { 
-/**
- * The project's auto-approval setting (only the user changes it).
- */
-autoApprove: boolean, 
-/**
- * How many runtimes wait for the user.
- */
-pending: number, 
-/**
- * Every custom runtime the document uses, one entry per ref (`widget`
- * is the first widget using it, `path` is `runtimes/<ref>` or the html
- * folder).
- */
-runtimes: Array<WidgetApprovalStatus>, 
-/**
- * Runtimes that cannot be judged (missing, invalid, unreadable): they
- * never run.
- */
-unavailable: Array<WidgetUnavailable>, 
-/**
- * First-party runtime widgets: they need no approval.
- */
-exempt: Array<string>, 
-/**
- * Set when the approval store could not be read: it counts as empty.
- */
-storeError?: string, };
-
-export type FileChange = "added" | "removed" | "modified" | "unchanged";
-
-export type ReviewFile = { path: string, change: FileChange, 
-/**
- * Approved text; absent for an added, binary or large file.
- */
-before?: string, 
-/**
- * Current text; absent for a removed, binary or large file.
- */
-after?: string, 
-/**
- * Shown without text: not UTF-8, or over the review size.
- */
-binary: boolean, };
-
-export type RuntimeReview = { status: WidgetApprovalStatus, files: Array<ReviewFile>, };
-
-export type RuntimeForgetParams = { rootId: string, 
-/**
- * `<name>@<major>` or `html:<folder>`.
- */
-runtime: string, };
-
-export type WidgetAutoApproveParams = { rootId: string, on: boolean, };
-
-export type RuntimeDecisionParams = { rootId: string, mainRel: string, 
-/**
- * `<name>@<major>` or `html:<folder>`.
- */
-runtime: string, 
-/**
- * The digest shown for review: the decision is refused if the package
- * no longer hashes to it (a revocation too).
- */
-digest: string, decision: RuntimeDecision, };
-
 export type ExportBundleParams = { rootId: string, mainRel: string, dest: string, profile: BundleProfile, };
 
 export type ExportPreviewParams = { rootId: string, mainRel: string, open: boolean, };
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "unfolded-files" | "external-reference" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "reader-style" | "placeholder-poster";
+export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "reader-style" | "placeholder-poster";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
@@ -437,9 +259,9 @@ export type EventRotateParams = Record<symbol, never>;
 
 export type RotateReport = { path: string, kept: number, dropped: number, };
 
-export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "widgets", "params": WidgetsParams } | { "op": "widgetsStatus", "params": WidgetsStatusParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
+export type Request = { "op": "grantProjectAccess", "params": GrantProjectParams } | { "op": "compileStart", "params": CompileStartParams } | { "op": "jobPoll", "params": JobPollParams } | { "op": "jobCancel", "params": JobCancelParams } | { "op": "outputStamp", "params": OutputStampParams } | { "op": "exportPdf", "params": ExportPdfParams } | { "op": "exportZip", "params": ExportZipParams } | { "op": "outputsFresh", "params": OutputsFreshParams } | { "op": "cleanOutputs", "params": CleanOutputsParams } | { "op": "templatesList", "params": TemplatesListParams } | { "op": "templateInstantiate", "params": TemplateInstantiateParams } | { "op": "templateWelcome", "params": TemplateWelcomeParams } | { "op": "packageAddInteractive", "params": PackageAddInteractiveParams } | { "op": "exportBundle", "params": ExportBundleParams } | { "op": "exportPreview", "params": ExportPreviewParams } | { "op": "articleBuild", "params": ArticleBuildParams } | { "op": "forwardSync", "params": ForwardSyncParams } | { "op": "inverseSync", "params": InverseSyncParams } | { "op": "structureOutline", "params": StructureOutlineParams } | { "op": "historyRecord", "params": HistoryRecordParams } | { "op": "historyList", "params": HistoryListParams } | { "op": "historyRetention", "params": HistoryRetentionParams } | { "op": "historyBatchFiles", "params": HistoryBatchFilesParams } | { "op": "indexOpen", "params": IndexOpenParams } | { "op": "indexWatched", "params": IndexWatchedParams } | { "op": "indexTouch", "params": IndexTouchParams } | { "op": "watchStart", "params": WatchStartParams } | { "op": "watchPoll", "params": WatchPollParams } | { "op": "watchStop", "params": WatchStopParams } | { "op": "indexOverlay", "params": IndexOverlayParams } | { "op": "indexSearch", "params": IndexSearchParams } | { "op": "indexFindFiles", "params": IndexFindFilesParams } | { "op": "indexReplacePreview", "params": IndexReplacePreviewParams } | { "op": "indexReplaceApply", "params": IndexReplaceApplyParams } | { "op": "fuzzyRank", "params": FuzzyRankParams } | { "op": "indexDefinitionAt", "params": IndexDefinitionAtParams } | { "op": "indexMacros", "params": IndexMacrosParams } | { "op": "mainResolve", "params": MainResolveParams } | { "op": "mainSetAssociation", "params": MainSetAssociationParams } | { "op": "fileRead", "params": FileReadParams } | { "op": "fileReadBytes", "params": FileReadBytesParams } | { "op": "fileWrite", "params": FileWriteParams } | { "op": "fileSave", "params": FileSaveParams } | { "op": "fileList", "params": FileListParams } | { "op": "fileRename", "params": FileRenameParams } | { "op": "fileMkdir", "params": FileMkdirParams } | { "op": "fileRemove", "params": FileRemoveParams } | { "op": "fileStat", "params": FileStatParams } | { "op": "fileTrash", "params": FileTrashParams } | { "op": "fileUndoTrash", "params": FileUndoTrashParams } | { "op": "eventAppend", "params": EventAppendParams } | { "op": "eventRotate", "params": EventRotateParams };
 
-export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "widgets", "result": WidgetList } | { "op": "widgetsStatus", "result": WidgetsStatus } | { "op": "exportBundle", "result": JobStarted } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
+export type Response = { "op": "grantProjectAccess", "result": ProjectGrant } | { "op": "compileStart", "result": JobStarted } | { "op": "jobPoll", "result": JobRecord } | { "op": "jobCancel", "result": null } | { "op": "outputStamp", "result": OutputStamp | null } | { "op": "exportPdf", "result": Exported } | { "op": "exportZip", "result": Exported } | { "op": "outputsFresh", "result": boolean } | { "op": "cleanOutputs", "result": number } | { "op": "templatesList", "result": TemplateList } | { "op": "templateInstantiate", "result": Created } | { "op": "templateWelcome", "result": Created } | { "op": "packageAddInteractive", "result": string } | { "op": "exportBundle", "result": JobStarted } | { "op": "exportPreview", "result": JobStarted } | { "op": "articleBuild", "result": ArticleServed } | { "op": "forwardSync", "result": ForwardHit } | { "op": "inverseSync", "result": InverseHit } | { "op": "structureOutline", "result": Outline } | { "op": "historyRecord", "result": RecordOutcome } | { "op": "historyList", "result": Array<Revision> } | { "op": "historyRetention", "result": RetentionInfo } | { "op": "historyBatchFiles", "result": Array<BatchFile> } | { "op": "indexOpen", "result": number } | { "op": "indexWatched", "result": null } | { "op": "indexTouch", "result": null } | { "op": "watchStart", "result": null } | { "op": "watchPoll", "result": Array<WatchEvent> } | { "op": "watchStop", "result": null } | { "op": "indexOverlay", "result": null } | { "op": "indexSearch", "result": SearchResult } | { "op": "indexFindFiles", "result": Array<FileMatch> } | { "op": "indexReplacePreview", "result": ReplacePreview } | { "op": "indexReplaceApply", "result": ReplaceApplied } | { "op": "fuzzyRank", "result": Array<Ranked> } | { "op": "indexDefinitionAt", "result": Lookup | null } | { "op": "indexMacros", "result": Array<ProjectMacro> } | { "op": "mainResolve", "result": MainResolution } | { "op": "mainSetAssociation", "result": null } | { "op": "fileRead", "result": string } | { "op": "fileReadBytes", "result": string } | { "op": "fileWrite", "result": null } | { "op": "fileSave", "result": RecordOutcome } | { "op": "fileList", "result": Array<FileEntry> } | { "op": "fileRename", "result": null } | { "op": "fileMkdir", "result": null } | { "op": "fileRemove", "result": null } | { "op": "fileStat", "result": FileStat | null } | { "op": "fileTrash", "result": string } | { "op": "fileUndoTrash", "result": string } | { "op": "eventAppend", "result": null } | { "op": "eventRotate", "result": RotateReport };
 
 export type BlobRequest = { "op": "outputPdfBytes", "params": OutputPdfBytesParams } | { "op": "historyGet", "params": HistoryGetParams } | { "op": "historyRestore", "params": HistoryRestoreParams };
 

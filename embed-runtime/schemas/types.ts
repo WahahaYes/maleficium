@@ -36,8 +36,7 @@ export type BundleManifest = { format: Format, formatVersion: 2, generator: Gene
  */
 widgets: Array<WidgetRecord>, 
 /**
- * The video players the reader frames when a widget asks; the page's
- * `frame-src` names them.
+ * The video players the reader frames when a widget asks.
  */
 players?: Array<Player>, 
 /**
@@ -68,7 +67,7 @@ export type ColorMode = "light" | "dark";
 
 export type Contents = "left" | "margin" | "top" | "inline" | "off";
 
-export type FallbackCause = "runtime-missing" | "runtime-invalid" | "unapproved" | "revoked";
+export type FallbackCause = "runtime-missing" | "runtime-invalid";
 
 export type Format = "maleficium-paper-bundle";
 
@@ -124,7 +123,7 @@ export type RuntimeRecord = { name: string, version: string,
  */
 builtin: boolean, 
 /**
- * A package's approval digest, or a built-in's host document hash.
+ * A package's content digest, or a built-in's host document hash.
  */
 digest: string, 
 /**
@@ -147,8 +146,6 @@ digest: string, };
 export type SourceMeta = { name: string, mime: string, sha256: string, };
 
 export type ThemeRecord = { id: string, contractVersion: number, };
-
-export type WidgetCsp = { connectDomains: Array<string>, resourceDomains: Array<string>, frameDomains: Array<string>, };
 
 export type WidgetRecord = { id: string, 
 /**
@@ -192,8 +189,4 @@ sources: { [key in string]: string },
  * The runtime's options, typed and defaulted; absent when the widget
  * falls back.
  */
-options?: Record<string, unknown>, 
-/**
- * The origins a live custom widget's runtime declares.
- */
-csp?: WidgetCsp, };
+options?: Record<string, unknown>, };

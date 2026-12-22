@@ -138,14 +138,6 @@ patterns! {
 
     // HTML.
 
-    /// A `<meta>` that declares a charset.
-    META_CHARSET = r#"(?i)<meta[^>]*\bcharset\s*="#;
-    /// A `<head>` start tag.
-    HEAD_START = r"(?i)<head(\s[^>]*)?>";
-    /// An `<html>` start tag.
-    HTML_START = r"(?i)<html(\s[^>]*)?>";
-    /// A doctype at the start of the document.
-    DOCTYPE = r"(?i)^\s*<!doctype[^>]*>";
     /// A `<script>` with an empty body: (1) its attributes.
     EMPTY_SCRIPT = r"(?is)<script\b([^>]*)>\s*</script\s*>";
     /// A `<style>` element: (1) its attributes, (2) its body.

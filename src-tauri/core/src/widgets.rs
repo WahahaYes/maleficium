@@ -8,7 +8,6 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 pub mod params;
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// The sidecar's first line: the format and its version.
@@ -20,8 +19,6 @@ pub(crate) const OLD_PACKAGE: &str =
     "this paper's maleficium-interactive.sty is older than the app, replace it";
 /// Fields of one `widget|...` line, the tag included.
 const SIDECAR_FIELDS: usize = 11;
-/// The optional declaration beside an html folder's `index.html`.
-pub(crate) const BUNDLE_MANIFEST: &str = "widget.json";
 
 /// What runs a widget: a built-in runtime this build embeds
 /// ([`crate::builtins`]), or a custom runtime: a package the project
@@ -102,83 +99,45 @@ impl schemars::JsonSchema for WidgetType {
     }
 }
 
-/// [`WidgetType`] as TypeScript sees it: a string, since the kinds come
-/// from the registry, not the type system.
-#[derive(TS)]
-#[ts(rename = "WidgetType")]
-pub struct WidgetTypeName(
-    #[expect(dead_code, reason = "only ts-rs reads it, to emit the type")] String,
-);
-
 /// A runtime input: its role (`model`, `video`, `data`, `spec`, `bundle`)
 /// and the path the document gave, relative to the main file's folder. A
 /// role can repeat (a chart's data files).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WidgetSource {
     pub role: String,
-    #[schemars(with = "String")]
-    #[ts(as = "String")]
     pub path: Utf8UnixPathBuf,
 }
 
 /// A runtime option as the document gave it (`height` in pt, `pdfrows`,
 /// `remote`, `sha256`). Options left empty are not listed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WidgetOption {
     pub key: String,
     pub value: String,
 }
 
-/// Extra origins a runtime declares it needs, as `runtime.json` and an html
-/// folder's `widget.json` write them (an html folder's widget may also give
-/// frame and resource origins as macro options). A host renders these into
-/// that runtime's policy only; they are part of the approval digest, so
-/// they widen nothing the user has not approved.
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
-#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
-pub struct WidgetCsp {
-    pub connect_domains: Vec<String>,
-    pub resource_domains: Vec<String>,
-    pub frame_domains: Vec<String>,
-}
-
-impl WidgetCsp {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.connect_domains.is_empty()
-            && self.resource_domains.is_empty()
-            && self.frame_domains.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Widget {
     pub id: String,
     #[serde(rename = "type")]
-    #[ts(rename = "type", as = "WidgetTypeName")]
     pub kind: WidgetType,
     /// Runtime and major version: built-in (`model@1`) or, for `custom`,
     /// the project's `<name>@<major>` or an html folder's `html:<folder>`
     /// (root-relative).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub runtime: Option<String>,
     /// LaTeX label of the enclosing float; absent when the macro sat before
     /// the caption (recorded empty rather than guessed).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub label: Option<String>,
     /// The float's rendered number, absent with the label.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub figure: Option<String>,
     pub theme: String,
     /// The `poster=` picture, relative to the main file's folder; absent when
     /// the widget has none that can be shown.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub poster: Option<String>,
     pub sources: Vec<WidgetSource>,
     pub options: Vec<WidgetOption>,
@@ -194,17 +153,12 @@ pub struct Widget {
     /// The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
     /// modes instead of the paper's. Absent: the paper's plate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     pub plate: Option<String>,
     /// Where its macro ends in the source; app-side only.
     #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
     pub at: Option<WidgetAt>,
     /// The `poster=` it gave that cannot be shown; app-side only.
     #[serde(skip)]
-    #[schemars(skip)]
-    #[ts(skip)]
     pub lost_poster: Option<LostPoster>,
 }
 
@@ -244,8 +198,7 @@ impl Widget {
 
 /// Every widget of one compiled main file, in document order. Empty only
 /// when the document declares none.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WidgetList {
     pub widgets: Vec<Widget>,
 }
@@ -663,7 +616,6 @@ impl Paper {
             }
             let mut kind = WidgetType::parse(f[2])
                 .ok_or_else(|| format!("widget {id}: unknown type `{}` in the sidecar", f[2]))?;
-            let html = kind == WidgetType::Custom && crate::runtimes::html_folder(f[3]).is_some();
             // A built-in the package has no hook for is recorded as custom with
             // its ref and its main file as primary: it is that built-in, and
             // primary is its primary role.
@@ -698,7 +650,7 @@ impl Paper {
                 options: pairs(f[9], "option", id)?
                     .into_iter()
                     .map(|(key, value)| {
-                        params::canonical(kind, html, &key, &value)
+                        params::canonical(kind, &key, &value)
                             .map(|value| WidgetOption { key, value })
                             .map_err(|e| format!("widget {id}: {e}"))
                     })
@@ -769,42 +721,6 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
     read(cx, root_id, main_rel).map(|p| p.list())
 }
 
-/// [`widgets`] as a reader sees them: a custom widget's primary source is
-/// named by the role its installed runtime declares (with what it extends),
-/// not the sidecar's `primary`. A runtime that is missing or does not
-/// parse keeps `primary`.
-pub fn listed(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
-    let mut list = widgets(cx, root_id, main_rel)?;
-    let users = crate::widget_approval::runtime_users(&list.widgets);
-    let mut roles: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for w in list
-        .widgets
-        .iter_mut()
-        .filter(|w| w.kind == WidgetType::Custom)
-    {
-        let Some(r) = w.runtime.as_deref() else {
-            continue;
-        };
-        let role = roles.entry(r.to_string()).or_insert_with(|| {
-            let origins = users.get(r).map(|u| u.origins.clone()).unwrap_or_default();
-            crate::widget_approval::snapshot_runtime(cx, root_id, r, &origins)
-                .ok()
-                .and_then(|s| s.manifest)
-                .map(|m| m.primary_role().to_string())
-        });
-        if let Some(role) = role {
-            for s in w
-                .sources
-                .iter_mut()
-                .filter(|s| s.role == crate::runtimes::PRIMARY)
-            {
-                s.role.clone_from(role);
-            }
-        }
-    }
-    Ok(list)
-}
-
 /// The paper of `main_rel`'s last compile, its html folders made
 /// root-relative and its theme with the reader stylesheet's tokens on top
 /// ([`crate::reader_style::tokens`]). Fails when the document was never
@@ -859,42 +775,6 @@ fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
         ".".to_string()
     } else {
         path.join("/")
-    }
-}
-
-/// The bus event for one `widgets` call, shared by the adapters that log it.
-pub fn event(
-    main_rel: &Utf8UnixPath,
-    r: &Result<WidgetList, String>,
-    actor: maleficium_events::Actor,
-) -> maleficium_events::BusEvent {
-    use maleficium_events::{AppEvent, BusEvent, EventKind, EventScope};
-    let (kind, message, event) = match r {
-        Ok(l) => (
-            EventKind::Success,
-            format!("{} widgets in {main_rel}", l.widgets.len()),
-            AppEvent::WidgetsRead {
-                main: main_rel.to_string(),
-                // An event's count: saturates.
-                count: u32::try_from(l.widgets.len()).unwrap_or(u32::MAX),
-            },
-        ),
-        Err(e) => (
-            EventKind::Error,
-            format!("widgets of {main_rel} unavailable"),
-            AppEvent::WidgetsFailed {
-                main: main_rel.to_owned(),
-                error: e.chars().take(300).collect(),
-            },
-        ),
-    };
-    BusEvent {
-        at: crate::eventlog::now_ms(),
-        scope: EventScope::App,
-        kind,
-        actor,
-        message,
-        event,
     }
 }
 

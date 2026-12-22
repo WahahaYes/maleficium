@@ -38,7 +38,6 @@ pub mod test_scratch;
 pub mod testing;
 pub mod theme;
 pub mod watch;
-pub mod widget_approval;
 pub mod widgets;
 
 pub use compile::{CompileOutcome, JobRecord, JobStatus, Progress};
@@ -89,25 +88,6 @@ impl Dirs {
 
     pub fn cache(&self) -> &Path {
         &self.cache
-    }
-
-    /// The approval store's home: under the data dir, outside every project.
-    fn approvals(&self) -> PathBuf {
-        self.data.join("maleficium-widgets")
-    }
-
-    /// Refuse an absolute path that overlaps a reserved dir (the approval
-    /// store): inside it, or containing it. Every absolute-path write calls
-    /// it, so no project root, export or new project reaches the approvals.
-    pub(crate) fn refuse_reserved(&self, path: &Path) -> Result<(), String> {
-        let store = guard::resolved(&self.approvals());
-        if path.starts_with(&store) || store.starts_with(path) {
-            return Err(format!(
-                "forbidden path (holds the app's runtime approvals): {}",
-                path.display()
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -241,7 +221,6 @@ struct State {
     queues: watch::Queues,
     owns: watch::OwnWrites,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
-    approvals: widget_approval::Store,
     exit: proc::CancelToken,
 }
 
@@ -259,7 +238,6 @@ impl Core {
         let identity = proc::Identity::record(&files);
         config.engine.precheck = Some(Arc::new(move || identity.changed()));
         Self(Arc::new(State {
-            approvals: widget_approval::Store::new(config.dirs.approvals()),
             config,
             sessions: Default::default(),
             articles: Default::default(),
@@ -316,9 +294,6 @@ impl Core {
     }
     pub(crate) fn owns(&self) -> &watch::OwnWrites {
         &self.0.owns
-    }
-    pub(crate) fn approvals(&self) -> &widget_approval::Store {
-        &self.0.approvals
     }
     /// The converter exports use instead of the bundled engine: tests
     /// install one that needs no engine.

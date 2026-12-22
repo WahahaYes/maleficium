@@ -30,11 +30,7 @@ pub fn run() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             commands::api::core_request,
             commands::api::blob,
-            commands::api::subscribe,
-            commands::widget_approval::auto_approve,
-            commands::widget_approval::runtime_decide,
-            commands::widget_approval::runtime_forget,
-            commands::widget_approval::runtime_review
+            commands::api::subscribe
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

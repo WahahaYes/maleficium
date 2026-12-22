@@ -33,8 +33,6 @@ use crate::outputs::OutputStamp;
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 use crate::watch::WatchEvent;
-use crate::widget_approval::WidgetsStatus;
-use crate::widgets::WidgetList;
 
 /// A granted project: its canonical path and the session-root id the other
 /// operations take. The Tauri adapter mints the fs-scope grant beside this.
@@ -70,8 +68,6 @@ params! {
     TemplateInstantiateParams { template: String, parent: String, name: String },
     TemplateWelcomeParams {},
     PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    WidgetsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    WidgetsStatusParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
     ExportBundleParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile },
     ExportPreviewParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, open: bool },
     ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
@@ -156,8 +152,6 @@ operations! {
     TemplateInstantiate via template_instantiate(TemplateInstantiateParams) -> Created,
     TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
     PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
-    Widgets via widgets(WidgetsParams) -> WidgetList,
-    WidgetsStatus via widgets_status(WidgetsStatusParams) -> WidgetsStatus,
     ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
     ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
     ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
@@ -273,8 +267,8 @@ fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, S
     Ok(crate::templates::list())
 }
 
-fn template_instantiate(cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
-    crate::templates::instantiate(cx, &p.template, &p.parent, &p.name)
+fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
+    crate::templates::instantiate(&p.template, &p.parent, &p.name)
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
@@ -303,16 +297,6 @@ fn export_preview(cx: &Core, p: ExportPreviewParams) -> Result<JobStarted, Strin
 /// anchors. Nothing returned carries a path.
 fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, String> {
     crate::article_shelf::serve(cx, &p.root_id, &p.main_rel)
-}
-
-fn widgets(cx: &Core, p: WidgetsParams) -> Result<WidgetList, String> {
-    crate::widgets::listed(cx, &p.root_id, &p.main_rel)
-}
-
-/// Read-only: approving, revoking and the auto-approval switch are not
-/// operations of this contract (see `widget_approval`).
-fn widgets_status(cx: &Core, p: WidgetsStatusParams) -> Result<WidgetsStatus, String> {
-    crate::widget_approval::Reader(cx).status(&p.root_id, &p.main_rel)
 }
 
 fn forward_sync(cx: &Core, p: ForwardSyncParams) -> Result<ForwardHit, String> {
@@ -539,27 +523,6 @@ pub fn typescript() -> String {
         TemplateInstantiateParams::decl(&cfg),
         TemplateWelcomeParams::decl(&cfg),
         PackageAddInteractiveParams::decl(&cfg),
-        WidgetsParams::decl(&cfg),
-        crate::widgets::WidgetTypeName::decl(&cfg),
-        crate::widgets::WidgetSource::decl(&cfg),
-        crate::widgets::WidgetOption::decl(&cfg),
-        crate::widgets::WidgetCsp::decl(&cfg),
-        crate::widgets::Widget::decl(&cfg),
-        WidgetList::decl(&cfg),
-        WidgetsStatusParams::decl(&cfg),
-        crate::widget_approval::ApprovedVia::decl(&cfg),
-        crate::widget_approval::RuntimeInfo::decl(&cfg),
-        crate::widget_approval::WidgetApproved::decl(&cfg),
-        crate::widget_approval::ApprovalRequired::decl(&cfg),
-        crate::widget_approval::WidgetApprovalStatus::decl(&cfg),
-        crate::widget_approval::WidgetUnavailable::decl(&cfg),
-        WidgetsStatus::decl(&cfg),
-        crate::widget_approval::FileChange::decl(&cfg),
-        crate::widget_approval::ReviewFile::decl(&cfg),
-        crate::widget_approval::RuntimeReview::decl(&cfg),
-        crate::widget_approval::RuntimeForgetParams::decl(&cfg),
-        crate::widget_approval::WidgetAutoApproveParams::decl(&cfg),
-        crate::widget_approval::RuntimeDecisionParams::decl(&cfg),
         ExportBundleParams::decl(&cfg),
         ExportPreviewParams::decl(&cfg),
         ArticleBuildParams::decl(&cfg),
@@ -616,7 +579,7 @@ pub fn typescript() -> String {
         "// Generated from src-tauri/core (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, RuntimeDecision, WatchChange, WidgetApprovalCause } from './events';\n\
+         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
          import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';\n",
     );
@@ -668,44 +631,6 @@ mod tests {
         assert!(matches!(resp, Response::TemplatesList(_)));
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["op"], "templatesList");
-    }
-
-    #[test]
-    fn widgets_round_trips_and_rejects_unknown_roots() {
-        let cx = &Core::default();
-        let req = Request::Widgets(WidgetsParams {
-            root_id: "nope".into(),
-            main_rel: "main.tex".into(),
-        });
-        let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["op"], "widgets");
-        assert_eq!(json["params"]["mainRel"], "main.tex");
-        assert!(!dispatch(cx, req).unwrap_err().is_empty());
-    }
-
-    /// The shared contract (desktop, the future HTTP route, anything that
-    /// dispatches requests) can read runtime approvals but never review or
-    /// write one: those are the app's commands only.
-    #[test]
-    fn no_operation_approves_revokes_or_sets_auto_approval() {
-        use ts_rs::TS;
-        let cfg = ts_rs::Config::new().with_large_int("number");
-        let ops = Request::decl(&cfg).to_lowercase();
-        assert!(ops.contains("widgetsstatus"));
-        for word in [
-            "approve",
-            "revoke",
-            "forget",
-            "runtimereview",
-            "auto",
-            "grantwidget",
-            "trust",
-        ] {
-            assert!(!ops.contains(word), "an operation names `{word}`: {ops}");
-        }
-        let req = serde_json::json!({"op": "widgetApprove", "params": {"rootId": "r",
-            "mainRel": "main.tex", "widget": "fig-demo", "digest": "0"}});
-        assert!(serde_json::from_value::<Request>(req).is_err());
     }
 
     #[test]

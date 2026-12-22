@@ -13,8 +13,6 @@ mod describe;
 mod params;
 mod tools;
 
-pub use params::WidgetCheckOut;
-
 #[cfg(test)]
 mod tests;
 
