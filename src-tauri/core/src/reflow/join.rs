@@ -7,8 +7,9 @@
 //! <span class="ltx_text m-widget m-widget-custom"></span>
 //! ```
 //!
-//! The class token `m-widget-KIND` names the macro: `html` for `\interactive`,
-//! `custom` for `\interactiveruntime`, whose record may be a built-in kind.
+//! The class token `m-widget-KIND` names the macro: `folder` for
+//! `\interactive`, `custom` for `\interactiveruntime`, whose record may be a
+//! built-in kind.
 //! The element carries nothing else: the PDF
 //! compile resolved ids, labels, posters and figure numbers into the
 //! `<jobname>.mfw` sidecar, and the i-th placeholder in document order is the

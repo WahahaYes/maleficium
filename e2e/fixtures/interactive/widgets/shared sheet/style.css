@@ -1,0 +1,10 @@
+@font-face {
+  font-family: Sheet;
+  src: url('sheet.ttf');
+}
+body {
+  color: var(--m-color-text, #222);
+}
+#mark {
+  font: 20px Sheet;
+}

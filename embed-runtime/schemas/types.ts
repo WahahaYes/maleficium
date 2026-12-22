@@ -40,8 +40,8 @@ widgets: Array<WidgetRecord>,
  */
 players?: Array<Player>, 
 /**
- * Every runtime a live widget runs, by ref (`<name>@<major>`, or
- * `html:<folder>`), built-in or custom.
+ * Every runtime a live widget runs, by ref (`<name>@<major>`), built-in
+ * or custom.
  */
 runtimes?: { [key in string]: RuntimeRecord }, 
 /**
@@ -118,8 +118,7 @@ export type ReaderRecord = { contents: Contents, measure: Measure, pdfLink: PdfL
 
 export type RuntimeRecord = { name: string, version: string, 
 /**
- * True for a runtime the app embeds, false for a project's package or
- * html folder.
+ * True for a runtime the app embeds, false for a project's package.
  */
 builtin: boolean, 
 /**
@@ -149,19 +148,30 @@ export type ThemeRecord = { id: string, contractVersion: number, };
 
 export type WidgetRecord = { id: string, 
 /**
- * `custom`, or the name of the built-in runtime that runs it.
+ * `folder`, `custom`, or the name of the built-in runtime that runs it.
  */
 type: string, 
 /**
+ * A folder widget's folder, from the project root. Its page is
+ * `<folder>/index.html`, a file of a folder bundle and a document of a
+ * single file.
+ */
+folder?: string, 
+/**
+ * A folder widget's options, percent-encoded as `name=value&...`: the
+ * fragment of its page's address.
+ */
+fragment?: string, 
+/**
  * The runtime's ref, listed in `runtimes` when the widget is live.
  */
-runtime: string, 
+runtime?: string, 
 /**
  * Why a custom widget exports as its poster only; absent when live.
  */
 fallback?: FallbackCause, 
 /**
- * `widgets/<id>/index.html` in a live folder widget.
+ * `widgets/<id>/index.html` in a folder bundle, when a runtime runs it.
  */
 entry?: string, 
 /**

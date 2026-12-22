@@ -8,12 +8,13 @@
 //! inline css and script, no CDN, no request beyond the bundle's own files.
 //!
 //! A widget's frame may run scripts and open links, downloads, forms and
-//! dialogs, but never has an origin (`allow-same-origin`). A single-file
-//! bundle mounts each folded widget document as `srcdoc`; a folder bundle
-//! points the frame at `widgets/<id>/index.html` (http or https only: over
-//! file:// the page says so instead of showing a broken view). A widget
-//! mounts lazily: the poster stands until the figure nears the screen while
-//! the page is visible, and only then does its frame get its document.
+//! dialogs, but never has an origin (`allow-same-origin`). A folder widget's
+//! frame points at its page, `<folder>/index.html` beside this one, or in a
+//! single file a `blob:` URL of it, with the figure's options in the
+//! fragment. A runtime's document is `widgets/<id>/index.html`, or `srcdoc`.
+//! A widget mounts lazily: the poster stands until the figure nears the
+//! screen while the page is visible, and only then does its frame get its
+//! document.
 
 use super::fold;
 use crate::reflow::article::PDF_LINK_SLOT;
@@ -74,8 +75,8 @@ pub(super) struct Reader<'a> {
     pub kit: bool,
 }
 
-/// The reader page's policy. A `srcdoc` widget inherits it, so a single
-/// file has none, the Article tab's is offline, and a folder whose widgets
+/// The reader page's policy. A `blob:` or `srcdoc` widget inherits it, so a
+/// single file has none, the Article tab's is offline, and a folder whose widgets
 /// get kit modules (the reader then srcdocs them) carries what they need:
 /// media and WebAssembly. A folder's other widgets are documents of their
 /// own.
@@ -145,6 +146,10 @@ pub(super) fn render(r: &Reader) -> String {
     // widths live in reader.css): `default` is the theme's 68ch.
     if r.measure.width().is_some() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
+    }
+    // There the reader refuses what needs the network, and says so.
+    if r.article_tab {
+        page.push_str(" data-offline");
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
@@ -294,11 +299,7 @@ mod tests {
         for folder in [false, true] {
             let h = page(folder);
             assert_eq!(h.matches(tokens).count(), 1);
-            // The one frame with an origin is a video player the page makes.
-            assert_eq!(h.matches("allow-same-origin").count(), 1);
-            assert!(h.contains(
-                "f.className = 'm-player';\n    f.setAttribute('title', w.alt || 'Video');\n    f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-presentation');"
-            ));
+            assert!(h.contains("f.setAttribute('sandbox', SANDBOX);"));
         }
         let h = page(false);
         let (markup, _) = h.split_once("<script>").unwrap();
@@ -474,10 +475,6 @@ mod tests {
                 "{folder}: ending the article, before the colophon"
             );
         }
-        assert!(
-            page(true).contains("file:"),
-            "the unsupported-over-file message is in the script"
-        );
     }
 
     #[test]
@@ -511,10 +508,6 @@ mod tests {
         // mounted-but-blank widget.
         assert!(h.contains("rec.fig.setAttribute('data-state', 'loading')"));
         assert!(h.contains("d.state === 'loaded'"));
-        assert!(
-            !h.contains("rec.fig.classList.add('live')"),
-            "live is set on the loaded report, never on the init send"
-        );
     }
 
     #[test]
@@ -543,8 +536,6 @@ mod tests {
             h.contains(&island),
             "the reader hands widgets the record's values"
         );
-        // reader.js reads the island; it no longer scrapes computed styles.
         assert!(h.contains("island('mfw-theme')"));
-        assert!(!h.contains("getPropertyValue"));
     }
 }

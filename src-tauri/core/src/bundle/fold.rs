@@ -2,16 +2,16 @@
 //! page carries.
 //!
 //! Every widget of an exported bundle is one self-contained html document in
-//! every profile (browser export spike, 2026-09-30): scripts and styles
-//! inline, local files as data URLs, nothing loaded by path, so it behaves
-//! the same for any base URL and from file://. A file the author's page
-//! fetches at run time cannot be seen from here; the exporter lists every
-//! file it did not inline.
+//! every profile (browser export spike, 2026-09-30): the scripts, styles and
+//! files its page names inline, nothing loaded by path, so it behaves the
+//! same for any base URL and from file://. A file only a script names cannot
+//! be seen from here; the exporter warns of every file nothing named.
 
+use crate::runtimes::MAX_BYTES;
 use base64::Engine;
 use maleficium_structure::patterns;
 use regex::{Captures, Regex};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// The reader page of a folder bundle. Its widgets are documents of their
 /// own and do not inherit it; `frame-src` lets one leave for any https
@@ -50,16 +50,27 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// that bans inline scripts but allows its own files bans the guard too, and
 /// the reader's script with it, so no widget mounts there.
 ///
+/// The theme: it asks the host for the page's (`theme`), and puts each one
+/// the host sends on the root element: `data-theme`, `color-scheme` and the
+/// tokens as custom properties. It listens before any script of the author's,
+/// which can read the new values from the root as it hears the same message.
+///
 /// The height reporter: the host owns the frame's width, the widget's
-/// content owns its height. It posts the document's laid-out height as
-/// `size {height}` whenever it changes by 2 px or more, at most every 30 ms.
-/// It wakes on a resize, a DOM change, the load and every message (the
-/// host's `init` and `theme`), and on timers, not animation frames: Chromium
+/// content owns its height. Once the page has loaded and has its theme (or a
+/// runtime's `init`), it posts the document's laid-out height as
+/// `size {height}`, and again whenever that changes by 2 px or more, at most
+/// every 30 ms. The first height is posted even when it is 0, as in a page of
+/// only fixed content: a host shows a folder widget on it.
+/// It wakes on a resize, a DOM change, the load and every message, and on
+/// timers, not animation frames: Chromium
 /// holds animation frames and resize observations in an off-screen
 /// cross-origin frame, which left widgets below the fold at the recorded
 /// shape until scrolled to, and the page jumping then. The root element's
 /// box is measured, not `scrollHeight`: a document that fills its frame
 /// (`height: 100%`) reports the frame's own height and never grows it.
+///
+/// The blocked address: the first one a policy keeps the widget from
+/// (`blocked {address}`), which the app's Article tab shows on the figure.
 const WIDGET_FRAME: &str = include_str!("../../../../embed-runtime/reader/widget-frame.js");
 
 /// A widget's document: the exporter's own doctype, charset and
@@ -130,31 +141,57 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     )
 }
 
-/// The outcome of folding one author bundle.
+/// Whether a file of a widget's folder is a readme or a licence, which no
+/// page is expected to name: `README.md`, `LICENSE-MIT`, `fonts/OFL.txt`.
+pub fn is_metadata(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    name.split(['.', '-', '_'])
+        .any(|word| matches!(word, "readme" | "license" | "licence" | "ofl"))
+}
+
+/// Reads one file by its `/`-separated path, up to the given number of
+/// bytes.
+pub type Read<'a> = &'a dyn Fn(&str, u64) -> Result<Vec<u8>, NotRead>;
+
+/// Why a file is not read.
+pub enum NotRead {
+    /// There is none.
+    Missing,
+    /// It is a hidden file, which no page may carry.
+    Hidden,
+}
+
+/// A page with the files it names inlined.
 #[derive(Debug, Default)]
 pub struct Folded {
     pub html: String,
-    /// Bundle files that nothing inlined: they cannot load from the folded
-    /// document (relative paths inside the bundle folder).
-    pub unfolded: Vec<String>,
-    /// Other things the author should know (module imports, `@import`).
-    pub notes: Vec<String>,
+    /// The files it holds, by path, the page's own included.
+    pub named: BTreeSet<String>,
+    /// The relative references that name no file, as written.
+    pub missing: BTreeSet<String>,
+    /// Those that name a hidden file.
+    pub hidden: BTreeSet<String>,
+    /// Other things the author should know (module imports, `@import`, an
+    /// unclosed element).
+    pub notes: BTreeSet<String>,
 }
 
-struct Folder<'a> {
-    /// The bundle's files by `/`-separated path: nothing else is ever read.
-    files: &'a BTreeMap<String, Vec<u8>>,
-    inlined: BTreeSet<String>,
-    notes: Vec<String>,
+struct Page<'a> {
+    read: Read<'a>,
+    /// The page's folder.
+    dir: &'a str,
+    /// The bytes it may still inline; `None` once a file did not fit.
+    room: Option<u64>,
+    folded: Folded,
 }
 
-/// The folder part of a `/`-separated path (`""` for the bundle's top).
+/// The folder part of a `/`-separated path (`""` at the top).
 fn parent(p: &str) -> &str {
     p.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// A relative reference made from `from_dir`, as a bundle path: `None` when
-/// it is absolute or climbs out of the bundle.
+/// A relative reference made from `from_dir`, as a path from the top: `None`
+/// when it is absolute or climbs out.
 fn join(from_dir: &str, reference: &str) -> Option<String> {
     if reference.starts_with('/') || reference.contains('\\') || reference.contains(':') {
         return None;
@@ -172,25 +209,48 @@ fn join(from_dir: &str, reference: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-impl<'a> Folder<'a> {
-    /// The bytes of a local reference made from a file in `from_dir`, or
-    /// `None` when it is not one of the bundle's files (a url, an anchor, a
-    /// data url, a path out). The first reading is recorded as inlined.
-    fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, &'a [u8])> {
-        let r = reference.trim();
-        if r.is_empty() || r.starts_with('#') {
-            return None;
-        }
-        let path_part = r.split(['?', '#']).next().unwrap_or(r);
-        let path = join(from_dir, &percent_decode(path_part))?;
-        let bytes = self.files.get(&path)?;
-        self.inlined.insert(path.clone());
-        Some((path, bytes.as_slice()))
+/// The path of a relative reference, as written, without its query and
+/// fragment; `None` for an anchor and an address with a scheme or a host.
+fn relative(reference: &str) -> Option<&str> {
+    let path = reference.trim().split(['?', '#']).next()?;
+    let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
+    (!path.is_empty() && !path.starts_with("//") && !scheme).then_some(path)
+}
+
+impl Page<'_> {
+    /// The path and bytes of a relative reference made from a file in
+    /// `from_dir`; `None` for any other, and for one whose file is not read,
+    /// which is recorded.
+    fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, Vec<u8>)> {
+        let path = relative(reference)?;
+        let room = self.room?;
+        let found = join(from_dir, &percent_decode(path))
+            .ok_or(NotRead::Missing)
+            .and_then(|path| Ok(((self.read)(&path, room + 1)?, path)));
+        let (bytes, path) = match found {
+            Ok(file) => file,
+            Err(why) => {
+                let list = match why {
+                    NotRead::Missing => &mut self.folded.missing,
+                    NotRead::Hidden => &mut self.folded.hidden,
+                };
+                list.insert(reference.trim().to_string());
+                return None;
+            }
+        };
+        self.folded.named.insert(path.clone());
+        self.room = room.checked_sub(bytes.len() as u64);
+        self.room.map(|_| (path, bytes))
     }
 
+    /// A relative reference to a file as a data URL, with its fragment.
     fn as_data_url(&mut self, from_dir: &str, reference: &str) -> Option<String> {
         let (path, bytes) = self.read(from_dir, reference)?;
-        Some(data_url(mime_for(&path), bytes))
+        let url = data_url(mime_for(&path), &bytes);
+        Some(match reference.trim().split_once('#') {
+            Some((_, fragment)) => format!("{url}#{}", fragment.replace('"', "%22")),
+            None => url,
+        })
     }
 
     /// `url(...)` references in css, rewritten to data URLs relative to the
@@ -207,11 +267,118 @@ impl<'a> Folder<'a> {
                 None => c[0].to_string(),
             }
         });
-        if patterns::CSS_IMPORT.is_match(&out) {
-            self.notes
-                .push("a stylesheet uses @import, which is not folded".to_string());
+        if patterns::CSS_IMPORT
+            .captures_iter(css)
+            .any(|c| relative(&c[1]).is_some())
+        {
+            self.folded
+                .notes
+                .insert("a stylesheet uses @import, which is not folded".to_string());
         }
         out.into_owned()
+    }
+
+    /// A `<style>` of css from a file in `css_dir`.
+    fn style(&mut self, attrs: &str, css: &str, css_dir: &str) -> String {
+        let css = self.css(css, css_dir);
+        format!(
+            "<style{attrs}>{}</style>",
+            escape_raw(&css, &patterns::STYLE_CLOSE)
+        )
+    }
+
+    /// A stretch of the page between its scripts, styles and comments, with
+    /// its media and links inlined.
+    fn markup(&mut self, html: &str) -> String {
+        // Media elements: src and poster.
+        let html = patterns::MEDIA_TAG.replace_all(html, |c: &Captures| {
+            let written = format!(" {}", c[2].trim().trim_end_matches('/'));
+            let mut kept = written.clone();
+            let mut inlined = String::new();
+            for name in ["src", "poster"] {
+                if let Some(v) = attr_value(&written, name)
+                    && let Some(d) = self.as_data_url(self.dir, &v)
+                {
+                    kept = without_attr(&kept, name);
+                    inlined.push_str(&format!(" {name}=\"{d}\""));
+                }
+            }
+            let srcset = attr_value(&written, "srcset").unwrap_or_default();
+            if patterns::SRCSET_URL
+                .captures_iter(&srcset)
+                .any(|u| relative(&u[1]).is_some())
+            {
+                kept = without_attr(&kept, "srcset");
+                self.folded.notes.insert(
+                    "an image's srcset names files, which is not folded: its src shows".to_string(),
+                );
+            }
+            if kept == written {
+                return c[0].to_string();
+            }
+            format!("<{}{kept}{inlined}>", &c[1])
+        });
+        // <link rel=stylesheet href=...> and other local link targets. Last,
+        // as no markup is searched for in a stylesheet's text.
+        patterns::LINK_TAG
+            .replace_all(&html, |c: &Captures| {
+                self.link(&c[1]).unwrap_or_else(|| c[0].to_string())
+            })
+            .into_owned()
+    }
+
+    /// A `<link>` whose target is a file: a stylesheet as a `<style>`, any
+    /// other as a data URL.
+    fn link(&mut self, attrs: &str) -> Option<String> {
+        let attrs = format!(" {}", attrs.trim().trim_end_matches('/'));
+        let href = attr_value(&attrs, "href")?;
+        let rel = attr_value(&attrs, "rel")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if rel.split_whitespace().any(|r| r == "stylesheet") {
+            let (path, bytes) = self.read(self.dir, &href)?;
+            // A byte order mark in a `<style>` is part of the first selector.
+            let css = String::from_utf8_lossy(&bytes);
+            let css = css.trim_start_matches('\u{feff}');
+            let media = attr_value(&attrs, "media")
+                .map(|m| format!(" media=\"{}\"", attr(&m)))
+                .unwrap_or_default();
+            return Some(self.style(&media, css, parent(&path)));
+        }
+        let url = self.as_data_url(self.dir, &href)?;
+        Some(format!(
+            "<link{} href=\"{url}\">",
+            without_attr(&attrs, "href")
+        ))
+    }
+
+    /// A `<script src>` whose source is a file, with its text inline.
+    fn script(&mut self, attrs: &str) -> Option<String> {
+        let src = attr_value(attrs, "src")?;
+        let (_, bytes) = self.read(self.dir, &src)?;
+        let kept = ["src", "integrity", "crossorigin"]
+            .iter()
+            .fold(attrs.to_string(), |attrs, name| without_attr(&attrs, name));
+        let is_module = attr_value(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
+        // `defer` works only on a script with an address.
+        if !is_module && attr_value(attrs, "defer").is_some() {
+            let url = data_url("text/javascript", &bytes);
+            return Some(format!("<script{kept} src=\"{url}\"></script>"));
+        }
+        let body = String::from_utf8_lossy(&bytes);
+        if is_module && patterns::JS_FILE_IMPORT.is_match(&body) {
+            self.folded.notes.insert(format!(
+                "module script {src} imports other files: bundle it to one classic script, or it will not run"
+            ));
+        }
+        let mut body = escape_raw(&body, &patterns::SCRIPT_CLOSE);
+        // After a `<!--` and a `<script` in its text, a script would not end
+        // at its own closing tag. Without the second, a `<!--` stays: old
+        // scripts start with a line of it, which is a comment.
+        if body.to_ascii_lowercase().contains("<script") {
+            body = body.replace("<!--", "\\x3c!--");
+        }
+        Some(format!("<script{kept}>{body}</script>"))
     }
 }
 
@@ -221,7 +388,6 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%'
-            && i + 2 < b.len()
             && let Some(v) = s
                 .get(i + 1..i + 3)
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
@@ -237,154 +403,87 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Content that sits inside `<script>` or `<style>` must not close it:
-/// `closing` is that element's [`patterns::closing_tag`].
+/// `closing` matches the start of that element's closing tag.
 fn escape_raw(s: &str, closing: &Regex) -> String {
     closing.replace_all(s, "<\\/$1").into_owned()
 }
 
-/// The value of attribute `name` in `tag`; `None` when it is absent or its
-/// pattern does not compile.
-fn attr_value(tag: &str, name: &str) -> Option<String> {
-    let c = patterns::attr_assignment(name).ok()?.captures(tag)?;
-    Some(
-        c.get(1)
-            .or_else(|| c.get(2))
-            .or_else(|| c.get(3))
-            .map_or(String::new(), |m| m.as_str().to_string()),
-    )
+/// Attribute `name` of a tag's attributes, as [`patterns::ATTR`] matches it.
+fn attribute<'a>(attrs: &'a str, name: &str) -> Option<Captures<'a>> {
+    patterns::ATTR
+        .captures_iter(attrs)
+        .find(|c| c[1].eq_ignore_ascii_case(name))
 }
 
-/// `attrs` without attribute `name`; unchanged when its pattern does not
-/// compile.
+/// The value of attribute `name`, empty when it is written without one.
+fn attr_value(attrs: &str, name: &str) -> Option<String> {
+    let c = attribute(attrs, name)?;
+    let value = c.get(2).or_else(|| c.get(3)).or_else(|| c.get(4));
+    Some(value.map_or("", |m| m.as_str()).to_string())
+}
+
+/// `attrs` without attribute `name`, a space in its place: the next one may
+/// follow it with none (`src="p.png"id="i"`).
 fn without_attr(attrs: &str, name: &str) -> String {
-    match patterns::attr(name) {
-        Ok(re) => re.replace_all(attrs, "").into_owned(),
-        Err(_) => attrs.to_string(),
+    match attribute(attrs, name).map(|c| c.get_match().range()) {
+        Some(at) => {
+            let (before, after) = (attrs[..at.start].trim_end(), attrs[at.end..].trim_start());
+            format!("{before} {after}").trim_end().to_string()
+        }
+        None => attrs.to_string(),
     }
 }
 
-/// The bundle's entry page.
+/// The page of a widget's folder.
 pub const ENTRY: &str = "index.html";
 
-/// Folds an author bundle into one document. `files` is the bundle read
-/// once: the fold reads nothing else, so the document holds exactly the
-/// bytes that were hashed.
-pub fn fold_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String> {
-    let mut folded = inline_bundle(files)?;
-    folded.html = widget_document(&folded.html);
-    Ok(folded)
-}
-
-/// The bundle's files inlined into its entry page, without the lines every
-/// widget document starts with: a built-in's host document.
-pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String> {
-    let html = files
-        .get(ENTRY)
-        .ok_or_else(|| format!("the bundle has no {ENTRY}"))?;
-    let html =
-        std::str::from_utf8(html).map_err(|_| format!("the bundle's {ENTRY} is not UTF-8"))?;
+/// The page at `entry` with every file it names by a relative reference
+/// inlined, each read through `read` as it is named. No text of a script is
+/// searched, the author's or a library's. Fails when the page and its files,
+/// each counted as often as it is named, are larger than [`MAX_BYTES`].
+pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
+    let page = read(entry, MAX_BYTES + 1).map_err(|_| format!("there is no {entry}"))?;
+    let room = MAX_BYTES.checked_sub(page.len() as u64);
+    let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
     // A browser drops a byte order mark that starts a page; behind the
     // document's own first lines it would be text.
-    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
-    let entry_dir = parent(ENTRY).to_string();
-    let mut f = Folder {
-        files,
-        inlined: BTreeSet::new(),
-        notes: Vec::new(),
+    let page = page.strip_prefix('\u{feff}').unwrap_or(&page);
+    let mut f = Page {
+        read,
+        dir: parent(entry),
+        room,
+        folded: Folded::default(),
     };
-    f.inlined.insert(ENTRY.to_string());
-
-    let script_close = patterns::closing_tag("script").map_err(|e| e.to_string())?;
-    let style_close = patterns::closing_tag("style").map_err(|e| e.to_string())?;
-
-    // <script src=...></script>
-    let html = patterns::EMPTY_SCRIPT
-        .replace_all(html, |c: &Captures| {
-            let attrs = c[1].to_string();
-            let Some(src) = attr_value(&attrs, "src") else {
-                return c[0].to_string();
-            };
-            let Some((_, bytes)) = f.read(&entry_dir, &src) else {
-                return c[0].to_string();
-            };
-            let body = String::from_utf8_lossy(bytes).into_owned();
-            let is_module = attr_value(&attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
-            if is_module
-                && patterns::JS_MODULE_IMPORT.is_match(&body)
-            {
-                f.notes.push(format!(
-                    "module script {src} imports other files: bundle it to one classic script, or it will not run"
+    f.folded.named.insert(entry.to_string());
+    let mut html = String::with_capacity(page.len());
+    let mut at = 0;
+    for c in patterns::RAW_TEXT.captures_iter(page) {
+        let whole = c.get_match();
+        html.push_str(&f.markup(&page[at..whole.start()]));
+        let folded = match (c.get(1), c.get(2)) {
+            (Some(attrs), _) => f.script(attrs.as_str()),
+            (_, Some(attrs)) => Some(f.style(attrs.as_str(), &c[3], f.dir)),
+            _ => None,
+        };
+        for (unclosed, tag) in [(4, "<style>"), (5, "<script>"), (6, "<!--")] {
+            if c.get(unclosed).is_some() {
+                f.folded.notes.insert(format!(
+                    "a {tag} that is not closed runs to the end of the page, and no file named after it is carried: close it, or write &lt; for its < if it is text"
                 ));
             }
-            let kept = without_attr(&without_attr(&without_attr(&attrs, "src"), "integrity"), "crossorigin");
-            format!("<script{kept}>{}</script>", escape_raw(&body, &script_close))
-        })
-        .into_owned();
-
-    // <link rel=stylesheet href=...> and other local link targets.
-    let html = patterns::LINK_TAG
-        .replace_all(&html, |c: &Captures| {
-            let attrs = format!(" {}", c[1].trim().trim_end_matches('/'));
-            let Some(href) = attr_value(&attrs, "href") else {
-                return c[0].to_string();
-            };
-            let rel = attr_value(&attrs, "rel")
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if rel.split_whitespace().any(|r| r == "stylesheet") {
-                let Some((path, bytes)) = f.read(&entry_dir, &href) else {
-                    return c[0].to_string();
-                };
-                let css = f.css(&String::from_utf8_lossy(bytes), parent(&path));
-                let media = attr_value(&attrs, "media")
-                    .map(|m| format!(" media=\"{}\"", attr(&m)))
-                    .unwrap_or_default();
-                return format!("<style{media}>{}</style>", escape_raw(&css, &style_close));
-            }
-            match f.as_data_url(&entry_dir, &href) {
-                Some(d) => format!(
-                    "<link{}>",
-                    without_attr(&attrs, "href") + &format!(" href=\"{d}\"")
-                ),
-                None => c[0].to_string(),
-            }
-        })
-        .into_owned();
-
-    // <style> blocks: url() references.
-    let html = patterns::STYLE_ELEMENT
-        .replace_all(&html, |c: &Captures| {
-            let css = f.css(&c[2], &entry_dir);
-            format!("<style{}>{}</style>", &c[1], escape_raw(&css, &style_close))
-        })
-        .into_owned();
-
-    // Media elements: src and poster.
-    let html = patterns::MEDIA_TAG
-        .replace_all(&html, |c: &Captures| {
-            let mut attrs = format!(" {}", c[2].trim().trim_end_matches('/'));
-            for name in ["src", "poster"] {
-                if let Some(v) = attr_value(&attrs, name)
-                    && let Some(d) = f.as_data_url(&entry_dir, &v)
-                {
-                    attrs = without_attr(&attrs, name) + &format!(" {name}=\"{d}\"");
-                }
-            }
-            format!("<{}{}>", &c[1], attrs)
-        })
-        .into_owned();
-
-    let unfolded: Vec<String> = files
-        .keys()
-        .filter(|p| !f.inlined.contains(*p))
-        .cloned()
-        .collect();
-
-    Ok(Folded {
-        html,
-        unfolded,
-        notes: f.notes,
-    })
+        }
+        html.push_str(folded.as_deref().unwrap_or(whole.as_str()));
+        at = whole.end();
+    }
+    html.push_str(&f.markup(&page[at..]));
+    if f.room.is_none() {
+        return Err(format!(
+            "{entry} and the files it names are larger than {} MiB",
+            MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    f.folded.html = html;
+    Ok(f.folded)
 }
 
 #[cfg(test)]

@@ -20,12 +20,14 @@ pub(crate) const OLD_PACKAGE: &str =
 /// Fields of one `widget|...` line, the tag included.
 const SIDECAR_FIELDS: usize = 11;
 
-/// What runs a widget: a built-in runtime this build embeds
-/// ([`crate::builtins`]), or a custom runtime: a package the project
-/// installs (`runtimes/<name>@<major>/`) or an html folder (`html:<folder>`).
-/// Written as its name (`model`, `custom`) everywhere it is serialized.
+/// What a widget is: a folder of the project with a page in it
+/// ([`Widget::folder`]), a built-in runtime this build embeds
+/// ([`crate::builtins`]), or a custom runtime, a package the project installs
+/// (`runtimes/<name>@<major>/`). Written as its name (`folder`, `model`,
+/// `custom`) everywhere it is serialized.
 #[derive(Clone, Copy)]
 pub enum WidgetType {
+    Folder,
     Builtin(&'static crate::builtins::Builtin),
     Custom,
 }
@@ -33,6 +35,7 @@ pub enum WidgetType {
 impl WidgetType {
     pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
+            "folder" => Some(Self::Folder),
             "custom" => Some(Self::Custom),
             _ => crate::builtins::by_name(s).map(Self::Builtin),
         }
@@ -40,6 +43,7 @@ impl WidgetType {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Folder => "folder",
             Self::Builtin(b) => &b.manifest.name,
             Self::Custom => "custom",
         }
@@ -94,7 +98,7 @@ impl schemars::JsonSchema for WidgetType {
             .iter()
             .map(|b| b.manifest.name.as_str())
             .collect();
-        names.push("custom");
+        names.extend(["custom", "folder"]);
         schemars::json_schema!({ "type": "string", "enum": names })
     }
 }
@@ -121,9 +125,11 @@ pub struct Widget {
     pub id: String,
     pub kind: WidgetType,
     /// Runtime and major version: built-in (`model@1`) or, for `custom`,
-    /// the project's `<name>@<major>` or an html folder's `html:<folder>`
-    /// (root-relative).
+    /// the project's `<name>@<major>`. A folder widget has none.
     pub runtime: Option<String>,
+    /// A folder widget's folder: as the document names it, from the main
+    /// file's folder, until [`read`] makes it a path from the project root.
+    pub folder: Option<String>,
     /// LaTeX label of the enclosing float; absent when the macro sat before
     /// the caption (recorded empty rather than guessed).
     pub label: Option<String>,
@@ -240,7 +246,7 @@ fn check_custom(r: &Widget) -> Result<(), String> {
     let Some(runtime) = &r.runtime else {
         return fail("a custom widget records no runtime".to_string());
     };
-    if !crate::runtimes::valid_ref(runtime) && crate::runtimes::html_folder(runtime).is_none() {
+    if !crate::runtimes::valid_ref(runtime) {
         return fail(format!(
             "runtime `{runtime}` is not <name>@<major> (or names a reserved runtime)"
         ));
@@ -620,7 +626,8 @@ impl Paper {
             let record = Widget {
                 id: id.to_string(),
                 kind,
-                runtime: opt(f[3]),
+                runtime: opt(f[3]).filter(|_| kind != WidgetType::Folder),
+                folder: (kind == WidgetType::Folder).then(|| f[3].to_string()),
                 label: opt(f[4]),
                 figure: opt(f[5]),
                 theme: f[6].to_string(),
@@ -712,7 +719,7 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
     read(cx, root_id, main_rel).map(|p| p.list())
 }
 
-/// The paper of `main_rel`'s last compile, its html folders made
+/// The paper of `main_rel`'s last compile, its widget folders made
 /// root-relative and its theme with the reader stylesheet's tokens on top
 /// ([`crate::reader_style::tokens`]). Fails when the document was never
 /// compiled and when the sidecar is unreadable or malformed. A compile of a
@@ -731,23 +738,17 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     {
         paper.theme = paper.theme.restyled(&crate::reader_style::tokens(&css));
     }
-    for w in &mut paper.widgets {
-        if let Some(folder) = w.runtime.as_deref().and_then(crate::runtimes::html_folder) {
-            w.runtime = Some(format!(
-                "{}{}",
-                crate::runtimes::HTML_PREFIX,
-                html_root_relative(main_dir_rel, folder)
-            ));
-        }
+    for folder in paper.widgets.iter_mut().filter_map(|w| w.folder.as_mut()) {
+        *folder = root_relative(main_dir_rel, folder);
     }
     Ok(paper)
 }
 
-/// An html folder as the document names it (relative to the main file's
+/// A widget's folder as the document names it (relative to the main file's
 /// folder) made root-relative: `.` and empty segments dropped, `..` taken
 /// back. One above the root keeps its leading `..` (and the root itself is
-/// `.`), for the runtime snapshot to refuse.
-fn html_root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
+/// `.`), for the exporter to refuse.
+fn root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
     let mut up = 0;
     let mut segs: Vec<&str> = Vec::new();
     for seg in main_dir.as_str().split('/').chain(folder.split('/')) {

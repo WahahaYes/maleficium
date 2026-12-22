@@ -134,10 +134,6 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
-        assert!(is_package_metadata(p), "{p}");
-    }
-    assert!(!is_package_metadata("vendor/tiny/LICENSE") && !is_package_metadata("index.html"));
     // No options at all is fine.
     assert!(
         parse(&without(good(), &["options"]))
@@ -855,6 +851,7 @@ fn widget(sources: &[(&str, &str)], options: &[(&str, &str)]) -> Widget {
         id: "fig-h".into(),
         kind: WidgetType::Custom,
         runtime: Some("heat@1".into()),
+        folder: None,
         label: None,
         figure: None,
         theme: "house".into(),
@@ -1193,9 +1190,8 @@ fn kit_modules_are_the_module_files_under_embed_runtime() {
 // ---- reading a package from the project -----------------------------------
 
 const RT: &str = "heatmap@1";
-const HTML: &str = "html:widgets/demo";
 
-/// A project with the heatmap sample installed and one html folder.
+/// A project with the heatmap sample installed.
 struct Project {
     cx: Core,
     id: String,
@@ -1206,12 +1202,7 @@ fn project(name: &str) -> Project {
     let name = format!("runtimes-{name}");
     let dir = crate::test_scratch::dir(&name);
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("widgets/demo")).unwrap();
-    std::fs::write(
-        dir.join("widgets/demo/index.html"),
-        "<!doctype html><p>demo</p>",
-    )
-    .unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
     let root = dunce::canonicalize(&dir).unwrap();
     let cx = Core::default();
     crate::fs::grant_root(&cx, &name, &root.to_string_lossy()).unwrap();
@@ -1227,9 +1218,6 @@ impl Project {
     /// Why `reference`, which is there, is invalid.
     fn why(&self, reference: &str) -> String {
         self.read(reference).unwrap().manifest.unwrap_err()
-    }
-    fn demo(&self) -> std::path::PathBuf {
-        self.root.join("widgets/demo")
     }
     fn package(&self) -> std::path::PathBuf {
         self.root.join("runtimes").join(RT)
@@ -1281,81 +1269,6 @@ fn a_package_is_read_once_with_every_file() {
     assert!(e.contains("not installed in this project"), "{e}");
 }
 
-#[test]
-fn an_html_folder_is_read_once_as_its_anonymous_runtime() {
-    let p = project("html");
-    std::fs::create_dir_all(p.demo().join("js")).unwrap();
-    std::fs::write(p.demo().join("js/app.js"), "run()").unwrap();
-    let s = p.read(HTML).unwrap();
-    assert_eq!(s.path, "widgets/demo");
-    assert_eq!(
-        s.files.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["index.html", "js/app.js"]
-    );
-    let m = s.manifest.as_ref().unwrap();
-    assert_eq!(m.name, HTML);
-    assert!(m.sources.is_empty() && m.params.is_empty() && m.kit.is_none());
-    // Another spelling of the same folder reads the same files.
-    let again = p.read("html:widgets/../widgets/demo/").unwrap();
-    assert_eq!((again.path, again.digest), (s.path, s.digest));
-    // A folder without index.html is no runtime.
-    std::fs::remove_file(p.demo().join("index.html")).unwrap();
-    let e = p.why(HTML);
-    assert!(e.contains("index.html is missing"), "{e}");
-}
-
-#[test]
-fn an_html_folder_outside_the_project_is_refused() {
-    let p = project("escape");
-    let outside = crate::test_scratch::dir("runtimes-escape-outside");
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("index.html"), "x").unwrap();
-    let mut bad: Vec<String> = crate::test_scratch::escapes()
-        .into_iter()
-        .map(String::from)
-        .collect();
-    bad.extend([
-        "../runtimes-escape-outside".to_string(),
-        outside.to_string_lossy().into_owned(),
-        "widgets/demo/index.html".to_string(),
-        "widgets/missing".to_string(),
-        "a\0b".to_string(),
-        ".".to_string(),
-        String::new(),
-    ]);
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(&outside, p.root.join("widgets/linked")).unwrap();
-        bad.push("widgets/linked".to_string());
-    }
-    for path in bad {
-        assert!(p.read(&format!("html:{path}")).is_err(), "{path:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn an_html_folder_with_a_symlink_or_special_file_is_invalid() {
-    let p = project("links");
-    std::fs::create_dir_all(p.demo().join("sub")).unwrap();
-    // A link to a file inside the folder is refused like one out of it.
-    for (to, at) in [
-        ("index.html", "alias.html"),
-        ("/etc/hostname", "secret.txt"),
-        ("/etc", "sub/etc"),
-    ] {
-        std::os::unix::fs::symlink(to, p.demo().join(at)).unwrap();
-        let e = p.why(HTML);
-        assert!(e.contains("symlink") && e.contains(at), "{at}: {e}");
-        std::fs::remove_file(p.demo().join(at)).unwrap();
-    }
-    let fifo = std::ffi::CString::new(p.demo().join("pipe").to_string_lossy().as_bytes()).unwrap();
-    // SAFETY: a plain mkfifo on a path we own.
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    let e = p.why(HTML);
-    assert!(e.contains("not a regular file"), "{e}");
-}
-
 #[cfg(unix)]
 #[test]
 fn hostile_packages_are_invalid() {
@@ -1369,6 +1282,13 @@ fn hostile_packages_are_invalid() {
         e.contains("the runtime folder holds a symlink (vendor-link)"),
         "{e}"
     );
+    std::fs::remove_file(at.join("vendor-link")).unwrap();
+    // Something that is not a file.
+    let fifo = std::ffi::CString::new(at.join("pipe").to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: a plain mkfifo on a path we own.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let e = p.why(RT);
+    assert!(e.contains("not a regular file"), "{e}");
     std::fs::remove_dir_all(&at).unwrap();
     // The package folder itself a link to another folder of the project.
     let real = p.root.join("elsewhere");

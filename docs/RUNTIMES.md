@@ -22,10 +22,6 @@ The package holds regular files only, no symlinks. File-count and size limits ar
 
 `runtime.json`, `samples/` and `README.md` are not exported, and `LICENSE` goes into a comment. Everything else is inlined into one document, `widgets/<id>/index.html`. That document runs in a sandboxed frame with no origin of its own, so it has no storage and cannot reach the page around it. None of the package's files are beside it: code cannot `fetch` or `import` them while it runs. What it may load from other sites is in [INTERACTIVE-PAPERS.md](INTERACTIVE-PAPERS.md#what-a-widget-may-load).
 
-## HTML folders
-
-`\interactive[...]{widgets/demo/}` runs a folder of the project as a custom runtime with no manifest: the anonymous runtime `html:<folder>`, its path from the project root (`html:widgets/demo`). Its entry is `index.html`. It takes no sources, options, params, kit or licence, and plays no videos. It is exported as a package is, by that ref. It need not answer the bridge: the reader shows it once its frame has loaded.
-
 ## runtime.json
 
 The manifest names the runtime, the source files it accepts, its options, and what else it uses. Built-ins and packages share one manifest. Unknown fields are refused. The parser and its checks (name shape, reserved option keys, option and param rules) are in `src-tauri/core/src/runtimes.rs` (`parse_manifest`); its JSON Schema, generated from that code, is [`embed-runtime/schemas/runtime.schema.json`](../embed-runtime/schemas/runtime.schema.json). The fields:

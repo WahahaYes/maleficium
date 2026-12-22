@@ -49,6 +49,9 @@ bad-runtime-key.tex: option key `Color' must be a lowercase letter then up to 23
 bad-runtime-comma.tex: character `,' is not allowed in color
 bad-runtime-comma-path.tex: character `,' is not allowed in tex
 bad-runtime-bar.tex: character `|' is not allowed
+bad-interactive-key.tex: `plate' undefined in families
+bad-interactive-repeat.tex: options= gives `sheet' twice
+bad-interactive-novalue.tex: option `wide' needs a value: write wide=...
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
 bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
 /// The papers that compile but whose widget list refuses them:
@@ -58,7 +61,7 @@ bad-option.tex: runtime model@1 has no option `zoom`";
 
 /// The papers that export, by stem.
 const EXPORTS: &str = "main plain runtime builtin-options reader-flags \
-    kit wasm extends video missing-poster";
+    kit wasm extends video missing-poster folders";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed";
@@ -83,6 +86,24 @@ const PLACEHOLDERS: [(&str, u32, &str); 3] = [
     ),
 ];
 
+/// lost-folder.tex's widgets, which compile and cannot run: the line each
+/// one's macro ends on, and what its error says.
+const LOST: [(u32, &str); 4] = [
+    (
+        4,
+        "widget missing: there is no widgets/missing/index.html in the project",
+    ),
+    (
+        5,
+        "widget no-page: there is no figures/index.html in the project",
+    ),
+    (
+        7,
+        "widget root: the project's own folder cannot be a widget: give its page a folder of its own",
+    ),
+    (8, "widget outside: ../outside is outside the project"),
+];
+
 /// The sample runtimes installed in the project, with the kit modules the
 /// kit paper has them list.
 const RUNTIMES: [(&str, &[&str]); 3] = [
@@ -92,9 +113,14 @@ const RUNTIMES: [(&str, &[&str]); 3] = [
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
-const EXACT: &str = r"runtime.tex
+const EXACT: &str = r#"runtime.tex
 widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
-widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap";
+widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
+folders.tex
+widget|one|folder|widgets/shared sheet/|||house|figures/demo.png||height=170.71652pt,options=label=plain|The plain sheet
+widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
+widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
+widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
@@ -107,8 +133,8 @@ fig-chart-split chart chart@1 fig:chart-split
 fig-chart-styled chart chart@1 fig:chart-styled
 fig-plotly-tradeoff plotly plotly@1 fig:plotly-tradeoff
 fig-plotly-latency plotly plotly@1 fig:plotly-latency
-fig-html custom html:widgets/demo fig:html
-fig-bridge custom html:widgets/bridge fig:bridge
+fig-html folder - fig:html
+fig-bridge folder - fig:bridge
 fig-wave custom wave@1 fig:wave
 chart-bare chart chart@1 -
 chart-inline chart chart@1 -
@@ -338,6 +364,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     let mut expected: Vec<String> = table(FAILS)
         .chain(table(REFUSED))
         .map(|f| f.0.to_string())
+        .chain(["lost-folder.tex".to_string()])
         .chain(exports)
         .collect();
     papers.sort();
@@ -398,6 +425,15 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .matches("Interactive figure")
         .count();
     check! {c, "the pdf draws a placeholder for each", boxes == PLACEHOLDERS.len(), boxes}
+
+    let (r, _) = &compiled["lost-folder.tex"];
+    let said: Vec<(u32, &str)> = r
+        .diagnostics
+        .iter()
+        .filter(|d| !d.message.contains("placeholder"))
+        .map(|d| (d.line, d.message.as_str()))
+        .collect();
+    check! {c, "each folder without a page is one error on its widget's line", said == LOST, r.diagnostics}
 
     let wp = list(cx, "plain.tex");
     check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.widgets.is_empty()), wp}
@@ -494,7 +530,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
         .filter_map(|w| w.runtime.as_deref())
         .collect();
     runtimes.sort();
-    check! {c, "the paper's runtimes", runtimes == ["chart@1", "html:widgets/demo", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
+    check! {c, "the paper's runtimes", runtimes == ["chart@1", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
     check! {c, "the paper's alts are as given, fig-plotly's empty", records.iter().all(|w| w.alt.is_empty() == (w.id == "fig-plotly")), records}
     let log = read(&out, "log");
     check! {c, "a widget without alt= warns", log.contains("widget fig-plotly has no alt="), ""}
@@ -692,7 +728,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
         .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
-    check! {c, "playground: the widget list covers all six types", types.into_iter().eq(["chart", "custom", "model", "plotly", "table", "video"]), wl}
+    check! {c, "playground: the widget list covers every type", types.into_iter().eq(["chart", "custom", "folder", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
     // `-` in the tables stands for nothing.
     let given = |v: &'static str| (v != "-").then_some(v);

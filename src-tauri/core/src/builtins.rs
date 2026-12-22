@@ -3,6 +3,7 @@
 //! `npm run build:runtimes`: `index.html` and its parts), folded once into
 //! its host document. Every list of built-in kinds derives from this table.
 
+use crate::bundle::fold;
 use crate::runtimes::{self, RuntimeManifest};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -45,9 +46,11 @@ pub fn all() -> &'static [Builtin] {
                     .iter()
                     .map(|(p, b)| (p.to_string(), b.to_vec()))
                     .collect();
-                let host = crate::bundle::fold::inline_bundle(&files)
-                    .unwrap_or_else(|e| panic!("{reference}: {e}"))
-                    .html;
+                let host = fold::inline(fold::ENTRY, &|path, _| {
+                    files.get(path).cloned().ok_or(fold::NotRead::Missing)
+                })
+                .unwrap_or_else(|e| panic!("{reference}: {e}"))
+                .html;
                 Builtin {
                     reference,
                     manifest: runtimes::parse_builtin(reference, manifest)

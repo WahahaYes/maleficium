@@ -23,9 +23,11 @@ fn clean_conversion() -> String {
     html
 }
 
-/// The clean conversion with fig-chart as a custom widget too.
+/// The clean conversion with fig-chart and fig-demo as custom widgets.
 fn custom_conversion() -> String {
-    clean_conversion().replace("m-widget m-widget-chart", "m-widget m-widget-custom")
+    clean_conversion()
+        .replace("m-widget m-widget-chart", "m-widget m-widget-custom")
+        .replace("m-widget m-widget-folder", "m-widget m-widget-custom")
 }
 
 /// A converter that hands back fixed HTML, log errors and the log, or fails.
@@ -209,10 +211,11 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
             "fig-demo"
         ]
     );
-    for id in &ids {
+    // A runtime's widget has a page of its own; a folder's is at its path.
+    for folder in ids[..4].iter().chain(&["demo"]) {
         assert!(
-            files.contains(&format!("widgets/{id}/index.html")),
-            "{id}: {files:?}"
+            files.contains(&format!("widgets/{folder}/index.html")),
+            "{folder}: {files:?}"
         );
     }
 
@@ -275,21 +278,9 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
     let runtimes = m["runtimes"].as_object().unwrap();
     assert_eq!(
         runtimes.keys().map(String::as_str).collect::<Vec<_>>(),
-        [
-            "chart@1",
-            "html:widgets/demo",
-            "model@1",
-            "table@1",
-            "video@1"
-        ]
+        ["chart@1", "model@1", "table@1", "video@1"]
     );
-    // The html folder runs as its anonymous runtime, which names no licence.
-    let html = &runtimes["html:widgets/demo"];
-    assert_eq!(
-        (&html["builtin"], html.get("license")),
-        (&json!(false), None)
-    );
-    for (r, e) in runtimes.iter().filter(|(r, _)| !r.starts_with("html:")) {
+    for (r, e) in runtimes {
         let b = crate::builtins::by_ref(r).unwrap();
         assert_eq!(e["builtin"], true, "{r}");
         assert_eq!(e["digest"], sha_of(b.host.as_bytes()), "{r}");
@@ -359,13 +350,7 @@ fn every_widget_is_one_inline_document_behind_the_guard() {
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let guard = fold::widget_document("");
-    for id in [
-        "fig-mesh",
-        "tab-results",
-        "fig-clip",
-        "fig-chart",
-        "fig-demo",
-    ] {
+    for id in ["fig-mesh", "tab-results", "fig-clip", "fig-chart", "demo"] {
         let html =
             std::fs::read_to_string(PathBuf::from(&d).join(format!("widgets/{id}/index.html")))
                 .unwrap();
@@ -392,6 +377,235 @@ fn every_widget_is_one_inline_document_behind_the_guard() {
     let table =
         std::fs::read_to_string(PathBuf::from(&d).join("widgets/tab-results/index.html")).unwrap();
     assert!(table.contains("id=\"filter\""));
+}
+
+/// A paper of folder widgets, one per `(id, folder, options)`, each ending on
+/// its own line of main.tex, 11 the first.
+fn folders(name: &str, widgets: &[(&str, &str, &str)]) -> Project {
+    let mut sidecar = String::from("mfw 2\n");
+    let mut html = String::new();
+    for (i, (id, folder, options)) in widgets.iter().enumerate() {
+        let options = match *options {
+            "" => String::new(),
+            o => format!(",options={o}"),
+        };
+        sidecar.push_str(&format!(
+            "widget|{id}|folder|{folder}|||house|figures/demo.png||height=60pt{options}|A demo\nsize|{id}|80pt|60pt|345pt\nat|{id}|{}|\n",
+            i + 11
+        ));
+        html.push_str(
+            "<p class=\"ltx_p\"><span class=\"ltx_text m-widget m-widget-folder\"></span></p>",
+        );
+    }
+    let p = project(name, &sidecar);
+    let article = clean_conversion();
+    let at = article.find("<article").unwrap();
+    let start = at + article[at..].find('>').unwrap() + 1;
+    let end = article.find("</article>").unwrap();
+    converts_to(
+        &p,
+        Ok(format!("{}{html}{}", &article[..start], &article[end..])),
+        &[],
+    );
+    p
+}
+
+fn write(p: &Project, rel: &str, bytes: &[u8]) {
+    let at = p.root.join(rel);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, bytes).unwrap();
+}
+
+/// A link to the folder `to`, at `at` in the project.
+fn link(p: &Project, to: &Path, at: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, p.root.join(at)).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(to, p.root.join(at)).unwrap();
+}
+
+#[test]
+fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
+    let p = folders(
+        "shared-folder",
+        &[
+            ("one", "widgets/two words/", "sheet=goap"),
+            ("two", "widgets/x/.././two words", "label=a%20%26%20b"),
+        ],
+    );
+    let page = "<link rel=\"stylesheet\" href=\"look/style.css\"><img src=\"../../figures/demo.png\"><img src=\"gone.png\"><script src=\"app.js\"></script>";
+    let page = format!(
+        "{page}<img src=\"%2Eenv\"><link rel=\"data\" href=\"data/config\"><link rel=\"data\" href=\"out/run.log\">"
+    );
+    write(&p, "widgets/two words/index.html", page.as_bytes());
+    write(
+        &p,
+        "widgets/two words/look/style.css",
+        b"@font-face{src:url(face.ttf)}",
+    );
+    for f in [
+        "look/face.ttf",
+        "look/OFL.txt",
+        "app.js",
+        "rows.csv",
+        "README.md",
+        "out/run.log",
+    ] {
+        write(&p, &format!("widgets/two words/{f}"), b"x");
+    }
+    // A hidden file, by its own name and through a link.
+    write(&p, "widgets/two words/.env", b"KEY");
+    write(&p, ".git/config", b"KEY");
+    link(&p, &p.root.join(".git"), "widgets/two words/data");
+    for (name, profile) in [
+        ("folder", BundleProfile::Folder),
+        ("single.html", BundleProfile::SingleFile),
+    ] {
+        let d = dest(&p, name);
+        let r = export(&p, &d, profile).unwrap();
+        let told: Vec<_> = r
+            .warnings
+            .iter()
+            .filter(|w| w.kind == BundleWarningKind::UnfoldedFiles)
+            .map(|w| w.message.as_str())
+            .collect();
+        assert_eq!(
+            told,
+            [
+                "widgets/two words names files that are not in the project, so they do not load: gone.png",
+                "widgets/two words names hidden files (a name in the path, or in what it links to, starts with a dot), so they do not load. Rename one only if it may be published: %2Eenv, data/config",
+                "widgets/two words has files the export did not carry into its page, so a script, link or frame that asks for them will not find them: rows.csv",
+            ],
+            "{name}: once for the folder"
+        );
+        let index = reader_html(&d, profile);
+        let m = island_json(&index, "mfw-manifest");
+        read_back(&m).unwrap();
+        let records: Vec<_> = m["widgets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| (w["folder"].clone(), w["fragment"].clone()))
+            .collect();
+        let folder = json!("widgets/two words");
+        assert_eq!(
+            records,
+            [
+                (folder.clone(), json!("sheet=goap")),
+                (folder, json!("label=a%20%26%20b"))
+            ]
+        );
+        let doc = if profile == BundleProfile::Folder {
+            let pages = files_under(&Path::new(&d).join("widgets"));
+            assert_eq!(pages, ["two words/index.html"], "the page and nothing else");
+            std::fs::read_to_string(Path::new(&d).join("widgets/two words/index.html")).unwrap()
+        } else {
+            let docs = island_json(&index, "mfw-widgets");
+            assert_eq!(docs.as_object().unwrap().len(), 1);
+            docs["widgets/two words/index.html"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        assert!(doc.starts_with(&fold::widget_document("")));
+        for held in [
+            "src:url(\"data:font/ttf",
+            "src=\"data:image/png",
+            "<script>x</script>",
+            "href=\"data:application/octet-stream;base64,eA==\"",
+        ] {
+            assert!(doc.contains(held), "{name}: {held}");
+        }
+        assert!(!doc.contains("S0VZ"), "{name}: a hidden file's bytes");
+    }
+}
+
+#[test]
+fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() {
+    let p = folders(
+        "bad-folder",
+        &[
+            ("missing", "widgets/missing/", ""),
+            ("no-page", "figures", ""),
+            ("root", "widgets/..", ""),
+            ("outside", "../out/w", ""),
+            ("gone-outside", "../nowhere", ""),
+            ("linked-out", "widgets/linked", ""),
+            ("good", "widgets/alias", ""),
+            ("colon", "widgets/c:d", ""),
+            ("backslash", "widgets\\demo", ""),
+            ("hidden", ".cache/w", ""),
+            ("linked-hidden", "widgets/kept", ""),
+        ],
+    );
+    write(&p, "index.html", b"<p>the project's own");
+    std::fs::create_dir_all(p.out.join("w")).unwrap();
+    std::fs::write(p.out.join("w/index.html"), "<p>outside").unwrap();
+    link(&p, &p.out.join("w"), "widgets/linked");
+    link(&p, &p.root.join("widgets/demo"), "widgets/alias");
+    write(&p, ".cache/w/index.html", b"<p>");
+    link(&p, &p.root.join(".cache/w"), "widgets/kept");
+    let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
+    std::fs::write(crate::log_file(&o.outdir, &o.main_file), "").unwrap();
+    let said = || {
+        crate::structure::diagnostics(&p.cx, &p.id, main_tex(), 50)
+            .unwrap()
+            .diagnostics
+            .into_iter()
+            .map(|d| format!("{}: {}", d.line, d.message))
+            .collect::<Vec<_>>()
+    };
+    let root = "the project's own folder cannot be a widget: give its page a folder of its own";
+    assert_eq!(
+        said(),
+        [
+            "11: widget missing: there is no widgets/missing/index.html in the project",
+            "12: widget no-page: there is no figures/index.html in the project",
+            &format!("13: widget root: {root}"),
+            "14: widget outside: ../out/w is outside the project",
+            "15: widget gone-outside: ../nowhere is outside the project",
+            "16: widget linked-out: widgets/linked is outside the project",
+            "18: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
+            "19: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
+            "20: widget hidden: .cache/w/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
+            "21: widget linked-hidden: widgets/kept/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
+        ]
+    );
+    // The export refuses the first in the same words.
+    let d = dest(&p, "paper");
+    let e = export(&p, &d, BundleProfile::Folder).unwrap_err();
+    assert_eq!(
+        e,
+        "widget missing: there is no widgets/missing/index.html in the project"
+    );
+    assert!(!Path::new(&d).exists());
+
+    write(&p, "widgets/missing/index.html", b"<p>");
+    write(&p, "figures/index.html", b"<p>");
+    std::fs::remove_file(p.root.join("widgets/linked")).unwrap();
+    write(&p, "widgets/linked/index.html", b"<p>");
+    assert_eq!(said().len(), 7, "a fixed folder's error goes");
+}
+
+#[test]
+fn a_folder_with_the_path_of_another_file_of_the_export_is_refused() {
+    for (i, folder) in ["index.html", "paper.pdf", "manifest.json/w"]
+        .iter()
+        .enumerate()
+    {
+        let p = folders(&format!("clash-{i}"), &[("one", folder, "")]);
+        write(&p, &format!("{folder}/index.html"), b"<p>");
+        let d = dest(&p, "paper");
+        let e = export(&p, &d, BundleProfile::Folder).unwrap_err();
+        assert!(e.contains("the export has two files at"), "{folder}: {e}");
+        assert!(!Path::new(&d).exists());
+        // A single file has no paths to clash.
+        export(&p, &dest(&p, "one.html"), BundleProfile::SingleFile).unwrap();
+    }
+    // Beside the export's own folders is fine.
+    let p = folders("beside", &[("one", "figures/w", "")]);
+    write(&p, "figures/w/index.html", b"<p>");
+    export(&p, &dest(&p, "paper"), BundleProfile::Folder).unwrap();
 }
 
 #[test]
@@ -456,7 +670,7 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     let widgets = island_json(&html, "mfw-widgets");
     assert_eq!(widgets.as_object().unwrap().len(), 5);
     assert!(
-        widgets["fig-demo"]
+        widgets["widgets/demo/index.html"]
             .as_str()
             .unwrap()
             .contains("demo widget")
@@ -1586,7 +1800,7 @@ fn a_hostile_theme_value_refuses_the_export() {
 // ---- custom runtimes ------------------------------------------------------
 
 const CHART_LINE: &str = "widget|fig-chart|chart|chart@1|||house|figures/chart.png|spec=charts/ablation.vl.json|height=142.26378pt|Ablation chart";
-const DEMO_LINE: &str = "widget|fig-demo|custom|html:widgets/demo|||house|figures/demo.png||height=227.62204pt|Live demo widget";
+const DEMO_LINE: &str = "widget|fig-demo|folder|widgets/demo/|||house|figures/demo.png||height=227.62204pt|Live demo widget";
 /// fig-chart runs the documented heatmap sample (installed), fig-demo the
 /// stl viewer (not installed).
 const HEAT_LINE: &str = "widget|fig-chart|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|Ablation chart";
@@ -2244,7 +2458,7 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
     );
     // The ref never reaches a sanitized attribute.
     assert!(!main.contains("heatmap@1") && !main.contains("data-runtime"));
-    // The reader keeps no kind list: a widget other than html needs its
+    // The reader keeps no kind list: a widget without a folder needs its
     // runtime in the manifest's runtimes, and every figure is guarded.
     let script = &html[html.find("</main>").unwrap()..];
     assert!(!script.contains("KINDS"));
@@ -2256,19 +2470,20 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
 
 #[test]
 fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
-    // One of each kind of widget: an html folder and built-ins with and
-    // without kit modules, then custom runtimes.
-    let html_folder = project(
+    // One of each kind of widget: a folder and built-ins with and without
+    // kit modules, then custom runtimes.
+    let folder = project(
         "article-offline",
         &format!("{REAL_SIDECAR}reader|pdflink|top\n"),
     );
     let custom = heat_wasm_project("article-offline-custom", false);
-    for p in [&html_folder, &custom] {
+    for p in [&folder, &custom] {
         let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
         // The page's policy is the offline one, ahead of everything it runs,
-        // and the only one: its widgets are srcdoc and inherit it.
+        // and the only one: its widgets inherit it.
         let head = &view.html[view.html.find("<head>").unwrap() + "<head>".len()..];
         assert!(head.starts_with(&fold::meta_csp(fold::ARTICLE_TAB_POLICY)));
+        assert!(view.html.contains("<body class=\"m-reader\" data-offline>"));
         let docs = island_json(&view.html, "mfw-widgets");
         assert_eq!(docs.as_object().unwrap().len(), 5, "every widget runs");
         let m = island_json(&view.html, "mfw-manifest");
@@ -2282,11 +2497,11 @@ fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
         // The browser preview is another page, with no policy.
         let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
         let html = std::fs::read_to_string(&r.path).unwrap();
-        assert!(!html.contains("http-equiv"));
+        assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
         assert_eq!(island_json(&html, "mfw-widgets"), docs);
     }
 
-    let p = &html_folder;
+    let p = &folder;
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     // The article's frame cannot download: no link and no pdf bytes, though
     // the manifest keeps the author's flag.

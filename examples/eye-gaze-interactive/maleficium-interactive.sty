@@ -30,7 +30,8 @@
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf]{charts/ablation.vl.json}
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, alt={...},
 %     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
-%   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}  % runtime html:widgets/demo
+%   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
+%   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=lag-readout@1, poster=figures/lag.pdf, alt={...}]{}  % a runtime with no sources
@@ -38,13 +39,16 @@
 % Sidecar line (pipe-separated, one per widget):
 %   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
 % sources is role=path,... and options is k=v,...; empty fields are empty.
+% \interactive records the type folder and its folder, as written, in the
+% runtime's place. Its options= is one option, options=<name>=<value>&...,
+% each name and value percent-encoded.
 % A built-in runtime (model@1, video@1, table@1, chart@1) records its name
 % as the type and its own source roles. A custom runtime's widget has type
 % custom, runtime <name>@<major> and its
 % main argument under the reserved role primary (the runtime names the role
 % when the exporter binds it; this package needs no runtime installed). An
 % empty main argument, {}, records no primary: a runtime with no sources.
-% Recorded values never contain |, # or braces; dimensions ride as pt.
+% A | in a recorded value is an error; dimensions ride as pt.
 %
 % After each widget line, more about that widget:
 %   size|<id>|<width>|<height>|<linewidth>   the typeset box, and the line it sits in
@@ -153,6 +157,13 @@
 \define@key{mfwrt}{id}{\def\mfw@id{#1}}
 \define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
 \define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
+% \interactive takes these keys and no other.
+\define@key{mfwi}{poster}{\def\mfw@poster{#1}}
+\define@key{mfwi}{width}{\def\mfw@width{#1}}
+\define@key{mfwi}{height}{\def\mfw@height{#1}}
+\define@key{mfwi}{id}{\def\mfw@id{#1}}
+\define@key{mfwi}{alt}{\def\mfw@alt{#1}}
+\define@key{mfwi}{options}{\mfw@encode{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
@@ -267,13 +278,82 @@
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
-% An html folder's runtime ref, expanded as the file check expands it,
-% into \mfw@htmlref: html:<folder>, without the trailing slashes.
-\cs_new_protected:Npn \mfw@sethtmlref #1 {
-  \str_set:Nx \l_mfw_work_str { html: #1 }
-  \regex_replace_once:nnN { /+\Z } { } \l_mfw_work_str
-  \tl_set:Nx \mfw@htmlref { \l_mfw_work_str }
+% Sets \interactive's keys, every bare # in them a plain character, which the
+% definitions a key's value goes through can hold.
+\tl_new:N \l_mfw_keys_tl
+\cs_new_protected:Npn \mfw@interactivekeys #1 {
+  \tl_set:Nn \l_mfw_keys_tl {#1}
+  \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_keys_tl
+  \exp_args:NnV \setkeys { mfwi } \l_mfw_keys_tl
 }
+% #2 as plain text into the string #1: an accent makes its letter, an escaped
+% character is the character, a symbol is its character in the text encoding,
+% and any other command leaves its text.
+\cs_new_protected:Npn \mfw@text #1#2 {
+  \group_begin:
+    \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
+    \text_declare_purify_equivalent:Nn \TeX { TeX }
+    \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
+    % The symbols LaTeX defines for both text and math, and babel's quotes.
+    \keyval_parse:NNn \use_none:n \text_declare_purify_equivalent:Nn
+      {
+        \dots = \textellipsis, \ldots = \textellipsis,
+        \copyright = \textcopyright, \pounds = \textsterling,
+        \S = \textsection, \P = \textparagraph,
+        \dag = \textdagger, \ddag = \textdaggerdbl,
+        \glqq = \quotedblbase, \grqq = \textquotedblleft,
+        \glq = \quotesinglbase, \grq = \textquoteleft,
+        \flqq = \guillemotleft, \frqq = \guillemotright,
+        \flq = \guilsinglleft, \frq = \guilsinglright
+      }
+  \exp_args:NNNx \group_end:
+  \str_set:Nn #1 { \text_purify:n {#2} }
+  \regex_replace_all:nnN { \\([A-Za-z]+)\  }
+    { \c{mfw_symbol:n} \cB\{ \1 \cE\} } #1
+  \str_set:Nx #1 {#1}
+}
+% The character of the symbol named #1, or the name as it was.
+\cs_new:Npn \mfw_symbol:n #1 {
+  \exp_args:Nc \token_if_chardef:NTF { TU \c_backslash_str #1 }
+    { \char_generate:nn { \use:c { TU \c_backslash_str #1 } } { 12 } }
+    { \c_backslash_str #1 ~ }
+}
+% The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
+% \mfw@encoded. A ~ is a tilde here.
+\tl_new:N \l_mfw_options_tl
+\str_new:N \l_mfw_name_str
+\cs_new_protected:Npn \mfw@encode #1 {
+  \tl_set:Nn \l_mfw_options_tl {#1}
+  \regex_replace_all:nnN { \cA\~ } { \cO\~ } \l_mfw_options_tl
+  \exp_args:NNNV \keyval_parse:NNn
+    \mfw_option:n \mfw_option:nn \l_mfw_options_tl
+}
+\cs_new_protected:Npn \mfw_percent:Nn #1#2 {
+  \mfw@text #1 {#2}
+  \str_set_convert:NVnn #1 #1 { } { utf8 }
+  \regex_replace_all:nnN { [^\w.\-] }
+    { \% \c{int_to_Hex:n} \cB\{ ` \0 \cE\} } #1
+  \str_set:Nx #1 {#1}
+}
+\cs_new_protected:Npn \mfw_option:nn #1#2 {
+  \mfw_percent:Nn \l_mfw_name_str {#1}
+  \mfw_percent:Nn \l_mfw_work_str {#2}
+  \exp_args:NnV \regex_match:nnTF { (?:\A|&) \u{l_mfw_name_str} = } \mfw@encoded
+    {
+      \PackageError{maleficium-interactive}
+        {options=~gives~`\tl_to_str:n {#1}'~twice}{Give~each~option~once.}
+    }
+    {
+      \tl_put_right:Nx \mfw@encoded
+        { \tl_if_empty:NF \mfw@encoded { & } \l_mfw_name_str = \l_mfw_work_str }
+    }
+}
+\cs_new_protected:Npn \mfw_option:n #1 {
+  \PackageError{maleficium-interactive}
+    {option~`\tl_to_str:n {#1}'~needs~a~value:~write~\tl_to_str:n {#1}=...}
+    {A~value~with~a~comma~goes~in~braces.}
+}
+\cs_generate_variant:Nn \str_set_convert:Nnnn { NV }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
 % app checks the same ones again). The reserved names are html and custom;
 % the app also reserves the built-ins' names. The reserved keys are the
@@ -513,7 +593,7 @@
   \fi
 }
 % #1 type, #2 runtime, #3 label, #4 figure, #5 poster, #6 sources, #7 options.
-% Alt rides separately: it is recorded verbatim for the HTML img alt.
+% Alt rides separately: it is recorded as plain text for the HTML img alt.
 \newcommand{\mfw@record}[7]{%
   \mfw@open@sidecar
   \mfw@safe{\mfw@id}{mfw@s@id}%
@@ -525,7 +605,7 @@
   \mfw@safe{#5}{mfw@s@poster}%
   \mfw@safe{#6}{mfw@s@src}%
   \mfw@safe{#7}{mfw@s@opt}%
-  \mfw@safe{\mfw@alt}{mfw@s@alt}%
+  \mfw@text\mfw@s@alt{\mfw@alt}\mfw@nobar{mfw@s@alt}%
   \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@type|\mfw@s@rt|%
     \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@src|\mfw@s@opt|\mfw@s@alt}%
   % The box as typeset and the line it sits in: the reader keeps the box's
@@ -930,19 +1010,18 @@
   \mfw@emit
 }
 
-% \interactive: an html folder of the project, run as the anonymous custom
-% runtime html:<folder>, recorded with no sources.
+% \interactive: a folder of the project whose index.html is the widget. The
+% app checks the folder, so a missing one is an error on the widget's line and
+% the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
-  \mfw@resetkeys\setkeys{mfw}{#1}%
-  \def\mfw@type{custom}%
-  \mfw@needposter\mfw@needfile{#2/index.html}%
-  \mfw@sethtmlref{#2}%
+  \mfw@resetkeys\def\mfw@encoded{}%
+  \mfw@interactivekeys{#1}%
+  \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt}%
+  \mfw@snap@fig
   \mfw@posterbox
-  \mfw@record{\mfw@type}{\mfw@htmlref}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{}{\mfw@opts}%
+  \mfw@record{folder}{#2}{\mfw@floatlabel}{\mfw@figno}{\mfw@poster}{}%
+    {\mfw@dims@opt\ifx\mfw@encoded\empty\else,options=\mfw@encoded\fi}%
   \mfw@emit
 }
 

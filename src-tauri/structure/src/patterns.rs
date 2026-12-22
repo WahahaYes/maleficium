@@ -1,10 +1,8 @@
-//! Every regex the workspace matches with, in one place: the constant
-//! patterns as lazily compiled statics, and cached builders for patterns
-//! that take a name. Patterns built from user input (search queries) live
+//! Every constant regex the workspace matches with, in one place, as lazily
+//! compiled statics. Patterns built from user input (search queries) live
 //! with their callers.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -138,14 +136,26 @@ patterns! {
 
     // HTML.
 
-    /// A `<script>` with an empty body: (1) its attributes.
-    EMPTY_SCRIPT = r"(?is)<script\b([^>]*)>\s*</script\s*>";
-    /// A `<style>` element: (1) its attributes, (2) its body.
-    STYLE_ELEMENT = r"(?is)<style\b([^>]*)>(.*?)</style\s*>";
+    // A tag's attributes may hold a `>` in a quoted value.
+
+    /// A `<script>` element: (1) its attributes, a `<style>` element: (2) its
+    /// attributes, (3) its body, or a comment. An unclosed one runs to the end
+    /// of the page and matches (4) for a style, (5) for a script, which does
+    /// not run and has no attributes here, and (6) for a comment.
+    RAW_TEXT = r#"(?is)<script((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>.*?</script(?:[\s/][^>]*)?>|<style((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>(.*?)(?:</style(?:[\s/][^>]*)?>|(\z))|(<script[\s/>].*)|<!--(?:-?>|.*?(?:--!?>|(\z)))"#;
+    /// The start of a `</script` tag: (1) its name.
+    SCRIPT_CLOSE = r"(?i)</(script)";
+    /// The start of a `</style` tag: (1) its name.
+    STYLE_CLOSE = r"(?i)</(style)";
     /// A `<link>` tag: (1) its attributes.
-    LINK_TAG = r"(?is)<link\b([^>]*)>";
+    LINK_TAG = r#"(?is)<link((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>"#;
     /// A media element's start tag: (1) the element, (2) its attributes.
-    MEDIA_TAG = r"(?is)<(img|source|video|audio|track|image|embed|input)\b([^>]*)>";
+    MEDIA_TAG = r#"(?is)<(img|source|video|audio|track|image|embed|input)((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>"#;
+    /// One attribute of a tag: (1) the name, then the value, if it has one,
+    /// double (2) or single (3) quoted, or bare (4).
+    ATTR = r#"(?s)([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#;
+    /// One candidate of a `srcset`: (1) its address.
+    SRCSET_URL = r"(?:^|,)[\s,]*([^\s,](?:\S*[^\s,])?)";
     /// An `<img>` tag, quoted values may hold `>`.
     IMG_TAG = r#"(?is)<img\b(?:"[^"]*"|'[^']*'|[^>"'])*>"#;
     /// A quoted attribute: (1) the name, then the value double (2) or
@@ -157,13 +167,14 @@ patterns! {
     /// A `url(...)` reference: the target double (1) or single (2) quoted,
     /// or bare (3), possibly empty.
     CSS_URL = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#;
-    /// An `@import`.
-    CSS_IMPORT = r"(?i)@import";
+    /// An `@import`: (1) the address.
+    CSS_IMPORT = r#"(?i)@import\s*(?:url\(\s*)?["']?([^"')\s;]+)"#;
 
     // JavaScript.
 
-    /// A module `import` of something (a binding, a list or a path).
-    JS_MODULE_IMPORT = r#"(?m)\bimport\s*(?:[\w{*]|["'(])"#;
+    /// A module's `import` of a file beside it: `./`, `../` or `/`, not an
+    /// address or a bare name.
+    JS_FILE_IMPORT = r#"\b(?:from|import)\s*\(?\s*["']\.{0,2}/[^/]"#;
 
     // Runtime manifests.
 
@@ -183,48 +194,6 @@ patterns! {
     INTEGER_VALUE = r"^-?(0|[1-9][0-9]{0,14})$";
     /// A number parameter value: an integer, fraction and exponent.
     NUMBER_VALUE = r"^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,15})?([eE][+-]?[0-9]{1,3})?$";
-}
-
-/// Compiled patterns built from one input each, by input.
-type Cache = LazyLock<Mutex<HashMap<String, Regex>>>;
-
-/// The pattern `build` makes from `input` (escaped), compiled once per input.
-fn cached(
-    cache: &Cache,
-    input: &str,
-    build: impl FnOnce(&str) -> String,
-) -> Result<Regex, regex::Error> {
-    let mut compiled = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(re) = compiled.get(input) {
-        return Ok(re.clone());
-    }
-    let re = Regex::new(&build(&regex::escape(input)))?;
-    compiled.insert(input.to_string(), re.clone());
-    Ok(re)
-}
-
-/// The start of the closing tag `</tag`, in any case: (1) the tag name.
-pub fn closing_tag(tag: &str) -> Result<Regex, regex::Error> {
-    static CACHE: Cache = LazyLock::new(Default::default);
-    cached(&CACHE, tag, |t| format!(r"(?i)</({t})"))
-}
-
-/// The attribute `name=value` at the start or after whitespace: the value
-/// double (1) or single (2) quoted, or bare (3).
-pub fn attr_assignment(name: &str) -> Result<Regex, regex::Error> {
-    static CACHE: Cache = LazyLock::new(Default::default);
-    cached(&CACHE, name, |n| {
-        format!(r#"(?is)(?:^|\s){n}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
-    })
-}
-
-/// The attribute `name`, with its value if it has one, and the whitespace
-/// before it.
-pub fn attr(name: &str) -> Result<Regex, regex::Error> {
-    static CACHE: Cache = LazyLock::new(Default::default);
-    cached(&CACHE, name, |n| {
-        format!(r#"(?is)(?:^|\s){n}(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?"#)
-    })
 }
 
 #[cfg(test)]

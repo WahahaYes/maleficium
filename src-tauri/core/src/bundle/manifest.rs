@@ -39,8 +39,8 @@ pub struct BundleManifest {
     /// The video players the reader frames when a widget asks.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub players: BTreeSet<Player>,
-    /// Every runtime a live widget runs, by ref (`<name>@<major>`, or
-    /// `html:<folder>`), built-in or custom.
+    /// Every runtime a live widget runs, by ref (`<name>@<major>`), built-in
+    /// or custom.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runtimes: BTreeMap<String, RuntimeRecord>,
     /// The kit modules the widgets run, stored once each.
@@ -143,18 +143,31 @@ pub struct ThemeRecord {
 #[serde(deny_unknown_fields)]
 pub struct WidgetRecord {
     pub id: String,
-    /// `custom`, or the name of the built-in runtime that runs it.
+    /// `folder`, `custom`, or the name of the built-in runtime that runs it.
     #[serde(rename = "type")]
     #[schemars(with = "String")]
     #[ts(as = "String")]
     pub kind: WidgetType,
+    /// A folder widget's folder, from the project root. Its page is
+    /// `<folder>/index.html`, a file of a folder bundle and a document of a
+    /// single file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
+    /// A folder widget's options, percent-encoded as `name=value&...`: the
+    /// fragment of its page's address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fragment: Option<String>,
     /// The runtime's ref, listed in `runtimes` when the widget is live.
-    pub runtime: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub runtime: Option<String>,
     /// Why a custom widget exports as its poster only; absent when live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub fallback: Option<FallbackCause>,
-    /// `widgets/<id>/index.html` in a live folder widget.
+    /// `widgets/<id>/index.html` in a folder bundle, when a runtime runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub entry: Option<String>,
@@ -196,8 +209,7 @@ pub enum FallbackCause {
 pub struct RuntimeRecord {
     pub name: String,
     pub version: String,
-    /// True for a runtime the app embeds, false for a project's package or
-    /// html folder.
+    /// True for a runtime the app embeds, false for a project's package.
     pub builtin: bool,
     /// A package's content digest, or a built-in's host document hash.
     pub digest: String,

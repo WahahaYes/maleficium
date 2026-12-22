@@ -76,11 +76,10 @@ fn every_kind_list_matches_the_registry() {
         .captures_iter(RHAI)
         .map(|c| c[1].to_string())
         .collect();
-    // Built-ins go through \interactiveruntime and an html folder is a
-    // custom runtime: one constructor for every kind.
+    // \interactive, and \interactiveruntime for every runtime.
     assert_eq!(
         rhai,
-        ["custom".to_string()].into(),
+        ["custom", "folder"].map(String::from).into(),
         ".sty.rhai widget constructors"
     );
 

@@ -478,7 +478,7 @@ mod tests {
         // Placeholders name kinds only.
         assert_eq!(p.widgets.len(), 5);
         let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
-        assert_eq!(kinds, ["model", "video", "table", "chart", "custom"]);
+        assert_eq!(kinds, ["model", "video", "table", "chart", "folder"]);
         for (i, w) in p.widgets.iter().enumerate() {
             assert_eq!(w.index, i as u32);
         }

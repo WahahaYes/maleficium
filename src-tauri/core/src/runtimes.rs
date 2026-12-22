@@ -51,15 +51,6 @@ fn reserved_key(k: &str) -> bool {
     MACRO_KEYS.contains(&k) || EXPORT_KEYS.contains(&k)
 }
 
-const SAMPLES_DIR: &str = "samples/";
-
-/// Metadata every package may carry, whatever its manifest says: the
-/// manifest, the top-level readme and licence, and the samples. Never folded
-/// into the widget.
-pub fn is_package_metadata(path: &str) -> bool {
-    matches!(path, MANIFEST | "README.md" | "LICENSE") || path.starts_with(SAMPLES_DIR)
-}
-
 /// A name a package may not take: a built-in's, `html` or `custom`.
 pub fn reserved_name(n: &str) -> bool {
     matches!(n, "html" | "custom") || crate::builtins::by_name(n).is_some()
@@ -795,57 +786,11 @@ pub fn check_package(
     Ok(m)
 }
 
-// ---- html folders -------------------------------------------------------------
-
-/// The ref prefix of an html folder's runtime: `html:<folder>`.
-pub const HTML_PREFIX: &str = "html:";
-
-/// The folder an html folder's runtime ref names, without a trailing
-/// slash, or `None` for any other ref.
-pub fn html_folder(reference: &str) -> Option<&str> {
-    reference
-        .strip_prefix(HTML_PREFIX)
-        .map(|f| f.trim_end_matches('/'))
-        .filter(|f| !f.is_empty())
-}
-
-/// The runtime of an html folder: its files run as they are, from
-/// `index.html`, with no options, params, kit or sources.
-fn anonymous(folder: &str, files: &BTreeMap<String, Vec<u8>>) -> Result<RuntimeManifest, String> {
-    let name = format!("{HTML_PREFIX}{folder}");
-    if !files.contains_key(crate::bundle::fold::ENTRY) {
-        return Err(format!(
-            "runtime {name}: {} is missing",
-            crate::bundle::fold::ENTRY
-        ));
-    }
-    Ok(RuntimeManifest {
-        title: folder.to_string(),
-        name,
-        version: String::new(),
-        description: String::new(),
-        authors: Vec::new(),
-        license: String::new(),
-        sources: BTreeMap::new(),
-        options: None,
-        capabilities: Capabilities::default(),
-        poster: PosterStrategy::Render,
-        kit: None,
-        params: BTreeMap::new(),
-        selections: BTreeMap::new(),
-        extends: None,
-    })
-}
-
 // ---- reading a runtime --------------------------------------------------------
 
 /// A runtime folder of more files or bytes than this is refused.
 pub const MAX_FILES: usize = 4096;
 pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
-
-/// What a walk reads, for its messages.
-const HTML_FOLDER: &str = "html folder";
-const RUNTIME_FOLDER: &str = "runtime folder";
 
 /// The content digest: sha256 over every file in path order, its path and
 /// its bytes each prefixed by their length.
@@ -865,12 +810,7 @@ fn digest(files: &BTreeMap<String, Vec<u8>>) -> String {
 /// Read one regular file found by the walk, refusing it if the path now
 /// names something else (swapped for a symlink or another file between the
 /// listing and the open) or resolves outside the folder.
-fn read_pinned(
-    path: &Path,
-    listed: &std::fs::Metadata,
-    dir: &Path,
-    noun: &str,
-) -> Result<Vec<u8>, String> {
+fn read_pinned(path: &Path, listed: &std::fs::Metadata, dir: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
     let shown = path.display();
     let f = std::fs::File::open(path).map_err(|e| format!("cannot read {shown}: {e}"))?;
@@ -891,7 +831,7 @@ fn read_pinned(
     let _ = listed;
     let canon = dunce::canonicalize(path).map_err(|e| format!("cannot resolve {shown}: {e}"))?;
     if !canon.starts_with(dir) {
-        return Err(format!("{shown} resolves outside the {noun}"));
+        return Err(format!("{shown} resolves outside the runtime folder"));
     }
     let mut bytes = Vec::new();
     f.take(MAX_BYTES + 1)
@@ -907,7 +847,6 @@ fn walk(
     prefix: &str,
     files: &mut BTreeMap<String, Vec<u8>>,
     total: &mut u64,
-    noun: &str,
 ) -> Result<(), String> {
     let rd = std::fs::read_dir(cur).map_err(|e| format!("cannot list {}: {e}", cur.display()))?;
     for entry in rd {
@@ -927,27 +866,29 @@ fn walk(
         let t = meta.file_type();
         if t.is_symlink() {
             return Err(format!(
-                "the {noun} holds a symlink ({rel}): replace it with a copy"
+                "the runtime folder holds a symlink ({rel}): replace it with a copy"
             ));
         }
         if t.is_dir() {
-            walk(dir, &path, &rel, files, total, noun)?;
+            walk(dir, &path, &rel, files, total)?;
         } else if t.is_file() {
             if files.len() >= MAX_FILES {
-                return Err(format!("the {noun} holds more than {MAX_FILES} files"));
+                return Err(format!(
+                    "the runtime folder holds more than {MAX_FILES} files"
+                ));
             }
-            let bytes = read_pinned(&path, &meta, dir, noun)?;
+            let bytes = read_pinned(&path, &meta, dir)?;
             *total += bytes.len() as u64;
             if *total > MAX_BYTES {
                 return Err(format!(
-                    "the {noun} is larger than {} MiB",
+                    "the runtime folder is larger than {} MiB",
                     MAX_BYTES / (1024 * 1024)
                 ));
             }
             files.insert(rel, bytes);
         } else {
             return Err(format!(
-                "{rel} in the {noun} is not a regular file or folder"
+                "{rel} in the runtime folder is not a regular file or folder"
             ));
         }
     }
@@ -955,11 +896,11 @@ fn walk(
 }
 
 /// A runtime read once: every file that was hashed, the manifest checked
-/// on those bytes ([`check_package`], or [`anonymous`] for an html folder),
-/// or why it is invalid. The exporter folds exactly these files.
+/// on those bytes ([`check_package`]), or why it is invalid. The exporter
+/// folds exactly these files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeSnapshot {
-    /// `runtimes/<ref>`, or the html folder, root-relative.
+    /// `runtimes/<ref>`.
     pub path: Utf8UnixPathBuf,
     pub files: BTreeMap<String, Vec<u8>>,
     pub digest: String,
@@ -969,12 +910,9 @@ pub struct RuntimeSnapshot {
 
 /// The message of a runtime folder that is not there.
 pub fn not_installed(reference: &str) -> String {
-    match html_folder(reference) {
-        Some(folder) => format!("runtime {reference}: {folder} is not a folder of the project"),
-        None => format!(
-            "runtime {reference}: not installed in this project (no {RUNTIMES_DIR}/{reference}/{MANIFEST})"
-        ),
-    }
+    format!(
+        "runtime {reference}: not installed in this project (no {RUNTIMES_DIR}/{reference}/{MANIFEST})"
+    )
 }
 
 /// An invalid runtime's snapshot: nothing read is kept.
@@ -989,17 +927,13 @@ fn invalid_snapshot(path: Utf8UnixPathBuf, why: String) -> RuntimeSnapshot {
 }
 
 /// Read runtime `reference` of the project once: `runtimes/<ref>` (the
-/// confined walk, then the package check) or an html folder
-/// ([`snapshot_html`]). `Err` only when it is not there; one that cannot be
-/// read or does not pass is a snapshot that says why.
+/// confined walk, then the package check). `Err` only when it is not there;
+/// one that cannot be read or does not pass is a snapshot that says why.
 pub fn snapshot_runtime(
     cx: &Core,
     root_id: &str,
     reference: &str,
 ) -> Result<RuntimeSnapshot, String> {
-    if let Some(folder) = html_folder(reference) {
-        return snapshot_html(cx, root_id, reference, folder);
-    }
     let root = crate::fs::session_root(cx, root_id)?;
     if !valid_ref(reference) {
         return Err(format!(
@@ -1028,7 +962,7 @@ pub fn snapshot_runtime(
     }
     let mut files = BTreeMap::new();
     let mut total = 0;
-    if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total, RUNTIME_FOLDER) {
+    if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total) {
         return Ok(invalid(e));
     }
     // A package extending a built-in runs and is folded as the layered
@@ -1040,43 +974,6 @@ pub fn snapshot_runtime(
     };
     Ok(RuntimeSnapshot {
         manifest: check_package(reference, &files),
-        digest: digest(&files),
-        path,
-        files,
-    })
-}
-
-/// An html folder read once, confined to the project (no symlink out, no
-/// parent escape). `Err` when the folder is not there, lies outside the
-/// project or is the project itself.
-fn snapshot_html(
-    cx: &Core,
-    root_id: &str,
-    reference: &str,
-    folder: &str,
-) -> Result<RuntimeSnapshot, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
-    if std::fs::symlink_metadata(root.join(folder)).is_err() {
-        return Err(not_installed(reference));
-    }
-    let dir = crate::fs::resolve_in(cx, root_id, folder)
-        .map_err(|e| format!("runtime {reference}: {e}"))?;
-    if !dir.is_dir() {
-        return Err(not_installed(reference));
-    }
-    let path = crate::fs::rel_to(&root, &dir)?;
-    if path.as_str().is_empty() {
-        return Err(format!(
-            "runtime {reference}: the project itself is not an html folder"
-        ));
-    }
-    let mut files = BTreeMap::new();
-    let mut total = 0;
-    if let Err(e) = walk(&dir, &dir, "", &mut files, &mut total, HTML_FOLDER) {
-        return Ok(invalid_snapshot(path, format!("runtime {reference}: {e}")));
-    }
-    Ok(RuntimeSnapshot {
-        manifest: anonymous(folder, &files),
         digest: digest(&files),
         path,
         files,

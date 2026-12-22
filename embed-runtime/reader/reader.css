@@ -8,6 +8,9 @@ body.m-reader {
   font: var(--m-size-base)/var(--m-leading) var(--m-font-body);
   color-scheme: light dark;
 }
+.m-reader[data-theme='light'] {
+  color-scheme: light;
+}
 .m-reader[data-theme='dark'] {
   color-scheme: dark;
 }
@@ -67,7 +70,9 @@ body.m-reader {
   background: var(--m-figure-bg);
   border: 1px solid var(--m-color-rule);
   border-radius: var(--m-radius);
+  /* clip: nothing in the frame, a framed page's focus included, scrolls it. */
   overflow: hidden;
+  overflow: clip;
 }
 .m-reader :where(main) .frame iframe,
 .m-reader :where(main) .frame .poster {
@@ -109,9 +114,9 @@ body.m-reader {
     display: none;
   }
 }
-/* A video player the page frames over its widget, at the rect the widget
-  asked for (reader.js, player-open). */
-.m-reader :where(main) .frame iframe.m-player {
+/* A page or player the reader frames over a widget, at the rect the widget
+  asked for (reader.js, embed-open and player-open). */
+.m-reader :where(main) .frame iframe.m-over {
   inset: auto;
   opacity: 1;
   pointer-events: auto;
@@ -142,11 +147,7 @@ body.m-reader {
   margin: var(--m-space-1) 0 0;
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
-}
-.m-reader :where(main) .unsupported {
-  padding: var(--m-space-3);
-  background: var(--m-color-target);
-  border-radius: var(--m-radius);
+  overflow-wrap: anywhere;
 }
 
 /* ---- The article: latexml's ltx_* classes are the hooks (reader contract). ---- */
