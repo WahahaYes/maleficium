@@ -401,13 +401,15 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     write(&root, "copy/a-again.png", PNG);
     write(&root, "b.jpg", JPG);
     write(&root, "p.pdf", &crate::raster::tests::tiny_pdf());
+    write(&root, "v.svg", SVG);
     let html = format!(
-        "{}{}{}{}{}",
+        "{}{}{}{}{}{}",
         img("a.png"),
         img("copy/a-again.png"),
         img("b.jpg"),
         img("p.pdf"),
-        img("a.png")
+        img("a.png"),
+        img("v.svg")
     );
     let e = embed(
         &html,
@@ -418,7 +420,7 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     )
     .unwrap();
     assert!(e.warnings.is_empty(), "{:?}", e.warnings);
-    let srcs: Vec<String> = patterns::IMG_TAG
+    let mut srcs: Vec<String> = patterns::IMG_TAG
         .find_iter(&e.html)
         .map(|m| {
             parse_attrs(m.as_str())
@@ -428,7 +430,12 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
                 .1
         })
         .collect();
-    assert_eq!(srcs.len(), 5);
+    assert_eq!(srcs.len(), 6);
+    let svg = srcs.pop().unwrap();
+    assert!(
+        svg.starts_with("data:image/svg+xml;base64,"),
+        "an svg stays in the page: {svg}"
+    );
     assert_eq!(srcs[0], srcs[1], "byte-identical files share one name");
     assert_eq!(srcs[0], srcs[4]);
     assert!(
@@ -445,8 +452,8 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     assert_eq!(files.len(), 3, "{files:?}");
     assert!(files.iter().all(|f| !f.ends_with(".part")));
     assert_eq!(fs::read(out.join(&srcs[0])).unwrap(), PNG);
-    // Nothing is inlined and the project is untouched.
-    assert!(!e.html.contains("data:"));
+    // Nothing else is inlined and the project is untouched.
+    assert_eq!(e.html.matches("data:").count(), 1);
     assert!(!root.join("figures").exists());
     // A second run reuses the files.
     let again = embed(
