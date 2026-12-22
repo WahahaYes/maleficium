@@ -32,7 +32,6 @@ BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
 READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 	--custom-proof $(BUNDLES)/runtime/single.html \
 	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
-	--params-single $(BUNDLES)/params/single.html --params-folder $(BUNDLES)/params/folder \
 	--extends-proof $(BUNDLES)/extends/single.html \
 	--video-single $(BUNDLES)/video/single.html --video-folder $(BUNDLES)/video/folder \
 	--embed-single $(BUNDLES)/html-origins/single.html --embed-folder $(BUNDLES)/html-origins/folder \

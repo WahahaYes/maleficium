@@ -264,7 +264,7 @@
       ]
     },
     "ParamSpec": {
-      "description": "A value the widget owns and draws its own control for,\nprivate unless the document exports it under a document name.",
+      "description": "A value the widget draws its own control for.",
       "type": "object",
       "properties": {
         "default": true,
@@ -349,7 +349,7 @@
       ]
     },
     "SelectionSpec": {
-      "description": "A selection the widget reads and sets (a brush, a picked\nset of points), shared under a document name with every widget that\nbinds the same name. Any of them may set it; none owns it.",
+      "description": "A selection the widget's own controls make (a brush, a picked set of\npoints).",
       "type": "object",
       "properties": {
         "description": {

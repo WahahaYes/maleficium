@@ -1,9 +1,9 @@
 //! The fixture papers of `e2e/fixtures/interactive/` through the real engine:
 //! every paper compiles or fails naming its cause, the sidecar and the widget
-//! list read as the papers say, the live-equation vectors agree with l3fp, and
-//! the exportable papers export in both profiles into `target/papers-bundles/`
-//! with each converted widget placeholder joined to its record and the
-//! runtime warnings they expect, over the sample runtimes installed and approved.
+//! list read as the papers say, and the exportable papers export in both
+//! profiles into `target/papers-bundles/` with each converted widget
+//! placeholder joined to its record and the runtime warnings they expect,
+//! over the sample runtimes installed and approved.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
@@ -19,7 +19,6 @@ use maleficium_core::{
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict, Rect, String as PdfString};
-use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -56,11 +55,6 @@ bad-runtime-key.tex: option key `Color' must be a lowercase letter then up to 23
 bad-runtime-comma.tex: character `,' is not allowed in color
 bad-runtime-comma-path.tex: character `,' is not allowed in tex
 bad-runtime-bar.tex: character `|' is not allowed
-bad-liveeq-implicit.tex: implicit multiplication is not allowed in `2k'
-bad-liveeq-name.tex: unknown name 'q' in `q+1'
-bad-liveeq-range.tex: default 3 is outside [0,2]
-bad-liveeq-outside.tex: \liveresult is only allowed inside liveequation
-bad-liveeq-undefined.tex: is undefined at the defaults: `ln(k)'
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
 bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
 /// The papers that compile but whose widget list refuses them:
@@ -71,8 +65,8 @@ bad-param.tex: camera";
 
 /// The papers that export, by stem; posters.tex (poster-run's paper) only
 /// compiles.
-const EXPORTS: &str = "main liveeq plain runtime runtime-noposter builtin-options reader-flags \
-    kit wasm params extends html-origins video missing-poster";
+const EXPORTS: &str = "main plain runtime runtime-noposter builtin-options reader-flags \
+    kit wasm extends html-origins video missing-poster";
 
 /// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
 const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed
@@ -81,10 +75,9 @@ missing-poster: runtime stl-viewer@1 is not installed";
 
 /// The sample runtimes installed in the project, with the kit modules the
 /// kit paper has them list, and the paper approving each live one.
-const RUNTIMES: [(&str, &[&str], &str); 4] = [
+const RUNTIMES: [(&str, &[&str], &str); 3] = [
     ("heatmap@1", &["controls", "axes"], "runtime.tex"),
     ("wasm-sum@1", &["axes", "tooltip"], "wasm.tex"),
-    ("series@1", &[], "params.tex"),
     ("chart-tip@1", &[], "extends.tex"),
 ];
 
@@ -93,16 +86,7 @@ const EXACT: &str = r"runtime.tex
 widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
 widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
 runtime-noposter.tex
-widget|fig-noposter|custom|stl-viewer@1|||house||primary=models/mesh.glb|height=170.71652pt|Orbitable flange
-liveeq.tex
-liveeq|eq-decay|eq:decay|1|inline|Exponential decay with a live rate k
-param|eq-decay|k|0.5|0|2|0.05|2|0.50
-result|eq-decay|1|1|22.3|100*exp(-3*k)
-liveeq|eq-2|||inline|
-param|eq-2|x|1|0|10|1|0|1
-result|eq-2|1|2|0.00|ln(x)
-liveeq|eq-const|||inline|
-result|eq-const|1|0|1|exp(0)";
+widget|fig-noposter|custom|stl-viewer@1|||house||primary=models/mesh.glb|height=170.71652pt|Orbitable flange";
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
@@ -123,11 +107,9 @@ chart-bare chart chart@1 -
 chart-inline chart chart@1 -
 fig-pair-a chart chart@1 fig:pair-a
 fig-pair-b chart chart@1 fig:pair-b
-fig-cutoff chart chart@1 fig:cutoff
 fig-smooth custom smooth@1 fig:smooth
 fig-kernel custom chart-kernel@1 fig:kernel
-fig-lag custom lag-readout@1 fig:lag
-fig-steps chart chart@1 fig:steps";
+fig-lag custom lag-readout@1 fig:lag";
 
 /// More of what the playground's widget list says, by id: each field as
 /// given (null: absent); `options` lists keys that must hold these values
@@ -153,20 +135,6 @@ const PG_LIST: &str = r##"{
 "fig-pair-a": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]},
 "fig-pair-b": {"sources": [{"role": "spec", "path": "charts/ablation.vl.json"}]}
 }"##;
-
-/// The playground's live equations, then its document params, docrefs and binds.
-const PG_SIDECAR: &str = "liveeq: eq-binary-entropy eq-parabola eq-margin eq-gap eq-lag
-docparam|cutoff|0.80|0.70|0.90|0.01|2|0.80
-docref|eq-margin|cutoff
-docref|eq-gap|cutoff
-bind|fig-cutoff|cutoff|cutoff
-docparam|window|5|1|25|1|0|5
-docref|eq-lag|window
-bind|fig-smooth|window|window
-bind|fig-smooth|steps|steps
-bind|fig-kernel|window|window
-bind|fig-lag|window|window
-bind|fig-steps|brush|steps";
 
 const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
 const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
@@ -300,11 +268,7 @@ fn fixture_papers() {
         tmp.join("papers"),
         tmp.parent().unwrap().join("papers-bundles"),
     );
-    let roots = [
-        scratch.join("proj"),
-        scratch.join("vectors"),
-        scratch.join("playground"),
-    ];
+    let roots = [scratch.join("proj"), scratch.join("playground")];
     for d in [&scratch, &bundles] {
         if d.exists() {
             std::fs::remove_dir_all(d).unwrap();
@@ -328,8 +292,7 @@ fn fixture_papers() {
     }
     let mut c = Vec::new();
     interactive(&mut c, &cx, &roots[0], &bundles);
-    vectors(&mut c, &cx, &roots[1]);
-    playground(&mut c, &cx, &roots[2], &bundles.join("playground"));
+    playground(&mut c, &cx, &roots[1], &bundles.join("playground"));
     assert!(c.is_empty(), "{} checks failed:\n{}", c.len(), c.join("\n"));
 }
 
@@ -449,13 +412,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     check! {c, "a poster= naming no file warns once on its widget in the compile's diagnostics", lost("gone", "figures/gone.png", 6) && lost("gone-rt", "figures/no-such.png", 8), r.diagnostics}
     check! {c, "a widget left with a placeholder warns on its line of the file the paper inputs", on("widget no-still has no poster: ", "the PDF shows a placeholder", "parts/no-still.tex", 2), r.diagnostics}
 
-    // A live equation warns of results undefined in a param's range or that
-    // outgrow their static value; the widget list reads its records.
-    let log = read(&out(cx, IP, "liveeq.tex"), "log");
-    check! {c, "a result undefined in its range warns", log.contains("result 1 of eq-2 is undefined at x = 0"), ""}
-    check! {c, "a result that outgrows its static value warns", log.contains("result 1 of eq-decay shows 100.0"), ""}
-    let lw = list(cx, "liveeq.tex");
-    check! {c, "the widget list reads live equation records", lw.is_ok(), lw}
     let wp = list(cx, "plain.tex");
     check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.widgets.is_empty()), wp}
 
@@ -744,8 +700,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
-/// placeholder must join a widget record, every live equation fill in, and
-/// the runtime warnings are WARNS'.
+/// placeholder must join a widget record, and the runtime warnings are WARNS'.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
@@ -758,12 +713,9 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     ] {
         let r = export_to(cx, &rel, &dir.join(name), profile);
         let joined = r.as_ref().is_ok_and(|r| {
-            !r.warnings.iter().any(|w| {
-                matches!(
-                    w.kind,
-                    BundleWarningKind::WidgetJoin | BundleWarningKind::LiveEquation
-                )
-            })
+            !r.warnings
+                .iter()
+                .any(|w| w.kind == BundleWarningKind::WidgetJoin)
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
         let warns: Vec<&str> = r
@@ -791,7 +743,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             });
             check! {c, format!("{rel}: {name} warns of each placeholder poster"), each, placeholders}
         }
-        check! {c, format!("{rel}: {name} converted placeholders and live equations join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
+        check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document\">") && html.matches("data-widget=").count() == count, r}
         // The anchors a host's build edits around: the policy first in head,
         // one title, and body opening on the one main.
         let page = html
@@ -829,17 +781,13 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let pdf = std::fs::read(out.with_extension("pdf")).unwrap_or_default();
     let parsed = Paper::parse(&sidecar, Some(pdf));
     check! {c, "playground: the sidecar and the pdf parse as one paper", parsed.is_ok(), parsed}
-    let (widgets, equations) = parsed.map(|p| (p.widgets, p.equations)).unwrap_or_default();
+    let widgets = parsed.map(|p| p.widgets).unwrap_or_default();
     let ids: Vec<&str> = PG.lines().filter_map(|l| l.split(' ').next()).collect();
     let mut got: Vec<&str> = widgets.iter().map(|w| w.id.as_str()).collect();
     got.sort();
     let mut want = ids.clone();
     want.sort();
     check! {c, "playground: the paper holds every widget, each with alt text", got == want && widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
-    let leqs: Vec<&str> = equations.iter().map(|e| e.id.as_str()).collect();
-    let (eqs, docs) = PG_SIDECAR.split_once('\n').unwrap();
-    check! {c, "playground: the sidecar records the live equations", leqs.join(" ") == eqs.trim_start_matches("liveeq: "), leqs}
-    check! {c, "playground: the sidecar records the document params, their binds and the equations using them", lines_of(&sidecar, &["docparam", "bind", "docref"]).join("\n") == docs, sidecar}
 
     let (named, links) = annotations(&out.with_extension("pdf"));
     let mut marks: Vec<&str> = named.iter().map(|n| n.0.as_str()).collect();
@@ -991,98 +939,4 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let mut after = walk(root, None);
     after.retain(|p, _| !p.starts_with(&poster_cache));
     check! {c, "playground: no project writes apart from the poster cache", after == before, after.keys()}
-}
-
-#[derive(Deserialize)]
-struct Vectors {
-    values: Vec<Value>,
-    rejects: Vec<Reject>,
-}
-
-#[derive(Deserialize)]
-struct Value {
-    expr: String,
-    vars: BTreeMap<String, serde_json::Number>,
-    places: u32,
-    out: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Reject {
-    expr: String,
-    names: Vec<String>,
-    tex: bool,
-}
-
-/// Every shared case of `expr.vectors.json` through the
-/// package's l3fp path in one compile. Each value must show the expected
-/// text (empty when undefined), each reject marked tex be refused.
-fn vectors(c: &mut Vec<String>, cx: &Core, dir: &Path) {
-    let v: Vectors = serde_json::from_slice(
-        &std::fs::read(repo().join("embed-runtime/src/expr.vectors.json")).unwrap(),
-    )
-    .unwrap();
-    // One line per case, V;expr;names;k=v,...;places or R;expr;names, with
-    // the value's expected text, or None for a refusal.
-    let mut cases: Vec<(String, Option<&str>)> = v
-        .values
-        .iter()
-        .map(|x| {
-            let names: Vec<&str> = x.vars.keys().map(String::as_str).collect();
-            let vars: Vec<String> = x.vars.iter().map(|(k, n)| format!("{k}={n}")).collect();
-            (
-                format!(
-                    "V;{};{};{};{}",
-                    x.expr,
-                    names.join(","),
-                    vars.join(","),
-                    x.places
-                ),
-                Some(x.out.as_deref().unwrap_or("")),
-            )
-        })
-        .collect();
-    cases.extend(
-        v.rejects
-            .iter()
-            .filter(|r| r.tex)
-            .map(|r| (format!("R;{};{}", r.expr, r.names.join(",")), None)),
-    );
-    check! {c, "every case is one line of at most five fields", cases.iter().all(|(l, _)| !l.contains('\n') && l.matches(';').count() <= 4), cases}
-
-    walk(&repo().join("e2e/fixtures/expr-vectors"), Some(dir));
-    std::fs::copy(sty(), dir.join("maleficium-interactive.sty")).unwrap();
-    std::fs::write(
-        dir.join("cases.txt"),
-        cases
-            .iter()
-            .map(|x| format!("{}\n", x.0))
-            .collect::<String>(),
-    )
-    .unwrap();
-    maleficium_core::grant_root(cx, "lv", &dir.to_string_lossy()).unwrap();
-    let (r, text) = compile(cx, "lv", "main.tex");
-    check! {c, "the vector driver compiles", r.failure.is_none(), text}
-    let log = read(&out(cx, "lv", "main.tex"), "log");
-    let re = regex::Regex::new(r"(?m)^LEQ\|(\d+)\|(OUT|ERR)\|(.*)\|$").unwrap();
-    let got: HashMap<usize, (&str, &str)> = re
-        .captures_iter(&log)
-        .map(|m| {
-            let (_, [n, kind, text]) = m.extract();
-            (n.parse().unwrap(), (kind, text))
-        })
-        .collect();
-    let bad: Vec<String> = cases
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (line, want))| {
-            let g = got.get(&(i + 1));
-            let ok = match want {
-                Some(out) => g == Some(&("OUT", *out)),
-                None => g.is_some_and(|(kind, text)| *kind == "ERR" && !text.is_empty()),
-            };
-            (!ok).then(|| format!("{line}: want {want:?} (None: a refusal), got {g:?}"))
-        })
-        .collect();
-    check! {c, format!("all {} cases agree with l3fp", cases.len()), bad.is_empty(), bad}
 }

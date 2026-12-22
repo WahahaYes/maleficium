@@ -18,7 +18,7 @@
 \begin{abstract}
 One source that compiles to a PDF today and is meant to become an
 interactive HTML paper later. Every widget macro the package offers
-appears at least once, beside live equations, plain figures, subfigures, math,
+appears at least once, beside plain figures, subfigures, math,
 citations that preview their reference on hover, cross-references, and
 theorems whose proofs fold away in the HTML paper.
 \end{abstract}
@@ -312,105 +312,36 @@ Lemma~\ref{lem:gibbs} with the uniform $q_i = 1/n$ gives
 $H(X) \le -\sum_i p_i \log \tfrac{1}{n} = \log n$.
 \end{proof}
 
-\subsection{Live equations}
-A \verb|liveequation| is an equation whose parameters the reader can
-change. The PDF shows the values at their defaults; the HTML paper puts a
-slider and a number box under the equation and recomputes each result.
-Equation~\eqref{eq:binary-entropy} is Definition~\ref{def:entropy} for two
-outcomes with probabilities $p$ and $1-p$, in bits.
-\begin{liveequation}[id=eq-binary-entropy,
-    alt={Binary entropy in bits at a probability p the reader can change}]
-  H_2(\maleficiumparam{p}{0.25}[0.01,0.99,0.01])
-    = \liveresult[digits=3]{-(p*ln(p) + (1-p)*ln(1-p))/ln(2)}\ \text{bits}
-  \label{eq:binary-entropy}
-\end{liveequation}
-A result may come before the parameters it uses, a parameter may be
-shown again, and \verb|liveequation*| is unnumbered. With
-\verb|mode=widget| the equation runs in a frame of its own, on the
-figure plate, instead of in the article's text:
-\begin{liveequation*}[id=eq-parabola, mode=widget,
-    alt={A parabola y = a x squared with live a and x}]
-  y = \liveresult{a*x^2}
-    = \maleficiumparam{a}{1}[0.5,1.5,0.1] \cdot \maleficiumparam{x}{1.5}[-2,2,0.1]^2,
-  \qquad x = \maleficiumparam{x}
-\end{liveequation*}
-
-\subsection{Document params}
-A document param is a number the whole paper shares. The accuracy cutoff is
-\maleficiumparam{cutoff}{0.80}[0.70,0.90,0.01]; move it here:
-\paramcontrol{cutoff}. The text shows it again (\maleficiumparam{cutoff}),
-Equation~\eqref{eq:margin} and the equation below it follow it, and
-Figure~\ref{fig:cutoff} colours the methods at or above it.
-\begin{liveequation}[id=eq-margin,
-    alt={How far the best method clears the accuracy cutoff}]
-  0.89 - \maleficiumparam{cutoff} = \liveresult{0.89 - cutoff}
-  \label{eq:margin}
-\end{liveequation}
-\begin{liveequation*}[id=eq-gap, mode=widget,
-    alt={How far the cutoff sits above the baseline, scaled by a live factor g}]
-  \maleficiumparam{g}{1}[0.5,2,0.5] \cdot (\maleficiumparam{cutoff} - 0.71)
-    = \liveresult{g*(cutoff - 0.71)}
-\end{liveequation*}
-\begin{figure}[ht]
-\centering
-\caption{Accuracy by method, the bars at or above the cutoff in colour.}
-\label{fig:cutoff}
-\interactiveruntime[runtime=chart@1, height=5cm, id=fig-cutoff, bind={cutoff=cutoff},
-  alt={Bar chart of accuracy by method, methods at or above the cutoff coloured}]{charts/cutoff.vl.json}
-\end{figure}
-
 \subsection{Composed widgets}
 A project runtime can build on the widget kit and on the built-ins. The
 loss curve in Figure~\ref{fig:smooth} is drawn by a runtime of the paper's
 own from kit scales, axis ticks, layout and a kit slider. It averages the
-last \maleficiumparam{window}{5}[1,25,1] points at each step. The paper
-declares the window, and the widget takes it over, so its slider moves this
-text, the equation below and the chart in Figure~\ref{fig:kernel}.
-A trailing average of $w$ points lags the series by
-\begin{liveequation}[id=eq-lag,
-    alt={How many steps a trailing moving average lags behind its series}]
-  \frac{\maleficiumparam{window} - 1}{2} = \liveresult[digits=1]{(window - 1)/2}\ \text{steps}
-  \label{eq:lag}
-\end{liveequation}
+last few points at each step, five until the reader moves the slider.
+A trailing average of $w$ points lags the series by $(w - 1)/2$ steps.
 Figure~\ref{fig:kernel} extends the built-in chart runtime: the chart is
 the built-in's, and the tooltip naming each lag is the project's own.
 Figure~\ref{fig:lag} reads no file at all: its runtime declares no sources,
-so its main argument is empty, and it draws only the window it follows.
+so its main argument is empty.
 \begin{figure}[ht]
 \centering
 \caption{A noisy loss curve and its moving average, drawn with the widget kit.}
 \label{fig:smooth}
-\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth, bind={window=window, steps=steps},
+\interactiveruntime[runtime=smooth@1, height=5cm, id=fig-smooth,
   alt={Line chart of a noisy loss curve and its moving average over a window the reader sets}]{data/loss.csv}
 \end{figure}
 \begin{figure}[ht]
 \centering
-\caption{The moving average's weight at each lag, following the window.}
+\caption{The moving average's weight at each lag, for a window of five points.}
 \label{fig:kernel}
-\interactiveruntime[runtime=chart-kernel@1, height=4cm, id=fig-kernel, bind={window=window},
+\interactiveruntime[runtime=chart-kernel@1, height=4cm, id=fig-kernel,
   alt={Bar chart of the moving average's weights by lag, the lags inside the window coloured}]{charts/kernel.vl.json}
 \end{figure}
 \begin{figure}[ht]
 \centering
-\caption{How far the moving average lags its series, following the window.}
+\caption{How far the moving average lags its series, for a window of five points.}
 \label{fig:lag}
-\interactiveruntime[runtime=lag-readout@1, height=2cm, id=fig-lag, bind={window=window},
-  alt={A track marking how many steps the moving average lags behind its series for the current window}]{}
-\end{figure}
-
-\subsection{Linked selections}
-Drag across the loss curve in Figure~\ref{fig:smooth} to brush a span of
-steps: the bars for the same steps light up in Figure~\ref{fig:steps}, so
-the loss bump near step 70 lines up with its gradient spike. Both widgets
-bind the selection \texttt{steps}; a click on the curve clears it. The PDF
-shows both figures unselected.
-\begin{figure}[ht]
-\centering
-\caption{Gradient norm by step, the steps brushed on the loss curve in colour.}
-\label{fig:steps}
-\interactiveruntime[runtime=chart@1, height=4cm, id=fig-steps, bind={brush=steps},
-  sources={data=data/gradnorm.csv},
-  alt={Bar chart of gradient norm at each training step, the steps brushed on the loss curve coloured}]{charts/steps.vl.json}
+\interactiveruntime[runtime=lag-readout@1, height=2cm, id=fig-lag,
+  alt={A track marking how many steps the moving average lags behind its series for a window of five points}]{}
 \end{figure}
 
 \section{What each widget does}\label{sec:guide}
@@ -450,23 +381,10 @@ shows both figures unselected.
   the project's own page under the bridge: readiness, status, snapshots and
   the paper's tokens, with its sources bound from files
   (Figure~\ref{fig:wave}).
-\item[Live equation] \verb|liveequation| with \verb|\maleficiumparam{name}{default}[min,max,step]|
-  and \verb|\liveresult[digits=n]{formula}|: the PDF typesets the values at the
-  defaults, the HTML paper lets the reader change them
-  (Equation~\eqref{eq:binary-entropy}). A widget may also sit in the text
-  outside any float, at the author's width, with no number; the live equation
-  runs there by default and in a frame of its own with \verb|mode=widget|.
-\item[Document param] \verb|\maleficiumparam{name}{default}[min,max,step]|
-  outside any equation, \verb|\paramcontrol{name}| for its control, and
-  \verb|bind={local=name}| on a widget: the PDF typesets the default, the HTML
-  paper moves the text, the equations and the bound chart together
-  (Figure~\ref{fig:cutoff}).
 \item[Composed widgets] A runtime lists kit modules in its
-  \texttt{runtime.json} and draws with them; one that owns a param exports it
-  with \verb|bind={local=name}|, taking over the paper's param of that name,
-  and other widgets follow it with the same key (Figure~\ref{fig:smooth}). A
+  \texttt{runtime.json} and draws with them (Figure~\ref{fig:smooth}). A
   runtime that \texttt{extends} a built-in replaces only the parts it names
-  (Figure~\ref{fig:kernel}). A runtime that only follows params declares no
+  (Figure~\ref{fig:kernel}). A runtime that reads no file declares no
   sources and takes an empty main argument, \verb|{}| (Figure~\ref{fig:lag}).
 \item[Reader style] \verb|\maleficiumreaderstyle{reader.css}| restyles the
   reader in light and dark mode alike; its tokens reach every widget and the

@@ -11,13 +11,6 @@
         "$ref": "#/$defs/AssetRecord"
       }
     },
-    "equations": {
-      "description": "Live equations in document order.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/EquationRecord"
-      }
-    },
     "format": {
       "$ref": "#/$defs/Format"
     },
@@ -44,13 +37,6 @@
     "paper": {
       "$ref": "#/$defs/Paper"
     },
-    "params": {
-      "description": "Document params by name (bridge protocol 2): each one's rules,\ndefault and one owner.",
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/ParamRecord"
-      }
-    },
     "pdf": {
       "$ref": "#/$defs/Pdf"
     },
@@ -70,13 +56,6 @@
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/RuntimeRecord"
-      }
-    },
-    "selections": {
-      "description": "Document selections by name (bridge protocol 2): what each holds;\nevery widget that binds one may set it.",
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/SelectionRecord"
       }
     },
     "source": {
@@ -299,137 +278,6 @@
         }
       ]
     },
-    "EquationMode": {
-      "description": "How the reader runs an equation.",
-      "oneOf": [
-        {
-          "description": "The reader updates the article's equation in place.",
-          "type": "string",
-          "const": "inline"
-        },
-        {
-          "description": "The equation runs as the `liveeq@1` widget.",
-          "type": "string",
-          "const": "widget"
-        }
-      ]
-    },
-    "EquationParam": {
-      "type": "object",
-      "properties": {
-        "default": {
-          "type": "number",
-          "format": "double"
-        },
-        "document": {
-          "description": "The document param of this name: the equation follows it and draws\nno control for it.",
-          "type": "boolean"
-        },
-        "max": {
-          "type": "number",
-          "format": "double"
-        },
-        "min": {
-          "type": "number",
-          "format": "double"
-        },
-        "name": {
-          "type": "string"
-        },
-        "places": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "step": {
-          "type": "number",
-          "format": "double"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "default",
-        "min",
-        "max",
-        "step",
-        "places"
-      ]
-    },
-    "EquationRecord": {
-      "description": "A live equation.",
-      "type": "object",
-      "properties": {
-        "alt": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "id": {
-          "type": "string"
-        },
-        "label": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "mode": {
-          "$ref": "#/$defs/EquationMode"
-        },
-        "number": {
-          "description": "The typeset number; absent for `liveequation*`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "params": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EquationParam"
-          }
-        },
-        "results": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/EquationResult"
-          }
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "mode",
-        "params",
-        "results"
-      ]
-    },
-    "EquationResult": {
-      "type": "object",
-      "properties": {
-        "formula": {
-          "type": "string"
-        },
-        "n": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "places": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "n",
-        "places",
-        "formula"
-      ]
-    },
     "FallbackCause": {
       "description": "Why a custom widget exports as its poster.",
       "type": "string",
@@ -539,15 +387,6 @@
         }
       ]
     },
-    "OptionType": {
-      "type": "string",
-      "enum": [
-        "string",
-        "number",
-        "integer",
-        "boolean"
-      ]
-    },
     "Paper": {
       "type": "object",
       "properties": {
@@ -575,80 +414,6 @@
         "title",
         "authors",
         "reader"
-      ]
-    },
-    "ParamRecord": {
-      "description": "A document param: its rules, default and one owner.",
-      "type": "object",
-      "properties": {
-        "default": true,
-        "description": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "enum": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          }
-        },
-        "maxLength": {
-          "description": "A string value is at most 200 characters, whatever this says.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint",
-          "minimum": 0
-        },
-        "maximum": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "minimum": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "owner": {
-          "description": "`paper`, or the id of the widget that owns it.",
-          "type": "string"
-        },
-        "places": {
-          "description": "Decimals the article shows, for a paper-owned number.",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0
-        },
-        "step": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
-        },
-        "type": {
-          "$ref": "#/$defs/OptionType"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type",
-        "default",
-        "owner"
       ]
     },
     "Pdf": {
@@ -767,26 +532,6 @@
         "builtin",
         "digest",
         "capabilities"
-      ]
-    },
-    "SelectionKind": {
-      "description": "What a selection holds. `keys` is a set of data keys\n(strings or numbers), `interval` one numeric range `[low, high]`.",
-      "type": "string",
-      "enum": [
-        "keys",
-        "interval"
-      ]
-    },
-    "SelectionRecord": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/SelectionKind"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "kind"
       ]
     },
     "Source": {
@@ -922,13 +667,6 @@
           "format": "uint32",
           "minimum": 0
         },
-        "params": {
-          "description": "The document params it binds: local name to the document's.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
         "poster": {
           "description": "The poster's asset key.",
           "type": "string"
@@ -946,13 +684,6 @@
         "runtime": {
           "description": "The runtime's ref, listed in `runtimes` when the widget is live.",
           "type": "string"
-        },
-        "selections": {
-          "description": "The document selections it binds: local name to the document's.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
         },
         "sources": {
           "description": "The runtime's inputs by role: asset keys.",

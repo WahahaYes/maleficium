@@ -381,7 +381,6 @@ fn widget(poster: Option<&str>) -> Widget {
         line_width: None,
         at: None,
         lost_poster: None,
-        binds: Vec::new(),
     }
 }
 

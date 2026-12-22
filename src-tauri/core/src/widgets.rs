@@ -1,9 +1,9 @@
 //! One compiled main file as a [`Paper`]: the sidecar
-//! `maleficium-interactive.sty` leaves in the outdir (each widget, the live
-//! equations, the theme, the reader flags and head), parsed once and joined
-//! with the named annotations in the compiled PDF (where each widget
-//! sits). Neither half is trusted alone: an id on one side only means the
-//! pair is stale or broken, and that is an error, never a shorter list.
+//! `maleficium-interactive.sty` leaves in the outdir (each widget, the
+//! theme, the reader flags and head), parsed once and joined with the named
+//! annotations in the compiled PDF (where each widget sits). Neither half
+//! is trusted alone: an id on one side only means the pair is stale or
+//! broken, and that is an error, never a shorter list.
 //!
 //! Annotations live in object streams, so they are read through the PDF
 //! parser (which decompresses them), never by scanning bytes.
@@ -145,16 +145,6 @@ pub struct WidgetOption {
     pub value: String,
 }
 
-/// A document param or selection the widget binds (`bind={<local>=<param>}`)
-/// under its own local name: it exports `local` as `param` when `local` is
-/// one of its runtime's params, shares selection `param` when `local` is one
-/// of its runtime's selections, and follows param `param` otherwise.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-pub struct WidgetBind {
-    pub local: String,
-    pub param: String,
-}
-
 /// Extra origins a runtime declares it needs, as `runtime.json` and an html
 /// folder's `widget.json` write them (an html folder's widget may also give
 /// frame and resource origins as macro options). A host renders these into
@@ -218,14 +208,10 @@ pub struct Widget {
     pub plate: Option<String>,
     /// The line the widget sat in, in points (`\linewidth` where it was
     /// placed): the reader gives an author's `width=` as this fraction of
-    /// its column. Absent from older sidecars.
+    /// its column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub line_width: Option<f64>,
-    /// The document params it follows; absent when none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<Vec<WidgetBind>>", optional)]
-    pub binds: Vec<WidgetBind>,
     /// Where its macro ends in the source; app-side only.
     #[serde(skip)]
     #[schemars(skip)]
@@ -445,8 +431,6 @@ pub struct Meta {
 pub struct Paper {
     /// In document (sidecar) order.
     pub widgets: Vec<Widget>,
-    pub equations: Vec<crate::liveeq::Equation>,
-    pub params: Vec<crate::liveeq::Param>,
     /// The recorded theme, or [`Theme::house`](crate::theme::Theme::house)
     /// when the sidecar records none.
     pub theme: crate::theme::Theme,
@@ -500,8 +484,6 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
         }
     }
     let mut out: Vec<Widget> = Vec::new();
-    let mut equations = Vec::new();
-    let mut params = Vec::new();
     let mut theme = crate::theme::Lines::default();
     let mut style: Option<String> = None;
     let mut reader = ReaderFlags::default();
@@ -514,10 +496,6 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             continue;
         }
         let f: Vec<&str> = line.split('|').collect();
-        if crate::liveeq::is_record(f[0]) {
-            crate::liveeq::add_record(&mut equations, &mut params, n, line)?;
-            continue;
-        }
         if f[0] == "theme" {
             theme.add(n, &f[1..])?;
             continue;
@@ -586,40 +564,6 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
                 format!("widget sidecar line {n}: plate for unknown widget `{id}`")
             })?;
             r.plate = Some(hex.to_ascii_uppercase());
-            continue;
-        }
-        if f[0] == "bind" {
-            // `bind|<id>|<local>|<param>`: a document param the widget
-            // follows, exports when `local` is one of its runtime's params,
-            // or a selection it shares when `local` is one of its
-            // selections, after its widget line. Which, and who owns
-            // `param`, is settled at export, where the runtimes are read.
-            if f.len() != 4 {
-                return Err(format!(
-                    "widget sidecar line {n}: a bind record names a widget, a local name and a param"
-                ));
-            }
-            let (id, local, param) = (f[1], f[2], f[3]);
-            if !crate::liveeq::valid_document_name(param) {
-                return Err(format!(
-                    "widget {id}: binds `{param}`, which is not a document param name"
-                ));
-            }
-            if !crate::runtimes::valid_option_key(local) {
-                return Err(format!(
-                    "widget {id}: bind local name `{local}` is not a plain word"
-                ));
-            }
-            let r = out.iter_mut().find(|r| r.id == id).ok_or_else(|| {
-                format!("widget sidecar line {n}: bind for unknown widget `{id}`")
-            })?;
-            if r.binds.iter().any(|b| b.local == local) {
-                return Err(format!("widget {id}: binds `{local}` twice"));
-            }
-            r.binds.push(WidgetBind {
-                local: local.to_string(),
-                param: param.to_string(),
-            });
             continue;
         }
         if f[0] == "line" {
@@ -793,7 +737,6 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
             },
             plate: None,
             line_width: None,
-            binds: Vec::new(),
             at: None,
             lost_poster: None,
         };
@@ -811,12 +754,8 @@ fn parse_sidecar(text: &str) -> Result<Paper, String> {
     }
     let mut theme = theme.finish()?.unwrap_or_else(crate::theme::Theme::house);
     theme.style = style;
-    let ids: Vec<&str> = out.iter().map(|r| r.id.as_str()).collect();
-    crate::liveeq::check_all(&equations, &ids)?;
     Ok(Paper {
         widgets: out,
-        equations,
-        params,
         theme,
         reader,
         meta,

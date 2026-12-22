@@ -6,9 +6,7 @@
 //! 3. [`join`] pairs the widget placeholders with the sidecar and
 //!    [`join::apply`] leaves a `<!--mount:ID-->` marker in each one's place;
 //! 4. the markers become mount units ([`mount_unit`]) right away, before
-//!    anything that drops comments, and the live equations get the values
-//!    the PDF typeset ([`equations::apply`]), as do the document params
-//!    ([`docparams::apply`]);
+//!    anything that drops comments;
 //! 5. post-processing: the article element alone (no latexml page chrome),
 //!    a contents list after the abstract, in-page links (citations to the
 //!    bibliography, references to figures) made `#fragment` links and dead
@@ -19,8 +17,6 @@
 //! sections stay unnumbered. None of the problems found stops the article:
 //! each becomes an [`Issue`] for the export report.
 
-use super::docparams;
-use super::equations;
 use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
 use super::sanitize;
@@ -67,11 +63,6 @@ pub enum Issue {
     /// Elements latexml marked `ltx_ERROR` (an undefined macro shows as its
     /// raw TeX), grouped by macro name with the spots each one owns.
     Undefined(Vec<UndefinedMacro>),
-    /// The live equations and the sidecar disagree: their results show `?`.
-    Equations(String),
-    /// The article's document params and the sidecar disagree: those
-    /// values stay as the converter wrote them.
-    Params(String),
 }
 
 /// One undefined macro and how many article spots show its raw TeX.
@@ -131,8 +122,8 @@ pub struct Input<'a> {
     /// project. A figure outside it becomes a placeholder; it is never widened.
     pub root: &'a Path,
     pub mode: figures::Mode,
-    /// The compiled paper: its widgets, live equations, document params and
-    /// `\graphicspath` entries (relative to `root`).
+    /// The compiled paper: its widgets and `\graphicspath` entries
+    /// (relative to `root`).
     pub paper: &'a crate::widgets::Paper,
     pub mounts: &'a [Mount<'a>],
     /// Where the contents list goes, if anywhere.
@@ -277,22 +268,6 @@ pub fn build(input: Input) -> Result<Article, String> {
         .iter()
         .filter(|m| !placed.contains(m.id))
         .collect();
-
-    // Live equations and document params: the values the PDF typeset.
-    html = match equations::apply(&html, &input.paper.equations) {
-        Ok(html) => html,
-        Err((html, why)) => {
-            issues.push(Issue::Equations(why));
-            html
-        }
-    };
-    html = match docparams::apply(&html, &input.paper.params) {
-        Ok(html) => html,
-        Err((html, why)) => {
-            issues.push(Issue::Params(why));
-            html
-        }
-    };
 
     let (post, undefined) = post_process(&html, &unplaced, input.contents, input.pdf_link);
     if !undefined.is_empty() {

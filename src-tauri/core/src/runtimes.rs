@@ -37,9 +37,8 @@ pub const KIT_MODULES: &[&str] = &[
 /// Option keys no runtime may declare: `\interactiveruntime`'s own
 /// arguments and the sidecar's `sources` and `primary`. Every other key
 /// belongs to the runtime that declares it.
-pub const MACRO_KEYS: [&str; 11] = [
+pub const MACRO_KEYS: [&str; 10] = [
     "runtime", "poster", "height", "width", "id", "alt", "sources", "primary", "inline", "plate",
-    "bind",
 ];
 /// Option keys the macro records for the exporter (a remote role's url and
 /// digest): no runtime may declare them either.
@@ -295,8 +294,7 @@ pub struct Kit {
     pub modules: Vec<String>,
 }
 
-/// A value the widget owns and draws its own control for,
-/// private unless the document exports it under a document name.
+/// A value the widget draws its own control for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ParamSpec {
@@ -346,18 +344,8 @@ pub enum SelectionKind {
     Interval,
 }
 
-impl SelectionKind {
-    pub fn word(self) -> &'static str {
-        match self {
-            SelectionKind::Keys => "keys",
-            SelectionKind::Interval => "interval",
-        }
-    }
-}
-
-/// A selection the widget reads and sets (a brush, a picked
-/// set of points), shared under a document name with every widget that
-/// binds the same name. Any of them may set it; none owns it.
+/// A selection the widget's own controls make (a brush, a picked set of
+/// points).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SelectionSpec {

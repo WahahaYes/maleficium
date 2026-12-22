@@ -2081,7 +2081,7 @@ fn describe_reports_every_cluster_and_action() {
     let docs = rt.docs.expect("runtime_read docs");
     assert!(docs.starts_with("# Custom widget runtimes"));
     for part in [
-        "### Document params (protocol 2)",
+        "## Bridge messages",
         "## Extending a built-in",
         "# m-kit modules",
         "# Worked examples",
@@ -2094,7 +2094,7 @@ fn describe_reports_every_cluster_and_action() {
     let w = describe("widget", None).unwrap().0;
     let docs = w.docs.expect("widget docs");
     assert!(docs.starts_with("# Interactive papers"));
-    assert!(docs.contains("## Document params"));
+    assert!(docs.contains("## Posters"));
     assert!(w.hints.iter().any(|h| h.contains("describe runtime_read")));
     assert!(describe("paper", None).unwrap().0.docs.is_none());
     // Every grouped action validates and carries its calling rules.
