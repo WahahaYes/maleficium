@@ -199,9 +199,6 @@ fn engine_beside_exe() -> Option<PathBuf> {
 pub struct CoreConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
-    /// The app binary, run as the poster child (`--render-posters`); none
-    /// leaves auto-posters as placeholders.
-    pub poster_exe: Option<PathBuf>,
 }
 
 /// Session state one adapter owns: granted roots, compile jobs, live
@@ -217,7 +214,6 @@ impl Default for Core {
         Self::new(CoreConfig {
             dirs: Dirs::scratch(),
             engine: EngineCfg::from_env(),
-            poster_exe: None,
         })
     }
 }
@@ -229,7 +225,6 @@ impl Core {
         Self::new(CoreConfig {
             dirs,
             engine: EngineCfg::from_env(),
-            poster_exe: None,
         })
     }
 }
@@ -252,15 +247,14 @@ struct State {
 
 impl Core {
     /// A session over `config`. Records the [`proc::Identity`] of this
-    /// executable, the engine and the poster child, and puts its check into
-    /// the engine config, which every child spawn runs first.
+    /// executable and the engine, and puts its check into the engine config,
+    /// which every child spawn runs first.
     pub fn new(mut config: CoreConfig) -> Self {
         let exe = std::env::current_exe().ok();
         let files: Vec<&Path> = exe
             .as_deref()
             .into_iter()
             .chain(config.engine.exe.as_deref())
-            .chain(config.poster_exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
         config.engine.precheck = Some(Arc::new(move || identity.changed()));
@@ -325,9 +319,6 @@ impl Core {
     }
     pub(crate) fn approvals(&self) -> &widget_approval::Store {
         &self.0.approvals
-    }
-    pub fn poster_exe(&self) -> Option<&Path> {
-        self.0.config.poster_exe.as_deref()
     }
     /// The converter exports use instead of the bundled engine: tests
     /// install one that needs no engine.

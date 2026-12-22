@@ -20,11 +20,10 @@ use maleficium_structure::{
     CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
 };
 
-use maleficium_events::{Actor, BusEvent, CompileFailure, CompileLine};
+use maleficium_events::{Actor, CompileFailure, CompileLine};
 
 use super::engine;
 use crate::bundle::{BundleExported, Export};
-use crate::papers::{self, PapersNotes, Pass, Rerun};
 use crate::proc::CancelToken;
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 
@@ -71,11 +70,10 @@ pub struct CompileOutcome {
     /// The dependency the run lacked, when that is why it failed (or the
     /// bundle changed under a clean run).
     pub missing: Option<MissingDependency>,
-    /// The structure and papers diagnostics read after the compile.
+    /// The structure and widget diagnostics read after the compile.
     pub diagnostics: Vec<Diagnostic>,
     /// The pdf's absolute path, on success.
     pub pdf_path: Option<String>,
-    pub papers: PapersNotes,
 }
 
 impl CompileOutcome {
@@ -100,7 +98,6 @@ impl CompileOutcome {
             missing: None,
             diagnostics: Vec::new(),
             pdf_path: None,
-            papers: PapersNotes::default(),
         }
     }
 }
@@ -304,8 +301,8 @@ struct Job {
     /// The main file it compiles or exports (root-relative).
     main: Utf8UnixPathBuf,
     actor: Actor,
-    /// Fired by cancel: the running engine, poster or convert child is
-    /// killed, and no later run spawns.
+    /// Fired by cancel: the running engine or convert child is killed, and
+    /// no later run spawns.
     cancel: CancelToken,
     /// When the job was started (queued: when it left the queue).
     started_at: SystemTime,
@@ -507,8 +504,7 @@ fn status(text: String) -> CompileLine {
     }
 }
 
-/// A compile that never spawned: a cancel in a poster phase (or before the
-/// first run) ends here instead of in the engine.
+/// A cancelled compile: it keeps none of its lines.
 fn cancelled_compile() -> engine::Compiled {
     engine::Compiled {
         status: JobStatus::Cancelled,
@@ -522,8 +518,8 @@ fn settle(out: &super::MainOutputs, c: &engine::Compiled) {
     super::write_engine_log(&super::log_file(&out.outdir, &out.main_file), &c.texts());
 }
 
-/// The outcome of the engine's last run, before diagnostics and notes: the
-/// pdf on success, otherwise why there is none.
+/// The outcome of the engine's run, before diagnostics: the pdf on success,
+/// otherwise why there is none.
 fn outcome_of(
     out: &super::MainOutputs,
     compiled: Result<&engine::Compiled, String>,
@@ -563,15 +559,11 @@ fn outcome_of(
                 .to_string_lossy()
                 .into_owned()
         }),
-        papers: PapersNotes::default(),
     }
 }
 
-/// The one compile sequence: posters before the first engine run, the
-/// engine, posters again after a success and at most one rerun when they
-/// changed what the pdf shows, the engine log kept, the papers' notes after
-/// a final success, and diagnostics after every compile. A cancel stops it
-/// at the next step and spawns nothing after; papers calls never fail it.
+/// The one compile sequence: the engine, its log kept, and diagnostics after
+/// every compile.
 fn sequence(
     cx: &Core,
     root_id: &str,
@@ -581,60 +573,18 @@ fn sequence(
     timeout_secs: u64,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> CompileOutcome {
-    let off = || cancel.is_cancelled();
-    let engine = |on_line: &mut dyn FnMut(&CompileLine)| {
-        engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line)
-    };
-    if !off() {
-        papers::prepare(cx, root_id, main_rel, Pass::BeforeFirst, cancel, &mut |t| {
-            on_line(&status(t))
-        });
-    }
-    let mut compiled = if off() {
-        Ok(cancelled_compile())
-    } else {
-        engine(on_line)
-    };
-    let mut no_posters = Vec::new();
-    if matches!(&compiled, Ok(c) if c.status == JobStatus::Success) && !off() {
-        let p = papers::prepare(
-            cx,
-            root_id,
-            main_rel,
-            Pass::AfterSuccess,
-            cancel,
-            &mut |t| on_line(&status(t)),
-        );
-        no_posters = p.no_posters;
-        if p.rerun == Rerun::Yes && !off() {
-            compiled = engine(on_line);
-        }
-    }
-    if off() {
+    let mut compiled = engine::compile(out, cx.dirs(), cx.engine(), cancel, timeout_secs, on_line);
+    if cancel.is_cancelled() {
         compiled = Ok(cancelled_compile());
     }
     if let Ok(c) = &compiled {
         settle(out, c);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
-    // One read of the paper for its notes and its diagnostics. One that does
-    // not read has no notes, and the widget list reports why.
+    // A paper that does not read is no diagnostic: the widget list says why.
     let paper = crate::widgets::read(cx, root_id, main_rel).ok();
-    if outcome.status == JobStatus::Success {
-        outcome.papers = PapersNotes {
-            approvals: paper
-                .as_ref()
-                .map(|p| papers::finished(cx, root_id, main_rel, p, &mut |t| on_line(&status(t))))
-                .unwrap_or_default(),
-        };
-    }
     match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX, paper.as_ref()) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
-        Err(e) => on_line(&status(format!("diagnostics: {e}"))),
-    }
-    // The widgets the last poster pass left with a placeholder warn.
-    match crate::structure::placed(cx, root_id, main_rel, paper.as_ref(), no_posters) {
-        Ok(d) => outcome.diagnostics.extend(d),
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     outcome
@@ -820,20 +770,15 @@ fn run_task(
         ..
     } = run;
     match task {
-        Task::Compile { out, timeout_secs } => {
-            let outcome = locked(cx, root_id, main, out, cancel, *timeout_secs, on_line);
-            // The log carries the approval requests, as the run's actor.
-            let requests: Vec<BusEvent> = outcome
-                .papers
-                .approvals
-                .iter()
-                .map(|r| crate::widget_approval::approval_required_event(root_id, r, *actor))
-                .collect();
-            if let Err(e) = crate::eventlog::append(cx, &requests) {
-                eprintln!("approval request not logged: {e}");
-            }
-            JobOutcome::Compile(outcome)
-        }
+        Task::Compile { out, timeout_secs } => JobOutcome::Compile(locked(
+            cx,
+            root_id,
+            main,
+            out,
+            cancel,
+            *timeout_secs,
+            on_line,
+        )),
         Task::Export(export) => {
             let r = export.run(cx, root_id, main, cancel);
             // A window logs its own exports.
@@ -975,8 +920,8 @@ pub fn poll(cx: &Core, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord
 }
 
 /// Cancel a job, for every caller polling it: the worker kills the
-/// running engine, poster renderer or converter and spawns nothing after. A settled
-/// job has "nothing to cancel".
+/// running engine or converter and spawns nothing after. A settled job has
+/// "nothing to cancel".
 pub fn cancel(cx: &Core, job: &str) -> Result<(), String> {
     let mut reg = cx.jobs().reg();
     if reg.job(job)?.outcome.is_some() {
@@ -1122,52 +1067,6 @@ mod tests {
         shutdown(&Core::default());
     }
 
-    const POSTER_PDF: &[u8] = include_bytes!("../testdata/interactive/main.pdf");
-    const POSTER_SIDECAR: &str = include_str!("../testdata/interactive/main.mfw");
-    const POSTER_GLB: &[u8] = include_bytes!("../../../e2e/fixtures/interactive/models/mesh.glb");
-    const POSTER_SPEC: &[u8] =
-        include_bytes!("../../../e2e/fixtures/interactive/charts/ablation.vl.json");
-
-    /// The fixture sidecar with the model's and the chart's own posters
-    /// dropped, so the poster cache provides them.
-    fn auto_sidecar() -> String {
-        POSTER_SIDECAR
-            .replace("|figures/mesh.png|", "||")
-            .replace("|figures/chart.png|", "||")
-    }
-
-    /// A project whose last compile left the model and the chart without
-    /// posters, so the next compile's poster phase renders them; the fake
-    /// engine plays `script`. Returns the root id, the root and the outputs.
-    fn poster_project(
-        cx: &Core,
-        name: &str,
-        script: &str,
-    ) -> (String, std::path::PathBuf, super::super::MainOutputs) {
-        let dir = crate::test_scratch::dir(&format!("cancel-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        for (rel, bytes) in [
-            ("main.tex", &b"x"[..]),
-            ("models/mesh.glb", POSTER_GLB),
-            ("charts/ablation.vl.json", POSTER_SPEC),
-            ("widgets/demo/index.html", b"<p>hi</p>"),
-            ("fake-engine.jsonl", script.as_bytes()),
-        ] {
-            let p = dir.join(rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, bytes).unwrap();
-        }
-        let root = dunce::canonicalize(&dir).unwrap();
-        let id = format!("cancel-{name}");
-        crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
-        let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-        let _ = std::fs::remove_dir_all(&o.outdir);
-        std::fs::create_dir_all(&o.outdir).unwrap();
-        std::fs::write(o.outdir.join(&o.pdf_name), POSTER_PDF).unwrap();
-        std::fs::write(o.outdir.join("main.mfw"), auto_sidecar()).unwrap();
-        (id, root, o)
-    }
-
     /// How many times the fake engine ran `sub`.
     fn runs(root: &std::path::Path, sub: &str) -> usize {
         std::fs::read_to_string(root.join(format!("fake-engine.count-{sub}")))
@@ -1205,141 +1104,6 @@ mod tests {
         poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
     }
 
-    /// A cancel in the poster phase is accepted and runs no engine: the job
-    /// settles cancelled, and the fake engine never counted a run.
-    #[test]
-    fn cancel_in_the_poster_window_runs_no_engine() {
-        let cx = &fake_core();
-        let (id, root, _) = poster_project(
-            cx,
-            "window",
-            "{\"compile\": [{\"exit\": 0}]}\n{\"render-posters\": [{\"hang\": \"pipes-open\"}]}",
-        );
-        let t0 = std::time::Instant::now();
-        let job = run(cx, &id, 60).job;
-        // The poster child (the fake, hanging) has started.
-        let started = root.join("fake-engine.count-render-posters");
-        while !started.exists() && t0.elapsed() < std::time::Duration::from_secs(30) {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(started.exists(), "the worker reached its poster phase");
-        cancel(cx, &job).unwrap();
-        let rec = poll_until(cx, &job, |_| false).compiled();
-        assert_eq!(rec.status, JobStatus::Cancelled, "{rec:?}");
-        assert!(rec.pdf_path.is_none());
-        assert_eq!(rec.message, "compile cancelled");
-        assert_eq!(runs(&root, "compile"), 0);
-        assert!(
-            t0.elapsed() < std::time::Duration::from_secs(30),
-            "the poster phase stopped on the cancel, not on its budget"
-        );
-        // Settled: a second cancel keeps the old answer.
-        assert_eq!(
-            cancel(cx, &job).unwrap_err(),
-            String::from("nothing to cancel")
-        );
-    }
-
-    /// The engine run writes `next.mfw` (beside the script) as its sidecar.
-    const WRITES_NEXT: &str = concat!(
-        r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "copy": "next.mfw"}}]}"#,
-        "\n",
-        r#"{"render-posters": [{"render": true}]}"#,
-    );
-
-    /// Poster passes over the project's current sidecar, as a compile's
-    /// first pass runs them, so the cache holds what they render.
-    fn warm(cx: &Core, id: &str) {
-        crate::papers::prepare(
-            cx,
-            id,
-            Utf8UnixPath::new("main.tex"),
-            Pass::BeforeFirst,
-            &CancelToken::new(),
-            &mut |_| {},
-        );
-    }
-
-    /// A run whose widget list changes the poster map, with nothing to
-    /// render, runs the engine again; a compile that changes nothing runs
-    /// it once.
-    #[test]
-    fn a_changed_poster_map_reruns_the_engine_once() {
-        let cx = &fake_core();
-        let (id, root, _) = poster_project(cx, "map-change", WRITES_NEXT);
-        warm(cx, &id);
-        assert_eq!(runs(&root, "render-posters"), 1);
-        // The edit gives the chart its own poster: its map entry goes.
-        let next = POSTER_SIDECAR.replace("|figures/mesh.png|", "||");
-        std::fs::write(root.join("next.mfw"), next).unwrap();
-        let rec = compile(cx, &id).compiled();
-        assert_eq!(rec.status, JobStatus::Success, "{rec:?}");
-        assert_eq!(runs(&root, "compile"), 2, "the map changed: one rerun");
-        assert_eq!(runs(&root, "render-posters"), 1, "nothing rendered");
-        assert_eq!(compile(cx, &id).status(), JobStatus::Success);
-        assert_eq!(runs(&root, "compile"), 3, "nothing changed: no rerun");
-    }
-
-    /// A widget edited back to a state whose poster is still cached renders
-    /// nothing, but its map entry moves to that key: the engine runs again
-    /// so the pdf shows it.
-    #[test]
-    fn a_cached_poster_under_a_new_key_reruns_the_engine() {
-        let cx = &fake_core();
-        let (id, root, o) = poster_project(cx, "cached-key", WRITES_NEXT);
-        let short =
-            auto_sidecar().replace("|height=142.26378pt|Ablation", "|height=100pt|Ablation");
-        std::fs::write(o.outdir.join("main.mfw"), &short).unwrap();
-        warm(cx, &id);
-        std::fs::write(o.outdir.join("main.mfw"), auto_sidecar()).unwrap();
-        warm(cx, &id);
-        assert_eq!(runs(&root, "render-posters"), 2, "both chart states cached");
-        std::fs::write(root.join("next.mfw"), &short).unwrap();
-        let rec = compile(cx, &id);
-        let outcome = rec.clone().compiled();
-        assert_eq!(outcome.status, JobStatus::Success, "{:?}", rec.lines);
-        assert_eq!(runs(&root, "render-posters"), 2, "nothing rendered");
-        assert_eq!(
-            runs(&root, "compile"),
-            2,
-            "the chart's key moved: one rerun"
-        );
-        assert!(
-            !outcome
-                .diagnostics
-                .iter()
-                .any(|d| d.message.contains("has no poster")),
-            "every poster exists: no placeholder warns {:?}",
-            outcome.diagnostics
-        );
-    }
-
-    /// A poster that fails to render leaves the compile green and warns on
-    /// its widget that the PDF shows a placeholder.
-    #[test]
-    fn a_poster_that_fails_to_render_warns_on_its_widget() {
-        let cx = &fake_core();
-        let script = concat!(
-            r#"{"compile": [{"write": {"path": "{outdir}/main.mfw", "copy": "next.mfw"}}]}"#,
-            "\n",
-            r#"{"render-posters": [{"error": "boom"}, {"error": "boom"}]}"#,
-        );
-        let (id, root, _) = poster_project(cx, "no-poster", script);
-        std::fs::write(root.join("next.mfw"), auto_sidecar()).unwrap();
-        let outcome = compile(cx, &id).compiled();
-        assert_eq!(outcome.status, JobStatus::Success, "{outcome:?}");
-        let warned: Vec<&str> = outcome
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == maleficium_structure::Severity::Warning)
-            .map(|d| d.message.as_str())
-            .collect();
-        for w in ["fig-mesh", "fig-chart"] {
-            let want = format!("widget {w} has no poster: boom; the PDF shows a placeholder");
-            assert!(warned.contains(&want.as_str()), "{warned:?}");
-        }
-    }
-
     /// A core whose engine is the fake: each project's `fake-engine.jsonl`
     /// scripts it.
     fn fake_core() -> Core {
@@ -1354,7 +1118,6 @@ mod tests {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
             },
-            poster_exe: Some(crate::testing::fake_engine()),
         })
     }
 
@@ -1512,6 +1275,7 @@ mod tests {
             "{:?}",
             t0.elapsed()
         );
+        assert_eq!(cancel(cx, &job).unwrap_err(), "nothing to cancel");
     }
 
     /// Holds the outputs flock of `main.tex` of `id`, as a compile in

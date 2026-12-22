@@ -48,33 +48,25 @@ fn run(
 }
 
 #[test]
-fn a_run_streams_both_pipes_feeds_stdin_and_reports_the_exit() {
+fn a_run_streams_both_pipes_and_reports_the_exit() {
     let dir = scratch("stream");
-    let mut spec = spec(
+    let spec = spec(
         &dir,
         Path::new(FAKE),
-        r#"[{"out": "one"}, {"err": "two"}, {"error": "no poster"}, {"exit": 3}]"#,
+        r#"[{"out": "one"}, {"err": "two"}, {"exit": 3}]"#,
     );
-    spec.stdin = Some(b"{\"widget\": \"w\"}\n".to_vec());
-    let (ended, lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
+    let (ended, mut lines) = run(&spec, Duration::from_secs(20), &CancelToken::new());
     let Ended::Exited(status) = ended else {
         panic!("{ended:?}");
     };
     assert_eq!(status.code(), Some(3));
-    let on = |stream| -> Vec<&str> {
-        lines
-            .iter()
-            .filter(|(s, _)| *s == stream)
-            .map(|(_, l)| l.as_str())
-            .collect()
-    };
-    assert_eq!(on(Stream::Stderr), ["two"]);
-    let out = on(Stream::Stdout);
-    assert_eq!(out[0], "one");
-    let answer: serde_json::Value = serde_json::from_str(out[1]).unwrap();
+    lines.sort_by_key(|(s, _)| *s == Stream::Stderr);
     assert_eq!(
-        answer,
-        serde_json::json!({"widget": "w", "error": {"cause": "crashed", "message": "no poster"}})
+        lines,
+        [
+            (Stream::Stdout, "one".to_string()),
+            (Stream::Stderr, "two".to_string())
+        ]
     );
 }
 

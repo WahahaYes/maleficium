@@ -417,7 +417,6 @@ mod tests {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
             },
-            poster_exe: None,
         });
         let paper = work(name);
         std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::widgets::{WidgetOption, WidgetRect, WidgetType};
+use crate::widgets::{WidgetOption, WidgetType};
 use serde_json::json;
 use typed_path::Utf8UnixPathBuf;
 
@@ -871,15 +871,10 @@ fn widget(sources: &[(&str, &str)], options: &[(&str, &str)]) -> Widget {
             })
             .collect(),
         alt: "a".into(),
-        page: 1,
-        rect: WidgetRect {
-            x0: 0.0,
-            y0: 0.0,
-            x1: 1.0,
-            y1: 1.0,
-        },
+        width: 1.0,
+        height: 1.0,
+        line_width: 1.0,
         plate: None,
-        line_width: None,
         at: None,
         lost_poster: None,
     }

@@ -268,7 +268,6 @@ impl Maleficium {
                         log: log.unwrap_or_default(),
                         missing: c.and_then(|c| c.missing.clone()),
                         diagnostics: c.map(|c| c.diagnostics.clone()).unwrap_or_default(),
-                        papers: c.map(|c| c.papers.clone()),
                         bundle,
                         lines: r.lines,
                         progress: r.progress,

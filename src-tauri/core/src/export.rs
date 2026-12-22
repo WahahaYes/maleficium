@@ -76,37 +76,8 @@ pub fn export_pdf(
     })
 }
 
-/// The poster cache files of one `.maleficium` folder: its README, the
-/// posters and the maps (what the package reads), never links.
-fn cache_files(root: &Path, rel: &Utf8UnixPath, out: &mut Vec<String>) {
-    use crate::widgets::poster::cache::POSTERS_DIR;
-    let dir = root.join(rel.as_str());
-    if std::fs::symlink_metadata(dir.join("README.md")).is_ok_and(|m| m.file_type().is_file()) {
-        out.push(rel.join("README.md").into_string());
-    }
-    let posters = rel.join(POSTERS_DIR);
-    let posters_dir = root.join(posters.as_str());
-    if !std::fs::symlink_metadata(&posters_dir).is_ok_and(|m| m.file_type().is_dir()) {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(&posters_dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let Some(name) = e.file_name().to_str().map(str::to_string) else {
-            continue;
-        };
-        if e.file_type().is_ok_and(|t| t.is_file())
-            && (name.ends_with(".png") || name.ends_with(".map"))
-        {
-            out.push(posters.join(&name).into_string());
-        }
-    }
-}
-
-/// Walks the sources; `with_cache` adds each folder's poster cache, so a
-/// paper exported with it compiles with its posters without the app.
-pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>, String> {
+/// Every file of the project but hidden names and their folders.
+pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut stack = vec![Utf8UnixPathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -119,9 +90,6 @@ pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>,
             let Ok(ft) = entry.file_type() else { continue };
             let child = rel.join(name);
             if super::is_hidden_name(name) {
-                if with_cache && ft.is_dir() && name == crate::widgets::poster::cache::CACHE_DIR {
-                    cache_files(root, &child, &mut out);
-                }
                 continue;
             }
             if ft.is_dir() {
@@ -135,12 +103,11 @@ pub(crate) fn walk_sources(root: &Path, with_cache: bool) -> Result<Vec<String>,
     Ok(out)
 }
 
-/// Zip the project's sources (uncompressed) to `dest`, poster caches
-/// included.
+/// Zip the project's sources (uncompressed) to `dest`.
 pub fn export_zip(cx: &Core, root_id: &str, dest: &str) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let out = destination(cx.dirs(), &root, dest)?;
-    let files = walk_sources(&root, true)?;
+    let files = walk_sources(&root)?;
     let mut entries = Vec::with_capacity(files.len());
     for rel in &files {
         let data = std::fs::read(root.join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?;
@@ -285,44 +252,6 @@ mod tests {
                 .contains("inside the project")
         );
         assert!(export_zip(cx, &id, "relative.zip").is_err());
-        let _ = std::fs::remove_file(out);
-    }
-
-    #[test]
-    fn zip_carries_the_poster_cache_but_nothing_else_hidden() {
-        let cx = &Core::default();
-        let (id, root) = project(cx, "zip-cache");
-        let key = "a".repeat(64);
-        for rel in [
-            ".maleficium/README.md".to_string(),
-            format!(".maleficium/posters/{key}.png"),
-            ".maleficium/posters/main.map".to_string(),
-            ".maleficium/notes.txt".to_string(),
-            format!("ch/.maleficium/posters/{key}.png"),
-        ] {
-            let p = root.join(&rel);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, "x").unwrap();
-        }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(
-            root.join("main.tex"),
-            root.join(".maleficium/posters/link.png"),
-        )
-        .unwrap();
-        let out = crate::test_scratch::dir("export-cache.zip");
-        let e = export_zip(cx, &id, &out.to_string_lossy()).unwrap();
-        assert_eq!(
-            e.files,
-            vec![
-                ".maleficium/README.md".to_string(),
-                format!(".maleficium/posters/{key}.png"),
-                ".maleficium/posters/main.map".to_string(),
-                format!("ch/.maleficium/posters/{key}.png"),
-                "ch/a.tex".to_string(),
-                "main.tex".to_string(),
-            ]
-        );
         let _ = std::fs::remove_file(out);
     }
 

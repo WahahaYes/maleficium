@@ -102,10 +102,11 @@ pub struct FigureWarning {
     pub reason: FigureReason,
 }
 
-#[derive(Debug)]
 pub struct Embedded {
     pub html: String,
     pub warnings: Vec<FigureWarning>,
+    /// Embeds more files the same way.
+    pub figures: Figures,
 }
 
 /// Rewrites every `ltx_graphics` image of `html`. Fails only when the root is
@@ -126,7 +127,7 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
         }
         Mode::SingleFile => None,
     };
-    let mut run = Run {
+    let mut figures = Figures {
         root,
         bases,
         figures_dir,
@@ -151,7 +152,7 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
             .map(|(_, v)| unescape(v));
         let replacement = match &graphic {
             None => Err(FigureReason::NoSource),
-            Some(g) => run.figure(g),
+            Some(g) => figures.figure(g),
         };
         match replacement {
             Ok(src) => out.push_str(&image_tag(&attrs, &src)),
@@ -166,6 +167,7 @@ pub fn embed(html: &str, root: &Path, mode: &Mode, opts: &Options) -> Result<Emb
     Ok(Embedded {
         html: out,
         warnings,
+        figures,
     })
 }
 
@@ -175,7 +177,8 @@ struct Embedding {
     src: String,
 }
 
-struct Run {
+/// The figure files embedded so far.
+pub struct Figures {
     root: PathBuf,
     bases: Vec<String>,
     figures_dir: Option<PathBuf>,
@@ -184,8 +187,10 @@ struct Run {
     cache: HashMap<PathBuf, Result<std::rc::Rc<Embedding>, FigureReason>>,
 }
 
-impl Run {
-    fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
+impl Figures {
+    /// The `src` of the file `graphic` names, as `\includegraphics` would
+    /// find it.
+    pub fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
         check_reference(graphic)?;
         let path = self.resolve(graphic)?;
         let emb = match self.cache.get(&path) {

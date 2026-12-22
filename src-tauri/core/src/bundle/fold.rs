@@ -106,7 +106,7 @@ pub fn with_policy(html: &str, policy: &str) -> String {
 /// load and every message (the host's `init` and `theme`), and on timers,
 /// not animation frames: Chromium holds animation frames and resize
 /// observations in an off-screen cross-origin frame, which left widgets
-/// below the fold at the poster's shape until scrolled to, and the page
+/// below the fold at the recorded shape until scrolled to, and the page
 /// jumping then. The root element's box is measured, not `scrollHeight`:
 /// a document that fills its frame (`height: 100%`) reports the frame's own
 /// height and never grows it.

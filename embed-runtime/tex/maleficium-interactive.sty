@@ -2,24 +2,14 @@
 % Copyright 2026 Ethan Wilson. Licensed under MIT-0 (MIT No Attribution):
 % see LICENSE in the embed-runtime folder of the Maleficium sources.
 %
-% Each macro typesets a poster at the requested size, emits a named PDF
-% annotation (/NM (mfw:<id>)) over the poster box, and records the widget in the \jobname.mfw sidecar the compile leaves in
-% the outdir. Needs the XeTeX engine (xdvipdfmx specials).
+% Each macro typesets the widget's poster at the requested size and records
+% the widget in the \jobname.mfw sidecar the compile leaves in the outdir.
 %
-% Posters: poster= is the document's own and always wins, so it stands in
-% for the widget: leave it out for a model, chart or custom-runtime widget
-% (an html folder is one), whose real render the pdf then shows, and keep it
-% for a figure you drew by hand. A video needs poster= or at= (the frame at
-% that many seconds is its poster). Model, chart, custom-runtime and at=
-% video widgets may leave it out: Maleficium then renders one (a
-% custom-runtime widget's only once the user approved its runtime, from the
-% runtime's own proposal or, for an html folder, its page)
-% into the project's .maleficium/posters/ folder and lists it in
-% .maleficium/posters/ \jobname.map, which this package reads. A widget uses
-% its listed poster only while its recorded runtime, sources and options
-% match the list; otherwise, or with no list (another LaTeX setup), it
-% shows a placeholder box of the same size. A box without width= is 4:3,
-% or a model's size= aspect, so the poster replacing it keeps the layout.
+% Posters: poster= names a PDF, PNG or JPEG file of the project. It is the
+% widget in the PDF, and in the reader until the widget runs. Without one, or
+% when the file is missing or in another format, a placeholder box of the
+% same size stands in and the app warns on the widget's line. A box without
+% width= is 4:3. A table typesets its rows, whatever its poster=.
 %
 % Usage:
 %   \maleficiumtheme{house}                    % optional; house is default
@@ -31,26 +21,21 @@
 %   \maleficiumlanguage{en}                    % optional: the reader page's language tag
 %   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
 %   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, height=6cm]{models/mesh.glb}
-%   \interactiveruntime[runtime=model@1, height=6cm, alt={...}]{models/mesh.glb}  % auto-poster
-%   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, size=800x600,
-%     background=ffffff, camera={pos=0,1,3 target=0,0,0 up=0,1,0}]{models/mesh.glb}
 %   \interactiveruntime[runtime=video@1, poster=figures/clip.png,
 %     remote=https://cdn.example.org/clip.mp4, sha256=<hex>]{media/clip.mp4}
 %   \interactiveruntime[runtime=video@1, poster=figures/clip.png, loop=true, muted=true]{media/clip.mp4}
-%   \interactiveruntime[runtime=video@1, at=2.5, alt={...}]{media/clip.mp4}  % frame at 2.5 s
+%   \interactiveruntime[runtime=video@1, poster=figures/clip.png, at=2.5]{media/clip.mp4}  % starts at 2.5 s
 %   \interactiveruntime[runtime=table@1, pdfrows=10]{data/results.csv}
 %   \interactiveruntime[runtime=table@1, sort={score desc}, columns={name;score}, maxrows=20]{data/results.csv}
-%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, scale=2]{charts/ablation.vl.json}
-%   \interactiveruntime[runtime=chart@1, alt={...},
+%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf]{charts/ablation.vl.json}
+%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, alt={...},
 %     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
 %   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}  % runtime html:widgets/demo
-%   \interactive[height=6cm, alt={...},
+%   \interactive[poster=figures/talk.png, height=6cm, alt={...},
 %     resourcedomains=https://cdn.example.org]{widgets/talk/}
 %   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
-%   \interactiveruntime[runtime=stl-viewer@1,  % no poster=: the runtime proposes one
-%     alt={...}]{models/part.stl}
-%   \interactiveruntime[runtime=lag-readout@1, alt={...}]{}  % a runtime with no sources
+%   \interactiveruntime[runtime=lag-readout@1, poster=figures/lag.pdf, alt={...}]{}  % a runtime with no sources
 %
 % Sidecar line (pipe-separated, one per widget):
 %   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
@@ -63,11 +48,18 @@
 % empty main argument, {}, records no primary: a runtime with no sources.
 % Recorded values never contain |, # or braces; dimensions ride as pt.
 %
+% After each widget line, more about that widget:
+%   size|<id>|<width>|<height>|<linewidth>   the typeset box, and the line it sits in
+%   at|<id>|<line>|<file>                    where its macro ends
+%   noposter|<id>|<missing|format>|<path>    a poster= that cannot be shown, and why
+%   plate|<id>|<#RRGGBB>                     its plate=
+%   float|<id>|<label>|<figure>              its float's \label, when it came later
+%
 % Theme lines (written at the end of the document, see "theme" below):
 %   theme|light|<token>|<value>   every token of the reader and the widgets
 %   theme|dark|<token>|<value>    the tokens that change in dark mode
 % The values are CSS (a #rrggbb colour, a font-family list, a length);
-% the exporter, the reader and the poster renderer read them from here.
+% the exporter and the reader read them from here.
 %
 % Reader and head lines (also written at the end of the document):
 %   reader|contents|<left|margin|top|inline|off>
@@ -82,31 +74,24 @@
 % HTML img alt); a widget without one compiles with a warning and an empty
 % alt, as the exporter cannot read caption text back.
 %
-% Poster parameters say what the app's rendered poster shows and where a
-% live view starts: camera= (braced: 16 numbers of a column-major
-% camera-to-world matrix, or pos=x,y,z target=x,y,z up=x,y,z), size=WxH in
-% pixels, background= (transparent or a hex colour without #, e.g. ffffff).
-% scale= (poster pixels per CSS pixel). They mean the same for every runtime
-% that declares them (model takes the first three, chart and plotly scale).
-% Video: at= (seconds into the video: the live view starts there and the
-% poster is that frame).
-%
 % Runtime options: each built-in runtime also takes the options it
 % declares in runtime.json beyond the keys above, recorded as written for the
 % app to check and type (see \mfw@bi@options). Video: loop= and muted= (true
-% or false). Table: sort= (a column, then asc or desc), filter=, columns= and
-% format= (lists separated by ;, since a recorded value holds no comma) and
-% maxrows=. Any other key is an error.
+% or false) and at= (seconds into the video where the view starts). Table:
+% sort= (a column, then asc or desc), filter=, columns= and format= (lists
+% separated by ;, since a recorded value holds no comma) and maxrows=. Any
+% other key is an error.
 %
 % Origins (html folders only): framedomains= and resourcedomains= name the
 % https origins the folder may frame or load from, separated by spaces
 % (commas are recorded as spaces), as its widget.json csp.frameDomains and
 % csp.resourceDomains do; the two are joined into the html:<folder>
-% runtime's origins, and the user approves them with the runtime. The camera's commas are recorded as spaces; the app checks
-% the numbers. The float's \caption\label may come before or after the
-% widget (image then caption is the usual order): a widget placed first gets
-% its label and figure number when the \label arrives. Outside any float they
-% stay empty rather than stale.
+% runtime's origins, and the user approves them with the runtime.
+%
+% The float's \caption\label may come before or after the widget (image then
+% caption is the usual order): a widget placed first gets its label and figure
+% number when the \label arrives. Outside any float they stay empty rather
+% than stale.
 
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{maleficium-interactive}[2026/10/01 Maleficium interactive widgets]
@@ -151,16 +136,6 @@
 \newif\ifmfw@sidecar@open
 \newsavebox{\mfw@box}
 
-% -- poster map ----------------------------------------------------------------
-% Written by the app: \mfw@postermap{<id>}{<runtime>|<sources>|<options>}{<sha256>}
-% per widget whose rendered poster exists. The record is kept as a string
-% with space runs folded, the same form \mfw@makekey gives the widget's own.
-\newcommand{\mfw@postermap}[3]{%
-  \mfw@foldspaces{#2}%
-  \expandafter\xdef\csname mfw@pm@r@#1\endcsname{\mfw@folded}%
-  \expandafter\xdef\csname mfw@pm@k@#1\endcsname{\detokenize{#3}}%
-}
-
 % -- keys --------------------------------------------------------------------
 \define@key{mfw}{poster}{\def\mfw@poster{#1}}
 \define@key{mfw}{height}{\def\mfw@height{#1}}
@@ -172,11 +147,6 @@
 \define@key{mfw}{sha256}{\def\mfw@sha{#1}}
 \define@key{mfw}{data}{\def\mfw@data{#1}}
 \define@key{mfw}{alt}{\def\mfw@alt{#1}}
-\define@key{mfw}{camera}{\def\mfw@p@camera{#1}}
-\define@key{mfw}{size}{\def\mfw@p@size{#1}}
-\define@key{mfw}{background}{\def\mfw@p@background{#1}}
-\define@key{mfw}{scale}{\def\mfw@p@scale{#1}}
-\define@key{mfw}{at}{\def\mfw@p@at{#1}}
 \define@key{mfw}{framedomains}{\def\mfw@p@framedomains{#1}}
 \define@key{mfw}{resourcedomains}{\def\mfw@p@resourcedomains{#1}}
 % plate=<hex>: this widget's own backdrop (its poster and its live frame, in
@@ -197,8 +167,6 @@
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
   \def\mfw@remote{}\def\mfw@sha{}\def\mfw@data{}\def\mfw@alt{}%
-  \def\mfw@p@camera{}\def\mfw@p@size{}\def\mfw@p@background{}\def\mfw@p@scale{}%
-  \def\mfw@p@at{}%
   \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
   \def\mfw@lostposter{}%
 }
@@ -303,43 +271,28 @@
     { \bool_set_true:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\str_new:N \l_mfw_cam_str
 \cs_new_protected:Npn \mfw_match:Nn #1 #2 {
   \exp_args:NnV \regex_match:nnTF {#2} #1
     { \bool_set_true:N \l_mfw_ok_bool }
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-% Poster parameter shapes; the app parses the values themselves.
-\cs_new_protected:Npn \mfw@check@camera {
-  \str_set:Nx \l_mfw_cam_str { \mfw@p@camera }
-  \str_replace_all:Nnn \l_mfw_cam_str { , } { ~ }
-  \tl_set:Nx \mfw@p@camera { \l_mfw_cam_str }
-  \mfw_match:Nn \mfw@p@camera { \A(?:[0-9eE.+\-\s]|pos=|target=|up=)+\Z }
-}
-\cs_new_protected:Npn \mfw@check@size
-  { \mfw_match:Nn \mfw@p@size { \A[0-9]+x[0-9]+\Z } }
-\cs_new_protected:Npn \mfw@check@background
-  { \mfw_match:Nn \mfw@p@background { \A(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|transparent)\Z } }
-\cs_new_protected:Npn \mfw@check@scale
-  { \mfw_match:Nn \mfw@p@scale { \A[0-9]*\.?[0-9]+\Z } }
-\cs_new_protected:Npn \mfw@check@at
-  { \mfw_match:Nn \mfw@p@at { \A[0-9]*\.?[0-9]+\Z } }
+\str_new:N \l_mfw_work_str
 % Origins: commas become spaces (the sidecar splits options on commas);
 % the shape is checked here, every origin itself by the app.
 \cs_new_protected:Npn \mfw_origins:N #1 {
-  \str_set:Nx \l_mfw_cam_str { #1 }
-  \str_replace_all:Nnn \l_mfw_cam_str { , } { ~ }
-  \tl_set:Nx #1 { \l_mfw_cam_str }
+  \str_set:Nx \l_mfw_work_str { #1 }
+  \str_replace_all:Nnn \l_mfw_work_str { , } { ~ }
+  \tl_set:Nx #1 { \l_mfw_work_str }
   \mfw_match:Nn #1 { \A\s*https://[a-z0-9.:\-]+(?:\s+https://[a-z0-9.:\-]+)*\s*\Z }
 }
 \cs_new_protected:Npn \mfw@check@framedomains { \mfw_origins:N \mfw@p@framedomains }
 % An html folder's runtime ref, expanded as the file check expands it,
 % into \mfw@htmlref: html:<folder>, without the trailing slashes.
 \cs_new_protected:Npn \mfw@sethtmlref #1 {
-  \str_set:Nx \l_mfw_cam_str { html: #1 }
-  \regex_replace_once:nnN { /+\Z } { } \l_mfw_cam_str
-  \tl_set:Nx \mfw@htmlref { \l_mfw_cam_str }
+  \str_set:Nx \l_mfw_work_str { html: #1 }
+  \regex_replace_once:nnN { /+\Z } { } \l_mfw_work_str
+  \tl_set:Nx \mfw@htmlref { \l_mfw_work_str }
 }
 \cs_new_protected:Npn \mfw@check@resourcedomains { \mfw_origins:N \mfw@p@resourcedomains }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
@@ -393,19 +346,6 @@
 % (spaces round an entry are trimmed, empty entries skipped).
 \cs_new_protected:Npn \mfw@rt@map #1 #2
   { \exp_args:NV \clist_map_inline:nn #2 { #1 {##1} } }
-% Record strings as the poster map holds them: detokenized, every run of
-% white space one space (TeX folds them when it reads the map back).
-\str_new:N \l_mfw_fold_str
-\cs_new_protected:Npn \mfw@foldspaces #1 {
-  \str_set:Nn \l_mfw_fold_str {#1}
-  \regex_replace_all:nnN { \s+ } { \  } \l_mfw_fold_str
-  \tl_set:Nx \mfw@folded { \l_mfw_fold_str }
-}
-\cs_new_protected:Npn \mfw@foldspaces@x #1 {
-  \str_set:Nx \l_mfw_fold_str {#1}
-  \regex_replace_all:nnN { \s+ } { \  } \l_mfw_fold_str
-  \tl_set:Nx \mfw@folded { \l_mfw_fold_str }
-}
 % A font family's key for the theme's font table: lowercase letters and
 % digits of the NFSS family (lmr) or the fontspec one (LibertinusSerif(0),
 % LibertinusSerif-Regular.otf(0)), without the instance number, the file
@@ -419,6 +359,18 @@
   \regex_replace_once:nnN { -regular\Z } {} \l_mfw_font_str
   \regex_replace_all:nnN { [^a-z0-9] } {} \l_mfw_font_str
   \tl_set:Nx \mfw@key { \l_mfw_font_str }
+}
+% Whether file #1 is a picture XeTeX loads: a pdf, png, jpg or jpeg whose
+% first bytes say so too, since a WebP named .png would stop the compile.
+\cs_new_protected:Npn \mfw@isposter #1 {
+  \bool_set_false:N \l_mfw_ok_bool
+  \exp_args:NV \file_get_hex_dump:nnnNT #1 { 1 } { 8 } \l_tmpa_tl {
+    \str_set:Nx \l_mfw_work_str { #1 = \l_tmpa_tl }
+    \exp_args:NnV \regex_match:nnT
+      { (?i)\.(?:pdf=25504446|(?:png|jpe?g)=(?:89504E470D0A1A0A|FFD8FF))[0-9A-F]*\Z }
+      \l_mfw_work_str { \bool_set_true:N \l_mfw_ok_bool }
+  }
+  \mfw_syncok:
 }
 % Plain-name entry points for the LaTeX2e body below.
 \cs_new_protected:Npn \mfw@slugify { \mfw_slugify: }
@@ -595,18 +547,19 @@
   \mfw@safe{\mfw@alt}{mfw@s@alt}%
   \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@type|\mfw@s@rt|%
     \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@src|\mfw@s@opt|\mfw@s@alt}%
-  % The line the widget sits in: the reader gives the author's width= as
-  % this fraction of its column.
-  \immediate\write\mfw@sidecar{line|\mfw@s@id|\the\linewidth}%
+  % The box as typeset and the line it sits in: the reader keeps the box's
+  % shape and gives an author's width= as this fraction of its column.
+  \immediate\write\mfw@sidecar{size|\mfw@s@id|\the\wd\mfw@box|%
+    \the\dimexpr\ht\mfw@box+\dp\mfw@box\relax|\the\linewidth}%
   % Where its macro ends: the input line, and the file \input from the main
   % file's folder (empty for the main file itself).
   \immediate\write\mfw@sidecar{at|\mfw@s@id|\the\inputlineno|%
     \detokenize\expandafter{\CurrentFilePath}%
     \ifx\CurrentFilePath\empty\else/\fi
     \detokenize\expandafter{\CurrentFile}}%
-  % A poster= that named no file, which the app reports on the widget.
+  % A poster= that cannot be shown, which the app reports on the widget.
   \ifx\mfw@lostposter\empty\else
-    \immediate\write\mfw@sidecar{noposter|\mfw@s@id|%
+    \immediate\write\mfw@sidecar{noposter|\mfw@s@id|\mfw@lostwhy|%
       \detokenize\expandafter{\mfw@lostposter}}%
   \fi
   % In a float whose \label has not come yet: wait for it.
@@ -822,42 +775,27 @@
 }
 \AtEndDocument{\mfw@write@paper}
 
-% -- annotation and placement ------------------------------------------------
-% The special must sit inline with the poster box: bare in vertical mode the
-% driver drops it. Dims come from the set box, so the rect matches the poster.
-\newcommand{\mfw@dospec}{%
-  \edef\mfw@spec{pdf: ann @mfw@\mfw@id\space
-    width \the\wd\mfw@box\space height \the\ht\mfw@box\space
-    depth \the\dp\mfw@box\space
-    << /Type /Annot /Subtype /Link /Border [0 0 0]
-    /Contents (Maleficium interactive widget \mfw@id) /NM (mfw:\mfw@id) >>}%
-  \expandafter\special\expandafter{\mfw@spec}%
-}
-% The poster box goes down first (visible, zero advance), the annotation
-% lands on its origin, then the line advances past it. The advance is a
-% kern, not glue: \par drops trailing glue, which left the line zero wide so
-% \centering put the poster's left edge at the centre of the column.
-\newcommand{\mfw@emit}{%
-  \leavevmode\rlap{\usebox{\mfw@box}}\mfw@dospec\kern\wd\mfw@box\par
-}
+% -- placement ---------------------------------------------------------------
+\newcommand{\mfw@emit}{\leavevmode\usebox{\mfw@box}\par}
 
 % -- shared checks -----------------------------------------------------------
 \newcommand{\mfw@needfile}[1]{%
   \IfFileExists{#1}{}{\PackageError{maleficium-interactive}%
     {File `#1' not found}{Put it in the project or fix the path.}}%
 }
-% A poster= naming no file warns and is left out: the pdf shows the
-% widget's rendered poster or its placeholder. A missing poster never
-% stops the compile; \mfw@lostposter keeps its path for the sidecar.
+% A poster= that names no file, or no PDF, PNG or JPEG, is left out, so it
+% never stops the compile; \mfw@lostposter and \mfw@lostwhy keep its path and
+% the reason (missing or format) for the sidecar.
 \newcommand{\mfw@needposter}{%
   \ifx\mfw@poster\empty\else
-    \IfFileExists{\mfw@poster}{}{%
-      \PackageWarning{maleficium-interactive}%
-        {Poster `\mfw@poster' not found; it is left out, so the PDF shows a
-         placeholder unless the app renders a poster}%
-      \let\mfw@lostposter\mfw@poster
-      \def\mfw@poster{}}%
+    \IfFileExists{\mfw@poster}%
+      {\mfw@isposter\mfw@poster\ifmfw@ok\else\mfw@loseposter{format}\fi}%
+      {\mfw@loseposter{missing}}%
   \fi}
+\newcommand{\mfw@loseposter}[1]{%
+  \PackageWarning{maleficium-interactive}%
+    {Poster `\mfw@poster' left out (#1): give a PDF, PNG or JPEG file}%
+  \def\mfw@lostwhy{#1}\let\mfw@lostposter\mfw@poster\def\mfw@poster{}}
 % Canonicalize height/width through a length: \linewidth resolves, garbage
 % fails here, and the sidecar records unambiguous pt.
 \newcommand{\mfw@sizecanon}{%
@@ -886,35 +824,16 @@
 }
 
 % -- posters ------------------------------------------------------------------
-% #1 runtime, #2 sources, #3 options, exactly as \mfw@record gets them. Sets
-% \mfw@box: the document's poster=, else the mapped auto-poster when the
-% widget's record still matches and the file is there, else a placeholder.
-\newcommand{\mfw@posterbox}[3]{%
-  \ifx\mfw@poster\empty
-    \def\mfw@auto{}%
-    \ifcsname mfw@pm@r@\mfw@id\endcsname
-      \mfw@safe{#1}{mfw@k@rt}\mfw@safe{#2}{mfw@k@src}\mfw@safe{#3}{mfw@k@opt}%
-      \mfw@foldspaces@x{\mfw@k@rt|\mfw@k@src|\mfw@k@opt}%
-      \expandafter\ifx\csname mfw@pm@r@\mfw@id\endcsname\mfw@folded
-        \edef\mfw@auto{.maleficium/posters/\csname mfw@pm@k@\mfw@id\endcsname.png}%
-        \IfFileExists{\mfw@auto}{}{\def\mfw@auto{}}%
-      \fi
-    \fi
-    \ifx\mfw@auto\empty\mfw@placeholder\else\mfw@sbox@graphic{\mfw@auto}\fi
-  \else
-    \mfw@sbox@graphic{\mfw@poster}%
-  \fi
+% Sets \mfw@box: the document's poster=, else a placeholder of the size asked
+% for.
+\newcommand{\mfw@posterbox}{%
+  \ifx\mfw@poster\empty\mfw@placeholder\else\mfw@sbox@graphic{\mfw@poster}\fi
 }
-% The placeholder: height=, by width= or else 4:3 (a model's size= aspect).
-\def\mfw@aspect#1x#2\@nil{\setlength{\mfw@dimw}{\dimexpr\mfw@dim*#1/#2\relax}}
+% The placeholder: height=, by width= or else 4:3.
 \newcommand{\mfw@placeholder}{%
   \setlength{\mfw@dim}{\mfw@height}%
   \ifx\mfw@width\empty
-    \ifx\mfw@p@size\empty
-      \setlength{\mfw@dimw}{\dimexpr\mfw@dim*4/3\relax}%
-    \else
-      \expandafter\mfw@aspect\mfw@p@size\@nil
-    \fi
+    \setlength{\mfw@dimw}{\dimexpr\mfw@dim*4/3\relax}%
   \else
     \setlength{\mfw@dimw}{\mfw@width}%
   \fi
@@ -927,15 +846,14 @@
       \node[align=center, font=\sffamily\scriptsize,
           text width=\the\dimexpr\mfw@dimw-8pt\relax]
         at (\the\dimexpr\mfw@dimw/2\relax,\the\dimexpr\mfw@dim/2\relax)
-        {\textcolor{mfwaccent}{\bfseries Interactive \mfw@type}\\
-         \textcolor{mfwmuted}{poster pending}};
+        {\textcolor{mfwaccent}{\bfseries Interactive figure}};
     \end{tikzpicture}}%
 }
 
-% -- poster parameters ---------------------------------------------------------
+% -- origins -------------------------------------------------------------------
 % #1 the keys this widget type takes (the rest must stay empty), #2 the type.
 \newcommand{\mfw@params}[2]{%
-  \@for\mfw@k:={camera,size,background,scale,at,framedomains,resourcedomains}\do{%
+  \@for\mfw@k:={framedomains,resourcedomains}\do{%
     \expandafter\ifx\csname mfw@p@\mfw@k\endcsname\empty\else
       \mfw@ifin{\mfw@k}{#1}{%
         \csname mfw@check@\mfw@k\endcsname
@@ -952,12 +870,8 @@
     \fi
   }%
 }
-\def\mfw@paramhelp{camera={16 numbers} or
-  camera={pos=x,y,z target=x,y,z up=x,y,z}, size=800x600,
-  background=ffffff or transparent and scale=2 mean the same for every
-  runtime that takes them; video widgets take at=2.5 (seconds); html
-  folders take framedomains= and resourcedomains= (https origins
-  separated by spaces).}
+\def\mfw@paramhelp{html folders take framedomains= and resourcedomains=
+  (https origins separated by spaces).}
 % \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
 \newcommand{\mfw@ifin}[4]{%
   \def\mfw@found{0}%
@@ -968,8 +882,8 @@
 % -- runtime options ------------------------------------------------------------
 % A built-in macro reads its keys with \setkeys*, which leaves every other key
 % in \XKV@rm. \mfw@bi@options{<declared>}{<type>} records each of those that
-% the type's runtime.json declares (its options without a format or pdf flag,
-% which have keys above) into \mfw@xopts as ,key=value, as
+% the type's runtime.json declares (its options without a pdf flag, which have
+% keys above) into \mfw@xopts as ,key=value, as
 % \interactiveruntime records an author option; any other key is an error.
 % The app checks and types the values against the runtime.
 \newcommand{\mfw@bi@options}[2]{%
@@ -1001,15 +915,9 @@
 \newcommand{\mfw@kind@video}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
   \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
-  \mfw@params{at}{video}%
-  \mfw@bi@options{loop,muted}{video}%
-  % Without at= the poster is the document's; with neither, a placeholder.
+  \mfw@params{}{video}%
+  \mfw@bi@options{at,loop,muted}{video}%
   \mfw@needposter
-  \ifx\mfw@p@at\empty\ifx\mfw@poster\empty\ifx\mfw@lostposter\empty
-    \PackageWarning{maleficium-interactive}%
-      {A video with neither poster= nor at= has no poster; the PDF shows a
-       placeholder}%
-  \fi\fi\fi
   \IfFileExists{#2}{%
     \def\mfw@vidsrc{#2}%
     \ifx\mfw@sha\empty\else\fi
@@ -1026,26 +934,19 @@
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig%
   \def\mfw@opts{\mfw@dims@opt,remote=\mfw@remote,sha256=\mfw@sha\mfw@xopts}%
-  \ifx\mfw@p@at\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{\mfw@opts,at=\mfw@p@at}%
-  \fi
-  \mfw@posterbox{\mfw@runtime}{video=\mfw@vidsrc}{\mfw@opts}%
+  \mfw@posterbox
   \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
     {\mfw@poster}{video=\mfw@vidsrc}{\mfw@opts}%
   \mfw@emit
 }
 
-% The poster is the typeset rows; the exporter crops it from the PDF.
+% The PDF typesets the rows; poster= is the reader's alone.
 \newcommand{\mfw@kind@table}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
   \def\mfw@type{table}\ifx\mfw@runtime\empty\def\mfw@runtime{table@1}\fi
   \mfw@params{}{table}%
   \mfw@bi@options{sort,filter,columns,format,maxrows}{table}%
-  \ifx\mfw@poster\empty\else
-    \PackageWarning{maleficium-interactive}%
-      {poster= is ignored for tables; the typeset rows are the poster}%
-  \fi
-  \mfw@needfile{#2}%
+  \mfw@needposter\mfw@needfile{#2}%
   \ifx\mfw@pdfrows\empty
     \PackageError{maleficium-interactive}%
       {pdfrows must be a non-negative integer, not empty}%
@@ -1067,7 +968,7 @@
     every last row/.style={after row=\hline}]%
     {#2}}%
   \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {}{data=#2}{pdfrows=\mfw@pdfrows\mfw@xopts}%
+    {\mfw@poster}{data=#2}{pdfrows=\mfw@pdfrows\mfw@xopts}%
   \mfw@emit
 }
 
@@ -1090,7 +991,7 @@
     \expandafter\def\expandafter\mfw@opts\expandafter{%
       \mfw@opts,resourcedomains=\mfw@p@resourcedomains}%
   \fi
-  \mfw@posterbox{\mfw@htmlref}{}{\mfw@opts}%
+  \mfw@posterbox
   \mfw@record{\mfw@type}{\mfw@htmlref}{\mfw@floatlabel}{\mfw@figno}%
     {\mfw@poster}{}{\mfw@opts}%
   \mfw@emit
@@ -1148,18 +1049,6 @@
     \fi
   \fi
 }
-% A vocabulary option: kept in \mfw@p@<key> (where the placeholder reads
-% size), checked, and recorded in the checked form.
-\newcommand{\mfw@rt@vocab}{%
-  \expandafter\let\csname mfw@p@\mfw@rt@k\endcsname\mfw@rt@v
-  \csname mfw@check@\mfw@rt@k\endcsname
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {\mfw@rt@k= `\mfw@rt@v' is malformed}%
-      {\mfw@paramhelp}%
-  \fi
-  \expandafter\let\expandafter\mfw@rt@v\csname mfw@p@\mfw@rt@k\endcsname
-}
 % One sources= entry: role=path, the role a plain word and not primary, the
 % file there. A role may repeat (chart data=); the app checks that against
 % the runtime.
@@ -1185,12 +1074,10 @@
 }
 % One leftover key: an author option. It needs a value (an empty one means
 % the runtime's default), is a plain word and none of the macro's own
-% arguments. A vocabulary key (camera, size, background, scale) has its shape
-% checked; camera's commas become spaces and size= shapes the placeholder.
+% arguments.
 \newcommand{\mfw@rt@option}[1]{%
   \mfw@rt@kv{#1}%
   \ifmfw@rt@eq
-    \mfw@ifin{\mfw@rt@k}{camera,size,background,scale}{\mfw@rt@vocab}{}%
     \mfw@rt@isreservedkey\mfw@rt@k
     \ifmfw@ok
       \PackageError{maleficium-interactive}%
@@ -1244,13 +1131,10 @@
   \mfw@rt@nolead\mfw@srcs
   \def\mfw@opts{\mfw@dims@opt}%
   \mfw@rt@map\mfw@rt@option\XKV@rm
-  \mfw@posterbox{\mfw@runtime}{\mfw@srcs}{\mfw@opts}%
+  \mfw@posterbox
   \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
     {\mfw@poster}{\mfw@srcs}{\mfw@opts}%
   \mfw@emit
 }
-
-% The app's poster map for this job, when there is one.
-\InputIfFileExists{.maleficium/posters/\jobname.map}{}{}
 
 \endinput

@@ -330,7 +330,7 @@ fn a_never_approved_html_folder_requires_approval_with_everything_an_agent_needs
     assert_eq!(s.pending, 1);
     assert_eq!(
         s.exempt,
-        ["fig-mesh", "tab-results", "fig-clip", "fig-chart"]
+        ["fig-mesh", "fig-clip", "tab-results", "fig-chart"]
     );
     let r = required(&s.runtimes[0]);
     assert_eq!(r.cause, WidgetApprovalCause::NeverApproved);
@@ -1241,25 +1241,6 @@ fn review_diffs_against_the_last_decision() {
 #[test]
 fn runtime_events_name_the_runtime_and_the_decision() {
     let p = rt_project("rt-events");
-    let s = p.rt_status();
-    let e = approval_required_event(&p.id, required(&s), Actor::Agent);
-    match e.event {
-        AppEvent::RuntimeApprovalRequired {
-            runtime,
-            cause,
-            widgets,
-            digest,
-            ..
-        } => {
-            assert_eq!(
-                (runtime.as_str(), cause),
-                (RT, WidgetApprovalCause::NeverApproved)
-            );
-            assert_eq!(widgets, ["fig-chart"]);
-            assert_eq!(digest, p.rt_check().snapshot.digest);
-        }
-        other => panic!("{other:?}"),
-    }
     let params = RuntimeDecisionParams {
         root_id: p.id.clone(),
         main_rel: "main.tex".into(),

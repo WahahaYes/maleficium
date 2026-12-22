@@ -27,11 +27,11 @@ mod reader;
 use crate::Core;
 use crate::proc::CancelToken;
 use crate::reflow;
-use crate::widgets::poster::PosterSource;
 use crate::widgets::{Contents, PdfLink, Widget, WidgetType};
 use manifest::{AssetRecord, BundleManifest, FallbackCause, RuntimeRecord, WidgetRecord};
 
 pub use maleficium_events::BundleProfile;
+pub use manifest::BridgeInit;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -142,16 +142,11 @@ pub enum BundleWarningKind {
     /// invalid or revoked; in the in-app article also not approved); one
     /// warning per runtime.
     Runtime,
-    /// A custom widget's cached poster was rendered for an older state of
-    /// its runtime: the export shows a placeholder until the next compile
-    /// renders it. Never refused.
-    RuntimeDigestChanged,
     /// The author's reader stylesheet was refused (a remote or escaping
     /// url(), @import, or script); the page keeps the theme alone.
     ReaderStyle,
-    /// A widget has no poster of its own or rendered, or its `poster=` file
-    /// is gone since the compile: it exports with its area of the PDF as its
-    /// poster. Never refused.
+    /// A widget has no `poster=` that can be shown: a placeholder of the same
+    /// size stands in. Never refused.
     PlaceholderPoster,
 }
 
@@ -200,22 +195,15 @@ enum Mode {
     Remote(String),
 }
 
-/// Where an asset's bytes come from at write time.
-enum Bytes {
-    File(PathBuf),
-    Mem(Vec<u8>),
-    /// A remote asset: nothing is stored.
-    None,
-}
-
 struct Asset {
     mode: Mode,
     sha: String,
     bytes: u64,
     mime: String,
     ext: String,
-    source: Option<Utf8UnixPathBuf>,
-    data: Bytes,
+    source: Utf8UnixPathBuf,
+    /// The file its bytes come from at write time.
+    file: PathBuf,
 }
 
 impl Asset {
@@ -225,7 +213,7 @@ impl Asset {
 
     fn record(&self) -> AssetRecord {
         let (sha256, bytes, mime) = (self.sha.clone(), self.bytes, self.mime.clone());
-        let source = self.source.as_ref().map(|s| s.as_str().to_string());
+        let source = self.source.as_str().to_string();
         match &self.mode {
             Mode::Bundled => AssetRecord::Bundled {
                 path: self.path(),
@@ -274,7 +262,7 @@ pub(crate) fn sha_of(bytes: &[u8]) -> String {
 
 /// The source digest: what a host compares to tell whether a frozen export
 /// still matches its project. Covers the files a source zip holds (hidden
-/// names, the poster cache and compile outputs left out), each as its
+/// names and compile outputs left out), each as its
 /// `/`-separated relative path, a NUL, its sha256 and a newline, in path
 /// order; then the profile and main file, which change the output too.
 pub(crate) fn source_digest(
@@ -283,7 +271,7 @@ pub(crate) fn source_digest(
     profile: BundleProfile,
 ) -> Result<String, String> {
     let mut h = Sha256::new();
-    for rel in crate::export::walk_sources(root, false)? {
+    for rel in crate::export::walk_sources(root)? {
         let (sha, _) = hash_file(&root.join(&rel))?;
         h.update(format!("{rel}\0{sha}\n").as_bytes());
     }
@@ -592,12 +580,9 @@ pub fn check_compiled(
 struct Plan<'a> {
     cx: &'a Core,
     root_id: &'a str,
-    main_rel: &'a Utf8UnixPath,
     root: PathBuf,
     main_dir_rel: &'a Utf8UnixPath,
     profile: BundleProfile,
-    /// The paper's theme: posters are keyed by it.
-    theme: &'a crate::theme::Theme,
     assets: BTreeMap<String, Asset>,
     warnings: Vec<BundleWarning>,
     /// Whether custom runtimes are judged (export) or not (preview).
@@ -848,27 +833,8 @@ impl Plan<'_> {
             sha,
             bytes,
             ext,
-            source: Some(source),
-            data: Bytes::File(canon),
-        };
-        self.insert(key, a)
-    }
-
-    fn add_mem(
-        &mut self,
-        key: String,
-        ext: &str,
-        data: Vec<u8>,
-        inline_opt: bool,
-    ) -> Result<(), String> {
-        let a = Asset {
-            mode: self.mode_for(inline_opt),
-            mime: fold::mime_for(ext).to_string(),
-            sha: sha_of(&data),
-            bytes: data.len() as u64,
-            ext: ext.to_string(),
-            source: None,
-            data: Bytes::Mem(data),
+            source,
+            file: canon,
         };
         self.insert(key, a)
     }
@@ -904,8 +870,8 @@ impl Plan<'_> {
             sha,
             bytes,
             ext,
-            source: Some(source),
-            data: Bytes::None,
+            source,
+            file: canon,
         };
         self.insert(key, a)
     }
@@ -931,25 +897,6 @@ fn licence_block(
         safe.push(c);
     }
     format!("<!-- Licences:{safe} -->")
-}
-
-/// A custom widget with no usable poster whose map still names one: its
-/// poster was rendered for an older state (often a changed runtime
-/// digest). The export keeps the placeholder and says so; it never refuses.
-fn stale_custom_poster(p: &Plan, w: &Widget) -> Option<String> {
-    use crate::widgets::poster::cache::{custom_key_now, map_key_for};
-    if matches!(p.gate, Gate::Preview) {
-        return None;
-    }
-    let r = w.runtime.as_deref().unwrap_or("");
-    let mapped = map_key_for(p.cx, p.root_id, p.main_rel, &w.id)?;
-    let (now, _) = custom_key_now(p.cx, p.root_id, p.main_rel, w, p.theme, &p.users)?;
-    (mapped != now).then(|| {
-        format!(
-            "widget {}: its poster was rendered for an older state of runtime {r}; it shows a placeholder until the next compile renders it.",
-            w.id
-        )
-    })
 }
 
 /// Warns of what folding `who`'s document left out: files not inlined,
@@ -1123,106 +1070,9 @@ fn plan_runtime(
     })
 }
 
-/// The manifest of the runtime widget `w` runs, when it has a usable one.
-fn runtime_manifest(
-    p: &mut Plan,
-    w: &Widget,
-) -> Result<Option<crate::runtimes::RuntimeManifest>, String> {
-    Ok(match (w.kind, w.runtime.as_deref()) {
-        (WidgetType::Builtin(b), _) => Some(b.manifest.clone()),
-        (WidgetType::Custom, Some(r)) => match &*p.runtime(r)? {
-            RuntimeUse::Valid(v) => Some(v.manifest.clone()),
-            RuntimeUse::Unusable(_) => None,
-        },
-        (WidgetType::Custom, None) => None,
-    })
-}
-
-fn plan_widget(
-    p: &mut Plan,
-    w: &Widget,
-    pdf: &hayro::hayro_syntax::Pdf,
-    pdf_pages: u32,
-) -> Result<Planned, String> {
+fn plan_widget(p: &mut Plan, w: &Widget) -> Result<Planned, String> {
     let id = w.id.clone();
-    if w.page < 1 || w.page > pdf_pages {
-        return Err(format!(
-            "widget {id}: page {} is outside the pdf's {pdf_pages} pages",
-            w.page
-        ));
-    }
-    let mb = pdf.pages()[w.page as usize - 1].media_box();
-    let slack = 1.0;
-    if w.rect.x0 >= w.rect.x1
-        || w.rect.y0 >= w.rect.y1
-        || w.rect.x0 < mb.x0 - slack
-        || w.rect.y0 < mb.y0 - slack
-        || w.rect.x1 > mb.x1 + slack
-        || w.rect.y1 > mb.y1 + slack
-    {
-        return Err(format!(
-            "widget {id}: its rect lies outside the media box of page {}",
-            w.page
-        ));
-    }
     let inline_opt = option(w, "inline").is_some_and(truthy);
-
-    // The poster is what the pdf shows: the document's own, else the
-    // cached auto-poster, else (a table's typeset rows, a placeholder)
-    // cropped from the pdf.
-    let poster_key = format!("{id}-poster");
-    let cached = crate::widgets::poster::cache::cached_poster(
-        p.cx, p.root_id, p.main_rel, w, p.theme, &p.users,
-    );
-    let source = crate::widgets::poster::poster_source(w, cached.as_deref());
-    // A runtime whose poster is its typeset area ignores `poster=`.
-    let crops =
-        runtime_manifest(p, w)?.is_some_and(|m| m.poster == crate::runtimes::PosterStrategy::Crop);
-    // A poster= file gone since the compile: the PDF still shows it, so the
-    // crop below exports it.
-    let gone = match &source {
-        PosterSource::Explicit(rel) if !crops => {
-            (!p.root.join(p.main_dir_rel.join(rel).as_str()).exists()).then(|| rel.clone())
-        }
-        _ => None,
-    };
-    match source {
-        PosterSource::Explicit(rel) if !crops && gone.is_none() => {
-            p.add_local(poster_key.clone(), &id, &rel, inline_opt)?
-        }
-        PosterSource::Cached(png) => {
-            let name = png.file_name().map(|n| n.to_string_lossy().into_owned());
-            let rel = Path::new(crate::widgets::poster::cache::CACHE_DIR)
-                .join(crate::widgets::poster::cache::POSTERS_DIR)
-                .join(name.unwrap_or_default());
-            p.add_local(poster_key.clone(), &id, &rel.to_string_lossy(), inline_opt)?
-        }
-        _ => {
-            if let Some(rel) = &gone {
-                p.warn(
-                    BundleWarningKind::PlaceholderPoster,
-                    format!(
-                        "widget {id}: poster= file {rel} is gone; it exports with its poster cropped from the PDF"
-                    ),
-                );
-            } else if w.kind == WidgetType::Custom
-                && let Some(msg) = stale_custom_poster(p, w)
-            {
-                p.warn(BundleWarningKind::RuntimeDigestChanged, msg);
-            } else if !crops {
-                p.warn(
-                    BundleWarningKind::PlaceholderPoster,
-                    format!(
-                        "widget {id} exports with a placeholder poster: give it poster=, or compile with its poster rendered"
-                    ),
-                );
-            }
-            let png = crate::raster::crop_png(pdf, w.page, &w.rect)
-                .map_err(|e| format!("widget {id}: {e}"))?;
-            p.add_mem(poster_key.clone(), "png", png, inline_opt)?;
-        }
-    }
-
     let mut sources = BTreeMap::new();
     let CustomPlan {
         doc,
@@ -1253,11 +1103,8 @@ fn plan_widget(
             fallback,
             entry,
             kit,
-            page: w.page,
-            rect: [w.rect.x0, w.rect.y0, w.rect.x1, w.rect.y1],
             label: w.label.clone(),
             figure: w.figure.clone(),
-            poster: poster_key,
             alt: w.alt.clone(),
             sources,
             options,
@@ -1300,68 +1147,43 @@ fn island(id: &str, v: &impl Serialize) -> String {
     format!("<script type=\"application/json\" id=\"{id}\">{s}</script>")
 }
 
-/// Each widget's mount unit: caption fields from the widget list, and the
-/// poster as a bundled path or an inline `data:` url.
+/// Each widget's mount unit.
 fn mounts<'a>(
     list: &'a [Widget],
-    assets: &BTreeMap<String, Asset>,
     notes: &BTreeMap<String, String>,
     gated: &BTreeSet<String>,
-) -> Result<Vec<reflow::article::Mount<'a>>, String> {
+) -> Vec<reflow::article::Mount<'a>> {
     list.iter()
-        .map(|w| {
-            let key = format!("{}-poster", w.id);
-            let a = assets
-                .get(&key)
-                .ok_or_else(|| format!("widget {}: it has no poster asset", w.id))?;
-            let poster = match (&a.mode, &a.data) {
-                (Mode::Bundled, _) => a.path(),
-                (_, Bytes::File(p)) => data_url(&a.mime, &read_verified(p, &a.sha)?),
-                (_, Bytes::Mem(b)) => data_url(&a.mime, b),
-                _ => return Err(format!("widget {}: its poster has no bytes", w.id)),
-            };
-            let kind = w.kind.name();
-            let size_key =
-                crate::widgets::params::option_with(w.kind, crate::runtimes::OptionFormat::Size);
-            let size = size_key
-                .and_then(|key| w.options.iter().find(|o| o.key == key))
-                .map(|o| crate::widgets::params::size(&o.value))
-                .transpose()
-                .map_err(|e| format!("widget {}: {e}", w.id))?;
-            let rect = (w.rect.x1 - w.rect.x0, w.rect.y1 - w.rect.y0);
-            let (frame, fraction) = reflow::article::frame(
-                size_key.is_some(),
-                size,
-                author_pt(&w.options, "width"),
-                w.line_width,
-                rect,
-            );
-            Ok(reflow::article::Mount {
-                id: &w.id,
-                kind,
-                figure: w.figure.as_deref(),
-                label: w.label.as_deref(),
-                alt: &w.alt,
-                width: frame.0,
-                height: frame.1,
-                fraction,
-                poster,
-                note: notes.get(&w.id).cloned(),
-                approval_required: gated.contains(&w.id),
-            })
+        .map(|w| reflow::article::Mount {
+            id: &w.id,
+            kind: w.kind.name(),
+            figure: w.figure.as_deref(),
+            label: w.label.as_deref(),
+            alt: &w.alt,
+            width: w.width,
+            height: w.height,
+            // At the full line it is the column's own width.
+            fraction: author_width(w)
+                .map(|pt| pt / w.line_width)
+                .filter(|f| *f < 0.995),
+            poster: match crate::papers::no_poster(w) {
+                Some(why) => Err(why),
+                None => Ok(w.poster.as_deref().unwrap_or_default()),
+            },
+            note: notes.get(&w.id).cloned(),
+            approval_required: gated.contains(&w.id),
         })
         .collect()
 }
 
-/// An author's `width=`/`height=` sidecar value in points: the package
-/// canonicalizes dims through a length, so a well-formed one ends in `pt`.
-/// Anything else is no dims, never a failure.
-fn author_pt(options: &[crate::widgets::WidgetOption], key: &str) -> Option<f64> {
-    options
-        .iter()
-        .find(|o| o.key == key)
-        .and_then(|o| o.value.strip_suffix("pt"))
-        .and_then(|n| n.parse::<f64>().ok())
+/// The author's `width=` in points: the package canonicalizes it through a
+/// length, so a well-formed one ends in `pt`. Anything else is no width,
+/// never a failure.
+fn author_width(w: &Widget) -> Option<f64> {
+    option(w, "width")?
+        .strip_suffix("pt")?
+        .parse::<f64>()
+        .ok()
         .filter(|v| v.is_finite() && *v > 0.0)
 }
 
@@ -1553,6 +1375,10 @@ fn article_warnings(
                 kind: BundleWarningKind::WidgetJoin,
                 message: format!("the widgets could not be placed in the article ({e}); they are listed at its end"),
             },
+            Issue::Poster { widget, why } => BundleWarning {
+                kind: BundleWarningKind::PlaceholderPoster,
+                message: format!("widget {widget} shows a placeholder: {why}"),
+            },
             Issue::Figure(w) => BundleWarning {
                 kind: BundleWarningKind::Figure,
                 message: if w.file.is_empty() {
@@ -1564,13 +1390,6 @@ fn article_warnings(
         });
     }
     out
-}
-
-fn data_url(mime: &str, bytes: &[u8]) -> String {
-    format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    )
 }
 
 fn read_verified(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
@@ -1844,9 +1663,9 @@ fn export_inner(
     let root = crate::fs::session_root(cx, root_id)?;
     let out = check_destination(cx.dirs(), &root, dest, profile)?;
 
-    // The compiled paper is the join of sidecar and pdf; it also fails when
-    // the main file was never compiled. Both are read under the outputs
-    // flock, so a compile of the same main cannot write them mid-read.
+    // The compiled paper and its pdf; reading them fails when the main file
+    // was never compiled. Both are read under the outputs flock, so a compile
+    // of the same main cannot write them mid-read.
     let o = crate::outputs::outputs_of(cx, root_id, main_rel)?;
     let (compiled, pdf_bytes) = {
         let _lock = crate::compile::lock_outputs(&o, &opts.cancel, &mut || {})?
@@ -1888,11 +1707,9 @@ fn export_inner(
     let mut plan = Plan {
         cx,
         root_id,
-        main_rel,
         root: root.clone(),
         main_dir_rel: crate::fs::main_dir(main_rel),
         profile,
-        theme,
         assets: BTreeMap::new(),
         warnings: Vec::new(),
         gate,
@@ -1949,7 +1766,7 @@ fn export_inner(
 
     let mut planned = Vec::new();
     for w in &list.widgets {
-        planned.push(plan_widget(&mut plan, w, &pdf, pages)?);
+        planned.push(plan_widget(&mut plan, w)?);
     }
     for (r, (why, ids)) in std::mem::take(&mut plan.fallbacks) {
         plan.warn(BundleWarningKind::Runtime, why.warning(&r, &ids.join(", ")));
@@ -1984,7 +1801,7 @@ fn export_inner(
     } else {
         reader_flags.pdf_link
     };
-    let mount_units = mounts(&list.widgets, &plan.assets, &plan.notes, &plan.gated)?;
+    let mount_units = mounts(&list.widgets, &plan.notes, &plan.gated);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
         root: &main_dir,
@@ -2128,11 +1945,7 @@ fn export_inner(
                 if assets.contains_key(&a.sha) {
                     continue;
                 }
-                let bytes = match &a.data {
-                    Bytes::File(p) => read_verified(p, &a.sha)?,
-                    Bytes::Mem(b) => b.clone(),
-                    Bytes::None => continue,
-                };
+                let bytes = read_verified(&a.file, &a.sha)?;
                 assets.insert(
                     a.sha.clone(),
                     base64::engine::general_purpose::STANDARD
@@ -2197,11 +2010,10 @@ fn export_inner(
             let mut inline = Map::new();
             let mut stored = BTreeSet::new();
             for a in plan.assets.values() {
-                let bytes = match (&a.data, &a.mode) {
-                    (_, Mode::Remote(_)) | (Bytes::None, _) => continue,
-                    (Bytes::File(p), _) => read_verified(p, &a.sha)?,
-                    (Bytes::Mem(b), _) => b.clone(),
-                };
+                if matches!(a.mode, Mode::Remote(_)) {
+                    continue;
+                }
+                let bytes = read_verified(&a.file, &a.sha)?;
                 if a.mode == Mode::Inline {
                     inline.insert(
                         a.sha.clone(),

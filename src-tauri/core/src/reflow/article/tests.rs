@@ -15,14 +15,19 @@ fn root() -> PathBuf {
 
 fn mounts() -> Vec<Mount<'static>> {
     [
-        ("fig-mesh", "model", Some("1")),
-        ("fig-clip", "video", None),
-        ("tab-results", "table", None),
-        ("fig-chart", "chart", None),
-        ("fig-demo", "custom", None),
+        ("fig-mesh", "model", Some("1"), Ok("figures/mesh.png")),
+        ("fig-clip", "video", None, Ok("figures/clip.png")),
+        (
+            "tab-results",
+            "table",
+            None,
+            Err("it has no poster=".into()),
+        ),
+        ("fig-chart", "chart", None, Ok("figures/gone.png")),
+        ("fig-demo", "custom", None, Ok("figures/demo.png")),
     ]
     .into_iter()
-    .map(|(id, kind, figure)| Mount {
+    .map(|(id, kind, figure, poster)| Mount {
         id,
         kind,
         figure,
@@ -31,7 +36,7 @@ fn mounts() -> Vec<Mount<'static>> {
         width: 200.0,
         height: 100.0,
         fraction: None,
-        poster: format!("assets/{id}.png"),
+        poster,
         note: None,
         approval_required: false,
     })
@@ -41,7 +46,7 @@ fn mounts() -> Vec<Mount<'static>> {
 fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
     let root = root();
     let m = mounts();
-    let paper = crate::widgets::Paper::parse(sidecar, None).unwrap();
+    let paper = crate::widgets::Paper::parse(sidecar).unwrap();
     build(Input {
         html,
         root: &root,
@@ -58,60 +63,27 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
 fn the_mount_unit_is_the_markup_the_page_script_mounts() {
     let m = &mounts()[0];
     assert_eq!(
-        mount_unit(m),
-        "<figure id=\"fig-mesh\" data-widget=\"fig-mesh\" data-type=\"model\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/fig-mesh.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
+        mount_unit(m, Some("figures/m.png")),
+        "<figure id=\"fig-mesh\" data-widget=\"fig-mesh\" data-type=\"model\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/m.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
     );
     let bare = Mount {
         width: 0.0,
         figure: None,
         ..mounts().remove(1)
     };
-    assert!(mount_unit(&bare).contains("--ar:4 / 3"));
+    let html = mount_unit(&bare, None);
+    assert!(html.contains("--ar:4 / 3"), "{html}");
+    assert!(!html.contains("<figcaption>"), "{html}");
+    // Without a poster, a box named by the alt text; without alt text, the
+    // box is its words alone.
     assert!(
-        !mount_unit(&bare).contains("<figcaption>"),
-        "{}",
-        mount_unit(&bare)
+        html.contains("<div class=\"frame\"><div class=\"poster m-no-poster\" role=\"img\" aria-label=\"Alt &amp; text\">Interactive figure</div></div>"),
+        "{html}"
     );
-}
-
-#[test]
-fn frames_keep_the_content_aspect_and_give_the_author_width_as_a_fraction() {
-    // The aspect is the poster as placed; the author's height never enters.
-    assert_eq!(
-        frame(false, None, Some(100.0), Some(200.0), (60.0, 30.0)),
-        ((60.0, 30.0), Some(0.5))
-    );
-    // A fixed-size runtime (model) is its size=, else 4:3.
-    assert_eq!(
-        frame(true, Some((800, 600)), None, Some(200.0), (9.0, 9.0)),
-        ((800.0, 600.0), None)
-    );
-    assert_eq!(
-        frame(true, None, None, None, (9.0, 9.0)),
-        ((4.0, 3.0), None)
-    );
-    // The full line, or wider, is the full column: no fraction.
-    assert_eq!(
-        frame(false, None, Some(200.0), Some(200.0), (9.0, 9.0)),
-        ((9.0, 9.0), None)
-    );
-    assert_eq!(
-        frame(false, None, Some(300.0), Some(200.0), (9.0, 9.0)),
-        ((9.0, 9.0), None)
-    );
-    // Without the line (an older sidecar) or a width, no fraction.
-    assert_eq!(
-        frame(false, None, Some(100.0), None, (60.0, 30.0)),
-        ((60.0, 30.0), None)
-    );
-    assert_eq!(
-        frame(false, None, None, Some(200.0), (60.0, 30.0)),
-        ((60.0, 30.0), None)
-    );
-    // A degenerate rect falls back to 4:3, never a zero aspect.
-    assert_eq!(
-        frame(false, None, None, None, (0.0, 0.0)),
-        ((4.0, 3.0), None)
+    let html = mount_unit(&Mount { alt: "", ..bare }, None);
+    assert!(
+        html.contains("<div class=\"poster m-no-poster\">Interactive figure</div>"),
+        "{html}"
     );
 }
 
@@ -121,7 +93,7 @@ fn a_mount_unit_with_an_author_width_carries_the_fraction() {
     m.width = 4.0;
     m.height = 3.0;
     m.fraction = Some(0.5);
-    let html = mount_unit(&m);
+    let html = mount_unit(&m, None);
     assert!(
         html.contains("style=\"--ar:4.00 / 3.00; --fw:0.500\""),
         "{html}"
@@ -147,7 +119,28 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     .collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
     assert!(h.find("id=\"S1.F1\"").unwrap() < pos[0] && pos[0] < h.find("id=\"S1.F2\"").unwrap());
-    assert_eq!(h.matches("class=\"poster\"").count(), 5);
+    // Their posters go through the figures' pipeline; the table has none and
+    // the chart's file is missing.
+    assert_eq!(
+        h.matches("<img class=\"poster\" src=\"data:image/png;base64,")
+            .count(),
+        3
+    );
+    let lost: Vec<(&str, &str)> = a
+        .issues
+        .iter()
+        .filter_map(|i| match i {
+            Issue::Poster { widget, why } => Some((widget.as_str(), why.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        lost,
+        [
+            ("tab-results", "it has no poster="),
+            ("fig-chart", "poster= figures/gone.png: file not found")
+        ]
+    );
     assert!(!h.contains("m-unplaced") && !h.contains("m-widget"));
     // A captioned float's caption is the widget's caption; a bare widget
     // has none, its alt text staying the poster's alt.
@@ -155,7 +148,10 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert!(!mesh.contains("<figcaption>"), "{mesh}");
     let table = &h[pos[2]..h[pos[2]..].find("</figure>").unwrap() + pos[2]];
     assert!(!table.contains("<figcaption>"), "{table}");
-    assert!(table.contains("alt=\"Alt &amp; text\""), "{table}");
+    assert!(
+        table.contains("class=\"poster m-no-poster\" role=\"img\" aria-label=\"Alt &amp; text\""),
+        "{table}"
+    );
 
     // Figures: the mesh is inline data, the missing file a visible placeholder.
     assert!(h.contains("<img src=\"data:image/png;base64,"), "{h}");
@@ -276,7 +272,7 @@ fn folder_figures_are_files_beside_the_page() {
 
 #[test]
 fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
-    let four: String = SIDECAR.lines().take(5).collect::<Vec<_>>().join("\n") + "\n";
+    let four: String = SIDECAR.lines().take(9).collect::<Vec<_>>().join("\n") + "\n";
     let a = build_with(FIXTURE, &four, figures::Mode::SingleFile);
     assert!(a.issues.iter().any(|i| matches!(
         i,
@@ -461,10 +457,10 @@ fn a_mount_unit_held_back_for_approval_carries_the_marker_and_its_note() {
     let held = &mut all[4];
     held.approval_required = true;
     held.note = Some("This interactive figure needs your approval before it runs here.".into());
-    let html = mount_unit(held);
+    let html = mount_unit(held, None);
     assert!(html.contains(" data-approval=\"required\""), "{html}");
     assert!(html.contains("<p class=\"m-widget-note\">"), "{html}");
-    let plain = mount_unit(&mounts()[4]);
+    let plain = mount_unit(&mounts()[4], None);
     assert!(!plain.contains("data-approval"), "{plain}");
 }
 

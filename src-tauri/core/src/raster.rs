@@ -1,7 +1,4 @@
-//! PNGs from pdf pages through hayro: a standalone figure's first page and
-//! a widget's crop of the pdf of record.
-
-use crate::widgets::WidgetRect;
+//! PNGs from pdf figures through hayro.
 
 /// PNG of the first page of a standalone pdf, as a figure: the whole page at
 /// `dpi`, scaled down so neither side exceeds `max_px`. No byte cap: the
@@ -16,59 +13,6 @@ pub fn pdf_first_page_png(bytes: Vec<u8>, dpi: f32, max_px: u32) -> Result<Vec<u
         return Err("the pdf page has no area".to_string());
     }
     let scale = (dpi / 72.0).min(max_px as f32 / w.max(h));
-    render(page, scale)
-        .into_png()
-        .map_err(|e| format!("cannot encode the pdf page: {e}"))
-}
-
-/// The rendered region of a page, as a PNG: what a table's typeset rows look
-/// like in the pdf of record.
-pub(crate) fn crop_png(
-    pdf: &hayro::hayro_syntax::Pdf,
-    page: u32,
-    r: &WidgetRect,
-) -> Result<Vec<u8>, String> {
-    use hayro::vello_cpu::Pixmap;
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let p = &pdf.pages()[page as usize - 1];
-        let (_, page_h) = p.render_dimensions();
-        // necro-allow rust/lossy-cast: f64 to f32 only rounds; hayro takes an f32 scale, and an out-of-range width is inf, scale 0, refused below
-        let width_pt = ((r.x1 - r.x0) as f32).max(1.0);
-        let scale = 2.0f32.min(1600.0 / width_pt);
-        let full = render(p, scale);
-        let (w, h) = (full.width() as usize, full.height() as usize);
-        let scale_px = f64::from(scale);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let floor_px = |v: f64, hi: usize| ((v * scale_px).max(0.0) as usize).min(hi);
-        // necro-allow rust/lossy-cast: float-to-int `as` saturates (NaN to 0) and min(hi) clamps to the pixmap
-        let ceil_px = |v: f64, hi: usize| ((v * scale_px).ceil().max(0.0) as usize).min(hi);
-        let page_h = f64::from(page_h);
-        let (x0, x1) = (floor_px(r.x0, w), ceil_px(r.x1, w));
-        let (y0, y1) = (floor_px(page_h - r.y1, h), ceil_px(page_h - r.y0, h));
-        if x1 <= x0 || y1 <= y0 {
-            return Err(format!("the widget's rect lies outside page {page}"));
-        }
-        let raw = full.data_as_u8_slice();
-        let mut buf = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-        for row in y0..y1 {
-            buf.extend_from_slice(&raw[row * w * 4 + x0 * 4..row * w * 4 + x1 * 4]);
-        }
-        let w16 = u16::try_from(x1 - x0)
-            .map_err(|_| format!("the widget crop on page {page} is too wide to encode"))?;
-        let h16 = u16::try_from(y1 - y0)
-            .map_err(|_| format!("the widget crop on page {page} is too tall to encode"))?;
-        Pixmap::from_parts(buf, w16, h16, hayro::vello_cpu::PixelMetadata::default())
-            .into_png()
-            .map_err(|e| format!("cannot encode the table crop: {e}"))
-    }))
-    .map_err(|_| format!("the renderer failed on page {page}"))?
-}
-
-/// A page rendered at `scale` on white.
-fn render<'a>(
-    page: &'a hayro::hayro_syntax::page::Page<'a>,
-    scale: f32,
-) -> hayro::vello_cpu::Pixmap {
     let pixmap = hayro::PixmapSettings {
         x_scale: scale,
         y_scale: scale,
@@ -81,6 +25,8 @@ fn render<'a>(
         &hayro::RenderSettings::default(),
         &pixmap,
     )
+    .into_png()
+    .map_err(|e| format!("cannot encode the pdf page: {e}"))
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@ maleficium-structure = { path = "structure" }
 maleficium-events = { path = "events" }
 maleficium-index = { path = "index" }
 
-# The poster renderer kills a render window's web process on timeout.
+# speculative.rs turns WebKitGTK features off.
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "3.1.0", features = ["v2_40"] }
 

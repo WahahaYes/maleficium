@@ -145,8 +145,8 @@ impl OptionType {
     }
 }
 
-/// The canonical form an option's value is checked and
-/// rewritten to, by the poster parameters' rules ([`crate::widgets::params`]).
+/// The canonical form an option's value is checked and rewritten to
+/// ([`crate::widgets::params`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OptionFormat {
@@ -154,8 +154,7 @@ pub enum OptionFormat {
     Size,
     Background,
     Scale,
-    /// A moment of the source media, in seconds: an `author` runtime's
-    /// widget that gives it has its poster rendered from that frame.
+    /// A moment of the source media, in seconds.
     Time,
 }
 
@@ -179,11 +178,7 @@ impl OptionFormat {
     }
 }
 
-/// Where a widget's poster comes from when the document gives
-/// none. `render` snapshots the live runtime, `crop` cuts the widget's
-/// typeset area from the PDF, `author` requires `poster=`, or a moment of
-/// the media when the runtime declares a `time` option and the widget
-/// gives it (the frame there is rendered).
+/// The poster a runtime declares: read and checked, with no effect.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]

@@ -489,10 +489,9 @@ pub fn diagnostics(
             external: false,
         });
     }
-    let refusals = paper
-        .map(|p| crate::papers::diagnostics(cx, root_id, main_rel, p))
-        .unwrap_or_default();
-    diagnostics.extend(placed(cx, root_id, main_rel, paper, refusals)?);
+    if let Some(p) = paper {
+        diagnostics.extend(of_widgets(cx, root_id, main_rel, p, &root, &o, &main));
+    }
     let over = diagnostics.len().saturating_sub(max);
     diagnostics.truncate(max);
     Ok(Diagnostics {
@@ -506,31 +505,27 @@ pub fn diagnostics(
     })
 }
 
-/// Widget diagnostics as diagnostics of their widgets' source: the line
-/// where the widget's macro ends, in the file the paper's widget list
-/// records. A widget the list lacks goes on the main file's first line.
-pub(crate) fn placed(
+/// The compiled paper's widget diagnostics as diagnostics of their widgets'
+/// source: the line where the widget's macro ends, in the file the widget
+/// list records. One without a position goes on the main file's first line.
+fn of_widgets(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    paper: Option<&crate::widgets::Paper>,
-    of_widgets: Vec<crate::papers::WidgetDiagnostic>,
-) -> Result<Vec<ms::Diagnostic>, String> {
-    if of_widgets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let root = super::fs::session_root(cx, root_id)?;
-    let o = super::outputs_of(cx, root_id, main_rel)?;
-    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?;
+    paper: &crate::widgets::Paper,
+    root: &std::path::Path,
+    o: &super::MainOutputs,
+    main: &Utf8UnixPathBuf,
+) -> Vec<ms::Diagnostic> {
     let at = |id: &str| {
-        let at = paper?.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
+        let at = paper.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
         let path = match &at.file {
             None => main.clone(),
-            Some(f) => super::fs::rel_to(&root, &o.dir.join(f.as_str())).ok()?,
+            Some(f) => super::fs::rel_to(root, &o.dir.join(f.as_str())).ok()?,
         };
         Some((path, at.line))
     };
-    Ok(of_widgets
+    crate::papers::diagnostics(cx, root_id, main_rel, paper)
         .into_iter()
         .map(|w| {
             let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
@@ -542,7 +537,7 @@ pub(crate) fn placed(
                 external: false,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// The warnings only TeX's transcript carries (undefined references and

@@ -69,10 +69,5 @@ pub fn by_name(name: &str) -> Option<&'static Builtin> {
     all().iter().find(|b| b.manifest.name == name)
 }
 
-/// The host document of the built-in `reference` names.
-pub(crate) fn host(reference: &str) -> Option<&'static str> {
-    by_ref(reference).map(|b| b.host.as_str())
-}
-
 #[cfg(test)]
 mod tests;

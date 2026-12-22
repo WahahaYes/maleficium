@@ -14,7 +14,7 @@ fn sidecar(rows: &[(&str, &str)]) -> String {
             format!("{kind}@1")
         };
         s.push_str(&format!(
-            "widget|{id}|{kind}|{rt}|||house|figures/{id}.png||| Alt for {id}\n"
+            "widget|{id}|{kind}|{rt}|||house|figures/{id}.png||| Alt for {id}\nsize|{id}|1pt|1pt|1pt\n"
         ));
     }
     s
@@ -34,7 +34,7 @@ fn ids(j: &[Joined]) -> Vec<&str> {
 fn join_sidecar(html: &str, sidecar: &str) -> Result<Vec<Joined>, JoinError> {
     join(
         html,
-        &crate::widgets::Paper::parse(sidecar, None).unwrap().widgets,
+        &crate::widgets::Paper::parse(sidecar).unwrap().widgets,
     )
 }
 

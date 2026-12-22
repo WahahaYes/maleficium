@@ -5,8 +5,8 @@
 //! 2. [`figures::embed`] makes every figure a bundle file or inline data;
 //! 3. [`join`] pairs the widget placeholders with the sidecar and
 //!    [`join::apply`] leaves a `<!--mount:ID-->` marker in each one's place;
-//! 4. the markers become mount units ([`mount_unit`]) right away, before
-//!    anything that drops comments;
+//! 4. the markers become mount units ([`mount_unit`]), their posters
+//!    embedded like the figures, before anything that drops comments;
 //! 5. post-processing: the article element alone (no latexml page chrome),
 //!    a contents list after the abstract, in-page links (citations to the
 //!    bibliography, references to figures) made `#fragment` links and dead
@@ -34,15 +34,16 @@ pub struct Mount<'a> {
     pub figure: Option<&'a str>,
     pub label: Option<&'a str>,
     pub alt: &'a str,
-    /// The frame's `--ar` pair until the live widget reports its height
-    /// (see [`frame`]).
+    /// The typeset box, the frame's `--ar` pair until the live widget
+    /// reports its height.
     pub width: f64,
     pub height: f64,
     /// The author's `width=` as a fraction of the line (`--fw`), when it is
     /// less than the full line.
     pub fraction: Option<f64>,
-    /// An `<img src>`: a bundled path or a `data:` url.
-    pub poster: String,
+    /// Its `poster=` file, relative to [`Input::root`], or why it has none
+    /// to show.
+    pub poster: Result<&'a str, String>,
     /// Why the widget shows only its poster (a custom runtime left out of
     /// this copy), shown as text under the caption.
     pub note: Option<String>,
@@ -57,6 +58,8 @@ pub struct Mount<'a> {
 pub enum Issue {
     /// A figure became a visible placeholder.
     Figure(FigureWarning),
+    /// A widget shows a placeholder instead of a poster.
+    Poster { widget: String, why: String },
     /// The widget placeholders and the sidecar disagree: the widgets are
     /// listed at the end of the article instead of in place.
     Join(JoinError),
@@ -156,45 +159,11 @@ pub struct Article {
     pub issues: Vec<Issue>,
 }
 
-/// A widget frame's sizing: the `--ar` pair the frame keeps until the
-/// live widget reports its height, and the author's width as a fraction of
-/// the line it sat in (`--fw`).
-///
-/// The aspect is the content's: for a runtime that renders at a pixel size
-/// (`fixed`, it declares a size option), its `size=` (4:3 without, the box
-/// the package draws for it), else the pdf rect, which is the poster as
-/// placed. The height the author gave is the box on the page
-/// only: on screen a widget's height is its content's. The fraction is the
-/// author's `width=` over the `\linewidth` where the widget sat, at most 1;
-/// none (the full column) without both, or at the full line.
-pub fn frame(
-    fixed: bool,
-    size: Option<(u32, u32)>,
-    author_width: Option<f64>,
-    line_width: Option<f64>,
-    rect: (f64, f64),
-) -> ((f64, f64), Option<f64>) {
-    let ar = if fixed {
-        size.map(|(w, h)| (f64::from(w), f64::from(h)))
-            .filter(|(w, h)| *w > 0.0 && *h > 0.0)
-            .unwrap_or((4.0, 3.0))
-    } else if rect.0 > 0.0 && rect.1 > 0.0 {
-        rect
-    } else {
-        (4.0, 3.0)
-    };
-    let fraction = match (author_width, line_width) {
-        (Some(w), Some(l)) if w > 0.0 && l > 0.0 => Some((w / l).min(1.0)),
-        _ => None,
-    }
-    .filter(|f| f.is_finite() && *f < 0.995);
-    (ar, fraction)
-}
-
-/// The mount unit markup `reader.js` mounts a widget into. Its alt text is
-/// the poster's `alt` and never visible text. Its caption is the document's
+/// The mount unit markup `reader.js` mounts a widget into, with its poster's
+/// `src`, or a placeholder of the same size without one. Its alt text is the
+/// picture's `alt` and never visible text. Its caption is the document's
 /// figure number or label alone, and a widget with neither has no caption.
-pub fn mount_unit(m: &Mount) -> String {
+pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
     let ar = if m.width > 0.0 && m.height > 0.0 {
         format!("{:.2} / {:.2}", m.width, m.height)
     } else {
@@ -217,17 +186,30 @@ pub fn mount_unit(m: &Mount) -> String {
     let note = m.note.as_deref().map_or(String::new(), |n| {
         format!("<p class=\"m-widget-note\">{}</p>", fold::text(n))
     });
+    let alt = fold::attr(m.alt);
+    let poster = match poster {
+        Some(src) => format!(
+            "<img class=\"poster\" src=\"{}\" alt=\"{alt}\">",
+            fold::attr(src)
+        ),
+        None => {
+            let label = if alt.is_empty() {
+                String::new()
+            } else {
+                format!(" role=\"img\" aria-label=\"{alt}\"")
+            };
+            format!("<div class=\"poster m-no-poster\"{label}>Interactive figure</div>")
+        }
+    };
     let approval = if m.approval_required {
         " data-approval=\"required\""
     } else {
         ""
     };
     format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\"{approval} style=\"--ar:{ar}{author}\"><div class=\"frame\"><img class=\"poster\" src=\"{poster}\" alt=\"{alt}\"></div>{cap}{note}</figure>",
+        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\"{approval} style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}{note}</figure>",
         id = fold::attr(m.id),
         kind = fold::attr(m.kind),
-        poster = fold::attr(&m.poster),
-        alt = fold::attr(m.alt),
     )
 }
 
@@ -238,36 +220,38 @@ pub fn build(input: Input) -> Result<Article, String> {
     let opts = figures::Options {
         graphics_paths: input.paper.graphics_paths.clone(),
     };
-    let embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
+    let mut embedded = figures::embed(input.html, input.root, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
     let joined = join::join(&embedded.html, &input.paper.widgets)
-        .and_then(|j| join::apply(&embedded.html, &j).map(|html| (html, j)));
-    let (mut html, joined) = match joined {
-        Ok(ok) => ok,
-        Err(e) => {
-            issues.push(Issue::Join(e));
-            (embedded.html, Vec::new())
-        }
-    };
+        .and_then(|j| join::apply(&embedded.html, &j));
+    let mut html = joined.unwrap_or_else(|e| {
+        issues.push(Issue::Join(e));
+        embedded.html
+    });
 
     // Step 4: markers to mount units, before any comment is dropped.
-    let mut placed: HashSet<&str> = HashSet::new();
-    for j in &joined {
-        let Some(m) = input.mounts.iter().find(|m| m.id == j.id) else {
-            continue;
-        };
+    let mut unplaced: Vec<String> = Vec::new();
+    for m in input.mounts {
+        let poster = m.poster.clone().and_then(|file| {
+            embedded
+                .figures
+                .figure(file)
+                .map_err(|e| format!("poster= {file}: {}", e.describe()))
+        });
+        let unit = mount_unit(m, poster.as_deref().ok());
+        if let Err(why) = poster {
+            issues.push(Issue::Poster {
+                widget: m.id.to_string(),
+                why,
+            });
+        }
         let marker = join::mount_marker(m.id);
-        if let Some(at) = html.find(&marker) {
-            html.replace_range(at..at + marker.len(), &mount_unit(m));
-            placed.insert(m.id);
+        match html.find(&marker) {
+            Some(at) => html.replace_range(at..at + marker.len(), &unit),
+            None => unplaced.push(unit),
         }
     }
-    let unplaced: Vec<&Mount> = input
-        .mounts
-        .iter()
-        .filter(|m| !placed.contains(m.id))
-        .collect();
 
     let (post, undefined) = post_process(&html, &unplaced, input.contents, input.pdf_link);
     if !undefined.is_empty() {
@@ -284,7 +268,7 @@ pub fn build(input: Input) -> Result<Article, String> {
 /// grouped by macro name.
 fn post_process(
     html: &str,
-    unplaced: &[&Mount],
+    unplaced: &[String],
     contents_at: ContentsAt,
     pdf_link: PdfLink,
 ) -> (String, Vec<UndefinedMacro>) {
@@ -417,8 +401,8 @@ fn post_process(
         let mut s = String::from(
             "<section class=\"m-unplaced\"><h2 class=\"ltx_title\">Interactive figures</h2>",
         );
-        for m in unplaced {
-            s.push_str(&mount_unit(m));
+        for unit in unplaced {
+            s.push_str(unit);
         }
         s.push_str("</section>");
         article.append_html(s);

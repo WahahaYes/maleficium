@@ -1,6 +1,6 @@
 // Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test
 
-export type AssetRecord = { "mode": "bundled", path: string, sha256: string, bytes: number, mime: string, source?: string, } | { "mode": "inline", sha256: string, bytes: number, mime: string, source?: string, } | { "mode": "remote", url: string, sha256: string, bytes: number, mime: string, source?: string, };
+export type AssetRecord = { "mode": "bundled", path: string, sha256: string, bytes: number, mime: string, source: string, } | { "mode": "inline", sha256: string, bytes: number, mime: string, source: string, } | { "mode": "remote", url: string, sha256: string, bytes: number, mime: string, source: string, };
 
 export type Author = { name: string, affiliations?: Array<string>, };
 
@@ -32,7 +32,7 @@ selections?: { [key in string]: BoundSelection }, };
 
 export type BundleManifest = { format: Format, formatVersion: 2, generator: Generator, source: Source, profile: BundleProfile, paper: Paper, pdf: Pdf, theme: ThemeRecord, 
 /**
- * In document order: page, then top to bottom.
+ * In document order.
  */
 widgets: Array<WidgetRecord>, 
 /**
@@ -50,7 +50,7 @@ runtimes?: { [key in string]: RuntimeRecord },
  */
 kit?: KitRecord, 
 /**
- * Every poster and source, by key.
+ * Every source, by key.
  */
 assets: { [key in string]: AssetRecord }, };
 
@@ -137,7 +137,7 @@ export type SelectionKind = "keys" | "interval";
 export type Source = { 
 /**
  * `sha256:<hex>` over the project's source files (those a source zip
- * holds: no hidden names, poster cache or compile outputs), each as
+ * holds: no hidden names or compile outputs), each as
  * `<path>\0<sha256 hex>\n` with `/` separators in path order, then
  * `profile\0<profile>\nmain\0<main_rel>\n`: a host compares it to tell
  * whether a frozen export still matches its source.
@@ -171,11 +171,7 @@ entry?: string,
  * The kit modules spliced into its document at mount, dependencies
  * first.
  */
-kit?: Array<string>, page: number, 
-/**
- * `[x0, y0, x1, y1]` in PDF user units, origin bottom-left.
- */
-rect: [number, number, number, number], 
+kit?: Array<string>, 
 /**
  * The LaTeX `\label` of the enclosing float.
  */
@@ -184,10 +180,6 @@ label?: string,
  * The float's number as the PDF renders it (`3`, `3b`).
  */
 figure?: string, 
-/**
- * The poster's asset key.
- */
-poster: string, 
 /**
  * The text alternative, empty when the author gave none.
  */

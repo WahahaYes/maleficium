@@ -5,8 +5,7 @@
 //! `theme|<mode>|<token>|<value>` lines ([`Lines`] reads them). The
 //! exporter renders the page's CSS from it ([`Theme::css`]), the reader
 //! hands the same values to every widget in its `init` and `theme`
-//! messages ([`Theme::json`]), and the poster renderer gives a widget the
-//! light set ([`Theme::tokens`]). A paper without the package has no record
+//! messages ([`Theme::json`]). A paper without the package has no record
 //! and reads in [`Theme::house`].
 //!
 //! Token values land in CSS, so every value is checked for anything that

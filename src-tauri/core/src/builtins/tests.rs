@@ -94,7 +94,7 @@ fn every_kind_list_matches_the_registry() {
 #[test]
 fn each_macro_passes_through_the_options_its_runtime_declares() {
     // \mfw@bi@options{<keys>}{<kind>}: every option the runtime.json declares
-    // without a format or the pdf flag (those have keys of their own).
+    // but the pdf's own (those have keys of their own).
     let sty: std::collections::BTreeMap<String, BTreeSet<String>> =
         Regex::new(r"\\mfw@bi@options\{([a-z,]*)\}\{([a-z]+)\}")
             .unwrap()
@@ -118,7 +118,7 @@ fn each_macro_passes_through_the_options_its_runtime_declares() {
             .options
             .iter()
             .flat_map(|o| &o.properties)
-            .filter(|(_, o)| o.format.is_none() && !o.pdf)
+            .filter(|(_, o)| !o.pdf)
             .map(|(k, _)| k.clone())
             .collect();
         assert_eq!(keys, &want, "runtime={name}@1 passes through");
