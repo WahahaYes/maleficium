@@ -503,6 +503,8 @@ jobs:
       - name: E2E suites
         env:
           CI_E2E_LOGS: ${{ runner.temp }}/e2e-logs
+          # Below the job's limit, so a hung suite still uploads its log.
+          CI_E2E_TIMEOUT: '900'
         run: sh scripts/ci-e2e.sh
       - name: Upload suite logs
         if: ${{ failure() }}
