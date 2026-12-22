@@ -8,7 +8,7 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 
 ## Widgets
 
-`\interactive[...]{widgets/demo/}` embeds a folder of your own HTML, run as the custom runtime `html:widgets/demo`. Every other widget is `\interactiveruntime[runtime=..., ...]{file}`, where `runtime=` names what shows the file:
+`\interactive[...]{widgets/demo/}` shows a web page of your own, a folder with an `index.html` ([A folder widget](#a-folder-widget)). Every other widget is `\interactiveruntime[runtime=..., ...]{file}`, where `runtime=` names what shows the file:
 
 | `runtime=`       | Shows                                         |
 | ---------------- | --------------------------------------------- |
@@ -26,7 +26,126 @@ Give each `alt=` text, its text alternative in the exported page; a widget witho
 
 A Plotly figure takes the paper's style in both colour modes: backdrop, ink, font, palette and colour scales replace its template. That includes the template colours Plotly Express copies into each trace. What you set yourself in Python wins, such as `color_discrete_sequence=[...]` or `fig.update_layout(font_family=...)`. `template=figure` keeps the figure's own template, so it looks as it did in Python, in both modes. The playground paper (`e2e/fixtures/playground`, or `sh scripts/playground.sh`) shows both.
 
-**Your own HTML** (`\interactive`) is a folder with an `index.html`, exported as one self-contained page: its scripts and stylesheets are inlined, and the other files it names in its markup or CSS become data URLs. Make the page self-contained in the same way. A file the page fetches at run time (`fetch`, `XMLHttpRequest`, a dynamic `import`) is not folded and will not be found: embed the data in a script instead. The export lists the folder's files it did not inline. A `type="module"` script that imports other files, and a stylesheet `@import`, are not folded either: bundle them first. What the page loads from other sites works in the exported page and not in the app's Article tab ([What a widget may load](#what-a-widget-may-load)). A YouTube or Vimeo player will not play inside your page: use `youtube@1`, or a runtime that declares players ([VIDEO-EMBEDS.md](VIDEO-EMBEDS.md)). Unlike a runtime, your page gets no kit, no typed options and no sources.
+## A folder widget
+
+`\interactive` shows a folder of the project that holds an `index.html`. The folder is an ordinary web page: it needs nothing from Maleficium, and you can work on it in a browser from any local web server. This one draws a bar for each row of a CSV file:
+
+```latex
+\interactive[poster=figures/scores.png, width=\linewidth, height=6cm, id=fig-scores,
+  alt={Scores of our model by epoch}, options={model=ours, title={Ours, by epoch}}]{widgets/scores/}
+```
+
+```html
+<!-- widgets/scores/index.html -->
+<!doctype html>
+<title>Scores</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="data" id="scores" href="scores.csv" />
+<h1></h1>
+<canvas></canvas>
+<script src="app.js"></script>
+```
+
+```css
+/* widgets/scores/style.css */
+body {
+  margin: 1rem;
+  color: var(--m-color-text, #222);
+  font: var(--m-size-base, 1rem) var(--m-font-body, serif);
+}
+h1 {
+  margin: 0;
+  font: inherit;
+}
+canvas {
+  width: 100%;
+  height: 12rem;
+}
+```
+
+```js
+// widgets/scores/app.js
+const options = new URLSearchParams(location.hash.slice(1));
+const canvas = document.querySelector('canvas');
+let scores = [];
+
+function draw() {
+  const root = getComputedStyle(document.documentElement);
+  const width = (canvas.width = canvas.clientWidth);
+  const height = (canvas.height = canvas.clientHeight);
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = root.getPropertyValue('--m-color-accent') || '#5b2a86';
+  scores.forEach((score, i) => {
+    const bar = (score / 100) * height;
+    pen.fillRect((i * width) / scores.length, height - bar, width / scores.length - 8, bar);
+  });
+}
+
+document.querySelector('h1').textContent = options.get('title') ?? 'Scores';
+fetch(document.getElementById('scores').href)
+  .then((file) => file.text())
+  .then((text) => {
+    const [names, ...rows] = text
+      .trim()
+      .split('\n')
+      .map((line) => line.split(','));
+    const column = names.indexOf(options.get('model') ?? 'ours');
+    scores = rows.map((row) => Number(row[column]));
+    draw();
+  });
+addEventListener('resize', draw);
+addEventListener('message', (event) => {
+  if (event.data?.type === 'theme') draw();
+});
+```
+
+```csv
+epoch,ours,baseline
+1,52,48
+2,61,55
+3,70,58
+```
+
+**Keys.** `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. Any other key is an error. A folder with no `index.html`, one outside the project and the project's own folder are errors on the widget's line. The PDF still compiles, and the export stops.
+
+**Options** are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&` and `\_` for those characters, and put a value that holds a comma in braces. Any number of figures may show one folder with different options, and an export holds the folder's page once.
+
+**Files.** An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+
+- **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. A file that only a script names is not carried.
+- **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
+- **Warnings:** the export lists each path that names no file, and each file of the folder that the page does not name, apart from its README and licences.
+
+**Colours and fonts.** The page's root element gets the reader's colour mode, as `data-theme="light"` or `"dark"` and as `color-scheme`, and these custom properties:
+
+- `--m-color-bg`, `--m-color-surface`, `--m-color-text`, `--m-color-muted`, `--m-color-rule`, `--m-color-link`, `--m-color-accent`, `--m-color-target`, `--m-color-error`, `--m-color-error-bg`, `--m-color-warning`
+- `--m-font-body`, `--m-font-heading`, `--m-font-mono`, `--m-font-math`, `--m-size-base`, `--m-radius`
+
+They change when a reader changes the mode, so CSS that uses them follows on its own. Give each a fallback, as in `var(--m-color-text, #222)`, for the page opened outside a paper. A script that draws with a colour listens for the message of type `theme` and draws again: the root holds the new values by then. The font names are the paper's, and the font files are not in your page. Name your own with `@font-face`.
+
+**Size.** The figure sets the widget's width and the page's content sets its height, from 120 pixels up to 960 or twice the window's height, whichever is larger. A canvas or a map needs a height of its own. One that fills its frame (`height: 100vh`) keeps the poster's shape. The reader sees the poster until the page and what it names have loaded.
+
+**Another site's page, such as a video player.** A widget's frame has no origin, and some sites do not run in it, YouTube and Vimeo among them. The widget can ask the reader to show such a page over it instead:
+
+```js
+function ask(message) {
+  parent.postMessage({ mfw: 1, ...message }, '*');
+}
+const box = document.getElementById('screen').getBoundingClientRect();
+ask({
+  type: 'embed-open',
+  url: 'https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1',
+  rect: [box.x, box.y, box.width, box.height],
+});
+addEventListener('message', (event) => {
+  if (event.data?.type === 'embed') console.log(event.data.state); // open, closed or refused
+});
+```
+
+- `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
+- The address starts with `https://`. A page on the paper's own site has no origin there, and one that leads back to it closes.
+- The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
+- Open it on a click, so that nothing loads from the other site before a reader asks.
 
 ## Posters
 
@@ -42,7 +161,7 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 
 **In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. The exception is a runtime on the widget kit in a folder export, a built-in or [your own](RUNTIMES.md#runtimejson): it runs under the page's own policy, with no `eval`, and it loads nothing from other sites except an `https` page in a frame. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
 
-**In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Check a widget that needs them with **File > Preview in Browser**.
+**In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Under a folder widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
 
 ## Preview and export
 
@@ -96,7 +215,7 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 
 It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
-The theme tokens on those two selectors also reach every widget. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF does not change.
+The theme tokens on those two selectors also reach every widget. A folder widget gets [the page's colours and fonts](#a-folder-widget), a runtime every token. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF does not change.
 
 ## Limits
 
