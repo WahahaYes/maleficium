@@ -1618,6 +1618,12 @@ if (foldersDir) {
   await widgetFrame(reader, 'fixed');
   const one = await widgetFrame(reader, 'one');
   const states = [await open(one, PLAYER), await open(one, 'https://other.example/')];
+  // Only an address on the network has a host to name.
+  await (
+    await widgetFrame(reader, 'two')
+  ).evaluate(() =>
+    parent.postMessage({ mfw: 1, type: 'blocked', address: 'chrome-extension://x/y.js' }, '*'),
+  );
   const notes = () =>
     reader.evaluate(() =>
       Object.fromEntries(

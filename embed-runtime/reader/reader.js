@@ -248,7 +248,7 @@
   }
   /** @param {Frame} rec @param {URL | null} address */
   function blocked(rec, address) {
-    if (address && address.host)
+    if (address && /^(http|ws)s?:$/.test(address.protocol))
       note(rec.fig, 'Loads from ' + address.host + '. It works in the exported page.');
   }
   // Pages a widget has the reader frame over it. A widget's frame has no
