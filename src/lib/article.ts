@@ -99,38 +99,12 @@ export function shouldRefreshArticle(
   );
 }
 
-/** The only sandbox the article frame ever gets (mirrors the reader probes). */
+/** The only sandbox the article frame ever gets. */
 export const ARTICLE_SANDBOX = 'allow-scripts';
 
 /** The sandbox attribute value for the article frame, exactly. */
 export function articleSandbox(): string {
   return ARTICLE_SANDBOX;
-}
-
-/**
- * The reader CSP carried in the bytes, or null when the bytes carry none.
- * A null means the bundle did not come from the exporter intact.
- */
-export function articleCspOf(html: string): string | null {
-  const m = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html);
-  return m ? m[1] : null;
-}
-
-/** Bridge tokens that must never appear in article bytes. */
-const TAURI_TOKENS = [
-  '__TAURI_INTERNALS__',
-  '__TAURI_METADATA__',
-  '__TAURI__',
-  'tauri://',
-  'ipc.localhost',
-];
-
-/**
- * Whether the bytes expose the desktop bridge. The frame is opaque-origin
- * and capability-free, so any such token is a leak, not a feature.
- */
-export function hasTauriInternals(html: string): boolean {
-  return TAURI_TOKENS.some((t) => html.includes(t));
 }
 
 const WIDGET_STATES: readonly ArticleWidgetState[] = ['ready', 'error', 'poster-only'];

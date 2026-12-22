@@ -4,57 +4,23 @@ import {
   anchorForLine,
   anchorMatchesSection,
   articleAvailable,
-  articleCspOf,
   articleModeMessage,
   articleSandbox,
   articleScrollMessage,
   articleWidgetState,
   articleZoomLabel,
   clampArticleZoom,
-  hasTauriInternals,
   resolveArticleMode,
   shouldRefreshArticle,
   stepArticleZoom,
 } from './article';
 
-// The reader e2e probes pin sandbox="allow-scripts" exactly: an unsandboxed
-// or allow-same-origin frame reads its parent (red), allow-scripts alone
-// cannot (green). The Article tab mounts the same shape in-app.
+// The frame keeps the article's code from the app's window: with
+// allow-same-origin it would run as the app.
 describe('article sandbox', () => {
   it('is allow-scripts exactly, never allow-same-origin', () => {
     expect(articleSandbox()).toBe('allow-scripts');
     expect(ARTICLE_SANDBOX).not.toContain('allow-same-origin');
-  });
-});
-
-describe('article CSP', () => {
-  it('reads the reader policy intact from the bytes', () => {
-    const html =
-      '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'"></head>' +
-      '<body><article class="ltx_document"><h1>T</h1></article></body></html>';
-    expect(articleCspOf(html)).toBe("default-src 'none'");
-  });
-  it('is null when the bytes carry no policy', () => {
-    expect(articleCspOf('<html><body><article>plain</article></body></html>')).toBeNull();
-  });
-});
-
-describe('bridge denial', () => {
-  const readerBytes =
-    '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">' +
-    '</head><body><article class="ltx_document"><h1>T</h1></article>' +
-    '<script>window.addEventListener("message",function(e){})</script></body></html>';
-  it('finds no bridge tokens in reader-shaped bytes', () => {
-    expect(hasTauriInternals(readerBytes)).toBe(false);
-  });
-  it.each([
-    ['internals object', '<script>window.__TAURI_INTERNALS__.invoke("x")</script>'],
-    ['metadata object', '<script>window.__TAURI_METADATA__.x</script>'],
-    ['legacy bridge', '<script>window.__TAURI__.invoke("core_request")</script>'],
-    ['custom scheme', '<a href="tauri://localhost/x">x</a>'],
-    ['ipc host', '<!-- http://ipc.localhost -->'],
-  ])('flags the red control: %s', (_label, hostile) => {
-    expect(hasTauriInternals(readerBytes + hostile)).toBe(true);
   });
 });
 
