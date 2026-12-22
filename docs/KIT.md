@@ -40,13 +40,13 @@ Each control wraps a native element in a label. The first three return `Control<
 - `select({label, options, value?, onChange?}): Control<string>`; options are strings or `{value, label}`.
 - `button({label, onClick?, primary?}): HTMLButtonElement`
 - `snap(value, min, max, step?)`: clamps and snaps a value.
-- `brush({target, scale, width?, onBrush?, label?}): Control<[number, number] | null>`: drag across `target` (a canvas, an SVG or any box) to select a range of the x `scale` (or of the scale a function returns, for a plot that rebuilds it as it resizes; call `set(value())` after redrawing); a click or Escape clears it. `width` is the target's width in the scale's units (a canvas's `width`), when that is not its CSS width. `onBrush` gets `[low, high]` in data values, or null. The brush lies over the target, which then gets no pointer events. Pass the value to the bridge's `select` to share it as a document selection.
+- `brush({target, scale, width?, onBrush?, label?}): Control<[number, number] | null>`: drag across `target` (a canvas, an SVG or any box) to select a range of the x `scale` (or of the scale a function returns, for a plot that rebuilds it as it resizes; call `set(value())` after redrawing); a click or Escape clears it. `width` is the target's width in the scale's units (a canvas's `width`), when that is not its CSS width. `onBrush` gets `[low, high]` in data values, or null. The brush lies over the target, which then gets no pointer events.
 - `brushRange(a, b, cssWidth, width, scale)`: the data range between two pointer positions.
 
 ```ts
 const f = mkit.controls.slider({ label: 'Gain', min: 0, max: 1, step: 0.1, onInput: draw });
 document.body.append(f.el);
-const b = mkit.controls.brush({ target: canvas, scale: x, width: canvas.width, onBrush: share });
+const b = mkit.controls.brush({ target: canvas, scale: x, width: canvas.width, onBrush: draw });
 ```
 
 ## legend
