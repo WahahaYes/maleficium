@@ -95,10 +95,9 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # What make test-papers reads: the runtime, the crates the papers
-            # compile and export through (core and its path dependencies),
-            # the pins, the fixtures, the drivers and this job.
-            papers:
+            # What papers and e2e both read: the runtime, the CLI's crates,
+            # the pins, the engine fetch and their own jobs.
+            cli: &cli
               - 'embed-runtime/**'
               - 'src-tauri/core/**'
               - 'src-tauri/cli/**'
@@ -106,19 +105,24 @@ jobs:
               - 'src-tauri/structure/**'
               - 'src-tauri/events/**'
               - 'src-tauri/index/**'
-              - 'src-tauri/tauri.conf.json'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'pins.toml'
-              - 'package-lock.json'
               - 'scripts/fetch-engine.sh'
               - 'scripts/engine-key.sh'
               - 'scripts/dumps-key.sh'
               - 'scripts/engine-path.sh'
               - 'scripts/pins.sh'
-              - 'Makefile'
               - 'e2e/fixtures/**'
+              - '.github/workflows/build.yml'
+              - '.github/actions/**'
+            # make test-papers: its papers and drivers.
+            papers:
+              - *cli
+              - 'src-tauri/tauri.conf.json'
+              - 'package-lock.json'
+              - 'Makefile'
               - 'examples/**'
               - 'e2e/papers-run.py'
               - 'e2e/mcp_client.py'
@@ -127,23 +131,11 @@ jobs:
               - 'e2e/wasm-cells.mjs'
               - 'e2e/article-run.mjs'
               - 'e2e/article-frame-run.mjs'
-              - '.github/workflows/build.yml'
-              - '.github/actions/**'
-            # scripts/ci-e2e.sh: everything src covers, plus the suites
-            # themselves and their fixture.
+            # scripts/ci-e2e.sh and its suite.
             e2e:
-              - 'src/**'
-              - 'src-tauri/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'pins.toml'
-              - 'embed-runtime/**'
-              - 'scripts/**'
-              - 'e2e/**'
-              - 'package.json'
-              - 'package-lock.json'
-              - '.github/workflows/**'
-              - '.github/actions/**'
+              - *cli
+              - 'scripts/ci-e2e.sh'
+              - 'e2e/cli-export-run.sh'
 
       # Pull requests get the Linux app leg, and macOS and Windows only when
       # the PR touches a platform-sensitive path, carries the full-ci label
@@ -474,7 +466,7 @@ jobs:
     needs: [changes, engine, lint]
     if: (needs.changes.outputs.e2e == 'true' || needs.engine.outputs.source == 'built') && !inputs.skip_tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 30
     env:
       # No debug info: the debug build is only run, and it is large.
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -486,10 +478,9 @@ jobs:
         with:
           with-system-deps: 'false'
           with-npm: 'false'
-          save: ${{ needs.changes.outputs.save }}
           # The Linux app job's entry, restore-only. It holds clippy
           # metadata, not debug builds, so this job's cargo build starts
-          # mostly cold; accepted until ci-e2e.sh goes (4.3).
+          # mostly cold.
           rust-shared-key: lto-thin-package
           rust-save: 'false'
       - uses: ./.github/actions/fetch-engine
