@@ -300,20 +300,23 @@
     }
     // A page of this site with its origin could act as the site: whatever
     // its port, and with or without the dot that ends a full host name.
-    var own = url.hostname.replace(/\.$/, '') === location.hostname.replace(/\.$/, '');
+    var site = addressOf(self.origin);
+    var own = !!site && url.hostname.replace(/\.$/, '') === site.hostname.replace(/\.$/, '');
     var f = openOver(
       rec,
       url.href,
       SANDBOX + (own ? '' : ' allow-same-origin') + ' allow-presentation',
       r,
     );
-    // An address elsewhere may lead back here. Only a page of this very
-    // origin can be read, and it goes.
-    f.addEventListener('load', function () {
-      if (rec.over !== f || !f.contentDocument) return;
-      closeOver(rec, true);
-      tell(rec, 'refused');
-    });
+    // An address elsewhere may lead back here, to a page that need not finish
+    // loading. Only one of this very origin can be read, and it goes.
+    var watch = setInterval(function () {
+      if (rec.over !== f) clearInterval(watch);
+      else if (f.contentDocument && f.contentDocument.URL !== 'about:blank') {
+        closeOver(rec, true);
+        tell(rec, 'refused');
+      }
+    }, 50);
   }
   /** @param {Frame} rec @param {{provider?: unknown, video?: unknown, rect?: unknown}} d */
   function openPlayer(rec, d) {

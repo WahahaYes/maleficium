@@ -1400,9 +1400,11 @@ if (foldersDir) {
         body: `<!doctype html><script>${script}</script>`,
       });
     });
+    // It never finishes loading: its image is not answered.
     await ctx.route('**/landed.html', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><img src="held.png">' }),
     );
+    await ctx.route('**/held.png', () => {});
     const page = await ctx.newPage();
     await page.goto(url);
     const frames = {};
@@ -1571,8 +1573,19 @@ if (foldersDir) {
         own.join() === 'null,null,null',
         own.join(),
       );
-      await open(frames.one, 'https://away.example/');
-      check(`folders ${label}: a page that leads back to the paper's site goes`, await gone());
+      await frames.one.evaluate(() =>
+        addEventListener('message', (e) => {
+          if (e.data?.type === 'embed') window.lastState = e.data.state;
+        }),
+      );
+      const away = await open(frames.one, 'https://away.example/');
+      check(
+        `folders ${label}: a page that leads back to the paper's site goes, loaded or not`,
+        away === 'open' &&
+          (await gone()) &&
+          (await frames.one.evaluate(() => window.lastState)) === 'refused',
+        away,
+      );
     }
     await open(frames.one, PLAYER);
     await frames.one.evaluate((to) => void (location.href = to), PLAYER);
