@@ -508,7 +508,7 @@ fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String>
     let outside = match crate::fs::resolve_in(cx, root_id, &page) {
         Ok(file) if is_hidden(&root, &file) => {
             return Err(format!(
-                "{page} is a hidden file: a name in its path, or in what it links to, starts with a dot"
+                "{page} is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder"
             ));
         }
         Ok(file) if file.is_file() => return Ok(page),
@@ -871,11 +871,11 @@ fn warn_folded(
             listed(&folded.missing),
         ),
         (
-            "names hidden files, which a widget's page may not carry (a name in the path, or in what it links to, starts with a dot)",
+            "names hidden files (a name in the path, or in what it links to, starts with a dot), so they do not load. Rename one only if it may be published",
             listed(&folded.hidden),
         ),
         (
-            "has files its page does not name, so a script that fetches them will not find them",
+            "has files the export did not carry into its page, so a script, link or frame that asks for them will not find them",
             unnamed,
         ),
     ] {

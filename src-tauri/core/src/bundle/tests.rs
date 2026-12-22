@@ -473,8 +473,8 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
             told,
             [
                 "widgets/two words names files that are not in the project, so they do not load: gone.png",
-                "widgets/two words names hidden files, which a widget's page may not carry (a name in the path, or in what it links to, starts with a dot): %2Eenv, data/config",
-                "widgets/two words has files its page does not name, so a script that fetches them will not find them: rows.csv",
+                "widgets/two words names hidden files (a name in the path, or in what it links to, starts with a dot), so they do not load. Rename one only if it may be published: %2Eenv, data/config",
+                "widgets/two words has files the export did not carry into its page, so a script, link or frame that asks for them will not find them: rows.csv",
             ],
             "{name}: once for the folder"
         );
@@ -567,8 +567,8 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             "16: widget linked-out: widgets/linked is outside the project",
             "18: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
             "19: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
-            "20: widget hidden: .cache/w/index.html is a hidden file: a name in its path, or in what it links to, starts with a dot",
-            "21: widget linked-hidden: widgets/kept/index.html is a hidden file: a name in its path, or in what it links to, starts with a dot",
+            "20: widget hidden: .cache/w/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
+            "21: widget linked-hidden: widgets/kept/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
         ]
     );
     // The export refuses the first in the same words.
