@@ -28,8 +28,8 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
 <body><img src="img/p.png" alt="p > q src=x" srcset="data:image/png;base64,cA== 1x, img/p.png 2x"/><video poster='img/p.png#t' src="v.mp4"></video>
 <link hreflang="de" href="img/p.png"><video-player src="v2.mp4"></video-player><script async src="js/app.js"></script></body></html>"#,
         ),
-        ("css/a.css", b"body{background:url(../img/p.png)}"),
-        ("js/app.js", b"document.title='</script>x';"),
+        ("css/a.css", b"\xef\xbb\xbfbody{background:url(../img/p.png)}"),
+        ("js/app.js", b"document.title='</script><!--x';"),
         ("img/p.png", b"\x89PNG"),
         ("data/extra.json", b"{}"),
     ]);
@@ -42,8 +42,8 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
         f.html
     );
     for held in [
-        // A script's text cannot close its element.
-        "<script async>document.title='<\\/script>x';</script>",
+        // A script's text cannot close its element or hide its closing tag.
+        "<script async>document.title='<\\/script>\\x3c!--x';</script>",
         // A deferred script waits for the page only while it has an address.
         "<script defer src=\"data:text/javascript;base64,ZG9jdW1",
         "<img alt=\"p > q src=x\" src=\"data:image/png;base64,iVBORw==\">",

@@ -315,7 +315,9 @@ impl Page<'_> {
             .to_ascii_lowercase();
         if rel.split_whitespace().any(|r| r == "stylesheet") {
             let (path, bytes) = self.read(self.dir, &href)?;
-            let css = self.css(&String::from_utf8_lossy(&bytes), parent(&path));
+            // A byte order mark in a `<style>` is part of the first selector.
+            let css = String::from_utf8_lossy(&bytes);
+            let css = self.css(css.trim_start_matches('\u{feff}'), parent(&path));
             let media = attr_value(&attrs, "media")
                 .map(|m| format!(" media=\"{}\"", attr(&m)))
                 .unwrap_or_default();
@@ -350,7 +352,9 @@ impl Page<'_> {
                 "module script {src} imports other files: bundle it to one classic script, or it will not run"
             ));
         }
-        let body = escape_raw(&body, &patterns::SCRIPT_CLOSE);
+        // After a `<!--` and a `<script` in its text, a script would not end
+        // at its own closing tag.
+        let body = escape_raw(&body, &patterns::SCRIPT_CLOSE).replace("<!--", "\\x3c!--");
         Some(format!("<script{kept}>{body}</script>"))
     }
 }
