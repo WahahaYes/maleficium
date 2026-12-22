@@ -1,11 +1,13 @@
-//! Speculative loading off in the editor window, whose Article tab loads
-//! widget and author content.
+//! The two ways to the network that ignore a content security policy,
+//! closed in the editor window: its Article tab runs a project's widgets
+//! offline, and their page's policy stops everything else.
 //!
-//! A preconnect, prefetch or DNS prefetch reaches the network outside any
-//! content security policy: WebKit opens a TCP connection for
-//! `<link rel=preconnect>` from a widget whose policy is `default-src
-//! 'none'`, and no setting in the page closes it. The engine's feature flags
-//! do.
+//! WebRTC: [`no_webrtc`] removes its constructors from every frame before
+//! any script of the frame runs, on every platform.
+//!
+//! Speculative loading: a preconnect, prefetch or DNS prefetch opens a
+//! connection whatever the policy, and no setting in the page stops it. The
+//! engine's feature flags do.
 //!
 //! - Linux (WebKitGTK): the five features in [`SPECULATIVE`] are turned off
 //!   through the settings feature list (WebKitGTK 2.42 and later).
@@ -16,7 +18,18 @@
 //!   so nothing is set. Chromium's prerender and blocked-frame connections
 //!   are not covered by any flag here. UNVERIFIED on WebView2.
 
+use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Runtime, WebviewWindow};
+
+/// The plugin that removes `RTCPeerConnection` from every frame of every
+/// window, as each document starts.
+pub fn no_webrtc<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("no-webrtc")
+        .js_init_script_on_all_frames(
+            "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;",
+        )
+        .build()
+}
 
 /// Engine features that load speculatively and so reach the network outside
 /// any CSP. Names are WebKitGTK feature identifiers.
