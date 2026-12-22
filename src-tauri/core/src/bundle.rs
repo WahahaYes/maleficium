@@ -616,8 +616,6 @@ struct Plan<'a> {
     /// The kit modules a live widget runs, spliced in at mount: each is
     /// stored once, whatever the number of widgets listing it.
     kit_used: BTreeSet<String>,
-    /// The origins each live widget's runtime declares, by widget id.
-    origins: BTreeMap<String, crate::widgets::WidgetCsp>,
     /// The video players live runtimes declare (`capabilities.players`):
     /// the reader frames them on a widget's `player-open`, so the page's
     /// `frame-src` names them. The in-app article leaves them out.
@@ -707,9 +705,18 @@ struct ValidRuntime {
     verdict: Option<Fallback>,
 }
 
-/// A runtime widget's folded document, bound options and kit modules, the
-/// first two absent when it falls back to its poster.
-type CustomPlan = (Option<String>, Option<Map<String, Value>>, Vec<String>);
+/// What a live runtime widget runs; empty when it falls back to its poster.
+#[derive(Default)]
+struct CustomPlan {
+    /// The folded document.
+    doc: Option<String>,
+    /// The bound options.
+    options: Option<Map<String, Value>>,
+    kit: Vec<String>,
+    /// The origins its runtime declares, from the snapshot whose files are
+    /// folded: the policy and the code match.
+    origins: crate::widgets::WidgetCsp,
+}
 
 impl Plan<'_> {
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
@@ -1009,7 +1016,7 @@ fn custom_document(
 /// per export), the widget bound to its `runtime.json` (an error refuses
 /// the export), its sources added, its document folded and its runtime
 /// listed. A custom widget whose runtime cannot run is left to its poster
-/// with a note. Returns the document and the bound options when live.
+/// with a note.
 fn plan_runtime(
     p: &mut Plan,
     w: &Widget,
@@ -1035,7 +1042,7 @@ fn plan_runtime(
         (None, Some(RuntimeUse::Valid(v))) => (&v.manifest, Some(&**v)),
         (None, Some(RuntimeUse::Unusable(why))) => {
             p.fall_back(&r, &id, why.clone());
-            return Ok((None, None, Vec::new()));
+            return Ok(CustomPlan::default());
         }
         (None, None) => unreachable!("a custom runtime is always read"),
     };
@@ -1050,9 +1057,8 @@ fn plan_runtime(
             );
             p.gated.insert(id.clone());
         }
-        return Ok((None, None, Vec::new()));
+        return Ok(CustomPlan::default());
     }
-    p.origins.insert(id.clone(), m.origins.clone());
     let kit = p.kit_of(m).map_err(|e| format!("widget {id}: {e}"))?;
     p.kit_used.extend(kit.iter().cloned());
     if !matches!(p.gate, Gate::Article) {
@@ -1109,7 +1115,12 @@ fn plan_runtime(
         capabilities: m.capabilities.clone(),
     };
     p.runtime_entries.insert(r.clone(), entry);
-    Ok((Some(doc), Some(bound.options), kit))
+    Ok(CustomPlan {
+        doc: Some(doc),
+        options: Some(bound.options),
+        kit,
+        origins: m.origins.clone(),
+    })
 }
 
 /// The manifest of the runtime widget `w` runs, when it has a usable one.
@@ -1213,10 +1224,13 @@ fn plan_widget(
     }
 
     let mut sources = BTreeMap::new();
-    let (doc, options, kit) = plan_runtime(p, w, &mut sources, inline_opt)?;
-    // A live widget's declared origins are its runtime's, from the snapshot
-    // whose files are folded: the policy and the code match.
-    let csp = p.origins.remove(&id).filter(|o| !o.is_empty());
+    let CustomPlan {
+        doc,
+        options,
+        kit,
+        origins,
+    } = plan_runtime(p, w, &mut sources, inline_opt)?;
+    let csp = Some(origins).filter(|o| !o.is_empty());
     let entry = (p.profile != BundleProfile::SingleFile && doc.is_some())
         .then(|| format!("widgets/{id}/index.html"));
     let runtime = w
@@ -1887,7 +1901,6 @@ fn export_inner(
         runtime_entries: BTreeMap::new(),
         kit: opts.kit.unwrap_or_else(|| crate::kit::KitSet::embedded()),
         kit_used: BTreeSet::new(),
-        origins: BTreeMap::new(),
         fallbacks: BTreeMap::new(),
         players: BTreeSet::new(),
         notes: BTreeMap::new(),
