@@ -220,10 +220,14 @@ impl Page<'_> {
         Some((path, bytes))
     }
 
-    /// A relative reference to a file as a data URL.
+    /// A relative reference to a file as a data URL, with its fragment.
     fn as_data_url(&mut self, from_dir: &str, reference: &str) -> Option<String> {
         let (path, bytes) = self.read(from_dir, reference)?;
-        Some(data_url(mime_for(&path), &bytes))
+        let url = data_url(mime_for(&path), &bytes);
+        Some(match reference.trim().split_once('#') {
+            Some((_, fragment)) => format!("{url}#{}", fragment.replace('"', "%22")),
+            None => url,
+        })
     }
 
     /// `url(...)` references in css, rewritten to data URLs relative to the

@@ -25,7 +25,7 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
             "index.html",
             br#"<!doctype html><html><head><title>t</title>
 <link rel="stylesheet" href="css/a.css"><script src="js/app.js" defer></script></head>
-<body><img src="img/p.png" alt="p > q src=x" srcset="data:image/png;base64,cA== 1x, img/p.png 2x"/><video poster='img/p.png' src="v.mp4"></video>
+<body><img src="img/p.png" alt="p > q src=x" srcset="data:image/png;base64,cA== 1x, img/p.png 2x"/><video poster='img/p.png#t' src="v.mp4"></video>
 <link hreflang="de" href="img/p.png"><video-player src="v2.mp4"></video-player><script async src="js/app.js"></script></body></html>"#,
         ),
         ("css/a.css", b"body{background:url(../img/p.png)}"),
@@ -47,7 +47,7 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
         // A deferred script waits for the page only while it has an address.
         "<script defer src=\"data:text/javascript;base64,ZG9jdW1",
         "<img alt=\"p > q src=x\" src=\"data:image/png;base64,iVBORw==\">",
-        "<video src=\"v.mp4\" poster=\"data:image/png;base64,iVBORw==\">",
+        "<video src=\"v.mp4\" poster=\"data:image/png;base64,iVBORw==#t\">",
         "<link hreflang=\"de\" href=\"data:image/png;base64,iVBORw==\">",
         "<video-player src=\"v2.mp4\">",
     ] {
@@ -99,13 +99,14 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
     )
     .unwrap();
     assert!(
-        f.html.contains("src:url(\"data:font/ttf;base64,Zg==\")"),
+        f.html
+            .contains("src:url(\"data:font/ttf;base64,Zg==#iefix\")"),
         "{}",
         f.html
     );
     assert!(
         f.html
-            .contains("<link rel=\"data\" id=\"rows\" href=\"data:text/csv;base64,MSwy\">")
+            .contains("<link rel=\"data\" id=\"rows\" href=\"data:text/csv;base64,MSwy#top\">")
     );
     assert!(
         f.html.ends_with("<svg><image href=\"x\"/></svg>"),
