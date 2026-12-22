@@ -1370,11 +1370,13 @@ fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), Stri
     p.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::File::create_new(&p)?.write_all(bytes))
-        .map_err(|e| match e.kind() {
-            AlreadyExists | NotADirectory => {
+        .map_err(|e| {
+            // Windows denies access to a file where a folder is.
+            if matches!(e.kind(), AlreadyExists | NotADirectory) || p.is_dir() {
                 format!("the export has two files at {rel}: rename the widget's folder")
+            } else {
+                format!("cannot write {}: {e}", p.display())
             }
-            _ => format!("cannot write {}: {e}", p.display()),
         })?;
     *total += bytes.len() as u64;
     Ok(())

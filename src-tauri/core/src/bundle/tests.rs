@@ -582,7 +582,11 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
 
     write(&p, "widgets/missing/index.html", b"<p>");
     write(&p, "figures/index.html", b"<p>");
-    std::fs::remove_file(p.root.join("widgets/linked")).unwrap();
+    // Windows removes a link to a folder as a folder.
+    let linked = p.root.join("widgets/linked");
+    std::fs::remove_file(&linked)
+        .or_else(|_| std::fs::remove_dir(&linked))
+        .unwrap();
     write(&p, "widgets/linked/index.html", b"<p>");
     assert_eq!(said().len(), 7, "a fixed folder's error goes");
 }
