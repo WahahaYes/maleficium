@@ -106,13 +106,14 @@ epoch,ours,baseline
 3,70,58
 ```
 
-**Keys.** `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. Any other key is an error. A folder with no `index.html`, one outside the project and the project's own folder are errors on the widget's line. The PDF still compiles, and the export stops.
+**Keys.** `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. Any other key is an error. A folder with no `index.html`, one outside the project, one with a `:` or `\` in its path and the project's own folder are errors on the widget's line. The PDF still compiles, and the export stops.
 
-**Options** are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&` and `\_` for those characters, and put a value that holds a comma in braces. Any number of figures may show one folder with different options, and an export holds the folder's page once.
+**Options** are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&`, `\_`, `\$`, `\{` and `\}` for those characters, and put a value that holds a comma in braces. An accent such as `\'e` arrives as its letter, and any other command leaves its text: `\textbf{ours}` arrives as `ours`. Any number of figures may show one folder with different options, and an export holds the folder's page once.
 
-**Files.** An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+**Files.** An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
 
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. A file that only a script names is not carried.
+- **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
 - **Warnings:** the export lists each path that names no file, and each file of the folder that the page does not name, apart from its README and licences.
 
@@ -143,7 +144,7 @@ addEventListener('message', (event) => {
 ```
 
 - `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
-- The address starts with `https://`. A page on the paper's own site has no origin there, and one that leads back to it closes.
+- The address starts with `https://`. A page on the paper's own host has no origin there. An address elsewhere that leads back to the paper's site is closed when it arrives, and the widget hears `refused`.
 - The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
 - Open it on a click, so that nothing loads from the other site before a reader asks.
 
@@ -215,7 +216,7 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 
 It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
-The theme tokens on those two selectors also reach every widget. A folder widget gets [the page's colours and fonts](#a-folder-widget), a runtime every token. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules, and tokens inside `@media`, style the page only. The PDF does not change.
+The theme tokens on those two selectors also reach every widget. A folder widget gets [the page's colours and fonts](#a-folder-widget) with the values they have when it loads and when the mode changes, those from `@media` included. A runtime gets every token, but none from `@media`. For example, `--m-cat-1` to `--m-cat-8` recolour each chart and Plotly figure that uses the paper's palette. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules style the page only. The PDF does not change.
 
 ## Limits
 
