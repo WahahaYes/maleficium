@@ -40,7 +40,7 @@ A widget with no `poster=`, or one whose file is missing or in another format, s
 
 A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-**In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. The exception is a runtime on the widget kit in a folder export, a built-in or [your own](RUNTIMES.md#runtimejson): it runs under the page's own policy, with no network and no `eval`. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
+**In the exported page** a widget may load anything from any site, and its links, downloads, forms and dialogs work. The exception is a runtime on the widget kit in a folder export, a built-in or [your own](RUNTIMES.md#runtimejson): it runs under the page's own policy, with no `eval`, and it loads nothing from other sites except an `https` page in a frame. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: keep libraries and data in the widget's folder.
 
 **In the app's Article tab** a widget has no network, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Check a widget that needs them with **File > Preview in Browser**.
 
@@ -68,7 +68,7 @@ An exported bundle is a static site. Upload the folder, or the one file, and let
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
 - A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
-- A folder's `assets/` holds the widgets' source files, each as `<sha256>.bin`. Serve them as `application/octet-stream`, which is what hosts give a `.bin` file: a web page among them, served as one, would run as your site.
+- A folder's `assets/` holds the widgets' source files, each as `<sha256>.bin`. Serve them as `application/octet-stream`, which is what hosts give a `.bin` file: a web page among them, served as one, would run as your site. A host may not compress them unless you ask it to.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 - A folder's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title; a single file has none. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 
@@ -102,4 +102,4 @@ The theme tokens on those two selectors also reach every widget. For example, `-
 
 - Interactive papers are tested on Linux.
 - Preview in Browser runs a paper's widgets with the network, whoever wrote them.
-- The Article tab's block is tested on Linux only. It has two parts, the page's policy and a proxy address that nothing serves, which takes what the policy does not cover. macOS and Windows have the same two. On Windows the webview does not send requests to your own computer (`localhost`) through a proxy, so there only the policy covers those.
+- The Article tab's block is tested on Linux only. It has three parts: the page's policy, a proxy address that nothing serves, which takes what the policy does not cover, and the removal of WebRTC, which uses no proxy. macOS and Windows have the same three. On Windows the webview uses no proxy for your own computer (`localhost`) or link-local addresses. A widget there can still open an empty connection to one of their ports; the policy stops any request.

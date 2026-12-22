@@ -46,7 +46,9 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// The guard: a page opened at its own address has its site's origin, so it
 /// shows itself in a sandboxed frame of the same address instead, and
 /// nothing the author wrote runs outside one. A host may refuse the write
-/// (`require-trusted-types-for 'script'`): the page then stops there.
+/// (`require-trusted-types-for 'script'`): the page then stops there. A host
+/// that bans inline scripts but allows its own files bans the guard too, and
+/// the reader's script with it, so no widget mounts there.
 ///
 /// The height reporter: the host owns the frame's width, the widget's
 /// content owns its height. It posts the document's laid-out height as

@@ -12,9 +12,9 @@
 //! runs.
 //!
 //! What was seen: on Linux (WebKitGTK), nothing left the webview. macOS and
-//! Windows get the same proxy and have not been run. On Windows, Chromium
-//! never sends requests to localhost through a proxy, so there the page's
-//! policy alone covers the machine's own ports.
+//! Windows get the same proxy and have not been run. Chromium uses no proxy
+//! for localhost and link-local addresses, so on Windows a widget can still
+//! open an empty connection there; the page's policy stops any request.
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Config, Runtime, Url};
@@ -26,6 +26,9 @@ const DEAD_PROXY: &str = "http://127.0.0.1:9";
 /// its IPC and the article page use addresses the app answers itself, which
 /// no proxy sees. A dev build is left as it is, and so its Article tab is not
 /// fully offline: it loads the app from `devUrl` through the same webview.
+///
+/// On Windows wry passes the proxy only while a window sets no
+/// `additionalBrowserArgs`: setting them drops it without a word.
 pub fn dead_proxy(config: &mut Config) -> tauri::Result<()> {
     if tauri::is_dev() {
         return Ok(());

@@ -22,7 +22,7 @@ Maleficium runs entirely on your machine. There is no account, no server, and no
 
 The only network traffic the app makes is the bundled Tectonic engine downloading TeX support files it has not cached: on the first compile, and later only to fill cache gaps while the machine is online. After that everything works offline.
 
-A paper's widgets are code its author wrote. In the app's Article tab they have no network: the page's own policy refuses their requests, and the app's window sends anything else to a proxy address that nothing serves. This is tested on Linux. macOS and Windows have the same settings, untested ([limits](docs/INTERACTIVE-PAPERS.md#limits)). Preview in Browser and exported paper bundles open in a browser, outside the app, where a widget may load from any site and send it what the widget holds; a site it contacts sees the reader's IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)).
+A paper's widgets are code its author wrote. In the app's Article tab they have no network: the page's own policy refuses their requests, the app's window sends what the policy does not cover to a proxy address that nothing serves, and WebRTC is removed. This is tested on Linux. macOS and Windows have the same settings, untested ([limits](docs/INTERACTIVE-PAPERS.md#limits)). Preview in Browser and exported paper bundles open in a browser, outside the app, where a widget may load from any site and send it what the widget holds; a site it contacts sees the reader's IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)).
 
 ## The MCP server
 
