@@ -1406,6 +1406,12 @@ if (foldersDir) {
     );
     await ctx.route('**/held.png', () => {});
     const page = await ctx.newPage();
+    // How often the reader's console gave each reason to refuse a page.
+    const told = {};
+    page.on('console', (m) => {
+      const [, why] = m.text().split('Maleficium: widget one: embed-open refused: ');
+      if (why) told[why] = (told[why] ?? 0) + 1;
+    });
     await page.goto(url);
     const frames = {};
     for (const id of ['one', 'two', 'fixed', 'tall']) frames[id] = await widgetFrame(page, id);
@@ -1564,13 +1570,17 @@ if (foldersDir) {
       Object.values(refused).every((s) => s === 'refused') && (await over.count()) === 0,
       JSON.stringify(refused),
     );
+    const reasons = {
+      'the address is not a whole https:// address': 6,
+      'the rect is not [x, y, width, height] with a size above 0': 3,
+    };
     if (origin) {
       const own = [];
       for (const at of ['https://localhost/x', 'https://localhost:8443/x', 'https://localhost./x'])
-        own.push(await originOf(at));
+        own.push(await open(frames.one, at));
       check(
-        `folders ${label}: a page of the paper's own site has no origin`,
-        own.join() === 'null,null,null',
+        `folders ${label}: a page of the paper's own site is refused`,
+        own.join() === 'refused,refused,refused' && (await over.count()) === 0,
         own.join(),
       );
       await frames.one.evaluate(() =>
@@ -1586,7 +1596,14 @@ if (foldersDir) {
           (await frames.one.evaluate(() => window.lastState)) === 'refused',
         away,
       );
+      reasons["it is a page of this paper's own site"] = 3;
+      reasons["the page led back to this paper's own site"] = 1;
     }
+    check(
+      `folders ${label}: the console gives the reason of each refusal`,
+      JSON.stringify(told) === JSON.stringify(reasons),
+      JSON.stringify(told),
+    );
     await open(frames.one, PLAYER);
     await frames.one.evaluate((to) => void (location.href = to), PLAYER);
     check(`folders ${label}: a page goes with the widget that opened it`, await gone());

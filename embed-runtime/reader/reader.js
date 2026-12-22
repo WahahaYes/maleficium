@@ -255,10 +255,11 @@
   // origin, and some pages, video players among them, do not run without
   // one. The widget asks with a message, giving the rect in its own pixels;
   // `-move` places the page again and `-close` removes it. One per widget.
-  // A folder widget may open any https: page (`embed-open {url, rect}`) and is
-  // answered `embed {state}`: `open`, `closed` or `refused`. A runtime opens a
-  // player of a provider it declares (capabilities.players), with
-  // `player-open`, and is answered `player`.
+  // A folder widget may open any https: page of another site (`embed-open
+  // {url, rect}`) and is answered `embed {state}`: `open`, `closed` or
+  // `refused`, with the reason in the console. A runtime opens a player of a
+  // provider it declares (capabilities.players), with `player-open`, and is
+  // answered `player`.
   /** @type {Record<string, {id: RegExp, url: string}>} */
   var PLAYERS = {
     youtube: {
@@ -289,32 +290,35 @@
   function openEmbed(rec, d) {
     var url = addressOf(d.url);
     var r = rectOf(d.rect);
-    if (!url || url.protocol !== 'https:' || !r) {
+    /** @param {string} why */
+    function refuse(why) {
+      console.warn('Maleficium: widget ' + rec.id + ': embed-open refused: ' + why);
       tell(rec, 'refused');
-      return;
     }
+    if (!url || url.protocol !== 'https:')
+      return refuse('the address is not a whole https:// address');
+    if (!r) return refuse('the rect is not [x, y, width, height] with a size above 0');
     if (offline) {
       blocked(rec, url);
       tell(rec, 'refused');
       return;
     }
-    // A page of this site with its origin could act as the site: whatever
-    // its port, and with or without the dot that ends a full host name.
+    // No page of this site: the reader is the frame's parent, so the site's
+    // own protection against framing (X-Frame-Options: SAMEORIGIN,
+    // frame-ancestors 'self') lets it in with the reader's cookies, cropped
+    // as the widget likes. Whatever its port, and with or without the dot that
+    // ends a full host name. A page opened from disk has no site to compare.
     var site = addressOf(self.origin);
-    var own = !!site && url.hostname.replace(/\.$/, '') === site.hostname.replace(/\.$/, '');
-    var f = openOver(
-      rec,
-      url.href,
-      SANDBOX + (own ? '' : ' allow-same-origin') + ' allow-presentation',
-      r,
-    );
+    if (site && url.hostname.replace(/\.$/, '') === site.hostname.replace(/\.$/, ''))
+      return refuse("it is a page of this paper's own site");
+    var f = openOver(rec, url.href, SANDBOX + ' allow-same-origin allow-presentation', r);
     // An address elsewhere may lead back here, to a page that need not finish
     // loading. Only one of this very origin can be read, and it goes.
     var watch = setInterval(function () {
       if (rec.over !== f) clearInterval(watch);
       else if (f.contentDocument && f.contentDocument.URL !== 'about:blank') {
         closeOver(rec, true);
-        tell(rec, 'refused');
+        refuse("the page led back to this paper's own site");
       }
     }, 50);
   }
