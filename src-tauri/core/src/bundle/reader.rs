@@ -147,6 +147,10 @@ pub(super) fn render(r: &Reader) -> String {
     if r.measure.width().is_some() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
     }
+    // There the reader refuses what needs the network, and says so.
+    if r.article_tab {
+        page.push_str(" data-offline");
+    }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
     match r.pdf_link {

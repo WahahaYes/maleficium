@@ -1,6 +1,6 @@
-// The first script of every widget document: the guard, the theme and the
-// height. See WIDGET_FRAME in src-tauri/core/src/bundle/fold.rs for what each
-// is for.
+// The first script of every widget document: the guard, the theme, the
+// height and the blocked address. See WIDGET_FRAME in
+// src-tauri/core/src/bundle/fold.rs for what each is for.
 (function () {
   if (self.origin !== 'null') {
     try {
@@ -52,6 +52,12 @@
     },
     true,
   );
+  function blocked(e) {
+    if (!/^\w+:\/\//.test(e.blockedURI)) return;
+    document.removeEventListener('securitypolicyviolation', blocked);
+    post({ type: 'blocked', address: e.blockedURI });
+  }
+  document.addEventListener('securitypolicyviolation', blocked);
   function start() {
     new ResizeObserver(later).observe(root);
     new MutationObserver(later).observe(root, {

@@ -30,6 +30,8 @@
       return {};
     }
   }
+  // The app's Article tab, where a widget reaches no network.
+  var offline = body.hasAttribute('data-offline');
   // What a widget's frame may do: never act as the page's site
   // (allow-same-origin).
   var SANDBOX =
@@ -210,15 +212,17 @@
       return;
     }
   });
-  // What a folder widget says: its frame script asks for the theme and
-  // reports the height; the author's own script asks for an embedded page.
-  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, url?: unknown, rect?: unknown}} d */
+  // What a folder widget says: its frame script asks for the theme, reports
+  // the height and, in the Article tab, an address the page's policy kept it
+  // from; the author's own script asks for an embedded page.
+  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, address?: unknown, url?: unknown, rect?: unknown}} d */
   function heard(rec, d) {
     if (d.type === 'theme') sendTheme(rec);
     else if (d.type === 'size') size(rec, d.height);
     else if (d.type === 'embed-open') openEmbed(rec, d);
     else if (d.type === 'embed-move') moveOver(rec, d.rect);
     else if (d.type === 'embed-close') closeOver(rec);
+    else if (d.type === 'blocked' && offline) blocked(rec, addressOf(d.address));
   }
   // The tokens a folder widget gets, as the page itself computes them.
   var TOKENS = Object.keys(themes.light || {}).filter(function (name) {
@@ -241,6 +245,11 @@
     } catch (_) {
       return null;
     }
+  }
+  /** @param {Frame} rec @param {URL | null} address */
+  function blocked(rec, address) {
+    if (address && address.host)
+      note(rec.fig, 'Loads from ' + address.host + '. It works in the exported page.');
   }
   // Pages a widget has the reader frame over it. A widget's frame has no
   // origin, and some pages, video players among them, do not run without
@@ -281,6 +290,11 @@
     var url = addressOf(d.url);
     var r = rectOf(d.rect);
     if (!url || url.protocol !== 'https:' || !r) {
+      tell(rec, 'refused');
+      return;
+    }
+    if (offline) {
+      blocked(rec, url);
       tell(rec, 'refused');
       return;
     }

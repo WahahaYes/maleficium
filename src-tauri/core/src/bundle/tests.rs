@@ -2460,6 +2460,7 @@ fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
         // and the only one: its widgets inherit it.
         let head = &view.html[view.html.find("<head>").unwrap() + "<head>".len()..];
         assert!(head.starts_with(&fold::meta_csp(fold::ARTICLE_TAB_POLICY)));
+        assert!(view.html.contains("<body class=\"m-reader\" data-offline>"));
         let docs = island_json(&view.html, "mfw-widgets");
         assert_eq!(docs.as_object().unwrap().len(), 5, "every widget runs");
         let m = island_json(&view.html, "mfw-manifest");
@@ -2473,7 +2474,7 @@ fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
         // The browser preview is another page, with no policy.
         let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
         let html = std::fs::read_to_string(&r.path).unwrap();
-        assert!(!html.contains("http-equiv"));
+        assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
         assert_eq!(island_json(&html, "mfw-widgets"), docs);
     }
 

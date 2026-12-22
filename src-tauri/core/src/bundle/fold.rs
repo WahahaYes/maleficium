@@ -67,6 +67,9 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// shape until scrolled to, and the page jumping then. The root element's
 /// box is measured, not `scrollHeight`: a document that fills its frame
 /// (`height: 100%`) reports the frame's own height and never grows it.
+///
+/// The blocked address: the first one a policy keeps the widget from
+/// (`blocked {address}`), which the app's Article tab shows on the figure.
 const WIDGET_FRAME: &str = include_str!("../../../../embed-runtime/reader/widget-frame.js");
 
 /// A widget's document: the exporter's own doctype, charset and
