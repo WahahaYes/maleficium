@@ -19,6 +19,18 @@ fn listed(paths: &BTreeSet<String>) -> Vec<&str> {
     paths.iter().map(String::as_str).collect()
 }
 
+/// The tags the notes say are not closed, of a page with no other note.
+fn unclosed(f: &Folded) -> Vec<&str> {
+    f.notes
+        .iter()
+        .map(|n| {
+            n.strip_prefix("a ")
+                .and_then(|n| n.split_once(" that is not closed"))
+        })
+        .map(|n| n.expect("only an unclosed tag").0)
+        .collect()
+}
+
 #[test]
 fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() {
     let f = fold(&[
@@ -163,9 +175,15 @@ var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
         "{own}{comment}<style>{css}</style><link rel=stylesheet href=a.css><!--><script src=\"app.js\"></script><img src=\"p.png\">"
     );
     // A comment or a script nobody closes runs to the end of the page.
-    for open in [
-        "<!-- <script src=\"app.js\"></script>".repeat(10_000),
-        "<script src=\"app.js\"> <!-- --> <img src=\"p.png\">".to_string(),
+    for (open, tag) in [
+        (
+            "<!-- <script src=\"app.js\"></script>".repeat(10_000),
+            "<!--",
+        ),
+        (
+            "<script src=\"app.js\"> <!-- --> <img src=\"p.png\">".to_string(),
+            "<script>",
+        ),
     ] {
         let f = fold(&[
             ("index.html", format!("{page}{open}").as_bytes()),
@@ -179,7 +197,10 @@ var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
         );
         assert_eq!(f.html.strip_suffix(&open), Some(&*folded));
         assert!(f.missing.is_empty(), "{:?}", f.missing);
+        assert_eq!(unclosed(&f), [tag]);
     }
+    let title = b"<title>The <style> element</title><img src=\"p.png\">";
+    assert_eq!(unclosed(&fold(&[("index.html", title)])), ["<style>"]);
 }
 
 #[test]

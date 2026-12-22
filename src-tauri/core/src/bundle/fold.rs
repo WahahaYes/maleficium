@@ -171,7 +171,8 @@ pub struct Folded {
     pub missing: BTreeSet<String>,
     /// Those that name a hidden file.
     pub hidden: BTreeSet<String>,
-    /// Other things the author should know (module imports, `@import`).
+    /// Other things the author should know (module imports, `@import`, an
+    /// unclosed element).
     pub notes: BTreeSet<String>,
 }
 
@@ -464,6 +465,13 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
             (_, Some(attrs)) => Some(f.style(attrs.as_str(), &c[3], f.dir)),
             _ => None,
         };
+        for (unclosed, tag) in [(4, "<style>"), (5, "<script>"), (6, "<!--")] {
+            if c.get(unclosed).is_some() {
+                f.folded.notes.insert(format!(
+                    "a {tag} that is not closed runs to the end of the page, and no file named after it is carried: close it, or write &lt; for its < if it is text"
+                ));
+            }
+        }
         html.push_str(folded.as_deref().unwrap_or(whole.as_str()));
         at = whole.end();
     }
