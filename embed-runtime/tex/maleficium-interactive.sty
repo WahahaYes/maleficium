@@ -48,7 +48,7 @@
 % main argument under the reserved role primary (the runtime names the role
 % when the exporter binds it; this package needs no runtime installed). An
 % empty main argument, {}, records no primary: a runtime with no sources.
-% Recorded values never contain |, # or braces; dimensions ride as pt.
+% A | in a recorded value is an error; dimensions ride as pt.
 %
 % After each widget line, more about that widget:
 %   size|<id>|<width>|<height>|<linewidth>   the typeset box, and the line it sits in
