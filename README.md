@@ -42,7 +42,7 @@ sudo apt install ./Maleficium_*_amd64.deb
 
 Anywhere else, use the AppImage (`chmod +x` it, then run it). If it fails with a FUSE error, set `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-**macOS (preview).** Open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag Maleficium to Applications. The app is unsigned: on first launch, allow it in **System Settings > Privacy & Security**. If macOS calls it damaged, run:
+**macOS 14 or later (preview).** Open the `.dmg` for your Mac (`aarch64` for Apple silicon, `x64` for Intel) and drag Maleficium to Applications. The app is unsigned: on first launch, allow it in **System Settings > Privacy & Security**. If macOS calls it damaged, run:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Maleficium.app

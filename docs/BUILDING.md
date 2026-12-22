@@ -1,6 +1,6 @@
 # Building Maleficium from source
 
-Release targets are Linux x86_64 (`.deb` and AppImage), macOS aarch64 and x86_64 (`.dmg`), and Windows x86_64 (NSIS installer). Every build needs network access (npm, crates.io). Run every command from the repo root.
+Release targets are Linux x86_64 (`.deb` and AppImage), macOS 14 or later on aarch64 and x86_64 (`.dmg`), and Windows x86_64 (NSIS installer). Every build needs network access (npm, crates.io). Run every command from the repo root.
 
 Every route ends in the same script, `scripts/package.sh`, which builds this host's packages into `out/`. Toolchain pins live in `rust-toolchain.toml` and `.nvmrc`.
 
