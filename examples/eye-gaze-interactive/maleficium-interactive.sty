@@ -31,8 +31,6 @@
 %   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, alt={...},
 %     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
 %   \interactive[poster=figures/demo.png, height=8cm]{widgets/demo/}  % runtime html:widgets/demo
-%   \interactive[poster=figures/talk.png, height=6cm, alt={...},
-%     resourcedomains=https://cdn.example.org]{widgets/talk/}
 %   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
 %     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
 %   \interactiveruntime[runtime=lag-readout@1, poster=figures/lag.pdf, alt={...}]{}  % a runtime with no sources
@@ -81,12 +79,6 @@
 % sort= (a column, then asc or desc), filter=, columns= and format= (lists
 % separated by ;, since a recorded value holds no comma) and maxrows=. Any
 % other key is an error.
-%
-% Origins (html folders only): framedomains= and resourcedomains= name the
-% https origins the folder may frame or load from, separated by spaces
-% (commas are recorded as spaces), as its widget.json csp.frameDomains and
-% csp.resourceDomains do; the two are joined into the html:<folder>
-% runtime's origins, and the user approves them with the runtime.
 %
 % The float's \caption\label may come before or after the widget (image then
 % caption is the usual order): a widget placed first gets its label and figure
@@ -147,8 +139,6 @@
 \define@key{mfw}{sha256}{\def\mfw@sha{#1}}
 \define@key{mfw}{data}{\def\mfw@data{#1}}
 \define@key{mfw}{alt}{\def\mfw@alt{#1}}
-\define@key{mfw}{framedomains}{\def\mfw@p@framedomains{#1}}
-\define@key{mfw}{resourcedomains}{\def\mfw@p@resourcedomains{#1}}
 % plate=<hex>: this widget's own backdrop (its poster and its live frame, in
 % both modes) instead of the page colour. Six hex digits.
 \define@key{mfw}{plate}{\def\mfw@wplate{#1}}
@@ -167,8 +157,7 @@
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
   \def\mfw@remote{}\def\mfw@sha{}\def\mfw@data{}\def\mfw@alt{}%
-  \def\mfw@p@framedomains{}\def\mfw@p@resourcedomains{}\def\mfw@wplate{}%
-  \def\mfw@lostposter{}%
+  \def\mfw@wplate{}\def\mfw@lostposter{}%
 }
 
 % The theme id rides into the sidecar; an unknown id never affects the PDF.
@@ -278,15 +267,6 @@
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
-% Origins: commas become spaces (the sidecar splits options on commas);
-% the shape is checked here, every origin itself by the app.
-\cs_new_protected:Npn \mfw_origins:N #1 {
-  \str_set:Nx \l_mfw_work_str { #1 }
-  \str_replace_all:Nnn \l_mfw_work_str { , } { ~ }
-  \tl_set:Nx #1 { \l_mfw_work_str }
-  \mfw_match:Nn #1 { \A\s*https://[a-z0-9.:\-]+(?:\s+https://[a-z0-9.:\-]+)*\s*\Z }
-}
-\cs_new_protected:Npn \mfw@check@framedomains { \mfw_origins:N \mfw@p@framedomains }
 % An html folder's runtime ref, expanded as the file check expands it,
 % into \mfw@htmlref: html:<folder>, without the trailing slashes.
 \cs_new_protected:Npn \mfw@sethtmlref #1 {
@@ -294,7 +274,6 @@
   \regex_replace_once:nnN { /+\Z } { } \l_mfw_work_str
   \tl_set:Nx \mfw@htmlref { \l_mfw_work_str }
 }
-\cs_new_protected:Npn \mfw@check@resourcedomains { \mfw_origins:N \mfw@p@resourcedomains }
 % Custom runtimes: shapes of the ref, a source role and an option key (the
 % app checks the same ones again). The reserved names are html and custom;
 % the app also reserves the built-ins' names. The reserved keys are the
@@ -853,28 +832,7 @@
     \end{tikzpicture}}%
 }
 
-% -- origins -------------------------------------------------------------------
-% #1 the keys this widget type takes (the rest must stay empty), #2 the type.
-\newcommand{\mfw@params}[2]{%
-  \@for\mfw@k:={framedomains,resourcedomains}\do{%
-    \expandafter\ifx\csname mfw@p@\mfw@k\endcsname\empty\else
-      \mfw@ifin{\mfw@k}{#1}{%
-        \csname mfw@check@\mfw@k\endcsname
-        \ifmfw@ok\else
-          \PackageError{maleficium-interactive}%
-            {\mfw@k= `\csname mfw@p@\mfw@k\endcsname' is malformed}%
-            {\mfw@paramhelp}%
-        \fi
-      }{%
-        \PackageError{maleficium-interactive}%
-          {\mfw@k= does not apply to #2 widgets}%
-          {Remove it. \mfw@paramhelp}%
-      }%
-    \fi
-  }%
-}
-\def\mfw@paramhelp{html folders take framedomains= and resourcedomains=
-  (https origins separated by spaces).}
+% -- runtime options ------------------------------------------------------------
 % \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
 \newcommand{\mfw@ifin}[4]{%
   \def\mfw@found{0}%
@@ -882,7 +840,6 @@
   \if1\mfw@found #3\else #4\fi
 }
 
-% -- runtime options ------------------------------------------------------------
 % A built-in macro reads its keys with \setkeys*, which leaves every other key
 % in \XKV@rm. \mfw@bi@options{<declared>}{<type>} records each of those that
 % the type's runtime.json declares (its options without a pdf flag, which have
@@ -918,7 +875,6 @@
 \newcommand{\mfw@kind@video}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
   \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
-  \mfw@params{}{video}%
   \mfw@bi@options{at,loop,muted}{video}%
   \mfw@needposter
   \IfFileExists{#2}{%
@@ -947,7 +903,6 @@
 \newcommand{\mfw@kind@table}[2][]{%
   \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
   \def\mfw@type{table}\ifx\mfw@runtime\empty\def\mfw@runtime{table@1}\fi
-  \mfw@params{}{table}%
   \mfw@bi@options{sort,filter,columns,format,maxrows}{table}%
   \mfw@needposter\mfw@needfile{#2}%
   \ifx\mfw@pdfrows\empty
@@ -980,20 +935,11 @@
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\setkeys{mfw}{#1}%
   \def\mfw@type{custom}%
-  \mfw@params{framedomains,resourcedomains}{html folder}%
   \mfw@needposter\mfw@needfile{#2/index.html}%
   \mfw@sethtmlref{#2}%
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig%
   \def\mfw@opts{\mfw@dims@opt}%
-  \ifx\mfw@p@framedomains\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{%
-      \mfw@opts,framedomains=\mfw@p@framedomains}%
-  \fi
-  \ifx\mfw@p@resourcedomains\empty\else
-    \expandafter\def\expandafter\mfw@opts\expandafter{%
-      \mfw@opts,resourcedomains=\mfw@p@resourcedomains}%
-  \fi
   \mfw@posterbox
   \mfw@record{\mfw@type}{\mfw@htmlref}{\mfw@floatlabel}{\mfw@figno}%
     {\mfw@poster}{}{\mfw@opts}%
