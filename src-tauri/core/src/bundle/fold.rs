@@ -2,16 +2,15 @@
 //! page carries.
 //!
 //! Every widget of an exported bundle is one self-contained html document in
-//! every profile (browser export spike, 2026-09-30): scripts and styles
-//! inline, local files as data URLs, nothing loaded by path, so it behaves
-//! the same for any base URL and from file://. A file the author's page
-//! fetches at run time cannot be seen from here; the exporter lists every
-//! file it did not inline.
+//! every profile (browser export spike, 2026-09-30): the scripts, styles and
+//! files its page names inline, nothing loaded by path, so it behaves the
+//! same for any base URL and from file://. A file only a script names cannot
+//! be seen from here; the exporter warns of every file nothing named.
 
 use base64::Engine;
 use maleficium_structure::patterns;
 use regex::{Captures, Regex};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// The reader page of a folder bundle. Its widgets are documents of their
 /// own and do not inherit it; `frame-src` lets one leave for any https
@@ -130,31 +129,44 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     )
 }
 
-/// The outcome of folding one author bundle.
+/// Whether a file of a widget's folder is a readme or a licence, which no
+/// page is expected to name: `README.md`, `LICENSE`, `fonts/OFL.txt`.
+pub fn is_metadata(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(name.split('.').next(), Some("README" | "LICENSE" | "OFL"))
+}
+
+/// Reads one file by its `/`-separated path; `None` when there is none.
+pub type Read<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+
+/// A page with the files it names inlined.
 #[derive(Debug, Default)]
 pub struct Folded {
     pub html: String,
-    /// Bundle files that nothing inlined: they cannot load from the folded
-    /// document (relative paths inside the bundle folder).
-    pub unfolded: Vec<String>,
+    /// The files it holds, by path, the page's own included.
+    pub named: BTreeSet<String>,
+    /// The relative references that name no file, as written.
+    pub missing: BTreeSet<String>,
     /// Other things the author should know (module imports, `@import`).
     pub notes: Vec<String>,
 }
 
-struct Folder<'a> {
-    /// The bundle's files by `/`-separated path: nothing else is ever read.
-    files: &'a BTreeMap<String, Vec<u8>>,
-    inlined: BTreeSet<String>,
-    notes: Vec<String>,
+struct Page<'a> {
+    read: Read<'a>,
+    /// The page's folder.
+    dir: &'a str,
+    folded: Folded,
+    script_close: Regex,
+    style_close: Regex,
 }
 
-/// The folder part of a `/`-separated path (`""` for the bundle's top).
+/// The folder part of a `/`-separated path (`""` at the top).
 fn parent(p: &str) -> &str {
     p.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// A relative reference made from `from_dir`, as a bundle path: `None` when
-/// it is absolute or climbs out of the bundle.
+/// A relative reference made from `from_dir`, as a path from the top: `None`
+/// when it is absolute or climbs out.
 fn join(from_dir: &str, reference: &str) -> Option<String> {
     if reference.starts_with('/') || reference.contains('\\') || reference.contains(':') {
         return None;
@@ -172,25 +184,31 @@ fn join(from_dir: &str, reference: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-impl<'a> Folder<'a> {
-    /// The bytes of a local reference made from a file in `from_dir`, or
-    /// `None` when it is not one of the bundle's files (a url, an anchor, a
-    /// data url, a path out). The first reading is recorded as inlined.
-    fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, &'a [u8])> {
+impl Page<'_> {
+    /// The path and bytes of a relative reference made from a file in
+    /// `from_dir`; `None` for an anchor, an address with a scheme or a host,
+    /// and a reference that names no file, which is recorded.
+    fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, Vec<u8>)> {
         let r = reference.trim();
-        if r.is_empty() || r.starts_with('#') {
+        let path = r.split(['?', '#']).next().unwrap_or(r);
+        let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
+        if path.is_empty() || path.starts_with("//") || scheme {
             return None;
         }
-        let path_part = r.split(['?', '#']).next().unwrap_or(r);
-        let path = join(from_dir, &percent_decode(path_part))?;
-        let bytes = self.files.get(&path)?;
-        self.inlined.insert(path.clone());
-        Some((path, bytes.as_slice()))
+        let found = join(from_dir, &percent_decode(path)).and_then(|path| {
+            let bytes = (self.read)(&path)?;
+            Some((path, bytes))
+        });
+        match &found {
+            Some((path, _)) => self.folded.named.insert(path.clone()),
+            None => self.folded.missing.insert(r.to_string()),
+        };
+        found
     }
 
     fn as_data_url(&mut self, from_dir: &str, reference: &str) -> Option<String> {
         let (path, bytes) = self.read(from_dir, reference)?;
-        Some(data_url(mime_for(&path), bytes))
+        Some(data_url(mime_for(&path), &bytes))
     }
 
     /// `url(...)` references in css, rewritten to data URLs relative to the
@@ -208,10 +226,92 @@ impl<'a> Folder<'a> {
             }
         });
         if patterns::CSS_IMPORT.is_match(&out) {
-            self.notes
+            self.folded
+                .notes
                 .push("a stylesheet uses @import, which is not folded".to_string());
         }
         out.into_owned()
+    }
+
+    /// A stretch of the page between its scripts and comments, with its
+    /// styles, links and media inlined.
+    fn markup(&mut self, html: &str) -> String {
+        // <style> blocks: url() references. Before the links, whose sheets
+        // are read from their own folders.
+        let html = patterns::STYLE_ELEMENT.replace_all(html, |c: &Captures| {
+            let css = self.css(&c[2], self.dir);
+            format!(
+                "<style{}>{}</style>",
+                &c[1],
+                escape_raw(&css, &self.style_close)
+            )
+        });
+        // <link rel=stylesheet href=...> and other local link targets.
+        let html = patterns::LINK_TAG.replace_all(&html, |c: &Captures| {
+            self.link(&c[1]).unwrap_or_else(|| c[0].to_string())
+        });
+        // Media elements: src and poster.
+        patterns::MEDIA_TAG
+            .replace_all(&html, |c: &Captures| {
+                let mut tag = c[0].to_string();
+                let mut attrs = format!(" {}", c[2].trim().trim_end_matches('/'));
+                for name in ["src", "poster"] {
+                    if let Some(v) = attr_value(&attrs, name)
+                        && let Some(d) = self.as_data_url(self.dir, &v)
+                    {
+                        attrs = without_attr(&attrs, name) + &format!(" {name}=\"{d}\"");
+                        tag = format!("<{}{attrs}>", &c[1]);
+                    }
+                }
+                tag
+            })
+            .into_owned()
+    }
+
+    /// A `<link>` whose target is a file: a stylesheet as a `<style>`, any
+    /// other as a data URL.
+    fn link(&mut self, attrs: &str) -> Option<String> {
+        let attrs = format!(" {}", attrs.trim().trim_end_matches('/'));
+        let href = attr_value(&attrs, "href")?;
+        let rel = attr_value(&attrs, "rel")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if rel.split_whitespace().any(|r| r == "stylesheet") {
+            let (path, bytes) = self.read(self.dir, &href)?;
+            let css = self.css(&String::from_utf8_lossy(&bytes), parent(&path));
+            let media = attr_value(&attrs, "media")
+                .map(|m| format!(" media=\"{}\"", attr(&m)))
+                .unwrap_or_default();
+            return Some(format!(
+                "<style{media}>{}</style>",
+                escape_raw(&css, &self.style_close)
+            ));
+        }
+        let url = self.as_data_url(self.dir, &href)?;
+        Some(format!(
+            "<link{} href=\"{url}\">",
+            without_attr(&attrs, "href")
+        ))
+    }
+
+    /// A `<script src>` whose source is a file, with its text inline.
+    fn script(&mut self, attrs: &str) -> Option<String> {
+        let src = attr_value(attrs, "src")?;
+        let (_, bytes) = self.read(self.dir, &src)?;
+        let body = String::from_utf8_lossy(&bytes);
+        let is_module = attr_value(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
+        if is_module && patterns::JS_MODULE_IMPORT.is_match(&body) {
+            self.folded.notes.push(format!(
+                "module script {src} imports other files: bundle it to one classic script, or it will not run"
+            ));
+        }
+        let kept = ["src", "integrity", "crossorigin"]
+            .iter()
+            .fold(attrs.to_string(), |attrs, name| without_attr(&attrs, name));
+        Some(format!(
+            "<script{kept}>{}</script>",
+            escape_raw(&body, &self.script_close)
+        ))
     }
 }
 
@@ -221,7 +321,6 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%'
-            && i + 2 < b.len()
             && let Some(v) = s
                 .get(i + 1..i + 3)
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
@@ -263,128 +362,38 @@ fn without_attr(attrs: &str, name: &str) -> String {
     }
 }
 
-/// The bundle's entry page.
+/// The page of a widget's folder.
 pub const ENTRY: &str = "index.html";
 
-/// Folds an author bundle into one document. `files` is the bundle read
-/// once: the fold reads nothing else, so the document holds exactly the
-/// bytes that were hashed.
-pub fn fold_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String> {
-    let mut folded = inline_bundle(files)?;
-    folded.html = widget_document(&folded.html);
-    Ok(folded)
-}
-
-/// The bundle's files inlined into its entry page, without the lines every
-/// widget document starts with: a built-in's host document.
-pub fn inline_bundle(files: &BTreeMap<String, Vec<u8>>) -> Result<Folded, String> {
-    let html = files
-        .get(ENTRY)
-        .ok_or_else(|| format!("the bundle has no {ENTRY}"))?;
-    let html =
-        std::str::from_utf8(html).map_err(|_| format!("the bundle's {ENTRY} is not UTF-8"))?;
+/// The page at `entry` with every file it names by a relative reference
+/// inlined, each read through `read` as it is named. No text of a script is
+/// searched, the author's or a library's.
+pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
+    let page = read(entry).ok_or_else(|| format!("there is no {entry}"))?;
+    let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
     // A browser drops a byte order mark that starts a page; behind the
     // document's own first lines it would be text.
-    let html = html.strip_prefix('\u{feff}').unwrap_or(html);
-    let entry_dir = parent(ENTRY).to_string();
-    let mut f = Folder {
-        files,
-        inlined: BTreeSet::new(),
-        notes: Vec::new(),
+    let page = page.strip_prefix('\u{feff}').unwrap_or(&page);
+    let mut f = Page {
+        read,
+        dir: parent(entry),
+        folded: Folded::default(),
+        script_close: patterns::closing_tag("script").map_err(|e| e.to_string())?,
+        style_close: patterns::closing_tag("style").map_err(|e| e.to_string())?,
     };
-    f.inlined.insert(ENTRY.to_string());
-
-    let script_close = patterns::closing_tag("script").map_err(|e| e.to_string())?;
-    let style_close = patterns::closing_tag("style").map_err(|e| e.to_string())?;
-
-    // <script src=...></script>
-    let html = patterns::EMPTY_SCRIPT
-        .replace_all(html, |c: &Captures| {
-            let attrs = c[1].to_string();
-            let Some(src) = attr_value(&attrs, "src") else {
-                return c[0].to_string();
-            };
-            let Some((_, bytes)) = f.read(&entry_dir, &src) else {
-                return c[0].to_string();
-            };
-            let body = String::from_utf8_lossy(bytes).into_owned();
-            let is_module = attr_value(&attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
-            if is_module
-                && patterns::JS_MODULE_IMPORT.is_match(&body)
-            {
-                f.notes.push(format!(
-                    "module script {src} imports other files: bundle it to one classic script, or it will not run"
-                ));
-            }
-            let kept = without_attr(&without_attr(&without_attr(&attrs, "src"), "integrity"), "crossorigin");
-            format!("<script{kept}>{}</script>", escape_raw(&body, &script_close))
-        })
-        .into_owned();
-
-    // <link rel=stylesheet href=...> and other local link targets.
-    let html = patterns::LINK_TAG
-        .replace_all(&html, |c: &Captures| {
-            let attrs = format!(" {}", c[1].trim().trim_end_matches('/'));
-            let Some(href) = attr_value(&attrs, "href") else {
-                return c[0].to_string();
-            };
-            let rel = attr_value(&attrs, "rel")
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if rel.split_whitespace().any(|r| r == "stylesheet") {
-                let Some((path, bytes)) = f.read(&entry_dir, &href) else {
-                    return c[0].to_string();
-                };
-                let css = f.css(&String::from_utf8_lossy(bytes), parent(&path));
-                let media = attr_value(&attrs, "media")
-                    .map(|m| format!(" media=\"{}\"", attr(&m)))
-                    .unwrap_or_default();
-                return format!("<style{media}>{}</style>", escape_raw(&css, &style_close));
-            }
-            match f.as_data_url(&entry_dir, &href) {
-                Some(d) => format!(
-                    "<link{}>",
-                    without_attr(&attrs, "href") + &format!(" href=\"{d}\"")
-                ),
-                None => c[0].to_string(),
-            }
-        })
-        .into_owned();
-
-    // <style> blocks: url() references.
-    let html = patterns::STYLE_ELEMENT
-        .replace_all(&html, |c: &Captures| {
-            let css = f.css(&c[2], &entry_dir);
-            format!("<style{}>{}</style>", &c[1], escape_raw(&css, &style_close))
-        })
-        .into_owned();
-
-    // Media elements: src and poster.
-    let html = patterns::MEDIA_TAG
-        .replace_all(&html, |c: &Captures| {
-            let mut attrs = format!(" {}", c[2].trim().trim_end_matches('/'));
-            for name in ["src", "poster"] {
-                if let Some(v) = attr_value(&attrs, name)
-                    && let Some(d) = f.as_data_url(&entry_dir, &v)
-                {
-                    attrs = without_attr(&attrs, name) + &format!(" {name}=\"{d}\"");
-                }
-            }
-            format!("<{}{}>", &c[1], attrs)
-        })
-        .into_owned();
-
-    let unfolded: Vec<String> = files
-        .keys()
-        .filter(|p| !f.inlined.contains(*p))
-        .cloned()
-        .collect();
-
-    Ok(Folded {
-        html,
-        unfolded,
-        notes: f.notes,
-    })
+    f.folded.named.insert(entry.to_string());
+    let mut html = String::with_capacity(page.len());
+    let mut at = 0;
+    for c in patterns::SCRIPT_OR_COMMENT.captures_iter(page) {
+        let whole = c.get_match();
+        html.push_str(&f.markup(&page[at..whole.start()]));
+        let script = c.get(1).and_then(|attrs| f.script(attrs.as_str()));
+        html.push_str(script.as_deref().unwrap_or(whole.as_str()));
+        at = whole.end();
+    }
+    html.push_str(&f.markup(&page[at..]));
+    f.folded.html = html;
+    Ok(f.folded)
 }
 
 #[cfg(test)]

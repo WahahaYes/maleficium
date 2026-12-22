@@ -134,10 +134,6 @@ fn a_good_manifest_parses_with_its_defaults() {
     let m = parse(&good()).unwrap();
     assert_eq!((m.name.as_str(), m.version.as_str()), ("heat", "1.2.3"));
     assert_eq!(m.primary_role(), "data");
-    for p in ["runtime.json", "samples/a.csv", "README.md", "LICENSE"] {
-        assert!(is_package_metadata(p), "{p}");
-    }
-    assert!(!is_package_metadata("vendor/tiny/LICENSE") && !is_package_metadata("index.html"));
     // No options at all is fine.
     assert!(
         parse(&without(good(), &["options"]))

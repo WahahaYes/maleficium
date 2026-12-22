@@ -51,15 +51,6 @@ fn reserved_key(k: &str) -> bool {
     MACRO_KEYS.contains(&k) || EXPORT_KEYS.contains(&k)
 }
 
-const SAMPLES_DIR: &str = "samples/";
-
-/// Metadata every package may carry, whatever its manifest says: the
-/// manifest, the top-level readme and licence, and the samples. Never folded
-/// into the widget.
-pub fn is_package_metadata(path: &str) -> bool {
-    matches!(path, MANIFEST | "README.md" | "LICENSE") || path.starts_with(SAMPLES_DIR)
-}
-
 /// A name a package may not take: a built-in's, `html` or `custom`.
 pub fn reserved_name(n: &str) -> bool {
     matches!(n, "html" | "custom") || crate::builtins::by_name(n).is_some()

@@ -118,7 +118,8 @@ impl Export {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
-    /// Files of an author bundle that nothing inlined and so cannot load.
+    /// A widget's page names a file that is not there, or its folder holds
+    /// one nothing names: neither is in the document.
     UnfoldedFiles,
     /// Another folding limit (module imports, css `@import`, oversized file).
     FoldLimit,
@@ -805,19 +806,37 @@ fn licence_block(
     format!("<!-- Licences:{safe} -->")
 }
 
-/// Warns of what folding `who`'s document left out: files not inlined and
-/// fold limits.
-fn warn_folded(p: &mut Plan, who: &str, folded: &fold::Folded) {
-    if !folded.unfolded.is_empty() {
-        let shown: Vec<_> = folded.unfolded.iter().take(8).cloned().collect();
-        let more = folded.unfolded.len() - shown.len();
+/// Warns of what folding `who`'s page left out: the references that name no
+/// file, the files of its folder that nothing named, and fold limits.
+fn warn_folded(
+    p: &mut Plan,
+    who: &str,
+    folded: &fold::Folded,
+    files: impl Iterator<Item = String>,
+) {
+    let unnamed: Vec<String> = files.filter(|f| !fold::is_metadata(f)).collect();
+    let missing: Vec<String> = folded.missing.iter().cloned().collect();
+    for (what, files) in [
+        (
+            "names files that are not in the project, so they do not load",
+            missing,
+        ),
+        (
+            "has files its page does not name, so a script that fetches them will not find them",
+            unnamed,
+        ),
+    ] {
+        if files.is_empty() {
+            continue;
+        }
+        let more = match files.len().saturating_sub(8) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        let shown = files[..files.len().min(8)].join(", ");
         p.warn(
             BundleWarningKind::UnfoldedFiles,
-            format!(
-                "{who} files not inlined, so a page that fetches them at run time will not find them: {}{}",
-                shown.join(", "),
-                if more > 0 { format!(" and {more} more") } else { String::new() }
-            ),
+            format!("{who} {what}: {shown}{more}"),
         );
     }
     for n in &folded.notes {
@@ -828,19 +847,18 @@ fn warn_folded(p: &mut Plan, who: &str, folded: &fold::Folded) {
 /// A custom runtime's widget document: the files that were hashed, folded,
 /// and its licences, when it has one.
 fn custom_document(p: &mut Plan, id: &str, r: &str, v: &ValidRuntime) -> Result<String, String> {
-    let fold_input: BTreeMap<String, Vec<u8>> = v
-        .files
-        .iter()
-        .filter(|(path, _)| !crate::runtimes::is_package_metadata(path))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let folded =
-        fold::fold_bundle(&fold_input).map_err(|e| format!("widget {id}: runtime {r}: {e}"))?;
-    warn_folded(p, &format!("widget {id}: runtime {r}"), &folded);
+    let who = format!("widget {id}: runtime {r}");
+    let folded = fold::inline(fold::ENTRY, &|path| v.files.get(path).cloned())
+        .map_err(|e| format!("{who}: {e}"))?;
+    let unnamed = v.files.keys().filter(|f| {
+        !(folded.named.contains(*f) || *f == crate::runtimes::MANIFEST || f.starts_with("samples/"))
+    });
+    warn_folded(p, &who, &folded, unnamed.cloned());
+    let doc = fold::widget_document(&folded.html);
     if v.manifest.license.is_empty() {
-        return Ok(folded.html);
+        return Ok(doc);
     }
-    Ok(folded.html + &licence_block(&v.manifest, &v.files))
+    Ok(doc + &licence_block(&v.manifest, &v.files))
 }
 
 /// A widget a runtime runs, built-in or custom, on one path: the runtime

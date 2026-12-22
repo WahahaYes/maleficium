@@ -1,20 +1,26 @@
 use super::*;
 
-/// A bundle as the fold receives it: files by path, read once.
-fn files(pairs: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
-    pairs
-        .iter()
-        .map(|(p, b)| (p.to_string(), b.to_vec()))
-        .collect()
+/// The page at `entry` folded over the files of `pairs`.
+fn fold_at(entry: &str, pairs: &[(&str, &[u8])]) -> Result<Folded, String> {
+    inline(entry, &|path| {
+        pairs
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, bytes)| bytes.to_vec())
+    })
 }
 
-fn fold(f: &BTreeMap<String, Vec<u8>>) -> Folded {
-    fold_bundle(f).unwrap()
+fn fold(pairs: &[(&str, &[u8])]) -> Folded {
+    fold_at(ENTRY, pairs).unwrap()
+}
+
+fn listed(paths: &BTreeSet<String>) -> Vec<&str> {
+    paths.iter().map(String::as_str).collect()
 }
 
 #[test]
-fn scripts_styles_and_images_are_inlined_and_files_nothing_read_are_listed() {
-    let f = fold(&files(&[
+fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() {
+    let f = fold(&[
         (
             "index.html",
             br#"<!doctype html><html><head><title>t</title>
@@ -25,7 +31,7 @@ fn scripts_styles_and_images_are_inlined_and_files_nothing_read_are_listed() {
         ("js/app.js", b"document.title='</script>x';"),
         ("img/p.png", b"\x89PNG"),
         ("data/extra.json", b"{}"),
-    ]));
+    ]);
     assert!(!f.html.contains("href=\"css/a.css\""));
     assert!(!f.html.contains("src=\"js/app.js\""));
     assert!(
@@ -51,10 +57,10 @@ fn scripts_styles_and_images_are_inlined_and_files_nothing_read_are_listed() {
     );
     assert!(f.html.contains("poster=\"data:image/png"));
     assert_eq!(
-        f.unfolded,
-        ["data/extra.json"],
-        "v.mp4 is not a file, so it is not listed"
+        listed(&f.named),
+        ["css/a.css", "img/p.png", "index.html", "js/app.js"]
     );
+    assert_eq!(listed(&f.missing), ["v.mp4"]);
 }
 
 #[test]
@@ -67,9 +73,9 @@ fn the_guard_runs_before_anything_the_author_wrote() {
         "<script>own()</script><html><head></head><body>x</body></html>",
         "<p>fragment</p>",
     ] {
-        let f = fold(&files(&[("index.html", page.as_bytes())]));
-        let own = f
-            .html
+        let f = fold(&[("index.html", page.as_bytes())]);
+        let doc = widget_document(&f.html);
+        let own = doc
             .strip_prefix("<!doctype html><meta charset=\"utf-8\"><script>")
             .and_then(|rest| rest.strip_prefix(WIDGET_FRAME))
             .and_then(|rest| rest.strip_prefix("</script>"));
@@ -79,35 +85,83 @@ fn the_guard_runs_before_anything_the_author_wrote() {
 }
 
 #[test]
-fn nothing_outside_the_given_files_is_read() {
-    let f = fold(&files(&[(
+fn a_page_names_files_from_its_own_folder_up_to_the_top() {
+    let f = fold_at(
+        "widgets/w/index.html",
+        &[
+            (
+                "widgets/w/index.html",
+                br#"<link rel="stylesheet" href="look/a%20b.css"><link rel="data" id="rows" href="../../data/r.csv?v=1#top"><svg><image href="x"/></svg>"#,
+            ),
+            ("widgets/w/look/a b.css", b"@font-face{src:url('../../f.ttf?#iefix')}"),
+            ("widgets/f.ttf", b"f"),
+            ("data/r.csv", b"1,2"),
+        ],
+    )
+    .unwrap();
+    assert!(
+        f.html.contains("src:url(\"data:font/ttf;base64,Zg==\")"),
+        "{}",
+        f.html
+    );
+    assert!(
+        f.html
+            .contains("<link rel=\"data\" id=\"rows\" href=\"data:text/csv;base64,MSwy\">")
+    );
+    assert!(
+        f.html.ends_with("<svg><image href=\"x\"/></svg>"),
+        "{}",
+        f.html
+    );
+    assert!(f.missing.is_empty(), "{:?}", f.missing);
+
+    let f = fold(&[(
         "index.html",
         b"<script src=\"../secret.js\"></script><img src=\"/etc/hostname\"><img src=\"sub/../../x.png\">",
-    )]));
-    assert!(
-        f.html.contains("src=\"../secret.js\""),
-        "left as written, not inlined"
-    );
+    )]);
+    assert!(f.html.contains("src=\"../secret.js\""), "left as written");
     assert!(!f.html.contains("base64,"));
+    assert_eq!(
+        listed(&f.missing),
+        ["../secret.js", "/etc/hostname", "sub/../../x.png"]
+    );
     assert_eq!(join("", "../x"), None);
     assert_eq!(join("a", "../b/./c.js"), Some("b/c.js".into()));
     assert_eq!(join("", "/etc/hostname"), None);
     assert_eq!(join("", "C:/x"), None);
-    let e = fold_bundle(&files(&[("other.html", b"x")])).unwrap_err();
+    let e = fold_at(ENTRY, &[("other.html", b"x")]).unwrap_err();
     assert!(e.contains("no index.html"), "{e}");
-    let e = fold_bundle(&files(&[("index.html", b"\xff")])).unwrap_err();
+    let e = fold_at(ENTRY, &[("index.html", b"\xff")]).unwrap_err();
     assert!(e.contains("not UTF-8"), "{e}");
 }
 
 #[test]
-fn a_web_address_stays_as_written_and_module_imports_are_reported() {
-    let f = fold(&files(&[
-        (
-            "index.html",
-            b"<script src=\"https://cdn.example.org/x.js\"></script><script type=\"module\" src=\"m.js\"></script><style>@import 'x.css';</style>",
-        ),
+fn a_scripts_text_and_a_comment_are_left_as_written() {
+    // Markup in a script is text: the author's own, and a library's.
+    let own = r#"<script>el.innerHTML = "<img src='" + url + "'><link href='p.png'>";</script>"#;
+    let comment = "<!-- <script src=\"app.js\"></script> <img src=\"old.png\"> -->";
+    let library = br#"var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
+    let page = format!("{own}{comment}<script src=\"app.js\"></script><img src=\"p.png\">");
+    let f = fold(&[
+        ("index.html", page.as_bytes()),
+        ("app.js", library),
+        ("p.png", b"p"),
+    ]);
+    let library = std::str::from_utf8(library).unwrap();
+    assert_eq!(
+        f.html,
+        format!("{own}{comment}<script>{library}</script><img src=\"data:image/png;base64,cA==\">")
+    );
+    assert!(f.missing.is_empty(), "{:?}", f.missing);
+}
+
+#[test]
+fn an_address_stays_as_written_and_module_imports_are_reported() {
+    let page = b"<script src=\"https://cdn.example.org/x.js\"></script><img src=\"//cdn.example.org/a.png\"><img src=\"data:image/png;base64,cA==\"><script type=\"module\" src=\"m.js\"></script><style>@import 'x.css';a{fill:url(#g)}</style>";
+    let f = fold(&[
+        ("index.html", page),
         ("m.js", b"import {a} from './a.js'; a();"),
-    ]));
+    ]);
     assert!(
         f.notes.iter().any(|n| n.contains("imports")),
         "{:?}",
@@ -119,6 +173,9 @@ fn a_web_address_stays_as_written_and_module_imports_are_reported() {
         f.notes
     );
     assert!(f.html.contains("src=\"https://cdn.example.org/x.js\""));
+    assert!(f.html.contains("src=\"//cdn.example.org/a.png\""));
+    assert!(f.html.contains("url(#g)"));
+    assert!(f.missing.is_empty(), "{:?}", f.missing);
 }
 
 #[test]
@@ -126,6 +183,9 @@ fn text_and_attribute_escapes_cover_markup_characters() {
     assert_eq!(text("a<b>&"), "a&lt;b&gt;&amp;");
     assert_eq!(attr("a\"<b>&"), "a&quot;&lt;b&gt;&amp;");
     assert_eq!(percent_decode("a%20b%zz%"), "a b%zz%");
+    assert_eq!(percent_decode("a%2Ecs%76"), "a.csv");
+    assert!(is_metadata("fonts/OFL.txt") && is_metadata("vendor/d3/LICENSE"));
+    assert!(!is_metadata("index.html") && !is_metadata("data/licences.csv"));
     assert_eq!(mime_for("models/mesh.v2.GLB"), "model/gltf-binary");
     assert_eq!(mime_for("glb"), "application/octet-stream");
 }

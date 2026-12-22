@@ -138,8 +138,9 @@ patterns! {
 
     // HTML.
 
-    /// A `<script>` with an empty body: (1) its attributes.
-    EMPTY_SCRIPT = r"(?is)<script\b([^>]*)>\s*</script\s*>";
+    /// A comment, or a `<script>` element: (1) its attributes, absent for a
+    /// comment.
+    SCRIPT_OR_COMMENT = r"(?is)<!--.*?-->|<script\b([^>]*)>.*?</script\s*>";
     /// A `<style>` element: (1) its attributes, (2) its body.
     STYLE_ELEMENT = r"(?is)<style\b([^>]*)>(.*?)</style\s*>";
     /// A `<link>` tag: (1) its attributes.
