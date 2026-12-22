@@ -192,8 +192,17 @@ fn text_and_attribute_escapes_cover_markup_characters() {
     assert_eq!(attr("a\"<b>&"), "a&quot;&lt;b&gt;&amp;");
     assert_eq!(percent_decode("a%20b%zz%"), "a b%zz%");
     assert_eq!(percent_decode("a%2Ecs%76"), "a.csv");
-    assert!(is_metadata("fonts/OFL.txt") && is_metadata("vendor/d3/LICENSE"));
-    assert!(!is_metadata("index.html") && !is_metadata("data/licences.csv"));
+    for (path, metadata) in [
+        ("fonts/OFL.txt", true),
+        ("vendor/d3.LICENSE", true),
+        ("LICENSE-MIT", true),
+        ("licence.txt", true),
+        ("Readme.md", true),
+        ("index.html", false),
+        ("data/licences.csv", false),
+    ] {
+        assert_eq!(is_metadata(path), metadata, "{path}");
+    }
     assert_eq!(mime_for("models/mesh.v2.GLB"), "model/gltf-binary");
     assert_eq!(mime_for("glb"), "application/octet-stream");
 }

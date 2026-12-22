@@ -141,10 +141,11 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 }
 
 /// Whether a file of a widget's folder is a readme or a licence, which no
-/// page is expected to name: `README.md`, `LICENSE`, `fonts/OFL.txt`.
+/// page is expected to name: `README.md`, `LICENSE-MIT`, `fonts/OFL.txt`.
 pub fn is_metadata(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(name.split('.').next(), Some("README" | "LICENSE" | "OFL"))
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    name.split(['.', '-', '_'])
+        .any(|word| matches!(word, "readme" | "license" | "licence" | "ofl"))
 }
 
 /// Reads one file by its `/`-separated path; `None` when there is none.
