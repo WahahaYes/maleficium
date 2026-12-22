@@ -152,7 +152,6 @@ describe('command table', () => {
       ['view.toggle-preview', ({ g }) => g.shell.togglePreview, []],
       ['view.toggle-log', ({ g }) => g.shell.toggleLog, []],
       ['view.toggle-outline', ({ g }) => g.shell.toggleOutline, []],
-      ['view.widgets', ({ g }) => g.dialogs.widgets, []],
       ['view.zoom-in', ({ g }) => g.compile.zoom, ['in']],
       ['view.zoom-out', ({ g }) => g.compile.zoom, ['out']],
       ['view.zoom-fit-width', ({ g }) => g.compile.zoom, ['fit-width']],

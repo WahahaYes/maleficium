@@ -231,19 +231,3 @@ describe('command registry', () => {
     expect(find(baseCtx, 'file.reload').visible).toBe(false);
   });
 });
-
-describe('widgets panel command', () => {
-  it('is View > Widgets, matching the panel the MCP userAction names', async () => {
-    const { paletteCommands } = await import('./palette');
-    const { WIDGETS_PANEL_PATH } = await import('./widgets.view');
-    const find = (ctx: MenuContext) => {
-      const view = menus(ctx).find((s) => s.id === 'view')!;
-      return { view, cmd: view.commands.find((c) => c.id === 'view.widgets')! };
-    };
-    const { view, cmd } = find(baseCtx);
-    expect(`${view.title} > ${cmd.label}`).toBe(WIDGETS_PANEL_PATH);
-    expect(cmd.enabled).toBe(true);
-    expect(find({ ...baseCtx, hasProject: false }).cmd.enabled).toBe(false);
-    expect(paletteCommands(menus(baseCtx)).map((c) => c.id)).toContain('view.widgets');
-  });
-});

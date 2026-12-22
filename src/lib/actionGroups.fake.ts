@@ -62,7 +62,7 @@ export function fakeGroups(over: Partial<ActionGroups['active']> = {}) {
       exportBundleAs: vi.fn(),
       previewBundle: vi.fn(),
     },
-    dialogs: { show: vi.fn(), palette: vi.fn(), template: vi.fn(), widgets: vi.fn() },
+    dialogs: { show: vi.fn(), palette: vi.fn(), template: vi.fn() },
   };
   return { g, viewport };
 }

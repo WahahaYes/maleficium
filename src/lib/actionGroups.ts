@@ -80,12 +80,11 @@ export interface ActionGroups {
     exportBundleAs: (kind: 'folder' | 'single-file') => unknown;
     previewBundle: Run;
   };
-  /** Dialogs and panels: one modal, the palette (by prefix), templates, widgets. */
+  /** Dialogs: one modal, the palette (by prefix), templates. */
   dialogs: {
     show: (d: AppDialog) => void;
     palette: (prefix: '' | '>') => void;
     template: (open: boolean) => void;
-    widgets: Run;
   };
 }
 

@@ -40,7 +40,7 @@ describe('main-file adapter', () => {
 });
 
 describe('paper bundle export adapter', () => {
-  it('starts a job with the profile and cap and nothing that could approve a download', async () => {
+  it('starts a job with the profile and cap', async () => {
     const started = { job: 'job-1', joined: false, prechecks: [] };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
     const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder');

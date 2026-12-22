@@ -12,8 +12,6 @@ import {
   articleZoomLabel,
   clampArticleZoom,
   hasTauriInternals,
-  isArticleMessage,
-  reloadArgs,
   resolveArticleMode,
   shouldRefreshArticle,
   stepArticleZoom,
@@ -60,34 +58,6 @@ describe('bridge denial', () => {
   });
 });
 
-describe('frame message gate', () => {
-  const frame = { __frame: true };
-  const good = () => ({ mfw: 1, type: 'approve-widget', widgetId: 'fig-demo' });
-  it('accepts only the exact approve shape from the frame at origin null', () => {
-    expect(isArticleMessage(good(), 'null', frame, frame)).toBe(true);
-  });
-  it.each([
-    ['foreign source', [good(), 'null', { __other: true }, frame]],
-    ['no source', [good(), 'null', null, frame]],
-    ['non-null origin', [good(), 'https://x.example', frame, frame]],
-    ['empty origin', [good(), '', frame, frame]],
-    ['missing marker', [{ type: 'approve-widget', widgetId: 'fig-demo' }, 'null', frame, frame]],
-    [
-      'wrong marker',
-      [{ mfw: 2, type: 'approve-widget', widgetId: 'fig-demo' }, 'null', frame, frame],
-    ],
-    ['wrong type', [{ mfw: 1, type: 'ready', widgetId: 'fig-demo' }, 'null', frame, frame]],
-    ['missing widget', [{ mfw: 1, type: 'approve-widget' }, 'null', frame, frame]],
-    ['empty widget', [{ mfw: 1, type: 'approve-widget', widgetId: '' }, 'null', frame, frame]],
-    ['non-string widget', [{ mfw: 1, type: 'approve-widget', widgetId: 7 }, 'null', frame, frame]],
-    ['null body', [null, 'null', frame, frame]],
-    ['string body', ['approve-widget', 'null', frame, frame]],
-  ])('drops the hostile message: %s', (_label, args) => {
-    const [data, origin, source, expected] = args as [unknown, string, unknown, unknown];
-    expect(isArticleMessage(data, origin, source, expected)).toBe(false);
-  });
-});
-
 describe('figure state gate', () => {
   const frame = { __frame: true };
   const good = (state: unknown = 'ready') => ({
@@ -96,7 +66,7 @@ describe('figure state gate', () => {
     widgetId: 'fig-mesh',
     state,
   });
-  it.each(['ready', 'error', 'poster-only', 'approval-required'])(
+  it.each(['ready', 'error', 'poster-only'])(
     'reads the %s state from the frame at origin null',
     (state) => {
       expect(articleWidgetState(good(state), 'null', frame, frame)).toEqual({
@@ -107,16 +77,17 @@ describe('figure state gate', () => {
   );
   it.each([
     ['foreign source', [good(), 'null', { __other: true }, frame]],
+    ['no source', [good(), 'null', null, frame]],
     ['non-null origin', [good(), 'https://x.example', frame, frame]],
+    ['empty origin', [good(), '', frame, frame]],
+    ['wrong marker', [{ ...good(), mfw: 2 }, 'null', frame, frame]],
+    ['wrong type', [{ ...good(), type: 'ready' }, 'null', frame, frame]],
     ['unknown state', [good('loading'), 'null', frame, frame]],
     ['non-string state', [good(1), 'null', frame, frame]],
-    [
-      'approval ask',
-      [{ mfw: 1, type: 'approve-widget', widgetId: 'fig-mesh' }, 'null', frame, frame],
-    ],
     ['empty widget', [{ ...good(), widgetId: '' }, 'null', frame, frame]],
     ['long widget', [{ ...good(), widgetId: 'w'.repeat(64) }, 'null', frame, frame]],
     ['null body', [null, 'null', frame, frame]],
+    ['string body', ['article-widget', 'null', frame, frame]],
   ])('drops the hostile message: %s', (_label, args) => {
     const [data, origin, source, expected] = args as [unknown, string, unknown, unknown];
     expect(articleWidgetState(data, origin, source, expected)).toBeNull();
@@ -203,21 +174,6 @@ describe('article auto-refresh', () => {
       boolean,
     ];
     expect(shouldRefreshArticle(html, loaded, stamp, compiling, canLoad)).toBe(false);
-  });
-});
-
-describe('article reload after a decision', () => {
-  const last = { rootId: 'a', mainRel: 'main.tex', stamp: 3 };
-  it('re-exports the last load while it names the open project and main file', () => {
-    expect(reloadArgs(last, { rootId: 'a', mainRel: 'main.tex' })).toBe(last);
-  });
-  it.each([
-    ['before any load', null, { rootId: 'a', mainRel: 'main.tex' }],
-    ['after a project switch', last, { rootId: 'b', mainRel: 'main.tex' }],
-    ['after a main file switch', last, { rootId: 'a', mainRel: 'other.tex' }],
-    ['with nothing open', last, null],
-  ])('does nothing %s', (_label, from, open) => {
-    expect(reloadArgs(from, open)).toBeNull();
   });
 });
 
