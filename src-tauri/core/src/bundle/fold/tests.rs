@@ -29,7 +29,7 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
 <link hreflang="de" href="img/p.png"><video-player src="v2.mp4"></video-player><script async src="js/app.js"></script><script src="js/app.js"type=text/javascript></script><img src="img/p.png"id="i7"><img x < src="img/p.png"/style></body></html>"#,
         ),
         ("css/a.css", b"\xef\xbb\xbfbody{background:url(../img/p.png)}"),
-        ("js/app.js", b"document.title='</script><!--x';"),
+        ("js/app.js", b"document.title='</script><!--<Script';"),
         ("img/p.png", b"\x89PNG"),
         ("data/extra.json", b"{}"),
     ]);
@@ -43,7 +43,7 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
     );
     for held in [
         // A script's text cannot close its element or hide its closing tag.
-        "<script async>document.title='<\\/script>\\x3c!--x';</script>",
+        "<script async>document.title='<\\/script>\\x3c!--<Script';</script>",
         // A removed attribute leaves the next one apart from the name.
         "<script type=text/javascript>document",
         "<img id=\"i7\" src=\"data:image/png;base64,iVBORw==\">",
@@ -155,7 +155,8 @@ fn a_scripts_text_and_a_comment_are_left_as_written() {
     // in a stylesheet.
     let own = r#"<script>el.innerHTML = "<img src='" + url + "'><link href='p.png'>";</script>"#;
     let comment = "<!-- <script src=\"app.js\"></script> <img src=\"old.png\"> -->";
-    let library = br#"var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
+    let library = br#"<!--
+var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
     let css = r#"/* <!-- <script> <img x < src="p.png"/style> */"#;
     let page = format!(
         "{own}{comment}<style>{css}</style><link rel=stylesheet href=a.css><!--><script src=\"app.js\"></script><img src=\"p.png\">"

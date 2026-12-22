@@ -354,9 +354,13 @@ impl Page<'_> {
                 "module script {src} imports other files: bundle it to one classic script, or it will not run"
             ));
         }
+        let mut body = escape_raw(&body, &patterns::SCRIPT_CLOSE);
         // After a `<!--` and a `<script` in its text, a script would not end
-        // at its own closing tag.
-        let body = escape_raw(&body, &patterns::SCRIPT_CLOSE).replace("<!--", "\\x3c!--");
+        // at its own closing tag. Without the second, a `<!--` stays: old
+        // scripts start with a line of it, which is a comment.
+        if body.to_ascii_lowercase().contains("<script") {
+            body = body.replace("<!--", "\\x3c!--");
+        }
         Some(format!("<script{kept}>{body}</script>"))
     }
 }
