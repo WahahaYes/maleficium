@@ -315,6 +315,11 @@ impl Page<'_> {
             .iter()
             .fold(attrs.to_string(), |attrs, name| without_attr(&attrs, name));
         let is_module = attr_value(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("module"));
+        // `defer` works only on a script with an address.
+        if !is_module && attr_value(attrs, "defer").is_some() {
+            let url = data_url("text/javascript", &bytes);
+            return Some(format!("<script{kept} src=\"{url}\"></script>"));
+        }
         let body = String::from_utf8_lossy(&bytes);
         if is_module && patterns::JS_MODULE_IMPORT.is_match(&body) {
             self.folded.notes.push(format!(

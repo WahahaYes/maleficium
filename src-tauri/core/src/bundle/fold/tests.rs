@@ -44,7 +44,8 @@ fn scripts_styles_and_images_are_inlined_and_references_to_no_file_are_listed() 
     for held in [
         // A script's text cannot close its element.
         "<script async>document.title='<\\/script>x';</script>",
-        "<script defer>document.title=",
+        // A deferred script waits for the page only while it has an address.
+        "<script defer src=\"data:text/javascript;base64,ZG9jdW1",
         "<img alt=\"p > q src=x\" src=\"data:image/png;base64,iVBORw==\">",
         "<video src=\"v.mp4\" poster=\"data:image/png;base64,iVBORw==\">",
         "<link hreflang=\"de\" href=\"data:image/png;base64,iVBORw==\">",
