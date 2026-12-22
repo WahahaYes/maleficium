@@ -278,49 +278,52 @@
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
-% \interactive's keys with every bare # made a plain character, which the
-% definitions a key's value goes through can hold, into \mfw@keys.
-\cs_new_protected:Npn \mfw@plainhash #1 {
-  \tl_set:Nn \mfw@keys {#1}
-  \regex_replace_all:nnN { \cP\# } { \cO\# } \mfw@keys
+% Sets \interactive's keys, every bare # in them a plain character, which the
+% definitions a key's value goes through can hold.
+\tl_new:N \l_mfw_keys_tl
+\cs_new_protected:Npn \mfw@interactivekeys #1 {
+  \tl_set:Nn \l_mfw_keys_tl {#1}
+  \regex_replace_all:nnN { \cP\# } { \cO\# } \l_mfw_keys_tl
+  \exp_args:NnV \setkeys { mfwi } \l_mfw_keys_tl
+}
+% #2 as plain text into the string #1: an accent makes its letter, an escaped
+% character is the character, and any other command leaves its text.
+\cs_new_protected:Npn \mfw@text #1#2 {
+  \group_begin:
+    \text_declare_purify_equivalent:Nn \& { \c_ampersand_str }
+    \text_declare_purify_equivalent:Nn \TeX { TeX }
+    \text_declare_purify_equivalent:Nn \LaTeX { LaTeX }
+  \exp_args:NNNx \group_end:
+  \str_set:Nn #1 { \text_purify:n {#2} }
 }
 % The options= list as <name>=<value>&..., both percent-encoded UTF-8, into
-% \mfw@encoded. Commands in a value expand; \#, \%, \&, \_ and ~ are their
-% characters.
-\seq_new:N \l_mfw_names_seq
+% \mfw@encoded. A ~ is a tilde here.
+\tl_new:N \l_mfw_options_tl
 \str_new:N \l_mfw_name_str
 \cs_new_protected:Npn \mfw@encode #1 {
-  \group_begin:
-    \cs_set_eq:NN \# \c_hash_str
-    \cs_set_eq:NN \% \c_percent_str
-    \cs_set_eq:NN \& \c_ampersand_str
-    \cs_set_eq:NN \_ \c_underscore_str
-    \char_set_active_eq:nN { 126 } \c_tilde_str
-    \seq_clear:N \l_mfw_names_seq
-    \str_clear:N \mfw@encoded
-    \keyval_parse:NNn \mfw_option:n \mfw_option:nn {#1}
-  \exp_args:NNNV \group_end:
-  \tl_set:Nn \mfw@encoded \mfw@encoded
+  \tl_set:Nn \l_mfw_options_tl {#1}
+  \regex_replace_all:nnN { \cA\~ } { \cO\~ } \l_mfw_options_tl
+  \exp_args:NNNV \keyval_parse:NNn
+    \mfw_option:n \mfw_option:nn \l_mfw_options_tl
 }
 \cs_new_protected:Npn \mfw_percent:Nn #1#2 {
-  \str_set:Nx #1 {#2}
+  \mfw@text #1 {#2}
   \str_set_convert:NVnn #1 #1 { } { utf8 }
-  \regex_replace_all:nnN { [^\w.-] }
+  \regex_replace_all:nnN { [^\w.\-] }
     { \% \c{int_to_Hex:n} \cB\{ ` \0 \cE\} } #1
   \str_set:Nx #1 {#1}
 }
 \cs_new_protected:Npn \mfw_option:nn #1#2 {
   \mfw_percent:Nn \l_mfw_name_str {#1}
   \mfw_percent:Nn \l_mfw_work_str {#2}
-  \seq_if_in:NVTF \l_mfw_names_seq \l_mfw_name_str
+  \exp_args:NnV \regex_match:nnTF { (?:\A|&) \u{l_mfw_name_str} = } \mfw@encoded
     {
       \PackageError{maleficium-interactive}
         {options=~gives~`\tl_to_str:n {#1}'~twice}{Give~each~option~once.}
     }
     {
-      \seq_put_right:NV \l_mfw_names_seq \l_mfw_name_str
-      \str_if_empty:NF \mfw@encoded { \str_put_right:Nn \mfw@encoded { & } }
-      \str_put_right:Nx \mfw@encoded { \l_mfw_name_str = \l_mfw_work_str }
+      \tl_put_right:Nx \mfw@encoded
+        { \tl_if_empty:NF \mfw@encoded { & } \l_mfw_name_str = \l_mfw_work_str }
     }
 }
 \cs_new_protected:Npn \mfw_option:n #1 {
@@ -990,7 +993,7 @@
 % the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
   \mfw@resetkeys\def\mfw@encoded{}%
-  \mfw@plainhash{#1}\expandafter\mfw@setkeys\expandafter{\mfw@keys}%
+  \mfw@interactivekeys{#1}%
   \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig
@@ -999,7 +1002,6 @@
     {\mfw@dims@opt\ifx\mfw@encoded\empty\else,options=\mfw@encoded\fi}%
   \mfw@emit
 }
-\newcommand{\mfw@setkeys}[1]{\setkeys{mfwi}{#1}}
 
 % \interactiveruntime: a widget run by the runtime named by runtime=
 % <name>@<major>. A built-in goes to its \mfw@kind@<name> above; the rest of

@@ -113,14 +113,14 @@ const RUNTIMES: [(&str, &[&str]); 3] = [
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
-const EXACT: &str = r"runtime.tex
+const EXACT: &str = r#"runtime.tex
 widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
 widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
 folders.tex
 widget|one|folder|widgets/shared sheet/|||house|figures/demo.png||height=170.71652pt,options=label=plain|The plain sheet
-widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20z|The marked sheet
+widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The marked sheet
 widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
-widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page";
+widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
 
 /// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
 const PG: &str = "fig-model model model@1 fig:model
