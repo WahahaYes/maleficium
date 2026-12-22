@@ -159,7 +159,7 @@ pub struct Folded {
     /// The relative references that name no file, as written.
     pub missing: BTreeSet<String>,
     /// Other things the author should know (module imports, `@import`).
-    pub notes: Vec<String>,
+    pub notes: BTreeSet<String>,
 }
 
 struct Page<'a> {
@@ -193,28 +193,33 @@ fn join(from_dir: &str, reference: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// The path of a relative reference, as written, without its query and
+/// fragment; `None` for an anchor and an address with a scheme or a host.
+fn relative(reference: &str) -> Option<&str> {
+    let path = reference.trim().split(['?', '#']).next()?;
+    let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
+    (!path.is_empty() && !path.starts_with("//") && !scheme).then_some(path)
+}
+
 impl Page<'_> {
     /// The path and bytes of a relative reference made from a file in
-    /// `from_dir`; `None` for an anchor, an address with a scheme or a host,
-    /// and a reference that names no file, which is recorded.
+    /// `from_dir`; `None` for any other, and for one that names no file,
+    /// which is recorded.
     fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, Vec<u8>)> {
-        let r = reference.trim();
-        let path = r.split(['?', '#']).next().unwrap_or(r);
-        let scheme = path.split('/').next().is_some_and(|s| s.contains(':'));
-        if path.is_empty() || path.starts_with("//") || scheme {
-            return None;
-        }
+        let path = relative(reference)?;
         let found = join(from_dir, &percent_decode(path)).and_then(|path| {
             let bytes = (self.read)(&path)?;
             Some((path, bytes))
         });
-        match &found {
-            Some((path, _)) => self.folded.named.insert(path.clone()),
-            None => self.folded.missing.insert(r.to_string()),
+        let Some((path, bytes)) = found else {
+            self.folded.missing.insert(reference.trim().to_string());
+            return None;
         };
-        found
+        self.folded.named.insert(path.clone());
+        Some((path, bytes))
     }
 
+    /// A relative reference to a file as a data URL.
     fn as_data_url(&mut self, from_dir: &str, reference: &str) -> Option<String> {
         let (path, bytes) = self.read(from_dir, reference)?;
         Some(data_url(mime_for(&path), &bytes))
@@ -234,10 +239,13 @@ impl Page<'_> {
                 None => c[0].to_string(),
             }
         });
-        if patterns::CSS_IMPORT.is_match(&out) {
+        if patterns::CSS_IMPORT
+            .captures_iter(css)
+            .any(|c| relative(&c[1]).is_some())
+        {
             self.folded
                 .notes
-                .push("a stylesheet uses @import, which is not folded".to_string());
+                .insert("a stylesheet uses @import, which is not folded".to_string());
         }
         out.into_owned()
     }
@@ -321,8 +329,8 @@ impl Page<'_> {
             return Some(format!("<script{kept} src=\"{url}\"></script>"));
         }
         let body = String::from_utf8_lossy(&bytes);
-        if is_module && patterns::JS_MODULE_IMPORT.is_match(&body) {
-            self.folded.notes.push(format!(
+        if is_module && patterns::JS_FILE_IMPORT.is_match(&body) {
+            self.folded.notes.insert(format!(
                 "module script {src} imports other files: bundle it to one classic script, or it will not run"
             ));
         }

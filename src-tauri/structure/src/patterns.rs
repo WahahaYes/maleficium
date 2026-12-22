@@ -165,13 +165,14 @@ patterns! {
     /// A `url(...)` reference: the target double (1) or single (2) quoted,
     /// or bare (3), possibly empty.
     CSS_URL = r#"(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)"#;
-    /// An `@import`.
-    CSS_IMPORT = r"(?i)@import";
+    /// An `@import`: (1) the address.
+    CSS_IMPORT = r#"(?i)@import\s*(?:url\(\s*)?["']?([^"')\s;]+)"#;
 
     // JavaScript.
 
-    /// A module `import` of something (a binding, a list or a path).
-    JS_MODULE_IMPORT = r#"(?m)\bimport\s*(?:[\w{*]|["'(])"#;
+    /// A module's `import` of a file beside it: `./`, `../` or `/`, not an
+    /// address or a bare name.
+    JS_FILE_IMPORT = r#"\b(?:from|import)\s*\(?\s*["']\.{0,2}/[^/]"#;
 
     // Runtime manifests.
 

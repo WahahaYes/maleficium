@@ -155,6 +155,15 @@ fn a_scripts_text_and_a_comment_are_left_as_written() {
 #[test]
 fn an_address_stays_as_written_and_module_imports_are_reported() {
     let page = b"<script src=\"https://cdn.example.org/x.js\"></script><img src=\"//cdn.example.org/a.png\"><img src=\"data:image/png;base64,cA==\"><script type=\"module\" src=\"m.js\"></script><style>@import 'x.css';a{fill:url(#g)}</style>";
+    let remote = String::from_utf8_lossy(page).replace("'x.css'", "url(//cdn.example.org/x.css)");
+    let f = fold(&[
+        ("index.html", remote.as_bytes()),
+        (
+            "m.js",
+            b"import {a} from 'https://cdn.example.org/a.js'; import 'three';",
+        ),
+    ]);
+    assert!(f.notes.is_empty(), "these load: {:?}", f.notes);
     let f = fold(&[
         ("index.html", page),
         ("m.js", b"import {a} from './a.js'; a();"),
