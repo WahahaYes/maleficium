@@ -513,6 +513,8 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             ("gone-outside", "../nowhere", ""),
             ("linked-out", "widgets/linked", ""),
             ("good", "widgets/alias", ""),
+            ("colon", "widgets/c:d", ""),
+            ("backslash", "widgets\\demo", ""),
         ],
     );
     write(&p, "index.html", b"<p>the project's own");
@@ -546,6 +548,8 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             "14: widget outside: ../out/w is outside the project",
             "15: widget gone-outside: ../nowhere is outside the project",
             "16: widget linked-out: widgets/linked is outside the project",
+            "18: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
+            "19: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
         ]
     );
     // The export refuses the first in the same words.
@@ -561,7 +565,7 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
     write(&p, "figures/index.html", b"<p>");
     std::fs::remove_file(p.root.join("widgets/linked")).unwrap();
     write(&p, "widgets/linked/index.html", b"<p>");
-    assert_eq!(said().len(), 3, "a fixed folder's error goes");
+    assert_eq!(said().len(), 5, "a fixed folder's error goes");
 }
 
 #[test]

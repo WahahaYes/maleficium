@@ -488,6 +488,11 @@ fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String>
                 .to_string(),
         );
     }
+    // Either one names another place on Windows, where the export writes the
+    // page at this path.
+    if folder.contains(['\\', ':']) {
+        return Err(format!("{folder} has a \\ or a : in its path: rename it"));
+    }
     let page = format!("{folder}/{}", fold::ENTRY);
     let outside = match crate::fs::resolve_in(cx, root_id, &page) {
         Ok(file) if file.is_file() => return Ok(page),
