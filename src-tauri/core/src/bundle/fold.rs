@@ -150,8 +150,16 @@ pub fn is_metadata(path: &str) -> bool {
 }
 
 /// Reads one file by its `/`-separated path, up to the given number of
-/// bytes; `None` when there is none.
-pub type Read<'a> = &'a dyn Fn(&str, u64) -> Option<Vec<u8>>;
+/// bytes.
+pub type Read<'a> = &'a dyn Fn(&str, u64) -> Result<Vec<u8>, NotRead>;
+
+/// Why a file is not read.
+pub enum NotRead {
+    /// There is none.
+    Missing,
+    /// It is a hidden file, which no page may carry.
+    Hidden,
+}
 
 /// A page with the files it names inlined.
 #[derive(Debug, Default)]
@@ -161,6 +169,8 @@ pub struct Folded {
     pub named: BTreeSet<String>,
     /// The relative references that name no file, as written.
     pub missing: BTreeSet<String>,
+    /// Those that name a hidden file.
+    pub hidden: BTreeSet<String>,
     /// Other things the author should know (module imports, `@import`).
     pub notes: BTreeSet<String>,
 }
@@ -208,18 +218,24 @@ fn relative(reference: &str) -> Option<&str> {
 
 impl Page<'_> {
     /// The path and bytes of a relative reference made from a file in
-    /// `from_dir`; `None` for any other, and for one that names no file,
+    /// `from_dir`; `None` for any other, and for one whose file is not read,
     /// which is recorded.
     fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, Vec<u8>)> {
         let path = relative(reference)?;
         let room = self.room?;
-        let found = join(from_dir, &percent_decode(path)).and_then(|path| {
-            let bytes = (self.read)(&path, room + 1)?;
-            Some((path, bytes))
-        });
-        let Some((path, bytes)) = found else {
-            self.folded.missing.insert(reference.trim().to_string());
-            return None;
+        let found = join(from_dir, &percent_decode(path))
+            .ok_or(NotRead::Missing)
+            .and_then(|path| Ok(((self.read)(&path, room + 1)?, path)));
+        let (bytes, path) = match found {
+            Ok(file) => file,
+            Err(why) => {
+                let list = match why {
+                    NotRead::Missing => &mut self.folded.missing,
+                    NotRead::Hidden => &mut self.folded.hidden,
+                };
+                list.insert(reference.trim().to_string());
+                return None;
+            }
         };
         self.folded.named.insert(path.clone());
         self.room = room.checked_sub(bytes.len() as u64);
@@ -425,7 +441,7 @@ pub const ENTRY: &str = "index.html";
 /// searched, the author's or a library's. Fails when the page and its files,
 /// each counted as often as it is named, are larger than [`MAX_BYTES`].
 pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
-    let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
+    let page = read(entry, MAX_BYTES + 1).map_err(|_| format!("there is no {entry}"))?;
     let room = MAX_BYTES.checked_sub(page.len() as u64);
     let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
     // A browser drops a byte order mark that starts a page; behind the

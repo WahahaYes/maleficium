@@ -7,6 +7,7 @@ fn fold_at(entry: &str, pairs: &[(&str, &[u8])]) -> Result<Folded, String> {
             .iter()
             .find(|(p, _)| *p == path)
             .map(|(_, bytes)| bytes.to_vec())
+            .ok_or(NotRead::Missing)
     })
 }
 
@@ -141,8 +142,8 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
     // counts twice.
     for size in [u64::MAX, MAX_BYTES / 2] {
         let e = inline(ENTRY, &|path, most| match path {
-            ENTRY => Some(b"<img src=a><img src=a>".to_vec()),
-            _ => Some(vec![0; size.min(most) as usize]),
+            ENTRY => Ok(b"<img src=a><img src=a>".to_vec()),
+            _ => Ok(vec![0; size.min(most) as usize]),
         })
         .unwrap_err();
         assert!(e.contains("larger than 64 MiB"), "{e}");

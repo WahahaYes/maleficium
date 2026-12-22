@@ -416,6 +416,14 @@ fn write(p: &Project, rel: &str, bytes: &[u8]) {
     std::fs::write(at, bytes).unwrap();
 }
 
+/// A link to the folder `to`, at `at` in the project.
+fn link(p: &Project, to: &Path, at: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, p.root.join(at)).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(to, p.root.join(at)).unwrap();
+}
+
 #[test]
 fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
     let p = folders(
@@ -426,6 +434,9 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
         ],
     );
     let page = "<link rel=\"stylesheet\" href=\"look/style.css\"><img src=\"../../figures/demo.png\"><img src=\"gone.png\"><script src=\"app.js\"></script>";
+    let page = format!(
+        "{page}<img src=\"%2Eenv\"><link rel=\"data\" href=\"data/config\"><link rel=\"data\" href=\"out/run.log\">"
+    );
     write(&p, "widgets/two words/index.html", page.as_bytes());
     write(
         &p,
@@ -438,9 +449,14 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
         "app.js",
         "rows.csv",
         "README.md",
+        "out/run.log",
     ] {
         write(&p, &format!("widgets/two words/{f}"), b"x");
     }
+    // A hidden file, by its own name and through a link.
+    write(&p, "widgets/two words/.env", b"KEY");
+    write(&p, ".git/config", b"KEY");
+    link(&p, &p.root.join(".git"), "widgets/two words/data");
     for (name, profile) in [
         ("folder", BundleProfile::Folder),
         ("single.html", BundleProfile::SingleFile),
@@ -457,6 +473,7 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
             told,
             [
                 "widgets/two words names files that are not in the project, so they do not load: gone.png",
+                "widgets/two words names hidden files, which a widget's page may not carry (a name in the path, or in what it links to, starts with a dot): %2Eenv, data/config",
                 "widgets/two words has files its page does not name, so a script that fetches them will not find them: rows.csv",
             ],
             "{name}: once for the folder"
@@ -495,9 +512,11 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
             "src:url(\"data:font/ttf",
             "src=\"data:image/png",
             "<script>x</script>",
+            "href=\"data:application/octet-stream;base64,eA==\"",
         ] {
             assert!(doc.contains(held), "{name}: {held}");
         }
+        assert!(!doc.contains("S0VZ"), "{name}: a hidden file's bytes");
     }
 }
 
@@ -515,19 +534,17 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             ("good", "widgets/alias", ""),
             ("colon", "widgets/c:d", ""),
             ("backslash", "widgets\\demo", ""),
+            ("hidden", ".cache/w", ""),
+            ("linked-hidden", "widgets/kept", ""),
         ],
     );
     write(&p, "index.html", b"<p>the project's own");
     std::fs::create_dir_all(p.out.join("w")).unwrap();
     std::fs::write(p.out.join("w/index.html"), "<p>outside").unwrap();
-    let link = |to: &Path, at: &str| {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(to, p.root.join(at)).unwrap();
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(to, p.root.join(at)).unwrap();
-    };
-    link(&p.out.join("w"), "widgets/linked");
-    link(&p.root.join("widgets/demo"), "widgets/alias");
+    link(&p, &p.out.join("w"), "widgets/linked");
+    link(&p, &p.root.join("widgets/demo"), "widgets/alias");
+    write(&p, ".cache/w/index.html", b"<p>");
+    link(&p, &p.root.join(".cache/w"), "widgets/kept");
     let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
     std::fs::write(crate::log_file(&o.outdir, &o.main_file), "").unwrap();
     let said = || {
@@ -550,6 +567,8 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             "16: widget linked-out: widgets/linked is outside the project",
             "18: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
             "19: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
+            "20: widget hidden: .cache/w/index.html is a hidden file: a name in its path, or in what it links to, starts with a dot",
+            "21: widget linked-hidden: widgets/kept/index.html is a hidden file: a name in its path, or in what it links to, starts with a dot",
         ]
     );
     // The export refuses the first in the same words.
@@ -565,7 +584,7 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
     write(&p, "figures/index.html", b"<p>");
     std::fs::remove_file(p.root.join("widgets/linked")).unwrap();
     write(&p, "widgets/linked/index.html", b"<p>");
-    assert_eq!(said().len(), 5, "a fixed folder's error goes");
+    assert_eq!(said().len(), 7, "a fixed folder's error goes");
 }
 
 #[test]

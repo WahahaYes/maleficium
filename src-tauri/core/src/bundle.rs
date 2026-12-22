@@ -479,8 +479,18 @@ fn cached_sha(path: &Path) -> Result<String, String> {
     Ok(sha)
 }
 
+/// Whether `file`, a path [`crate::fs::resolve_in`] gives, is hidden: its own
+/// name in the project, or a folder's on the way there, starts with a dot.
+/// Hidden files hold keys and history, and an exported page is public.
+fn is_hidden(root: &Path, file: &Path) -> bool {
+    file.strip_prefix(root).is_ok_and(|rel| {
+        rel.iter()
+            .any(|name| name.as_encoded_bytes().starts_with(b"."))
+    })
+}
+
 /// The page of a widget's folder, as a path from the project root: a file of
-/// the project, in a folder of its own.
+/// the project that is not hidden, in a folder of its own.
 fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String> {
     if folder == "." {
         return Err(
@@ -494,13 +504,16 @@ fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String>
         return Err(format!("{folder} has a \\ or a : in its path: rename it"));
     }
     let page = format!("{folder}/{}", fold::ENTRY);
+    let root = crate::fs::session_root(cx, root_id)?;
     let outside = match crate::fs::resolve_in(cx, root_id, &page) {
+        Ok(file) if is_hidden(&root, &file) => {
+            return Err(format!(
+                "{page} is a hidden file: a name in its path, or in what it links to, starts with a dot"
+            ));
+        }
         Ok(file) if file.is_file() => return Ok(page),
         Ok(_) => false,
-        Err(_) => {
-            Utf8UnixPath::new(folder).starts_with("..")
-                || crate::fs::session_root(cx, root_id)?.join(&page).exists()
-        }
+        Err(_) => Utf8UnixPath::new(folder).starts_with("..") || root.join(&page).exists(),
     };
     Err(if outside {
         format!("{folder} is outside the project")
@@ -842,7 +855,8 @@ fn licence_block(
 }
 
 /// Warns of what folding `who`'s page left out: the references that name no
-/// file, the files of its folder that nothing named, and fold limits.
+/// file or a hidden one, the files of its folder that nothing named, and fold
+/// limits.
 fn warn_folded(
     p: &mut Plan,
     who: &str,
@@ -850,11 +864,15 @@ fn warn_folded(
     files: impl Iterator<Item = String>,
 ) {
     let unnamed: Vec<String> = files.filter(|f| !fold::is_metadata(f)).collect();
-    let missing: Vec<String> = folded.missing.iter().cloned().collect();
+    let listed = |files: &BTreeSet<String>| files.iter().cloned().collect::<Vec<_>>();
     for (what, files) in [
         (
             "names files that are not in the project, so they do not load",
-            missing,
+            listed(&folded.missing),
+        ),
+        (
+            "names hidden files, which a widget's page may not carry (a name in the path, or in what it links to, starts with a dot)",
+            listed(&folded.hidden),
         ),
         (
             "has files its page does not name, so a script that fetches them will not find them",
@@ -880,23 +898,27 @@ fn warn_folded(
 }
 
 /// Folds the page of a widget's folder, unless a widget before it named the
-/// same folder. A file it names is any file of the project.
+/// same folder. A file it names is any file of the project but a hidden one.
 fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
     let page = folder_page(p.cx, p.root_id, folder)?;
     if p.folders.contains_key(&page) {
         return Ok(());
     }
-    let (cx, root_id) = (p.cx, p.root_id);
+    let (cx, root_id, root) = (p.cx, p.root_id, &p.root);
     let folded = fold::inline(&page, &|path, most| {
-        let file = crate::fs::resolve_in(cx, root_id, path).ok()?;
+        let file = crate::fs::resolve_in(cx, root_id, path).map_err(|_| fold::NotRead::Missing)?;
+        if is_hidden(root, &file) {
+            return Err(fold::NotRead::Hidden);
+        }
         // A pipe or a device would hold the export up.
         if !file.is_file() {
-            return None;
+            return Err(fold::NotRead::Missing);
         }
         let mut bytes = Vec::new();
-        let file = std::fs::File::open(file).ok()?;
-        file.take(most).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+        std::fs::File::open(file)
+            .and_then(|file| file.take(most).read_to_end(&mut bytes))
+            .map_err(|_| fold::NotRead::Missing)?;
+        Ok(bytes)
     })?;
     let unnamed = crate::export::walk_sources(&p.root.join(folder))?
         .into_iter()
@@ -910,8 +932,10 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
 /// and its licences, when it has one.
 fn custom_document(p: &mut Plan, id: &str, r: &str, v: &ValidRuntime) -> Result<String, String> {
     let who = format!("widget {id}: runtime {r}");
-    let folded = fold::inline(fold::ENTRY, &|path, _| v.files.get(path).cloned())
-        .map_err(|e| format!("{who}: {e}"))?;
+    let folded = fold::inline(fold::ENTRY, &|path, _| {
+        v.files.get(path).cloned().ok_or(fold::NotRead::Missing)
+    })
+    .map_err(|e| format!("{who}: {e}"))?;
     let unnamed = v.files.keys().filter(|f| {
         !(folded.named.contains(*f) || *f == crate::runtimes::MANIFEST || f.starts_with("samples/"))
     });
