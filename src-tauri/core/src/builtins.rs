@@ -46,7 +46,7 @@ pub fn all() -> &'static [Builtin] {
                     .iter()
                     .map(|(p, b)| (p.to_string(), b.to_vec()))
                     .collect();
-                let host = fold::inline(fold::ENTRY, &|path| files.get(path).cloned())
+                let host = fold::inline(fold::ENTRY, &|path, _| files.get(path).cloned())
                     .unwrap_or_else(|e| panic!("{reference}: {e}"))
                     .html;
                 Builtin {

@@ -882,10 +882,16 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
         return Ok(());
     }
     let (cx, root_id) = (p.cx, p.root_id);
-    let folded = fold::inline(&page, &|path| {
+    let folded = fold::inline(&page, &|path, most| {
         let file = crate::fs::resolve_in(cx, root_id, path).ok()?;
         // A pipe or a device would hold the export up.
-        file.is_file().then(|| std::fs::read(file).ok())?
+        if !file.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        let file = std::fs::File::open(file).ok()?;
+        file.take(most).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
     })?;
     let unnamed = crate::export::walk_sources(&p.root.join(folder))?
         .into_iter()
@@ -899,7 +905,7 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
 /// and its licences, when it has one.
 fn custom_document(p: &mut Plan, id: &str, r: &str, v: &ValidRuntime) -> Result<String, String> {
     let who = format!("widget {id}: runtime {r}");
-    let folded = fold::inline(fold::ENTRY, &|path| v.files.get(path).cloned())
+    let folded = fold::inline(fold::ENTRY, &|path, _| v.files.get(path).cloned())
         .map_err(|e| format!("{who}: {e}"))?;
     let unnamed = v.files.keys().filter(|f| {
         !(folded.named.contains(*f) || *f == crate::runtimes::MANIFEST || f.starts_with("samples/"))

@@ -2,7 +2,7 @@ use super::*;
 
 /// The page at `entry` folded over the files of `pairs`.
 fn fold_at(entry: &str, pairs: &[(&str, &[u8])]) -> Result<Folded, String> {
-    inline(entry, &|path| {
+    inline(entry, &|path, _| {
         pairs
             .iter()
             .find(|(p, _)| *p == path)
@@ -133,6 +133,16 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
     assert!(e.contains("no index.html"), "{e}");
     let e = fold_at(ENTRY, &[("index.html", b"\xff")]).unwrap_err();
     assert!(e.contains("not UTF-8"), "{e}");
+    // A page and its files are read up to a total, and one named twice
+    // counts twice.
+    for size in [u64::MAX, MAX_BYTES / 2] {
+        let e = inline(ENTRY, &|path, most| match path {
+            ENTRY => Some(b"<img src=a><img src=a>".to_vec()),
+            _ => Some(vec![0; size.min(most) as usize]),
+        })
+        .unwrap_err();
+        assert!(e.contains("larger than 64 MiB"), "{e}");
+    }
 }
 
 #[test]

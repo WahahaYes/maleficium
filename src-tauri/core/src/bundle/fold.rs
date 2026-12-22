@@ -7,6 +7,7 @@
 //! same for any base URL and from file://. A file only a script names cannot
 //! be seen from here; the exporter warns of every file nothing named.
 
+use crate::runtimes::MAX_BYTES;
 use base64::Engine;
 use maleficium_structure::patterns;
 use regex::{Captures, Regex};
@@ -148,8 +149,9 @@ pub fn is_metadata(path: &str) -> bool {
         .any(|word| matches!(word, "readme" | "license" | "licence" | "ofl"))
 }
 
-/// Reads one file by its `/`-separated path; `None` when there is none.
-pub type Read<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+/// Reads one file by its `/`-separated path, up to the given number of
+/// bytes; `None` when there is none.
+pub type Read<'a> = &'a dyn Fn(&str, u64) -> Option<Vec<u8>>;
 
 /// A page with the files it names inlined.
 #[derive(Debug, Default)]
@@ -167,6 +169,8 @@ struct Page<'a> {
     read: Read<'a>,
     /// The page's folder.
     dir: &'a str,
+    /// The bytes it may still inline; `None` once a file did not fit.
+    room: Option<u64>,
     folded: Folded,
 }
 
@@ -208,8 +212,9 @@ impl Page<'_> {
     /// which is recorded.
     fn read(&mut self, from_dir: &str, reference: &str) -> Option<(String, Vec<u8>)> {
         let path = relative(reference)?;
+        let room = self.room?;
         let found = join(from_dir, &percent_decode(path)).and_then(|path| {
-            let bytes = (self.read)(&path)?;
+            let bytes = (self.read)(&path, room + 1)?;
             Some((path, bytes))
         });
         let Some((path, bytes)) = found else {
@@ -217,7 +222,8 @@ impl Page<'_> {
             return None;
         };
         self.folded.named.insert(path.clone());
-        Some((path, bytes))
+        self.room = room.checked_sub(bytes.len() as u64);
+        self.room.map(|_| (path, bytes))
     }
 
     /// A relative reference to a file as a data URL, with its fragment.
@@ -412,9 +418,11 @@ pub const ENTRY: &str = "index.html";
 
 /// The page at `entry` with every file it names by a relative reference
 /// inlined, each read through `read` as it is named. No text of a script is
-/// searched, the author's or a library's.
+/// searched, the author's or a library's. Fails when the page and its files,
+/// each counted as often as it is named, are larger than [`MAX_BYTES`].
 pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
-    let page = read(entry).ok_or_else(|| format!("there is no {entry}"))?;
+    let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
+    let room = MAX_BYTES.checked_sub(page.len() as u64);
     let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
     // A browser drops a byte order mark that starts a page; behind the
     // document's own first lines it would be text.
@@ -422,6 +430,7 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
     let mut f = Page {
         read,
         dir: parent(entry),
+        room,
         folded: Folded::default(),
     };
     f.folded.named.insert(entry.to_string());
@@ -435,6 +444,12 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
         at = whole.end();
     }
     html.push_str(&f.markup(&page[at..]));
+    if f.room.is_none() {
+        return Err(format!(
+            "{entry} and the files it names are larger than {} MiB",
+            MAX_BYTES / (1024 * 1024)
+        ));
+    }
     f.folded.html = html;
     Ok(f.folded)
 }
