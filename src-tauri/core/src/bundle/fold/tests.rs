@@ -147,22 +147,33 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
 
 #[test]
 fn a_scripts_text_and_a_comment_are_left_as_written() {
-    // Markup in a script is text: the author's own, and a library's.
+    // Markup in a script is text: the author's own, and a library's. So it is
+    // in a stylesheet.
     let own = r#"<script>el.innerHTML = "<img src='" + url + "'><link href='p.png'>";</script>"#;
     let comment = "<!-- <script src=\"app.js\"></script> <img src=\"old.png\"> -->";
     let library = br#"var t = '<style>a{b:url(p.png)}</style><img src="p.png">';"#;
-    let page = format!("{own}{comment}<script src=\"app.js\"></script><img src=\"p.png\">");
-    let f = fold(&[
-        ("index.html", page.as_bytes()),
-        ("app.js", library),
-        ("p.png", b"p"),
-    ]);
-    let library = std::str::from_utf8(library).unwrap();
-    assert_eq!(
-        f.html,
-        format!("{own}{comment}<script>{library}</script><img src=\"data:image/png;base64,cA==\">")
+    let css = r#"/* <!-- <script> <img x < src="p.png"/style> */"#;
+    let page = format!(
+        "{own}{comment}<style>{css}</style><link rel=stylesheet href=a.css><!--><script src=\"app.js\"></script><img src=\"p.png\">"
     );
-    assert!(f.missing.is_empty(), "{:?}", f.missing);
+    // A comment or a script nobody closes runs to the end of the page.
+    for open in [
+        "<!-- <script src=\"app.js\"></script>".repeat(10_000),
+        "<script src=\"app.js\"> <!-- --> <img src=\"p.png\">".to_string(),
+    ] {
+        let f = fold(&[
+            ("index.html", format!("{page}{open}").as_bytes()),
+            ("app.js", library),
+            ("a.css", css.as_bytes()),
+            ("p.png", b"p"),
+        ]);
+        let library = std::str::from_utf8(library).unwrap();
+        let folded = format!(
+            "{own}{comment}<style>{css}</style><style>{css}</style><!--><script>{library}</script><img src=\"data:image/png;base64,cA==\">"
+        );
+        assert_eq!(f.html.strip_suffix(&open), Some(&*folded));
+        assert!(f.missing.is_empty(), "{:?}", f.missing);
+    }
 }
 
 #[test]

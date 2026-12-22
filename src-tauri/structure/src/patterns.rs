@@ -138,13 +138,12 @@ patterns! {
 
     // A tag's attributes may hold a `>` in a quoted value.
 
-    /// A comment, or a `<script>` element: (1) its attributes, absent for a
-    /// comment.
-    SCRIPT_OR_COMMENT = r#"(?is)<!--.*?-->|<script((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>.*?</script\s*>"#;
+    /// A comment, a `<script>` element: (1) its attributes, or a `<style>`
+    /// element: (2) its attributes, (3) its body. An unclosed one runs to the
+    /// end of the page, where a script does not run and has no group.
+    RAW_TEXT = r#"(?is)<!--(?:-?>|.*?(?:--!?>|\z))|<script((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>.*?</script(?:[\s/][^>]*)?>|<script[\s/>].*|<style((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>(.*?)(?:</style(?:[\s/][^>]*)?>|\z)"#;
     /// The start of a `</script` tag: (1) its name.
     SCRIPT_CLOSE = r"(?i)</(script)";
-    /// A `<style>` element: (1) its attributes, (2) its body.
-    STYLE_ELEMENT = r#"(?is)<style((?:[\s/](?:=\s*"[^"]*"|=\s*'[^']*'|[^>])*)?)>(.*?)</style\s*>"#;
     /// The start of a `</style` tag: (1) its name.
     STYLE_CLOSE = r"(?i)</(style)";
     /// A `<link>` tag: (1) its attributes.

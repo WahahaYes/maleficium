@@ -261,52 +261,51 @@ impl Page<'_> {
         out.into_owned()
     }
 
-    /// A stretch of the page between its scripts and comments, with its
-    /// styles, links and media inlined.
+    /// A `<style>` of css from a file in `css_dir`.
+    fn style(&mut self, attrs: &str, css: &str, css_dir: &str) -> String {
+        let css = self.css(css, css_dir);
+        format!(
+            "<style{attrs}>{}</style>",
+            escape_raw(&css, &patterns::STYLE_CLOSE)
+        )
+    }
+
+    /// A stretch of the page between its scripts, styles and comments, with
+    /// its media and links inlined.
     fn markup(&mut self, html: &str) -> String {
-        // <style> blocks: url() references. Before the links, whose sheets
-        // are read from their own folders.
-        let html = patterns::STYLE_ELEMENT.replace_all(html, |c: &Captures| {
-            let css = self.css(&c[2], self.dir);
-            format!(
-                "<style{}>{}</style>",
-                &c[1],
-                escape_raw(&css, &patterns::STYLE_CLOSE)
-            )
-        });
-        // <link rel=stylesheet href=...> and other local link targets.
-        let html = patterns::LINK_TAG.replace_all(&html, |c: &Captures| {
-            self.link(&c[1]).unwrap_or_else(|| c[0].to_string())
-        });
         // Media elements: src and poster.
-        patterns::MEDIA_TAG
-            .replace_all(&html, |c: &Captures| {
-                let written = format!(" {}", c[2].trim().trim_end_matches('/'));
-                let mut kept = written.clone();
-                let mut inlined = String::new();
-                for name in ["src", "poster"] {
-                    if let Some(v) = attr_value(&written, name)
-                        && let Some(d) = self.as_data_url(self.dir, &v)
-                    {
-                        kept = without_attr(&kept, name);
-                        inlined.push_str(&format!(" {name}=\"{d}\""));
-                    }
-                }
-                let srcset = attr_value(&written, "srcset").unwrap_or_default();
-                if patterns::SRCSET_URL
-                    .captures_iter(&srcset)
-                    .any(|u| relative(&u[1]).is_some())
+        let html = patterns::MEDIA_TAG.replace_all(html, |c: &Captures| {
+            let written = format!(" {}", c[2].trim().trim_end_matches('/'));
+            let mut kept = written.clone();
+            let mut inlined = String::new();
+            for name in ["src", "poster"] {
+                if let Some(v) = attr_value(&written, name)
+                    && let Some(d) = self.as_data_url(self.dir, &v)
                 {
-                    kept = without_attr(&kept, "srcset");
-                    self.folded.notes.insert(
-                        "an image's srcset names files, which is not folded: its src shows"
-                            .to_string(),
-                    );
+                    kept = without_attr(&kept, name);
+                    inlined.push_str(&format!(" {name}=\"{d}\""));
                 }
-                if kept == written {
-                    return c[0].to_string();
-                }
-                format!("<{}{kept}{inlined}>", &c[1])
+            }
+            let srcset = attr_value(&written, "srcset").unwrap_or_default();
+            if patterns::SRCSET_URL
+                .captures_iter(&srcset)
+                .any(|u| relative(&u[1]).is_some())
+            {
+                kept = without_attr(&kept, "srcset");
+                self.folded.notes.insert(
+                    "an image's srcset names files, which is not folded: its src shows".to_string(),
+                );
+            }
+            if kept == written {
+                return c[0].to_string();
+            }
+            format!("<{}{kept}{inlined}>", &c[1])
+        });
+        // <link rel=stylesheet href=...> and other local link targets. Last,
+        // as no markup is searched for in a stylesheet's text.
+        patterns::LINK_TAG
+            .replace_all(&html, |c: &Captures| {
+                self.link(&c[1]).unwrap_or_else(|| c[0].to_string())
             })
             .into_owned()
     }
@@ -323,14 +322,11 @@ impl Page<'_> {
             let (path, bytes) = self.read(self.dir, &href)?;
             // A byte order mark in a `<style>` is part of the first selector.
             let css = String::from_utf8_lossy(&bytes);
-            let css = self.css(css.trim_start_matches('\u{feff}'), parent(&path));
+            let css = css.trim_start_matches('\u{feff}');
             let media = attr_value(&attrs, "media")
                 .map(|m| format!(" media=\"{}\"", attr(&m)))
                 .unwrap_or_default();
-            return Some(format!(
-                "<style{media}>{}</style>",
-                escape_raw(&css, &patterns::STYLE_CLOSE)
-            ));
+            return Some(self.style(&media, css, parent(&path)));
         }
         let url = self.as_data_url(self.dir, &href)?;
         Some(format!(
@@ -436,11 +432,15 @@ pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
     f.folded.named.insert(entry.to_string());
     let mut html = String::with_capacity(page.len());
     let mut at = 0;
-    for c in patterns::SCRIPT_OR_COMMENT.captures_iter(page) {
+    for c in patterns::RAW_TEXT.captures_iter(page) {
         let whole = c.get_match();
         html.push_str(&f.markup(&page[at..whole.start()]));
-        let script = c.get(1).and_then(|attrs| f.script(attrs.as_str()));
-        html.push_str(script.as_deref().unwrap_or(whole.as_str()));
+        let folded = match (c.get(1), c.get(2)) {
+            (Some(attrs), _) => f.script(attrs.as_str()),
+            (_, Some(attrs)) => Some(f.style(attrs.as_str(), &c[3], f.dir)),
+            _ => None,
+        };
+        html.push_str(folded.as_deref().unwrap_or(whole.as_str()));
         at = whole.end();
     }
     html.push_str(&f.markup(&page[at..]));
