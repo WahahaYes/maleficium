@@ -166,7 +166,7 @@ pub fn set_association(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<(
 
 /// Resolve the main file for a granted root. `opened_abs` is the absolute
 /// path of the currently opened file (may be non-main), for the magic
-/// comment step.
+/// comment step; one outside the root is not read.
 pub fn resolve(
     cx: &Core,
     root_id: &str,
@@ -211,7 +211,8 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
 
     // 2) magic comment in the opened file
     if let Some(opened) = opened_abs
-        && let Ok(content) = std::fs::read_to_string(opened)
+        && let Ok(own) = super::fs::inside(root, Path::new(opened))
+        && let Ok(content) = std::fs::read_to_string(own)
         && let Some(magic) = parse_magic_comment(&content)
     {
         let base = Path::new(opened)
@@ -341,6 +342,17 @@ mod tests {
             r.main,
             Some(root.join("main.tex").to_string_lossy().to_string())
         );
+        // A file outside the project is not read for one.
+        let outside = fixture(
+            "mainfile-magic-outside",
+            &[("notes.txt", "%!TEX root = private.tex\n")],
+        );
+        let r = resolve_with(
+            &root,
+            None,
+            Some(&outside.join("notes.txt").to_string_lossy()),
+        );
+        assert_eq!(r.source, MainSource::Scan);
     }
 
     #[test]
