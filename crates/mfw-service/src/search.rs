@@ -10,7 +10,8 @@ use maleficium_index::ProjectMacro;
 use maleficium_index::definition::{self, Lookup, RefAt};
 use maleficium_index::search::{self, FileMatch, Query, SearchResult};
 
-/// Hits one search returns by default.
+/// Hits one search operation returns, by default and at most. On a very long
+/// line each hit costs a walk along it.
 pub const MAX_HITS: usize = 1000;
 /// Files one finder query returns by default.
 pub const MAX_FILE_MATCHES: usize = 50;

@@ -290,7 +290,11 @@ export type FileReadParams = { rootId: string, rel: Rel, };
 
 export type FileReadBytesParams = { rootId: string, rel: Rel, };
 
-export type FileListParams = { rootId: string, rel: Rel, };
+export type FileListParams = { rootId: string, 
+/**
+ * The project's own folder when absent.
+ */
+rel: Rel, };
 
 export type FileStatParams = { rootId: string, rel: Rel, };
 
@@ -377,13 +381,21 @@ export type SearchTextParams = { rootId: string, query: Query,
 /**
  * Files of this document rank first.
  */
-mainRel: Rel | null, max: number | null, };
+mainRel: Rel | null, 
+/**
+ * How many hits to return: 1000 when absent, and at most.
+ */
+max: number | null, };
 
 export type SearchFilesParams = { rootId: string, 
 /**
  * A fuzzy file name.
  */
-name: string, max: number | null, };
+name: string, 
+/**
+ * How many files to return: 50 when absent.
+ */
+max: number | null, };
 
 export type FuzzyRankParams = { query: string, items: Array<string>, max: number | null, };
 

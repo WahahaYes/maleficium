@@ -29,7 +29,7 @@ use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::{OutputInfo, OutputStamp};
 use crate::replace::ReplaceUndone;
-use crate::search::DefinitionTarget;
+use crate::search::{DefinitionTarget, MAX_HITS};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
@@ -66,7 +66,12 @@ params! {
     MainSetParams { root_id: String, rel: Rel },
     FileReadParams { root_id: String, rel: Rel },
     FileReadBytesParams { root_id: String, rel: Rel },
-    FileListParams { root_id: String, rel: Rel },
+    FileListParams {
+        root_id: String,
+        /// The project's own folder when absent.
+        #[serde(default)]
+        rel: Rel,
+    },
     FileStatParams { root_id: String, rel: Rel },
     FileSaveParams {
         root_id: String,
@@ -132,12 +137,14 @@ params! {
         query: Query,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
+        /// How many hits to return: 1000 when absent, and at most.
         max: Option<usize>,
     },
     SearchFilesParams {
         root_id: String,
         /// A fuzzy file name.
         name: String,
+        /// How many files to return: 50 when absent.
         max: Option<usize>,
     },
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
@@ -226,8 +233,10 @@ macro_rules! operations {
             $($blob($bparams)),*
         }
 
-        /// Every operation's name, those that answer in bytes included.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        /// Every operation's name, those that answer in bytes included. It
+        /// serializes as the `op` of its request.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+        #[serde(rename_all = "camelCase")]
         pub enum RequestKind {
             $($op,)*
             $($blob,)*
@@ -238,6 +247,18 @@ macro_rules! operations {
                 $(RequestKind::$op,)*
                 $(RequestKind::$blob,)*
             ];
+
+            /// The JSON schema of the operation's params, every type inline.
+            pub fn params_schema(self) -> serde_json::Value {
+                let mut schemas = schemars::generate::SchemaSettings::draft2020_12()
+                    .with(|s| s.inline_subschemas = true)
+                    .into_generator();
+                match self {
+                    $(Self::$op => schemas.root_schema_for::<$params>(),)*
+                    $(Self::$blob => schemas.root_schema_for::<$bparams>(),)*
+                }
+                .to_value()
+            }
         }
 
         impl Request {
@@ -457,7 +478,7 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
         &p.root_id,
         &p.query,
         p.main_rel.as_deref(),
-        p.max.unwrap_or(crate::search::MAX_HITS),
+        p.max.map_or(MAX_HITS, |max| max.min(MAX_HITS)),
     )
 }
 
@@ -762,13 +783,41 @@ mod tests {
         let search = serde_json::json!({"rootId": "r", "query": query});
         let e = serde_json::from_value::<SearchTextParams>(search).unwrap_err();
         assert!(e.to_string().contains("wholeWord"), "{e}");
-        let schema = serde_json::to_value(schemars::schema_for!(FileRenameParams)).unwrap();
+        let schema = RequestKind::FileRename.params_schema();
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(
             schema["required"],
             serde_json::json!(["rootId", "oldRel", "newRel"])
         );
         assert_eq!(schema["properties"]["oldRel"]["type"], "string");
+    }
+
+    /// A list needs no folder to list the project's own, and a search answers
+    /// no more hits than the cap, whatever the caller asks for.
+    #[test]
+    fn a_list_defaults_to_the_root_and_a_search_is_capped() {
+        let cx = &Core::default();
+        let dir = crate::test_scratch::dir("api-defaults");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
+        crate::grant_root(cx, "api", &dir.to_string_lossy()).unwrap();
+        let ask = |op: RequestKind, params: serde_json::Value| {
+            let req = serde_json::json!({"op": op, "params": params});
+            dispatch(cx, Actor::Agent, serde_json::from_value(req).unwrap()).unwrap()
+        };
+        let list = ask(RequestKind::FileList, serde_json::json!({"rootId": "api"}));
+        let Response::FileList(entries) = list else {
+            panic!("{list:?}");
+        };
+        assert_eq!(entries.len(), 1);
+        let found = ask(
+            RequestKind::SearchText,
+            serde_json::json!({"rootId": "api", "query": {"pattern": "x"}, "max": 400_000}),
+        );
+        let Response::SearchText(found) = found else {
+            panic!("{found:?}");
+        };
+        assert_eq!((found.hits as usize, found.truncated), (MAX_HITS, 5));
     }
 
     #[test]
