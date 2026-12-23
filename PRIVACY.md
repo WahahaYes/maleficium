@@ -28,7 +28,7 @@ A paper's widgets are code its author wrote. In the app's Article tab they have 
 
 - It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
 - It works only inside the project folders its agent grants for the session, and refuses paths that escape them.
-- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and installing a validated widget runtime as `runtimes/<name>@<major>/`. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project. To validate or install a widget runtime it reads the draft from an absolute folder the agent names; installing copies it into the project's `runtimes/`.
+- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and adding `maleficium-interactive.sty` beside a main file that lacks it. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project.
 - Every tool call is appended to the same event log, marked as the agent's, so the log shows what the agent did.
 
 Questions about this policy: open an issue on the Maleficium repository.
