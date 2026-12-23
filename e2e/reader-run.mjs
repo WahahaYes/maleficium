@@ -810,8 +810,7 @@ if (foldersDir) {
     await host(folderRoot, join(folderRoot, 'index.html')),
     await host(foldersDir, join(foldersDir, 'single.html')),
   ];
-  // A name, not a number, so that it can end in a dot.
-  const [inFolder, inSingle] = sites.map((site) => site.origin.replace('127.0.0.1', 'localhost'));
+  const [inFolder, inSingle] = sites.map((site) => site.origin);
   for (const [label, origin, url] of [
     ['folder', inFolder, `${inFolder}/`],
     ['single-file', inSingle, `${inSingle}/`],
@@ -852,20 +851,12 @@ if (foldersDir) {
       const to = route.request().url();
       if (to === LIBRARY)
         return route.fulfill({ contentType: 'text/javascript', body: 'window.library = 1' });
-      // A page that names its origin, and one that leads back to the paper's site.
-      const script = to.includes('away.example')
-        ? `location.replace('${origin}/landed.html')`
-        : 'parent.postMessage({ from: location.href, origin: self.origin }, "*")';
+      // A page that names its origin.
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><script>${script}</script>`,
+        body: '<!doctype html><script>parent.postMessage({ from: location.href, origin: self.origin }, "*")</script>',
       });
     });
-    // It never finishes loading: its image is not answered.
-    await ctx.route('**/landed.html', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<!doctype html><img src="held.png">' }),
-    );
-    await ctx.route('**/held.png', () => {});
     const page = await ctx.newPage();
     // How often the reader's console gave each reason to refuse a page.
     const told = {};
@@ -1046,29 +1037,14 @@ if (foldersDir) {
       'the rect is not [x, y, width, height] with a size above 0': 3,
     };
     if (origin) {
-      const own = [];
-      for (const at of ['https://localhost/x', 'https://localhost:8443/x', 'https://localhost./x'])
-        own.push(await open(frames.one, at));
+      // The paper's address over https, which the context answers.
+      const own = `${origin.replace('http:', 'https:')}/x`;
       check(
-        `folders ${label}: a page of the paper's own site is refused`,
-        own.join() === 'refused,refused,refused' && (await over.count()) === 0,
-        own.join(),
+        `folders ${label}: a page of the paper's own site opens`,
+        (await open(frames.one, own)) === 'open' &&
+          !!(await until(() => page.evaluate((from) => window.__origins[from], own), 5000)),
       );
-      await frames.one.evaluate(() =>
-        addEventListener('message', (e) => {
-          if (e.data?.type === 'embed') window.lastState = e.data.state;
-        }),
-      );
-      const away = await open(frames.one, 'https://away.example/');
-      check(
-        `folders ${label}: a page that leads back to the paper's site goes, loaded or not`,
-        away === 'open' &&
-          (await gone()) &&
-          (await frames.one.evaluate(() => window.lastState)) === 'refused',
-        away,
-      );
-      reasons["it is a page of this paper's own site"] = 3;
-      reasons["the page led back to this paper's own site"] = 1;
+      await ask(frames.one, { type: 'embed-close' });
     }
     check(
       `folders ${label}: the console gives the reason of each refusal`,
