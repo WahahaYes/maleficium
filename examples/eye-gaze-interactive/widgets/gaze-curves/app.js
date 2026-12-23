@@ -1,9 +1,12 @@
-// gaze-curves@1: a line chart whose controls, legend and live readout sit
-// outside the plot. View `context`: accuracy against the number of prior
-// fixations given as context, with a CI band and baselines. View `coverage`:
-// the eye-tracking accuracy needed to place gaze on a share of objects, with
-// a tracker-error line and the share it covers. Data arrives as bytes in the
-// host's `init`; nothing is fetched.
+// A line chart whose controls, legend and live readout sit outside the plot.
+// View `context`: accuracy against the number of prior fixations given as
+// context, with a CI band and baselines. View `coverage`: the eye-tracking
+// accuracy needed to place gaze on a share of objects, with a tracker-error
+// line and the share it covers.
+//
+// Options: `data`, the id of the data file's link in index.html; `view`;
+// `pick`, the x value picked first (a context size, or a coverage
+// percentile); `accuracy`, the tracker error shown first, in degrees.
 (function () {
   'use strict';
 
@@ -26,29 +29,13 @@
   };
   var geom = null;
 
-  // ---- host bridge -------------------------------------------------------
-  function post(msg) {
-    msg.mfw = 1;
-    window.parent.postMessage(msg, '*');
-  }
   function fail(message) {
     var m = $('msg');
     m.hidden = false;
     m.textContent = message;
-    post({ type: 'status', state: 'error', message: message.slice(0, 200) });
   }
-  function applyTheme(t) {
-    var tokens = (t && t.tokens) || {};
-    for (var k in tokens) {
-      if (Object.prototype.hasOwnProperty.call(tokens, k) && k.indexOf('--m-') === 0) {
-        document.documentElement.style.setProperty(k, tokens[k]);
-      }
-    }
-    if (state.ready) render();
-  }
-  function token(name, fallback) {
-    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
+  function color(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -72,10 +59,10 @@
     return v === null || v === undefined ? '–' : v.toFixed(1);
   }
   function cat(i) {
-    return token('--m-cat-' + i, ['#2a78d6', '#eb6834', '#1baf7a', '#eda100'][i - 1]);
+    return color('--series-' + i);
   }
-  function swatch(color) {
-    return '<span class="sw" style="background:' + color + '"></span>';
+  function swatch(fill) {
+    return '<span class="sw" style="background:' + fill + '"></span>';
   }
 
   // ---- the two views -----------------------------------------------------
@@ -203,7 +190,7 @@
             }),
         };
       }),
-      hline: { y: state.acc, color: token('--m-figure-ink', '#1e1b24') },
+      hline: { y: state.acc, color: color('--ink') },
       rows: rows,
     };
   }
@@ -251,7 +238,7 @@
           : state.pick + ' prior fixations'
         : state.pick + '% of objects',
     );
-    var ink = token('--m-figure-ink', '#1e1b24');
+    var ink = color('--ink');
     var o = [];
     o.push(
       '<defs><clipPath id="clip"><rect x="' +
@@ -427,7 +414,7 @@
             '" cy="' +
             Y(q[1]) +
             '" r="5" fill="' +
-            token('--m-figure-bg', '#fff') +
+            color('--bg') +
             '" stroke="' +
             s.color +
             '" stroke-width="2.5"/>',
@@ -785,35 +772,31 @@
     }, 60);
   });
 
-  function onInit(d) {
-    applyTheme(d.theme);
-    post({ type: 'status', state: 'loading' });
-    var src = d.sources && d.sources.data;
-    if (!src) return fail('the widget needs a data source');
-    try {
-      state.rows = parseCsv(new TextDecoder('utf-8').decode(src.bytes));
-    } catch (err) {
-      return fail('the data could not be read');
-    }
-    var o = d.options || {};
-    if (o.view === 'context' || o.view === 'coverage') state.view = o.view;
-    if (typeof o.pick === 'number') state.pick = o.pick;
-    else if (state.view === 'coverage') state.pick = 50;
-    if (typeof o.accuracy === 'number') state.acc = o.accuracy;
-    root.setAttribute('aria-label', d.alt || 'Chart');
-    plot.setAttribute('aria-label', d.alt || 'Chart');
-    state.ready = true;
-    root.removeAttribute('aria-busy');
-    render();
-    post({ type: 'status', state: 'loaded' });
-  }
+  var options = new URLSearchParams(location.hash.slice(1));
+  if (options.get('view') === 'coverage') state.view = 'coverage';
+  state.pick = Number(options.get('pick') || (state.view === 'context' ? 6 : 50));
+  state.acc = Number(options.get('accuracy') || 3);
+  plot.setAttribute(
+    'aria-label',
+    state.view === 'context'
+      ? 'Accuracy by number of prior fixations given as context'
+      : 'Visual size by share of objects at least that large',
+  );
+  // A mode change: the root has the new colours by then.
   window.addEventListener('message', function (e) {
-    if (e.source !== window.parent) return;
-    var d = e.data;
-    if (!d || d.mfw !== 1) return;
-    if (d.type === 'init') onInit(d);
-    // A mode change carries {mode, tokens} at the top level.
-    else if (d.type === 'theme') applyTheme(d);
+    if (state.ready && e.data && e.data.type === 'theme') render();
   });
-  post({ type: 'ready' });
+  fetch($(options.get('data') || 'e1e2').href)
+    .then(function (file) {
+      return file.text();
+    })
+    .then(function (csv) {
+      state.rows = parseCsv(csv);
+      state.ready = true;
+      root.removeAttribute('aria-busy');
+      render();
+    })
+    .catch(function () {
+      fail('The data could not be read.');
+    });
 })();

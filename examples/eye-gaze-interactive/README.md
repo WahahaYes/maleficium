@@ -8,12 +8,12 @@ One LaTeX source, two outputs. The compiled PDF is pixel-identical to the publis
 
 | Figure | In the PDF | In the reader | Widget |
 | --- | --- | --- | --- |
-| 1 `fig:et_relationship` | `segment_illustration_flat.png` | Eye-tracking error slider over an apple and a pencil, with accuracy bounds, tracker presets and simulated gaze samples | html widget `widgets/et-error/` |
-| 2 `fig:visual_sizes` | `vis_size.png` | Measure switch, tracker-error slider, click to pick a coverage percentile | runtime `gaze-curves@1`, `view=coverage` |
-| 3 `fig:e1e2` | `e1e2.png` | Task switch, interval and legend toggles, click to pick a context size | runtime `gaze-curves@1`, `view=context` |
-| 4 `fig:query_example` | `query_example.png` | One context slider drives the scanpath, the prompt it builds and the accuracy curve | runtime `gaze-timeline@1` |
+| 1 `fig:et_relationship` | `segment_illustration_flat.png` | Eye-tracking error slider over an apple and a pencil, with accuracy bounds, tracker presets and simulated gaze samples | `widgets/et-error/` |
+| 2 `fig:visual_sizes` | `vis_size.png` | Measure switch, tracker-error slider, click to pick a coverage percentile | `widgets/gaze-curves/`, `view=coverage` |
+| 3 `fig:e1e2` | `e1e2.png` | Task switch, interval and legend toggles, click to pick a context size | `widgets/gaze-curves/`, `view=context` |
+| 4 `fig:query_example` | `query_example.png` | One context slider drives the scanpath, the prompt it builds and the accuracy curve | `widgets/gaze-timeline/` |
 
-PNGs are in `figures/`; runtimes are in `runtimes/`.
+PNGs are in `figures/`. Each widget is a folder with an `index.html`, and takes its data from `data/` and `scanpath/`.
 
 The only changes to the source are the `\usepackage{maleficium-interactive}` block (with its reader settings) in `main.tex` and four `\includegraphics` lines in `sections/eval_object_size.tex` and `sections/eval_vlm.tex`, each replaced by a widget macro. Every widget uses the published PNG as its `poster=`, so the PDF is unchanged. Its larger `height=` only sizes the reader's frame to fit the controls.
 
@@ -34,6 +34,6 @@ The raw trial logs and per-object measurements are not available, so the chart d
 
 ## Licences
 
-- The paper, its figures, and everything derived from them (`data/`, `scanpath/`, the runtimes' `samples/`) are [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/), as posted on arXiv. Credit the authors above.
+- The paper, its figures, and everything derived from them (`data/`, `scanpath/`) are [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/), as posted on arXiv. Credit the authors above.
 - `acmart.cls` is the ACM class, under the LaTeX Project Public License.
-- The widget, the two runtimes and the tools are MIT-0 (see each runtime's `LICENSE`), so you can copy them into your own papers with no obligations. `maleficium-interactive.sty` is Maleficium's package, also MIT-0.
+- The widgets and the tools are MIT-0 (see `widgets/gaze-curves/LICENSE`), so you can copy them into your own papers with no obligations. `maleficium-interactive.sty` is Maleficium's package, also MIT-0.

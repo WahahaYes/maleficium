@@ -4,12 +4,14 @@
     <meta charset="utf-8" />
     <title>Gaze timeline</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="data" id="trace" href="../../scanpath/sample.json" />
+    <link rel="data" id="rows" href="../../data/e1e2.csv" />
   </head>
   <body>
     <main id="root" aria-busy="true">
       <section class="scene" aria-label="Scene frame with the scanpath">
         <div class="stage" id="stage">
-          <img id="frame" alt="" />
+          <img src="../../scanpath/frame.jpg" alt="" />
           <svg id="overlay" aria-hidden="true"></svg>
         </div>
         <p class="offframe" id="offframe"></p>

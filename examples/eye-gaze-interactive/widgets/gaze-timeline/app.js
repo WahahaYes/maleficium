@@ -1,7 +1,8 @@
-// gaze-timeline@1: one context size k drives three linked views, the scanpath
-// of the last k fixations over the scene frame, the query those fixations
-// build, and the metric curve measured over k. Sources arrive as bytes in the
-// host's `init`; nothing is fetched.
+// One context size k drives three linked views: the scanpath of the last k
+// fixations over the scene frame, the query those fixations build, and the
+// metric curve measured over k.
+//
+// Options: `experiment`, E1 or E2; `context`, the k shown first.
 (function () {
   'use strict';
 
@@ -9,43 +10,24 @@
     return document.getElementById(id);
   };
   var root = $('root');
-  var frameImg = $('frame');
   var overlay = $('overlay');
   var curveSvg = $('curve');
   var slider = $('k');
   var state = { k: 8, exp: 'E1', trace: null, rows: [], ready: false, timer: 0, sysOpen: false };
   var FRAMES = { E1: 919, E2: 237 };
 
-  function post(msg) {
-    msg.mfw = 1;
-    window.parent.postMessage(msg, '*');
-  }
   function fail(message) {
     var m = $('msg');
     m.hidden = false;
     m.textContent = message;
-    post({ type: 'status', state: 'error', message: message.slice(0, 200) });
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function token(name, fallback) {
-    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-  }
-  function applyTheme(t) {
-    var tokens = (t && t.tokens) || {};
-    for (var k in tokens) {
-      if (Object.prototype.hasOwnProperty.call(tokens, k) && k.indexOf('--m-') === 0) {
-        document.documentElement.style.setProperty(k, tokens[k]);
-      }
-    }
-    if (state.ready) render();
-  }
-  function text(src) {
-    return new TextDecoder('utf-8').decode(src.bytes);
+  function color(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
   function parseCsv(s) {
     var lines = s.replace(/\r/g, '').trim().split('\n');
@@ -259,10 +241,10 @@
       return h - m.b - (v / ymax) * (h - m.t - m.b);
     };
     geom = { X: X, m: m, w: w };
-    var ink = token('--m-figure-ink', '#1e1b24');
-    var blue = token('--m-cat-1', '#2a78d6');
-    var orange = token('--m-cat-2', '#eb6834');
-    var green = token('--m-cat-3', '#1baf7a');
+    var ink = color('--ink');
+    var blue = color('--blue');
+    var orange = color('--orange');
+    var green = color('--green');
     var o = [];
     for (var g = 0; g <= ymax; g += ymax > 40 ? 20 : 10) {
       o.push(
@@ -322,7 +304,7 @@
         blue +
         '" fill-opacity="0.18"/>',
     );
-    function line(col, color, dash) {
+    function line(col, stroke, dash) {
       var p = rows
         .filter(function (r) {
           return r[col] !== null;
@@ -334,7 +316,7 @@
         '<polyline points="' +
         p.join(' ') +
         '" fill="none" stroke="' +
-        color +
+        stroke +
         '" stroke-width="' +
         (dash ? 1.6 : 2.2) +
         '"' +
@@ -370,7 +352,7 @@
           '" r="5" fill="' +
           blue +
           '" stroke="' +
-          token('--m-figure-bg', '#fff') +
+          color('--bg') +
           '" stroke-width="2"/>',
       );
     }
@@ -483,44 +465,29 @@
     }, 60);
   });
 
-  function onInit(d) {
-    applyTheme(d.theme);
-    post({ type: 'status', state: 'loading' });
-    var s = d.sources || {};
-    if (!s.frame || !s.trace || !s.curve)
-      return fail('the widget needs frame, trace and curve sources');
-    try {
-      state.trace = JSON.parse(text(s.trace));
-      state.rows = parseCsv(text(s.curve));
-    } catch (err) {
-      return fail('a source could not be read: ' + (err && err.message ? err.message : err));
-    }
-    var o = d.options || {};
-    if (o.experiment === 'E1' || o.experiment === 'E2') state.exp = o.experiment;
-    if (typeof o.context === 'number') state.k = o.context;
-    root.setAttribute('aria-label', d.alt || 'Gaze timeline');
-    var url = URL.createObjectURL(
-      new Blob([s.frame.bytes], { type: s.frame.mime || 'image/jpeg' }),
-    );
-    frameImg.onload = function () {
+  var options = new URLSearchParams(location.hash.slice(1));
+  if (options.get('experiment') === 'E2') state.exp = 'E2';
+  state.k = Number(options.get('context') || 8);
+  // A mode change: the root has the new colours by then.
+  window.addEventListener('message', function (e) {
+    if (state.ready && e.data && e.data.type === 'theme') render();
+  });
+  Promise.all(
+    ['trace', 'rows'].map(function (id) {
+      return fetch($(id).href).then(function (file) {
+        return file.text();
+      });
+    }),
+  )
+    .then(function (files) {
+      state.trace = JSON.parse(files[0]);
+      state.rows = parseCsv(files[1]);
       state.ready = true;
       root.removeAttribute('aria-busy');
       render();
       reservePrompt();
-      post({ type: 'status', state: 'loaded' });
-    };
-    frameImg.onerror = function () {
-      fail('the frame could not be shown');
-    };
-    frameImg.src = url;
-  }
-
-  window.addEventListener('message', function (e) {
-    if (e.source !== window.parent) return;
-    var d = e.data;
-    if (!d || d.mfw !== 1) return;
-    if (d.type === 'init') onInit(d);
-    else if (d.type === 'theme') applyTheme(d); // the host sends {mode, tokens} at the top level
-  });
-  post({ type: 'ready' });
+    })
+    .catch(function () {
+      fail('The data could not be read.');
+    });
 })();
