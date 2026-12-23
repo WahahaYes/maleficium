@@ -12,10 +12,7 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 
 `\interactive` shows a folder of the project that holds an `index.html`. The folder is an ordinary web page: it needs nothing from Maleficium, any library can draw in it, and you can work on it in a browser from any local web server.
 
-Two things differ from a page on the web:
-
-- **An export carries the files the page's HTML and CSS name.** A file that only a script names, as in `fetch('scores.csv')`, is missed ([Files](#files)).
-- **In the app's Article tab a widget is offline.** It loads its own files and nothing from another site ([What a widget may load](#what-a-widget-may-load)).
+One thing differs from a page on the web: an export carries the files the page's HTML and CSS name. A file that only a script names, as in `fetch('scores.csv')`, is missed ([Files](#files)).
 
 This widget draws a bar for each row of a CSV file:
 
@@ -121,9 +118,9 @@ A library's files are in the folder's `vendor/`, with their licences, so nothing
 An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
 
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. The export cannot see a file that only a script names, so it does not carry it: the widget works from your web server and misses the file in the Article tab and in the exported page.
-- **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works in the Article tab, and in the exported page after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
+- **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works offline, and after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
 - **Links and frames:** a file of the project in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
-- **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab blocks downloads.
+- **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab may not save it ([In the Article tab](#in-the-article-tab)).
 - **Hidden files:** a file is hidden when its name, or the name of a folder on its path, starts with a dot, as in `.env` and `.git/config`. A link to a hidden file counts as one too. The page never carries one, because hidden files often hold keys and tokens and an exported page is public. To use such a file, give it another name, and only if it may be published.
 - **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
@@ -167,7 +164,8 @@ addEventListener('message', (event) => {
 
 - `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
 - The address starts with `https://`. It may be a page of the paper's own site, which runs there as itself, with the reader's cookies.
-- The app's Article tab refuses every page, and a line under the figure names its site. Everywhere else the browser's console gives the reason for a refusal.
+- The browser's console gives the reason for a refusal.
+- In the app's Article tab the page has no origin either, so YouTube and Vimeo do not play there. Check them with **File > Preview in Browser**.
 - The widget hears `open` when the reader adds the frame, before the page loads. A site that forbids framing gives `open` too, and the browser shows an empty box or an error there.
 - The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
 - Open it on a click, as here, so that nothing loads from the other site before a reader asks. From then on that site sees the reader's IP address and browser.
@@ -186,9 +184,16 @@ A widget with no `poster=`, or one whose file is missing or in another format, s
 
 A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-**In the exported page** a widget may load anything from any site, and its links, forms and dialogs work. On a click it may go fullscreen or lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
+A widget may load anything from any site, and its links, forms and dialogs work. On a click it may go fullscreen or lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
 
-**In the app's Article tab** a widget is offline, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads, forms, fullscreen and pointer lock are blocked there ([Limits](#limits)). Under a widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
+### In the Article tab
+
+The app's Article tab shows the page that **File > Preview in Browser** opens, and a widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+
+- A link to another site does not open.
+- A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
+- A widget's download is saved on Linux and not on macOS. Windows is not tested.
+- The page has no "Download PDF" link. The PDF is in the tab beside it.
 
 ### What is refused
 
@@ -203,7 +208,6 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
 | what follows an unclosed `<script>`, `<style>` or `<!--` | an export warning | close it |
 | a page and files of more than 64 MiB | the export stops | make the files smaller, or load them from another site |
-| in the Article tab: requests to other sites, links, downloads, forms, fullscreen, pointer lock and `embed-open` | a line under the figure names the site of a request or an embed | use **File > Preview in Browser** |
 | `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
 | cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
 | a link with `target="_top"` | the paper stays: nothing opens, or the link opens in a new tab | use `target="_blank"` |
@@ -271,5 +275,4 @@ A graphic or a poster sits on the paper's own colour in both modes: the one `\pa
 ## Limits
 
 - Interactive papers are tested on Linux.
-- Preview in Browser runs a paper's widgets with the network, whoever wrote them.
-- The Article tab's block is tested on Linux only. It has three parts: the page's policy, a proxy address that nothing serves, which takes what the policy does not cover, and the removal of WebRTC, which uses no proxy. macOS and Windows have the same three. On Windows the webview uses no proxy for your own computer (`localhost`) or link-local addresses. A widget there can still open an empty connection to one of their ports; the policy stops any request.
+- The Article tab and Preview in Browser run a paper's widgets with the network, whoever wrote them.
