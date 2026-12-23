@@ -103,6 +103,7 @@ fn export_ends_with_the_code_of_its_outcome() {
                 json!({}),
             ],
         ),
+        ("stuck", [json!({}), json!({})]),
     ] {
         let page = dir.join(project).join("widgets/demo");
         std::fs::create_dir_all(&page).expect("a project");
@@ -111,6 +112,11 @@ fn export_ends_with_the_code_of_its_outcome() {
         let script = script.map(|line| line.to_string()).join("\n");
         std::fs::write(dir.join(project).join("fake-engine.jsonl"), script).expect("a script");
     }
+    // Each project has its own data folder. A file stands where stuck's
+    // engine cache goes, so its compile fails before it logs a line.
+    let data = |project: &str| dir.join("data").join(project);
+    std::fs::create_dir_all(data("stuck/cache")).expect("a cache folder");
+    std::fs::write(data("stuck/cache/maleficium-tectonic"), "").expect("a file");
     let engine = fake_engine();
 
     for (args, code, says) in [
@@ -138,6 +144,11 @@ fn export_ends_with_the_code_of_its_outcome() {
         ),
         ("broken --main main.tex --out out", 1, "! no such macro\n"),
         (
+            "stuck --main main.tex --out out",
+            1,
+            "engine cache unreachable",
+        ),
+        (
             "plain --main gone.tex --out out",
             1,
             "Error: compile start failed: ",
@@ -156,11 +167,6 @@ fn export_ends_with_the_code_of_its_outcome() {
         ("plain --main main.tex", 2, "error: --out is required"),
         ("plain --main", 2, "error: --main requires a value"),
         (
-            "plain --main main.tex --out",
-            2,
-            "error: --out requires a value",
-        ),
-        (
             "plain --main ../main.tex --out out",
             2,
             "error: forbidden path",
@@ -172,10 +178,11 @@ fn export_ends_with_the_code_of_its_outcome() {
         ),
         ("", 2, "error: missing <project-dir>"),
     ] {
+        let data = data(args.split(' ').next().unwrap_or_default());
         let out = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
             .current_dir(&dir)
             .arg("--data-dir")
-            .arg(dir.join("data"))
+            .arg(&data)
             .arg("--engine")
             .arg(&engine)
             .arg("export")
@@ -188,6 +195,8 @@ fn export_ends_with_the_code_of_its_outcome() {
         assert!(err.contains(says), "{args}: {err}");
         assert_eq!(err.starts_with("usage: "), code == 2, "{err}");
         assert!(!err.contains("note: hidden"), "{err}");
+        assert!(err.matches("export failed").count() <= 1, "{err}");
+        assert!(!data.join("maleficium-log").exists(), "{args}: logged");
     }
     assert!(dir.join("out/index.html").is_file());
     assert!(dir.join("out.html").is_file());

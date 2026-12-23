@@ -101,23 +101,22 @@ pub(crate) fn export_cli<'a>(
         for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
             eprintln!("{line}");
         }
+        if log.is_empty()
+            && let JobOutcome::Compile(o) = &compiled
+        {
+            eprintln!("{}", o.message);
+        }
         return Ok(ExitCode::FAILURE);
     }
     eprintln!("compile succeeded");
 
     eprintln!("exporting bundle to {}", bundle.dest);
-    let exported =
-        run_job(cx, Request::ExportBundle(bundle)).and_then(|(_, outcome)| match outcome {
+    let bundle = run_job(cx, Request::ExportBundle(bundle))
+        .and_then(|(_, outcome)| match outcome {
             JobOutcome::Export(o) => o.exported.ok_or(o.message),
             JobOutcome::Compile(o) => Err(o.message),
-        });
-    let bundle = match exported {
-        Ok(bundle) => bundle,
-        Err(e) => {
-            eprintln!("export failed: {e}");
-            bail!("export failed: {e}");
-        }
-    };
+        })
+        .map_err(|e| anyhow!("export failed: {e}"))?;
     for warning in &bundle.warnings {
         let kind = serde_json::to_value(warning.kind)?;
         eprintln!(
