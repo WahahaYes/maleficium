@@ -477,8 +477,9 @@ pub fn read_bytes(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<u8>, St
 /// write and snapshot a history revision (keeping the overwritten content
 /// first when history does not hold it yet). A missing file writes fresh, and
 /// with no `base` it is a new file, which gets no revision; a disk that
-/// already holds the new bytes saves without complaint. Returns the revision
-/// outcome for the caller's event log.
+/// already holds the new bytes saves without complaint. A file that is there
+/// but cannot be read is left alone. Returns the revision outcome for the
+/// caller's event log.
 pub fn save(
     cx: &Core,
     id: &str,
@@ -487,8 +488,12 @@ pub fn save(
     base: Option<&[u8]>,
 ) -> Result<RecordOutcome, String> {
     let abs = resolve_write(cx, id, rel.as_str())?;
-    let current = std::fs::read(&abs).ok();
-    // A missing file writes fresh, as the frontend's null-disk read does.
+    let current = match std::fs::read(&abs) {
+        Ok(bytes) => Some(bytes),
+        // A missing file writes fresh, as the frontend's null-disk read does.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read what the save would replace: {e}")),
+    };
     if let (Some(want), Some(cur)) = (base, current.as_deref())
         && cur != want
         && cur != bytes
@@ -835,6 +840,21 @@ mod tests {
         let new = save(cx, &id, path("new.tex"), b"", None).unwrap();
         assert_eq!(new.reason, Some(RevisionSkipReason::NewFile));
         assert!(crate::history::list(cx, &id, path("new.tex")).is_empty());
+        // A file that takes writes but not reads cannot be compared, so it is
+        // left alone. (Unix modes; root reads it anyway.)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let abs = resolve_in(cx, &id, "a.tex").unwrap();
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(&abs, mode(0o200)).unwrap();
+            if std::fs::read(&abs).is_err() {
+                let err = save(cx, &id, path("a.tex"), b"blind", Some(b"forced")).unwrap_err();
+                assert!(err.contains("cannot read"), "{err}");
+            }
+            std::fs::set_permissions(&abs, mode(0o600)).unwrap();
+            assert_eq!(std::fs::read(&abs).unwrap(), b"forced");
+        }
     }
 
     #[test]
