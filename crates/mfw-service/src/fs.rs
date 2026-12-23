@@ -398,8 +398,9 @@ pub(crate) fn read_there(abs: &Path) -> std::io::Result<Option<Vec<u8>>> {
 
 /// Writes `new` over the project file `rel`, in place, so it keeps its mode,
 /// group and links. Refused unless the file holds `old`, none for no file; one
-/// that holds `new` already is not written. When the write fails the file gets
-/// `old` back, and the error says so or whether history has it (`kept`).
+/// that holds `new` already is not written, and one that does not open is left as
+/// it is. When the write fails the file gets `old` back, and the error says so or
+/// whether history has it (`kept`).
 pub(crate) fn write_over(
     cx: &Core,
     id: &str,
@@ -414,7 +415,16 @@ pub(crate) fn write_over(
         if now.as_deref() != old {
             return Err(format!("{rel} changed on disk and was not written"));
         }
-        if let Err(e) = std::fs::write(&abs, new) {
+        // Never makes a file over one that came since the read, nor makes one
+        // again that has gone.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(old.is_none())
+            .open(&abs)
+            .map_err(|e| format!("write failed: {rel}: {e}; nothing was written"))?;
+        let written = file.set_len(0).and_then(|()| file.write_all(new));
+        drop(file);
+        if let Err(e) = written {
             let back = resolve_write(cx, id, rel).is_ok_and(|again| again == abs)
                 && put_back(cx, &abs, old, new).unwrap_or(false);
             let state = match old {
@@ -1049,6 +1059,18 @@ mod tests {
         assert_eq!(err, "a.tex already exists");
         assert!(save(cx, &id, path("a.tex"), b"mine2", None).is_ok());
         assert_eq!(read_bytes(cx, &id, path("a.tex")).unwrap(), b"mine2");
+        // Of two that create one file at once, one is refused.
+        for n in 0..20 {
+            let name = format!("race{n}.tex");
+            let create = |text: &'static [u8]| save(cx, &id, path(&name), text, None).is_ok();
+            let made = std::thread::scope(|s| {
+                let one = s.spawn(|| create(b"one"));
+                (create(b"two"), one.join().unwrap())
+            });
+            assert_ne!(made.0, made.1, "{name}");
+            let held: &[u8] = if made.0 { b"two" } else { b"one" };
+            assert_eq!(read_bytes(cx, &id, path(&name)).unwrap(), held);
+        }
         // Over a text history cannot keep, the new one is recorded if it can be.
         let large = "b".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
         for (rel, held, reason) in [
@@ -1087,7 +1109,7 @@ mod tests {
             if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
                 let err = save(cx, &id, path("a.tex"), b"x", Some(b"outside")).unwrap_err();
                 assert!(err.starts_with("write failed: a.tex: "), "{err}");
-                assert!(err.ends_with("it holds its old text"), "{err}");
+                assert!(err.ends_with("nothing was written"), "{err}");
                 assert_eq!(std::fs::read(&abs).unwrap(), b"outside");
                 assert_eq!(kept(), before + 1);
                 assert!(save(cx, &id, path("a.tex"), b"outside", Some(b"outside")).is_ok());
