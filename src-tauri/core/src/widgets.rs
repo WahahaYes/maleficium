@@ -170,21 +170,10 @@ impl Measure {
     pub fn token(self) -> String {
         to_token(self)
     }
-
-    /// The `--m-measure` override the reader page writes for the token, or
-    /// `None` when the theme's own value (`68ch`) is the default.
-    pub fn width(self) -> Option<&'static str> {
-        match self {
-            Measure::Narrow => Some("56ch"),
-            Measure::Default => None,
-            Measure::Wide => Some("80ch"),
-            Measure::Full => Some("100%"),
-        }
-    }
 }
 
 /// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PdfLink {
     /// No link: a single-file page carries no PDF at all.

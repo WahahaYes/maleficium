@@ -10,9 +10,9 @@
 //! A widget's frame may run scripts and open links, downloads, forms and
 //! dialogs, but never has an origin (`allow-same-origin`). It points at the
 //! widget's page, `<folder>/index.html` beside this one, or in a single file a
-//! `blob:` URL of it, with the figure's options in the fragment. A widget mounts lazily: the poster stands until the figure nears the
-//! screen while the page is visible, and only then does its frame get its
-//! document.
+//! `blob:` URL of it, with the figure's options in the fragment. A widget
+//! mounts lazily: the poster stands until the figure nears the screen while the
+//! page is visible, and only then does its frame get its document.
 
 use super::fold;
 use crate::reflow::article::PDF_LINK_SLOT;
