@@ -4,18 +4,26 @@ const head = document.querySelector('thead');
 const body = document.querySelector('tbody');
 let names = [];
 let rows = [];
+let numeric = []; // for each column, whether it holds numbers
 let sorted = -1;
 let down = false;
 
 // 12104 as 12,104. The decimals stay as the file writes them.
-const group = (text) => text.replace(/^\d+/, (whole) => Number(whole).toLocaleString('en'));
-const isNumber = (column) => rows.every((row) => row[column] !== '' && !isNaN(row[column]));
+const group = (text) => text.replace(/^-?\d+/, (whole) => whole.replace(/\B(?=(\d{3})+$)/g, ','));
 
 function cell(tag, text, column) {
   const element = document.createElement(tag);
-  element.textContent = isNumber(column) ? group(text) : text;
-  element.classList.toggle('number', isNumber(column));
+  element.textContent = numeric[column] ? group(text) : text;
+  element.classList.toggle('number', numeric[column]);
   return element;
+}
+
+// Compares two rows by the sorted column. A blank goes last either way.
+function order(rowA, rowB) {
+  const [a, b] = [rowA[sorted], rowB[sorted]];
+  if (a === '' || b === '') return (a === '') - (b === '');
+  const up = numeric[sorted] ? a - b : a.localeCompare(b);
+  return down ? -up : up;
 }
 
 function draw() {
@@ -24,12 +32,7 @@ function draw() {
   });
   const wanted = filter.value.toLowerCase();
   const shown = rows.filter((row) => row.join(' ').toLowerCase().includes(wanted));
-  if (sorted >= 0) {
-    const order = isNumber(sorted)
-      ? (a, b) => a[sorted] - b[sorted]
-      : (a, b) => a[sorted].localeCompare(b[sorted]);
-    shown.sort((a, b) => (down ? order(b, a) : order(a, b)));
-  }
+  if (sorted >= 0) shown.sort(order);
   body.replaceChildren(
     ...shown.map((row) => {
       const line = document.createElement('tr');
@@ -42,7 +45,7 @@ function draw() {
 
 // Sorts by a column: numbers from the largest and text from A, then the other way.
 function sort(column) {
-  down = column === sorted ? !down : isNumber(column);
+  down = column === sorted ? !down : numeric[column];
   sorted = column;
   draw();
 }
@@ -65,10 +68,13 @@ filter.addEventListener('input', draw);
 fetch(document.getElementById('rows').href)
   .then((file) => file.text())
   .then((text) => {
-    [names, ...rows] = text
-      .trim()
-      .split(/\r?\n/)
-      .map((line) => line.split(','));
+    const lines = text.trim().split(/[\r\n]+/);
+    names = lines[0].split(',');
+    rows = lines.slice(1).map((line) => {
+      const cells = line.split(',');
+      return names.map((_, column) => cells[column]?.trim() ?? '');
+    });
+    numeric = names.map((_, column) => rows.every((row) => !isNaN(row[column])));
     headings();
     const first = names.findIndex((name) => name.startsWith(options.get('sort')));
     if (first >= 0) sort(first);
