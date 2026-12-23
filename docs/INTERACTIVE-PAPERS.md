@@ -266,7 +266,7 @@ It applies after the reader's own rules. Set the `--m-*` variables for both mode
 
 The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
 
-A graphic or a poster sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A widget's frame has the page's background, `--m-color-bg`.
+A graphic, a TikZ drawing or a poster sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 

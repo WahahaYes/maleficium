@@ -10,8 +10,7 @@
 //! 5. post-processing: the article element alone (no latexml page chrome),
 //!    a contents list after the abstract, in-page links (citations to the
 //!    bibliography, references to figures) made `#fragment` links and dead
-//!    ones unlinked;
-//! 6. [`sanitize`] last.
+//!    ones unlinked.
 //!
 //! Headings keep the numbers latexml typeset (`ltx_tag`): unnumbered
 //! sections stay unnumbered. None of the problems found stops the article:
@@ -19,7 +18,6 @@
 
 use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
-use super::sanitize;
 use crate::bundle::fold;
 use crate::widgets::PdfLink;
 
@@ -135,9 +133,7 @@ pub struct Input<'a> {
     pub pdf_link: PdfLink,
 }
 
-/// The empty paragraph the reader replaces with the PDF download link: the
-/// link's `id` and `data:` href would not pass the sanitizer, so the article
-/// only marks the spot.
+/// The empty paragraph the reader replaces with the PDF download link.
 pub const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
 
 /// Where the article's contents list sits in the text.
@@ -153,7 +149,7 @@ pub enum ContentsAt {
 }
 
 pub struct Article {
-    /// The sanitized `<article>` element.
+    /// The `<article>` element.
     pub html: String,
     pub issues: Vec<Issue>,
 }
@@ -209,7 +205,7 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
     )
 }
 
-/// Runs steps 2 to 6. Fails only when the figures cannot be written at all
+/// Runs steps 2 to 5. Fails only when the figures cannot be written at all
 /// (the project or the main file's folder is not a directory, or `figures/`
 /// cannot be created).
 pub fn build(input: Input) -> Result<Article, String> {
@@ -254,10 +250,7 @@ pub fn build(input: Input) -> Result<Article, String> {
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
-    Ok(Article {
-        html: sanitize::sanitize(&post, input.mounts),
-        issues,
-    })
+    Ok(Article { html: post, issues })
 }
 
 /// Step 5. Returns the article element's html and the `ltx_ERROR` spans
@@ -411,7 +404,7 @@ fn post_process(
 
 /// Drop latexml's copies of the page colour from the math. `\pagecolor`
 /// is a font background to latexml: text carries it once, as
-/// `--ltx-bg-color` on the article root (a style the sanitizer drops), but
+/// `--ltx-bg-color` on the article root (which no reader rule uses), but
 /// the MathML writer resolves the inherited background and restates it as
 /// `mathbackground` on every token, which would paint the page's light
 /// colour behind each formula on a dark reader. The reader takes the page

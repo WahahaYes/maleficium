@@ -218,6 +218,39 @@ const proofsOf = (page) =>
   await ctx.close();
 }
 
+// ---- a drawing ----
+// A TikZ drawing shows with its text, on the paper's colour in dark mode too,
+// and shrinks to a narrow page.
+{
+  const { ctx, page } = await open('', {
+    colorScheme: 'dark',
+    viewport: { width: 400, height: 760 },
+  });
+  const d = await page.evaluate(() => {
+    const svg = document.querySelector('article figure svg.ltx_picture');
+    const box = svg?.getBoundingClientRect();
+    return {
+      text: svg?.textContent.includes('under the curve'),
+      width: box?.width,
+      height: box?.height,
+      right: box?.right,
+      ground: svg && getComputedStyle(svg).backgroundColor,
+      page: document.documentElement.scrollWidth,
+    };
+  });
+  check(
+    'a drawing shows on the paper colour, within a narrow page',
+    d.text &&
+      d.width > 200 &&
+      d.height > 40 &&
+      d.right <= 400 &&
+      d.page <= 400 &&
+      d.ground === 'rgb(255, 255, 255)',
+    JSON.stringify(d),
+  );
+  await ctx.close();
+}
+
 // ---- example folders ----
 // Each folder of examples/widgets draws its content in both colour modes, on
 // the page's background, with no script error and no request to another site.

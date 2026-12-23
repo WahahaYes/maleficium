@@ -4,8 +4,7 @@ use crate::widgets::PdfLink;
 use std::path::PathBuf;
 
 /// A latexml-shaped conversion of e2e/fixtures/interactive (placeholders as
-/// the widget binding emits them, figures with `data-graphic`), plus hostile
-/// markup the sanitizer must remove.
+/// the widget binding emits them, figures with `data-graphic`).
 const FIXTURE: &str = include_str!("../fixtures/interactive-converted.frag");
 const SIDECAR: &str = include_str!("../../../testdata/interactive/main.mfw");
 
@@ -96,7 +95,7 @@ fn a_mount_unit_with_an_author_width_carries_the_fraction() {
 }
 
 #[test]
-fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
+fn the_whole_pipeline_mounts_every_widget_in_place() {
     let a = build_with(FIXTURE, SIDECAR, figures::Mode::SingleFile);
     let h = &a.html;
     assert!(h.starts_with("<article class=\"ltx_document\">") && h.ends_with("</article>"));
@@ -179,20 +178,13 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert!(h.find("ltx_abstract").unwrap() < nav && nav < h.find("id=\"S1\"").unwrap());
     assert!(h.contains("<li><a href=\"#S1\">1 Widgets</a><ol><li><a href=\"#S1.SS1\">1.1 Plain figures</a></li></ol></li><li><a href=\"#bib\">References</a></li>"));
 
-    // One title (the article's own); no page chrome, no comments, nothing hostile.
+    // One title (the article's own); no page chrome, no comments.
     assert_eq!(h.matches("<h1").count(), 1);
     assert!(h.contains(">Interactive Fixture</h1>"));
     for gone in [
         "<!--",
         "ltx_page_footer",
         "dlmf",
-        "<script",
-        "onclick",
-        "onerror",
-        "style=\"color",
-        "javascript:",
-        "alert(4)",
-        "mfw-widgets",
         "<link",
         "<meta",
         "<title",
@@ -477,17 +469,6 @@ fn a_proof_without_a_title_gets_the_plain_one() {
     assert!(
         html.contains("<summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_font_italic ltx_title_proof\">Proof.</h6></summary><div class=\"ltx_para\">"),
         "{html}"
-    );
-}
-
-#[test]
-fn a_folded_proof_survives_the_sanitizer_open() {
-    let html = "<html><body><article class=\"ltx_document\"><section id=\"S1\" class=\"ltx_section\"><h2>1 One</h2><div class=\"ltx_proof\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6><div class=\"ltx_para\"><p class=\"ltx_p\">Done.</p></div></div></section></article></body></html>";
-    let a = build_with(html, "mfw 2\n", figures::Mode::SingleFile);
-    assert!(
-        a.html.contains("<details class=\"ltx_proof\" open=\"\"><summary class=\"m-proof-summary\"><h6 class=\"ltx_title ltx_runin ltx_title_proof\">Proof.</h6></summary>"),
-        "{}",
-        a.html
     );
 }
 

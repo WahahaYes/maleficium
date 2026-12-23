@@ -11,7 +11,7 @@
   // posters, it never throws.
   /** @param {string} id @returns {object} */
   function island(id) {
-    var el = document.getElementById(id);
+    var el = document.querySelector('script#' + id);
     if (!el) return {};
     try {
       var v = JSON.parse(el.textContent || '');

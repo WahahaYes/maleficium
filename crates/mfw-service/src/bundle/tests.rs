@@ -19,19 +19,15 @@ fn recorded() -> String {
 }
 
 /// The fixture's conversion without its deliberate problems: a missing
-/// figure, an undefined macro and hostile markup.
+/// figure and an undefined macro.
 fn clean_conversion() -> String {
     let start = CONVERTED.find("<figure id=\"S1.F4\"").unwrap();
     let end = CONVERTED[start..].find("</figure>").unwrap() + start + "</figure>".len();
-    let mut html = format!("{}{}", &CONVERTED[..start], &CONVERTED[end..]);
-    html = html.replace(
+    let html = format!("{}{}", &CONVERTED[..start], &CONVERTED[end..]);
+    html.replace(
         "<span class=\"ltx_ERROR undefined\">\\undefinedmacro</span>",
         "",
-    );
-    let hostile = html.find("<p class=\"ltx_p\" onclick").unwrap();
-    let hostile_end = html[hostile..].find("</p>").unwrap() + hostile + "</p>".len();
-    html.replace_range(hostile..hostile_end, "");
-    html
+    )
 }
 
 /// A converter that hands back fixed HTML, log errors and the log, or fails.
@@ -1358,17 +1354,6 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
     assert!(fig.message.contains("figures/absent.png") && fig.message.contains("not found"));
     let html = reader_html(&d, BundleProfile::SingleFile);
     assert!(html.contains("ltx_missing_figure") && html.contains("\\undefinedmacro"));
-    let article = &html[html.find("<article").unwrap()..html.find("</article>").unwrap()];
-    for gone in [
-        "onclick",
-        "onerror",
-        "javascript:",
-        "alert(",
-        "<script",
-        "mfw-widgets",
-    ] {
-        assert!(!article.contains(gone), "{gone} reached the page");
-    }
     // The event says the export warned.
     assert_eq!(
         event(

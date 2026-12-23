@@ -2,6 +2,7 @@
 \usepackage{amsmath,amsthm}
 \usepackage{subcaption}
 \usepackage{booktabs}
+\usepackage{tikz}
 \usepackage{maleficium-interactive}
 \input{graphics}
 \maleficiumreaderstyle{reader.css}
@@ -192,6 +193,20 @@ the one after it has none.
 \begin{figure}[ht]
 \centering
 \includegraphics[height=3cm]{plain.png}
+\end{figure}
+
+\subsection{A drawing}
+Figure~\ref{fig:drawing} is drawn in the source with TikZ.
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+  \draw[->] (0,0) -- (12,0) node[right] {$x$};
+  \draw[->] (0,0) -- (0,3) node[above] {$y$};
+  \draw[thick, blue] (0,0) .. controls (4,3) and (8,3) .. (11.5,0.5);
+  \node at (6,1) {under the curve};
+\end{tikzpicture}
+\caption{A drawing as wide as the text.}
+\label{fig:drawing}
 \end{figure}
 
 \subsection{Subfloats}

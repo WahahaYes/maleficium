@@ -535,8 +535,42 @@ body.m-reader {
 .m-reader :where(main) img.ltx_graphics {
   display: block;
   margin: 0 auto;
+}
+/* A picture sits on the paper's own colour in both modes. */
+.m-reader :where(main) img.ltx_graphics,
+.m-reader :where(main) .ltx_picture {
   background: var(--m-paper);
   border-radius: 2px;
+}
+/* A TikZ drawing. Its labels may stand outside its box, and its text is
+   black unless the author colours it. */
+.m-reader :where(main) .ltx_picture {
+  box-sizing: content-box;
+  max-width: calc(100% - 1.2em);
+  height: auto;
+  padding: 0.6em;
+  color: #000;
+}
+.m-reader :where(main) figure .ltx_picture {
+  display: block;
+  margin: 0 auto;
+}
+.m-reader :where(main) .ltx_title .ltx_picture {
+  display: none;
+}
+/* Headings and captions keep the reader's size over the author's. */
+.m-reader :where(main) .ltx_title .ltx_text,
+.m-reader :where(main) .ltx_caption .ltx_text {
+  font-size: inherit !important;
+}
+/* The TeX and LaTeX logos space their letters alike. */
+.m-reader :where(main) .ltx_TeX_logo,
+.m-reader :where(main) .ltx_LaTeX_logo {
+  letter-spacing: -0.1em !important;
+}
+/* A box latexml could not measure takes its text's width. */
+.m-reader :where(main) .ltx_parbox[style*='width:0.0pt'] {
+  width: auto !important;
 }
 /* A figure's image fills its float: latexml drops the author's
    \includegraphics size (no image tools run), so raw pixels would show a

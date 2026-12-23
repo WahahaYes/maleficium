@@ -982,7 +982,7 @@ fn export_inner(
     let single = profile == BundleProfile::SingleFile;
 
     // The article: the main file converted to HTML, then the reader pipeline
-    // (figures, widget mounts, contents, sanitizing). Its problems are
+    // (figures, widget mounts, contents). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir, "reader-export")?;
     let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;

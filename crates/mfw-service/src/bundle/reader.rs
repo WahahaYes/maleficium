@@ -48,7 +48,7 @@ pub(super) struct Head {
 pub(super) struct Reader<'a> {
     pub title: &'a str,
     pub head: &'a Head,
-    /// The sanitized `<article>`, mount units in place; unless the link is
+    /// The `<article>`, mount units in place; unless the link is
     /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
     pub article: &'a str,
     /// Where the contents list goes, for the page script to put it there.
