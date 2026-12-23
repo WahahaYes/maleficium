@@ -69,7 +69,7 @@ pub(crate) fn export_cli<'a>(
     let open = Request::ProjectOpen(ProjectOpenParams {
         path: path.to_string_lossy().into_owned(),
     });
-    let project = match api::dispatch(cx, Actor::Agent, open) {
+    let project = match api::dispatch(cx, Actor::User, open) {
         Ok(Response::ProjectOpen(project)) => project,
         Ok(other) => bail!("failed to grant project root: {other:?}"),
         Err(e) => bail!("failed to grant project root: {e}"),
@@ -140,7 +140,7 @@ pub(crate) fn export_cli<'a>(
 /// printed, and its outcome.
 fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
     let (Response::CompileStart(started) | Response::ExportBundle(started)) =
-        api::dispatch(cx, Actor::Agent, start)?
+        api::dispatch(cx, Actor::User, start)?
     else {
         return Err("the request starts no job".to_owned());
     };
@@ -150,7 +150,7 @@ fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), Strin
             wait_ms: Some(60_000),
             tail: None,
         });
-        if let Response::JobPoll(record) = api::dispatch(cx, Actor::Agent, poll)?
+        if let Response::JobPoll(record) = api::dispatch(cx, Actor::User, poll)?
             && let Some(outcome) = record.outcome
         {
             return Ok((record.lines, outcome));
