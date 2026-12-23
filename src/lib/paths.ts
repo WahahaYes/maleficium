@@ -86,15 +86,6 @@ export function dialogStart(path: string | undefined, home: string): string {
 }
 
 /**
- * App-local trash home for one project, sharded by the backend's root id
- * (`ProjectGrant.rootId`; the frontend never hashes paths itself). Nothing
- * is ever written to or read from the project dir.
- */
-export function appTrashDir(appDataDir: string, rootId: string): string {
-  return joinPath(appDataDir, 'maleficium-trash', rootId);
-}
-
-/**
  * App-local event-log home. The current run's JSONL file lives here; the
  * project dir never holds a log.
  */

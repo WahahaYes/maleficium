@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-  appTrashDir,
   baseName,
   dialogStart,
   dirName,
@@ -12,11 +11,6 @@ import {
 import { previewKindFor, isPreviewable } from './files';
 
 describe('app-local paths', () => {
-  it('trash dirs shard by the grant root id under the app home', () => {
-    // The backend's id is used verbatim: the frontend never hashes paths.
-    expect(appTrashDir('/app/data', '53bf67b2')).toBe('/app/data/maleficium-trash/53bf67b2');
-    expect(appTrashDir('/app/data', '1a2b3c4d')).not.toBe(appTrashDir('/app/data', '53bf67b2'));
-  });
   it('dialogs start at home unless given an absolute path', () => {
     expect(dialogStart(undefined, '/home/u')).toBe('/home/u');
     expect(dialogStart('', '/home/u')).toBe('/home/u');
