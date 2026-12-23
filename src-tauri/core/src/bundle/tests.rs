@@ -595,7 +595,12 @@ fn an_authors_text_reaches_the_page_as_data_and_never_as_markup() {
 
     // A folder's name and the options, from a sidecar the package did not
     // write: they stay in their attributes, and in the island.
-    let name = "widgets/a\"><meta name='generator' content='x'>";
+    // Windows allows no quote mark or angle bracket in a name.
+    let name = if cfg!(windows) {
+        "widgets/a&quot; b='x' &gt;"
+    } else {
+        "widgets/a\"><meta name='generator' content='x'>"
+    };
     let options = "x=\"><figure data-widget='two' data-folder='w'>";
     let p = folders("hostile-folder", &[("one", name, options)]);
     write(&p, &format!("{name}/index.html"), b"<p>");
