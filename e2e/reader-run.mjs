@@ -1232,8 +1232,10 @@ if (foldersDir) {
 
 // ---- a widget that saves a file ----
 // A click on a link to a data: or a blob: address saves the file, and the
-// widget runs on. A page at such an address that a widget puts in its own frame
-// or in one inside it, or that a page framed over it goes to, has no origin.
+// widget runs on. No page at such an address has the paper's origin. One that a
+// widget puts in its own frame or in one inside it has none, and neither has a
+// data: page that a page framed over the widget goes to; a blob: page there has
+// its own site's.
 for (const [label, origin] of [
   ['single-file', single.origin],
   ['folder', folder.origin],
