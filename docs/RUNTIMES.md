@@ -67,7 +67,7 @@ A runtime that reads no file declares `"sources": {}`. Its widget takes an empty
 \interactiveruntime[runtime=lag-readout@1, alt={...}]{}
 ```
 
-A file in the main argument or `sources=` of such a widget is an error. The playground paper's `lag-readout@1` (`e2e/fixtures/playground/runtimes/`) is the worked example. To start one from caption-overlay, set `"sources": {}`, delete `samples/`, and draw from `init`'s `options` instead of its sources.
+A file in the main argument or `sources=` of such a widget is an error. To start one from caption-overlay, set `"sources": {}`, delete `samples/`, and draw from `init`'s `options` instead of its sources.
 
 ## Layout: width from the host, height from your content
 
