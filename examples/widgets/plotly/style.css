@@ -1,11 +1,30 @@
-/* The paper's colours and fonts, each with a light and a dark one for this page on its own. */
+/* The paper's colours. The ones after the commas are for this page on its own. */
 :root {
   color-scheme: light dark;
-  --bg: var(--m-color-bg, light-dark(#fff, #1b1a1f));
-  --ink: var(--m-color-text, light-dark(#1e1b24, #eceaf0));
-  --muted: var(--m-color-muted, light-dark(#6b6676, #a5a0b0));
-  --rule: var(--m-color-rule, light-dark(#d9d5e0, #45414e));
-  --accent: var(--m-color-accent, light-dark(#5b2a86, #c4a3e6));
+  --bg: var(--m-color-bg, #fff);
+  --ink: var(--m-color-text, #1e1b24);
+  --muted: var(--m-color-muted, #6b6676);
+  --rule: var(--m-color-rule, #d9d5e0);
+  --blue: #2a78d6;
+  --orange: #eb6834;
+  --accent: var(--m-color-accent, #5b2a86);
+}
+/* Dark mode, on its own. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #1b1a1f;
+    --ink: #eceaf0;
+    --muted: #a5a0b0;
+    --rule: #45414e;
+    --accent: #c4a3e6;
+    --blue: #3987e5;
+    --orange: #d95926;
+  }
+}
+/* Dark mode, in a paper. */
+[data-theme='dark'] {
+  --blue: #3987e5;
+  --orange: #d95926;
 }
 body {
   margin: 0;
@@ -13,10 +32,6 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: 14px / 1.4 var(--m-font-heading, system-ui, sans-serif);
-}
-:root {
-  --blue: light-dark(#2a78d6, #3987e5);
-  --orange: light-dark(#eb6834, #d95926);
 }
 .controls {
   display: flex;
