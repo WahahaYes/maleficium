@@ -38,8 +38,11 @@ add() { # <name> <source dir>
 
 add simple "$ROOT/e2e/fixtures/simple"
 add interactive-paper "$ROOT/e2e/fixtures/playground"
-[ -e "$DEST/interactive-paper/widgets/chart" ] \
-    || cp -R "$ROOT/examples/widgets/." "$DEST/interactive-paper/widgets/"
+for w in "$ROOT"/examples/widgets/*/; do
+    name=$(basename "$w")
+    [ -e "$DEST/interactive-paper/widgets/$name" ] \
+        || cp -R "${w%/}" "$DEST/interactive-paper/widgets/$name"
+done
 [ -e "$DEST/interactive-paper/maleficium-interactive.sty" ] \
     || cp "$ROOT/embed-runtime/tex/maleficium-interactive.sty" "$DEST/interactive-paper/"
 for p in "$ROOT"/e2e/fixtures/vendored/*/; do
