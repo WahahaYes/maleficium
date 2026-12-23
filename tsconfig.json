@@ -25,11 +25,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": [
-    "src",
-    "embed-runtime/src",
-    "embed-runtime/reader/reader.js",
-    "embed-runtime/reader/globals.d.ts"
-  ],
+  "include": ["src", "embed-runtime/reader/reader.js", "embed-runtime/reader/globals.d.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

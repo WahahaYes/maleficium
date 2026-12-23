@@ -139,13 +139,12 @@ pub enum SyncDirection {
     Inverse,
 }
 
-/// Where a figure of the Article tab's reader settled: its widget painted
-/// (`ready`), failed (`error`), or cannot run in this copy (`poster-only`).
+/// Where a figure of the Article tab's reader settled: its widget runs
+/// (`ready`), or cannot in this copy (`poster-only`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum ArticleWidgetState {
     Ready,
-    Error,
     PosterOnly,
 }
 
@@ -573,7 +572,7 @@ pub enum AppEvent {
     #[serde(rename = "article.load-failed")]
     ArticleLoadFailed { error: String },
     /// A figure of the Article tab's reader settled, as the reader reports
-    /// it: the widget runs, failed, or keeps its poster.
+    /// it: the widget runs, or keeps its poster.
     #[serde(rename = "article.widget")]
     ArticleWidget {
         widget: String,

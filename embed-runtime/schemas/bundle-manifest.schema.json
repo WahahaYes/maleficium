@@ -4,13 +4,6 @@
   "description": "A paper bundle's `manifest.json` (the single-file page's\n`#mfw-manifest` island).",
   "type": "object",
   "properties": {
-    "assets": {
-      "description": "Every source, by key.",
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/AssetRecord"
-      }
-    },
     "format": {
       "$ref": "#/$defs/Format"
     },
@@ -23,40 +16,14 @@
     "generator": {
       "$ref": "#/$defs/Generator"
     },
-    "kit": {
-      "description": "The kit modules the widgets run, stored once each.",
-      "anyOf": [
-        {
-          "$ref": "#/$defs/KitRecord"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
     "paper": {
       "$ref": "#/$defs/Paper"
     },
     "pdf": {
       "$ref": "#/$defs/Pdf"
     },
-    "players": {
-      "description": "The video players the reader frames when a widget asks.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Player"
-      },
-      "uniqueItems": true
-    },
     "profile": {
       "$ref": "#/$defs/BundleProfile"
-    },
-    "runtimes": {
-      "description": "Every runtime a live widget runs, by ref (`<name>@<major>`), built-in\nor custom.",
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/RuntimeRecord"
-      }
     },
     "source": {
       "$ref": "#/$defs/Source"
@@ -83,119 +50,9 @@
     "paper",
     "pdf",
     "theme",
-    "widgets",
-    "assets"
+    "widgets"
   ],
   "$defs": {
-    "AssetRecord": {
-      "description": "A source: where its bytes are, and what they are (its\nsha256, size, mime type and the project-relative path it came from).",
-      "oneOf": [
-        {
-          "description": "A file beside a folder's page, `assets/<sha256>.bin` whatever its type.",
-          "type": "object",
-          "properties": {
-            "bytes": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "mime": {
-              "type": "string"
-            },
-            "mode": {
-              "type": "string",
-              "const": "bundled"
-            },
-            "path": {
-              "type": "string"
-            },
-            "sha256": {
-              "type": "string"
-            },
-            "source": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "mode",
-            "path",
-            "sha256",
-            "bytes",
-            "mime",
-            "source"
-          ]
-        },
-        {
-          "description": "Base64 in the page's `#mfw-assets` island, under its sha256.",
-          "type": "object",
-          "properties": {
-            "bytes": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "mime": {
-              "type": "string"
-            },
-            "mode": {
-              "type": "string",
-              "const": "inline"
-            },
-            "sha256": {
-              "type": "string"
-            },
-            "source": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "mode",
-            "sha256",
-            "bytes",
-            "mime",
-            "source"
-          ]
-        },
-        {
-          "description": "Fetched by the runtime from its https url.",
-          "type": "object",
-          "properties": {
-            "bytes": {
-              "type": "integer",
-              "format": "uint64",
-              "minimum": 0
-            },
-            "mime": {
-              "type": "string"
-            },
-            "mode": {
-              "type": "string",
-              "const": "remote"
-            },
-            "sha256": {
-              "type": "string"
-            },
-            "source": {
-              "type": "string"
-            },
-            "url": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "mode",
-            "url",
-            "sha256",
-            "bytes",
-            "mime",
-            "source"
-          ]
-        }
-      ]
-    },
     "Author": {
       "type": "object",
       "properties": {
@@ -229,19 +86,6 @@
         }
       ]
     },
-    "Capabilities": {
-      "type": "object",
-      "properties": {
-        "players": {
-          "description": "The video players the runtime may ask the reader to frame over it\n(the bridge's `play`): a widget frame has no origin, so a player\ncan only be made by the reader page.",
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Player"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
     "Contents": {
       "description": "Where the reader puts the contents list (`paper.reader.contents`).",
       "oneOf": [
@@ -272,14 +116,6 @@
         }
       ]
     },
-    "FallbackCause": {
-      "description": "Why a custom widget exports as its poster.",
-      "type": "string",
-      "enum": [
-        "runtime-missing",
-        "runtime-invalid"
-      ]
-    },
     "Format": {
       "type": "string",
       "enum": [
@@ -306,59 +142,6 @@
       "type": "string",
       "enum": [
         "maleficium"
-      ]
-    },
-    "KitModuleRecord": {
-      "type": "object",
-      "properties": {
-        "bytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0
-        },
-        "deps": {
-          "description": "The kit modules this one reads, spliced before it.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "path": {
-          "description": "`kit/<name>.js` in a folder bundle; absent in a single file, whose\npage holds the script.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sha256": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "sha256",
-        "bytes",
-        "deps"
-      ]
-    },
-    "KitRecord": {
-      "type": "object",
-      "properties": {
-        "modules": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/KitModuleRecord"
-          }
-        },
-        "version": {
-          "description": "`m-kit@<major>`.",
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "version",
-        "modules"
       ]
     },
     "Measure": {
@@ -459,14 +242,6 @@
         }
       ]
     },
-    "Player": {
-      "description": "A video provider whose player the reader frames for a runtime that\ndeclares it.",
-      "type": "string",
-      "enum": [
-        "youtube",
-        "vimeo"
-      ]
-    },
     "ReaderRecord": {
       "description": "The document's reader settings.",
       "type": "object",
@@ -486,44 +261,6 @@
         "contents",
         "measure",
         "pdfLink"
-      ]
-    },
-    "RuntimeRecord": {
-      "description": "A runtime a live widget runs.",
-      "type": "object",
-      "properties": {
-        "builtin": {
-          "description": "True for a runtime the app embeds, false for a project's package.",
-          "type": "boolean"
-        },
-        "capabilities": {
-          "$ref": "#/$defs/Capabilities"
-        },
-        "digest": {
-          "description": "A package's content digest, or a built-in's host document hash.",
-          "type": "string"
-        },
-        "license": {
-          "description": "The licence the runtime names, free text.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "version": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "name",
-        "version",
-        "builtin",
-        "digest",
-        "capabilities"
       ]
     },
     "Source": {
@@ -565,24 +302,6 @@
           "description": "The text alternative, empty when the author gave none.",
           "type": "string"
         },
-        "entry": {
-          "description": "`widgets/<id>/index.html` in a folder bundle, when a runtime runs it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fallback": {
-          "description": "Why a custom widget exports as its poster only; absent when live.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FallbackCause"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "figure": {
           "description": "The float's number as the PDF renders it (`3`, `3b`).",
           "type": [
@@ -591,14 +310,11 @@
           ]
         },
         "folder": {
-          "description": "A folder widget's folder, from the project root. Its page is\n`<folder>/index.html`, a file of a folder bundle and a document of a\nsingle file.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "Its folder, from the project root. The page is `<folder>/index.html`, a\nfile of a folder bundle and a document of a single file.",
+          "type": "string"
         },
         "fragment": {
-          "description": "A folder widget's options, percent-encoded as `name=value&...`: the\nfragment of its page's address.",
+          "description": "Its options, percent-encoded as `name=value&...`: the fragment of its\npage's address.",
           "type": [
             "string",
             "null"
@@ -607,53 +323,19 @@
         "id": {
           "type": "string"
         },
-        "kit": {
-          "description": "The kit modules spliced into its document at mount, dependencies\nfirst.",
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "label": {
           "description": "The LaTeX `\\label` of the enclosing float.",
           "type": [
             "string",
             "null"
           ]
-        },
-        "options": {
-          "description": "The runtime's options, typed and defaulted; absent when the widget\nfalls back.",
-          "type": [
-            "object",
-            "null"
-          ],
-          "additionalProperties": true
-        },
-        "runtime": {
-          "description": "The runtime's ref, listed in `runtimes` when the widget is live.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sources": {
-          "description": "The runtime's inputs by role: asset keys.",
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "type": {
-          "description": "`folder`, `custom`, or the name of the built-in runtime that runs it.",
-          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
         "id",
-        "type",
-        "alt",
-        "sources"
+        "folder",
+        "alt"
       ]
     }
   }

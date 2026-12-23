@@ -130,6 +130,7 @@ pub(crate) fn export_cli(
         main_rel,
         &out_dir.to_string_lossy(),
         profile,
+        &maleficium_core::proc::CancelToken::default(),
     );
 
     match result {
@@ -147,8 +148,8 @@ pub(crate) fn export_cli(
                 std::process::exit(3);
             }
             eprintln!(
-                "export succeeded: {} ({} bytes, {} widgets, {} assets)",
-                bundle.path, bundle.bytes, bundle.widgets, bundle.assets
+                "export succeeded: {} ({} bytes, {} widgets)",
+                bundle.path, bundle.bytes, bundle.widgets
             );
             Ok(())
         }

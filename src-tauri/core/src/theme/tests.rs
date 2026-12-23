@@ -219,31 +219,6 @@ fn malformed_theme_lines_are_errors_naming_the_line() {
 }
 
 #[test]
-fn a_widget_plate_is_its_backdrop_in_both_modes_with_ink_that_reads_on_it() {
-    let house = Theme::house();
-    let light = house.with_plate("#faf3e8").unwrap();
-    for mode in [Mode::Light, Mode::Dark] {
-        let t = light.tokens(mode);
-        assert_eq!(t["--m-figure-bg"], "#FAF3E8");
-        assert_eq!(
-            t["--m-figure-ink"],
-            house.tokens(Mode::Light)["--m-figure-ink"]
-        );
-    }
-    assert_eq!(light.tokens(Mode::Light)["--m-figure-surface"], "#EBE4DA");
-    let dark = house.with_plate("#101820").unwrap();
-    assert_eq!(
-        dark.tokens(Mode::Light)["--m-figure-ink"],
-        house.tokens(Mode::Dark)["--m-figure-ink"]
-    );
-    assert_eq!(dark.tokens(Mode::Dark)["--m-figure-bg"], "#101820");
-    assert!(dark.css().is_ok(), "every value still passes the checks");
-    for bad in ["faf3e8", "#fff", "#gggggg", "red"] {
-        assert!(house.with_plate(bad).is_err(), "{bad}");
-    }
-}
-
-#[test]
 fn a_reader_stylesheet_restyles_as_the_page_cascade_does() {
     let s = crate::reader_style::tokens(
         ".m-reader[data-theme=dark]{--m-cat-1:#222222;--m-radius:2px}\n\

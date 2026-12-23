@@ -5,8 +5,6 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-pub mod params;
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -18,102 +16,10 @@ const OLD_SIDECAR_HEADER: &str = "mfw 1";
 pub(crate) const OLD_PACKAGE: &str =
     "this paper's maleficium-interactive.sty is older than the app, replace it";
 /// Fields of one `widget|...` line, the tag included.
-const SIDECAR_FIELDS: usize = 11;
+const SIDECAR_FIELDS: usize = 9;
 
-/// What a widget is: a folder of the project with a page in it
-/// ([`Widget::folder`]), a built-in runtime this build embeds
-/// ([`crate::builtins`]), or a custom runtime, a package the project installs
-/// (`runtimes/<name>@<major>/`). Written as its name (`folder`, `model`,
-/// `custom`) everywhere it is serialized.
-#[derive(Clone, Copy)]
-pub enum WidgetType {
-    Folder,
-    Builtin(&'static crate::builtins::Builtin),
-    Custom,
-}
-
-impl WidgetType {
-    pub(crate) fn parse(s: &str) -> Option<Self> {
-        match s {
-            "folder" => Some(Self::Folder),
-            "custom" => Some(Self::Custom),
-            _ => crate::builtins::by_name(s).map(Self::Builtin),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Folder => "folder",
-            Self::Builtin(b) => &b.manifest.name,
-            Self::Custom => "custom",
-        }
-    }
-
-    /// The embedded runtime of a built-in kind.
-    pub fn builtin(self) -> Option<&'static crate::builtins::Builtin> {
-        match self {
-            Self::Builtin(b) => Some(b),
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Debug for WidgetType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl PartialEq for WidgetType {
-    fn eq(&self, other: &Self) -> bool {
-        self.name() == other.name()
-    }
-}
-
-impl Eq for WidgetType {}
-
-impl Serialize for WidgetType {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.name())
-    }
-}
-
-impl<'de> Deserialize<'de> for WidgetType {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        Self::parse(&s)
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown widget type `{s}`")))
-    }
-}
-
-/// The kinds as a closed list, built-ins first, as the schema has always
-/// listed them.
-impl schemars::JsonSchema for WidgetType {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "WidgetType".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut names: Vec<&str> = crate::builtins::all()
-            .iter()
-            .map(|b| b.manifest.name.as_str())
-            .collect();
-        names.extend(["custom", "folder"]);
-        schemars::json_schema!({ "type": "string", "enum": names })
-    }
-}
-
-/// A runtime input: its role (`model`, `video`, `data`, `spec`, `bundle`)
-/// and the path the document gave, relative to the main file's folder. A
-/// role can repeat (a chart's data files).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WidgetSource {
-    pub role: String,
-    pub path: Utf8UnixPathBuf,
-}
-
-/// A runtime option as the document gave it (`height` in pt, `pdfrows`,
-/// `remote`, `sha256`). Options left empty are not listed.
+/// An option as the document gave it: `width` and `height` in pt, and
+/// `options`, percent-encoded. Options left empty are not listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetOption {
     pub key: String,
@@ -123,13 +29,10 @@ pub struct WidgetOption {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Widget {
     pub id: String,
-    pub kind: WidgetType,
-    /// Runtime and major version: built-in (`model@1`) or, for `custom`,
-    /// the project's `<name>@<major>`. A folder widget has none.
-    pub runtime: Option<String>,
-    /// A folder widget's folder: as the document names it, from the main
-    /// file's folder, until [`read`] makes it a path from the project root.
-    pub folder: Option<String>,
+    /// Its folder, the page in it `index.html`: as the document names it, from
+    /// the main file's folder, until [`read`] makes it a path from the project
+    /// root.
+    pub folder: String,
     /// LaTeX label of the enclosing float; absent when the macro sat before
     /// the caption (recorded empty rather than guessed).
     pub label: Option<String>,
@@ -139,20 +42,15 @@ pub struct Widget {
     /// The `poster=` picture, relative to the main file's folder; absent when
     /// the widget has none that can be shown.
     pub poster: Option<String>,
-    pub sources: Vec<WidgetSource>,
     pub options: Vec<WidgetOption>,
     pub alt: String,
-    /// The typeset box in points: the poster, the placeholder, or a table's
-    /// rows.
+    /// The typeset box in points: the poster or the placeholder.
     pub width: f64,
     pub height: f64,
     /// The line the box sits in, in points (`\linewidth` where it was
     /// placed): the reader gives an author's `width=` as this fraction of
     /// its column.
     pub line_width: f64,
-    /// The widget's own plate (`plate=`, `#RRGGBB`): its backdrop in both
-    /// modes instead of the paper's. Absent: the paper's plate.
-    pub plate: Option<String>,
     /// Where its macro ends in the source.
     pub at: Option<WidgetAt>,
     /// The `poster=` it gave that cannot be shown.
@@ -182,17 +80,6 @@ pub struct WidgetAt {
     pub line: u32,
 }
 
-impl Widget {
-    /// The theme this widget renders with: the paper's, or with its own
-    /// plate ([`crate::theme::Theme::with_plate`]).
-    pub fn theme_for(&self, paper: &crate::theme::Theme) -> crate::theme::Theme {
-        self.plate
-            .as_deref()
-            .and_then(|p| paper.with_plate(p).ok())
-            .unwrap_or_else(|| paper.clone())
-    }
-}
-
 /// Every widget of one compiled main file, in document order. Empty only
 /// when the document declares none.
 #[derive(Debug, Clone, PartialEq)]
@@ -217,7 +104,7 @@ fn valid_id(id: &str) -> bool {
 /// `k=v,k=v`: every entry must carry a `=`; entries with an empty value are
 /// left out. A segment without `=` is a malformed line, not something to
 /// skip (a value containing a comma lands here and says so).
-fn pairs(field: &str, what: &str, id: &str) -> Result<Vec<(String, String)>, String> {
+fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
     let mut out = Vec::new();
     if field.is_empty() {
         return Ok(out);
@@ -225,53 +112,18 @@ fn pairs(field: &str, what: &str, id: &str) -> Result<Vec<(String, String)>, Str
     for seg in field.split(',') {
         let (k, v) = seg
             .split_once('=')
-            .ok_or_else(|| format!("widget {id}: malformed {what} entry `{seg}` in the sidecar"))?;
+            .ok_or_else(|| format!("widget {id}: malformed option entry `{seg}` in the sidecar"))?;
         if k.is_empty() {
-            return Err(format!("widget {id}: empty {what} key in the sidecar"));
+            return Err(format!("widget {id}: empty option key in the sidecar"));
         }
         if !v.is_empty() {
-            out.push((k.to_string(), v.to_string()));
+            out.push(WidgetOption {
+                key: k.to_string(),
+                value: v.to_string(),
+            });
         }
     }
     Ok(out)
-}
-
-/// A custom widget's record checked without its runtime (the widget list
-/// never reads `runtime.json`): a valid runtime ref, at most one `primary`
-/// source (none for an empty main argument), plain roles and plain option
-/// keys.
-fn check_custom(r: &Widget) -> Result<(), String> {
-    let id = &r.id;
-    let fail = |e: String| Err(format!("widget {id}: {e}"));
-    let Some(runtime) = &r.runtime else {
-        return fail("a custom widget records no runtime".to_string());
-    };
-    if !crate::runtimes::valid_ref(runtime) {
-        return fail(format!(
-            "runtime `{runtime}` is not <name>@<major> (or names a reserved runtime)"
-        ));
-    }
-    // Other roles may repeat when the runtime says so: bind checks them.
-    let mut primaries = 0;
-    for s in &r.sources {
-        if s.role == crate::runtimes::PRIMARY {
-            primaries += 1;
-        } else if !crate::runtimes::valid_role(&s.role) {
-            return fail(format!("source role `{}` is not a plain word", s.role));
-        }
-    }
-    // None when the main argument is empty: a runtime with no sources.
-    if primaries > 1 {
-        return fail("source role `primary` is given twice".to_string());
-    }
-    if let Some(o) = r
-        .options
-        .iter()
-        .find(|o| !crate::runtimes::valid_option_key(&o.key))
-    {
-        return fail(format!("option key `{}` is not a plain word", o.key));
-    }
-    Ok(())
 }
 
 /// Where the reader puts the contents list (`paper.reader.contents`).
@@ -459,28 +311,6 @@ impl Paper {
                 graphics_paths.push(dir.to_string());
                 continue;
             }
-            if f[0] == "plate" {
-                // `plate|<id>|#RRGGBB`: a widget's own plate, after its widget line.
-                let (Some(id), Some(hex)) = (f.get(1), f.get(2)) else {
-                    return Err(format!(
-                        "widget sidecar line {n}: a plate record names a widget and a colour"
-                    ));
-                };
-                let ok = f.len() == 3
-                    && hex.len() == 7
-                    && hex.starts_with('#')
-                    && hex[1..].chars().all(|c| c.is_ascii_hexdigit());
-                if !ok {
-                    return Err(format!(
-                        "widget sidecar line {n}: plate `{hex}` is not #RRGGBB"
-                    ));
-                }
-                let r = out.iter_mut().find(|r| r.id == *id).ok_or_else(|| {
-                    format!("widget sidecar line {n}: plate for unknown widget `{id}`")
-                })?;
-                r.plate = Some(hex.to_ascii_uppercase());
-                continue;
-            }
             if f[0] == "size" {
                 // `size|<id>|<width>|<height>|<linewidth>`, each in pt: the typeset
                 // box and the line it sits in, after its widget line.
@@ -611,68 +441,22 @@ impl Paper {
             if out.iter().any(|r| r.id == id) {
                 return Err(format!("widget sidecar line {n}: duplicate id `{id}`"));
             }
-            let mut kind = WidgetType::parse(f[2])
-                .ok_or_else(|| format!("widget {id}: unknown type `{}` in the sidecar", f[2]))?;
-            // A built-in the package has no hook for is recorded as custom with
-            // its ref and its main file as primary: it is that built-in, and
-            // primary is its primary role.
-            let unhooked = match kind {
-                WidgetType::Custom => crate::builtins::by_ref(f[3]),
-                _ => None,
-            };
-            if let Some(b) = unhooked {
-                kind = WidgetType::Builtin(b);
-            }
-            let record = Widget {
+            out.push(Widget {
                 id: id.to_string(),
-                kind,
-                runtime: opt(f[3]).filter(|_| kind != WidgetType::Folder),
-                folder: (kind == WidgetType::Folder).then(|| f[3].to_string()),
-                label: opt(f[4]),
-                figure: opt(f[5]),
-                theme: f[6].to_string(),
-                poster: opt(f[7]),
-                sources: pairs(f[8], "source", id)?
-                    .into_iter()
-                    .map(|(role, path)| match unhooked {
-                        Some(b) if role == crate::runtimes::PRIMARY => WidgetSource {
-                            role: b.manifest.primary_role().to_string(),
-                            path: Utf8UnixPathBuf::from(path),
-                        },
-                        _ => WidgetSource {
-                            role,
-                            path: Utf8UnixPathBuf::from(path),
-                        },
-                    })
-                    .collect(),
-                options: pairs(f[9], "option", id)?
-                    .into_iter()
-                    .map(|(key, value)| {
-                        params::canonical(kind, &key, &value)
-                            .map(|value| WidgetOption { key, value })
-                            .map_err(|e| format!("widget {id}: {e}"))
-                    })
-                    .collect::<Result<_, _>>()?,
-                alt: f[10].to_string(),
+                folder: f[2].to_string(),
+                label: opt(f[3]),
+                figure: opt(f[4]),
+                theme: f[5].to_string(),
+                poster: opt(f[6]),
+                options: options(f[7], id)?,
+                alt: f[8].to_string(),
                 // The size record that follows fills these.
                 width: 0.0,
                 height: 0.0,
                 line_width: 0.0,
-                plate: None,
                 at: None,
                 lost_poster: None,
-            };
-            if kind == WidgetType::Custom {
-                check_custom(&record)?;
-            }
-            // A built-in's options are checked against its runtime.json here,
-            // so an undeclared or mistyped one fails the widget list, not only
-            // the export.
-            if let Some(b) = kind.builtin() {
-                crate::runtimes::bind_options(b.reference, &b.manifest, &record.options)
-                    .map_err(|e| format!("widget {id}: {e}"))?;
-            }
-            out.push(record);
+            });
         }
         if let Some(w) = out.iter().find(|w| w.line_width == 0.0) {
             return Err(format!("widget {}: no size in the sidecar", w.id));
@@ -738,8 +522,8 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     {
         paper.theme = paper.theme.restyled(&crate::reader_style::tokens(&css));
     }
-    for folder in paper.widgets.iter_mut().filter_map(|w| w.folder.as_mut()) {
-        *folder = root_relative(main_dir_rel, folder);
+    for w in &mut paper.widgets {
+        w.folder = root_relative(main_dir_rel, &w.folder);
     }
     Ok(paper)
 }

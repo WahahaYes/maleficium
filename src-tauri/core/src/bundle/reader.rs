@@ -8,11 +8,9 @@
 //! inline css and script, no CDN, no request beyond the bundle's own files.
 //!
 //! A widget's frame may run scripts and open links, downloads, forms and
-//! dialogs, but never has an origin (`allow-same-origin`). A folder widget's
-//! frame points at its page, `<folder>/index.html` beside this one, or in a
-//! single file a `blob:` URL of it, with the figure's options in the
-//! fragment. A runtime's document is `widgets/<id>/index.html`, or `srcdoc`.
-//! A widget mounts lazily: the poster stands until the figure nears the
+//! dialogs, but never has an origin (`allow-same-origin`). It points at the
+//! widget's page, `<folder>/index.html` beside this one, or in a single file a
+//! `blob:` URL of it, with the figure's options in the fragment. A widget mounts lazily: the poster stands until the figure nears the
 //! screen while the page is visible, and only then does its frame get its
 //! document.
 
@@ -63,40 +61,20 @@ pub(super) struct Reader<'a> {
     /// widget, so chrome and widgets agree.
     pub theme: &'a crate::theme::Theme,
     pub theme_css: &'a str,
-    /// Widgets with their own plate (`plate=`): id to the theme they get
-    /// (`{light, dark}` tokens), handed to them instead of the paper's.
-    pub plates: &'a serde_json::Map<String, serde_json::Value>,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
-    /// Whether a live widget gets kit modules: the reader then mounts it
-    /// from a document it has spliced them into (`srcdoc`), in a folder
-    /// too.
-    pub kit: bool,
 }
 
-/// The reader page's policy. A `blob:` or `srcdoc` widget inherits it, so a
-/// single file has none, the Article tab's is offline, and a folder whose widgets
-/// get kit modules (the reader then srcdocs them) carries what they need:
-/// media and WebAssembly. A folder's other widgets are documents of their
-/// own.
-fn policy(folder: bool, article_tab: bool, kit: bool) -> Option<String> {
+/// The reader page's policy. A `blob:` widget inherits it, so a single file has
+/// none and the Article tab's is offline. A folder's widgets are documents of
+/// their own.
+fn policy(folder: bool, article_tab: bool) -> Option<&'static str> {
     if article_tab {
-        return Some(fold::ARTICLE_TAB_POLICY.to_string());
+        Some(fold::ARTICLE_TAB_POLICY)
+    } else {
+        folder.then_some(fold::FOLDER_READER_POLICY)
     }
-    if !folder {
-        return None;
-    }
-    if !kit {
-        return Some(fold::FOLDER_READER_POLICY.to_string());
-    }
-    let policy = fold::FOLDER_READER_POLICY
-        .replace("font-src", "media-src data: blob:; font-src")
-        .replace(
-            "'unsafe-inline'; style-src",
-            "'unsafe-inline' 'wasm-unsafe-eval'; style-src",
-        );
-    Some(policy)
 }
 
 /// The download link paragraph: the PDF inline as a `data:` url in a single
@@ -116,7 +94,7 @@ fn pdf_link(pdf: Option<&[u8]>) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
-    let policy = policy(folder, r.article_tab, r.kit).map(|p| fold::meta_csp(&p));
+    let policy = policy(folder, r.article_tab).map(fold::meta_csp);
     let mut page = format!(
         "<!doctype html><html lang=\"{}\"><head>{}{}<title>",
         fold::attr(&r.head.language),
@@ -168,11 +146,7 @@ pub(super) fn render(r: &Reader) -> String {
     ));
     page.push_str("</main>");
     page.push_str(r.islands);
-    let mut theme = r.theme.json();
-    if !r.plates.is_empty() {
-        theme["plates"] = serde_json::Value::Object(r.plates.clone());
-    }
-    page.push_str(&super::island("mfw-theme", &theme));
+    page.push_str(&super::island("mfw-theme", &r.theme.json()));
     let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
     page
@@ -182,7 +156,7 @@ pub(super) fn render(r: &Reader) -> String {
 mod tests {
     use super::*;
 
-    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" data-type=\"model\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
+    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
         page_with(folder, Measure::Default)
@@ -230,8 +204,6 @@ mod tests {
             theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
-            plates: &serde_json::Map::new(),
-            kit: false,
         })
     }
 
@@ -426,10 +398,10 @@ mod tests {
         assert!(folder.contains("frame-src 'self' https:;"));
         // A single file's inherit the page's, so it has none.
         assert!(!page(false).contains("http-equiv"));
-        // The Article tab's is the offline one in either profile and with
-        // kit widgets: no host, and no frame but the page's own.
-        for (folder, kit) in [(false, false), (true, false), (true, true)] {
-            assert_eq!(policy(folder, true, kit).unwrap(), fold::ARTICLE_TAB_POLICY);
+        // The Article tab's is the offline one in either profile: no host, and
+        // no frame but the page's own.
+        for folder in [false, true] {
+            assert_eq!(policy(folder, true), Some(fold::ARTICLE_TAB_POLICY));
         }
         assert!(
             ["http:", "https:", "ws", "'self'", "*"]
@@ -438,11 +410,6 @@ mod tests {
             "{}",
             fold::ARTICLE_TAB_POLICY
         );
-        // Kit widgets are srcdoc'd under a folder's page: it carries the
-        // media and WebAssembly they need.
-        let kit = policy(true, false, true).unwrap();
-        assert!(kit.contains("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';"));
-        assert!(kit.contains("media-src data: blob:;"));
     }
 
     #[test]

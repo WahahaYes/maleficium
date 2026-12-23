@@ -415,7 +415,7 @@
   flush();
   /** @param {Element} fig @param {WidgetRecord} w */
   function mount(fig, w) {
-    var page = pageOf(w.folder || '');
+    var page = pageOf(w.folder);
     var frame = fig.querySelector('.frame');
     if (page === null || !frame) {
       posterOnly(fig);

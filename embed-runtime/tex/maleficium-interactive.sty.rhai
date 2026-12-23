@@ -6,7 +6,7 @@
 // Placeholder contract (the reader joins on it; see core/src/reflow/join.rs):
 // \interactive emits exactly one empty inline element
 //
-//     <span class="ltx_text m-widget m-widget-folder"></span>
+//     <span class="ltx_text m-widget"></span>
 //
 // which is the mount point. The element carries no id, options or path: the
 // i-th placeholder in document order joins the i-th `widget|` record of the
@@ -49,4 +49,4 @@ DefMacro("\\maleficiumlanguage Semiverbatim", |x| "");
 DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
-DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-folder\"/>");
+DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget\"/>");

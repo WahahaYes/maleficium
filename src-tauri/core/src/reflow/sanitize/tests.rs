@@ -133,7 +133,6 @@ fn images_load_only_inline_data_or_bundle_files() {
         "DATA:IMAGE/JPEG;BASE64,/9j/4A==",
         "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
         "figures/0a1b2c.png",
-        "assets/abc-poster.webp",
     ] {
         assert!(keep(ok), "{ok} was dropped");
     }
@@ -229,7 +228,7 @@ fn page_owned_ids_cannot_be_shadowed() {
 fn a_mount_unit_survives_once_per_known_widget() {
     let unit = |id: &str, ar: &str| {
         format!(
-            "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"model\" style=\"--ar:{ar}\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>c</figcaption></figure>"
+            "<figure id=\"{id}\" data-widget=\"{id}\" style=\"--ar:{ar}\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>c</figcaption></figure>"
         )
     };
     let good = unit("fig-a", "200.00 / 100.00");
@@ -240,10 +239,6 @@ fn a_mount_unit_survives_once_per_known_widget() {
         narrow,
         "the author's width passes unchanged"
     );
-    let custom = good.replace("data-type=\"model\"", "data-type=\"custom\"");
-    assert_eq!(clean(&custom), custom, "a custom mount unit too");
-    let out = clean(&[custom.clone(), custom.clone()].concat());
-    assert_eq!(out.matches("data-type=\"custom\"").count(), 1, "{out}");
     // A second copy of the same widget, an unknown id, a widened style.
     let out = clean(&[good.clone(), good.clone(), unit("fig-z", "4 / 3")].concat());
     assert_eq!(out.matches("data-widget=").count(), 1, "{out}");
@@ -255,18 +250,13 @@ fn a_mount_unit_survives_once_per_known_widget() {
         !out.contains("style=") && out.contains("data-widget=\"fig-b\""),
         "{out}"
     );
-    // A kind no reader knows, or a custom unit of an unknown id: no mount
-    // attributes at all.
-    let kinds =
-        ["script", "custom-runtime", "stl-viewer@1", "Custom"].map(|k| good.replace("model", k));
-    for bad in kinds.into_iter().chain([custom.replace("fig-a", "fig-z")]) {
-        let out = clean(&bad);
-        let mount = ["data-widget", "data-type", "style="];
-        assert!(!mount.iter().any(|a| out.contains(a)), "{out}");
-    }
+    // An unknown id gets no mount attributes at all.
+    let out = clean(&unit("fig-z", "4 / 3"));
+    let mount = ["data-widget", "style="];
+    assert!(!mount.iter().any(|a| out.contains(a)), "{out}");
     // Mount attributes on anything but a figure are dropped.
     assert_eq!(
-        clean("<div data-widget=\"fig-a\" data-type=\"model\" style=\"--ar:1 / 1\">x</div>"),
+        clean("<div data-widget=\"fig-a\" style=\"--ar:1 / 1\">x</div>"),
         "<div>x</div>"
     );
     assert!(aspect_style("--ar:4 / 3") && aspect_style("--ar:595.28 / 841.89"));
@@ -363,34 +353,6 @@ fn deep_nesting_does_not_overflow() {
     assert_eq!(
         out.matches("<span>").count(),
         out.matches("</span>").count()
-    );
-}
-
-#[test]
-fn a_fallback_note_survives_as_text_only() {
-    let note = |text: &str| {
-        format!(
-            "<figure id=\"fig-a\" data-widget=\"fig-a\" data-type=\"custom\" style=\"--ar:4.00 / 3.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>c</figcaption><p class=\"m-widget-note\">{text}</p></figure>"
-        )
-    };
-    let plain =
-        note("Interactive version not included in this copy: runtime heat@1 is not installed.");
-    assert_eq!(clean(&plain), plain, "the note passes unchanged");
-    // Markup in a note is escaped by the exporter (fold::text); were it not,
-    // nothing that runs or loads would survive the sanitizer either.
-    let escaped = note(&crate::bundle::fold::text(
-        "<img src=x onerror=alert(1)><script>alert(2)</script>",
-    ));
-    let out = clean(&escaped);
-    assert_eq!(out, escaped);
-    assert!(!out.contains("<img src=x") && !out.contains("<script"));
-    let raw = assert_inert(&note(
-        "<img src=x onerror=alert(1)><script>alert(2)</script><a href=\"javascript:x\">y</a>",
-    ));
-    assert!(raw.contains("<p class=\"m-widget-note\">"), "{raw}");
-    assert!(
-        !raw.contains("onerror") && !raw.contains("<script") && !raw.contains("javascript:"),
-        "{raw}"
     );
 }
 

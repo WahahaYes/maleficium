@@ -502,47 +502,6 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Check a custom widget runtime package before it installs or after: `validate` reads the package's manifest and entry, from any folder (`from`) or a project's installed copy (`root_id`). Nothing here writes or installs: runtime_install copies a package that validates.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    pub(crate) fn runtime_read(
-        &self,
-        Parameters(p): Parameters<RuntimeReadParams>,
-    ) -> Result<Json<RuntimeValidateOut>, String> {
-        self.tool("runtime_read", || {
-            let reference = p.reference.as_str();
-            let v = match p.action {
-                RuntimeReadAction::Validate => match (&p.from, &p.root_id) {
-                    (Some(from), None) => {
-                        core::runtime_author::validate_dir(reference, std::path::Path::new(from))?
-                    }
-                    (None, Some(root_id)) => {
-                        core::runtime_author::validate_project(&self.cx, root_id, reference)?
-                    }
-                    _ => {
-                        return Err("validate takes exactly one of `from` (a package folder) or `root_id` (the project's installed copy)".to_string());
-                    }
-                },
-            };
-            let valid = v.valid();
-            Ok(Json(RuntimeValidateOut {
-                reference: v.reference,
-                path: v.path,
-                valid,
-                error: v.error,
-                manifest: v
-                    .manifest
-                    .map(|m| serde_json::to_value(&m).unwrap_or(serde_json::Value::Null)),
-            }))
-        })
-    }
-
-    #[tool(
         description = "Look up one tool cluster's contract: its JSON schema, hints, examples and token-flow notes. Pass cluster (a tool name); add action for one action's calling rules. Read-only; start here instead of guessing a grouped tool's fields.",
         annotations(
             read_only_hint = true,
@@ -613,36 +572,6 @@ impl Maleficium {
                 hints,
                 examples,
                 token_flow,
-            }))
-        })
-    }
-
-    #[tool(
-        description = "Install a custom widget runtime into a project: copies the package folder `from` (absolute) to the project's runtimes/<ref>/, which \\interactiveruntime[runtime=<ref>] uses. Only a package that validates installs (check it with runtime_read validate first). A different copy already in the project is kept unless replace is true; the same files report unchanged.",
-        annotations(
-            read_only_hint = false,
-            destructive_hint = true,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    pub(crate) fn runtime_install(
-        &self,
-        Parameters(p): Parameters<RuntimeInstallParams>,
-    ) -> Result<Json<RuntimeInstallOut>, String> {
-        self.tool("runtime_install", || {
-            let done = core::runtime_author::install(
-                &self.cx,
-                &p.root_id,
-                std::path::Path::new(&p.from),
-                &p.reference,
-                p.replace.unwrap_or(false),
-            )?;
-            Ok(Json(RuntimeInstallOut {
-                reference: done.reference,
-                path: done.rel,
-                files: done.files,
-                outcome: done.outcome.as_str().to_string(),
             }))
         })
     }

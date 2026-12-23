@@ -107,7 +107,7 @@ export function articleSandbox(): string {
   return ARTICLE_SANDBOX;
 }
 
-const WIDGET_STATES: readonly ArticleWidgetState[] = ['ready', 'error', 'poster-only'];
+const WIDGET_STATES: readonly ArticleWidgetState[] = ['ready', 'poster-only'];
 
 /**
  * A figure state the article frame reports, `{ mfw: 1, type:

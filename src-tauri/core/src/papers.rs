@@ -3,7 +3,6 @@
 use crate::Core;
 use crate::widgets::{LostPoster, Paper, PosterLoss, Widget};
 use maleficium_structure::Severity;
-use typed_path::Utf8UnixPath;
 
 /// What the export would refuse, or the compile warns of, about one widget.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,15 +24,9 @@ pub(crate) fn no_poster(w: &Widget) -> Option<String> {
     })
 }
 
-/// What the export would refuse about the compiled paper's widgets (their
-/// sources and options), as errors; a widget without a poster to show, as a
-/// warning.
-pub fn diagnostics(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    paper: &Paper,
-) -> Vec<WidgetDiagnostic> {
+/// What the export would refuse about the compiled paper's widgets, as errors;
+/// a widget without a poster to show, as a warning.
+pub fn diagnostics(cx: &Core, root_id: &str, paper: &Paper) -> Vec<WidgetDiagnostic> {
     let warnings = paper.widgets.iter().filter_map(|w| {
         no_poster(w).map(|why| WidgetDiagnostic {
             widget: w.id.clone(),
@@ -41,7 +34,7 @@ pub fn diagnostics(
             severity: Severity::Warning,
         })
     });
-    crate::bundle::check_compiled(cx, root_id, main_rel, paper)
+    crate::bundle::check_compiled(cx, root_id, paper)
         .into_iter()
         .map(|(widget, message)| WidgetDiagnostic {
             widget,

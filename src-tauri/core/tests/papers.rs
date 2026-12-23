@@ -6,6 +6,7 @@
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
+use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
@@ -83,10 +84,10 @@ const LOST: [(u32, &str); 4] = [
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
 const EXACT: &str = r#"folders.tex
-widget|one|folder|widgets/shared sheet/|||house|figures/demo.png||height=170.71652pt,options=label=plain|The plain sheet
-widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
-widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
-widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
+widget|one|widgets/shared sheet/|||house|figures/demo.png|height=170.71652pt,options=label=plain|The plain sheet
+widget|two|widgets/shared sheet|||house|figures/demo.png|height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
+widget|fixed|widgets/fixed/|||house||height=142.26378pt|A fixed panel
+widget|tall|widgets/tall/|||house||height=142.26378pt|A tall page"#;
 
 /// The playground paper's widgets in document order: `<id> <folder> <label>`,
 /// `-` for no label.
@@ -381,7 +382,8 @@ fn export_to(
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
-    bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile)
+    let dest = dest.to_string_lossy();
+    bundle::export_bundle(cx, IP, path(rel), &dest, profile, &CancelToken::default())
 }
 
 /// Write `rel`'s Article tab page to `dir` as `article.html`.
@@ -420,16 +422,12 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let wl = w.map(|l| l.widgets).unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
     let agrees = |x: &Widget| {
-        let folder = |w: &Widget| {
-            w.folder
-                .as_deref()
-                .map(|f| f.trim_end_matches('/').to_string())
-        };
+        let folder = |w: &Widget| w.folder.trim_end_matches('/').to_string();
         by_id
             .get(x.id.as_str())
-            .is_some_and(|w| x.kind == w.kind && folder(x) == folder(w))
+            .is_some_and(|w| folder(x) == folder(w))
     };
-    check! {c, "widget list agrees with the paper on type and folder", wl.iter().all(agrees), wl}
+    check! {c, "widget list agrees with the paper on its folders", wl.iter().all(agrees), wl}
     check! {c, "every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wby: HashMap<&str, &Widget> = wl.iter().map(|x| (x.id.as_str(), x)).collect();
     let below = wby.get("fig-below");
@@ -561,7 +559,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         ws.iter()
             .map(|w| {
                 let label = w.label.as_deref().unwrap_or("-");
-                let folder = w.folder.as_deref().unwrap_or("-").trim_end_matches('/');
+                let folder = w.folder.trim_end_matches('/');
                 format!("{} {folder} {label}", w.id)
             })
             .eq(PG.lines())
@@ -607,6 +605,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         path("main.tex"),
         &single.to_string_lossy(),
         BundleProfile::SingleFile,
+        &CancelToken::default(),
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
     article_to(c, cx, "pg", "main.tex", dir);

@@ -149,7 +149,7 @@ fn structure_is_a_read_only_tool_with_per_action_params() {
     assert_eq!(d.main, "main.tex");
     assert_eq!(d.sections.len(), 2);
     assert_eq!(d.figures.len(), 4);
-    assert_eq!(d.widgets.len(), 5);
+    assert_eq!(d.widgets.len(), 4);
     assert_eq!(d.citations.len(), 1);
 
     let err = m
@@ -400,105 +400,6 @@ fn export_write_validates_per_action_and_refuses_inside_project_dest() {
     }))
     .expect_err("a near-miss action fails");
     assert!(err.to_string().contains("did you mean `bundle`?"), "{err}");
-}
-
-/// Grouped `runtime_read` only reads, from any folder or a project's
-/// installed copy, and the install (a separate, trust-gated tool) only
-/// copies a folder that validates into a granted project. Both refuse
-/// unknown fields, and an unknown action names the valid list with a
-/// did-you-mean hint.
-#[test]
-fn runtime_read_only_reads_and_install_only_copies() {
-    let tools = Maleficium::tool_router().list_all();
-    let props = |name: &str| {
-        let t = tools.iter().find(|t| t.name == name).expect(name);
-        let schema = serde_json::to_value(&*t.input_schema).unwrap();
-        assert_eq!(schema["additionalProperties"], false, "{name}");
-        let mut props: Vec<String> = schema["properties"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
-        props.sort();
-        (t.annotations.clone().expect("annotations"), props)
-    };
-    let (a, read) = props("runtime_read");
-    assert_eq!(a.read_only_hint, Some(true));
-    assert_eq!(a.destructive_hint, Some(false));
-    assert_eq!(a.idempotent_hint, Some(true));
-    assert_eq!(a.open_world_hint, Some(false));
-    assert_eq!(read, ["action", "from", "reference", "root_id"]);
-    let (a, install) = props("runtime_install");
-    assert_eq!(a.read_only_hint, Some(false));
-    assert_eq!(a.destructive_hint, Some(true), "replace swaps a copy out");
-    assert_eq!(a.idempotent_hint, Some(true));
-    assert_eq!(a.open_world_hint, Some(false));
-    assert_eq!(install, ["from", "reference", "replace", "root_id"]);
-
-    assert!(
-        serde_json::from_value::<RuntimeReadParams>(serde_json::json!({
-            "action": "validate", "reference": "orbit-view@1", "from": "/x", "install": true,
-        }))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<RuntimeInstallParams>(serde_json::json!({
-            "root_id": "r", "from": "/x", "reference": "orbit-view@1", "force": true,
-        }))
-        .is_err()
-    );
-    let err = serde_json::from_value::<RuntimeReadParams>(serde_json::json!({
-        "action": "validat", "reference": "orbit-view@1",
-    }))
-    .expect_err("a near-miss action fails");
-    assert!(
-        err.to_string().contains("did you mean `validate`?"),
-        "{err}"
-    );
-
-    // validate takes exactly one place to read, and from is absolute.
-    let m = Maleficium::default();
-    let read = |v: serde_json::Value| {
-        m.runtime_read(Parameters(serde_json::from_value(v).unwrap()))
-            .map(|o| o.0)
-    };
-    for v in [
-        serde_json::json!({"action": "validate", "reference": "orbit-view@1"}),
-        serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "/x", "root_id": "r"}),
-    ] {
-        let err = read(v).expect_err("refused");
-        assert!(err.contains("exactly one of"), "{err}");
-    }
-    let err = read(
-        serde_json::json!({"action": "validate", "reference": "orbit-view@1", "from": "rel/dir"}),
-    )
-    .expect_err("a relative from is refused");
-    assert!(err.contains("absolute path"), "{err}");
-
-    // A folder anywhere validates in place; a refusal comes back as a
-    // normal result.
-    let samples =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../embed-runtime/samples");
-    let from = |r: &str| samples.join(r).to_string_lossy().into_owned();
-    let ok = read(serde_json::json!({"action": "validate", "reference": "caption-overlay@1", "from": from("caption-overlay@1")}))
-        .unwrap();
-    assert!(ok.valid, "{:?}", ok.error);
-    let bad =
-        read(serde_json::json!({"action": "validate", "reference": "Caption@1", "from": from("caption-overlay@1")}))
-            .unwrap();
-    assert!(!bad.valid && bad.error.is_some_and(|e| e.contains("<name>@<major>")));
-
-    // An ungranted project: nothing to install into.
-    assert!(
-        m.runtime_install(Parameters(
-            serde_json::from_value(serde_json::json!({
-                "root_id": "nope", "from": from("caption-overlay@1"), "reference": "caption-overlay@1",
-            }))
-            .unwrap()
-        ))
-        .is_err()
-    );
 }
 
 /// Every output schema is an object, so `opencode mcp list` accepts the
@@ -956,7 +857,7 @@ fn every_registered_tool_has_a_case_and_runs() {
         panic!("document_structure returns its document");
     };
     assert_eq!(doc.sections.len(), 2);
-    assert_eq!(doc.widgets.len(), 5);
+    assert_eq!(doc.widgets.len(), 4);
     let defined = structure(StructureAction::Definition).unwrap();
     assert!(matches!(defined.0, StructureOut::Definition(ref d) if d.lookup.is_some()));
 
@@ -1103,19 +1004,6 @@ fn every_registered_tool_has_a_case_and_runs() {
     );
     assert_eq!(polled.status, "failed");
 
-    // The runtime read fails closed on an ungranted root and on a
-    // missing folder.
-    let read = |root_id: Option<&str>, from: Option<&str>| {
-        m.runtime_read(Parameters(RuntimeReadParams {
-            action: RuntimeReadAction::Validate,
-            reference: "orbit-view@1".into(),
-            from: from.map(Into::into),
-            root_id: root_id.map(Into::into),
-        }))
-    };
-    assert!(read(Some("nope"), None).is_err());
-    assert!(read(None, Some("/maleficium-cov/gone/orbit-view@1")).is_err());
-
     let covered = [
         "session",
         "file",
@@ -1128,8 +1016,6 @@ fn every_registered_tool_has_a_case_and_runs() {
         "structure",
         "search",
         "replace",
-        "runtime_read",
-        "runtime_install",
         "describe",
     ];
     for t in Maleficium::tool_router().list_all() {
@@ -1797,8 +1683,7 @@ fn scaffold_validates_per_action() {
 /// narrowed to one action when asked. Unknown clusters and actions name
 /// the valid list with a did-you-mean hint; single-purpose tools take
 /// no action. Every registered tool resolves, every grouped action has a
-/// calling-rules note, and widget authoring's reference documents ride
-/// on runtime_read and scaffold.
+/// calling-rules note, and scaffold carries the interactive papers guide.
 #[test]
 fn describe_reports_every_cluster_and_action() {
     let tools = Maleficium::tool_router().list_all();
@@ -1846,28 +1731,11 @@ fn describe_reports_every_cluster_and_action() {
         assert!(out.input_schema.is_object(), "{}", tool.name);
         assert!(!out.token_flow.is_empty(), "{}", tool.name);
     }
-    // Widget authoring reads its whole reference over MCP: runtime_read
-    // carries the runtime contract and the kit, scaffold the paper side,
-    // each pointing at the other; other clusters carry none.
-    let rt = describe("runtime_read", None).unwrap().0;
-    let docs = rt.docs.expect("runtime_read docs");
-    assert!(docs.starts_with("# Custom widget runtimes"));
-    for part in [
-        "## Bridge messages",
-        "## Extending a built-in",
-        "# m-kit modules",
-        "# Worked examples",
-        "## series@1/index.html",
-        "## chart-tip@1/tooltip.js",
-    ] {
-        assert!(docs.contains(part), "runtime_read docs lack {part}");
-    }
-    assert!(rt.hints.iter().any(|h| h.contains("describe scaffold")));
+    // Scaffold carries the guide; other clusters carry none.
     let s = describe("scaffold", None).unwrap().0;
     let docs = s.docs.expect("scaffold docs");
     assert!(docs.starts_with("# Interactive papers"));
     assert!(docs.contains("## Posters"));
-    assert!(s.hints.iter().any(|h| h.contains("describe runtime_read")));
     assert!(describe("paper", None).unwrap().0.docs.is_none());
     // Every grouped action validates and carries its calling rules.
     let mut noted = 0;
@@ -1911,7 +1779,7 @@ fn describe_reports_every_cluster_and_action() {
         panic!("a near-miss action fails");
     };
     assert!(err.contains("did you mean `outline`?"), "{err}");
-    let Err(err) = describe("runtime_install", Some("tail")) else {
+    let Err(err) = describe("describe", Some("tail")) else {
         panic!("an action on a single-purpose tool fails");
     };
     assert!(err.contains("takes no action"), "{err}");
@@ -2333,11 +2201,11 @@ fn paper_validates_per_action() {
 /// Grouped tools stay under the token budget: every registered tool
 /// costs under 1000 tokens of input schema plus description (chars/4),
 /// so a later noun tool that creeps over fails here instead of in a
-/// rescan. The count is pinned at 14 tools.
+/// rescan. The count is pinned at 12 tools.
 #[test]
 fn grouped_tools_stay_under_token_budget() {
     let tools = Maleficium::tool_router().list_all();
-    assert_eq!(tools.len(), 14, "the server registers 14 tools");
+    assert_eq!(tools.len(), 12, "the server registers 12 tools");
     for t in &tools {
         let schema = serde_json::to_value(&*t.input_schema).unwrap().to_string();
         let desc = t.description.as_deref().unwrap_or("");

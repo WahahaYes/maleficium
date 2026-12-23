@@ -7,7 +7,6 @@
 //! same for any base URL and from file://. A file only a script names cannot
 //! be seen from here; the exporter warns of every file nothing named.
 
-use crate::runtimes::MAX_BYTES;
 use base64::Engine;
 use maleficium_structure::patterns;
 use regex::{Captures, Regex};
@@ -23,6 +22,9 @@ pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'u
 /// `frame-src` lists none a widget could navigate its own frame to. The app's
 /// window holds what no policy does (`src-tauri/src/offline.rs`).
 pub const ARTICLE_TAB_POLICY: &str = "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; frame-src blob:; form-action 'none'; base-uri 'none'";
+
+/// The most a widget's page and the files it names may be together.
+const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";
 

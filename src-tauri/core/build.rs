@@ -137,117 +137,6 @@ fn embed_templates() -> BuildResult {
     Ok(())
 }
 
-/// Embeds every built-in runtime as `EMBEDDED: &[(ref, runtime.json, files)]`:
-/// each `embed-runtime/src/<name>/runtime.json` and its committed package in
-/// `embed-runtime/built/<name>/` (`index.html` and its parts), by path. A
-/// folder is the whole registration.
-/// Every file under `dir`, as its `/`-separated path below it and its path.
-fn package_files(dir: &Path, prefix: &str) -> BuildResult<Vec<(String, PathBuf)>> {
-    let mut out = Vec::new();
-    for e in std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .flatten()
-    {
-        let rel = format!("{prefix}{}", e.file_name().to_string_lossy());
-        if e.path().is_dir() {
-            out.extend(package_files(&e.path(), &format!("{rel}/"))?);
-        } else {
-            out.push((rel, e.path()));
-        }
-    }
-    Ok(out)
-}
-
-fn embed_builtins() -> BuildResult {
-    let root = env_path("CARGO_MANIFEST_DIR")?.join("../../embed-runtime");
-    let src_dir = root.join("src");
-    println!("cargo:rerun-if-changed={}", src_dir.display());
-    let mut names: Vec<_> = std::fs::read_dir(&src_dir)
-        .map_err(|e| format!("{}: {e}", src_dir.display()))?
-        .flatten()
-        .filter(|e| e.path().join("runtime.json").is_file())
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .collect();
-    names.sort();
-    let mut src = String::from("const EMBEDDED: &[(&str, &str, PackageFiles)] = &[\n");
-    for name in names {
-        let manifest = src_dir.join(&name).join("runtime.json");
-        let package = root.join("built").join(&name);
-        let host = package.join("index.html");
-        println!("cargo:rerun-if-changed={}", manifest.display());
-        println!("cargo:rerun-if-changed={}", package.display());
-        let text = std::fs::read_to_string(&manifest)
-            .map_err(|e| format!("{}: {e}", manifest.display()))?;
-        let m: serde_json::Value =
-            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
-        if m["name"] != name.as_str() {
-            return Err(format!("{}: name is not its folder", manifest.display()).into());
-        }
-        let major = m["version"]
-            .as_str()
-            .and_then(|v| v.split('.').next())
-            .ok_or_else(|| format!("{}: no version", manifest.display()))?;
-        if !host.is_file() {
-            return Err(format!("{} missing: run npm run build:runtimes", host.display()).into());
-        }
-        let mut files = package_files(&package, "")?;
-        files.sort();
-        let mut list = String::new();
-        for (rel, f) in &files {
-            println!("cargo:rerun-if-changed={}", f.display());
-            list.push_str(&format!(
-                "        ({rel:?}, include_bytes!({:?})),\n",
-                f.display().to_string()
-            ));
-        }
-        src.push_str(&format!(
-            "    ({:?}, include_str!({:?}), &[\n{list}    ]),\n",
-            format!("{name}@{major}"),
-            manifest.display().to_string(),
-        ));
-    }
-    src.push_str("];\n");
-    let out = env_path("OUT_DIR")?.join("builtins.rs");
-    std::fs::write(&out, src).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(())
-}
-
-/// Embeds the kit build (`embed-runtime/built/kit/`, from `npm run
-/// build:kit`) as `KIT_MODULES_JSON` and `KIT_SOURCES: &[(name, script)]`:
-/// one entry per module `modules.json` lists.
-fn embed_kit() -> BuildResult {
-    let dir = env_path("CARGO_MANIFEST_DIR")?.join("../../embed-runtime/built/kit");
-    let index = dir.join("modules.json");
-    println!("cargo:rerun-if-changed={}", dir.display());
-    println!("cargo:rerun-if-changed={}", index.display());
-    let text = std::fs::read_to_string(&index)
-        .map_err(|e| format!("{}: {e}; run npm run build:kit", index.display()))?;
-    let m: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", index.display()))?;
-    let names = m.as_object().ok_or("modules.json is not an object")?;
-    let mut src = format!(
-        "const KIT_MODULES_JSON: &str = include_str!({:?});\n",
-        index.display().to_string()
-    );
-    src.push_str("const KIT_SOURCES: &[(&str, &str)] = &[\n");
-    for name in names.keys() {
-        let js = dir.join(format!("{name}.js"));
-        println!("cargo:rerun-if-changed={}", js.display());
-        if !js.is_file() {
-            return Err(format!("{} missing: run npm run build:kit", js.display()).into());
-        }
-        writeln!(
-            src,
-            "    ({name:?}, include_str!({:?})),",
-            js.display().to_string()
-        )?;
-    }
-    src.push_str("];\n");
-    let out = env_path("OUT_DIR")?.join("kit.rs");
-    std::fs::write(&out, src).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(())
-}
-
 /// Passes `pins.toml`'s `[bundle]` url and digest to `env!` as
 /// `MFW_BUNDLE_URL` and `MFW_BUNDLE_DIGEST`.
 fn embed_pins() -> BuildResult {
@@ -295,7 +184,5 @@ fn embed_pins() -> BuildResult {
 fn main() -> BuildResult {
     embed_pins()?;
     embed_templates()?;
-    embed_builtins()?;
-    embed_kit().map_err(|e| format!("kit: {e}"))?;
     Ok(())
 }

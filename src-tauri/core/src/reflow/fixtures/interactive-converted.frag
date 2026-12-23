@@ -15,25 +15,24 @@
 <span class="ltx_creator ltx_role_author">
 <span class="ltx_personname">Ada Lovelace</span></span></div>
 <div id="abstract1" class="ltx_abstract"><h6 class="ltx_title ltx_title_abstract">Abstract</h6>
-<p class="ltx_p">Five widgets and two plain figures.</p>
+<p class="ltx_p">Four widgets and two plain figures.</p>
 </div>
 <section id="S1" class="ltx_section">
 <h2 class="ltx_title ltx_title_section"><span class="ltx_tag ltx_tag_section">1 </span>Widgets</h2>
 <figure id="S1.F1" class="ltx_figure">
-<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 1: </span>A model.</figcaption><span class="ltx_text ltx_centering m-widget m-widget-model"></span>
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 1: </span>A sheet.</figcaption><span class="ltx_text ltx_centering m-widget"></span>
 </figure>
-<figure id="S1.F2" class="ltx_figure"><span class="ltx_text ltx_centering m-widget m-widget-video"></span>
-<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 2: </span>A video.</figcaption>
+<figure id="S1.F2" class="ltx_figure"><span class="ltx_text ltx_centering m-widget"></span>
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 2: </span>Another sheet.</figcaption>
 </figure>
 <div id="S1.p1" class="ltx_para">
-<p class="ltx_p"><span class="ltx_text m-widget m-widget-table"></span>
-<span class="ltx_text m-widget m-widget-chart"></span>
-<span class="ltx_text m-widget m-widget-folder"></span></p>
+<p class="ltx_p"><span class="ltx_text m-widget"></span>
+<span class="ltx_text m-widget"></span></p>
 </div>
 <section id="S1.SS1" class="ltx_subsection">
 <h3 class="ltx_title ltx_title_subsection"><span class="ltx_tag ltx_tag_subsection">1.1 </span>Plain figures</h3>
-<figure id="S1.F3" class="ltx_figure"><img src="" id="S1.F3.g1" class="ltx_graphics ltx_centering ltx_missing ltx_missing_image" alt="Refer to caption" data-graphic="figures/mesh">
-<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 3: </span>The mesh as a plain figure.</figcaption>
+<figure id="S1.F3" class="ltx_figure"><img src="" id="S1.F3.g1" class="ltx_graphics ltx_centering ltx_missing ltx_missing_image" alt="Refer to caption" data-graphic="figures/demo">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 3: </span>The demo's picture as a plain figure.</figcaption>
 </figure>
 <figure id="S1.F4" class="ltx_figure"><img src="" id="S1.F4.g1" class="ltx_graphics ltx_centering ltx_missing ltx_missing_image" alt="Refer to caption" data-graphic="figures/absent.png">
 <figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 4: </span>A figure whose file is missing.</figcaption>

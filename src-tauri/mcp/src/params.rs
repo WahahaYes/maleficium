@@ -561,42 +561,6 @@ impl schemars::JsonSchema for ScaffoldOut {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RuntimeReadAction {
-    Validate,
-}
-
-impl<'de> Deserialize<'de> for RuntimeReadAction {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        match s.as_str() {
-            "validate" => Ok(Self::Validate),
-            other => Err(serde::de::Error::custom(unknown_action(
-                other,
-                &["validate"],
-            ))),
-        }
-    }
-}
-
-/// Unknown fields are refused: a runtime read names an action and the
-/// package it checks, nothing that could install. `validate`
-/// takes the package ref and exactly one of `from` (any folder) or
-/// `root_id` (the project's installed copy).
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RuntimeReadParams {
-    pub(crate) action: RuntimeReadAction,
-    /// The package ref (`<name>@<major>`).
-    pub(crate) reference: String,
-    /// The package folder's absolute path. Give this or `root_id`.
-    pub(crate) from: Option<String>,
-    /// The project whose installed `runtimes/<ref>/` to check. Give this
-    /// or `from`.
-    pub(crate) root_id: Option<String>,
-}
-
 /// Unknown fields are refused: an introspection names a tool, nothing more.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -617,48 +581,10 @@ pub(crate) struct DescribeOut {
     pub(crate) examples: Vec<serde_json::Value>,
     /// How calls thread state: the tokens, confirms and batches to keep.
     pub(crate) token_flow: String,
-    /// The reference a cluster's work needs beyond its calls: for
-    /// runtime_read, the runtime contract and the kit's module API
-    /// (docs/RUNTIMES.md, docs/KIT.md); for scaffold, the paper side
-    /// (docs/INTERACTIVE-PAPERS.md).
+    /// The reference a cluster's work needs beyond its calls: for scaffold,
+    /// how to write an interactive paper (docs/INTERACTIVE-PAPERS.md).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) docs: Option<String>,
-}
-
-/// Unknown fields are refused: the install copies one validated package
-/// folder.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RuntimeInstallParams {
-    /// The project to install into.
-    pub(crate) root_id: String,
-    /// The package folder's absolute path.
-    pub(crate) from: String,
-    /// The package ref (`<name>@<major>`) it installs as.
-    pub(crate) reference: String,
-    /// Swap out a different copy already at `runtimes/<ref>/`.
-    pub(crate) replace: Option<bool>,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct RuntimeInstallOut {
-    pub(crate) reference: String,
-    /// The project-relative folder: `runtimes/<ref>`.
-    #[schemars(with = "String")]
-    pub(crate) path: Utf8UnixPathBuf,
-    pub(crate) files: usize,
-    /// `installed`, `replaced`, or `unchanged` (already exactly these files).
-    pub(crate) outcome: String,
-}
-
-#[derive(Debug, Serialize, schemars::JsonSchema)]
-pub(crate) struct RuntimeValidateOut {
-    pub(crate) reference: String,
-    pub(crate) path: String,
-    pub(crate) valid: bool,
-    /// Why the package does not validate; absent when it does.
-    pub(crate) error: Option<String>,
-    pub(crate) manifest: Option<serde_json::Value>,
 }
 
 /// The write half of an export: which file the action writes, and where.

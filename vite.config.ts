@@ -40,7 +40,7 @@ export default defineConfig(() => ({
   // nothing here renders.
   test: {
     environment: 'node',
-    include: ['src/**/*.test.{ts,tsx}', 'embed-runtime/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
     pool: 'forks',
     testTimeout: 5_000,
     coverage: {

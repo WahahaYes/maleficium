@@ -161,7 +161,7 @@ export type ExportPreviewParams = { rootId: string, mainRel: string, open: boole
 
 export type ArticleBuildParams = { rootId: string, mainRel: string, };
 
-export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "runtime" | "reader-style" | "placeholder-poster";
+export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
@@ -173,7 +173,7 @@ path: string, profile: BundleProfile,
 /**
  * Total bytes written.
  */
-bytes: number, widgets: number, assets: number, warnings: Array<BundleWarning>, };
+bytes: number, widgets: number, warnings: Array<BundleWarning>, };
 
 export type ArticleAnchor = { id: string, text: string, };
 
