@@ -217,7 +217,7 @@ Set `SOURCE_DATE_EPOCH` (seconds since 1970) in the environment that runs Malefi
 
 ## Hosting a bundle
 
-An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. However the bundle's format version changes, these anchors stay where they are:
+An exported bundle is a static site. Upload the folder, or the one file, and let the site build add the chrome it needs. These anchors stay where they are, whatever version of Maleficium wrote the bundle:
 
 - The head holds exactly one `<title>`. Add your head tags right after `</title>`. The paper's own description and canonical link, when it has them, follow `</title>` too, after yours; a host that sets its own should remove `meta[name="description"]` and `link[rel="canonical"]` from the bundle.
 - The head names what made the page: `<meta name="generator" content="Maleficium …">`, with the version. An export replaces a folder that is not empty only when its `index.html` has that line and names no other generator, and then deletes everything in it. Export to a folder of its own, and copy it into your site from there.
@@ -230,7 +230,7 @@ An exported bundle is a static site. Upload the folder, or the one file, and let
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 - A folder's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title; a single file has none. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 
-A format bump never moves those anchors, changes the mode attribute, lets the reader's rules out of `<main>` or takes `<main>`'s box back from the host. The rest of the reader's markup and classes may change between format versions.
+A new version never moves those anchors, changes the mode attribute, lets the reader's rules out of `<main>` or takes `<main>`'s box back from the host. The rest of the reader's markup and classes may change between versions.
 
 ## Styling the reader
 
@@ -254,7 +254,9 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 
 It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
-The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Any CSS value works except a blank one or one with a backslash, `<`, `url(`, an unclosed quote or an unbalanced parenthesis or bracket, which is left out with a warning. Other rules style the page only. The PDF does not change.
+The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Other rules style the page only. The PDF does not change.
+
+A graphic or a poster sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 
