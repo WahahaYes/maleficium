@@ -45,13 +45,26 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     let old = vec![b'o'; 50_000];
     let new = vec![b'n'; 150_000];
 
-    // A save: the new text is cut off, the old one is in history.
+    // A save: the file gets its old text back, and saves again with room.
     std::fs::write(root.join("s.txt"), &old).unwrap();
     cap(100_000);
     let e = fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap_err();
-    assert!(e.ends_with("the text it held is in history"), "{e}");
-    assert_eq!(read("s.txt"), new[..100_000]);
+    assert!(e.ends_with("it holds its old text"), "{e}");
+    assert_eq!(read("s.txt"), old);
     assert_eq!(revisions("s.txt"), [old.as_slice()]);
+    // One that made the file leaves none.
+    assert!(fs::save(cx, &id, rel("n.txt"), &new, None).is_err());
+    assert!(!root.join("n.txt").exists());
+    // An old text too big for the disk and for history is said to be gone.
+    let big = vec![b'o'; 150_000];
+    cap(libc::RLIM_INFINITY);
+    std::fs::write(root.join("g.txt"), &big).unwrap();
+    cap(100_000);
+    let e = fs::save(cx, &id, rel("g.txt"), &new, Some(&big)).unwrap_err();
+    assert!(e.ends_with("its old text is gone"), "{e}");
+    cap(libc::RLIM_INFINITY);
+    fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap();
+    cap(100_000);
 
     // A replace: the file that fails and the one written before it are put
     // back.
@@ -69,7 +82,8 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     };
     let e = replace();
     assert!(
-        e.contains("b.tex") && e.ends_with("nothing replaced"),
+        e.contains("b.tex")
+            && e.ends_with("it holds its old text; the files before it are put back"),
         "{e}"
     );
     assert_eq!(read("a.tex"), b"x");
@@ -78,12 +92,20 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     // One too big to put back is named; its text is in history.
     cap(libc::RLIM_INFINITY);
     let held = format!("x{}", "b".repeat(150_000));
-    fs::save(cx, &id, rel("b.tex"), held.as_bytes(), None).unwrap();
+    fs::save(
+        cx,
+        &id,
+        rel("b.tex"),
+        held.as_bytes(),
+        Some(grows.as_bytes()),
+    )
+    .unwrap();
     cap(100_000);
     let e = replace();
     cap(libc::RLIM_INFINITY);
     assert!(
-        e.ends_with("could not put back b.tex, whose text is in history"),
+        e.contains("b.tex")
+            && e.ends_with("its text is in history; the files before it are put back"),
         "{e}"
     );
     assert_eq!(read("a.tex"), b"x");

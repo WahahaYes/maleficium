@@ -571,7 +571,14 @@ mod tests {
         // Let the watcher thread build its watch before the save lands.
         std::thread::sleep(Duration::from_millis(500));
         super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine", None).unwrap();
-        super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine 2", None).unwrap();
+        super::super::save(
+            cx,
+            &id,
+            Utf8UnixPath::new("b.tex"),
+            b"mine 2",
+            Some(b"mine"),
+        )
+        .unwrap();
         // Drain for longer than the batch window: an echo would arrive here.
         std::thread::sleep(Duration::from_millis(1200));
         let got = poll(cx, &id).unwrap();

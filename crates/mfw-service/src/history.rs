@@ -175,7 +175,7 @@ pub(crate) fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
 }
 
 /// The refusal to replace a file whose content history could not keep.
-pub(crate) fn not_kept(reason: RevisionSkipReason) -> String {
+fn not_kept(reason: RevisionSkipReason) -> String {
     format!(
         "the file there cannot be kept in history: {}",
         in_words(reason)
@@ -444,20 +444,6 @@ impl Store {
     }
 }
 
-/// Write a revision back to `abs`, snapshotting what is on disk first so the
-/// restore is itself undoable: refused when history cannot keep that. Returns
-/// the restored bytes.
-pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Result<Vec<u8>, String> {
-    let bytes = store.get(rel, rev).ok_or(UNAVAILABLE)?;
-    let kept = match std::fs::read(abs) {
-        Ok(current) => store.keep(rel, &current).map(|()| true).map_err(not_kept)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(format!("cannot read what the restore would replace: {e}")),
-    };
-    crate::fs::write_in_place(abs, &bytes, kept)?;
-    Ok(bytes)
-}
-
 // Session-root adapters: the project is named by its session root id, paths
 // are root-relative.
 
@@ -495,12 +481,19 @@ pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Ve
     bytes.ok_or_else(|| UNAVAILABLE.to_string())
 }
 
-/// [`restore_to`] for a session root.
+/// Write a revision back to its file, snapshotting what is on disk first so the
+/// restore is itself undoable: refused when history cannot keep that. Returns
+/// the restored bytes.
 pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
     let store = store_of(cx, root_id)?;
     let abs = super::resolve_write(cx, root_id, rel.as_str())?;
-    let bytes = restore_to(&store, rel.as_str(), rev, &abs)?;
-    super::watch::mark_written(cx, &abs, &bytes);
+    let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
+    let current = crate::fs::read_there(&abs)
+        .map_err(|e| format!("cannot read what the restore would replace: {e}"))?;
+    if let Some(current) = &current {
+        store.keep(rel.as_str(), current).map_err(not_kept)?;
+    }
+    crate::fs::write_over(cx, root_id, rel.as_str(), current.as_deref(), &bytes, true)?;
     Ok(bytes)
 }
 
@@ -696,31 +689,34 @@ mod tests {
 
     #[test]
     fn restore_snapshots_current_content_first() {
-        let (s, dir) = tmp_store("restore");
-        let abs = dir.join("main.tex");
+        let cx = &Core::default();
+        let dir = crate::test_scratch::dir("restore");
         std::fs::create_dir_all(&dir).unwrap();
+        let (_, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
+        let s = store_of(cx, &id).unwrap();
+        let abs = dir.join("main.tex");
+        let restore = |rev: &str| restore(cx, &id, Utf8UnixPath::new("main.tex"), rev);
         s.record("main.tex", b"old");
         std::fs::write(&abs, b"new unsaved-to-history").unwrap();
-        assert_eq!(restore_to(&s, "main.tex", "1", &abs).unwrap(), b"old");
+        assert_eq!(restore("1").unwrap(), b"old");
         assert_eq!(std::fs::read(&abs).unwrap(), b"old");
         let prior = &s.list("main.tex")[0];
         assert_eq!(
             s.get("main.tex", &prior.rev).unwrap(),
             b"new unsaved-to-history"
         );
-        assert!(restore_to(&s, "main.tex", "99", &abs).is_err());
+        assert!(restore("99").is_err());
         // Content history cannot keep is not overwritten.
         let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
         std::fs::write(&abs, &big).unwrap();
-        let err = restore_to(&s, "main.tex", "1", &abs).unwrap_err();
+        let err = restore("1").unwrap_err();
         assert!(err.contains("over 2 MB"), "{err}");
         assert_eq!(std::fs::read(&abs).unwrap(), big);
     }
 
     #[test]
-    fn batch_records_prior_content_and_restores_every_file() {
-        let (s, dir) = tmp_store("batch");
-        std::fs::create_dir_all(&dir).unwrap();
+    fn batch_records_prior_content() {
+        let (s, _) = tmp_store("batch");
         s.record("a.tex", b"a0");
         let files = vec![
             ("a.tex".to_string(), b"a0".to_vec()),
@@ -734,13 +730,6 @@ mod tests {
             "unchanged content reuses the latest revision"
         );
         assert_eq!(s.list("b.tex")[0].batch.as_deref(), Some(id.as_str()));
-        for f in &members {
-            let abs = dir.join(f.rel.as_str());
-            std::fs::write(&abs, b"replaced").unwrap();
-            restore_to(&s, f.rel.as_str(), &f.rev, &abs).unwrap();
-        }
-        assert_eq!(std::fs::read(dir.join("a.tex")).unwrap(), b"a0");
-        assert_eq!(std::fs::read(dir.join("b.tex")).unwrap(), b"b0");
     }
 
     #[test]

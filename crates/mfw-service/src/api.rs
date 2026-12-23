@@ -73,7 +73,7 @@ params! {
         rel: Rel,
         text: String,
         /// The text the caller last read: the save is refused when the disk
-        /// holds something else.
+        /// holds something else. Without it the save only creates a file.
         base: Option<String>,
     },
     FileRenameParams { root_id: String, old_rel: Rel, new_rel: Rel },
