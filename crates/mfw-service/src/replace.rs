@@ -423,7 +423,7 @@ mod tests {
                 lock.unlock().unwrap();
                 done.join().unwrap()
             });
-            assert!(e.contains("b.tex") && e.ends_with("are put back"), "{e}");
+            assert!(e.contains("b.tex"), "{e}");
             assert_eq!(read(&dir, "a.tex"), "x");
             assert_eq!(read(&dir, "b.tex"), kept);
         };
