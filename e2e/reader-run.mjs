@@ -20,12 +20,6 @@
 // make test-papers exports the bundles (tests/papers.rs) and calls this with them. Needs a
 // browser for playwright-core (npx playwright-core install firefox chromium webkit).
 //
-// With --video-single and --video-folder it plays fig-clip, a youtube@1
-// widget, in each profile, the provider answered by a stub: nothing is
-// requested before the click, and after it the page frames the player over
-// the widget; it moves, closes, and refuses a provider the runtime does not
-// declare.
-//
 // With --folders it reads the folders paper's exports in dark mode, the folder
 // one from file:// too, and its Article tab page (see "folder widgets").
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -36,7 +30,6 @@ import {
   arg,
   check,
   cspContext,
-  engineName,
   finish,
   launch,
   manifestOf,
@@ -46,21 +39,12 @@ import {
 } from './browser.mjs';
 
 const singleFile = arg('--single');
-const customProof = arg('--custom-proof');
-const kitSingle = arg('--kit-single');
-const kitFolder = arg('--kit-folder');
-const extendsProof = arg('--extends-proof');
-const videoSingle = arg('--video-single');
-const videoFolder = arg('--video-folder');
 const folderDir = arg('--folder');
 const foldersDir = arg('--folders');
 const articleFile = arg('--article');
-// Headless Firefox refuses WebGL on a software renderer (Mesa llvmpipe on a
-// GPU-less CI runner), which leaves the model widget in error; force it on.
 const browser = await launch(
   'e2e/reader-run.mjs --single <file.html> --folder <dir> --article <file.html>',
   ['--single', '--folder', '--article'],
-  engineName === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true } } : {},
 );
 
 const MIME = {
@@ -188,21 +172,6 @@ const liveAll = (page, ids) =>
     return mine.length === ids.length && mine.every(([, f]) => f.live) ? s : null;
   });
 
-// The page's state once every widget is live or poster-only, else null.
-const settledOrPoster = (page) =>
-  until(async () => {
-    const s = await inspect(page);
-    return s.frames.length > 0 && s.frames.every((f) => f.live || f.state === 'poster-only')
-      ? s
-      : null;
-  });
-
-// A paper's single-file and folder exports, as [label, served root, index file].
-const bothWays = (single, folder) => [
-  ['single-file', join(single, '..'), single],
-  ['folder', folder, join(folder, 'index.html')],
-];
-
 // The first frame of the page where `probe` holds.
 async function frameOf(page, probe) {
   for (const f of page.frames()) {
@@ -239,53 +208,21 @@ const overRect = (fig) =>
     const b = figure.querySelector('.frame iframe:not(.m-over)').getBoundingClientRect();
     return [a.x - b.x, a.y - b.y, a.width, a.height];
   });
+// Clicks the middle of `spot` with the mouse. The reader scrolls smoothly: the
+// point is taken once the spot is still.
+const clickOn = async (page, spot) => {
+  await spot.scrollIntoViewIfNeeded();
+  let box = null;
+  await until(async () => {
+    const last = box?.y;
+    box = await spot.boundingBox();
+    return box.y === last;
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
 const isRect = (rect, want) => !!rect && rect.every((v, i) => Math.abs(v - want[i]) < 1);
 
 // What a loaded reader looks like, read from its live DOM.
-// A chart widget's hover tooltip (`#tip`): whether the page has one, whether
-// hovering its marks shows it, and its text.
-async function chartTip(page) {
-  let found = false;
-  let shown = false;
-  let text = '';
-  for (const fr of page.frames()) {
-    let has = false;
-    try {
-      has = (await fr.locator('#tip').count()) > 0;
-    } catch {
-      continue;
-    }
-    if (!has) continue;
-    found = true;
-    // The chart renders SVG marks (createView(..., 'svg')); Vega only
-    // tooltips over actual marks, so sweep a grid across the svg rather
-    // than hovering its possibly-empty centre.
-    try {
-      const svg = fr.locator('#chart svg');
-      const bb = await svg.boundingBox();
-      if (bb) {
-        for (const fx of [0.2, 0.4, 0.5, 0.6, 0.8]) {
-          for (const fy of [0.25, 0.4, 0.55, 0.7]) {
-            await svg.hover({
-              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * fy) },
-              timeout: 5000,
-            });
-            await page.waitForTimeout(250);
-            text = (await fr.locator('#tip').textContent()) ?? '';
-            shown = !(await fr.locator('#tip[hidden]').count()) && text.trim().length > 0;
-            if (shown) break;
-          }
-          if (shown) break;
-        }
-      }
-    } catch {
-      /* detached mid-hover; shown stays false with the evidence below */
-    }
-    break;
-  }
-  return { found, shown, text };
-}
-
 const inspect = (page) =>
   page.evaluate(() => {
     const figs = [...document.querySelectorAll('figure[data-widget]')];
@@ -685,15 +622,7 @@ await fH.ctx.close();
     await page.locator('figure[data-widget="fig-above"] iframe').elementHandle()
   ).contentFrame();
   const mark = sheet.locator('#mark');
-  await mark.scrollIntoViewIfNeeded();
-  // The reader scrolls smoothly: the point is taken once the widget is still.
-  let box = null;
-  await until(async () => {
-    const last = box?.y;
-    box = await mark.boundingBox();
-    return box.y === last;
-  });
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await clickOn(page, mark);
   const clicked = await until(async () => (await mark.textContent()) === 'A clicked', 5000);
   check('a mouse click on a live widget reaches it', !!clicked, await mark.textContent());
   // The colour the widget drew, and its theme's.
@@ -748,365 +677,6 @@ await fH.ctx.close();
     JSON.stringify(printed),
   );
   await ctx.close();
-}
-
-// ---- custom runtimes: one live widget, one fallback poster ----
-// --custom-proof points at the runtime paper's single-file bundle
-// (tests/papers.rs exports it): heatmap@1 installed and live, stl-viewer@1
-// missing and poster-only.
-if (customProof) {
-  const proofManifest = manifestOf(readFileSync(customProof, 'utf8'));
-  check(
-    'custom proof: the manifest carries the installed runtime entry, flagged a package',
-    !!proofManifest.runtimes?.['heatmap@1']?.digest &&
-      proofManifest.runtimes['heatmap@1'].license === 'MIT-0' &&
-      proofManifest.runtimes['heatmap@1'].builtin === false,
-    Object.keys(proofManifest.runtimes ?? {}).join(','),
-  );
-  check(
-    'custom proof: format 2 lists the built-ins it runs, flagged built-in',
-    proofManifest.formatVersion === 2 &&
-      proofManifest.widgets
-        .filter((w) => w.type !== 'custom')
-        .every((w) => proofManifest.runtimes?.[w.runtime]?.builtin === true),
-    JSON.stringify(proofManifest.runtimes ?? {}).slice(0, 300),
-  );
-  const proof = await host(join(customProof, '..'), customProof);
-  const { ctx, page } = await opened(`${proof.origin}/`);
-  const heatW = proofManifest.widgets.find((w) => w.runtime === 'heatmap@1') ?? {};
-  const stlW = proofManifest.widgets.find((w) => w.runtime === 'stl-viewer@1') ?? {};
-  const heatId = heatW.id;
-  const stlId = stlW.id;
-  check(
-    'custom proof: the manifest names the live and the missing runtimes',
-    !!heatId && !!stlId,
-    proofManifest.widgets.map((w) => `${w.id}:${w.runtime ?? w.type}`).join(','),
-  );
-  const c = await settledOrPoster(page);
-  check('custom proof: the page settles with every widget live or poster-only', !!c);
-  const st = await page.evaluate(
-    ([h, s]) => {
-      const fig = (id) => document.querySelector(`figure[data-widget="${id}"]`);
-      const heat = fig(h);
-      const stl = fig(s);
-      return {
-        heatLive: heat?.classList.contains('live') ?? null,
-        heatSandbox: heat?.querySelector(':scope iframe')?.getAttribute('sandbox') ?? null,
-        heatPosterShown:
-          heat == null ? null : getComputedStyle(heat.querySelector('.poster')).display !== 'none',
-        stlState: stl?.dataset.state ?? null,
-        stlNote: stl?.querySelector('.m-widget-note')?.textContent?.trim() ?? null,
-      };
-    },
-    [heatId, stlId],
-  );
-  check(
-    'custom proof: the installed runtime mounts live in the widget sandbox',
-    st.heatLive === true && st.heatSandbox === SANDBOX && st.heatPosterShown === false,
-    JSON.stringify(st),
-  );
-  check(
-    'custom proof: the missing runtime stays poster-only with its note',
-    st.stlState === 'poster-only' &&
-      (stlW.runtime == null ||
-        (st.stlNote?.includes(stlW.runtime) && st.stlNote?.includes('not installed'))),
-    JSON.stringify(st),
-  );
-  check(
-    'custom proof: no CSP violation',
-    (await violations(page)).length === 0,
-    JSON.stringify(await violations(page)),
-  );
-  await ctx.close();
-}
-
-// ---- kit delivery: modules spliced into each widget at mount ----
-// --kit-single and --kit-folder point at the kit paper exported
-// both ways (tests/papers.rs): two custom widgets whose runtimes list kit
-// modules (controls and axes; axes and tooltip), where axes reads scales,
-// and the built-ins on theirs (table@1 on table, model@1 on scene3d,
-// video@1 on layout). The bundle stores each module of the kit this build
-// embeds once (embed-runtime/built/kit's bytes); at mount the reader
-// splices each widget's modules, dependencies first, as inline classic
-// scripts ahead of the widget's own, in the folder too (which then mounts
-// from a fetched document), with no CSP violation, and axes draws ticks
-// through the scales spliced before it.
-const kitExpected = {
-  'fig-chart': ['controls', 'scales', 'axes'],
-  'fig-demo': ['scales', 'axes', 'tooltip'],
-  'tab-results': ['table'],
-  'fig-mesh': ['scene3d'],
-  'fig-clip': ['layout'],
-};
-const kitModules = ['axes', 'controls', 'layout', 'scales', 'scene3d', 'table', 'tooltip'];
-const builtKit = new URL('../embed-runtime/built/kit/', import.meta.url);
-if (kitSingle && kitFolder) {
-  const [proof, single, folder] = ['kit', kitSingle, kitFolder];
-  const html = readFileSync(single, 'utf8');
-  const island = JSON.parse(
-    /<script type="application\/json" id="mfw-kit">(.*?)<\/script>/s.exec(html)?.[1] ?? '{}',
-  );
-  const once = kitModules.map((n) => {
-    const src = readFileSync(new URL(`${n}.js`, builtKit), 'utf8');
-    const stored = readFileSync(join(folder, 'kit', `${n}.js`), 'utf8');
-    return [n, island[n] === src, html.split(`this.mkit.${n}=`).length - 1, stored === src];
-  });
-  check(
-    `${proof}: the single file holds each built module once`,
-    Object.keys(island).sort().join() === kitModules.join() &&
-      once.every(([, same, count]) => same && count === 1),
-    JSON.stringify(once),
-  );
-  check(
-    `${proof}: the folder stores each built module as its own file`,
-    once.every(([, , , same]) => same),
-    JSON.stringify(once),
-  );
-  for (const [label, root, file] of bothWays(single, folder)) {
-    const kit = await host(root, file);
-    const { ctx, page } = await opened(`${kit.origin}/`);
-    const settled = await liveAll(page, Object.keys(kitExpected));
-    check(
-      `${proof} ${label}: every kit widget reaches live`,
-      !!settled,
-      JSON.stringify(settled?.frames),
-    );
-    const spliced = [];
-    for (const f of page.frames()) {
-      const got = await f
-        .evaluate(() => {
-          if (typeof mkit === 'undefined') return null;
-          let ticks = null;
-          if (mkit.axes?.axisTicks && mkit.scales?.linear) {
-            try {
-              const scale = mkit.scales.linear({ domain: [0, 10], range: [0, 100] });
-              ticks = mkit.axes.axisTicks(scale, 3).map((t) => t.text);
-            } catch (e) {
-              ticks = String(e);
-            }
-          }
-          return {
-            mkit: Object.keys(mkit),
-            exports: Object.fromEntries(
-              Object.entries(mkit).map(([k, v]) => [k, Object.keys(v).length]),
-            ),
-            ticks,
-            scripts: [...document.scripts].map((x) => x.textContent.slice(0, 30)),
-          };
-        })
-        .catch(() => null);
-      if (got) spliced.push(got);
-    }
-    const names = spliced.map((g) => g.mkit.join(',')).sort();
-    check(
-      `${proof} ${label}: each widget runs its modules in dependency order`,
-      JSON.stringify(names) ===
-        JSON.stringify(
-          Object.values(kitExpected)
-            .map((m) => m.join(','))
-            .sort(),
-        ),
-      JSON.stringify(names),
-    );
-    check(
-      `${proof} ${label}: every spliced module exports its api`,
-      spliced.every((g) => Object.values(g.exports).every((n) => n > 0)),
-      JSON.stringify(spliced.map((g) => g.exports)),
-    );
-    check(
-      `${proof} ${label}: axes draws ticks through the spliced scales`,
-      spliced.every(
-        (g) => !g.mkit.includes('axes') || (Array.isArray(g.ticks) && g.ticks.length > 1),
-      ),
-      JSON.stringify(spliced.map((g) => g.ticks)),
-    );
-    check(
-      `${proof} ${label}: the modules come before the widget's own scripts`,
-      spliced.every((g) => g.scripts.slice(0, g.mkit.length).every((t) => t.includes('this.mkit'))),
-      JSON.stringify(spliced.map((g) => g.scripts)),
-    );
-    const csp = await violations(page);
-    check(`${proof} ${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    if (label === 'folder') {
-      const kitRequests = kit.requests.filter((r) => r.startsWith('/kit/'));
-      check(
-        `${proof} folder: only the modules the widgets list are fetched`,
-        [...new Set(kitRequests)].sort().join() === kitModules.map((n) => `/kit/${n}.js`).join(),
-        kitRequests.join(','),
-      );
-    }
-    await ctx.close();
-    kit.server.close();
-  }
-}
-
-// ---- video: a runtime asks the page to frame its player ----
-// --video-single and --video-folder are the video paper exported both ways
-// (tests/papers.rs): fig-clip runs youtube@1. The provider is a
-// stub that records each request; its page marks itself so the cell can see
-// it ran in the frame the page made.
-if (videoSingle && videoFolder) {
-  const PLAYER = 'https://www.youtube-nocookie.com/embed/ANOevQ_9mPg?autoplay=1&rel=0';
-  for (const [profile, root, index] of bothWays(videoSingle, videoFolder)) {
-    const label = `video ${profile}`;
-    const site = await host(root, index);
-    const ctx = await browser.newContext();
-    const provider = [];
-    const elsewhere = [];
-    await ctx.route('**/*', (route) => {
-      const url = route.request().url();
-      if (url.startsWith('https://www.youtube-nocookie.com/')) {
-        provider.push(url);
-        return route.fulfill({
-          contentType: 'text/html',
-          body: '<!doctype html><title>stub</title><script>document.title = "stub ran"</script>',
-        });
-      }
-      // about:, blob: and data: are the page's own, never a network load.
-      if (!url.startsWith(site.origin) && !/^(about|blob|data):/.test(url)) elsewhere.push(url);
-      return route.continue();
-    });
-    await ctx.addInitScript(() => {
-      window.__csp = [];
-      document.addEventListener('securitypolicyviolation', (e) => {
-        if (e.blockedURI.endsWith('/favicon.ico')) return;
-        window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-      });
-    });
-    const page = await ctx.newPage();
-    await page.goto(`${site.origin}/`);
-    await scrollThrough(page);
-    const fig = page.locator('figure[data-widget="fig-clip"]');
-    await until(async () => (await fig.getAttribute('data-state')) === 'ready' || null);
-    const runtime = await until(async () => {
-      for (const f of page.frames()) if (await f.$('#play').catch(() => null)) return f;
-      return null;
-    });
-    check(
-      `${label}: the widget shows its play button and no player before a click`,
-      (await runtime.locator('#play').isVisible()) &&
-        (await fig.locator('iframe.m-over').count()) === 0 &&
-        provider.length === 0,
-      provider.join(' '),
-    );
-    await runtime.locator('#play').click();
-    const frame = await until(
-      async () =>
-        page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
-    );
-    const at = await overRect(fig);
-    const whole = await fig
-      .locator('.frame iframe:not(.m-over)')
-      .evaluate((f) => [0, 0, f.getBoundingClientRect().width, f.getBoundingClientRect().height]);
-    const attrs = await fig.locator('iframe.m-over').evaluate((f) => ({
-      src: f.getAttribute('src'),
-      sandbox: f.getAttribute('sandbox'),
-      referrer: f.getAttribute('referrerpolicy'),
-      focused: document.activeElement === f,
-    }));
-    check(
-      `${label}: the click frames the player over the whole widget, focused`,
-      isRect(at, whole) &&
-        attrs.src === PLAYER &&
-        attrs.focused &&
-        attrs.sandbox === 'allow-scripts allow-same-origin allow-popups allow-presentation' &&
-        attrs.referrer === 'strict-origin-when-cross-origin',
-      JSON.stringify({ at, whole, attrs }),
-    );
-    check(
-      `${label}: the provider page loads and runs in that frame`,
-      !!frame &&
-        provider.length === 1 &&
-        (await until(async () => (await frame.title()) === 'stub ran' || null, 10_000)) === true,
-      provider.join(' '),
-    );
-    // The bridge itself, from inside the widget: move, close, and a
-    // provider the runtime does not declare.
-    const ask = (msg) =>
-      runtime.evaluate(
-        (m) =>
-          new Promise((done) => {
-            const on = (e) => {
-              if (e.data && e.data.type === 'player') {
-                removeEventListener('message', on);
-                done(e.data.state);
-              }
-            };
-            addEventListener('message', on);
-            parent.postMessage({ mfw: 1, ...m }, '*');
-            setTimeout(() => done('no answer'), 3000);
-          }),
-        msg,
-      );
-    await runtime.evaluate(() =>
-      parent.postMessage({ mfw: 1, type: 'player-move', rect: [10, 20, 100, 50] }, '*'),
-    );
-    const moved = await until(async () => {
-      const rect = await overRect(fig);
-      return isRect(rect, [10, 20, 100, 50]) ? rect : null;
-    }, 5_000);
-    check(`${label}: player-move places the player again`, !!moved, JSON.stringify(moved));
-    const closed = await ask({ type: 'player-close' });
-    check(
-      `${label}: player-close removes it and answers closed`,
-      closed === 'closed' && (await fig.locator('iframe.m-over').count()) === 0,
-      closed,
-    );
-    const refused = await ask({
-      type: 'player-open',
-      provider: 'vimeo',
-      video: '76979871',
-      rect: [0, 0, 100, 50],
-    });
-    const badId = await ask({
-      type: 'player-open',
-      provider: 'youtube',
-      video: 'x"><script>',
-      rect: [0, 0, 100, 50],
-    });
-    check(
-      `${label}: an undeclared provider and a bad id are refused`,
-      refused === 'refused' &&
-        badId === 'refused' &&
-        (await fig.locator('iframe.m-over').count()) === 0,
-      `${refused} ${badId}`,
-    );
-    check(
-      `${label}: nothing is requested beyond the bundle and the provider`,
-      elsewhere.length === 0,
-      elsewhere.join(' '),
-    );
-    const csp = await page.evaluate(() => window.__csp);
-    check(`${label}: no CSP violation`, csp.length === 0, JSON.stringify(csp));
-    await ctx.close();
-    site.server.close();
-  }
-} else if (videoSingle || videoFolder) {
-  check('video cells need --video-single and --video-folder together', false);
-}
-
-// ---- extends: chart@1 with its tooltip replaced ----
-// --extends-proof is the extends paper's single-file bundle
-// (tests/papers.rs), whose chart runs chart-tip@1: chart@1's
-// files and manifest with its own tooltip.js on top. The chart draws as
-// chart@1 does, and hovering a mark shows the extender's tooltip.
-if (extendsProof) {
-  const site = await host(join(extendsProof, '..'), extendsProof);
-  const { ctx, page } = await opened(`${site.origin}/`);
-  check(
-    'extends: the chart extending chart@1 reaches live',
-    !!(await liveAll(page, ['fig-chart'])),
-  );
-  const { found, shown, text } = await chartTip(page);
-  check(
-    "extends: hovering a mark shows the extender's tooltip, not chart@1's",
-    found && shown && text.startsWith('Point: '),
-    JSON.stringify(text.slice(0, 120)),
-  );
-  const csp = await violations(page);
-  check('extends: no CSP violation', csp.length === 0, JSON.stringify(csp));
-  await ctx.close();
-  site.server.close();
 }
 
 // ---- scripts off: the posters and captions stay ----
@@ -1381,18 +951,36 @@ if (foldersDir) {
     await fig.scrollIntoViewIfNeeded();
     const over = fig.locator('iframe.m-over');
     const gone = () => until(async () => (await over.count()) === 0, 5000);
-    // Opens `url` and says the origin its page gave.
-    const originOf = async (url) => {
-      const state = await open(frames.one, url);
-      if (state !== 'open') return state;
-      return until(() => page.evaluate((from) => window.__origins[from], url), 10_000);
-    };
-    const first = await originOf(PLAYER);
+    // The widget asks on a click, as a play button does.
+    await frames.one.evaluate(
+      (m) => addEventListener('click', () => parent.postMessage(m, '*'), { once: true }),
+      { mfw: 1, type: 'embed-open', url: PLAYER, rect: FULL },
+    );
+    await clickOn(page, frames.one.locator('#mark'));
+    const first = await until(
+      () => page.evaluate((from) => window.__origins[from], PLAYER),
+      10_000,
+    );
     const at = await overRect(fig);
     check(
       `folders ${label}: a page opens over the widget where it asked, with its own origin`,
       first === 'https://player.example' && isRect(at, FULL),
       JSON.stringify([first, at]),
+    );
+    const framed = await page.evaluate(() => {
+      const over = document.querySelector('iframe.m-over');
+      return {
+        focused: !!over && document.activeElement === over,
+        sandbox: over?.getAttribute('sandbox'),
+        referrer: over?.getAttribute('referrerpolicy'),
+      };
+    });
+    check(
+      `folders ${label}: a page opened by a click has the keyboard, its sandbox and its referrer policy`,
+      framed.focused &&
+        framed.sandbox === `${SANDBOX} allow-same-origin allow-presentation` &&
+        framed.referrer === 'strict-origin-when-cross-origin',
+      JSON.stringify(framed),
     );
     const move = (rect) =>
       frames.one.evaluate(
@@ -1549,6 +1137,10 @@ if (foldersDir) {
       (await one.evaluate(() => document.getElementById('label').textContent)) === LABELS.one,
     JSON.stringify([await notes(), states, arrived]),
   );
+  const wasm = await one.evaluate(() =>
+    WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => 'ran', String),
+  );
+  check('folders Article tab: a widget runs WebAssembly', wasm === 'ran', wasm);
   await ctx.close();
   tab.server.close();
 }

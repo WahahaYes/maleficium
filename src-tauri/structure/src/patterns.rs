@@ -175,25 +175,6 @@ patterns! {
     /// A module's `import` of a file beside it: `./`, `../` or `/`, not an
     /// address or a bare name.
     JS_FILE_IMPORT = r#"\b(?:from|import)\s*\(?\s*["']\.{0,2}/[^/]"#;
-
-    // Runtime manifests.
-
-    /// A runtime name: lowercase, 2 to 40 characters.
-    RUNTIME_NAME = r"^[a-z][a-z0-9-]{1,39}$";
-    /// `<name>@<major>`: (1) the name, (2) the major, 1 to 9999.
-    RUNTIME_REF = r"^([a-z][a-z0-9-]{1,39})@([1-9][0-9]{0,3})$";
-    /// A role: lowercase, up to 16 characters.
-    RUNTIME_ROLE = r"^[a-z][a-z0-9]{0,15}$";
-    /// A parameter key: lowercase, up to 24 characters.
-    RUNTIME_KEY = r"^[a-z][a-z0-9]{0,23}$";
-    /// A relative package path of plain segments.
-    PACKAGE_PATH = r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$";
-    /// A string parameter value: up to 200 characters, none of `|,{}#\%`.
-    STRING_VALUE = r"^[^|,{}#\\%]{0,200}$";
-    /// An integer parameter value: up to 15 digits.
-    INTEGER_VALUE = r"^-?(0|[1-9][0-9]{0,14})$";
-    /// A number parameter value: an integer, fraction and exponent.
-    NUMBER_VALUE = r"^-?(0|[1-9][0-9]{0,14})(\.[0-9]{1,15})?([eE][+-]?[0-9]{1,3})?$";
 }
 
 #[cfg(test)]

@@ -95,7 +95,7 @@ jobs:
               - 'package-lock.json'
               - '.github/workflows/**'
               - '.github/actions/**'
-            # What papers and e2e both read: the runtime, the CLI's crates,
+            # What papers and e2e both read: embed-runtime, the CLI's crates,
             # the pins, the engine fetch and their own jobs.
             cli: &cli
               - 'embed-runtime/**'
@@ -128,7 +128,6 @@ jobs:
               - 'e2e/mcp_client.py'
               - 'e2e/browser.mjs'
               - 'e2e/reader-run.mjs'
-              - 'e2e/wasm-cells.mjs'
               - 'e2e/article-run.mjs'
               - 'e2e/article-frame-run.mjs'
             # scripts/ci-e2e.sh and its suite.

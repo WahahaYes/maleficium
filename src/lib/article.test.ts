@@ -32,15 +32,12 @@ describe('figure state gate', () => {
     widgetId: 'fig-mesh',
     state,
   });
-  it.each(['ready', 'error', 'poster-only'])(
-    'reads the %s state from the frame at origin null',
-    (state) => {
-      expect(articleWidgetState(good(state), 'null', frame, frame)).toEqual({
-        widgetId: 'fig-mesh',
-        state,
-      });
-    },
-  );
+  it.each(['ready', 'poster-only'])('reads the %s state from the frame at origin null', (state) => {
+    expect(articleWidgetState(good(state), 'null', frame, frame)).toEqual({
+      widgetId: 'fig-mesh',
+      state,
+    });
+  });
   it.each([
     ['foreign source', [good(), 'null', { __other: true }, frame]],
     ['no source', [good(), 'null', null, frame]],

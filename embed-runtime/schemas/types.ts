@@ -1,73 +1,18 @@
 // Generated from src-tauri/core (maleficium-core). Do not edit: change the Rust types, then run MALEFICIUM_WRITE_TS=1 cargo test
 
-export type AssetRecord = { "mode": "bundled", path: string, sha256: string, bytes: number, mime: string, source: string, } | { "mode": "inline", sha256: string, bytes: number, mime: string, source: string, } | { "mode": "remote", url: string, sha256: string, bytes: number, mime: string, source: string, };
-
 export type Author = { name: string, affiliations?: Array<string>, };
-
-export type BoundParam = { value: string | number | boolean, 
-/**
- * Whether this widget owns the param and may set it.
- */
-writable: boolean, type: OptionType, minimum?: number, maximum?: number, step?: number, enum?: Array<string>, };
-
-export type BoundSelection = { kind: SelectionKind, value: (string | number)[] | null, };
-
-export type BridgeInit = { type: InitType, protocol: 1 | 2, widgetId: string, runtime: string, alt: string, 
-/**
- * The runtime's options, typed and defaulted.
- */
-options: Record<string, unknown>, theme: InitTheme, 
-/**
- * Each source by role.
- */
-sources: { [key in string]: SourceMeta }, 
-/**
- * Protocol 2: the document params the widget binds, by local name.
- */
-params?: { [key in string]: BoundParam }, 
-/**
- * Protocol 2: the document selections the widget binds, by local name.
- */
-selections?: { [key in string]: BoundSelection }, };
 
 export type BundleManifest = { format: Format, formatVersion: 2, generator: Generator, source: Source, profile: BundleProfile, paper: Paper, pdf: Pdf, theme: ThemeRecord, 
 /**
  * In document order.
  */
-widgets: Array<WidgetRecord>, 
-/**
- * The video players the reader frames when a widget asks.
- */
-players?: Array<Player>, 
-/**
- * Every runtime a live widget runs, by ref (`<name>@<major>`), built-in
- * or custom.
- */
-runtimes?: { [key in string]: RuntimeRecord }, 
-/**
- * The kit modules the widgets run, stored once each.
- */
-kit?: KitRecord, 
-/**
- * Every source, by key.
- */
-assets: { [key in string]: AssetRecord }, };
+widgets: Array<WidgetRecord>, };
 
 export type BundleProfile = "folder" | "single-file";
-
-export type Capabilities = { 
-/**
- * The video players the runtime may ask the reader to frame over it
- * (the bridge's `play`): a widget frame has no origin, so a player
- * can only be made by the reader page.
- */
-players?: Array<Player>, };
 
 export type ColorMode = "light" | "dark";
 
 export type Contents = "left" | "margin" | "top" | "inline" | "off";
-
-export type FallbackCause = "runtime-missing" | "runtime-invalid";
 
 export type Format = "maleficium-paper-bundle";
 
@@ -75,30 +20,7 @@ export type Generator = { name: GeneratorName, version: string, };
 
 export type GeneratorName = "maleficium";
 
-export type InitTheme = { mode: ColorMode, tokens: { [key in string]: string }, };
-
-export type InitType = "init";
-
-export type KitModuleRecord = { sha256: string, bytes: number, 
-/**
- * The kit modules this one reads, spliced before it.
- */
-deps: Array<string>, 
-/**
- * `kit/<name>.js` in a folder bundle; absent in a single file, whose
- * page holds the script.
- */
-path?: string, };
-
-export type KitRecord = { 
-/**
- * `m-kit@<major>`.
- */
-version: string, modules: { [key in string]: KitModuleRecord }, };
-
 export type Measure = "narrow" | "default" | "wide" | "full";
-
-export type OptionType = "string" | "number" | "integer" | "boolean";
 
 export type Paper = { title: string, authors: Array<Author>, abstract?: string, reader: ReaderRecord, };
 
@@ -112,25 +34,7 @@ path: string | null, sha256: string, bytes: number, pages: number, };
 
 export type PdfLink = "off" | "top" | "end";
 
-export type Player = "youtube" | "vimeo";
-
 export type ReaderRecord = { contents: Contents, measure: Measure, pdfLink: PdfLink, };
-
-export type RuntimeRecord = { name: string, version: string, 
-/**
- * True for a runtime the app embeds, false for a project's package.
- */
-builtin: boolean, 
-/**
- * A package's content digest, or a built-in's host document hash.
- */
-digest: string, 
-/**
- * The licence the runtime names, free text.
- */
-license?: string, capabilities: Capabilities, };
-
-export type SelectionKind = "keys" | "interval";
 
 export type Source = { 
 /**
@@ -142,43 +46,19 @@ export type Source = {
  */
 digest: string, };
 
-export type SourceMeta = { name: string, mime: string, sha256: string, };
-
 export type ThemeRecord = { id: string, contractVersion: number, };
 
 export type WidgetRecord = { id: string, 
 /**
- * `folder`, `custom`, or the name of the built-in runtime that runs it.
+ * Its folder, from the project root. The page is `<folder>/index.html`, a
+ * file of a folder bundle and a document of a single file.
  */
-type: string, 
+folder: string, 
 /**
- * A folder widget's folder, from the project root. Its page is
- * `<folder>/index.html`, a file of a folder bundle and a document of a
- * single file.
- */
-folder?: string, 
-/**
- * A folder widget's options, percent-encoded as `name=value&...`: the
- * fragment of its page's address.
+ * Its options, percent-encoded as `name=value&...`: the fragment of its
+ * page's address.
  */
 fragment?: string, 
-/**
- * The runtime's ref, listed in `runtimes` when the widget is live.
- */
-runtime?: string, 
-/**
- * Why a custom widget exports as its poster only; absent when live.
- */
-fallback?: FallbackCause, 
-/**
- * `widgets/<id>/index.html` in a folder bundle, when a runtime runs it.
- */
-entry?: string, 
-/**
- * The kit modules spliced into its document at mount, dependencies
- * first.
- */
-kit?: Array<string>, 
 /**
  * The LaTeX `\label` of the enclosing float.
  */
@@ -190,13 +70,4 @@ figure?: string,
 /**
  * The text alternative, empty when the author gave none.
  */
-alt: string, 
-/**
- * The runtime's inputs by role: asset keys.
- */
-sources: { [key in string]: string }, 
-/**
- * The runtime's options, typed and defaulted; absent when the widget
- * falls back.
- */
-options?: Record<string, unknown>, };
+alt: string, };

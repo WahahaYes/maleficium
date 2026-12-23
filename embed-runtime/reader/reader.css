@@ -110,12 +110,12 @@ body.m-reader {
 }
 /* On screen the live widget takes its poster's place; print keeps the poster. */
 @media screen {
-  .m-reader :where(main) figure.live:not([data-state='poster-only']) .poster {
+  .m-reader :where(main) figure.live .poster {
     display: none;
   }
 }
-/* A page or player the reader frames over a widget, at the rect the widget
-  asked for (reader.js, embed-open and player-open). */
+/* A page the reader frames over a widget, at the rect the widget asked for
+  (reader.js, embed-open). */
 .m-reader :where(main) .frame iframe.m-over {
   inset: auto;
   opacity: 1;
@@ -127,22 +127,7 @@ body.m-reader {
   margin-top: var(--m-space-2);
   font-size: var(--m-size-small);
 }
-.m-reader :where(main) figure[data-state='error'] iframe {
-  opacity: 0;
-  pointer-events: none;
-}
-.m-reader :where(main) figure[data-state='error']::after {
-  content: 'The interactive view failed.';
-  display: block;
-  margin-top: var(--m-space-2);
-  font-size: var(--m-size-small);
-  color: var(--m-color-muted);
-}
-/* A widget this copy cannot run (a custom runtime left out, or one this
-  reader does not know) keeps its poster, with a short note why. */
-.m-reader :where(main) figure[data-state='poster-only'] iframe {
-  display: none;
-}
+/* One line under a widget's figure (reader.js, note). */
 .m-reader .m-widget-note {
   margin: var(--m-space-1) 0 0;
   font-size: var(--m-size-small);
@@ -880,18 +865,6 @@ body.m-reader {
 }
 .m-reader .m-widget:empty::before {
   content: 'Interactive figure';
-}
-.m-reader .m-widget-model:empty::before {
-  content: 'Interactive 3D model';
-}
-.m-reader .m-widget-video:empty::before {
-  content: 'Video';
-}
-.m-reader .m-widget-table:empty::before {
-  content: 'Interactive table';
-}
-.m-reader .m-widget-chart:empty::before {
-  content: 'Interactive chart';
 }
 
 /* The PDF download link (\maleficiumpdflink): under the title, or ending the

@@ -28,10 +28,10 @@
 //!
 //! - `a href`: `#fragment`, `http:` or `https:` only;
 //! - `img src`: a base64 `data:image/...` URI of a raster or SVG type, or a
-//!   bundle-relative `figures/NAME` or `assets/NAME`;
+//!   bundle-relative `figures/NAME`;
 //! - `id`: never one the page itself owns ([`reserved_id`]), so the article
 //!   cannot shadow the reader's own elements;
-//! - the mount unit: `data-widget`, `data-type` and the one `style` the page
+//! - the mount unit: `data-widget` and the one `style` the page
 //!   needs (`--ar:W / H`, then the author's width as `; --fw:0.NNN`)
 //!   are kept only on a `figure` whose `data-widget`
 //!   names a widget of this export, at most once per widget.
@@ -213,7 +213,7 @@ pub const ELEMENT_ATTRS: &[(&str, &[&str])] = &[
     ("col", &["span"]),
     ("colgroup", &["span"]),
     ("details", &["open"]),
-    ("figure", &["data-widget", "data-type", "style"]),
+    ("figure", &["data-widget", "style"]),
     ("img", &["alt", "height", "src", "width"]),
     ("li", &["value"]),
     ("ol", &["reversed", "start", "type"]),
@@ -393,8 +393,7 @@ fn kept_attrs(
     // A mount unit: a figure naming one of this export's widgets, once.
     let mount = name == "figure"
         && ns == HTML_NS
-        && get("data-widget").is_some_and(|id| mounts.contains(id) && !mounted.contains(id))
-        && get("data-type").is_some_and(|t| crate::widgets::WidgetType::parse(t).is_some());
+        && get("data-widget").is_some_and(|id| mounts.contains(id) && !mounted.contains(id));
     if mount && let Some(id) = get("data-widget") {
         mounted.insert(id.to_string());
     }
@@ -411,7 +410,7 @@ fn kept_attrs(
             (_, "id") => !reserved_id(value),
             ("a", "href") => safe_href(value),
             ("img", "src") => safe_src(value),
-            ("figure", "data-widget" | "data-type") => mount,
+            ("figure", "data-widget") => mount,
             ("figure", "style") => mount && aspect_style(value),
             _ => true,
         };
@@ -460,10 +459,7 @@ fn safe_src(raw: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
     }
-    let Some(name) = url
-        .strip_prefix("figures/")
-        .or_else(|| url.strip_prefix("assets/"))
-    else {
+    let Some(name) = url.strip_prefix("figures/") else {
         return false;
     };
     !name.is_empty()

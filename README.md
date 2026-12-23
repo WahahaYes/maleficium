@@ -60,13 +60,13 @@ xattr -dr com.apple.quarantine /Applications/Maleficium.app
 
 ## Interactive papers
 
-Your paper still compiles to a normal PDF, and Maleficium can also export it as a web page where readers can rotate 3D models, explore charts, sort tables, and play video. The [eye-gaze example](examples/eye-gaze-interactive/) is a published paper made this way.
+Your paper still compiles to a normal PDF, and Maleficium can also export it as a web page where figures are live: any figure can be a small web page of your own, such as a chart to explore or a 3D model to turn. The [eye-gaze example](examples/eye-gaze-interactive/) is a published paper made this way.
 
 1. Projects made from a template already include `maleficium-interactive.sty`.
-2. Use its macros: `\interactiveruntime[runtime=model@1]` (or `chart@1`, `table@1`, `video@1`, or a runtime of your own) and `\interactive` for a folder of your own HTML. Give each a `poster=`, the picture the PDF shows.
+2. Put a web page in a folder of the project, `widgets/demo/index.html`, and show it with `\interactive[poster=figures/demo.png, alt={...}]{widgets/demo/}`. The `poster=` is the picture the PDF shows.
 3. **File > Preview in Browser**, or **File > Export Paper Bundle**.
 
-Posters, what a widget may load, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
+A full example, what a widget may load, styling, and limits: [docs/INTERACTIVE-PAPERS.md](docs/INTERACTIVE-PAPERS.md).
 
 ## Use with an AI agent
 
@@ -91,7 +91,7 @@ Other installs and clients: [docs/MCP.md](docs/MCP.md).
 
 - [Building from source](docs/BUILDING.md) and releases
 - [Contributing](docs/CONTRIBUTING.md)
-- [Interactive papers](docs/INTERACTIVE-PAPERS.md), [video embeds](docs/VIDEO-EMBEDS.md), and [custom widget runtimes](docs/RUNTIMES.md)
+- [Interactive papers](docs/INTERACTIVE-PAPERS.md)
 - [MCP server setup](docs/MCP.md)
 - [Built-in templates](src-tauri/templates/README.md)
 - [Test harnesses](e2e/README.md)

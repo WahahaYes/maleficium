@@ -29,7 +29,6 @@ use std::path::Path;
 /// One widget's mount unit, as the page's script finds and mounts it.
 pub struct Mount<'a> {
     pub id: &'a str,
-    pub kind: &'a str,
     /// The rendered figure number or label, when the document gave one.
     pub figure: Option<&'a str>,
     pub label: Option<&'a str>,
@@ -44,9 +43,6 @@ pub struct Mount<'a> {
     /// Its `poster=` file, relative to [`Input::main_dir`], or why it has none
     /// to show.
     pub poster: Result<&'a str, String>,
-    /// Why the widget shows only its poster (a custom runtime left out of
-    /// this copy), shown as text under the caption.
-    pub note: Option<String>,
 }
 
 /// What the pipeline found wrong; never a reason to drop the article.
@@ -180,9 +176,6 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
             fold::text(n)
         )
     });
-    let note = m.note.as_deref().map_or(String::new(), |n| {
-        format!("<p class=\"m-widget-note\">{}</p>", fold::text(n))
-    });
     let alt = fold::attr(m.alt);
     let poster = match poster {
         Some(src) => format!(
@@ -199,9 +192,8 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
         }
     };
     format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" data-type=\"{kind}\" style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}{note}</figure>",
+        "<figure id=\"{id}\" data-widget=\"{id}\" style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}</figure>",
         id = fold::attr(m.id),
-        kind = fold::attr(m.kind),
     )
 }
 

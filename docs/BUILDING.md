@@ -57,9 +57,8 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `src-tauri/binaries/` | input, pinned by `scripts/engine-key.sh` | 114 MB | `make fetch-engine` |
 | `src-tauri/resources/dumps/` | input, pinned by `scripts/dumps-key.sh` | 3 MB | `make fetch-engine` |
 | `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
-| `node_modules/` | cache | ~760 MB | `npm ci` (~15 s warm) |
+| `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
-| `embed-runtime/built/` | result (committed) | 4 MB | `npm run build:runtimes` |
 | `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 5 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |
 | `out/` | intermediate | — | `sh scripts/package.sh` (CI app legs: ~11–32 min per OS) |
@@ -88,7 +87,7 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 - `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs e2e and the papers job.
 - Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs `scripts/ci-e2e.sh` on Linux: the export command, end to end.
-- The papers job runs `make test-papers` when the runtime, core, the CLI, MCP, the fixtures, the examples or the papers' drivers change.
+- The papers job runs `make test-papers` when `embed-runtime/`, core, the CLI, MCP, the fixtures, the examples or the papers' drivers change.
 - A final `ci` job passes only if every job the change needed passed.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a `vX.Y.Z` tag is pushed. It checks that the tag is on `main` and that the manifests and `CHANGELOG.md` are at X.Y.Z, runs `build.yml` on the tagged commit, and publishes the GitHub release with every package attached and the CHANGELOG section as its notes. A failed run can be rerun from the Actions tab.

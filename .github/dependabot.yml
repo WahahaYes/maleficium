@@ -10,9 +10,6 @@ updates:
     groups:
       npm:
         patterns: ['*']
-        # Bundled into the committed runtimes (embed-runtime/built): a bump
-        # needs a rebuild, so each gets its own PR.
-        exclude-patterns: ['plotly.js', 'three', 'vega', 'vega-interpreter', 'vega-lite']
         update-types: ['minor', 'patch']
   - package-ecosystem: 'cargo'
     directory: '/'

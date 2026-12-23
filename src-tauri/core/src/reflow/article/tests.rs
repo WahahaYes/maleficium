@@ -15,21 +15,14 @@ fn root() -> PathBuf {
 
 fn mounts() -> Vec<Mount<'static>> {
     [
-        ("fig-mesh", "model", Some("1"), Ok("figures/mesh.png")),
-        ("fig-clip", "video", None, Ok("figures/clip.png")),
-        (
-            "tab-results",
-            "table",
-            None,
-            Err("it has no poster=".into()),
-        ),
-        ("fig-chart", "chart", None, Ok("figures/gone.png")),
-        ("fig-demo", "folder", None, Ok("figures/demo.png")),
+        ("fig-above", Some("1"), Ok("figures/demo.png")),
+        ("fig-below", None, Ok("figures/chart.png")),
+        ("fig-no-alt", None, Ok("figures/gone.png")),
+        ("fig-demo", None, Err("it has no poster=".into())),
     ]
     .into_iter()
-    .map(|(id, kind, figure, poster)| Mount {
+    .map(|(id, figure, poster)| Mount {
         id,
-        kind,
         figure,
         label: None,
         alt: "Alt & text",
@@ -37,7 +30,6 @@ fn mounts() -> Vec<Mount<'static>> {
         height: 100.0,
         fraction: None,
         poster,
-        note: None,
     })
     .collect()
 }
@@ -64,7 +56,7 @@ fn the_mount_unit_is_the_markup_the_page_script_mounts() {
     let m = &mounts()[0];
     assert_eq!(
         mount_unit(m, Some("figures/m.png")),
-        "<figure id=\"fig-mesh\" data-widget=\"fig-mesh\" data-type=\"model\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/m.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
+        "<figure id=\"fig-above\" data-widget=\"fig-above\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/m.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
     );
     let bare = Mount {
         width: 0.0,
@@ -107,24 +99,18 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert!(h.starts_with("<article class=\"ltx_document\">") && h.ends_with("</article>"));
 
     // Every widget in document order, inside its float when it has one.
-    let pos: Vec<usize> = [
-        "fig-mesh",
-        "fig-clip",
-        "tab-results",
-        "fig-chart",
-        "fig-demo",
-    ]
-    .iter()
-    .map(|id| h.find(&format!("data-widget=\"{id}\"")).expect(id))
-    .collect();
+    let pos: Vec<usize> = ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]
+        .iter()
+        .map(|id| h.find(&format!("data-widget=\"{id}\"")).expect(id))
+        .collect();
     assert!(pos.windows(2).all(|w| w[0] < w[1]), "{pos:?}");
     assert!(h.find("id=\"S1.F1\"").unwrap() < pos[0] && pos[0] < h.find("id=\"S1.F2\"").unwrap());
-    // Their posters go through the figures' pipeline; the table has none and
-    // the chart's file is missing.
+    // Their posters go through the figures' pipeline; one's file is
+    // missing and the last has none.
     assert_eq!(
         h.matches("<img class=\"poster\" src=\"data:image/png;base64,")
             .count(),
-        3
+        2
     );
     let lost: Vec<(&str, &str)> = a
         .issues
@@ -137,23 +123,23 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert_eq!(
         lost,
         [
-            ("tab-results", "it has no poster="),
-            ("fig-chart", "poster= figures/gone.png: file not found")
+            ("fig-no-alt", "poster= figures/gone.png: file not found"),
+            ("fig-demo", "it has no poster=")
         ]
     );
     assert!(!h.contains("m-unplaced") && !h.contains("m-widget"));
     // A captioned float's caption is the widget's caption; a bare widget
     // has none, its alt text staying the poster's alt.
-    let mesh = &h[pos[0]..h[pos[0]..].find("</figure>").unwrap() + pos[0]];
-    assert!(!mesh.contains("<figcaption>"), "{mesh}");
-    let table = &h[pos[2]..h[pos[2]..].find("</figure>").unwrap() + pos[2]];
-    assert!(!table.contains("<figcaption>"), "{table}");
+    let above = &h[pos[0]..h[pos[0]..].find("</figure>").unwrap() + pos[0]];
+    assert!(!above.contains("<figcaption>"), "{above}");
+    let demo = &h[pos[3]..h[pos[3]..].find("</figure>").unwrap() + pos[3]];
+    assert!(!demo.contains("<figcaption>"), "{demo}");
     assert!(
-        table.contains("class=\"poster m-no-poster\" role=\"img\" aria-label=\"Alt &amp; text\""),
-        "{table}"
+        demo.contains("class=\"poster m-no-poster\" role=\"img\" aria-label=\"Alt &amp; text\""),
+        "{demo}"
     );
 
-    // Figures: the mesh is inline data, the missing file a visible placeholder.
+    // Figures: the picture is inline data, the missing file a visible placeholder.
     assert!(h.contains("<img src=\"data:image/png;base64,"), "{h}");
     assert!(h.contains(
         "id=\"S1.F3.g1\" class=\"ltx_graphics ltx_centering\" alt=\"Refer to caption\">"
@@ -272,20 +258,24 @@ fn folder_figures_are_files_beside_the_page() {
 
 #[test]
 fn a_join_error_keeps_the_article_and_lists_the_widgets_at_the_end() {
-    let four: String = SIDECAR.lines().take(9).collect::<Vec<_>>().join("\n") + "\n";
-    let a = build_with(FIXTURE, &four, figures::Mode::SingleFile);
+    let three: String = SIDECAR
+        .lines()
+        .filter(|l| !l.contains("fig-demo"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let a = build_with(FIXTURE, &three, figures::Mode::SingleFile);
     assert!(a.issues.iter().any(|i| matches!(
         i,
         Issue::Join(JoinError::CountMismatch {
-            placeholders: 5,
-            records: 4
+            placeholders: 4,
+            records: 3
         })
     )));
     let section = a
         .html
         .find("<section class=\"m-unplaced\">")
         .expect("unplaced section");
-    assert_eq!(a.html[section..].matches("data-widget=").count(), 5);
+    assert_eq!(a.html[section..].matches("data-widget=").count(), 4);
     assert!(
         a.html.contains("Widgets</h2>"),
         "the article is still there"
@@ -354,7 +344,7 @@ fn an_article_without_a_title_gets_no_heading_and_no_contents_for_one_section() 
     assert!(!a.html.contains("ltx_title_document"));
     assert!(!a.html.contains("m-contents"));
     // Widgets the article has no placeholders for are still on the page.
-    assert_eq!(a.html.matches("data-widget=").count(), 5);
+    assert_eq!(a.html.matches("data-widget=").count(), 4);
 }
 
 #[test]

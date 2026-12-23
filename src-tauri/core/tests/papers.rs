@@ -2,11 +2,11 @@
 //! every paper compiles or fails naming its cause, the sidecar and the widget
 //! list read as the papers say, and the exportable papers export in both
 //! profiles into `target/papers-bundles/` with each converted widget
-//! placeholder joined to its record and the runtime warnings they expect,
-//! over the sample runtimes installed, and as the Article tab shows them.
+//! placeholder joined to its record, and as the Article tab shows them.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
+use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
@@ -34,36 +34,15 @@ const IP: &str = "ip";
 
 const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
-bad-builtin-option.tex: table widgets take no option `zoom'
-bad-builtin-comma.tex: character `,' is not allowed in columns
-bad-runtime-missing.tex: \interactiveruntime needs runtime=<name>@<major>
-bad-runtime-ref.tex: runtime= `Stl_Viewer' must be <name>@<major>: a lowercase letter, 1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999
-bad-runtime-reserved.tex: runtime name `html' is reserved
-bad-runtime-source.tex: sources= entry `figures/runtime-texture.png' must be role=path
-bad-runtime-role.tex: source role `Tex' must be a lowercase letter then up to 15 letters or digits, and not primary
-bad-runtime-role-primary.tex: source role `primary' must be a lowercase letter then up to 15 letters or digits, and not primary
-bad-runtime-source-missing.tex: File `figures/no-such.png' not found
-bad-runtime-novalue.tex: option `autorotate' needs a value: write autorotate=...
-bad-runtime-reserved-key.tex: option key `inline' is an argument of \interactiveruntime, not a runtime option
-bad-runtime-key.tex: option key `Color' must be a lowercase letter then up to 23 letters or digits
-bad-runtime-comma.tex: character `,' is not allowed in color
-bad-runtime-comma-path.tex: character `,' is not allowed in tex
-bad-runtime-bar.tex: character `|' is not allowed
 bad-option.tex: `zoom' undefined in families
+bad-interactive-bar.tex: character `|' is not allowed
 bad-interactive-repeat.tex: options= gives `sheet' twice
 bad-interactive-novalue.tex: option `wide' needs a value: write wide=...
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
 bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
-/// The papers that compile but whose widget list refuses them:
-/// `<paper>: <words>|<words>`, every part in the refusal.
-const REFUSED: &str = r"builtin-option-type.tex: fig-yes|option loop=`yes` is not a boolean";
 
 /// The papers that export, by stem.
-const EXPORTS: &str = "main plain runtime builtin-options reader-flags \
-    kit wasm extends video missing-poster folders";
-
-/// The runtime warnings exports give, in order: `<stem>: <words>`; no others.
-const WARNS: &str = "runtime: runtime stl-viewer@1 is not installed";
+const EXPORTS: &str = "main plain reader-flags missing-poster folders";
 
 /// missing-poster.tex's widgets with no poster to show: the file and line
 /// each one's macro ends on, and what its warning says.
@@ -103,23 +82,12 @@ const LOST: [(u32, &str); 4] = [
     (8, "widget outside: ../outside is outside the project"),
 ];
 
-/// The sample runtimes installed in the project, with the kit modules the
-/// kit paper has them list.
-const RUNTIMES: [(&str, &[&str]); 3] = [
-    ("heatmap@1", &["controls", "axes"]),
-    ("wasm-sum@1", &["axes", "tooltip"]),
-    ("chart-tip@1", &[]),
-];
-
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
-const EXACT: &str = r#"runtime.tex
-widget|fig-part|custom|stl-viewer@1|||house|figures/runtime-poster.png|primary=models/mesh.glb,texture=figures/runtime-texture.png,labels=data/results.csv|height=170.71652pt,color=accent,autorotate=true,expr=a=b,ratio=0.5|Orbitable flange
-widget|fig-heat|custom|heatmap@1|||house|figures/chart.png|primary=data/grid.csv|height=142.26378pt,scheme=div|A heatmap
-folders.tex
-widget|one|folder|widgets/shared sheet/|||house|figures/demo.png||height=170.71652pt,options=label=plain|The plain sheet
-widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
-widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
-widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
+const EXACT: &str = r#"folders.tex
+widget|one|widgets/shared sheet/|||house|figures/demo.png|height=170.71652pt,options=label=plain|The plain sheet
+widget|two|widgets/shared sheet|||house|figures/demo.png|height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
+widget|fixed|widgets/fixed/|||house||height=142.26378pt|A fixed panel
+widget|tall|widgets/tall/|||house||height=142.26378pt|A tall page"#;
 
 /// The playground paper's widgets in document order: `<id> <folder> <label>`,
 /// `-` for no label.
@@ -290,18 +258,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
-    for (r, kit) in RUNTIMES {
-        let dir = root.join("runtimes").join(r);
-        std::fs::create_dir_all(&dir).unwrap();
-        walk(&repo().join("embed-runtime/samples").join(r), Some(&dir));
-        if !kit.is_empty() {
-            let json = dir.join("runtime.json");
-            let mut m: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
-            m["kit"] = json!({"version": "m-kit@1", "modules": kit});
-            std::fs::write(&json, m.to_string()).unwrap();
-        }
-    }
     let before = walk(root, None);
     let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
@@ -316,7 +272,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         .collect();
     let exports = EXPORTS.split_whitespace().map(|s| format!("{s}.tex"));
     let mut expected: Vec<String> = table(FAILS)
-        .chain(table(REFUSED))
         .map(|f| f.0.to_string())
         .chain(["lost-folder.tex".to_string()])
         .chain(exports)
@@ -392,39 +347,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     let wp = list(cx, "plain.tex");
     check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.widgets.is_empty()), wp}
 
-    // A built-in macro passes its runtime.json options through as written.
-    let bw = list(cx, "builtin-options.tex")
-        .map(|l| l.widgets)
-        .unwrap_or_default();
-    let opts = |id: &str| -> BTreeMap<&str, &str> {
-        bw.iter()
-            .filter(|w| w.id == id)
-            .flat_map(|w| &w.options)
-            .map(|o| (o.key.as_str(), o.value.as_str()))
-            .collect()
-    };
-    let lp = opts("fig-loop");
-    check! {c, "video options ride to the widget list", lp.get("loop") == Some(&"true") && lp.get("muted") == Some(&"true"), lp}
-    let ts = opts("tab-sorted");
-    let want = [
-        ("pdfrows", "2"),
-        ("sort", "score desc"),
-        ("columns", "name;score"),
-        ("format", "score=fixed:1"),
-        ("maxrows", "3"),
-    ];
-    check! {c, "table options ride to the widget list as written", want.iter().all(|(k, v)| ts.get(k) == Some(v)), ts}
-    // A mistyped built-in option, or a key a hookless built-in's runtime does
-    // not declare, still compiles; the widget list refuses it, and the
-    // compile says why once, on the main file's first line.
-    for (rel, words) in table(REFUSED) {
-        let w = list(cx, rel);
-        check! {c, format!("the widget list refuses {rel}"), w.as_ref().is_err_and(|e| words.split('|').all(|x| e.contains(x))), w}
-        let d = &compiled[rel].0.diagnostics;
-        let told = matches!(&d[..], [d] if d.path.as_deref() == Some(path(rel)) && d.line == 1 && Some(&d.message) == w.as_ref().err());
-        check! {c, format!("the compile of {rel} says why, once"), told, d}
-    }
-
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
     }
@@ -460,7 +382,8 @@ fn export_to(
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
-    bundle::export_bundle(cx, IP, path(rel), &dest.to_string_lossy(), profile)
+    let dest = dest.to_string_lossy();
+    bundle::export_bundle(cx, IP, path(rel), &dest, profile, &CancelToken::default())
 }
 
 /// Write `rel`'s Article tab page to `dir` as `article.html`.
@@ -499,16 +422,12 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let wl = w.map(|l| l.widgets).unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
     let agrees = |x: &Widget| {
-        let folder = |w: &Widget| {
-            w.folder
-                .as_deref()
-                .map(|f| f.trim_end_matches('/').to_string())
-        };
+        let folder = |w: &Widget| w.folder.trim_end_matches('/').to_string();
         by_id
             .get(x.id.as_str())
-            .is_some_and(|w| x.kind == w.kind && folder(x) == folder(w))
+            .is_some_and(|w| folder(x) == folder(w))
     };
-    check! {c, "widget list agrees with the paper on type and folder", wl.iter().all(agrees), wl}
+    check! {c, "widget list agrees with the paper on its folders", wl.iter().all(agrees), wl}
     check! {c, "every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wby: HashMap<&str, &Widget> = wl.iter().map(|x| (x.id.as_str(), x)).collect();
     let below = wby.get("fig-below");
@@ -549,8 +468,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`, the Article tab's page
-/// beside them; every converted widget placeholder must join a widget record,
-/// and the runtime warnings are WARNS'.
+/// beside them; every converted widget placeholder must join a widget record.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
@@ -569,16 +487,6 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
                 .any(|w| w.kind == BundleWarningKind::WidgetJoin)
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
-        let warns: Vec<&str> = r
-            .iter()
-            .flat_map(|r| &r.warnings)
-            .filter(|w| w.kind == BundleWarningKind::Runtime)
-            .map(|w| w.message.as_str())
-            .collect();
-        let want: Vec<&str> = table(WARNS).filter(|w| w.0 == stem).map(|w| w.1).collect();
-        let warned =
-            warns.len() == want.len() && warns.iter().zip(&want).all(|(g, w)| g.contains(w));
-        check! {c, format!("{rel}: {name} gives the runtime warnings expected"), warned, warns}
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
         if stem == "missing-poster" {
             let said: Vec<(BundleWarningKind, &str)> = r
@@ -651,7 +559,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         ws.iter()
             .map(|w| {
                 let label = w.label.as_deref().unwrap_or("-");
-                let folder = w.folder.as_deref().unwrap_or("-").trim_end_matches('/');
+                let folder = w.folder.trim_end_matches('/');
                 format!("{} {folder} {label}", w.id)
             })
             .eq(PG.lines())
@@ -697,6 +605,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         path("main.tex"),
         &single.to_string_lossy(),
         BundleProfile::SingleFile,
+        &CancelToken::default(),
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
     article_to(c, cx, "pg", "main.tex", dir);

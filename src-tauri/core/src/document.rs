@@ -7,14 +7,14 @@
 //! [`document_structure`] runs the two ends (convert, then parse) against a
 //! session root. Nothing here parses the PDF. What this reports for widgets
 //! is the conversion's own placeholders in document order (each entry's
-//! `index` and `kind`), so the call works before any compile; the last
-//! compile's sidecar gives their ids.
+//! `index`), so the call works before any compile; the last compile's
+//! sidecar gives their ids and folders.
 //!
 //! Two honest limits of reading the conversion. Citation keys are latexml's
 //! bibliography ids (`bib.bib1`), not the `\cite` keys as written: the
 //! source-level keys live with the `citations` tool. Figures that hold a
 //! widget placeholder are listed under both figures (their caption) and
-//! widgets (their kind).
+//! widgets.
 
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -90,19 +90,20 @@ pub struct Figure {
     pub graphic: Option<String>,
 }
 
-/// One widget placeholder of the conversion in document order: its position
-/// and its kind.
+/// One widget placeholder of the conversion, in document order.
 #[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetRef {
     pub index: u32,
-    #[ts(as = "String")]
-    pub kind: crate::widgets::WidgetType,
     /// Its `id=` as the last compile recorded it: absent before a compile
     /// and when the paper's widgets have changed since.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub id: Option<String>,
+    /// Its folder, from the project root: absent when `id` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder: Option<String>,
 }
 
 /// The six categories of one paper, in document order within each.
@@ -200,8 +201,8 @@ fn widget_refs(found: Vec<super::reflow::join::Placeholder>) -> Result<Vec<Widge
                 .map_err(|_| format!("widget {} is past the countable range", h.index))?;
             Ok(WidgetRef {
                 index,
-                kind: h.kind,
                 id: None,
+                folder: None,
             })
         })
         .collect()
@@ -398,9 +399,9 @@ pub fn document_structure(
     let recorded = crate::widgets::widgets(cx, root_id, main_rel)
         .map(|l| l.widgets)
         .unwrap_or_default();
-    if let Ok(joined) = super::reflow::join::join(&html, &recorded) {
-        for (w, j) in p.widgets.iter_mut().zip(joined) {
-            w.id = Some(j.id);
+    if super::reflow::join::join(&html, &recorded).is_ok() {
+        for (w, r) in p.widgets.iter_mut().zip(recorded) {
+            (w.id, w.folder) = (Some(r.id), Some(r.folder));
         }
     }
     let truncated = cap(&mut p.sections)
@@ -433,7 +434,7 @@ mod tests {
 
     /// A latexml-shaped conversion of e2e/fixtures/interactive (see
     /// reflow/article): two sections, four figures, one citation, one
-    /// inline equation and five widget placeholders.
+    /// inline equation and four widget placeholders.
     const CONVERTED: &str = include_str!("reflow/fixtures/interactive-converted.frag");
 
     #[test]
@@ -461,12 +462,12 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ("S1.F1", "Figure 1: A model.", None),
-                ("S1.F2", "Figure 2: A video.", None),
+                ("S1.F1", "Figure 1: A sheet.", None),
+                ("S1.F2", "Figure 2: Another sheet.", None),
                 (
                     "S1.F3",
-                    "Figure 3: The mesh as a plain figure.",
-                    Some("figures/mesh"),
+                    "Figure 3: The demo's picture as a plain figure.",
+                    Some("figures/demo"),
                 ),
                 (
                     "S1.F4",
@@ -475,10 +476,7 @@ mod tests {
                 ),
             ]
         );
-        // Placeholders name kinds only.
-        assert_eq!(p.widgets.len(), 5);
-        let kinds: Vec<&str> = p.widgets.iter().map(|w| w.kind.name()).collect();
-        assert_eq!(kinds, ["model", "video", "table", "chart", "folder"]);
+        assert_eq!(p.widgets.len(), 4);
         for (i, w) in p.widgets.iter().enumerate() {
             assert_eq!(w.index, i as u32);
         }
@@ -582,7 +580,7 @@ mod tests {
         assert_eq!(d.main, "main.tex");
         assert_eq!(d.sections.len(), 2);
         assert_eq!(d.figures.len(), 4);
-        assert_eq!(d.widgets.len(), 5);
+        assert_eq!(d.widgets.len(), 4);
         assert_eq!(d.truncated, 0);
         assert_eq!(
             d.revision,
@@ -594,22 +592,29 @@ mod tests {
         assert!(json.contains("\"main\":\"main.tex\""), "{json}");
 
         // A compile's sidecar names the widgets.
-        assert!(d.widgets.iter().all(|w| w.id.is_none()));
+        assert!(
+            d.widgets
+                .iter()
+                .all(|w| w.id.is_none() && w.folder.is_none())
+        );
         let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF").unwrap();
         let sidecar = include_str!("../testdata/interactive/main.mfw");
         std::fs::write(o.outdir.join("main.mfw"), sidecar).unwrap();
         let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-        let ids: Vec<&str> = d.widgets.iter().filter_map(|w| w.id.as_deref()).collect();
+        let named: Vec<(&str, &str)> = d
+            .widgets
+            .iter()
+            .filter_map(|w| Some((w.id.as_deref()?, w.folder.as_deref()?)))
+            .collect();
         assert_eq!(
-            ids,
+            named,
             [
-                "fig-mesh",
-                "fig-clip",
-                "tab-results",
-                "fig-chart",
-                "fig-demo"
+                ("fig-above", "widgets/shared sheet"),
+                ("fig-below", "widgets/shared sheet"),
+                ("fig-no-alt", "widgets/shared sheet"),
+                ("fig-demo", "widgets/demo"),
             ]
         );
     }

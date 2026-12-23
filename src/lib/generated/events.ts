@@ -41,7 +41,7 @@ export type WatchChange = "create" | "modify" | "delete";
 
 export type SyncDirection = "forward" | "inverse";
 
-export type ArticleWidgetState = "ready" | "error" | "poster-only";
+export type ArticleWidgetState = "ready" | "poster-only";
 
 export type CompileStream = "stdout" | "stderr" | "status";
 

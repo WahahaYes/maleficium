@@ -5,7 +5,6 @@
 
 pub mod api;
 pub mod article_shelf;
-pub mod builtins;
 pub mod bundle;
 pub mod compile;
 pub mod document;
@@ -16,7 +15,6 @@ pub mod fs;
 pub mod guard;
 pub mod history;
 pub mod index;
-pub mod kit;
 pub mod mainfile;
 pub mod outputs;
 pub mod papers;
@@ -25,8 +23,6 @@ pub mod raster;
 pub mod reader_style;
 pub mod reflow;
 pub mod replace;
-pub mod runtime_author;
-pub mod runtimes;
 pub mod search;
 pub mod session;
 pub mod structure;

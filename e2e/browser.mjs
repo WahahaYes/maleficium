@@ -1,5 +1,5 @@
-// What the browser drivers (reader-run, wasm-cells, article-run,
-// article-frame-run) share: their flags, the engine --browser names (Firefox
+// What the browser drivers (reader-run, article-run, article-frame-run)
+// share: their flags, the engine --browser names (Firefox
 // by default), check() and the run's exit, polling, and contexts whose pages
 // record CSP violations.
 import { chromium, firefox, webkit } from 'playwright-core';
@@ -9,15 +9,15 @@ export const arg = (name) => {
   return i < 0 ? null : process.argv[i + 1];
 };
 const engines = { chromium, firefox, webkit };
-export const engineName = arg('--browser') ?? 'firefox';
+const engineName = arg('--browser') ?? 'firefox';
 
 /** Launches the engine; exits 2 with `usage` when it or a `required` flag is missing. */
-export function launch(usage, required, options = {}) {
+export function launch(usage, required) {
   if (!engines[engineName] || required.some((flag) => !arg(flag))) {
     console.error(`usage: node ${usage} [--browser chromium|firefox|webkit]`);
     process.exit(2);
   }
-  return engines[engineName].launch(options);
+  return engines[engineName].launch();
 }
 
 let failed = 0;

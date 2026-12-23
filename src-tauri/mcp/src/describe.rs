@@ -1,76 +1,13 @@
-//! The `describe` tool's documentation: per-cluster docs, actions, notes and
-//! worked examples.
+//! The `describe` tool's documentation: per-cluster docs, actions and notes.
 
-use maleficium_core as core;
-
-/// The runtime contract, the kit's module API and the paper side, as
-/// authors read them.
-pub(crate) const RUNTIMES_DOCS: &str = include_str!("../../../docs/RUNTIMES.md");
-pub(crate) const KIT_DOCS: &str = include_str!("../../../docs/KIT.md");
+/// How to write an interactive paper, as authors read it.
 pub(crate) const PAPERS_DOCS: &str = include_str!("../../../docs/INTERACTIVE-PAPERS.md");
-
-/// The worked examples RUNTIMES.md names, as `(package path, source)`:
-/// series@1 (a param drawn with kit controls) and chart-tip@1 (extends).
-pub(crate) const WORKED_EXAMPLES: &[(&str, &str)] = &[
-    (
-        "series@1/runtime.json",
-        include_str!("../../../embed-runtime/samples/series@1/runtime.json"),
-    ),
-    (
-        "series@1/index.html",
-        include_str!("../../../embed-runtime/samples/series@1/index.html"),
-    ),
-    (
-        "series@1/samples/data.csv",
-        include_str!("../../../embed-runtime/samples/series@1/samples/data.csv"),
-    ),
-    (
-        "chart-tip@1/runtime.json",
-        include_str!("../../../embed-runtime/samples/chart-tip@1/runtime.json"),
-    ),
-    (
-        "chart-tip@1/tooltip.js",
-        include_str!("../../../embed-runtime/samples/chart-tip@1/tooltip.js"),
-    ),
-];
-
-/// The worked examples as a markdown appendix, one fenced block per file.
-pub(crate) fn worked_examples() -> String {
-    let mut out = String::from(
-        "# Worked examples\n\nThe sources of the samples RUNTIMES.md names (embed-runtime/samples/), to start from. Their LICENSE files are MIT-0.\n",
-    );
-    for (path, text) in WORKED_EXAMPLES {
-        let lang = match path.rsplit('.').next() {
-            Some("json") => "json",
-            Some("html") => "html",
-            Some("js") => "js",
-            _ => "",
-        };
-        out.push_str(&format!(
-            "\n## {path}\n\n```{lang}\n{}\n```\n",
-            text.trim_end()
-        ));
-    }
-    out
-}
 
 /// A cluster's reference documents and the hint that says what they hold.
 pub(crate) fn cluster_docs(cluster: &str) -> Option<(String, String)> {
     match cluster {
-        "runtime_read" => Some((
-            format!(
-                "docs carries RUNTIMES.md (the package, runtime.json, the bridge, layout, tokens, extends), KIT.md (the kit modules {}@{}: {}), then the worked examples' sources (series@1: a param with kit controls; chart-tip@1: extends). The paper side (\\interactive, \\interactiveruntime) is describe scaffold's docs, INTERACTIVE-PAPERS.md.",
-                core::runtimes::KIT_NAME,
-                core::runtimes::KIT_MAJOR,
-                core::runtimes::KIT_MODULES.join(", ")
-            ),
-            format!(
-                "{RUNTIMES_DOCS}\n---\n\n{KIT_DOCS}\n---\n\n{}",
-                worked_examples()
-            ),
-        )),
         "scaffold" => Some((
-            "docs carries INTERACTIVE-PAPERS.md: the widget macros of the package add_interactive_package adds, what a widget may load and what is refused, posters and export. Writing a runtime is describe runtime_read's docs, RUNTIMES.md and KIT.md.".to_string(),
+            "docs carries INTERACTIVE-PAPERS.md: the package add_interactive_package adds and its \\interactive macro, what a widget's folder may hold, what is refused, posters and export.".to_string(),
             PAPERS_DOCS.to_string(),
         )),
         _ => None,
@@ -99,7 +36,6 @@ pub(crate) fn cluster_actions(cluster: &str) -> Option<&'static [&'static str]> 
         "replace" => Some(&["preview", "apply", "undo"]),
         "export_read" => Some(&["stamp", "status", "cancel"]),
         "export_write" => Some(&["pdf", "zip", "bundle", "preview", "open"]),
-        "runtime_read" => Some(&["validate"]),
         "paper" => Some(&[
             "start",
             "poll",
@@ -240,10 +176,6 @@ pub(crate) fn action_notes(
             "open takes only `main_rel`: previews, then opens the path in the OS browser.",
             json!({"root_id": "agent", "action": "open", "main_rel": "main.tex"}),
         ),
-        ("runtime_read", "validate") => (
-            "validate needs `reference` (the package ref) and exactly one of `from` (the package folder's absolute path) or `root_id` (the project's installed copy). Read-only: it never installs.",
-            json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"}),
-        ),
         ("paper", "start") => (
             "start needs `root_id`; `main_rel` is optional (without it the job compiles the same main file the app would). Returns the job id; poll it.",
             json!({"root_id": "agent", "action": "start", "main_rel": "main.tex"}),
@@ -359,15 +291,6 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
             ],
             vec![json!({"root_id": "agent", "action": "pdf", "main_rel": "main.tex", "dest": "/abs/paper.pdf"})],
             "Each action writes outside the project. preview writes to a scratch folder and returns its path; open previews then opens it.".to_string(),
-        ),
-        "runtime_read" => (
-            vec![
-                "Write a draft anywhere (start from a sample in describe runtime_read's docs, or extend a built-in), validate it with `from`, fix what it reports, repeat.",
-                "validate a project's installed copy with root_id instead of from.",
-                "Validate before install (runtime_install copies only a package that validates).",
-            ],
-            vec![json!({"action": "validate", "reference": "orbit-view@1", "from": "/abs/drafts/orbit-view@1"})],
-            "Stateless: validate by reference with from or root_id. install stays a separate trust-gated tool.".to_string(),
         ),
         "paper" => (
             vec![

@@ -1,20 +1,14 @@
 use super::*;
 
-fn span(kind: &str) -> String {
-    format!("<span class=\"ltx_text m-widget m-widget-{kind}\"></span>")
-}
+/// The binding's placeholder for one `\interactive`.
+const SPAN: &str = "<span class=\"ltx_text m-widget\"></span>";
 
-/// A sidecar with one record per `(id, kind)`.
-fn sidecar(rows: &[(&str, &str)]) -> String {
+/// A sidecar with one record per id.
+fn sidecar(ids: &[&str]) -> String {
     let mut s = String::from("mfw 2\n");
-    for (id, kind) in rows {
-        let rt = if *kind == "folder" {
-            format!("widgets/{id}/")
-        } else {
-            format!("{kind}@1")
-        };
+    for id in ids {
         s.push_str(&format!(
-            "widget|{id}|{kind}|{rt}|||house|figures/{id}.png||| Alt for {id}\nsize|{id}|1pt|1pt|1pt\n"
+            "widget|{id}|widgets/{id}/|||house|figures/{id}.png|| Alt for {id}\nsize|{id}|1pt|1pt|1pt\n"
         ));
     }
     s
@@ -51,11 +45,10 @@ fn no_widgets_joins_nothing() {
 fn one_widget_joins_and_is_replaced() {
     let html = page(&format!(
         "<figure id=\"S2.F1\" class=\"ltx_figure\">\n<figcaption class=\"ltx_caption\">A model.</figcaption>\n<p class=\"ltx_p ltx_align_center\">{}</p>\n</figure>",
-        span("model")
+        SPAN
     ));
-    let j = join_sidecar(&html, &sidecar(&[("fig-model", "model")])).unwrap();
+    let j = join_sidecar(&html, &sidecar(&["fig-model"])).unwrap();
     assert_eq!(ids(&j), ["fig-model"]);
-    assert_eq!(j[0].placeholder.kind, WidgetType::parse("model").unwrap());
     assert_eq!(j[0].placeholder.index, 0);
     let out = apply(&html, &j).unwrap();
     assert!(out.contains("<p class=\"ltx_p ltx_align_center\"><!--mount:fig-model--></p>"));
@@ -64,18 +57,9 @@ fn one_widget_joins_and_is_replaced() {
 
 #[test]
 fn several_widgets_join_in_document_order() {
-    let body = format!(
-        "<p>{}</p><p>{}</p><p>{}</p>",
-        span("chart"),
-        span("table"),
-        span("folder")
-    );
+    let body = format!("<p>{}</p><p>{}</p><p>{}</p>", SPAN, SPAN, SPAN);
     let html = page(&body);
-    let rows = [
-        ("a-chart", "chart"),
-        ("b-table", "table"),
-        ("c-folder", "folder"),
-    ];
+    let rows = ["a-chart", "b-table", "c-folder"];
     let j = join_sidecar(&html, &sidecar(&rows)).unwrap();
     assert_eq!(ids(&j), ["a-chart", "b-table", "c-folder"]);
     assert!(
@@ -90,8 +74,8 @@ fn several_widgets_join_in_document_order() {
 
 #[test]
 fn more_placeholders_than_records_is_refused_with_both_counts() {
-    let html = page(&format!("<p>{}{}</p>", span("model"), span("video")));
-    let e = join_sidecar(&html, &sidecar(&[("only", "model")])).unwrap_err();
+    let html = page(&format!("<p>{SPAN}{SPAN}</p>"));
+    let e = join_sidecar(&html, &sidecar(&["only"])).unwrap_err();
     assert_eq!(
         e,
         JoinError::CountMismatch {
@@ -105,8 +89,8 @@ fn more_placeholders_than_records_is_refused_with_both_counts() {
 
 #[test]
 fn more_records_than_placeholders_is_refused_with_both_counts() {
-    let html = page(&format!("<p>{}</p>", span("model")));
-    let rows = [("one", "model"), ("two", "video"), ("three", "chart")];
+    let html = page(&format!("<p>{SPAN}</p>"));
+    let rows = ["one", "two", "three"];
     let e = join_sidecar(&html, &sidecar(&rows)).unwrap_err();
     assert_eq!(
         e,
@@ -119,27 +103,12 @@ fn more_records_than_placeholders_is_refused_with_both_counts() {
 
 #[test]
 fn a_widget_less_article_against_a_populated_sidecar_is_refused() {
-    let e = join_sidecar(&page("<p>x</p>"), &sidecar(&[("one", "model")])).unwrap_err();
+    let e = join_sidecar(&page("<p>x</p>"), &sidecar(&["one"])).unwrap_err();
     assert_eq!(
         e,
         JoinError::CountMismatch {
             placeholders: 0,
             records: 1
-        }
-    );
-}
-
-#[test]
-fn equal_counts_with_a_swapped_type_is_refused() {
-    let html = page(&format!("<p>{}{}</p>", span("model"), span("video")));
-    let e = join_sidecar(&html, &sidecar(&[("m", "model"), ("v", "chart")])).unwrap_err();
-    assert_eq!(
-        e,
-        JoinError::KindMismatch {
-            index: 1,
-            id: "v".into(),
-            placeholder: WidgetType::parse("video").unwrap(),
-            record: WidgetType::parse("chart").unwrap()
         }
     );
 }
@@ -153,19 +122,13 @@ fn widgets_inside_figures_nested_blocks_and_inline_markup_count() {
             "<p>Text <span class=\"ltx_text ltx_font_bold\">bold {c}</span> and <em>{d}</em>.</p>\n",
             "<span class=\"ltx_note ltx_role_footnote\"><span class=\"ltx_note_outer\"><span class=\"ltx_note_content\">in note {e}</span></span></span>"
         ),
-        a = span("model"),
-        b = span("folder"),
-        c = span("chart"),
-        d = span("video"),
-        e = span("table"),
+        a = SPAN,
+        b = SPAN,
+        c = SPAN,
+        d = SPAN,
+        e = SPAN,
     ));
-    let rows = [
-        ("a", "model"),
-        ("b", "folder"),
-        ("c", "chart"),
-        ("d", "video"),
-        ("e", "table"),
-    ];
+    let rows = ["a", "b", "c", "d", "e"];
     let j = join_sidecar(&html, &sidecar(&rows)).unwrap();
     assert_eq!(ids(&j), ["a", "b", "c", "d", "e"]);
     let out = apply(&html, &j).unwrap();
@@ -176,7 +139,7 @@ fn widgets_inside_figures_nested_blocks_and_inline_markup_count() {
 
 #[test]
 fn placeholder_lookalikes_in_text_code_comments_and_attributes_do_not_count() {
-    let lookalike = "<span class=\"ltx_text m-widget m-widget-model\"></span>";
+    let lookalike = "<span class=\"ltx_text m-widget\"></span>";
     let escaped = lookalike.replace('<', "&lt;").replace('>', "&gt;");
     let html = page(&format!(
         concat!(
@@ -190,30 +153,28 @@ fn placeholder_lookalikes_in_text_code_comments_and_attributes_do_not_count() {
             "<a title=\"a > b {raw}\" href=\"#\">link</a>\n",
             "<span class=\"ltx_text m-widgets\"></span>\n",
             "<span class=\"x-m-widget\"></span>\n",
-            "<div class=\"m-widget m-widget-model\"></div>\n",
+            "<div class=\"m-widget\"></div>\n",
             "<p>{real}</p>"
         ),
         esc = escaped,
         raw = lookalike,
-        real = span("chart"),
+        real = SPAN,
     ));
     let p = extract_placeholders(&html).unwrap();
     assert_eq!(p.len(), 1);
-    assert_eq!(p[0].kind, WidgetType::parse("chart").unwrap());
-    assert_eq!(&html[p[0].start..p[0].end], span("chart"));
+    assert_eq!(&html[p[0].start..p[0].end], SPAN);
 }
 
 #[test]
 fn class_tokens_and_quoting_variants_are_read() {
     for tag in [
-        "<span class='m-widget m-widget-video'></span>",
-        "<span id=\"x\" class=\"m-widget-video m-widget\" ></span>",
-        "<SPAN CLASS=\"m-widget m-widget-video\"> \n</SPAN>",
-        "<span class=\"m-widget m-widget-video\" data-k=m-widget-model></span>",
+        "<span class='m-widget'></span>",
+        "<span id=\"x\" class=\"ltx_text m-widget\" ></span>",
+        "<SPAN CLASS=\"m-widget\"> \n</SPAN>",
+        "<span class=\"m-widget\" data-k=m-widget-model></span>",
     ] {
         let p = extract_placeholders(&format!("<p>{tag}</p>")).unwrap();
         assert_eq!(p.len(), 1, "{tag}");
-        assert_eq!(p[0].kind, WidgetType::parse("video").unwrap(), "{tag}");
     }
 }
 
@@ -221,26 +182,11 @@ fn class_tokens_and_quoting_variants_are_read() {
 fn unreadable_placeholders_are_malformed_not_skipped() {
     for (html, why) in [
         (
-            "<p><span class=\"m-widget\"></span></p>",
-            "no m-widget-KIND",
-        ),
-        (
-            "<p><span class=\"m-widget m-widget-gizmo\"></span></p>",
-            "unknown widget kind",
-        ),
-        (
-            "<p><span class=\"m-widget m-widget-model m-widget-chart\"></span></p>",
-            "more than one",
-        ),
-        (
-            "<p><span class=\"m-widget m-widget-model\">alt text</span></p>",
+            "<p><span class=\"m-widget\">alt text</span></p>",
             "not empty",
         ),
-        (
-            "<p><span class=\"m-widget m-widget-model\" /></p>",
-            "self-closed",
-        ),
-        ("<p><span class=\"m-widget m-widget-model\"", "not empty"),
+        ("<p><span class=\"m-widget\" /></p>", "self-closed"),
+        ("<p><span class=\"m-widget\"", "not empty"),
     ] {
         match extract_placeholders(html) {
             Err(JoinError::Malformed { offset, reason }) => {
@@ -254,40 +200,29 @@ fn unreadable_placeholders_are_malformed_not_skipped() {
 
 #[test]
 fn apply_refuses_placeholders_from_another_document() {
-    let html = page(&format!("<p>{}</p>", span("model")));
-    let j = join_sidecar(&html, &sidecar(&[("m", "model")])).unwrap();
+    let html = page(&format!("<p>{SPAN}</p>"));
+    let j = join_sidecar(&html, &sidecar(&["m"])).unwrap();
     assert_eq!(apply("<p>short</p>", &j), Err(JoinError::Stale));
 }
 
 #[test]
-fn the_real_playground_article_and_sidecar_join() {
+fn a_real_article_and_sidecar_join() {
     // The shape latexml emits for the playground paper: one placeholder per
     // widget in a float or a centered paragraph, plain figures between them.
     let body = format!(
         concat!(
-            "<figure id=\"S2.F1\" class=\"ltx_figure\"><figcaption class=\"ltx_caption ltx_centering\">M</figcaption>\n<p class=\"ltx_p ltx_align_center\">{}</p></figure>\n",
-            "<figure id=\"S2.F2\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{}</p></figure>\n",
-            "<figure id=\"S2.T1\" class=\"ltx_table\"><p class=\"ltx_p ltx_align_center\">{}</p></figure>\n",
-            "<figure id=\"S2.F3\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{}</p></figure>\n",
-            "<figure id=\"S2.F4\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{}</p></figure>\n",
+            "<figure id=\"S2.F1\" class=\"ltx_figure\"><figcaption class=\"ltx_caption ltx_centering\">M</figcaption>\n<p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
+            "<figure id=\"S2.F2\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
+            "<p class=\"ltx_p ltx_align_center\">{s}</p>\n",
+            "<figure id=\"S2.F3\" class=\"ltx_figure\"><p class=\"ltx_p ltx_align_center\">{s}</p></figure>\n",
             "<figure class=\"ltx_figure\"><img src=\"figures/plain.png\" class=\"ltx_graphics ltx_centering\" alt=\"Refer to caption\"></figure>"
         ),
-        span("model"),
-        span("video"),
-        span("table"),
-        span("chart"),
-        span("folder"),
+        s = SPAN,
     );
     let sc = include_str!("../../../testdata/interactive/main.mfw");
     let j = join_sidecar(&page(&body), sc).unwrap();
     assert_eq!(
         ids(&j),
-        [
-            "fig-mesh",
-            "fig-clip",
-            "tab-results",
-            "fig-chart",
-            "fig-demo"
-        ]
+        ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]
     );
 }

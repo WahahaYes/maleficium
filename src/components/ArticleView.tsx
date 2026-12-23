@@ -68,7 +68,7 @@ export default function ArticleView({
       if (!settled) return;
       emit({
         scope: 'preview',
-        kind: settled.state === 'error' ? 'warn' : 'info',
+        kind: 'info',
         actor: 'system',
         message: `article figure ${settled.widgetId}: ${settled.state}`,
         event: { action: 'article.widget', widget: settled.widgetId, state: settled.state },

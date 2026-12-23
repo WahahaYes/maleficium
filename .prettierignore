@@ -10,5 +10,4 @@ src/assets/*.svg
 src/assets/themes/**/*.jsonc
 *.log
 src/lib/generated
-embed-runtime/built
 embed-runtime/schemas

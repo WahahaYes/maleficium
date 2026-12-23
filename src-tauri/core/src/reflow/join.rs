@@ -1,21 +1,17 @@
 //! Joining the article's widget placeholders to the manifest's widget records by document order.
 //!
 //! The converter binding (`embed-runtime/tex/maleficium-interactive.sty.rhai`)
-//! turns every `\interactive*` macro into one empty placeholder element:
+//! turns every `\interactive` macro into one empty placeholder element:
 //!
 //! ```html
-//! <span class="ltx_text m-widget m-widget-custom"></span>
+//! <span class="ltx_text m-widget"></span>
 //! ```
 //!
-//! The class token `m-widget-KIND` names the macro: `folder` for
-//! `\interactive`, `custom` for `\interactiveruntime`, whose record may be a
-//! built-in kind.
 //! The element carries nothing else: the PDF
 //! compile resolved ids, labels, posters and figure numbers into the
 //! `<jobname>.mfw` sidecar, and the i-th placeholder in document order is the
-//! i-th `widget|` record. [`join`] checks that the counts agree and that each
-//! pair has the same type, and refuses otherwise. [`apply`] then replaces each
-//! placeholder with a [`mount_marker`], an HTML comment naming the record id,
+//! i-th `widget|` record. [`join`] checks that the counts agree, and refuses
+//! otherwise. [`apply`] then replaces each placeholder with a [`mount_marker`], an HTML comment naming the record id,
 //! which the reader turns into its mount unit.
 //!
 //! The scanner is purpose-built for latexml's HTML5 output and our own
@@ -29,12 +25,10 @@
 //! `</span>` (whitespace allowed), anything else is [`JoinError::Malformed`];
 //! only `span` elements are placeholders.
 
-use crate::widgets::{Widget, WidgetType};
+use crate::widgets::Widget;
 
 /// The class token every placeholder carries.
 const WIDGET_CLASS: &str = "m-widget";
-/// Prefix of the kind token: `m-widget-model`.
-const KIND_PREFIX: &str = "m-widget-";
 /// Opening of the marker [`apply`] leaves where a placeholder was.
 pub const MOUNT_PREFIX: &str = "<!--mount:";
 
@@ -43,8 +37,6 @@ pub const MOUNT_PREFIX: &str = "<!--mount:";
 pub struct Placeholder {
     /// Position among the placeholders, from 0.
     pub index: usize,
-    /// The widget type its `m-widget-KIND` token names.
-    pub kind: WidgetType,
     /// Byte range of the whole element (start tag through `</span>`) in the
     /// html it was found in.
     pub start: usize,
@@ -63,13 +55,6 @@ pub enum JoinError {
     /// The article and the sidecar disagree on how many widgets there are:
     /// recompile the document or fix the conversion.
     CountMismatch { placeholders: usize, records: usize },
-    /// The i-th placeholder and the i-th record are different widget types.
-    KindMismatch {
-        index: usize,
-        id: String,
-        placeholder: WidgetType,
-        record: WidgetType,
-    },
     /// A placeholder this scanner cannot read (byte offset in the html).
     Malformed { offset: usize, reason: String },
     /// The joined placeholders do not belong to the html given to [`apply`].
@@ -85,16 +70,6 @@ impl std::fmt::Display for JoinError {
             } => write!(
                 f,
                 "the article has {placeholders} widget placeholders but the widget sidecar records {records}; recompile the document"
-            ),
-            Self::KindMismatch {
-                index,
-                id,
-                placeholder,
-                record,
-            } => write!(
-                f,
-                "widget {} (`{id}`) is a {record:?} in the sidecar but a {placeholder:?} in the article; recompile the document",
-                index + 1
             ),
             Self::Malformed { offset, reason } => {
                 write!(
@@ -124,12 +99,11 @@ pub fn extract_placeholders(html: &str) -> Result<Vec<Placeholder>, JoinError> {
         i = tag.end;
         if tag.name == "span"
             && let Some(class) = tag.class.as_deref()
-            && let Some(kind) = placeholder_kind(class, lt)?
+            && class.split_ascii_whitespace().any(|t| t == WIDGET_CLASS)
         {
             let end = placeholder_end(html, &tag, lt)?;
             out.push(Placeholder {
                 index: out.len(),
-                kind,
                 start: lt,
                 end,
             });
@@ -167,15 +141,9 @@ fn next_tag(html: &str, mut i: usize) -> Option<(usize, Tag)> {
     None
 }
 
-/// `\interactiveruntime` writes a `custom` placeholder for every runtime,
-/// built-ins included.
-fn placeholder_admits(placeholder: WidgetType, record: WidgetType) -> bool {
-    placeholder == record || (placeholder == WidgetType::Custom && record.builtin().is_some())
-}
-
 /// Pair the placeholders of `html` with `records`, the paper's widgets in
 /// document order, by order. Refuses a count mismatch (carrying both
-/// counts) and a type mismatch at any position.
+/// counts).
 pub fn join(html: &str, records: &[Widget]) -> Result<Vec<Joined>, JoinError> {
     let found = extract_placeholders(html)?;
     if found.len() != records.len() {
@@ -184,22 +152,14 @@ pub fn join(html: &str, records: &[Widget]) -> Result<Vec<Joined>, JoinError> {
             records: records.len(),
         });
     }
-    let mut out = Vec::with_capacity(found.len());
-    for (placeholder, record) in found.into_iter().zip(records) {
-        if !placeholder_admits(placeholder.kind, record.kind) {
-            return Err(JoinError::KindMismatch {
-                index: placeholder.index,
-                id: record.id.clone(),
-                placeholder: placeholder.kind,
-                record: record.kind,
-            });
-        }
-        out.push(Joined {
+    Ok(found
+        .into_iter()
+        .zip(records)
+        .map(|(placeholder, record)| Joined {
             placeholder,
             id: record.id.clone(),
-        });
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
 /// `html` with each joined placeholder replaced by its [`mount_marker`].
@@ -312,28 +272,6 @@ fn read_tag(html: &str, lt: usize) -> Tag {
         class,
         end: i,
         self_closed,
-    }
-}
-
-/// The widget type of a `class` value, `None` when it is not a placeholder.
-fn placeholder_kind(class: &str, at: usize) -> Result<Option<WidgetType>, JoinError> {
-    let tokens = || class.split_ascii_whitespace();
-    if !tokens().any(|t| t == WIDGET_CLASS) {
-        return Ok(None);
-    }
-    let bad = |reason: &str| JoinError::Malformed {
-        offset: at,
-        reason: reason.to_string(),
-    };
-    let kinds: Vec<&str> = tokens()
-        .filter_map(|t| t.strip_prefix(KIND_PREFIX))
-        .collect();
-    match kinds.as_slice() {
-        [k] => WidgetType::parse(k)
-            .map(Some)
-            .ok_or_else(|| bad(&format!("unknown widget kind `{k}`"))),
-        [] => Err(bad("no m-widget-KIND class token")),
-        _ => Err(bad("more than one m-widget-KIND class token")),
     }
 }
 

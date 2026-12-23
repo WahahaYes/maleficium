@@ -17,8 +17,7 @@
   var root = document.documentElement,
     last = -2,
     queued = 0,
-    themed = false,
-    bridged = false;
+    themed = false;
   function post(message) {
     message.mfw = 1;
     parent.postMessage(message, '*');
@@ -38,15 +37,11 @@
     'message',
     function (e) {
       var d = e.data;
-      if (e.source === parent && d && d.mfw === 1) {
-        // A runtime has its theme from `init` on, and applies it itself.
-        if (d.type === 'init') bridged = themed = true;
-        else if (d.type === 'theme' && !bridged) {
-          root.setAttribute('data-theme', d.mode);
-          root.style.colorScheme = d.mode;
-          for (var name in d.tokens) root.style.setProperty(name, d.tokens[name]);
-          themed = true;
-        }
+      if (e.source === parent && d && d.mfw === 1 && d.type === 'theme') {
+        root.setAttribute('data-theme', d.mode);
+        root.style.colorScheme = d.mode;
+        for (var name in d.tokens) root.style.setProperty(name, d.tokens[name]);
+        themed = true;
       }
       setTimeout(later, 0);
     },

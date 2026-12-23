@@ -479,7 +479,7 @@ pub fn diagnostics(
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
     if o.outdir.join(&o.pdf_name).is_file() {
         match crate::widgets::read(cx, root_id, main_rel) {
-            Ok(p) => diagnostics.extend(of_widgets(cx, root_id, main_rel, &p, &root, &o, &main)),
+            Ok(p) => diagnostics.extend(of_widgets(cx, root_id, &p, &root, &o, &main)),
             Err(message) => diagnostics.push(ms::Diagnostic {
                 path: Some(main.clone()),
                 line: 1,
@@ -508,7 +508,6 @@ pub fn diagnostics(
 fn of_widgets(
     cx: &Core,
     root_id: &str,
-    main_rel: &Utf8UnixPath,
     paper: &crate::widgets::Paper,
     root: &std::path::Path,
     o: &super::MainOutputs,
@@ -522,7 +521,7 @@ fn of_widgets(
         };
         Some((path, at.line))
     };
-    crate::papers::diagnostics(cx, root_id, main_rel, paper)
+    crate::papers::diagnostics(cx, root_id, paper)
         .into_iter()
         .map(|w| {
             let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
