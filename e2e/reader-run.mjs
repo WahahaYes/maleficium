@@ -229,6 +229,18 @@ const atLoad = (page) =>
     }),
   );
 
+// The page framed over widget figure `fig`, as [x, y, width, height] from the
+// widget's own frame, or null. One read of both, so a scroll cannot part them.
+const overRect = (fig) =>
+  fig.evaluate((figure) => {
+    const over = figure.querySelector('iframe.m-over');
+    if (!over) return null;
+    const a = over.getBoundingClientRect();
+    const b = figure.querySelector('.frame iframe:not(.m-over)').getBoundingClientRect();
+    return [a.x - b.x, a.y - b.y, a.width, a.height];
+  });
+const isRect = (rect, want) => !!rect && rect.every((v, i) => Math.abs(v - want[i]) < 1);
+
 // What a loaded reader looks like, read from its live DOM.
 // A chart widget's hover tooltip (`#tip`): whether the page has one, whether
 // hovering its marks shows it, and its text.
@@ -1103,8 +1115,10 @@ if (videoSingle && videoFolder) {
       async () =>
         page.frames().find((f) => f.url().startsWith('https://www.youtube-nocookie.com/')) ?? null,
     );
-    const box = async (sel) => fig.locator(sel).first().boundingBox();
-    const [w, pl] = [await box('.frame iframe:not(.m-over)'), await box('iframe.m-over')];
+    const at = await overRect(fig);
+    const whole = await fig
+      .locator('.frame iframe:not(.m-over)')
+      .evaluate((f) => [0, 0, f.getBoundingClientRect().width, f.getBoundingClientRect().height]);
     const attrs = await fig.locator('iframe.m-over').evaluate((f) => ({
       src: f.getAttribute('src'),
       sandbox: f.getAttribute('sandbox'),
@@ -1113,17 +1127,12 @@ if (videoSingle && videoFolder) {
     }));
     check(
       `${label}: the click frames the player over the whole widget, focused`,
-      !!w &&
-        !!pl &&
-        Math.abs(w.x - pl.x) < 1 &&
-        Math.abs(w.y - pl.y) < 1 &&
-        Math.abs(w.width - pl.width) < 1 &&
-        Math.abs(w.height - pl.height) < 1 &&
+      isRect(at, whole) &&
         attrs.src === PLAYER &&
         attrs.focused &&
         attrs.sandbox === 'allow-scripts allow-same-origin allow-popups allow-presentation' &&
         attrs.referrer === 'strict-origin-when-cross-origin',
-      JSON.stringify({ w, pl, attrs }),
+      JSON.stringify({ at, whole, attrs }),
     );
     check(
       `${label}: the provider page loads and runs in that frame`,
@@ -1154,8 +1163,8 @@ if (videoSingle && videoFolder) {
       parent.postMessage({ mfw: 1, type: 'player-move', rect: [10, 20, 100, 50] }, '*'),
     );
     const moved = await until(async () => {
-      const b = await box('iframe.m-over');
-      return b && Math.abs(b.x - w.x - 10) < 1 && Math.abs(b.width - 100) < 1 ? b : null;
+      const rect = await overRect(fig);
+      return isRect(rect, [10, 20, 100, 50]) ? rect : null;
     }, 5_000);
     check(`${label}: player-move places the player again`, !!moved, JSON.stringify(moved));
     const closed = await ask({ type: 'player-close' });
@@ -1500,17 +1509,11 @@ if (foldersDir) {
       return until(() => page.evaluate((from) => window.__origins[from], url), 10_000);
     };
     const first = await originOf(PLAYER);
-    const frameBox = await fig.locator('.frame').boundingBox();
-    const near = (a, b) => Math.abs(a - b) < 2;
-    const at = await over.boundingBox();
+    const at = await overRect(fig);
     check(
       `folders ${label}: a page opens over the widget where it asked, with its own origin`,
-      first === 'https://player.example' &&
-        near(at.x, frameBox.x) &&
-        near(at.y, frameBox.y) &&
-        near(at.width, 300) &&
-        near(at.height, 150),
-      JSON.stringify([first, at, frameBox]),
+      first === 'https://player.example' && isRect(at, FULL),
+      JSON.stringify([first, at]),
     );
     const move = (rect) =>
       frames.one.evaluate(
@@ -1519,12 +1522,10 @@ if (foldersDir) {
       );
     await move([20, 30, 100, 50]);
     const moved = await until(async () => {
-      const b = await over.boundingBox();
-      return near(b.x, frameBox.x + 20) && near(b.y, frameBox.y + 30) && near(b.width, 100)
-        ? b
-        : null;
+      const rect = await overRect(fig);
+      return isRect(rect, [20, 30, 100, 50]) ? rect : null;
     }, 5000);
-    check(`folders ${label}: it moves`, !!moved, JSON.stringify(await over.boundingBox()));
+    check(`folders ${label}: it moves`, !!moved, JSON.stringify(await overRect(fig)));
     await move([-5000, -5000, 1e9, 1e9]);
     await until(async () => (await over.boundingBox()).width > 1e4, 5000);
     const covered = await page.evaluate(() => {
