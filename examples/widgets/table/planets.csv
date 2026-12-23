@@ -1,10 +1,10 @@
-Body,Kind,Mass (10²⁴ kg),Diameter (km),Gravity (m s⁻²),Year (days),Moons
-Mercury,Rocky,0.33,4879,3.7,88,0
-Venus,Rocky,4.87,12104,8.9,224.7,0
-Earth,Rocky,5.97,12756,9.8,365.2,1
-Mars,Rocky,0.642,6792,3.7,687,2
-Jupiter,Gas giant,1898,142984,23.1,4331,95
-Saturn,Gas giant,568,120536,9,10747,274
-Uranus,Ice giant,86.8,51118,8.7,30589,28
-Neptune,Ice giant,102,49528,11,59800,16
-Pluto,Dwarf,0.013,2376,0.6,90560,5
+Body,Kind,Mass (10²⁴ kg),Diameter (km),Gravity (m s⁻²),Day (hours),Moons
+Mercury,Rocky,0.330,4879,3.7,4222.6,0
+Venus,Rocky,4.87,12104,8.9,2802.0,0
+Earth,Rocky,5.97,12756,9.8,24.0,1
+Mars,Rocky,0.642,6792,3.7,24.7,2
+Jupiter,Gas giant,1898,142984,23.1,9.9,95
+Saturn,Gas giant,568,120536,9.0,10.7,274
+Uranus,Ice giant,86.8,51118,8.7,17.2,28
+Neptune,Ice giant,102,49528,11.0,16.1,16
+Pluto,Dwarf,0.0130,2376,0.6,153.3,5

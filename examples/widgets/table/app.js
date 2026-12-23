@@ -7,14 +7,13 @@ let rows = [];
 let sorted = -1;
 let down = false;
 
-// Groups the digits from 10,000 up, so a year stays 2026.
-const format = new Intl.NumberFormat('en', { useGrouping: 'min2', maximumFractionDigits: 20 });
+// 12104 as 12,104. The decimals stay as the file writes them.
+const group = (text) => text.replace(/^\d+/, (whole) => Number(whole).toLocaleString('en'));
 const isNumber = (column) => rows.every((row) => row[column] !== '' && !isNaN(row[column]));
 
 function cell(tag, text, column) {
   const element = document.createElement(tag);
-  const number = text !== '' && isNumber(column);
-  element.textContent = number ? format.format(text) : text;
+  element.textContent = isNumber(column) ? group(text) : text;
   element.classList.toggle('number', isNumber(column));
   return element;
 }
