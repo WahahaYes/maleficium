@@ -79,7 +79,7 @@ pub(crate) fn export_cli(
     let job = compile::start(
         &cx,
         root_id,
-        main_rel,
+        &main_rel,
         COMPILE_TIMEOUT_SECS,
         maleficium_events::Actor::Agent,
     )
@@ -127,7 +127,7 @@ pub(crate) fn export_cli(
     let result = maleficium_core::bundle::export_bundle(
         &cx,
         root_id,
-        main_rel,
+        &main_rel,
         &out_dir.to_string_lossy(),
         profile,
         &maleficium_core::proc::CancelToken::default(),

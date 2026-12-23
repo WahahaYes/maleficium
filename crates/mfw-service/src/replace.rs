@@ -130,7 +130,7 @@ pub fn apply(
     let mut written = Vec::new();
     let mut edits = Vec::new();
     for f in &held.files {
-        if keep_open.iter().any(|k| k.as_str() == f.file.rel.as_str()) {
+        if keep_open.contains(&f.file.rel) {
             edits.push(BufferEdit {
                 rel: f.file.rel.clone(),
                 text: f.after.clone(),
@@ -293,7 +293,9 @@ mod tests {
         )
         .unwrap();
         let p = preview(cx, &id, &q("x"), "y", None).unwrap();
-        let a = apply(cx, &id, &p.token, &["a.tex".into()]).unwrap();
+        // The same file however the caller spells it.
+        let open = [crate::fs::project_path("./a.tex").unwrap()];
+        let a = apply(cx, &id, &p.token, &open).unwrap();
         assert_eq!(a.written, ["b.tex"]);
         assert_eq!(
             a.edits,
@@ -304,7 +306,7 @@ mod tests {
         );
         assert_eq!(read(&dir, "a.tex"), "x on disk");
         // Undo hands the open file's prior text back and leaves its disk alone.
-        let undone = undo(cx, &id, &a.batch, &["a.tex".into()]).unwrap();
+        let undone = undo(cx, &id, &a.batch, &open).unwrap();
         assert_eq!(undone.restored.len(), 1);
         assert_eq!(read(&dir, "b.tex"), "x");
         assert_eq!(

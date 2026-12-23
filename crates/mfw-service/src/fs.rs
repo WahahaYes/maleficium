@@ -158,20 +158,26 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
     main_rel.parent().unwrap_or(Utf8UnixPath::new(""))
 }
 
-/// Refuses a `\` in a project-relative input when `windows`: there it
-/// would read as a separator, and project paths use `/` on every OS.
-pub fn check_separators(rel: &str, windows: bool) -> Result<(), String> {
+/// Refuses, when `windows`, what a project-relative input cannot hold there: a
+/// `\`, which would read as a separator where project paths use `/`, and a
+/// `:`, which names a drive or a hidden stream of the file before it.
+pub(crate) fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
     if windows && rel.contains('\\') {
         return Err(format!("project paths use '/' separators: {rel}"));
+    }
+    if windows && rel.contains(':') {
+        return Err(format!("a file name cannot hold ':' on Windows: {rel}"));
     }
     Ok(())
 }
 
-/// A caller's project-relative path, checked by [`check_separators`] for
-/// this OS.
-pub fn project_path(rel: &str) -> Result<&Utf8UnixPath, String> {
-    check_separators(rel, cfg!(windows))?;
-    Ok(Utf8UnixPath::new(rel))
+/// A caller's project-relative path, checked by [`check_spelling`] for this
+/// OS and without its `.` and empty segments, so one file has one spelling.
+pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
+    check_spelling(rel, cfg!(windows))?;
+    let segments: Vec<&str> = rel.split('/').filter(|s| !matches!(*s, "" | ".")).collect();
+    let root = if rel.starts_with('/') { "/" } else { "" };
+    Ok(format!("{root}{}", segments.join("/")).into())
 }
 
 /// A project-relative path as the operations take it, checked by
@@ -212,8 +218,7 @@ pub mod de {
     use typed_path::Utf8UnixPathBuf;
 
     fn checked<E: serde::de::Error>(s: String) -> Result<Utf8UnixPathBuf, E> {
-        super::project_path(&s).map_err(E::custom)?;
-        Ok(Utf8UnixPathBuf::from(s))
+        super::project_path(&s).map_err(E::custom)
     }
 
     pub fn rel<'de, D: Deserializer<'de>>(d: D) -> Result<Utf8UnixPathBuf, D::Error> {
@@ -567,22 +572,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_backslash_in_a_project_path_is_refused_only_on_windows() {
-        assert_eq!(
-            check_separators("ch\\main.tex", true),
-            Err("project paths use '/' separators: ch\\main.tex".to_string())
-        );
-        assert_eq!(check_separators("ch/main.tex", true), Ok(()));
-        assert_eq!(check_separators("ch\\main.tex", false), Ok(()));
+    fn a_backslash_or_a_colon_in_a_project_path_is_refused_only_on_windows() {
+        for (rel, refusal) in [
+            ("ch\\main.tex", "project paths use '/' separators"),
+            ("link.tex:s", "a file name cannot hold ':' on Windows"),
+            ("C:x", "a file name cannot hold ':' on Windows"),
+        ] {
+            assert_eq!(check_spelling(rel, true), Err(format!("{refusal}: {rel}")));
+            assert_eq!(check_spelling(rel, false), Ok(()));
+        }
+        assert_eq!(check_spelling("ch/main.tex", true), Ok(()));
     }
 
     /// The api params take a project path through the check: refused with
-    /// a `\` on Windows, kept as one name elsewhere.
+    /// a `\` on Windows, kept as one name elsewhere, and spelled one way.
     #[test]
     fn api_params_check_project_paths() {
-        let parsed = serde_json::from_str::<crate::api::FileReadParams>(
-            r#"{"rootId":"x","rel":"ch\\main.tex"}"#,
-        );
+        let parse = |rel: &str| {
+            let v = serde_json::json!({"rootId": "x", "rel": rel});
+            serde_json::from_value::<crate::api::FileReadParams>(v)
+        };
+        for (given, kept) in [
+            ("./ch//a.tex/", "ch/a.tex"),
+            ("ch/./a.tex", "ch/a.tex"),
+            ("../a.tex", "../a.tex"),
+            ("//etc/hosts", "/etc/hosts"),
+            (".", ""),
+        ] {
+            assert_eq!(parse(given).unwrap().rel.as_str(), kept, "{given}");
+        }
+        let parsed = parse("ch\\main.tex");
         if cfg!(windows) {
             let e = parsed.unwrap_err().to_string();
             assert!(e.contains("project paths use '/' separators"), "{e}");

@@ -109,7 +109,8 @@ fn valid_folder(name: &str) -> Result<(), String> {
     let bad = name.is_empty()
         || name.len() > 120
         || name.starts_with('.')
-        || name.contains(['/', '\\', '\0']);
+        || name.contains(['/', '\\', '\0'])
+        || crate::fs::check_spelling(name, cfg!(windows)).is_err();
     (!bad)
         .then_some(())
         .ok_or_else(|| format!("not a usable folder name: {name:?}"))
@@ -286,7 +287,11 @@ mod tests {
         assert!(!root.join(MANIFEST).exists());
         let again = instantiate("report", &parent.to_string_lossy(), "thesis").unwrap_err();
         assert!(again.contains("not empty"), "{again}");
-        for bad in ["", ".hidden", "a/b", "..", "x\0y"] {
+        let drive = cfg!(windows).then_some("C:x");
+        for bad in ["", ".hidden", "a/b", "..", "x\0y"]
+            .into_iter()
+            .chain(drive)
+        {
             assert!(
                 instantiate("article", &parent.to_string_lossy(), bad).is_err(),
                 "{bad:?}"
