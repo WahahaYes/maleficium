@@ -1,15 +1,15 @@
 // Article frame check: the in-app Article tab's frame under the app window's
 // real CSP (src-tauri/tauri.conf.json, app.security.csp). A host page served
-// with that policy loads a single-file export, the page the tab shows, into a
-// frame with ArticleView's sandbox (src/lib/article.ts), from its own URL (the
+// with that policy loads a single-file export, the page the tab shows but for
+// its PDF link, into a frame with ArticleView's sandbox, from its own URL (the
 // maleficium-article scheme, here its Windows
 // http://maleficium-article.localhost form). Every widget figure must run
 // live, with no CSP violation. A widget there reaches the network and goes
-// fullscreen, and neither it nor the article has an origin, without which
-// Tauri takes no command from a page. The control loads the same bytes as srcdoc,
-// which inherits the window's policy: the reader's inline script is refused
-// and nothing mounts. If the control ever mounts, this check no longer proves
-// why the frame needs its own URL.
+// fullscreen, and neither it nor the article has an origin (src/lib/article.ts
+// says what that is for). The control loads the same bytes as srcdoc, which
+// inherits the window's policy: the reader's inline script is refused and
+// nothing mounts. If the control ever mounts, this check no longer proves why
+// the frame needs its own URL.
 //
 //   node e2e/article-frame-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
@@ -19,12 +19,13 @@ import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
 const browser = await launch('e2e/article-frame-run.mjs --single <file.html>', ['--single']);
 const html = readFileSync(arg('--single'), 'utf8');
-const sandbox = /ARTICLE_SANDBOX =\s*'([^']*)'/.exec(
-  readFileSync(new URL('../src/lib/article.ts', import.meta.url), 'utf8'),
-)[1];
-const conf = JSON.parse(
-  readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
+const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const sandbox = /ARTICLE_SANDBOX =\s*'([^']*)'/.exec(source('src/lib/article.ts'))[1];
+check(
+  'ArticleView gives its frame ARTICLE_SANDBOX',
+  source('src/components/ArticleView.tsx').includes('sandbox={ARTICLE_SANDBOX}'),
 );
+const conf = JSON.parse(source('src-tauri/tauri.conf.json'));
 const csp = Object.entries(conf.app.security.csp)
   .map(([k, v]) => `${k} ${v}`)
   .join('; ');

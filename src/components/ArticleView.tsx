@@ -1,11 +1,12 @@
 // ArticleView.tsx — the Article tab body.
 //
-// The page Preview in Browser shows, in a sandboxed frame (ARTICLE_SANDBOX):
-// opaque origin, no bridge inside. The frame loads the page from its own URL
-// (the core's shelf, via the `maleficium-article` scheme), never as srcdoc: a
-// srcdoc inherits the window's CSP, which refuses the reader's inline script,
-// so nothing would mount. From its URL the page and its widgets run as they do
-// in a browser, with the network.
+// The page Preview in Browser shows, without its PDF link, in a sandboxed
+// frame (ARTICLE_SANDBOX; lib/article.ts says why it cannot call the app). The
+// frame loads the page from its own URL (the core's shelf, via the
+// `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the window's
+// CSP, which refuses the reader's inline script, so nothing would mount. From
+// its URL the page and its widgets run as they do in a browser, with the
+// network.
 // Editor-to-article sync is forward-only: the caret's anchor posts into the
 // frame and the bytes scroll to it; the article reports back only where
 // each figure settled, which the app logs (article.widget).
