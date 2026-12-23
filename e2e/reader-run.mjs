@@ -358,6 +358,8 @@ const inspect = (page) =>
         const r = i.getBoundingClientRect();
         const fr = f.querySelector('.frame').getBoundingClientRect();
         return {
+          id: f.dataset.widget,
+          placeholder: i.matches('div.m-no-poster') && i.textContent === 'Interactive figure',
           fit: getComputedStyle(i).objectFit,
           ar: f.style.getPropertyValue('--ar').trim(),
           framed: Math.abs(r.width - fr.width) < 2 && Math.abs(r.height - fr.height) < 2,
@@ -458,8 +460,13 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify([s.notesListed, s.notesInline]),
   );
   check(
-    `${label}: each poster fills its frame, contained, at the widget's aspect ratio`,
-    s.posters.every((p) => p.fit === 'contain' && /^[\d.]+ \/ [\d.]+$/.test(p.ar)),
+    `${label}: each poster is contained at the widget's aspect ratio; fig-demo has a placeholder box`,
+    s.posters.every(
+      (p) =>
+        p.placeholder === (p.id === 'fig-demo') &&
+        (p.placeholder || p.fit === 'contain') &&
+        /^[\d.]+ \/ [\d.]+$/.test(p.ar),
+    ),
     JSON.stringify(s.posters),
   );
   check(
