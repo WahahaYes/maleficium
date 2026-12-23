@@ -2,7 +2,7 @@
 // with the icon button that hides the column.
 //
 // The PDF tab is the SyncTeX bitmap view. The Article tab renders the last
-// compile's reader bundle in a sandboxed frame (no bridge inside). Sync is
+// compile's reader bundle in a sandboxed frame. Sync is
 // forward-only: the caret's section posts its anchor into the frame and the
 // bytes scroll there; the article never reports back. The Article tab loads
 // on demand, reloads by hand, and its reload stays off while a compile runs.
