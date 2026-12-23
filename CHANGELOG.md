@@ -57,7 +57,6 @@
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
 - **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The file now gets its old text back, and the error says so, or that the text is in history, or that it is gone.
 - **A new file never replaces one.** A second New File… emptied the first `untitled.tex`, and Ctrl+S on a figure's preview could empty the figure. The first is refused with "already exists", and the second does nothing.
-- **A file cut down from over 2 MB keeps its new text in history.** The save recorded nothing.
 - **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced. Each file is checked once more right before its write. When one has changed or its write fails, the files already written get their old text back, but for any edited since, which the error names.
 - **The replace preview shows the text around each match, not the whole line.** A very long line with many matches ran out of memory.
 - **An export does not write through a link.** A pdf or zip sent to a link replaced the file it led to.
