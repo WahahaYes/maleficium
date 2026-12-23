@@ -158,10 +158,8 @@ const GROUPS: &[Group] = &[
             ),
         ],
         annotations: Annotations {
-            read_only: false,
-            destructive: false,
-            idempotent: false,
             open_world: true,
+            ..REPLACES
         },
         guide: None,
     },
