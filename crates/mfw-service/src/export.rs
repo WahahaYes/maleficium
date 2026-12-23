@@ -24,9 +24,10 @@ pub struct Exported {
 }
 
 /// An absolute destination whose directory exists, outside the root, and that
-/// is not a link, which a write would follow. The destination itself may not
-/// exist yet, so its parent is canonicalized.
-pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
+/// is not a link, which a write would follow. Its name ends in `ext`, in any
+/// letter case, when the export writes one file. The destination itself may
+/// not exist yet, so its parent is canonicalized.
+pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf, String> {
     let d = Path::new(dest);
     if !d.is_absolute() {
         return Err(format!("export destination must be absolute: {dest}"));
@@ -48,6 +49,14 @@ pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
     if out.starts_with(root) {
         return Err(String::from(
             "export destination is inside the project: choose a folder outside it",
+        ));
+    }
+    if let Some(ext) = ext
+        && !name.to_string_lossy().to_lowercase().ends_with(ext)
+    {
+        return Err(format!(
+            "export destination does not end in {ext}: {dest}. Pass a file path that does, such as {}",
+            out.with_file_name(format!("paper{ext}")).display()
         ));
     }
     if out.is_symlink() {
@@ -119,7 +128,7 @@ pub fn export_pdf(
     if !pdf.is_file() {
         return Err(super::outputs::no_pdf(main_rel));
     }
-    let out = destination(&root, dest)?;
+    let out = destination(&root, dest, Some(".pdf"))?;
     check_not_source(&out, std::slice::from_ref(&pdf))?;
     check_overwrite(&out, overwrite)?;
     let mut pdf = std::fs::File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
@@ -168,7 +177,7 @@ pub fn export_zip(
     overwrite: bool,
 ) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
-    let out = destination(&root, dest)?;
+    let out = destination(&root, dest, Some(".zip"))?;
     let files = walk_sources(&root)?;
     let sources: Vec<_> = files.iter().map(|rel| root.join(rel)).collect();
     check_not_source(&out, &sources)?;
@@ -366,6 +375,28 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
         assert_eq!(pdf(true).unwrap().bytes, 6);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
+        // Only a name of its type is taken, in any letter case.
+        let named = |name| {
+            let dest = out.with_file_name(name);
+            let _ = std::fs::remove_file(&dest);
+            let done = export_pdf(cx, &id, main, &dest.to_string_lossy(), true);
+            assert_eq!(dest.exists(), done.is_ok(), "{name}");
+            let _ = std::fs::remove_file(dest);
+            done
+        };
+        named("export-named.b.PDF").unwrap();
+        for name in [
+            "export-named",
+            "export-named.b",
+            "export-named.pdf.",
+            "export-named.html",
+        ] {
+            let e = named(name).unwrap_err();
+            assert!(
+                e.contains("does not end in .pdf") && e.contains("paper.pdf"),
+                "{e}"
+            );
+        }
         // The compiled pdf is not written over itself, under any name.
         let pdf = o.outdir.join(&o.pdf_name);
         let hard = out.with_file_name("export-hard.pdf");

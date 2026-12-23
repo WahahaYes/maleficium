@@ -290,22 +290,22 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "export_write",
-        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. `bundle` and `preview` return a `job` to follow with `paper` `poll`.",
+        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. The name of a file ends in `.pdf`, `.zip` or `.html`, as its action says. `bundle` and `preview` return a `job` to follow with `paper` `poll`.",
         actions: &[
             action(
                 "pdf",
                 RequestKind::ExportPdf,
-                "copies the compiled pdf to `dest`.",
+                "copies the compiled pdf to `dest`, a name that ends in `.pdf`.",
             ),
             action(
                 "zip",
                 RequestKind::ExportZip,
-                "packs the project's sources into a zip at `dest`.",
+                "packs the project's sources into a zip at `dest`, a name that ends in `.zip`.",
             ),
             action(
                 "bundle",
                 RequestKind::ExportBundle,
-                "writes the last compile as a web page: a folder, or one html file with profile `single-file`. With `overwrite` a folder is replaced only when it is an earlier export.",
+                "writes the last compile as a web page: a folder, or with profile `single-file` one file whose name ends in `.html`. With `overwrite` a folder is replaced only when it is an earlier export.",
             ),
             action(
                 "preview",
