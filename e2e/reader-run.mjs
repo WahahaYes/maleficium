@@ -810,8 +810,7 @@ if (foldersDir) {
     await host(folderRoot, join(folderRoot, 'index.html')),
     await host(foldersDir, join(foldersDir, 'single.html')),
   ];
-  // A name, not a number, so that it can end in a dot.
-  const [inFolder, inSingle] = sites.map((site) => site.origin.replace('127.0.0.1', 'localhost'));
+  const [inFolder, inSingle] = sites.map((site) => site.origin);
   for (const [label, origin, url] of [
     ['folder', inFolder, `${inFolder}/`],
     ['single-file', inSingle, `${inSingle}/`],
@@ -852,20 +851,12 @@ if (foldersDir) {
       const to = route.request().url();
       if (to === LIBRARY)
         return route.fulfill({ contentType: 'text/javascript', body: 'window.library = 1' });
-      // A page that names its origin, and one that leads back to the paper's site.
-      const script = to.includes('away.example')
-        ? `location.replace('${origin}/landed.html')`
-        : 'parent.postMessage({ from: location.href, origin: self.origin }, "*")';
+      // A page that names its origin.
       return route.fulfill({
         contentType: 'text/html',
-        body: `<!doctype html><script>${script}</script>`,
+        body: '<!doctype html><script>parent.postMessage({ from: location.href, origin: self.origin }, "*")</script>',
       });
     });
-    // It never finishes loading: its image is not answered.
-    await ctx.route('**/landed.html', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<!doctype html><img src="held.png">' }),
-    );
-    await ctx.route('**/held.png', () => {});
     const page = await ctx.newPage();
     // How often the reader's console gave each reason to refuse a page.
     const told = {};
@@ -1046,29 +1037,14 @@ if (foldersDir) {
       'the rect is not [x, y, width, height] with a size above 0': 3,
     };
     if (origin) {
-      const own = [];
-      for (const at of ['https://localhost/x', 'https://localhost:8443/x', 'https://localhost./x'])
-        own.push(await open(frames.one, at));
+      // The paper's address over https, which the context answers.
+      const own = `${origin.replace('http:', 'https:')}/x`;
       check(
-        `folders ${label}: a page of the paper's own site is refused`,
-        own.join() === 'refused,refused,refused' && (await over.count()) === 0,
-        own.join(),
+        `folders ${label}: a page of the paper's own site opens`,
+        (await open(frames.one, own)) === 'open' &&
+          !!(await until(() => page.evaluate((from) => window.__origins[from], own), 5000)),
       );
-      await frames.one.evaluate(() =>
-        addEventListener('message', (e) => {
-          if (e.data?.type === 'embed') window.lastState = e.data.state;
-        }),
-      );
-      const away = await open(frames.one, 'https://away.example/');
-      check(
-        `folders ${label}: a page that leads back to the paper's site goes, loaded or not`,
-        away === 'open' &&
-          (await gone()) &&
-          (await frames.one.evaluate(() => window.lastState)) === 'refused',
-        away,
-      );
-      reasons["it is a page of this paper's own site"] = 3;
-      reasons["the page led back to this paper's own site"] = 1;
+      await ask(frames.one, { type: 'embed-close' });
     }
     check(
       `folders ${label}: the console gives the reason of each refusal`,
@@ -1323,34 +1299,46 @@ for (const [label, origin] of [
   await ctx.close();
 }
 
-// ---- the pointer ----
-// A click gives a widget of an export the pointer. In the Article tab it does
-// not. What the browser gives no plain page here is left out: WebKit's pointer
-// needs a window with focus.
+// ---- the whole screen and the pointer ----
+// On a click a widget of an export fills the screen, and its figure has its
+// height back after; a click also gives it the pointer. In the Article tab
+// neither works. What the browser gives no plain page here is left out:
+// WebKit's pointer needs a window with focus.
 {
   const article = await articleHost(articleFile);
   const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
   const page = await ctx.newPage();
-  // Whether a click in `frame` got it.
-  const locks = async (frame) => {
-    await frame.evaluate(() => {
-      document.body.innerHTML = '<canvas></canvas>';
+  // Whether a click in `frame` got it; the drawing fills its frame.
+  const ask = async (frame, what) => {
+    await frame.evaluate((what) => {
+      document.body.style.margin = 0;
+      document.body.innerHTML = '<canvas style="display:block;width:100%;height:100vh"></canvas>';
       const canvas = document.querySelector('canvas');
       window.got = null;
-      for (const end of ['pointerlockchange', 'pointerlockerror'])
-        document.addEventListener(end, () => (window.got ??= !!document.pointerLockElement));
-      canvas.onclick = () => canvas.requestPointerLock()?.catch(() => (window.got ??= false));
-    });
+      for (const end of ['change', 'error'])
+        document.addEventListener(
+          what + end,
+          () => (window.got ??= !!(document.fullscreenElement ?? document.pointerLockElement)),
+        );
+      canvas.onclick = () =>
+        (what === 'fullscreen'
+          ? document.documentElement.requestFullscreen()
+          : canvas.requestPointerLock()
+        )?.catch(() => (window.got ??= false));
+    }, what);
     await clickOn(page, frame.locator('canvas'));
     await until(() => frame.evaluate(() => window.got !== null), 5000);
     return frame.evaluate(() => window.got);
   };
-  const plain = await locks(page);
-  if (!plain)
-    console.log(
-      `SKIPPED: ${browser.browserType().name()}: the pointer checks: a plain page does not get it (${plain})`,
-    );
-  else
+  for (const what of ['fullscreen', 'pointerlock']) {
+    await page.goto('about:blank');
+    const plain = await ask(page, what);
+    if (!plain) {
+      console.log(
+        `SKIPPED: ${browser.browserType().name()}: the ${what} checks: a plain page does not get it (${plain})`,
+      );
+      continue;
+    }
     for (const [label, url, want] of [
       ['single-file', `${single.origin}/`, true],
       ['folder', `${folder.origin}/`, true],
@@ -1364,13 +1352,31 @@ for (const [label, origin] of [
       await fig.scrollIntoViewIfNeeded();
       await until(async () => (await fig.getAttribute('data-state')) === 'ready');
       const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
-      const got = await locks(frame);
+      const height = () => fig.locator('.frame').evaluate((f) => f.offsetHeight);
+      const before = await height();
+      await reader.evaluate(() => {
+        window.__tallest = 0;
+        addEventListener('message', (e) => {
+          if (e.data?.type === 'size') window.__tallest = Math.max(window.__tallest, e.data.height);
+        });
+      });
+      const got = await ask(frame, what);
+      let after = before;
+      if (got && what === 'fullscreen') {
+        // The reader has heard how tall the widget is on the whole screen.
+        await until(() => reader.evaluate((h) => window.__tallest > h, before), 5000);
+        await frame.evaluate(() => document.exitFullscreen());
+        await until(() => frame.evaluate(() => !document.fullscreenElement), 5000);
+        await until(async () => (await height()) <= before, 5000);
+        after = await height();
+      }
       check(
-        `${label}: a widget ${want ? 'gets' : 'does not get'} the pointer`,
-        got === want,
-        String(got),
+        `${label}: a widget ${want ? 'gets' : 'does not get'} ${what}`,
+        got === want && after <= before,
+        JSON.stringify([got, before, after]),
       );
     }
+  }
   await ctx.close();
   article.server.close();
 }

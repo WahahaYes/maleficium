@@ -1,8 +1,8 @@
 // @ts-check
 /** @typedef {'light' | 'dark'} ColorMode */
 /** A mounted widget's frame. `over`: the page framed over it.
- *  @typedef {{id: string, alt: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,
- *    height?: number, sizing?: boolean, applied?: number}} Frame */
+ *  @typedef {{id: string, alt: string, fig: Element, el: HTMLIFrameElement, win: Window,
+ *    over?: HTMLIFrameElement | null, height?: number, sizing?: boolean, applied?: number}} Frame */
 (function () {
   'use strict';
   var FOLDER = __FOLDER__;
@@ -114,7 +114,7 @@
   // origin, and some pages, video players among them, do not run without
   // one. The widget asks with `embed-open {url, rect}`, giving the rect in its
   // own pixels; `embed-move` places the page again and `embed-close` removes
-  // it. One page per widget, any https: one of another site. It is answered
+  // it. One page per widget, at any https: address. It is answered
   // `embed {state}`: `open`, `closed` or `refused`, with the reason in the
   // console.
   /** @param {Frame} rec @param {string} state */
@@ -151,25 +151,7 @@
       tell(rec, 'refused');
       return;
     }
-    // No page of this site: the reader is the frame's parent, so the site's
-    // own protection against framing (X-Frame-Options: SAMEORIGIN,
-    // frame-ancestors 'self') lets it in with the reader's cookies, cropped
-    // as the widget likes. Whatever its port, and with or without the dot that
-    // ends a full host name. A page opened from disk has no site to compare.
-    var site = addressOf(self.origin);
-    if (site && url.hostname.replace(/\.$/, '') === site.hostname.replace(/\.$/, ''))
-      return refuse("it is a page of this paper's own site");
-    var f = openOver(rec, url.href, r);
-    // An address elsewhere may lead back here, to a page that need not finish
-    // loading. Only one of this very origin can be read, and it goes. WebKit
-    // can also read another site's about:blank, with a fragment or without.
-    var watch = setInterval(function () {
-      if (rec.over !== f) clearInterval(watch);
-      else if (f.contentDocument && !/^about:blank/.test(f.contentDocument.URL)) {
-        closeOver(rec, true);
-        refuse("the page led back to this paper's own site");
-      }
-    }, 50);
+    openOver(rec, url.href, r);
   }
   /** @param {Frame} rec @param {string} url @param {number[]} r */
   function openOver(rec, url, r) {
@@ -190,7 +172,6 @@
     rec.over = f;
     if (clicked) f.focus({ preventScroll: true });
     tell(rec, 'open');
-    return f;
   }
   /** @param {Frame} rec @param {unknown} rect */
   function moveOver(rec, rect) {
@@ -221,6 +202,8 @@
   /** @param {Frame} rec @param {unknown} h */
   function size(rec, h) {
     if (typeof h !== 'number' || !isFinite(h) || h < 0) return;
+    // The height of a widget that fills the screen says nothing of its figure.
+    if (document.fullscreenElement === rec.el) return;
     rec.height = h;
     if (!rec.fig.classList.contains('live')) {
       rec.fig.classList.add('live');
@@ -403,16 +386,17 @@
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
-    // The pointer is the browser's to give, on a click and until Escape. The
-    // Article tab does not give it.
+    // The whole screen and the pointer are the browser's to give, on a click
+    // or a key and until Escape. The Article tab gives neither.
     f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');
+    if (!offline) f.setAttribute('allowfullscreen', '');
     f.setAttribute('title', alt || id);
     f.setAttribute('referrerpolicy', 'no-referrer');
     f.src = page + (options ? '#' + options : '');
     frame.appendChild(f);
     if (!f.contentWindow) return;
     /** @type {Frame} */
-    var rec = { id: id, alt: alt, fig: fig, win: f.contentWindow };
+    var rec = { id: id, alt: alt, fig: fig, el: f, win: f.contentWindow };
     frames.push(rec);
     // A widget that leaves its page takes the page framed over it along.
     var loads = 0;
