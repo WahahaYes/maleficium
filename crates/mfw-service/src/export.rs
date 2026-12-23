@@ -25,8 +25,8 @@ pub struct Exported {
 }
 
 /// An absolute destination whose directory exists, outside the root, and that
-/// is not a link, which a write would follow. The
-/// destination itself may not exist yet, so its parent is canonicalized.
+/// is not a link, which a write would follow. The destination itself may not
+/// exist yet, so its parent is canonicalized.
 pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
     let d = Path::new(dest);
     if !d.is_absolute() {
