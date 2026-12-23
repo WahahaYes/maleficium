@@ -1344,7 +1344,12 @@ for (const [label, origin] of [
     await until(() => frame.evaluate(() => window.got !== null), 5000);
     return frame.evaluate(() => window.got);
   };
-  if (await locks(page))
+  const plain = await locks(page);
+  if (!plain)
+    console.log(
+      `SKIPPED: ${browser.browserType().name()}: the pointer checks: a plain page does not get it (${plain})`,
+    );
+  else
     for (const [label, url, want] of [
       ['single-file', `${single.origin}/`, true],
       ['folder', `${folder.origin}/`, true],
