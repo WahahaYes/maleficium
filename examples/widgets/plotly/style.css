@@ -70,8 +70,9 @@ button[aria-pressed='true'] {
 .key {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 20px;
+  gap: 2px 16px;
   margin: 12px 4px 4px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .key b {
@@ -81,7 +82,7 @@ button[aria-pressed='true'] {
 #month {
   min-width: 8.5em;
 }
-@media (max-width: 500px) {
+@media (max-width: 560px) {
   #month {
     width: 100%;
   }
@@ -94,5 +95,5 @@ button[aria-pressed='true'] {
   vertical-align: middle;
 }
 #view {
-  height: 312px;
+  height: 313px;
 }
