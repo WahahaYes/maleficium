@@ -228,6 +228,10 @@ fn a_missing_file_is_a_placeholder_and_a_warning() {
         (w.file.as_str(), &w.reason),
         ("nope.png", &FigureReason::Missing)
     );
+    // The page is public: it shows a file's name, and the warning its path.
+    let e = single(&img("/home/me/secret/nope.png"), &root, &Options::default());
+    assert!(e.html.contains("Figure not shown: nope.png (") && !e.html.contains("secret"));
+    assert_eq!(only_warning(&e).file, "/home/me/secret/nope.png");
     // A directory is not a figure.
     fs::create_dir_all(root.join("figs.png")).unwrap();
     let e = single(&img("figs.png"), &root, &Options::default());

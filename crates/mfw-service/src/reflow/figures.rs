@@ -408,14 +408,18 @@ fn image_tag(attrs: &[(String, String)], src: &str) -> String {
     tag
 }
 
-/// A visible stand-in that keeps the image's id and alt text.
+/// A visible stand-in with the image's id. A page is public, so it shows the
+/// file's name and not its path.
 fn placeholder(attrs: &[(String, String)], file: &str, reason: &FigureReason) -> String {
     let id = attrs
         .iter()
         .find(|(k, _)| k == "id")
         .map(|(_, v)| format!(" id=\"{v}\""))
         .unwrap_or_default();
-    let name = if file.is_empty() { "a figure" } else { file };
+    let name = file
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or("a figure");
     let label = escape(&format!("Figure not shown: {name} ({})", reason.describe()));
     format!(
         "<span{id} class=\"ltx_missing_figure\" role=\"img\" aria-label=\"{label}\">[{label}]</span>"

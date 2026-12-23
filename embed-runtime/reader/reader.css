@@ -553,7 +553,6 @@ body.m-reader {
 .m-reader :where(main) .m-drawing {
   box-sizing: content-box;
   max-width: calc(100% - 1.2em);
-  height: auto;
   padding: 0.6em;
   vertical-align: top;
 }
@@ -609,9 +608,7 @@ body.m-reader {
   flex: 1 1 14rem;
   flex-direction: column;
 }
-.m-reader :where(main) .ltx_missing_image,
-.m-reader :where(main) .ltx_missing_figure,
-.m-reader .m-missing {
+.m-reader :where(main) .ltx_missing_figure {
   display: flex;
   align-items: center;
   justify-content: center;

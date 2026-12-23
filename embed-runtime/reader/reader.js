@@ -462,14 +462,6 @@
     return e;
   }
 
-  // A missing figure is a visible placeholder, not a broken image.
-  Array.prototype.forEach.call(article.querySelectorAll('img.ltx_missing_image'), function (img) {
-    var name = img.getAttribute('data-graphic') || img.getAttribute('alt') || 'figure';
-    var box = el('div', 'm-missing', 'Missing figure: ' + name);
-    box.setAttribute('role', 'img');
-    box.setAttribute('aria-label', 'Missing figure ' + name);
-    if (img.parentNode) img.parentNode.replaceChild(box, img);
-  });
   Array.prototype.forEach.call(article.querySelectorAll('.ltx_ERROR'), function (e) {
     if (!e.title) e.title = 'This did not convert (undefined or unsupported)';
   });
