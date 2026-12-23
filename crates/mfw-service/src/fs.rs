@@ -122,35 +122,6 @@ fn check_free(abs: &Path, rel: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolve `candidate` for reading: an existing file must resolve inside the
-/// root; a missing path resolves lexically (no `..` escape past the root).
-pub fn resolve_read(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    if let Ok(p) = resolve_in(cx, id, candidate) {
-        return Ok(p);
-    }
-    crate::guard::reject_empty_nul(candidate)?;
-    let root = session_root(cx, id)?;
-    if candidate.contains('\0') {
-        return Err("forbidden path: NUL byte".to_string());
-    }
-    if Path::new(candidate).is_absolute() {
-        return Err(format!("forbidden path (outside project): {}", candidate));
-    }
-    let mut depth: i32 = 0;
-    for comp in Path::new(candidate).components() {
-        match comp {
-            std::path::Component::ParentDir => depth -= 1,
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(_) => depth += 1,
-            _ => return Err(format!("forbidden path (outside project): {}", candidate)),
-        }
-        if depth < 0 {
-            return Err(format!("forbidden path (parent escape): {}", candidate));
-        }
-    }
-    Ok(root.join(candidate))
-}
-
 /// `path` relative to `base`, `/`-separated on every OS. Refuses a path
 /// outside `base` and one that is not UTF-8.
 pub fn rel_to(base: &Path, path: &Path) -> Result<Utf8UnixPathBuf, String> {
@@ -188,25 +159,41 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
 }
 
 /// Refuses, when `windows`, what a project-relative input cannot hold there: a
-/// `\`, which would read as a separator where project paths use `/`, and a
-/// `:`, which names a drive or a hidden stream of the file before it.
+/// `\`, which would read as a separator where project paths use `/`, a `:`,
+/// which names a drive or a hidden stream of the file before it, and a name
+/// that ends in a dot or a space, which Windows drops.
 pub(crate) fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
-    if windows && rel.contains('\\') {
+    if !windows {
+        return Ok(());
+    }
+    if rel.contains('\\') {
         return Err(format!("project paths use '/' separators: {rel}"));
     }
-    if windows && rel.contains(':') {
+    if rel.contains(':') {
         return Err(format!("a file name cannot hold ':' on Windows: {rel}"));
+    }
+    if rel
+        .split('/')
+        .any(|name| name.ends_with(['.', ' ']) && name != "." && name != "..")
+    {
+        return Err(format!(
+            "a file name cannot end with a dot or a space on Windows: {rel}"
+        ));
     }
     Ok(())
 }
 
-/// A caller's project-relative path, checked by [`check_spelling`] for this
-/// OS and without its `.` and empty segments, so one file has one spelling.
+/// A caller's project-relative path, checked by [`check_spelling`] for this OS
+/// and without its `.` and empty segments. An absolute path and a `..` are
+/// refused, so one file has one spelling.
 pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
     check_spelling(rel, cfg!(windows))?;
-    let segments: Vec<&str> = rel.split('/').filter(|s| !matches!(*s, "" | ".")).collect();
-    let root = if rel.starts_with('/') { "/" } else { "" };
-    Ok(format!("{root}{}", segments.join("/")).into())
+    if rel.starts_with('/') || rel.split('/').any(|s| s == "..") {
+        return Err(format!(
+            "forbidden path (not relative to the project): {rel}"
+        ));
+    }
+    Ok(rel.split('/').filter(|s| !matches!(*s, "" | ".")).collect())
 }
 
 /// A project-relative path as the operations take it, checked by
@@ -576,8 +563,8 @@ pub fn make_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
     Ok(())
 }
 
-/// Stat of a project file. Missing or unreadable reads as absent (`None`),
-/// matching the frontend seam's contract; escapes are errors.
+/// Stat of a project file. One that is missing, unreadable or outside the
+/// project reads as absent (`None`), as the frontend seam's contract has it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
@@ -587,20 +574,11 @@ pub struct FileStat {
 }
 
 pub fn stat_path(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
-    let probe = if rel.as_str().is_empty() || rel.as_str() == "." {
-        session_root(cx, id)?
-    } else {
-        resolve_read(cx, id, rel.as_str())?
-    };
     let root = session_root(cx, id)?;
-    let canon = match dunce::canonicalize(&probe) {
-        Ok(c) => c,
-        Err(_) => return Ok(None),
-    };
-    if !canon.starts_with(&root) {
+    let Ok(abs) = inside(&root, Path::new(rel.as_str())) else {
         return Ok(None);
-    }
-    match std::fs::metadata(&canon) {
+    };
+    match std::fs::metadata(&abs) {
         Ok(m) => Ok(Some(FileStat {
             size: m.len(),
             is_file: m.is_file(),
@@ -616,16 +594,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_backslash_or_a_colon_in_a_project_path_is_refused_only_on_windows() {
+    fn what_windows_reads_otherwise_in_a_project_path_is_refused_only_there() {
         for (rel, refusal) in [
             ("ch\\main.tex", "project paths use '/' separators"),
             ("link.tex:s", "a file name cannot hold ':' on Windows"),
             ("C:x", "a file name cannot hold ':' on Windows"),
+            (
+                "ch./a.tex",
+                "a file name cannot end with a dot or a space on Windows",
+            ),
+            (
+                "a.tex ",
+                "a file name cannot end with a dot or a space on Windows",
+            ),
         ] {
             assert_eq!(check_spelling(rel, true), Err(format!("{refusal}: {rel}")));
             assert_eq!(check_spelling(rel, false), Ok(()));
         }
-        assert_eq!(check_spelling("ch/main.tex", true), Ok(()));
+        assert_eq!(check_spelling("./../ch/main.tex", true), Ok(()));
     }
 
     /// The api params take a project path through the check: refused with
@@ -638,12 +624,15 @@ mod tests {
         };
         for (given, kept) in [
             ("./ch//a.tex/", "ch/a.tex"),
-            ("ch/./a.tex", "ch/a.tex"),
-            ("../a.tex", "../a.tex"),
-            ("//etc/hosts", "/etc/hosts"),
+            ("ch/./a..b.tex", "ch/a..b.tex"),
             (".", ""),
         ] {
             assert_eq!(parse(given).unwrap().rel.as_str(), kept, "{given}");
+        }
+        let mut bad = crate::test_scratch::escapes();
+        bad.extend(["ch/../a.tex", "ch/..", "//etc/hosts"]);
+        for bad in bad {
+            assert!(parse(bad).is_err(), "{bad}");
         }
         let parsed = parse("ch\\main.tex");
         if cfg!(windows) {
@@ -698,7 +687,6 @@ mod tests {
         let (id, _dir) = grant_tmp(cx, "escape");
         for bad in crate::test_scratch::escapes() {
             assert!(resolve_in(cx, &id, bad).is_err(), "{bad}");
-            assert!(resolve_read(cx, &id, bad).is_err(), "{bad}");
         }
         assert!(resolve_in(cx, &id, "").is_err());
         assert!(resolve_in(cx, &id, "a\0b").is_err());
@@ -738,11 +726,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(cx, &id, &token).is_err(), "restored once");
         // Another spelling of the path is the same file.
-        for spelled in ["a__b//my__notes.tex", "./a__b/../a__b/./my__notes.tex"] {
-            let token = trash_file(cx, &id, path(spelled), Some(path(spelled))).unwrap();
-            undo_trash(cx, &id, &token).unwrap();
-            assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
-        }
+        let spelled = path("./a__b//my__notes.tex");
+        let token = trash_file(cx, &id, spelled, Some(spelled)).unwrap();
+        undo_trash(cx, &id, &token).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         // A file made there since the delete is not replaced, and the deleted
         // one stays in the trash until its place is free.
         let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
@@ -877,7 +864,7 @@ mod tests {
                 "{bad}"
             );
             assert!(make_dir(cx, &id, path(bad)).is_err(), "{bad}");
-            assert!(stat_path(cx, &id, path(bad)).is_err(), "{bad}");
+            assert!(stat_path(cx, &id, path(bad)).unwrap().is_none(), "{bad}");
             assert!(save(cx, &id, path(bad), b"x", None).is_err(), "{bad}");
         }
         // Writes never create parents on their own.

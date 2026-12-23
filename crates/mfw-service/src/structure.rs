@@ -208,7 +208,6 @@ pub fn outline_of(
         }
     };
     if let Some(text) = text {
-        super::fs::resolve_read(cx, root_id, rel.as_str())?;
         let revision = ms::revision([(rel.as_str(), text)]);
         return Ok(of(rel.to_owned(), text, Source::Buffer, revision));
     }
@@ -815,9 +814,7 @@ mod tests {
             (held.source.as_str(), &*held.entries[0].title),
             ("buffer", "Draft")
         );
-        for text in [None, Some("x")] {
-            assert!(outline_of(cx, &id, path("../x.tex"), text).is_err());
-        }
+        assert!(outline_of(cx, &id, path("../x.tex"), None).is_err());
         assert!(file_graph(cx, &id, path("paper")).is_err());
         assert!(file_graph(cx, "nope", paper_main()).is_err());
     }
