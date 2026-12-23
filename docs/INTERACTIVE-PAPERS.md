@@ -95,6 +95,21 @@ epoch,ours,baseline
 3,70,58
 ```
 
+### Example folders
+
+[examples/widgets/](../examples/widgets/) holds six folders to start from. Copy one into your project, name it with `\interactive`, and change it: it is yours. Its README gives the line of LaTeX, says what to change, and names the source of each file.
+
+| Folder | Shows | Library |
+| --- | --- | --- |
+| [chart](../examples/widgets/chart/) | a scatter plot of a CSV file, with a button for each group | Vega-Lite |
+| [plotly](../examples/widgets/plotly/) | a long time series to zoom into | Plotly |
+| [model](../examples/widgets/model/) | a 3D model from a glTF file | three.js |
+| [table](../examples/widgets/table/) | a CSV file as a table that sorts and filters | none |
+| [video](../examples/widgets/video/) | a video file, with buttons that jump to its moments | none |
+| [youtube](../examples/widgets/youtube/) | a YouTube video, loaded when a reader presses play | none |
+
+A library's files are in the folder's `vendor/`, with their licences, so nothing loads from another site. To see a folder on its own, serve it from a local web server, for example `python3 -m http.server -b localhost`, and open its `index.html`. A picture of it there makes its poster. That server cannot jump to a moment of a video in Chromium, so open the video folder's `index.html` from disk.
+
 ### Keys
 
 `\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. `poster` is [the picture in the PDF](#posters), and `width` and `height` are its size. `alt` is the widget's text alternative in the exported page: a widget without it compiles with a warning and gets an empty one. An `id` is made of lower-case letters, digits and hyphens, and starts and ends with a letter or a digit. `alt`, `poster` and the folder's path hold no `|`. Another key, or a value that breaks these rules, stops the compile. A folder the widget cannot use is an error on its line, which stops the export but not the PDF ([What is refused](#what-is-refused)).

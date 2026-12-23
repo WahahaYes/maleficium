@@ -59,7 +59,7 @@ Every build output has a tier, a fresh size, and a command that removes it:
 | `~/.cache/maleficium/engines/` | cache, one directory per key | 114 MB per engine key | `make fetch-engine` |
 | `node_modules/` | cache | ~480 MB | `npm ci` (~15 s warm) |
 | `target/`, `src-tauri/engine/target/` | cache | ~1.6 GB after `cargo check` | rebuilt on demand |
-| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 5 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
+| `e2e/fixtures/`, `examples/` | input (tracked) | 5 MB / 8 MB | `git checkout` (media bits: `python3 e2e/fixtures/gen-media.py`) |
 | `dist/` | intermediate | — | `npm run build` (before every `tauri build`) |
 | `out/` | intermediate | — | `sh scripts/package.sh` (CI app legs: ~11–32 min per OS) |
 | `coverage/` | intermediate | — | `npx vitest run --coverage` |
