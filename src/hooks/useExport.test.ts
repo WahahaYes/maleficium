@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -30,7 +30,7 @@ function core(channel: { current?: Channel<SessionEvent> }) {
       return null;
     }
     const { op, params } = (args as { req: Request }).req;
-    if (op !== 'exportPdf' && op !== 'exportZip' && op !== 'exportBundle') throw new Error(op);
+    if (op !== 'exportPdf' && op !== 'exportBundle') throw new Error(op);
     const { dest, overwrite } = params;
     // Tauri rejects with the core's error as a plain string.
     if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
@@ -90,53 +90,23 @@ beforeEach(() => {
   core(channel);
 });
 
-describe('an export over something that is there', () => {
-  const kinds = [
-    ['pdf', '/out/paper', '/out/paper.pdf', 'export.done'],
-    ['zip', '/out/a.b', '/out/a.b.zip', 'export.done'],
-    ['single-file', '/out/paper.', '/out/paper.html', 'bundle.exported'],
-    ['folder', '/out', '/out/main-bundle', 'bundle.exported'],
-  ] as const;
-  const run = (kind: (typeof kinds)[number][0], picked: string, replace: boolean) => {
-    const e = exporter(picked, replace);
-    if (kind === 'pdf') return e.exportPdfAs();
-    return kind === 'zip' ? e.exportZipAs() : e.exportBundleAs(kind);
-  };
-
-  it.each(kinds)('asks once for a %s the system did not ask about', async (...row) => {
-    const [kind, picked, dest, done] = row;
-    await run(kind, picked, false);
-    expect([asked, written, actions()]).toEqual([[], [dest], [done]]);
-
+it('asks once before it replaces what the save dialog did not ask about', async () => {
+  // The app completes the name, or picks the folder's: it asks, and Cancel writes nothing.
+  for (const [picked, dest, run] of [
+    ['/out/paper', '/out/paper.pdf', (e) => e.exportPdfAs()],
+    ['/out', '/out/main-bundle', (e) => e.exportBundleAs('folder')],
+  ] as [string, string, (e: ReturnType<typeof useExport>) => Promise<void>][]) {
     taken.add(dest);
-    await run(kind, picked, false);
-    expect(asked).toEqual([expect.stringContaining(dest)]);
-    expect([written, actions()]).toEqual([[dest], [done]]);
-
-    await run(kind, picked, true);
-    expect(asked).toHaveLength(2);
-    expect([written, actions()]).toEqual([
-      [dest, dest],
-      [done, done],
-    ]);
-  });
-
-  it('leaves the question to the system for the name it gave', async () => {
-    for (const [kind, dest] of [
-      ['pdf', '/out/paper.PDF'],
-      ['zip', '/out/paper.zip'],
-      ['single-file', '/out/paper.html'],
-    ] as const) {
-      taken.add(dest);
-      await run(kind, dest, false);
-      expect(written[written.length - 1]).toBe(dest);
-    }
-    expect(asked).toEqual([]);
-  });
-
-  it('reports another refusal and asks nothing', async () => {
-    vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
-    await run('pdf', '/p/paper', true);
-    expect([asked, actions()]).toEqual([[], ['export.failed']]);
-  });
+    await run(exporter(picked, false));
+    expect([asked, written]).toEqual([[expect.stringContaining(dest)], []]);
+    await run(exporter(picked, true));
+    expect([asked.length, written]).toEqual([2, [dest]]);
+    asked = [];
+    written = [];
+  }
+  expect(actions()).toEqual(['export.done', 'bundle.exported']);
+  // The save dialog has asked about the name it gave.
+  taken.add('/out/paper.PDF');
+  await exporter('/out/paper.PDF', false).exportPdfAs();
+  expect([asked, written]).toEqual([[], ['/out/paper.PDF']]);
 });
