@@ -55,8 +55,8 @@
 - **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.
 - **A project path has one spelling.** Operations take a path relative to the project, with no `..`; an absolute path is refused, `export --main` included. On Windows a name that holds a `:`, or ends in a dot or a space, is refused, a new project's folder name included.
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
-- **A save that fails leaves the file as it was.** It left a cut-off file. What a save replaces is in history before the write. A file history cannot keep, over 2 MB or not text, is replaced only by an editor that has read it.
-- **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced.
+- **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The error says when the old text is in history. A file history cannot keep, over 2 MB or not text, is replaced only by an editor that has read it.
+- **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced. When a write fails partway, the files already written are put back.
 - **The replace preview shows the text around each match, not the whole line.** A very long line with many matches ran out of memory.
 - **An export does not write through a link.** A pdf or zip sent to a link replaced the file it led to.
 - **`\maleficiumcontents{margin}` hangs the list in the margin in every font.** With a narrow text font the page was too small for it, and the list stayed in the text. It still does with `\maleficiummeasure{full}`, which leaves no margin.
