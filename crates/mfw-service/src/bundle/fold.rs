@@ -1,5 +1,4 @@
-//! Folding a widget into one inline document, and the policies the reader
-//! page carries.
+//! Folding a widget into one inline document.
 //!
 //! Every widget of an exported bundle is one self-contained html document in
 //! every profile (browser export spike, 2026-09-30): the scripts, styles and
@@ -12,32 +11,10 @@ use maleficium_structure::patterns;
 use regex::{Captures, Regex};
 use std::collections::BTreeSet;
 
-/// The reader page of a folder bundle. Its widgets are documents of their
-/// own and do not inherit it. `frame-src` lets one frame any https page, and
-/// `data:` and `blob:` let it save a file: Firefox and WebKit hold a download
-/// to this directive. A `data:` or `blob:` page of a widget never has the site's
-/// origin.
-pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https: data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
-
 /// The most a widget's page and the files it names may be together.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";
-
-/// The policy meta of a page, for the first place in its `<head>`.
-pub fn meta_csp(policy: &str) -> String {
-    format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">")
-}
-
-/// The policy a page's first meta CSP carries (tests read the page's own
-/// policy, not its script text).
-#[cfg(test)]
-pub(crate) fn policy_of(html: &str) -> &str {
-    let tag = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
-    html.split_once(tag)
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map_or("", |(p, _)| p)
-}
 
 /// What every widget document runs first.
 ///

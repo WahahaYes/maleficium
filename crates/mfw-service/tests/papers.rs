@@ -526,18 +526,13 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             check! {c, format!("{rel}: {name} shows the PDF and PNG posters and a named box for the rest"), shown && boxes, ""}
         }
         check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document") && html.matches("data-widget=").count() == count, r}
-        // The anchors a host's build edits around: a folder's policy first in
-        // head, one title, and body opening on the one main.
+        // The anchors a host's build edits around: one title, and body
+        // opening on the one main.
         let page = html
             .split("<script type=\"application/json\"")
             .next()
             .unwrap_or("");
-        let first = match profile {
-            BundleProfile::Folder => "<head><meta http-equiv=\"Content-Security-Policy\"",
-            _ => "<head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium ",
-        };
-        let anchors = html.contains(first)
-            && page.matches("<title>").count() == 1
+        let anchors = page.matches("<title>").count() == 1
             && page.matches("<main").count() == 1
             && page
                 .split_once("<body")

@@ -1,19 +1,19 @@
 // Article check: a headless browser (Firefox unless --browser says otherwise)
 // loads the single-file export of the playground paper from file:// and
 // drives the article's own interactivity, one `// ----` section per feature,
-// each saying what it checks. No CSP violation throughout.
+// each saying what it checks.
 //
 //   node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
 import { pathToFileURL } from 'node:url';
-import { arg, check, cspContext, finish, launch, sleep, until, violations } from './browser.mjs';
+import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
 const browser = await launch('e2e/article-run.mjs --single <file.html>', ['--single']);
 const url = pathToFileURL(arg('--single')).href;
 
 async function open(path = '', opts = {}) {
-  const ctx = await cspContext(browser, { viewport: { width: 1000, height: 760 }, ...opts });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, ...opts });
   const page = await ctx.newPage();
   await page.goto(url + path);
   return { ctx, page };
@@ -96,7 +96,6 @@ const proofsOf = (page) =>
     printed.every((x) => x.open) && after.every((x) => !x.open),
     JSON.stringify([printed, after]),
   );
-  check('no csp violations on the article', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -214,7 +213,6 @@ const proofsOf = (page) =>
     !s.shown && hash === decodeURIComponent(target),
     JSON.stringify([hash, target, s.shown]),
   );
-  check('no csp violations with the card', (await violations(page)).length === 0);
   await ctx.close();
 }
 

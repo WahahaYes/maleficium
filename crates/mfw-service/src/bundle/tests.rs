@@ -380,7 +380,6 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
                 .to_string()
         };
         assert!(doc.starts_with(&fold::widget_document("")));
-        assert!(!doc.contains("http-equiv"), "{name}: no policy of its own");
         for held in [
             "src:url(\"data:font/ttf",
             "src=\"data:image/png",
@@ -785,11 +784,10 @@ fn a_folder_that_changed_during_the_export_is_not_replaced() {
     export(&p, &d, BundleProfile::Folder).unwrap();
     let out = PathBuf::from(&d);
     let page = out.join("index.html");
-    // A host may add tags and widen the policy: still the folder's own page.
+    // A host may add tags: still the folder's own page.
     let hosted = std::fs::read_to_string(&page)
         .unwrap()
-        .replace("</title>", "</title><link rel=icon href=/i.png>")
-        .replace("default-src ", "default-src https://example.org ");
+        .replace("</title>", "</title><link rel=icon href=/i.png>");
     std::fs::write(&page, hosted).unwrap();
     assert_eq!(
         check_destination(&p.root, &over(&d, BundleProfile::Folder)).as_deref(),
@@ -1536,7 +1534,7 @@ fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     // A preview open in a browser keeps its file.
     let html = std::fs::read_to_string(&preview.path).unwrap();
-    assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
+    assert!(html.contains("<body class=\"m-reader\">"));
     let (before, link) = html.split_once("<p class=\"m-pdf-link\">").unwrap();
     let (link, after) = link.split_once("</p>").unwrap();
     assert!(link.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
