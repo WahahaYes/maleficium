@@ -35,8 +35,8 @@
 //! path for a symlink after canonicalization is not defended.
 //! The format is decided by the file's magic bytes, not its name.
 
-use crate::guard;
 use base64::Engine;
+use mfw_project::guard;
 use mfw_structure::patterns;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;

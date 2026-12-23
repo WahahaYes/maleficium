@@ -23,7 +23,7 @@ use super::{FileEntry, hash_root, is_hidden_name};
 pub(crate) struct Sessions(Mutex<HashMap<String, PathBuf>>);
 
 fn validate_root_id(id: &str) -> Result<&str, String> {
-    crate::guard::reject_empty_nul(id)?;
+    mfw_project::guard::reject_empty_nul(id)?;
     if id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err("forbidden root id (alphanumeric/dash, max 64)".to_string());
     }
@@ -33,7 +33,7 @@ fn validate_root_id(id: &str) -> Result<&str, String> {
 /// Mint a session root: validate the directory, canonicalize it, store it.
 pub fn grant_root(cx: &Core, id: &str, root: &str) -> Result<PathBuf, String> {
     validate_root_id(id)?;
-    let canon = crate::guard::canonical_root(root)?;
+    let canon = mfw_project::guard::canonical_root(root)?;
     cx.sessions()
         .0
         .lock()
@@ -45,7 +45,7 @@ pub fn grant_root(cx: &Core, id: &str, root: &str) -> Result<PathBuf, String> {
 /// Register a project root under its own id (djb2 of the canonical path).
 /// Returns the canonical root and the id that names it across the seam.
 pub fn grant_project(cx: &Core, root: &str) -> Result<(PathBuf, String), String> {
-    let canon = crate::guard::canonical_root(root)?;
+    let canon = mfw_project::guard::canonical_root(root)?;
     let id = hash_root(&canon.to_string_lossy());
     grant_root(cx, &id, &canon.to_string_lossy())?;
     Ok((canon, id))
@@ -94,7 +94,7 @@ pub(crate) fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
 /// Resolve `candidate` inside the session root: rejects NUL, requires the
 /// canonicalized path to sit under the granted root.
 pub fn resolve_in(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    crate::guard::reject_empty_nul(candidate)?;
+    mfw_project::guard::reject_empty_nul(candidate)?;
     inside(&session_root(cx, id)?, Path::new(candidate))
 }
 
@@ -102,7 +102,7 @@ pub fn resolve_in(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, Strin
 /// resolve inside the root, and its last name stays as it is, so a link is the
 /// link itself and never what it leads to.
 fn resolve_entry(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    crate::guard::reject_empty_nul(candidate)?;
+    mfw_project::guard::reject_empty_nul(candidate)?;
     let path = Path::new(candidate);
     let (parent, name) = path
         .parent()
@@ -234,7 +234,7 @@ impl From<Rel> for Utf8UnixPathBuf {
 }
 
 /// App-scoped trash home for one root.
-fn trash_home(dirs: &crate::Dirs, root: &Path) -> PathBuf {
+fn trash_home(dirs: &mfw_project::Dirs, root: &Path) -> PathBuf {
     dirs.data()
         .join("maleficium-trash")
         .join(hash_root(&root.to_string_lossy()))
@@ -711,7 +711,7 @@ mod tests {
         ] {
             assert_eq!(parse(given).unwrap().rel.as_str(), kept, "{given}");
         }
-        let mut bad = crate::test_scratch::escapes();
+        let mut bad = mfw_project::test_scratch::escapes();
         bad.extend(["ch/../a.tex", "ch/..", "//etc/hosts"]);
         for bad in bad {
             assert!(parse(bad).is_err(), "{bad}");
@@ -730,7 +730,7 @@ mod tests {
     }
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("fs-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("fs-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
@@ -742,7 +742,7 @@ mod tests {
     #[test]
     fn grant_project_mints_byte_hash_id() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("fs-proj-ü");
+        let dir = mfw_project::test_scratch::dir("fs-proj-ü");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (canon, id) = grant_project(cx, &dir.to_string_lossy()).unwrap();
@@ -767,7 +767,7 @@ mod tests {
     fn resolve_blocks_escape() {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "escape");
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(resolve_in(cx, &id, bad).is_err(), "{bad}");
         }
         assert!(resolve_in(cx, &id, "").is_err());
@@ -876,13 +876,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn undo_restores_through_a_linked_data_dir() {
-        let real = crate::test_scratch::dir("linked-appdata");
-        let link = crate::test_scratch::dir("linked-appdata-link");
+        let real = mfw_project::test_scratch::dir("linked-appdata");
+        let link = mfw_project::test_scratch::dir("linked-appdata-link");
         let _ = std::fs::remove_dir_all(&real);
         let _ = std::fs::remove_file(&link);
         std::fs::create_dir_all(&real).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let cx = &Core::with_dirs(crate::Dirs::under(&link.join("missing/../data")));
+        let cx = &Core::with_dirs(mfw_project::Dirs::under(&link.join("missing/../data")));
         let (id, dir) = grant_tmp(cx, "linked-data");
         std::fs::write(dir.join("a.tex"), "hello").unwrap();
         let abs = dir.join("a.tex").to_string_lossy().to_string();
@@ -1006,7 +1006,7 @@ mod tests {
     fn mutating_ops_reject_escapes() {
         let cx = &Core::default();
         let (id, _dir) = grant_tmp(cx, "mut-escape");
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(resolve_write(cx, &id, bad).is_err(), "{bad}");
             assert!(read_bytes(cx, &id, path(bad)).is_err(), "{bad}");
             assert!(
@@ -1149,7 +1149,7 @@ mod tests {
     fn writes_never_land_through_an_outside_symlink() {
         let cx = &Core::default();
         let (id, dir) = grant_tmp(cx, "sym-write");
-        let outside = crate::test_scratch::dir("sym-write-outside");
+        let outside = mfw_project::test_scratch::dir("sym-write-outside");
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(outside.join("secret.tex"), "secret").unwrap();

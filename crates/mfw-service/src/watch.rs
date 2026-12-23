@@ -445,7 +445,7 @@ mod tests {
     use typed_path::Utf8UnixPath;
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("watch-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("watch-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();

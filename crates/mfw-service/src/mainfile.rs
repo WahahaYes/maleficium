@@ -115,7 +115,7 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Where one app-data JSON map of root id → associated rel lives.
-fn assoc_path(dirs: &crate::Dirs) -> PathBuf {
+fn assoc_path(dirs: &mfw_project::Dirs) -> PathBuf {
     dirs.data()
         .join("maleficium-mainfile")
         .join("associations.json")
@@ -273,7 +273,7 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = crate::test_scratch::dir(name);
+        let dir = mfw_project::test_scratch::dir(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, content) in files {
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn assoc_store_round_trips_and_tolerates_garbage() {
-        let dir = crate::test_scratch::dir("mainfile-assoc");
+        let dir = mfw_project::test_scratch::dir("mainfile-assoc");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("associations.json");
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn set_rejects_empty_rels() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("mainfile-grant");
+        let dir = mfw_project::test_scratch::dir("mainfile-grant");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();

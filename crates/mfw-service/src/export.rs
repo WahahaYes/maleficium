@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn project(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("export-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("export-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         std::fs::create_dir_all(dir.join(".git")).unwrap();
@@ -297,7 +297,7 @@ mod tests {
     fn zip_packs_sources_only_and_refuses_a_destination_inside() {
         let cx = &Core::default();
         let (id, root) = project(cx, "zip");
-        let out = crate::test_scratch::dir("export.zip");
+        let out = mfw_project::test_scratch::dir("export.zip");
         let zip = |overwrite| export_zip(cx, &id, &out.to_string_lossy(), overwrite);
         let e = zip(false).unwrap();
         assert_eq!(
@@ -324,7 +324,7 @@ mod tests {
         // A link there is not written through, into the project or elsewhere.
         #[cfg(unix)]
         {
-            let link = crate::test_scratch::dir("export-link.zip");
+            let link = mfw_project::test_scratch::dir("export-link.zip");
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
             let e = export_zip(cx, &id, &link.to_string_lossy(), true).unwrap_err();
@@ -338,7 +338,7 @@ mod tests {
     fn pdf_export_needs_a_compile_and_copies_bytes() {
         let cx = &Core::default();
         let (id, _root) = project(cx, "pdf");
-        let out = crate::test_scratch::dir("export.pdf");
+        let out = mfw_project::test_scratch::dir("export.pdf");
         let main = Utf8UnixPath::new("main.tex");
         let pdf = |overwrite| export_pdf(cx, &id, main, &out.to_string_lossy(), overwrite);
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));

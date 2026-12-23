@@ -78,18 +78,18 @@ struct Project {
 /// sidecar in its outdir), plus an empty scratch folder outside it to
 /// export into.
 fn project(name: &str, sidecar: &str) -> Project {
-    let dirs = crate::test_scratch::dir(&format!("bundle-{name}-dirs"));
+    let dirs = mfw_project::test_scratch::dir(&format!("bundle-{name}-dirs"));
     let _ = std::fs::remove_dir_all(&dirs);
-    project_on(name, sidecar, crate::Dirs::under(&dirs))
+    project_on(name, sidecar, mfw_project::Dirs::under(&dirs))
 }
 
 /// [`project`] on the given dirs.
-fn project_on(name: &str, sidecar: &str, dirs: crate::Dirs) -> Project {
+fn project_on(name: &str, sidecar: &str, dirs: mfw_project::Dirs) -> Project {
     let cx = Core::with_dirs(dirs);
-    let dir = crate::test_scratch::dir(&format!("bundle-{name}"));
+    let dir = mfw_project::test_scratch::dir(&format!("bundle-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let root_dir = dir.join("proj");
-    crate::test_scratch::copy_dir(
+    mfw_project::test_scratch::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../e2e/fixtures/interactive"),
         &root_dir,
     );

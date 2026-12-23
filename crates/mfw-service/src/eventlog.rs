@@ -12,8 +12,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::{Core, Dirs};
+use crate::Core;
 use maleficium_events::{AppEvent, BusEvent, LogLine};
+use mfw_project::Dirs;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -199,15 +200,16 @@ mod tests {
     #[test]
     fn log_path_matches_the_frontend_log_location() {
         // The frontend's `eventLogPath` names `<app-data>/maleficium-log/events.jsonl`.
-        assert!(
-            log_path(&crate::app_dirs())
-                .ends_with("io.github.wahahayes.maleficium/maleficium-log/events.jsonl")
+        let dirs = Dirs::under(Path::new("/d"));
+        assert_eq!(
+            log_path(&dirs),
+            dirs.data().join("maleficium-log/events.jsonl")
         );
     }
 
     #[test]
     fn append_round_trips_parseable_lines() {
-        let dir = crate::test_scratch::dir("eventlog-append");
+        let dir = mfw_project::test_scratch::dir("eventlog-append");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("events.jsonl");
         let evts = vec![
@@ -237,7 +239,7 @@ mod tests {
 
     #[test]
     fn rotate_keeps_the_newest_and_skips_the_rewrite_when_under_cap() {
-        let dir = crate::test_scratch::dir("eventlog-rotate");
+        let dir = mfw_project::test_scratch::dir("eventlog-rotate");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("events.jsonl");
         let body: String = (0..MAX_LOG_EVENTS + 5)
@@ -258,7 +260,7 @@ mod tests {
 
     #[test]
     fn append_rotates_past_the_size_cap() {
-        let dir = crate::test_scratch::dir("eventlog-cap");
+        let dir = mfw_project::test_scratch::dir("eventlog-cap");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("events.jsonl");
         std::fs::create_dir_all(&dir).unwrap();

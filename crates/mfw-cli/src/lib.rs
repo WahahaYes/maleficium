@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use maleficium_core::session::SessionMode;
 use maleficium_core::{Core, CoreConfig, EngineCfg};
 
+pub mod dirs;
 mod export;
 mod mcp;
 
@@ -65,7 +66,7 @@ impl Options {
     fn config(self) -> CoreConfig {
         let env = EngineCfg::from_env();
         CoreConfig {
-            dirs: maleficium_core::os_dirs(self.data_dir.as_deref()),
+            dirs: dirs::resolve(self.data_dir.as_deref()),
             engine: EngineCfg {
                 exe: self.engine.or(env.exe),
                 dumps: self.dumps.or(env.dumps),
@@ -136,7 +137,7 @@ fn dispatch(
             write!(err, "{}", usage(entry))?;
             return Ok(ExitCode::from(2));
         };
-        *slot = Some(maleficium_core::absolute_path(value));
+        *slot = Some(mfw_project::dirs::absolute_path(value));
     };
     let mode = first.to_string_lossy();
     if matches!(mode.as_ref(), "--mcp" | "--version" | "--help")
@@ -250,7 +251,7 @@ mod tests {
         .config();
         assert_eq!(
             cfg.dirs,
-            maleficium_core::Dirs::under(std::path::Path::new("/d"))
+            mfw_project::Dirs::under(std::path::Path::new("/d"))
         );
         assert_eq!(cfg.engine.exe, Some(PathBuf::from("/e")));
         assert_eq!(cfg.engine.dumps, Some(PathBuf::from("/u")));

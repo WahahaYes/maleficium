@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = crate::test_scratch::dir(&format!("tpl-{name}"));
+        let d = mfw_project::test_scratch::dir(&format!("tpl-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         dunce::canonicalize(&d).unwrap()

@@ -19,12 +19,12 @@ crate-graph: ## Check what each crate depends on
 
 .PHONY: test-rust
 test-rust: crate-graph ## Check the crate graph, build the fake engine, then cargo test the default members
-	cargo build -p maleficium-core --bin fake-engine
+	cargo build -p mfw-project --bin fake-engine
 	cargo test
 
 .PHONY: test-native
 test-native: ## The per-OS tests: core's cargo test and the path vitest files
-	cargo build -p maleficium-core --bin fake-engine
+	cargo build -p mfw-project --bin fake-engine
 	cargo test -p maleficium-core
 	npm run test:paths
 

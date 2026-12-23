@@ -307,7 +307,7 @@ pub fn overlay(
     rel: &Utf8UnixPath,
     text: Option<String>,
 ) -> Result<(), String> {
-    crate::guard::reject_empty_nul(rel.as_str())?;
+    mfw_project::guard::reject_empty_nul(rel.as_str())?;
     // Components, not a `/` split: on Windows `a\..\..` climbs too.
     let escapes = Path::new(rel.as_str())
         .components()
@@ -330,7 +330,7 @@ mod tests {
     use std::time::Instant;
 
     fn project(cx: &Core, name: &str, files: &[(&str, &str)]) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("ix-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("ix-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, text) in files {
@@ -423,7 +423,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            let outside = crate::test_scratch::dir("ix-watch-outside");
+            let outside = mfw_project::test_scratch::dir("ix-watch-outside");
             let _ = std::fs::remove_dir_all(&outside);
             std::fs::create_dir_all(&outside).unwrap();
             std::fs::write(outside.join("g.tex"), "secret").unwrap();
@@ -450,7 +450,7 @@ mod tests {
             assert_eq!(l.index.get("a.tex").unwrap().text, Some("buf"))
         })
         .unwrap();
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(
                 overlay(cx, &id, Utf8UnixPath::new(bad), Some("y".into())).is_err(),
                 "{bad}"
@@ -477,7 +477,7 @@ mod tests {
     #[test]
     fn budget_cold_build() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("ix-budget");
+        let dir = mfw_project::test_scratch::dir("ix-budget");
         let _ = std::fs::remove_dir_all(&dir);
         for c in 0..30 {
             let ch = dir.join(format!("chapters/c{c:02}"));

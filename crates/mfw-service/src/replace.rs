@@ -260,7 +260,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn project(cx: &Core, name: &str, files: &[(&str, &str)]) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("rp-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("rp-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, text) in files {
@@ -340,7 +340,7 @@ mod tests {
         // undo nor a restored revision; the batch's other files come back.
         #[cfg(unix)]
         {
-            let outside = crate::test_scratch::dir("rp-roundtrip-outside");
+            let outside = mfw_project::test_scratch::dir("rp-roundtrip-outside");
             let _ = std::fs::remove_dir_all(&outside);
             std::fs::create_dir_all(&outside).unwrap();
             std::fs::write(outside.join("b.tex"), "outside").unwrap();
@@ -408,7 +408,7 @@ mod tests {
         // So is what comes while the plan's texts go into history, which waits
         // here for its lock: an edit, or a link that leads out of the project.
         #[cfg(unix)]
-        let outside = crate::test_scratch::dir("rp-stale-outside.tex");
+        let outside = mfw_project::test_scratch::dir("rp-stale-outside.tex");
         let history = cx.dirs().data().join("maleficium-history");
         let lock = history.join(crate::hash_root(&dir.to_string_lossy()));
         std::fs::create_dir_all(&lock).unwrap();

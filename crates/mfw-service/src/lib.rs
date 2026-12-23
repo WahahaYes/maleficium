@@ -12,13 +12,11 @@ pub mod engine;
 pub mod eventlog;
 pub mod export;
 pub mod fs;
-pub mod guard;
 pub mod history;
 pub mod index;
 pub mod mainfile;
 pub mod outputs;
 pub mod papers;
-pub mod proc;
 pub mod raster;
 pub mod reader_style;
 pub mod reflow;
@@ -28,10 +26,6 @@ pub mod session;
 pub mod structure;
 pub mod synctex;
 pub mod templates;
-#[cfg(any(test, feature = "test-support"))]
-pub mod test_scratch;
-#[cfg(any(test, feature = "test-support"))]
-pub mod testing;
 pub mod theme;
 pub mod watch;
 pub mod widgets;
@@ -43,81 +37,6 @@ pub use outputs::{
     tex_log_file, write_engine_log,
 };
 pub use synctex::{forward, inverse};
-
-/// Where a session keeps its state (`data`) and its rebuildable outputs
-/// (`cache`). Both are absolute and resolved through their existing
-/// ancestors, so a path built on one compares equal to the canonical path
-/// of the same place.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Dirs {
-    data: PathBuf,
-    cache: PathBuf,
-}
-
-impl Dirs {
-    fn new(data: &Path, cache: &Path) -> Self {
-        Self {
-            data: guard::resolved(&absolute_path(data)),
-            cache: guard::resolved(&absolute_path(cache)),
-        }
-    }
-
-    /// `--data-dir D`: the data in `D`, the cache in `D/cache`.
-    pub fn under(dir: &Path) -> Self {
-        Self::new(dir, &dir.join("cache"))
-    }
-
-    /// This test process's own dirs, removed when it exits.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn scratch() -> Self {
-        let dir = test_scratch::dir("dirs");
-        Self::new(&dir.join("data"), &dir.join("cache"))
-    }
-
-    pub fn data(&self) -> &Path {
-        &self.data
-    }
-
-    pub fn cache(&self) -> &Path {
-        &self.cache
-    }
-}
-
-/// The OS app dirs, the ones Tauri's `appDataDir()`/`appCacheDir()` name.
-pub fn app_dirs() -> Dirs {
-    Dirs::new(&app_dir(dirs::data_dir()), &app_dir(dirs::cache_dir()))
-}
-
-/// `data_dir` (`--data-dir`), else `MFW_DATA_DIR`, as [`Dirs::under`]; else
-/// [`app_dirs`]. `MFW_CACHE_DIR` then replaces the cache alone.
-pub fn os_dirs(data_dir: Option<&Path>) -> Dirs {
-    let dirs = match data_dir
-        .map(Path::to_path_buf)
-        .or_else(|| env_path("MFW_DATA_DIR"))
-    {
-        Some(d) => Dirs::under(&d),
-        None => app_dirs(),
-    };
-    match env_path("MFW_CACHE_DIR") {
-        Some(cache) => Dirs::new(dirs.data(), &cache),
-        None => dirs,
-    }
-}
-
-/// A non-empty path from the environment, made absolute.
-fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var_os(key)
-        .filter(|v| !v.is_empty())
-        .map(absolute_path)
-}
-
-/// `path` against the current directory: engine spawns change directory
-/// first, so a relative path given by a user would no longer resolve. The
-/// path stays as given when the current directory is unreadable.
-pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
-    let path = path.into();
-    std::path::absolute(&path).unwrap_or(path)
-}
 
 /// The engine binary, the format dumps it is handed, and the stale-install
 /// check every engine child runs first ([`Core::new`] sets it).
@@ -311,6 +230,9 @@ impl Core {
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mfw_project::dirs::env_path;
+use mfw_project::{Dirs, proc};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -326,17 +248,6 @@ pub fn hash_root(root: &str) -> String {
 /// App-local compile-output home for one project root.
 pub fn out_dir_for(base: &Path, root: &str) -> PathBuf {
     base.join("maleficium-out").join(hash_root(root))
-}
-
-const APP_ID: &str = "io.github.wahahayes.maleficium";
-
-/// `<base>/<app id>`, else the OS tmp tree when the OS reports no base.
-/// `dirs` is what Tauri's `appDataDir()`/`appCacheDir()` resolve through,
-/// so core and the webview agree on every OS: XDG dirs (else `~/.local/share`,
-/// `~/.cache`) on Linux, `~/Library/...` on macOS, `%APPDATA%` and
-/// `%LOCALAPPDATA%` on Windows.
-fn app_dir(base: Option<PathBuf>) -> PathBuf {
-    base.unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }
 
 /// Entry kind for directory listings.
@@ -421,24 +332,9 @@ mod tests {
         assert_eq!(dirs, Dirs::scratch());
         assert!(
             dirs.data()
-                .starts_with(guard::resolved(&std::env::temp_dir()))
+                .starts_with(mfw_project::guard::resolved(&std::env::temp_dir()))
         );
         assert_ne!(dirs.data(), dirs.cache());
-    }
-
-    #[test]
-    fn a_data_dir_holds_the_cache() {
-        let dirs = Dirs::under(&test_scratch::dir("under"));
-        assert_eq!(dirs.cache(), dirs.data().join("cache"));
-    }
-
-    #[test]
-    fn a_relative_path_is_made_absolute_against_the_current_dir() {
-        let cwd = std::env::current_dir().unwrap();
-        assert_eq!(
-            absolute_path("bin/maleficium-engine"),
-            cwd.join("bin/maleficium-engine")
-        );
     }
 
     #[test]
@@ -452,13 +348,6 @@ mod tests {
         assert!(is_hidden_name(".git"));
         assert!(is_hidden_name("x.aux"));
         assert!(!is_hidden_name("main.tex"));
-    }
-
-    #[test]
-    fn app_dirs_resolve_the_app_id() {
-        let d = app_dirs();
-        assert!(d.data().ends_with("io.github.wahahayes.maleficium"));
-        assert!(d.cache().ends_with("io.github.wahahayes.maleficium"));
     }
 
     #[test]

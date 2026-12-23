@@ -226,7 +226,7 @@ mod tests {
     }
 
     fn project(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("outputs-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("outputs-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ch")).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
@@ -260,7 +260,7 @@ mod tests {
     fn outputs_refuse_paths_outside_the_root() {
         let cx = &Core::default();
         let (id, _) = project(cx, "esc");
-        let mut bads = crate::test_scratch::escapes();
+        let mut bads = mfw_project::test_scratch::escapes();
         bads.extend(["ch", "missing.tex", ""]);
         for bad in bads {
             assert!(output_info(cx, &id, path(bad), None).is_err(), "{}", bad);

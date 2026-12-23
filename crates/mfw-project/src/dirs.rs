@@ -1,0 +1,79 @@
+//! Where the app keeps its state and its rebuildable outputs.
+
+use std::path::{Path, PathBuf};
+
+use crate::guard;
+
+/// Where a session keeps its state (`data`) and its rebuildable outputs
+/// (`cache`). Both are absolute and resolved through their existing
+/// ancestors, so a path built on one compares equal to the canonical path
+/// of the same place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dirs {
+    data: PathBuf,
+    cache: PathBuf,
+}
+
+impl Dirs {
+    pub fn new(data: &Path, cache: &Path) -> Self {
+        Self {
+            data: guard::resolved(&absolute_path(data)),
+            cache: guard::resolved(&absolute_path(cache)),
+        }
+    }
+
+    /// `--data-dir D`: the data in `D`, the cache in `D/cache`.
+    pub fn under(dir: &Path) -> Self {
+        Self::new(dir, &dir.join("cache"))
+    }
+
+    /// This test process's own dirs, removed when it exits.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn scratch() -> Self {
+        let dir = crate::test_scratch::dir("dirs");
+        Self::new(&dir.join("data"), &dir.join("cache"))
+    }
+
+    pub fn data(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn cache(&self) -> &Path {
+        &self.cache
+    }
+}
+
+/// A non-empty path from the environment, made absolute.
+pub fn env_path(key: &str) -> Option<PathBuf> {
+    std::env::var_os(key)
+        .filter(|v| !v.is_empty())
+        .map(absolute_path)
+}
+
+/// `path` against the current directory: engine spawns change directory
+/// first, so a relative path given by a user would no longer resolve. The
+/// path stays as given when the current directory is unreadable.
+pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
+    let path = path.into();
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_data_dir_holds_the_cache() {
+        let dirs = Dirs::under(&crate::test_scratch::dir("under"));
+        assert_eq!(dirs.cache(), dirs.data().join("cache"));
+    }
+
+    #[test]
+    fn a_relative_path_is_made_absolute_against_the_current_dir() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            absolute_path("bin/maleficium-engine"),
+            cwd.join("bin/maleficium-engine")
+        );
+    }
+}

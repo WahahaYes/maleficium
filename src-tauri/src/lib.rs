@@ -11,7 +11,7 @@ pub fn run() -> tauri::Result<()> {
         // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
         // to them.
         .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
-            dirs: maleficium_core::app_dirs(),
+            dirs: mfw_cli::dirs::app(),
             engine: maleficium_core::EngineCfg::from_env(),
             mode: maleficium_core::session::SessionMode::Window,
         }))

@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn a_project_stylesheet_loads_and_refusals_name_the_reason() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("reader-style");
+        let dir = mfw_project::test_scratch::dir("reader-style");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("paper/fonts")).unwrap();
         let root = dunce::canonicalize(&dir).unwrap();

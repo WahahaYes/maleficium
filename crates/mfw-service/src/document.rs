@@ -543,7 +543,7 @@ mod tests {
             _cx: &Core,
             main: &Path,
             work: &Path,
-            _cancel: &crate::proc::CancelToken,
+            _cancel: &mfw_project::proc::CancelToken,
         ) -> super::super::reflow::convert::Conversion {
             assert!(main.is_absolute() && main.is_file(), "{}", main.display());
             assert!(work.is_dir(), "an empty scratch folder");
@@ -557,7 +557,7 @@ mod tests {
 
     fn project(name: &str, html: Result<String, String>) -> (Core, String) {
         let cx = Core::default();
-        let dir = crate::test_scratch::dir(&format!("doc-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("doc-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();

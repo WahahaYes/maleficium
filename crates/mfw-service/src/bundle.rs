@@ -20,9 +20,9 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::Core;
-use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
+use mfw_project::proc::CancelToken;
 
 pub use maleficium_events::BundleProfile;
 

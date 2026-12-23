@@ -2,7 +2,8 @@
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
-use maleficium_core::{Core, CoreConfig, EngineCfg, fs, history, os_dirs, replace};
+use maleficium_core::{Core, CoreConfig, EngineCfg, fs, history, replace};
+use mfw_project::Dirs;
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -28,7 +29,7 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
     let cx = &Core::new(CoreConfig {
-        dirs: os_dirs(Some(&dir.join("data"))),
+        dirs: Dirs::under(&dir.join("data")),
         engine: EngineCfg::default(),
         mode: maleficium_core::session::SessionMode::Private,
     });

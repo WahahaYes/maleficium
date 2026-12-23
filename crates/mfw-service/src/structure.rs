@@ -8,7 +8,7 @@
 //! over the text it read.
 
 use crate::Core;
-use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{HashMap, HashSet};
@@ -603,7 +603,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn project(cx: &Core, name: &str, files: &[(&str, &str)]) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("st-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("st-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         for (rel, text) in files {
             let p = dir.join(rel);

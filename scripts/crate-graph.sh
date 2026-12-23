@@ -8,7 +8,8 @@ set -eu
 unset CDPATH
 cd -- "$(dirname -- "$0")/.."
 
-TABLE='mfw-structure|maleficium-events maleficium-core mfw-cli notify dirs tokio tauri rmcp wry|regex serde schemars ts-rs typed-path
+TABLE='mfw-structure|mfw-project maleficium-events maleficium-core mfw-cli notify dirs tokio tauri rmcp wry|regex serde schemars ts-rs typed-path
+mfw-project|maleficium-events maleficium-core mfw-cli dirs tokio tauri rmcp wry|
 maleficium-events|maleficium-core mfw-cli tauri|
 maleficium-core|mfw-cli tauri rmcp tokio|
 mfw-cli|tauri|

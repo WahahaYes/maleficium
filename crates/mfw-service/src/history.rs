@@ -217,7 +217,7 @@ struct Locked {
 
 impl Store {
     /// The store for a project root: `<data>/maleficium-history/<id>`.
-    pub fn for_root(dirs: &crate::Dirs, root: &Path) -> Store {
+    pub fn for_root(dirs: &mfw_project::Dirs, root: &Path) -> Store {
         Store::at(
             dirs.data()
                 .join("maleficium-history")
@@ -546,7 +546,7 @@ mod tests {
     use super::*;
 
     fn tmp_store(name: &str) -> (Store, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("history-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("history-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         (Store::at(dir.join("history")), dir)
     }
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn restore_snapshots_current_content_first() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("restore");
+        let dir = mfw_project::test_scratch::dir("restore");
         std::fs::create_dir_all(&dir).unwrap();
         let (_, id) = crate::grant_project(cx, &dir.to_string_lossy()).unwrap();
         let s = store_of(cx, &id).unwrap();
@@ -770,7 +770,7 @@ mod tests {
 
     #[test]
     fn unwritable_history_dir_names_dir_and_xdg_override() {
-        let dir = crate::test_scratch::dir("history-unwritable");
+        let dir = mfw_project::test_scratch::dir("history-unwritable");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let blocker = dir.join("file");

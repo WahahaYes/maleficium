@@ -12,7 +12,7 @@ const SVG: &[u8] = b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/
 
 /// A fresh canonical project dir plus a sibling dir for outputs and outsiders.
 fn project(name: &str) -> (PathBuf, PathBuf) {
-    let base = crate::test_scratch::dir(&format!("figures-{name}"));
+    let base = mfw_project::test_scratch::dir(&format!("figures-{name}"));
     let _ = fs::remove_dir_all(&base);
     let root = base.join("proj");
     let other = base.join("other");

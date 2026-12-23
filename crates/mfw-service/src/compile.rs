@@ -25,8 +25,8 @@ use maleficium_events::{Actor, CompileFailure};
 
 use super::engine;
 use crate::bundle::{BundleExported, Export};
-use crate::proc::CancelToken;
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
+use mfw_project::proc::CancelToken;
 
 /// One compile timeout for every caller: a job and the CLI export both
 /// give the engine this long before killing it.
@@ -1023,13 +1023,13 @@ mod tests {
     #[test]
     fn start_rejects_outside_root() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("job");
+        let dir = mfw_project::test_scratch::dir("job");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
         assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(
                 start(cx, "job-escape", Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
                 "{bad}"
@@ -1130,15 +1130,15 @@ mod tests {
     /// A core whose engine is the fake: each project's `fake-engine.jsonl`
     /// scripts it.
     fn fake_core() -> Core {
-        fake_core_on(crate::Dirs::scratch())
+        fake_core_on(mfw_project::Dirs::scratch())
     }
 
     /// [`fake_core`] on `dirs`.
-    fn fake_core_on(dirs: crate::Dirs) -> Core {
+    fn fake_core_on(dirs: mfw_project::Dirs) -> Core {
         Core::new(crate::CoreConfig {
             dirs,
             engine: crate::EngineCfg {
-                exe: Some(crate::testing::fake_engine()),
+                exe: Some(mfw_project::testing::fake_engine()),
                 ..Default::default()
             },
             mode: crate::session::SessionMode::Private,
@@ -1147,7 +1147,7 @@ mod tests {
 
     /// A project of one main file whose engine runs play `script`.
     fn scripted(cx: &Core, name: &str, script: &str) -> String {
-        let dir = crate::test_scratch::dir(&format!("scripted-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("scripted-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();

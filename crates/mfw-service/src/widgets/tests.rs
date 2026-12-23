@@ -13,7 +13,7 @@ fn compiled(
     main: &str,
     sidecar: Option<&str>,
 ) -> (String, PathBuf, PathBuf) {
-    let dir = crate::test_scratch::dir(&format!("widgets-{name}"));
+    let dir = mfw_project::test_scratch::dir(&format!("widgets-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let main_path = dir.join(main);
     std::fs::create_dir_all(main_path.parent().unwrap()).unwrap();
@@ -110,7 +110,7 @@ fn a_main_that_never_compiled_is_an_error() {
 
     assert!(widgets(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
     let (id, _r, out) = compiled(cx, "esc", "main.tex", None);
-    for bad in crate::test_scratch::escapes() {
+    for bad in mfw_project::test_scratch::escapes() {
         assert!(widgets(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
     }
     let _ = std::fs::remove_dir_all(out);

@@ -867,7 +867,7 @@ mod tests {
     #[test]
     fn a_list_defaults_to_the_root_and_a_search_is_capped() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("api-defaults");
+        let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
         crate::grant_root(cx, "api", &dir.to_string_lossy()).unwrap();

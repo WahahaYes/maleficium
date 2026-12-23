@@ -7,8 +7,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use maleficium_core::test_scratch::dir as scratch;
-use maleficium_core::testing::fake_engine;
+use mfw_project::test_scratch::dir as scratch;
+use mfw_project::testing::fake_engine;
 use serde_json::json;
 
 /// How long the MCP test waits on the server before it fails.

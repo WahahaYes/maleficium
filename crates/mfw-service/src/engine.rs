@@ -12,8 +12,9 @@ use mfw_structure::{
     MissingReason,
 };
 
-use super::{Dirs, EngineCfg, JobStatus, MainOutputs};
-use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use super::{EngineCfg, JobStatus, MainOutputs};
+use mfw_project::Dirs;
+use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 
 /// The bundle every compile resolves against, pinned in `pins.toml`.
 pub const BUNDLE_URL: &str = env!("MFW_BUNDLE_URL");
@@ -450,7 +451,7 @@ mod tests {
     }
 
     fn cache_with(digest: Option<&str>) -> PathBuf {
-        let dir = crate::test_scratch::dir(&format!(
+        let dir = mfw_project::test_scratch::dir(&format!(
             "engine-{}",
             digest.unwrap_or("none").get(..8).unwrap_or("none")
         ));
@@ -576,7 +577,7 @@ mod tests {
     }
 
     fn scratch_cache(name: &str) -> PathBuf {
-        let dir = crate::test_scratch::dir(&format!("attempt-{name}"));
+        let dir = mfw_project::test_scratch::dir(&format!("attempt-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

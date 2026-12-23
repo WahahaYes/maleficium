@@ -6,13 +6,15 @@
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
-use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
 use maleficium_core::{
-    CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
+    CompileOutcome, Core, CoreConfig, EngineCfg, compile, out_dir_for, outputs_of,
 };
+use mfw_project::Dirs;
+use mfw_project::dirs::env_path;
+use mfw_project::proc::CancelToken;
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -241,8 +243,10 @@ fn fixture_papers() {
         std::fs::create_dir_all(&d).unwrap();
         dunce::canonicalize(d).unwrap()
     });
+    let data = scratch.join("data");
+    let cache = env_path("MFW_CACHE_DIR").unwrap_or_else(|| data.join("cache"));
     let cx = Core::new(CoreConfig {
-        dirs: os_dirs(Some(&scratch.join("data"))),
+        dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
         mode: maleficium_core::session::SessionMode::Private,
     });

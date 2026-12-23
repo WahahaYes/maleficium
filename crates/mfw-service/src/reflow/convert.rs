@@ -19,8 +19,8 @@
 //! tree's `src-tauri/resources/dumps` as `--dumps`. A release build never does.
 
 use crate::compile::JobStatus;
-use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use crate::{Core, EngineCfg};
+use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -400,7 +400,7 @@ mod tests {
     }
 
     fn work(name: &str) -> PathBuf {
-        let d = crate::test_scratch::dir(&format!("convert-{name}"));
+        let d = mfw_project::test_scratch::dir(&format!("convert-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -410,9 +410,9 @@ mod tests {
     /// file and work dir) whose conversions play `script`.
     fn scripted(name: &str, script: &str) -> (Core, PathBuf, PathBuf) {
         let cx = Core::new(crate::CoreConfig {
-            dirs: crate::Dirs::scratch(),
+            dirs: mfw_project::Dirs::scratch(),
             engine: EngineCfg {
-                exe: Some(crate::testing::fake_engine()),
+                exe: Some(mfw_project::testing::fake_engine()),
                 ..Default::default()
             },
             mode: crate::session::SessionMode::Private,

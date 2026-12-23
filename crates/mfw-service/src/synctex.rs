@@ -4,7 +4,7 @@
 //! are derived here, and results cross back as root-relative paths.
 
 use crate::Core;
-use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::path::{Path, PathBuf};
@@ -182,7 +182,7 @@ mod tests {
     use super::*;
 
     fn grant_tmp(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = crate::test_scratch::dir(&format!("sync-{}", name));
+        let dir = mfw_project::test_scratch::dir(&format!("sync-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
@@ -196,7 +196,7 @@ mod tests {
         let cx = &Core::default();
         let (id, root) = grant_tmp(cx, "query");
         std::fs::write(root.join("main.tex"), "x").unwrap();
-        for bad in crate::test_scratch::escapes() {
+        for bad in mfw_project::test_scratch::escapes() {
             assert!(query_for(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
         }
         assert!(query_for(cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
@@ -209,11 +209,11 @@ mod tests {
         let out = crate::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&out.outdir).unwrap();
         std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
-        let mut bads = crate::test_scratch::escapes();
+        let mut bads = mfw_project::test_scratch::escapes();
         bads.push("missing.tex");
         #[cfg(unix)]
         {
-            let outside = crate::test_scratch::dir("sync-query-outside.tex");
+            let outside = mfw_project::test_scratch::dir("sync-query-outside.tex");
             std::fs::write(&outside, "x").unwrap();
             std::os::unix::fs::symlink(&outside, root.join("link.tex")).unwrap();
             bads.push("link.tex");

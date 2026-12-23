@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn the_session_lists_its_open_projects_with_their_main_files() {
         let cx = &Core::default();
-        let dir = crate::test_scratch::dir("session-info");
+        let dir = mfw_project::test_scratch::dir("session-info");
         let _ = std::fs::remove_dir_all(&dir);
         for name in ["empty", "paper"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
