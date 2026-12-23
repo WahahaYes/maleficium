@@ -411,10 +411,7 @@ pub fn document_structure(
         + cap(&mut p.widgets);
     Ok(DocumentStructure {
         source: "disk".to_string(),
-        revision: maleficium_structure::revision([
-            ("document", rel.as_str()),
-            ("article", html.as_str()),
-        ]),
+        revision: mfw_structure::revision([("document", rel.as_str()), ("article", html.as_str())]),
         main: Utf8UnixPathBuf::from(rel),
         sections: p.sections,
         theorems: p.theorems,

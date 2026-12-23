@@ -1,4 +1,4 @@
-// Generated from crates/mfw-structure (maleficium-structure). Do not edit:
+// Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
@@ -31,6 +31,10 @@ export type MissingDependency = { file?: string, reason: MissingReason, };
 export type CompilePhase = "connect" | "first-compile" | "format" | "tex" | "bibliography" | "xdvipdfmx" | "writing";
 
 export type LineSignal = { "kind": "fetch", file: string, outcome: FetchOutcome, } | { "kind": "phase", phase: CompilePhase, detail?: string, };
+
+export type CompileStream = "stdout" | "stderr" | "status";
+
+export type CompileLine = { stream: CompileStream, text: string, signal?: LineSignal, };
 
 export type CheckKind = "not-in-bundle" | "external-tool" | "shell-escape" | "system-font";
 

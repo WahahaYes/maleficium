@@ -8,18 +8,14 @@
 //! callers feed it paths and text, it never touches the fs. Paths are
 //! root-relative with `/` separators.
 
-pub mod definition;
-pub mod graph;
-pub mod replace;
-pub mod search;
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
-use maleficium_structure::{self as ms, KeyAt, MacroAt, Symbols};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
+
+use crate::{KeyAt, MacroAt, Symbols, definition, graph, replace, search};
 
 /// Where a file's indexed text came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -98,13 +94,13 @@ const TEX_EXTENSIONS: &[&str] = &[
 ];
 
 /// True for a file parsed for TeX symbols.
-pub fn is_tex_path(rel: &str) -> bool {
-    TEX_EXTENSIONS.contains(&ms::ext_of(rel).as_str())
+fn is_tex_path(rel: &str) -> bool {
+    TEX_EXTENSIONS.contains(&crate::files::ext_of(rel).as_str())
 }
 
 /// True for a bibliography database.
-pub fn is_bib_path(rel: &str) -> bool {
-    ms::ext_of(rel) == ".bib"
+fn is_bib_path(rel: &str) -> bool {
+    crate::files::ext_of(rel) == ".bib"
 }
 
 #[derive(Debug)]
@@ -132,11 +128,11 @@ impl Record {
 }
 
 fn derive(rel: &str, text: Option<&str>) -> Derived {
-    let revision = ms::revision([(rel, text.unwrap_or(""))]);
-    let symbols = text.filter(|_| is_tex_path(rel)).map(ms::symbols);
+    let revision = crate::revision([(rel, text.unwrap_or(""))]);
+    let symbols = text.filter(|_| is_tex_path(rel)).map(crate::symbols);
     let bib = text
         .filter(|_| is_bib_path(rel))
-        .map(ms::bib_keys)
+        .map(crate::symbols::bib_keys)
         .unwrap_or_default();
     Derived {
         revision,
@@ -167,18 +163,12 @@ pub struct FileView<'a> {
 #[derive(Debug, Default)]
 pub struct ProjectIndex {
     files: BTreeMap<String, Record>,
-    generation: u64,
     maps: OnceLock<Maps>,
 }
 
 impl ProjectIndex {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Bumped on every change; readers compare it to know their view is stale.
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     pub fn len(&self) -> usize {
@@ -190,7 +180,6 @@ impl ProjectIndex {
     }
 
     fn changed(&mut self, rel: &str) {
-        self.generation += 1;
         self.maps = OnceLock::new();
         if let Some(r) = self.files.get_mut(rel) {
             let text = r.text().map(|(t, _)| t);
@@ -230,7 +219,6 @@ impl ProjectIndex {
             self.changed(rel);
         } else {
             self.files.remove(rel);
-            self.generation += 1;
             self.maps = OnceLock::new();
         }
     }
@@ -245,7 +233,6 @@ impl ProjectIndex {
                 r.overlay = t;
                 if r.disk.is_none() && r.overlay.is_none() {
                     self.files.remove(rel);
-                    self.generation += 1;
                     self.maps = OnceLock::new();
                     return;
                 }
@@ -301,7 +288,7 @@ impl ProjectIndex {
     }
 
     /// Every macro the project defines, by name: the first definition in
-    /// path order. A body cut at [`ms::MACRO_BODY_MAX`] is left out, since
+    /// path order. A body cut at `MACRO_BODY_MAX` is left out, since
     /// it no longer says what the macro does.
     pub fn macro_list(&self) -> Vec<ProjectMacro> {
         let mut out: Vec<ProjectMacro> = self
@@ -310,7 +297,7 @@ impl ProjectIndex {
             .iter()
             .filter_map(|(name, defs)| {
                 let d = defs.first()?;
-                (d.body.len() <= ms::MACRO_BODY_MAX).then(|| ProjectMacro {
+                (d.body.len() <= crate::symbols::MACRO_BODY_MAX).then(|| ProjectMacro {
                     name: name.clone(),
                     command: d.command.clone(),
                     params: d.params,
@@ -363,45 +350,31 @@ fn macro_def(rel: &str, d: &MacroAt) -> MacroDef {
     }
 }
 
-/// The generated TypeScript module for the types the frontend receives
-/// (`src/lib/generated/index.ts`).
-pub fn typescript() -> String {
-    use ts_rs::Config;
-    let cfg = Config::new().with_large_int("number");
-    let decls = [
-        Source::decl(&cfg),
-        Unindexed::decl(&cfg),
-        Loc::decl(&cfg),
-        MacroDef::decl(&cfg),
-        ProjectMacro::decl(&cfg),
-        search::Query::decl(&cfg),
-        search::Hit::decl(&cfg),
-        search::FileHits::decl(&cfg),
-        search::SearchResult::decl(&cfg),
-        search::FileMatch::decl(&cfg),
-        search::Ranked::decl(&cfg),
-        replace::ReplaceHunk::decl(&cfg),
-        replace::ReplaceFile::decl(&cfg),
-        replace::ReplacePreview::decl(&cfg),
-        replace::BufferEdit::decl(&cfg),
-        replace::ReplaceApplied::decl(&cfg),
-        definition::RefKind::decl(&cfg),
-        definition::RefAt::decl(&cfg),
-        definition::Definition::decl(&cfg),
-        definition::Lookup::decl(&cfg),
-        graph::GraphEdge::decl(&cfg),
-    ];
-    let mut out = String::from(
-        "// Generated from crates/index (maleficium-index). Do not edit:\n\
-         // change the Rust types, then run\n\
-         //   MALEFICIUM_WRITE_TS=1 cargo test\n",
-    );
-    for d in decls {
-        out.push_str("\nexport ");
-        out.push_str(&d);
-        out.push('\n');
-    }
-    out
+/// The declarations of `src/lib/generated/index.ts`.
+pub(crate) fn declarations(cfg: &ts_rs::Config) -> Vec<String> {
+    vec![
+        Source::decl(cfg),
+        Unindexed::decl(cfg),
+        Loc::decl(cfg),
+        MacroDef::decl(cfg),
+        ProjectMacro::decl(cfg),
+        search::Query::decl(cfg),
+        search::Hit::decl(cfg),
+        search::FileHits::decl(cfg),
+        search::SearchResult::decl(cfg),
+        search::FileMatch::decl(cfg),
+        search::Ranked::decl(cfg),
+        replace::ReplaceHunk::decl(cfg),
+        replace::ReplaceFile::decl(cfg),
+        replace::ReplacePreview::decl(cfg),
+        replace::BufferEdit::decl(cfg),
+        replace::ReplaceApplied::decl(cfg),
+        definition::RefKind::decl(cfg),
+        definition::RefAt::decl(cfg),
+        definition::Definition::decl(cfg),
+        definition::Lookup::decl(cfg),
+        graph::GraphEdge::decl(cfg),
+    ]
 }
 
 #[cfg(test)]
@@ -410,23 +383,6 @@ mod tests {
 
     fn text(s: &str) -> Disk {
         Disk::Text(s.to_string())
-    }
-
-    #[test]
-    fn typescript_bindings_are_fresh() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src/lib/generated/index.ts");
-        let want = typescript();
-        if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &want).unwrap();
-        }
-        let have = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
-            path.display()
-        );
     }
 
     #[test]
@@ -498,7 +454,7 @@ mod tests {
     #[test]
     fn macro_list_names_each_macro_once_and_skips_cut_bodies() {
         let mut i = ProjectIndex::new();
-        let long = "x".repeat(ms::MACRO_BODY_MAX + 1);
+        let long = "x".repeat(crate::symbols::MACRO_BODY_MAX + 1);
         i.set_disk(
             "a.tex",
             text(&format!(
@@ -525,9 +481,7 @@ mod tests {
         let mut i = ProjectIndex::new();
         i.set_disk("a.tex", text("\\label{one}"));
         assert!(i.maps().labels.contains_key("one"));
-        let g = i.generation();
         i.set_disk("a.tex", text("\\label{two}"));
-        assert!(i.generation() > g);
         assert!(!i.maps().labels.contains_key("one"));
         i.remove("a.tex");
         assert!(i.maps().labels.is_empty());

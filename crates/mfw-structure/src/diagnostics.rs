@@ -374,6 +374,7 @@ Package hyperref Warning: Rerun to get /PageLabels entry.";
     }
 
     #[test]
+    #[expect(clippy::disallowed_types, reason = "times the parse")]
     fn twenty_thousand_line_log_parses() {
         let log: Vec<String> = (1..=20000)
             .map(|i| {

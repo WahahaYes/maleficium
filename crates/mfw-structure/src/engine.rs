@@ -90,6 +90,27 @@ pub enum LineSignal {
     },
 }
 
+/// Where a compile line came from: the engine's two streams, or the app's
+/// own status line about the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum CompileStream {
+    Stdout,
+    Stderr,
+    Status,
+}
+
+/// One line of a running compile, with what the line says when it says
+/// something typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CompileLine {
+    pub stream: CompileStream,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signal: Option<LineSignal>,
+}
+
 const BUNDLE_UNREACHABLE: &str =
     "this bundle isn't cached, and we couldn't get it from the internet";
 const BUNDLE_INVALID: &str = "doesn't specify a valid bundle";

@@ -5,8 +5,8 @@
 import type {
   CheckKind,
   CompilePhase,
+  CompileStream,
   FetchOutcome,
-  LineSignal,
   MissingReason,
   Severity,
 } from './structure';
@@ -42,10 +42,6 @@ export type WatchChange = "create" | "modify" | "delete";
 export type SyncDirection = "forward" | "inverse";
 
 export type ArticleWidgetState = "ready" | "poster-only";
-
-export type CompileStream = "stdout" | "stderr" | "status";
-
-export type CompileLine = { stream: CompileStream, text: string, signal?: LineSignal, };
 
 export type ZoomKind = "fit-width" | "fit-page" | "percent";
 

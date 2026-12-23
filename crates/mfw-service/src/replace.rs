@@ -12,8 +12,8 @@ use std::io::Read;
 use std::sync::Mutex;
 
 use maleficium_events::BatchFile;
-use maleficium_index::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
-use maleficium_index::search::Query;
+use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
+use mfw_structure::search::Query;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -54,7 +54,7 @@ pub fn preview(
     );
     let token = format!(
         "r{}",
-        maleficium_structure::revision(
+        mfw_structure::revision(
             std::iter::once(("plan", seed.as_str())).chain(
                 files
                     .iter()

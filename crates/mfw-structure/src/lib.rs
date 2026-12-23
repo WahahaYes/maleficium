@@ -1,20 +1,27 @@
-//! Document structure of LaTeX text: outline, symbols (labels, refs, cites,
-//! inputs, bibliographies, packages, fonts), bib keys, engine-log
-//! diagnostics, pre-compile dependency checks, and the engine console's
-//! fetch, phase and missing-dependency signals.
+//! LaTeX documents and projects as data. For one text: its outline, symbols
+//! (labels, refs, cites, inputs, bibliographies, packages, fonts), bib keys,
+//! engine-log diagnostics, pre-compile dependency checks, and the engine
+//! console's fetch, phase and missing-dependency signals. For a project: the
+//! index of every file's text and symbols, with search, replace,
+//! go-to-definition and the input graph over it.
 //!
 //! The one implementation behind every surface: the desktop app calls it
 //! over a Tauri command, the MCP tools call it through `core::structure`,
 //! and a web client compiles it to wasm32. Pure by contract: text in,
-//! records out. No fs, no process, no Tauri: resolution against a project
+//! records out. No fs, no process, no Tauri: reading a project's files
 //! lives with the caller.
 
 mod checks;
+pub mod definition;
 mod diagnostics;
 mod engine;
 mod files;
+pub mod graph;
+mod index;
 mod outline;
 pub mod patterns;
+pub mod replace;
+pub mod search;
 mod symbols;
 mod text;
 
@@ -23,19 +30,22 @@ pub use diagnostics::{
     Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
 };
 pub use engine::{
-    CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason, line_signal,
-    missing_dependency, offline_reading,
+    CompileLine, CompilePhase, CompileStream, FetchOutcome, LineSignal, MissingDependency,
+    MissingReason, line_signal, missing_dependency, offline_reading,
 };
-pub use files::{TEXT_EXTENSIONS, ext_of, is_text_path};
-pub use outline::{MAX_OUTLINE_ENTRIES, Outline, OutlineEntry, OutlineKind, outline};
-pub use symbols::{InputAt, KeyAt, MACRO_BODY_MAX, MacroAt, PackageAt, Symbols, bib_keys, symbols};
+pub use files::{TEXT_EXTENSIONS, is_text_path};
+pub use index::{
+    Disk, FileView, Loc, MacroDef, Maps, ProjectIndex, ProjectMacro, Source, Unindexed,
+};
+pub use outline::{Outline, OutlineEntry, OutlineKind, outline};
+pub use symbols::{InputAt, KeyAt, MacroAt, PackageAt, Symbols, symbols};
 
-/// The generated TypeScript module for the types the frontend receives
-/// (`src/lib/generated/structure.ts`).
-pub fn typescript() -> String {
+/// The generated TypeScript modules for the types the frontend receives, by
+/// file name in `src/lib/generated/`.
+pub fn typescript() -> [(&'static str, String); 2] {
     use ts_rs::{Config, TS};
     let cfg = Config::new().with_large_int("number");
-    let decls = [
+    let mut structure = module(&[
         OutlineKind::decl(&cfg),
         OutlineEntry::decl(&cfg),
         Severity::decl(&cfg),
@@ -45,24 +55,34 @@ pub fn typescript() -> String {
         MissingDependency::decl(&cfg),
         CompilePhase::decl(&cfg),
         LineSignal::decl(&cfg),
+        CompileStream::decl(&cfg),
+        CompileLine::decl(&cfg),
         CheckKind::decl(&cfg),
         Finding::decl(&cfg),
-    ];
+    ]);
+    structure.push_str("\n/** Extensions (lowercase, with the dot) of files that open as text. */\nexport const TEXT_EXTENSIONS: readonly string[] = [\n");
+    for e in TEXT_EXTENSIONS {
+        structure.push_str(&format!("  '{}',\n", e));
+    }
+    structure.push_str("];\n");
+    [
+        ("structure.ts", structure),
+        ("index.ts", module(&index::declarations(&cfg))),
+    ]
+}
+
+/// A generated module that exports `decls`.
+fn module(decls: &[String]) -> String {
     let mut out = String::from(
-        "// Generated from crates/mfw-structure (maleficium-structure). Do not edit:\n\
+        "// Generated from crates/mfw-structure. Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n",
     );
     for d in decls {
         out.push_str("\nexport ");
-        out.push_str(&d);
+        out.push_str(d);
         out.push('\n');
     }
-    out.push_str("\n/** Extensions (lowercase, with the dot) of files that open as text. */\nexport const TEXT_EXTENSIONS: readonly string[] = [\n");
-    for e in TEXT_EXTENSIONS {
-        out.push_str(&format!("  '{}',\n", e));
-    }
-    out.push_str("];\n");
     out
 }
 
@@ -92,20 +112,22 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "reads the generated files")]
     fn typescript_bindings_are_fresh() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../src/lib/generated/structure.ts");
-        let want = typescript();
-        if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, &want).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/generated");
+        for (name, want) in typescript() {
+            let path = dir.join(name);
+            if std::env::var_os("MALEFICIUM_WRITE_TS").is_some() {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&path, &want).unwrap();
+            }
+            let have = std::fs::read_to_string(&path).unwrap_or_default();
+            assert!(
+                have == want,
+                "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
+                path.display()
+            );
         }
-        let have = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            have == want,
-            "{} is stale: run MALEFICIUM_WRITE_TS=1 cargo test",
-            path.display()
-        );
     }
 
     #[test]

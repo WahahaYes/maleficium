@@ -2,7 +2,8 @@
 // the main-thread frame probe. None of it touches React state.
 
 import { emit } from './events';
-import type { Actor, CompileLine } from './generated/events';
+import type { Actor } from './generated/events';
+import type { CompileLine } from './generated/structure';
 
 type Emit = (e: Parameters<typeof emit>[0]) => void;
 

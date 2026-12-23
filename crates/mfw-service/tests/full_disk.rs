@@ -3,7 +3,7 @@
 #![cfg(unix)]
 
 use maleficium_core::{Core, CoreConfig, EngineCfg, fs, history, os_dirs, replace};
-use maleficium_index::search::Query;
+use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
 

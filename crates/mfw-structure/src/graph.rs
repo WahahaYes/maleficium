@@ -4,7 +4,6 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use maleficium_structure as ms;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -51,7 +50,7 @@ pub fn join_rel(dir: &str, target: &str) -> Option<String> {
 
 /// TeX's name rule: `\include` always adds `.tex`; `\input`/`\subfile` add it
 /// when the name has no extension.
-pub fn with_tex(command: &str, target: &str) -> String {
+fn with_tex(command: &str, target: &str) -> String {
     let name = target.rsplit('/').next().unwrap_or(target);
     if command == "include" || !name.contains('.') {
         format!("{target}.tex")
@@ -61,12 +60,12 @@ pub fn with_tex(command: &str, target: &str) -> String {
 }
 
 /// Directory part of a root-relative path (`""` at the root).
-pub fn dir_of(rel: &str) -> &str {
+pub(crate) fn dir_of(rel: &str) -> &str {
     rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("")
 }
 
 /// Where an input edge written in the document of `main_dir` points.
-pub fn resolve_input(main_dir: &str, command: &str, target: &str) -> Option<String> {
+pub(crate) fn resolve_input(main_dir: &str, command: &str, target: &str) -> Option<String> {
     join_rel(main_dir, &with_tex(command, target))
 }
 
@@ -130,7 +129,7 @@ impl Document {
 
     /// Content revision over the reachable texts, then `extra` in order.
     pub fn revision(&self, index: &ProjectIndex, extra: &[(&str, &str)]) -> String {
-        ms::revision(self.texts(index).chain(extra.iter().copied()))
+        crate::revision(self.texts(index).chain(extra.iter().copied()))
     }
 
     /// True when a reachable file's text came from a buffer.

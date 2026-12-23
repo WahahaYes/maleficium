@@ -34,6 +34,13 @@ fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
+/// Line starts (byte offsets) of `text`.
+pub(crate) fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect()
+}
+
 /// 1-based line numbers for byte offsets.
 pub(crate) struct Lines {
     starts: Vec<usize>,
@@ -41,9 +48,9 @@ pub(crate) struct Lines {
 
 impl Lines {
     pub(crate) fn new(text: &str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-        Lines { starts }
+        Lines {
+            starts: line_starts(text),
+        }
     }
 
     pub(crate) fn line_of(&self, offset: usize) -> u32 {
