@@ -42,11 +42,25 @@ pdfPath: string | null, diagnostics: Diagnostics,
 /**
  * How this session's last compile ended.
  */
-last?: CompileOutcome, 
+last?: LastCompile, 
 /**
  * The end of the engine log, when asked for and there is one.
  */
 log?: string, };
+
+export type LastCompile = { 
+/**
+ * Never [`JobStatus::Running`].
+ */
+status: JobStatus, 
+/**
+ * Why it left no pdf; `None` on success.
+ */
+failure: CompileFailure | null, 
+/**
+ * The failure (or cancel) in a sentence; empty on success.
+ */
+message: string, };
 
 export type FileEntry = { name: string, entryType: string, };
 
@@ -171,8 +185,10 @@ job: string,
  */
 mainRel: string, joined: boolean, 
 /**
- * The prechecks' findings, which inform and never block; an export has
- * none.
+ * The prechecks' findings, which inform and never block. None does not
+ * mean nothing is missing: packages are checked only once a compile has
+ * cached the package list, and a failed check reports nothing. An export
+ * has none.
  */
 prechecks: Array<Finding>, 
 /**
@@ -278,7 +294,11 @@ export type WatchEvent = { rel: string, change: WatchChange, };
 
 export type RotateReport = { path: string, kept: number, dropped: number, };
 
-export type ProjectOpenParams = { path: string, };
+export type ProjectOpenParams = { 
+/**
+ * The absolute path of the project folder.
+ */
+path: string, };
 
 export type SessionInfoParams = Record<symbol, never>;
 
@@ -290,7 +310,11 @@ export type FileReadParams = { rootId: string, rel: Rel, };
 
 export type FileReadBytesParams = { rootId: string, rel: Rel, };
 
-export type FileListParams = { rootId: string, rel: Rel, };
+export type FileListParams = { rootId: string, 
+/**
+ * The project's own folder when absent.
+ */
+rel: Rel, };
 
 export type FileStatParams = { rootId: string, rel: Rel, };
 
@@ -311,7 +335,11 @@ export type FileTrashParams = { rootId: string, rel: Rel,
  */
 confirm: Rel | null, };
 
-export type FileUndoTrashParams = { rootId: string, token: string, };
+export type FileUndoTrashParams = { rootId: string, 
+/**
+ * What the delete returned.
+ */
+token: string, };
 
 export type CompileStartParams = { rootId: string, 
 /**
@@ -319,7 +347,17 @@ export type CompileStartParams = { rootId: string,
  */
 mainRel: Rel | null, };
 
-export type JobPollParams = { job: string, waitMs: number | null, tail: number | null, };
+export type JobPollParams = { job: string, 
+/**
+ * How long to wait for the job to finish, in milliseconds: 0 when
+ * absent, 60000 at most.
+ */
+waitMs: number | null, 
+/**
+ * How many of a running job's last lines to return, 50 when absent;
+ * a finished job returns every line.
+ */
+tail: number | null, };
 
 export type JobCancelParams = { job: string, };
 
@@ -333,9 +371,25 @@ export type OutputPdfBytesParams = { rootId: string, mainRel: Rel, };
 
 export type OutputsCleanParams = { rootId: string, mainRel: Rel, };
 
-export type SyncForwardParams = { rootId: string, mainRel: Rel, texRel: Rel, line: number, };
+export type SyncForwardParams = { rootId: string, mainRel: Rel, texRel: Rel, 
+/**
+ * 1-based.
+ */
+line: number, };
 
-export type SyncInverseParams = { rootId: string, mainRel: Rel, page: number, x: number, y: number, };
+export type SyncInverseParams = { rootId: string, mainRel: Rel, 
+/**
+ * 1-based.
+ */
+page: number, 
+/**
+ * Points (1/72 inch) from the page's left edge.
+ */
+x: number, 
+/**
+ * Points from the page's top edge.
+ */
+y: number, };
 
 export type OutlineParams = { rootId: string, rel: Rel, 
 /**
@@ -358,7 +412,7 @@ export type DefinitionAtParams = { rootId: string, rel: Rel,
  */
 line: number, 
 /**
- * The UTF-16 column.
+ * The 0-based UTF-16 column.
  */
 col: number, 
 /**
@@ -377,30 +431,50 @@ export type SearchTextParams = { rootId: string, query: Query,
 /**
  * Files of this document rank first.
  */
-mainRel: Rel | null, max: number | null, };
+mainRel: Rel | null, 
+/**
+ * How many hits to return: 100 when absent, 1000 at most.
+ */
+max: number | null, };
 
 export type SearchFilesParams = { rootId: string, 
 /**
  * A fuzzy file name.
  */
-name: string, max: number | null, };
+name: string, 
+/**
+ * How many files to return: 50 when absent.
+ */
+max: number | null, };
 
 export type FuzzyRankParams = { query: string, items: Array<string>, max: number | null, };
 
-export type ReplacePreviewParams = { rootId: string, query: Query, replacement: string, 
+export type ReplacePreviewParams = { rootId: string, query: Query, 
+/**
+ * With a regular expression, `$1` or `${name}` is a group's text.
+ */
+replacement: string, 
 /**
  * Files of this document rank first.
  */
 mainRel: Rel | null, };
 
-export type ReplaceApplyParams = { rootId: string, token: string, 
+export type ReplaceApplyParams = { rootId: string, 
+/**
+ * What the preview returned.
+ */
+token: string, 
 /**
  * Files open in the caller's buffers: their new text comes back
  * instead of being written.
  */
 keepOpen: Array<Rel>, };
 
-export type ReplaceUndoParams = { rootId: string, batch: string, 
+export type ReplaceUndoParams = { rootId: string, 
+/**
+ * What the apply returned.
+ */
+batch: string, 
 /**
  * Files open in the caller's buffers: their prior text comes
  * back instead of being written.
@@ -415,10 +489,14 @@ export type HistoryRestoreParams = { rootId: string, rel: Rel, rev: string, };
 
 export type TemplateListParams = Record<symbol, never>;
 
-export type TemplateCreateParams = { template: string, 
+export type TemplateCreateParams = { 
 /**
- * The absolute folder the project goes in; the welcome project has
- * its own and takes none.
+ * A template's id.
+ */
+template: string, 
+/**
+ * The absolute folder the project goes in. Required, except for
+ * `welcome`, which without one goes in the app's data folder.
  */
 parent: string | null, 
 /**
@@ -428,13 +506,41 @@ name: string | null, };
 
 export type PackageAddInteractiveParams = { rootId: string, mainRel: Rel, };
 
-export type ExportPdfParams = { rootId: string, mainRel: Rel, dest: string, };
+export type ExportPdfParams = { rootId: string, mainRel: Rel, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportZipParams = { rootId: string, dest: string, };
+export type ExportZipParams = { rootId: string, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportBundleParams = { rootId: string, mainRel: Rel, dest: string, profile: BundleProfile, };
+export type ExportBundleParams = { rootId: string, mainRel: Rel, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, profile: BundleProfile, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportPreviewParams = { rootId: string, mainRel: Rel, open: boolean, };
+export type ExportPreviewParams = { rootId: string, mainRel: Rel, 
+/**
+ * Open the page in the default browser once it is written.
+ */
+open: boolean, };
 
 export type ArticleBuildParams = { rootId: string, mainRel: Rel, };
 

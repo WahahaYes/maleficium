@@ -46,7 +46,7 @@ pub enum MissingReason {
 
 /// The dependency a run lacked: a file, font, tool or package name where
 /// the engine names one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct MissingDependency {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -75,7 +75,7 @@ pub enum CompilePhase {
 }
 
 /// What one console line says, when it says something typed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum LineSignal {
     Fetch {

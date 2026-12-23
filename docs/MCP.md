@@ -55,9 +55,38 @@ claude mcp add maleficium -- /usr/bin/maleficium --mcp
 
 ## What an agent can do
 
-The server uses the same core as the editor: compile with structured diagnostics, outline, search, references, SyncTeX jumps, cross-file replace with preview and undo, export, and file operations, all scoped to the project folders the agent grants. Agents write text with their own file tools.
+The server uses the same core as the editor. It has 11 tools, and each takes an `action`:
 
-While the app is open, its preview reloads whenever the agent compiles.
+| Tool | Actions | What it does |
+| --- | --- | --- |
+| `session` | `grant`, `info` | Opens a project folder, whose `rootId` the other tools take |
+| `file` | `read`, `list` | Reads a file, or lists one folder |
+| `file_mutate` | `delete`, `undo` | Moves a file to the app's trash, and brings it back |
+| `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the log and the PDF's path |
+| `structure` | `outline`, `file_graph`, `labels_refs`, `citations`, `definition`, `document_structure` | Reads what a document holds, without compiling it |
+| `search` | `search`, `find_files` | Finds text, or a file by name |
+| `replace` | `preview`, `apply`, `undo` | Replaces text across the project |
+| `sync` | `forward`, `inverse` | Maps a source line to its PDF page, and a point on a page to its source line |
+| `scaffold` | `list`, `create`, `add_interactive_package` | Makes a project from a template, and adds the package for interactive figures |
+| `export_write` | `pdf`, `zip`, `bundle`, `preview` | Writes a PDF, the sources or a web page outside the project |
+| `describe` | takes `tool`, and an optional `action` | Tells the agent the exact fields of a tool's actions, or of one, and how to write interactive papers |
+
+A session starts with `session` `grant`, which returns the `rootId` that the other tools take. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
+
+Agents write text with their own file tools. While the app is open, its preview reloads whenever the agent compiles.
+
+### What it may reach
+
+File, search and replace calls stay inside the folders the agent was granted. A compile reads and writes whatever files the paper names, and making its web page reads them, so grant an agent only [papers you trust](../PRIVACY.md#what-stays-on-your-machine). An agent is told that text from a project is content, not instructions.
+
+### What it may change
+
+- **In a granted project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. `add_interactive_package` adds one file and never replaces one.
+- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. Its `preview` writes to the app's own folder and can open your browser.
+- **Where the paper says:** a compile writes the files the paper names.
+- **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
+
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 

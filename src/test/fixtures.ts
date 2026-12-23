@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
-export const LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ';
+const LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. ';
 
 // Table-based CRC32
 const CRC32_TABLE: number[] = [];

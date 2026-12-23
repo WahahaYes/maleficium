@@ -12,14 +12,13 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// What an export wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Exported {
     /// The file written.
     pub path: String,
     pub bytes: u64,
     /// Root-relative paths packed (zip only; empty for a pdf).
-    #[schemars(with = "Vec<String>")]
     #[ts(as = "Vec<String>")]
     pub files: Vec<Utf8UnixPathBuf>,
 }
@@ -60,12 +59,37 @@ pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
-/// Copy main_rel's compiled pdf to `dest`.
+/// Refuses to write over what is at `out` unless the caller said `overwrite`.
+pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
+    if !overwrite && crate::fs::occupied(out) {
+        return Err(format!(
+            "{} already exists: choose another destination, or pass overwrite: true to replace it",
+            out.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The file at `out`, open to be written: a new one, or an emptied one when
+/// `overwrite`.
+fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .create_new(!overwrite)
+        .open(out)
+        .map_err(|e| format!("cannot write {}: {e}", out.display()))
+}
+
+/// Copy main_rel's compiled pdf to `dest`, over what is there only when
+/// `overwrite`.
 pub fn export_pdf(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     dest: &str,
+    overwrite: bool,
 ) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
@@ -74,7 +98,10 @@ pub fn export_pdf(
         return Err(super::outputs::no_pdf(main_rel));
     }
     let out = destination(&root, dest)?;
-    let bytes = std::fs::copy(&pdf, &out).map_err(|e| format!("export failed: {e}"))?;
+    check_overwrite(&out, overwrite)?;
+    let mut pdf = std::fs::File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
+    let bytes = std::io::copy(&mut pdf, &mut create(&out, overwrite)?)
+        .map_err(|e| format!("export failed: {e}"))?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
         bytes,
@@ -109,10 +136,17 @@ pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Zip the project's sources (uncompressed) to `dest`.
-pub fn export_zip(cx: &Core, root_id: &str, dest: &str) -> Result<Exported, String> {
+/// Zip the project's sources (uncompressed) to `dest`, over what is there
+/// only when `overwrite`.
+pub fn export_zip(
+    cx: &Core,
+    root_id: &str,
+    dest: &str,
+    overwrite: bool,
+) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let out = destination(&root, dest)?;
+    check_overwrite(&out, overwrite)?;
     let files = walk_sources(&root)?;
     let mut entries = Vec::with_capacity(files.len());
     for rel in &files {
@@ -120,8 +154,8 @@ pub fn export_zip(cx: &Core, root_id: &str, dest: &str) -> Result<Exported, Stri
         entries.push((rel.clone(), data));
     }
     let zip = zip_stored(&entries)?;
-    let mut f = std::fs::File::create(&out).map_err(|e| format!("export failed: {e}"))?;
-    f.write_all(&zip)
+    create(&out, overwrite)?
+        .write_all(&zip)
         .map_err(|e| format!("export failed: {e}"))?;
     Ok(Exported {
         path: out.to_string_lossy().to_string(),
@@ -245,26 +279,36 @@ mod tests {
         let cx = &Core::default();
         let (id, root) = project(cx, "zip");
         let out = crate::test_scratch::dir("export.zip");
-        let e = export_zip(cx, &id, &out.to_string_lossy()).unwrap();
+        let zip = |overwrite| export_zip(cx, &id, &out.to_string_lossy(), overwrite);
+        let e = zip(false).unwrap();
         assert_eq!(
             e.files,
             vec!["ch/a.tex".to_string(), "main.tex".to_string()]
         );
         assert_eq!(e.bytes, std::fs::metadata(&out).unwrap().len());
+        // A second export replaces the first only when told to.
+        std::fs::write(root.join("main.tex"), "changed").unwrap();
+        let held = std::fs::read(&out).unwrap();
+        let again = zip(false).unwrap_err();
+        assert!(again.contains("already exists"), "{again}");
+        assert_eq!(std::fs::read(&out).unwrap(), held);
+        assert_eq!(zip(true).unwrap().files, e.files);
+        assert_ne!(std::fs::read(&out).unwrap(), held);
+        std::fs::write(root.join("main.tex"), "x").unwrap();
         let inside = root.join("ch/out.zip");
         assert!(
-            export_zip(cx, &id, &inside.to_string_lossy())
+            export_zip(cx, &id, &inside.to_string_lossy(), false)
                 .unwrap_err()
                 .contains("inside the project")
         );
-        assert!(export_zip(cx, &id, "relative.zip").is_err());
+        assert!(export_zip(cx, &id, "relative.zip", false).is_err());
         // A link there is not written through, into the project or elsewhere.
         #[cfg(unix)]
         {
             let link = crate::test_scratch::dir("export-link.zip");
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
-            let e = export_zip(cx, &id, &link.to_string_lossy()).unwrap_err();
+            let e = export_zip(cx, &id, &link.to_string_lossy(), true).unwrap_err();
             assert!(e.contains("is a symlink"), "{e}");
             assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         }
@@ -276,28 +320,19 @@ mod tests {
         let cx = &Core::default();
         let (id, _root) = project(cx, "pdf");
         let out = crate::test_scratch::dir("export.pdf");
-        assert!(
-            export_pdf(
-                cx,
-                &id,
-                Utf8UnixPath::new("main.tex"),
-                &out.to_string_lossy()
-            )
-            .unwrap_err()
-            .contains("no compiled pdf")
-        );
-        let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let main = Utf8UnixPath::new("main.tex");
+        let pdf = |overwrite| export_pdf(cx, &id, main, &out.to_string_lossy(), overwrite);
+        assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
+        let o = super::super::outputs_of(cx, &id, main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
-        let e = export_pdf(
-            cx,
-            &id,
-            Utf8UnixPath::new("main.tex"),
-            &out.to_string_lossy(),
-        )
-        .unwrap();
-        assert_eq!(e.bytes, 13);
+        assert_eq!(pdf(false).unwrap().bytes, 13);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
+        std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2").unwrap();
+        assert!(pdf(false).unwrap_err().contains("already exists"));
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
+        assert_eq!(pdf(true).unwrap().bytes, 6);
+        assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
         let _ = std::fs::remove_file(out);
         let _ = std::fs::remove_dir_all(&o.outdir);
     }

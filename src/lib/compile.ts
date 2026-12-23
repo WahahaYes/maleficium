@@ -202,14 +202,17 @@ export async function outputPdfBytes(rootId: string, mainRel: string): Promise<U
   return await blob('outputPdfBytes', { rootId, mainRel });
 }
 
-/** Copy the compiled pdf to `dest` (absolute, outside the project). */
+/**
+ * Copy the compiled pdf to `dest` (absolute, outside the project). This and
+ * the other exports write over what is there: the user chose `dest` in a dialog.
+ */
 export async function exportPdf(rootId: string, mainRel: string, dest: string): Promise<Exported> {
-  return await request('exportPdf', { rootId, mainRel, dest });
+  return await request('exportPdf', { rootId, mainRel, dest, overwrite: true });
 }
 
 /** Zip the project's sources to `dest` (absolute, outside the project). */
 export async function exportZip(rootId: string, dest: string): Promise<Exported> {
-  return await request('exportZip', { rootId, dest });
+  return await request('exportZip', { rootId, dest, overwrite: true });
 }
 
 /**
@@ -222,7 +225,7 @@ export async function exportBundle(
   dest: string,
   profile: BundleProfile,
 ): Promise<JobStarted> {
-  return await request('exportBundle', { rootId, mainRel, dest, profile });
+  return await request('exportBundle', { rootId, mainRel, dest, profile, overwrite: true });
 }
 
 /**

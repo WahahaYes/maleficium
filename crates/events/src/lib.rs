@@ -162,7 +162,7 @@ pub enum CompileStream {
 
 /// One line of a running compile, with what the line says when it says
 /// something typed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CompileLine {
     pub stream: CompileStream,
     pub text: String,
@@ -188,18 +188,18 @@ pub enum ExportKind {
     Zip,
 }
 
-/// The layout an exported paper bundle takes (bundle spec section 5).
+/// The form an exported paper bundle takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleProfile {
-    /// A folder for any static http(s) host.
+    /// A folder, to host as a static site.
     Folder,
-    /// One html document with everything inlined: email, archives, file://.
+    /// One html file that holds everything.
     SingleFile,
 }
 
 /// One stored revision as it crosses the seam: opaque id, no hash, no path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Revision {
     pub rev: String,
     /// Milliseconds since the Unix epoch.
@@ -212,7 +212,7 @@ pub struct Revision {
 }
 
 /// History caps and what one project currently holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RetentionInfo {
     pub max_revisions_per_file: u32,
@@ -227,7 +227,7 @@ pub struct RetentionInfo {
 
 /// What recording one revision did: stored (possibly reusing a blob), or
 /// why nothing was stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct RecordOutcome {
     pub stored: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,9 +242,8 @@ pub struct RecordOutcome {
 }
 
 /// One file of a replace batch and the revision holding its prior content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BatchFile {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub rev: String,
@@ -653,6 +652,10 @@ pub enum AppEvent {
     #[serde(rename = "mcp.call")]
     McpCall {
         tool: String,
+        /// The tool's action; absent when the call named none it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        tool_action: Option<String>,
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -675,7 +678,7 @@ pub struct BusEvent {
 /// One line of the JSONL event log: a bus event, or (when its payload
 /// would break the line ceiling) the event with its payload reduced to the
 /// action name in `dropped`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct LogLine {
     pub at: u64,
     pub scope: EventScope,

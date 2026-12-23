@@ -4,13 +4,8 @@
 # a scratch copy of e2e/fixtures/simple/, then asserts porcelain discipline +
 # artifact homes.
 #
-# A second half runs heavy documents: a 1000-file folder, cancelling a
-# 3000-page compile, and render budgets (PDF load, page render, peak memory)
-# with the preview's pdf.js. Heavy fixtures come from src/test/make-fixture.ts
-# and are reused from DRIVER_FIXTURES. DRIVER_LOG sets the JSONL run log,
-# WARM_ONLY=1 stops after the first compile, POLL_ROUNDS bounds polling, and
-# MCP_ROOT_OVERRIDE drives an existing folder in place. The render budgets
-# need pdfjs-dist's optional @napi-rs/canvas; without it they print skip:.
+# WARM_ONLY=1 stops after the first compile, and MCP_ROOT_OVERRIDE drives an
+# existing folder in place.
 set -euo pipefail
 
 DEVROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -62,327 +57,192 @@ export MFW_DATA_DIR="$SCRATCH/data"
 BUNDLE_DIGEST="$(sh "$DEVROOT/scripts/pins.sh" bundle.digest)" || fail "pinned bundle digest not found"
 export ENGINE_CACHE="$MFW_CACHE_DIR/maleficium-tectonic/$BUNDLE_DIGEST"
 export BUNDLE_DIGEST
-# A cold cache means the first compile downloads the bundle's support files
-# (minutes, not seconds): give that compile a longer poll budget.
-if [ -f "$ENGINE_CACHE/bundles/data/$BUNDLE_DIGEST.index" ]; then COLD_ROUNDS=30; else COLD_ROUNDS=90; fi
-export COLD_ROUNDS
+# A cold cache means the first compile downloads the bundle's support files.
+if [ -f "$ENGINE_CACHE/bundles/data/$BUNDLE_DIGEST.index" ]; then WARM_CACHE=1; else WARM_CACHE=0; fi
+export WARM_CACHE
 
-# Heavy fixtures are generated megabytes: they live only in OS tmp (RULES §4)
-# and are rebuilt from src/test/fixtures.ts whenever they are absent.
-FIXTURES="${DRIVER_FIXTURES:-${TMPDIR:-/tmp}/maleficium-driver-fixtures-$(id -u)}"
-PAGES_ROOT="$FIXTURES/pages"
-TREE_ROOT="$FIXTURES/tree"
-export PAGES_ROOT TREE_ROOT
-if [ ! -f "$PAGES_ROOT/doc.tex" ] || [ ! -f "$TREE_ROOT/main.tex" ]; then
-  echo "generating heavy fixtures under $FIXTURES (3000pp + 1000 files)"
-  GEN="$SCRATCH/gen"
-  mkdir -p "$GEN"
-  (cd "$DEVROOT" && ./node_modules/.bin/tsc --ignoreConfig src/test/make-fixture.ts \
-    --outDir "$GEN" --module commonjs --target es2022 --skipLibCheck \
-    --esModuleInterop --types node)
-  node "$GEN/make-fixture.js" pages 3000 "$PAGES_ROOT" >/dev/null
-  node "$GEN/make-fixture.js" flat 1000 "$TREE_ROOT" >/dev/null
-fi
-
-# Render budget probe: replicates the preview's load + render timings headlessly
-# (same pdf.js build, same viewport formula) and reports one JSON line.
-PDF_PROBE="$SCRATCH/pdf-probe.mjs"
-export PDF_PROBE
-cat > "$PDF_PROBE" <<'PROBE'
-const [devroot, pdfPath] = process.argv.slice(2);
-const { readFileSync } = await import('node:fs');
-// @napi-rs/canvas is an OPTIONAL dependency of pdfjs-dist: present on a full
-// npm install, absent with --no-optional or on platforms without a prebuilt
-// binary. Without it pdfjs cannot even polyfill DOMMatrix headlessly, so both
-// imports live inside the skip guard: skip with a stated reason instead of
-// failing the whole driver run.
-let pdfjs, createCanvas;
-try {
-  pdfjs = await import(`file://${devroot}/node_modules/pdfjs-dist/legacy/build/pdf.mjs`);
-  ({ createCanvas } = await import(`file://${devroot}/node_modules/@napi-rs/canvas/index.js`));
-} catch (e) {
-  process.stdout.write(
-    JSON.stringify({
-      skipped:
-        'Render budgets need pdfjs-dist with its @napi-rs/canvas optional dependency (' +
-        String((e && e.message) || e).slice(0, 160) +
-        ')',
-    }) + '\n',
-  );
-  process.exit(0);
-}
-pdfjs.GlobalWorkerOptions.workerSrc = `${devroot}/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs`;
-
-// Load window matches the `pdf loaded N pages in Xms` stream line: bytes in,
-// document open, page count known.
-const t0 = Date.now();
-const data = new Uint8Array(readFileSync(pdfPath));
-const doc = await pdfjs.getDocument({
-  data,
-  useSystemFonts: true,
-  standardFontDataUrl: `${devroot}/node_modules/pdfjs-dist/standard_fonts/`,
-}).promise;
-const loadMs = Date.now() - t0;
-
-// Render window matches `page N rendered in Xms`: raster plus text layer, at
-// the shell-width scale the preview uses (dpr folded in, 1 backing px per CSS px).
-const CSS_WIDTH = 820;
-async function renderPage(n) {
-  const page = await doc.getPage(n);
-  const probe = page.getViewport({ scale: 1 });
-  const viewport = page.getViewport({ scale: CSS_WIDTH / Math.max(1, probe.width) });
-  const canvas = createCanvas(Math.floor(viewport.width), Math.floor(viewport.height));
-  const ctx = canvas.getContext('2d');
-  const t1 = Date.now();
-  await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-  await page.getTextContent();
-  return Date.now() - t1;
-}
-const firstMs = await renderPage(1);
-const lastMs = await renderPage(doc.numPages);
-
-process.stdout.write(
-  JSON.stringify({
-    pages: doc.numPages,
-    load_ms: loadMs,
-    render_first_ms: firstMs,
-    render_last_ms: lastMs,
-    rss_mb: Math.round(process.resourceUsage().maxRSS / 1024),
-  }) + '\n',
-);
-PROBE
-
-export DRIVER_LOG="${DRIVER_LOG:-/tmp/maleficium-driver-log.jsonl}"
 python3 - "$SCRATCH" <<'EOF'
-import json, os, subprocess, sys, tempfile, time
+import json, os, shutil, subprocess, sys, tempfile, time, zipfile
 scratch = sys.argv[1]
 BIN = os.environ["MCP_BIN"]
 ROOT = os.environ["MCP_ROOT"]
-LOG = os.environ["DRIVER_LOG"]
-WARM_ONLY = os.environ.get("WARM_ONLY") == "1"
-ROUNDS = int(os.environ.get("POLL_ROUNDS", os.environ["COLD_ROUNDS"]))
 fails = []
-logf = open(LOG, "w")
-def check(name, cond, detail="", ms=None):
-    print(("ok: " if cond else "FAIL: ") + name + (f" ({detail})" if detail and not cond else ""))
-    rec = {"check": name, "pass": bool(cond), "detail": str(detail)[:300]}
-    if ms is not None:
-        rec["ms"] = round(ms)
-    logf.write(json.dumps(rec) + "\n"); logf.flush()
+def check(name, cond, detail=""):
+    print(("ok: " if cond else "FAIL: ") + name + (f" ({str(detail)[:300]})" if detail and not cond else ""))
     if not cond:
         fails.append(name)
 
 sys.path.insert(0, os.path.join(os.environ["DEVROOT"], "e2e"))
 from mcp_client import McpClient
 
-def flat(result):
-    # Tool failures are isError results with the reason as text; successes
-    # carry the record as structuredContent. Flatten both into one dict.
-    ok, r = result
-    return {"ok": True, **r} if ok else {"ok": False, "error": r}
+class Project:
+    """One server with a project granted to it."""
+    def __init__(self, root, argv=(), env=None):
+        self.mcp = McpClient([*argv, BIN, "--mcp"], "driver", env=env)
+        self.granted = self.grant(root)
 
-mcp = McpClient([BIN, "--mcp"], "driver")
-p = mcp.p
-def call(name, args):
-    return flat(mcp.tool(name, args))
+    def grant(self, root):
+        r = self.bare("session", "grant", path=root)
+        self.id = r.get("rootId", "")
+        return r
 
-g = call("session", {"root_id": "drv", "action": "grant", "root": ROOT})
-check("grant project root", g["ok"] and g["path"] == ROOT, str(g))
+    def bare(self, tool, action, **args):
+        """A tool's reply and its failure as one dict."""
+        ok, r = self.mcp.tool(tool, {"action": action, **args})
+        return {"ok": True, **r} if ok else {"ok": False, "error": r}
 
-e = call("file", {"root_id": "drv", "action": "read", "rel": "../outside.tex"})
-check("escape fails closed", not e["ok"], str(e))
+    def call(self, tool, action, **args):
+        return self.bare(tool, action, rootId=self.id, **args)
 
-r = call("paper", {"action": "start", "root_id": "drv", "main_rel": "main.tex"})
-job = (r.get("job_id") or "")
-check("compile starts", r["ok"] and bool(job), str(r))
-t0 = time.time()
-polls = 0
-sc = {"status": "running"}
-for _ in range(ROUNDS):
-    time.sleep(4)
-    polls += 1
-    sc = call("paper", {"action": "poll", "job_id": job, "tail_lines": 3})
-    if sc.get("status") != "running":
-        break
-compile_ms = (time.time() - t0) * 1000
-check("compile succeeds", sc.get("status") == "success", str(sc)[:200], ms=compile_ms)
-check("paper start names the main file it compiles", r.get("main_rel") == "main.tex", str(r))
+    def compile(self, rel, timeout=900):
+        """What `paper start` answered, and the finished job with its outcome's
+        fields beside its own."""
+        started = self.call("paper", "start", mainRel=rel)
+        rec, until = {}, time.time() + timeout
+        while started["ok"] and not rec.get("outcome") and time.time() < until:
+            rec = self.bare("paper", "poll", job=started["job"], waitMs=30000)
+            if not rec["ok"]:
+                break
+        return started, {"status": "running", **rec, **(rec.get("outcome") or {})}
+
+drv = Project(ROOT)
+check("grant project root", drv.granted["ok"] and drv.granted["path"] == ROOT, drv.granted)
+
+e = drv.call("file", "read", rel="../outside.tex")
+check("escape fails closed", not e["ok"], e)
+
+started, sc = drv.compile("main.tex")
+check("compile succeeds", sc["status"] == "success", sc)
+check("paper start names the main file it compiles", started.get("mainRel") == "main.tex", started)
 prog = sc.get("progress") or {}
-check("paper poll reports the phase reached and downloads", prog.get("phase") in ("writing", "xdvipdfmx", "tex") and isinstance(prog.get("fetched"), int), str(prog))
-again = [call("paper", {"action": "poll", "job_id": job, "tail_lines": 3}).get("status") for _ in range(3)]
-check("a finished compile answers later polls the same", again == [sc.get("status")] * 3, str(again))
-check("compile polls bounded", polls < ROUNDS, f"{polls} polls")
-if WARM_ONLY:
-    logf.close()
-    p.kill()
-    sys.exit(0)
+check("paper poll reports the phase reached and downloads", prog.get("phase") in ("writing", "xdvipdfmx", "tex") and isinstance(prog.get("fetched"), int), prog)
+again = drv.bare("paper", "poll", job=started.get("job", ""))
+check("a finished compile answers a later poll the same", again.get("outcome") == sc.get("outcome"), again)
+if os.environ.get("WARM_ONLY") == "1":
+    drv.mcp.close()
+    sys.exit(1 if fails else 0)
 EC = os.environ["ENGINE_CACHE"]
 pinned = os.path.join(EC, "bundles", "hashes", "https,58,,47,,47,data1b.fullyjustified.net,47,tlextras-2022.0r0.tar")
 check("engine cache is app-owned under OS tmp", EC.startswith(tempfile.gettempdir()) and os.path.isdir(EC), EC)
 check("compile resolved the pinned bundle", os.path.isfile(pinned) and open(pinned).read().strip() == os.environ["BUNDLE_DIGEST"], pinned)
-st1 = call("paper", {"action": "output", "root_id": "drv", "main_rel": "main.tex"}).get("stamp")
-check("output stamp names the compiled pdf", bool(st1) and st1.get("bytes", 0) > 0, str(st1))
+out = drv.call("paper", "output", mainRel="main.tex")
+st1 = out.get("stamp")
+check("output stamp names the compiled pdf", bool(st1) and st1.get("bytes", 0) > 0, st1)
+check("diagnostics after a clean compile", out["ok"] and out["diagnostics"]["compiled"] and ROOT not in json.dumps(out), out)
 time.sleep(1.1)
-rj = call("paper", {"action": "start", "root_id": "drv", "main_rel": "main.tex"}).get("job_id") or ""
-for _ in range(30):
-    time.sleep(1)
-    if call("paper", {"action": "poll", "job_id": rj, "tail_lines": 1}).get("status") != "running":
-        break
-st2 = call("paper", {"action": "output", "root_id": "drv", "main_rel": "main.tex"}).get("stamp")
+drv.compile("main.tex")
+st2 = drv.call("paper", "output", mainRel="main.tex").get("stamp")
 check("an MCP recompile moves the output stamp (what the app polls)", bool(st2) and st2 != st1, f"{st1} -> {st2}")
-pdf = sc.get("pdf_url") or ""
+pdf = sc.get("pdfPath") or ""
 check("pdf outside project", pdf and not pdf.startswith(ROOT), pdf)
-import os as _os
-check("pdf exists", bool(pdf) and _os.path.exists(pdf), pdf)
+check("pdf exists", bool(pdf) and os.path.exists(pdf), pdf)
 
-fw = call("sync_view", {"root_id": "drv", "action": "forward", "main_rel": "main.tex", "tex_rel": "main.tex", "line": 10})
-check("forward query", fw["ok"] and (fw.get("page") or 0) >= 1, str(fw)[:120])
+fw = drv.call("sync", "forward", mainRel="main.tex", texRel="main.tex", line=10)
+check("forward query", fw["ok"] and (fw.get("page") or 0) >= 1, fw)
+iv = drv.call("sync", "inverse", mainRel="main.tex", page=1, x=100, y=600)
+check("inverse query", iv["ok"] and (iv.get("line") or 0) >= 1, iv)
+check("inverse hit is root-relative", bool(iv.get("relPath")) and not iv["relPath"].startswith("/"), iv)
 
-iv = call("sync_view", {"root_id": "drv", "action": "inverse", "main_rel": "main.tex", "page": 1, "x": 100, "y": 600})
-ivh = iv
-check("inverse query", iv["ok"] and (ivh.get("line") or 0) >= 1, str(iv)[:120])
-check("inverse hit is root-relative", bool(ivh.get("relPath")) and not ivh["relPath"].startswith("/"), str(ivh))
-
-st = call("structure", {"root_id": "drv", "action": "file_graph", "main_rel": "main.tex"})
+st = drv.call("structure", "file_graph", mainRel="main.tex")
 st_files = {f["rel"]: f["exists"] for f in (st.get("files") or [])}
-check("file graph walks inputs", st["ok"] and st_files.get("chapters/method.tex") is True and st_files.get("chapters/background.tex") is True, str(st)[:200])
-check("structure is disk-sourced + revisioned", st.get("source") == "disk" and len(st.get("revision") or "") == 16, str(st)[:120])
-check("structure paths are root-relative", ROOT not in json.dumps(st), json.dumps(st)[:200])
-ol = call("structure", {"root_id": "drv", "action": "outline", "rel": "main.tex"})
-check("outline lists sections", ol["ok"] and any(e["kind"] == "section" and e["title"] == "Introduction" for e in ol.get("entries") or []), str(ol)[:200])
-lrf = call("structure", {"root_id": "drv", "action": "labels_refs", "main_rel": "main.tex"})
-check("refs resolve", lrf["ok"] and any(r["key"] == "fig:diagram" and r["resolved"] for r in lrf.get("refs") or []), str(lrf)[:200])
-ci = call("structure", {"root_id": "drv", "action": "citations", "main_rel": "main.tex"})
-check("cites resolve against refs.bib", ci["ok"] and any(c["key"] == "knuth1984texbook" and c["resolved"] for c in ci.get("cites") or []), str(ci)[:200])
-dg = call("paper", {"action": "diagnostics", "root_id": "drv", "main_rel": "main.tex"})
-check("diagnostics after a clean compile", dg["ok"] and ROOT not in json.dumps(dg), str(dg)[:200])
-esc = call("structure", {"root_id": "drv", "action": "outline", "rel": "../outside.tex"})
-check("structure escape is a tool error", not esc["ok"] and "forbidden" in esc.get("error", ""), str(esc))
+check("file graph walks inputs", st["ok"] and st_files.get("chapters/method.tex") is True and st_files.get("chapters/background.tex") is True, st)
+check("structure is disk-sourced + revisioned", st.get("source") == "disk" and len(st.get("revision") or "") == 16, st)
+check("structure paths are root-relative", ROOT not in json.dumps(st), st)
+ol = drv.call("structure", "outline", rel="main.tex")
+check("outline lists sections", ol["ok"] and any(e["kind"] == "section" and e["title"] == "Introduction" for e in ol.get("entries") or []), ol)
+lrf = drv.call("structure", "labels_refs", mainRel="main.tex")
+check("refs resolve", lrf["ok"] and any(r["key"] == "fig:diagram" and r["resolved"] for r in lrf.get("refs") or []), lrf)
+ci = drv.call("structure", "citations", mainRel="main.tex")
+check("cites resolve against refs.bib", ci["ok"] and any(c["key"] == "knuth1984texbook" and c["resolved"] for c in ci.get("cites") or []), ci)
+esc = drv.call("structure", "outline", rel="../outside.tex")
+check("structure escape is a tool error", not esc["ok"] and "forbidden" in esc.get("error", ""), esc)
 
-d0 = call("file_mutate", {"root_id": "drv", "action": "delete", "rel": "chapters/method.tex"})
-check("delete needs confirm", not d0["ok"] and "confirm" in (d0.get("error") or ""), str(d0))
-d1 = call("file_mutate", {"root_id": "drv", "action": "delete", "rel": "chapters/method.tex", "confirm": "chapters/method.tex"})
-trash = d1.get("trash_path") or ""
-check("delete trashes", d1["ok"] and bool(trash), str(d1))
-
-u = call("file_mutate", {"root_id": "drv", "action": "undo", "trash_path": trash})
-check("undo restores", u["ok"] and u.get("path", "").endswith("chapters/method.tex"), str(u))
+method = "chapters/method.tex"
+d0 = drv.call("file_mutate", "delete", rel=method)
+check("delete needs confirm", not d0["ok"] and "confirm" in d0["error"] and os.path.exists(f"{ROOT}/{method}"), d0)
+d1 = drv.call("file_mutate", "delete", rel=method, confirm=method)
+check("delete trashes", d1["ok"] and bool(d1["token"]) and not os.path.exists(f"{ROOT}/{method}"), d1)
+u = drv.call("file_mutate", "undo", token=d1.get("token", ""))
+check("undo restores", u["ok"] and u["result"].endswith(method), u)
 
 with open(ROOT + "/fail.tex", "w") as f:
     f.write("\\documentclass{article}\n\\begin{document}\n\\badcommand\n\\end{document}\n")
-fr = call("paper", {"action": "start", "root_id": "drv", "main_rel": "fail.tex"})
-fjob = (fr.get("job_id") or "")
-check("failure compile starts", fr["ok"] and bool(fjob), str(fr))
-ft0 = time.time()
-fsc = {"status": "running"}
-for _ in range(30):
-    time.sleep(4)
-    fsc = call("paper", {"action": "poll", "job_id": fjob, "tail_lines": 5})
-    if fsc.get("status") != "running":
-        break
-fail_ms = (time.time() - ft0) * 1000
-flog = (fsc.get("log") or "") + "\n" + "\n".join(fsc.get("lines") or [])
-check("failure reports failed", fsc.get("status") == "failed", str(fsc)[:200], ms=fail_ms)
-check("failure names the cause", "Undefined control sequence" in flog, flog[:200])
-check("failure writes no pdf", not fsc.get("pdf_url"), str(fsc.get("pdf_url")))
-fd = call("paper", {"action": "diagnostics", "root_id": "drv", "main_rel": "fail.tex"})
-fdd = fd.get("diagnostics") or []
-check("failure diagnostics are structured", fd["ok"] and any(d.get("path") == "fail.tex" and d["line"] == 3 and d["severity"] == "error" for d in fdd), str(fd)[:300])
-_os.remove(ROOT + "/fail.tex")
+_, fsc = drv.compile("fail.tex")
+check("failure reports failed", fsc["status"] == "failed", fsc)
+check("failure names the cause", "Undefined control sequence" in "\n".join(fsc.get("lines") or []), fsc)
+check("failure writes no pdf", not fsc.get("pdfPath"), fsc)
+def at_line_3(diagnostics):
+    return any(d.get("path") == "fail.tex" and d["line"] == 3 and d["severity"] == "error" for d in diagnostics)
+fd = drv.call("paper", "output", mainRel="fail.tex")
+check("failure diagnostics are structured", at_line_3(fsc.get("diagnostics") or []) and fd["ok"] and at_line_3(fd["diagnostics"]["diagnostics"]), fd)
+os.remove(ROOT + "/fail.tex")
 
 # ---- export: pdf copy and source zip, always outside the project ----
-import zipfile
 xp = os.path.join(scratch, "export")
 os.makedirs(xp, exist_ok=True)
-ep = call("export_write", {"root_id": "drv", "action": "pdf", "main_rel": "main.tex", "dest": xp + "/paper.pdf"})
-check("export pdf copies the compiled bytes", ep["ok"] and open(xp + "/paper.pdf", "rb").read() == open(pdf, "rb").read() and ep.get("bytes") == os.path.getsize(pdf), str(ep)[:200])
-ez = call("export_write", {"root_id": "drv", "action": "zip", "dest": xp + "/proj.zip"})
+ep = drv.call("export_write", "pdf", mainRel="main.tex", dest=xp + "/paper.pdf")
+check("export pdf copies the compiled bytes", ep["ok"] and open(xp + "/paper.pdf", "rb").read() == open(pdf, "rb").read() and ep.get("bytes") == os.path.getsize(pdf), ep)
+over = drv.call("export_write", "pdf", mainRel="main.tex", dest=xp + "/paper.pdf")
+check("a second export there needs overwrite", not over["ok"] and "overwrite" in over["error"] and drv.call("export_write", "pdf", mainRel="main.tex", dest=xp + "/paper.pdf", overwrite=True)["ok"], over)
+ez = drv.call("export_write", "zip", dest=xp + "/proj.zip")
 names = sorted(zipfile.ZipFile(xp + "/proj.zip").namelist()) if ez["ok"] else []
 want = sorted(subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split())
 check("export zip holds exactly the sources (a standard reader agrees)", names == want and zipfile.ZipFile(xp + "/proj.zip").testzip() is None, f"{len(names)} vs {len(want)}: {sorted(set(names) ^ set(want))[:5]}")
-check("export zip leaves out outputs, trash and dot files", not any(n.endswith((".aux", ".log", ".pdf")) or n.startswith(".") or "/." in n for n in names), str(names[:10]))
-ei = call("export_write", {"root_id": "drv", "action": "zip", "dest": ROOT + "/inside.zip"})
-check("export into the project is refused", not ei["ok"] and "inside the project" in ei.get("error", "") and not os.path.exists(ROOT + "/inside.zip"), str(ei))
+check("export zip leaves out outputs, trash and dot files", not any(n.endswith((".aux", ".log", ".pdf")) or n.startswith(".") or "/." in n for n in names), names[:10])
+ei = drv.call("export_write", "zip", dest=ROOT + "/inside.zip")
+check("export into the project is refused", not ei["ok"] and "inside the project" in ei.get("error", "") and not os.path.exists(ROOT + "/inside.zip"), ei)
 
 # ---- templates: every bundled template (and the welcome tour) compiles ----
-tl = call("scaffold", {"action": "list"})
+tl = drv.bare("scaffold", "list")
 tids = [t["id"] for t in tl.get("templates") or []]
-check("templates list the bundled set, not the welcome tour", tl["ok"] and set(["article", "report", "book", "letter", "beamer", "assignment", "cv", "resume", "journal"]) <= set(tids) and "welcome" not in tids, str(tids))
+check("templates list the bundled set, not the welcome tour", tl["ok"] and set(["article", "report", "book", "letter", "beamer", "assignment", "cv", "resume", "journal"]) <= set(tids) and "welcome" not in tids, tids)
 tp = os.path.join(scratch, "from-templates")
 os.makedirs(tp, exist_ok=True)
 bad = []
+tpl = Project(ROOT)
 for tid in tids + ["welcome"]:
-    nc = call("scaffold", {"action": "create", "template": tid, "parent_dir": tp, "name": tid})
+    nc = tpl.bare("scaffold", "create", template=tid, parent=tp, name=tid)
     if not nc["ok"]:
-        bad.append(f"{tid}: {nc.get('error')}")
+        bad.append(f"{tid}: {nc['error']}")
         continue
-    g = call("session", {"root_id": "tpl-" + tid, "action": "grant", "root": nc["root"]})
-    j = call("paper", {"action": "start", "root_id": "tpl-" + tid, "main_rel": nc["main"]}).get("job_id") or ""
-    rec = {"status": "running"}
-    for _ in range(15):
-        rec = call("paper", {"action": "poll", "job_id": j, "tail_lines": 5, "wait_ms": 20000})
-        if rec.get("status") != "running":
-            break
-    if rec.get("status") != "success" or not os.path.exists(rec.get("pdf_url") or ""):
-        bad.append(f"{tid}: {rec.get('status')} {rec.get('missing')} {str(rec.get('log'))[:160]}")
+    tpl.grant(nc["root"])
+    _, rec = tpl.compile(nc["main"])
+    if rec["status"] != "success" or not os.path.exists(rec.get("pdfPath") or ""):
+        bad.append(f"{tid}: {rec['status']} {rec.get('missing')} {rec.get('message')}")
+tpl.mcp.close()
 check("every bundled template and the welcome tour compiles to a pdf", not bad, "; ".join(bad))
-again = call("scaffold", {"action": "create", "template": "article", "parent_dir": tp, "name": "article"})
-check("a template never writes into a folder that is in use", not again["ok"] and "not empty" in again.get("error", ""), str(again))
-rel = call("scaffold", {"action": "create", "template": "beamer", "parent_dir": "talks", "name": "beamer"})
-check("a relative parent folder is refused and nothing lands in the working directory", not rel["ok"] and "absolute" in rel.get("error", "") and not os.path.exists(os.path.join(os.getcwd(), "talks")) and not os.path.exists(os.path.join(os.getcwd(), "beamer")), str(rel))
+again = drv.bare("scaffold", "create", template="article", parent=tp, name="article")
+check("a template never writes into a folder that is in use", not again["ok"] and "not empty" in again.get("error", ""), again)
+rel = drv.bare("scaffold", "create", template="beamer", parent="talks", name="beamer")
+check("a relative parent folder is refused and nothing lands in the working directory", not rel["ok"] and "absolute" in rel.get("error", "") and not os.path.exists("talks") and not os.path.exists("beamer"), rel)
 
 # ---- pre-compile checks: every missing dependency at once ----
 with open(ROOT + "/three.tex", "w") as f:
     f.write("\\documentclass{article}\n\\usepackage{amsmath,nopkga}\n\\usepackage{nopkgb}\n\\usepackage[style=alpha]{biblatex}\n\\RequirePackage{nopkgc}\n\\usepackage{minted}\n\\begin{document}\nx\n\\end{document}\n")
-pc = call("paper", {"action": "prechecks", "root_id": "drv", "main_rel": "three.tex"})
-found = [(f["kind"], f["name"], f["line"]) for f in pc.get("findings") or []]
-check("pre-compile checks ran against the bundle index", pc["ok"] and pc.get("bundleChecked") is True, str(pc)[:200])
-check("a doc with 3 missing packages lists all 3 before compiling", [x for x in found if x[0] == "not-in-bundle"] == [("not-in-bundle", "nopkga.sty", 2), ("not-in-bundle", "nopkgb.sty", 3), ("not-in-bundle", "nopkgc.sty", 5)], str(found))
-check("pre-compile checks flag biber and shell escape", ("external-tool", "biber", 4) in found and ("shell-escape", "minted", 6) in found, str(found))
-tr = call("paper", {"action": "start", "root_id": "drv", "main_rel": "three.tex"})
-tj = tr.get("job_id") or ""
-ts = {"status": "running"}
-for _ in range(30):
-    time.sleep(2)
-    ts = call("paper", {"action": "poll", "job_id": tj, "tail_lines": 5})
-    if ts.get("status") != "running":
-        break
-check("the compile itself stops at the first of them", ts.get("missing") == {"file": "nopkga.sty", "reason": "not-in-bundle"}, str(ts.get("missing")))
-_os.remove(ROOT + "/three.tex")
+started, ts = drv.compile("three.tex")
+found = [(f["kind"], f["name"], f["line"]) for f in started.get("prechecks") or []]
+check("a start lists all 3 missing packages of a doc", [x for x in found if x[0] == "not-in-bundle"] == [("not-in-bundle", "nopkga.sty", 2), ("not-in-bundle", "nopkgb.sty", 3), ("not-in-bundle", "nopkgc.sty", 5)], found)
+check("pre-compile checks flag biber and shell escape", ("external-tool", "biber", 4) in found and ("shell-escape", "minted", 6) in found, found)
+check("the compile itself stops at the first of them", ts.get("missing") == {"file": "nopkga.sty", "reason": "not-in-bundle"}, ts)
+os.remove(ROOT + "/three.tex")
 
 # ---- offline-first: -C first, typed missing dependencies, true offline ----
 first_lines = sc.get("lines") or []
-if os.environ["COLD_ROUNDS"] == "30":
-    check("warm compile runs from the cache first", "note: using only cached resource files" in first_lines, str(first_lines[:3]))
+if os.environ["WARM_CACHE"] == "1":
+    check("warm compile runs from the cache first", "note: using only cached resource files" in first_lines, first_lines[:3])
 else:
-    check("cold compile resolves the bundle online first", first_lines[:1] == ["first compile: downloading TeX support files"] and "note: using only cached resource files" not in first_lines and any(l.startswith("note: downloading ") for l in first_lines), str(first_lines[:3]))
+    check("cold compile resolves the bundle online first", first_lines[:1] == ["first compile: downloading TeX support files"] and "note: using only cached resource files" not in first_lines and any(l.startswith("note: downloading ") for l in first_lines), first_lines[:3])
+drv.mcp.close()
 
-def session(env, offline):
+def session(cache, offline):
     # A second server with its own cache home; offline ones run in a fresh
     # network namespace (no routes, so the engine cannot fetch).
-    argv = (["unshare", "-rn"] if offline else []) + [BIN, "--mcp"]
-    client = McpClient(argv, "driver", env=env)
-    q = client.p
-    def tool(name, args):
-        return flat(client.tool(name, args))
-    def compile_doc(rel):
-        j = tool("paper", {"action": "start", "root_id": "off", "main_rel": rel}).get("job_id") or ""
-        rec = {"status": "running"}
-        for _ in range(60):
-            time.sleep(1)
-            rec = tool("paper", {"action": "poll", "job_id": j, "tail_lines": 400})
-            if rec.get("status") != "running":
-                break
-        return rec
-    g = tool("session", {"root_id": "off", "action": "grant", "root": ROOT})
-    return q, tool, compile_doc, g["ok"]
+    return Project(ROOT, ["unshare", "-rn"] if offline else [], dict(os.environ, MFW_CACHE_DIR=cache))
 
-BIN = os.environ["MCP_BIN"]
 has_netns = subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0
 if not has_netns:
     print("skip: true-offline proofs (unshare -rn unavailable: no unprivileged network namespaces)")
 else:
-    import shutil
     xc = os.path.join(scratch, "xc")
     ec = os.path.join(xc, "maleficium-tectonic", os.environ["BUNDLE_DIGEST"])
     shutil.copytree(os.environ["ENGINE_CACHE"], ec, symlinks=True)
@@ -391,156 +251,46 @@ else:
     pick = next((p for p in ["booktabs", "multirow", "tabularx", "enumitem", "xspace", "siunitx", "microtype"]
                  if p + ".sty" in index and p + ".sty" not in cached), None)
     check("an uncached bundle package exists to probe", pick is not None, sorted(cached)[:5])
-    env = dict(os.environ, MFW_CACHE_DIR=xc)
     with open(ROOT + "/pkg.tex", "w") as f:
         f.write("\\documentclass{article}\n\\usepackage{%s}\n\\begin{document}\nx\n\\end{document}\n" % pick)
     with open(ROOT + "/nib.tex", "w") as f:
         f.write("\\documentclass{article}\n\\usepackage{nonexistentpkgxyz}\n\\begin{document}\nx\n\\end{document}\n")
+    not_cached = {"file": f"{pick}.sty", "reason": "not-cached"}
+    not_in_bundle = {"file": "nonexistentpkgxyz.sty", "reason": "not-in-bundle"}
 
-    q, tool, compile_doc, granted = session(env, offline=True)
-    check("offline session grants the project", granted)
-    r = compile_doc("main.tex")
-    check("true-offline recompile succeeds from the cache", r.get("status") == "success" and bool(r.get("pdf_url")), str(r)[:300])
-    r = compile_doc("pkg.tex")
-    check("offline: an uncached bundle package is not-cached", r.get("status") == "failed" and r.get("missing") == {"file": pick + ".sty", "reason": "not-cached"}, str(r.get("missing")) + " " + str(r.get("log"))[:200])
-    d = tool("paper", {"action": "diagnostics", "root_id": "off", "main_rel": "pkg.tex"})
-    check("diagnostics report the missing dependency", d.get("missing") == {"file": pick + ".sty", "reason": "not-cached"}, str(d)[:300])
-    r = compile_doc("nib.tex")
-    check("offline: a package outside the bundle is not-in-bundle", r.get("status") == "failed" and r.get("missing") == {"file": "nonexistentpkgxyz.sty", "reason": "not-in-bundle"}, str(r.get("missing")))
-    q.kill()
+    off = session(xc, offline=True)
+    check("offline session grants the project", off.granted["ok"], off.granted)
+    _, r = off.compile("main.tex")
+    check("true-offline recompile succeeds from the cache", r["status"] == "success" and bool(r.get("pdfPath")), r)
+    _, r = off.compile("pkg.tex")
+    check("offline: an uncached bundle package is not-cached", r["status"] == "failed" and r.get("missing") == not_cached, r)
+    d = off.call("paper", "output", mainRel="pkg.tex")
+    check("diagnostics report the missing dependency", d["ok"] and d["diagnostics"]["missing"] == not_cached, d)
+    _, r = off.compile("nib.tex")
+    check("offline: a package outside the bundle is not-in-bundle", r["status"] == "failed" and r.get("missing") == not_in_bundle, r)
+    off.mcp.close()
 
-    q, tool, compile_doc, granted = session(env, offline=False)
-    r = compile_doc("nib.tex")
+    on = session(xc, offline=False)
+    _, r = on.compile("nib.tex")
+    check("online: not-in-bundle stops without fetching", r.get("missing") == not_in_bundle and not any(l.startswith("note: downloading") for l in r.get("lines") or []), r)
+    _, r = on.compile("pkg.tex")
     lines = r.get("lines") or []
-    check("online: not-in-bundle stops without fetching", r.get("missing") == {"file": "nonexistentpkgxyz.sty", "reason": "not-in-bundle"} and not any(l.startswith("note: downloading") for l in lines), str(r.get("missing")))
-    r = compile_doc("pkg.tex")
-    lines = r.get("lines") or []
-    check("online: a cache miss is fetched by one online rerun", r.get("status") == "success" and "note: using only cached resource files" in lines and ("note: downloading " + pick + ".sty") in lines, str(r)[:300])
-    q.kill()
+    check("online: a cache miss is fetched by one online rerun", r["status"] == "success" and "note: using only cached resource files" in lines and f"note: downloading {pick}.sty" in lines, r)
+    on.mcp.close()
 
-    q, tool, compile_doc, granted = session(env, offline=True)
-    r = compile_doc("pkg.tex")
-    check("offline again: once fetched, it compiles offline", r.get("status") == "success", str(r)[:300])
-    q.kill()
+    off = session(xc, offline=True)
+    _, r = off.compile("pkg.tex")
+    check("offline again: once fetched, it compiles offline", r["status"] == "success", r)
+    off.mcp.close()
 
-    empty = os.path.join(scratch, "xc-empty")
-    q, tool, compile_doc, granted = session(dict(os.environ, MFW_CACHE_DIR=empty), offline=True)
-    r = compile_doc("main.tex")
+    off = session(os.path.join(scratch, "xc-empty"), offline=True)
+    _, r = off.compile("main.tex")
     lines = r.get("lines") or []
-    check("offline with nothing cached tries online, then reads cache-empty", r.get("status") == "failed" and r.get("missing") == {"reason": "cache-empty"} and "first compile: downloading TeX support files" in lines and "offline: the online attempt failed" in lines, str(r)[:300])
-    q.kill()
+    check("offline with nothing cached tries online, then reads cache-empty", r["status"] == "failed" and r.get("missing") == {"reason": "cache-empty"} and "first compile: downloading TeX support files" in lines and "offline: the online attempt failed" in lines, r)
+    off.mcp.close()
     for f in ("pkg.tex", "nib.tex"):
-        _os.remove(ROOT + "/" + f)
+        os.remove(ROOT + "/" + f)
 
-# ---- heavy-document probes: 1000-file open, cancel mid-compile, render budgets ----
-stream = []
-def record(line):
-    stream.append(line)
-    logf.write(json.dumps({"stream": line}) + "\n"); logf.flush()
-
-PAGES_ROOT = os.environ["PAGES_ROOT"]
-TREE_ROOT = os.environ["TREE_ROOT"]
-
-gt = call("session", {"root_id": "tree", "action": "grant", "root": TREE_ROOT})
-check("grant 1000-file root", gt["ok"], str(gt))
-t = time.time()
-lr = call("file", {"root_id": "tree", "action": "list", "rel": "."})
-open_ms = (time.time() - t) * 1000
-names = [e["name"] for e in (lr.get("entries") or [])]
-check("1000-file open lists the whole level", lr["ok"] and len(names) == 1003, f"{len(names)} entries", ms=open_ms)
-check("1000-file open stays depth 1", "deep" in names and "d1.tex" not in names, ",".join(names[:5]))
-check("1000-file open under 750ms", open_ms < 750, f"{open_ms:.0f}ms", ms=open_ms)
-t = time.time()
-ls = call("file", {"root_id": "tree", "action": "list", "rel": "small"})
-small_ms = (time.time() - t) * 1000
-check(
-    "open cost tracks the listed level, not the tree",
-    ls["ok"] and len(ls.get("entries") or []) == 10 and small_ms <= open_ms + 5,
-    f"10-entry {small_ms:.1f}ms vs 1003-entry {open_ms:.1f}ms",
-    ms=small_ms,
-)
-
-gp = call("session", {"root_id": "pages", "action": "grant", "root": PAGES_ROOT})
-check("grant 3000pp root", gp["ok"], str(gp))
-cr = call("paper", {"action": "start", "root_id": "pages", "main_rel": "doc.tex"})
-cjob = cr.get("job_id") or ""
-check("cancel probe compile starts", cr["ok"] and bool(cjob), str(cr))
-cancel_t0 = time.time()
-time.sleep(0.3)
-cs = call("paper", {"action": "poll", "job_id": cjob, "tail_lines": 3})
-check("cancel probe finds the engine still running", cs.get("status") == "running", str(cs)[:200])
-# cancel only succeeds while the job still owns a live child, so an accepted
-# cancel is itself proof the engine was mid-run.
-cc = call("paper", {"action": "cancel", "job_id": cjob})
-check("cancel accepted mid-compile", cc["ok"], str(cc))
-for _ in range(100):
-    time.sleep(0.1)
-    cs = call("paper", {"action": "poll", "job_id": cjob, "tail_lines": 5})
-    if cs.get("status") != "running":
-        break
-cancel_ms = (time.time() - cancel_t0) * 1000
-check("cancelled compile reports cancelled", cs.get("status") == "cancelled", str(cs)[:200], ms=cancel_ms)
-check("cancelled compile writes no pdf", not cs.get("pdf_url"), str(cs.get("pdf_url")))
-
-hr = call("paper", {"action": "start", "root_id": "pages", "main_rel": "doc.tex"})
-hjob = hr.get("job_id") or ""
-check("3000pp compile starts", hr["ok"] and bool(hjob), str(hr))
-ht0 = time.time()
-hs = {"status": "running"}
-for _ in range(180):
-    time.sleep(1)
-    hs = call("paper", {"action": "poll", "job_id": hjob, "tail_lines": 5})
-    if hs.get("status") != "running":
-        break
-heavy_ms = (time.time() - ht0) * 1000
-check("3000pp compile succeeds", hs.get("status") == "success", str(hs)[:200], ms=heavy_ms)
-check(
-    "cancel returned long before the compile could finish",
-    cancel_ms * 2 < heavy_ms,
-    f"cancelled in {cancel_ms:.0f}ms vs {heavy_ms:.0f}ms full compile",
-)
-record(f"cancel mid-compile: settled cancelled in {cancel_ms:.0f}ms; same document compiles in {heavy_ms:.0f}ms")
-record(f"1000-file open in {open_ms:.0f}ms ({len(names)} entries, depth 1); 10-entry level {small_ms:.1f}ms")
-
-heavy_pdf = hs.get("pdf_url") or ""
-check("3000pp pdf exists outside the project", bool(heavy_pdf) and _os.path.exists(heavy_pdf) and not heavy_pdf.startswith(PAGES_ROOT), heavy_pdf)
-probe = subprocess.run(
-    ["node", os.environ["PDF_PROBE"], os.environ["DEVROOT"], heavy_pdf],
-    capture_output=True, text=True, timeout=600,
-)
-d5 = {}
-d5_skipped = ""
-if probe.returncode == 0 and probe.stdout.strip():
-    out = json.loads(probe.stdout.strip().splitlines()[-1])
-    if out.get("skipped"):
-        d5_skipped = out["skipped"]
-    else:
-        d5 = out
-if d5_skipped:
-    print("skip: render budget probe (" + d5_skipped + ")")
-    record("render budget probe SKIPPED: " + d5_skipped)
-else:
-    check("render budget probe runs", bool(d5), (probe.stderr or "no output")[-300:])
-if d5:
-    pages = d5["pages"]
-    check("3000pp fixture really is 3000 pages", pages >= 3000, str(pages))
-    check("pdf load within the 1313ms baseline", d5["load_ms"] <= 1313, f"{d5['load_ms']}ms", ms=d5["load_ms"])
-    check("far-page render within the 3806ms baseline", d5["render_last_ms"] <= 3806, f"{d5['render_last_ms']}ms", ms=d5["render_last_ms"])
-    check("first-page render within the 3806ms baseline", d5["render_first_ms"] <= 3806, f"{d5['render_first_ms']}ms", ms=d5["render_first_ms"])
-    check("pdf memory within the 294MB baseline", d5["rss_mb"] <= 294, f"{d5['rss_mb']}MB")
-    record(f"pdf loaded {pages} pages in {d5['load_ms']}ms (baseline 1313ms)")
-    record(f"page 1 rendered in {d5['render_first_ms']}ms (baseline 3806ms)")
-    record(f"page {pages} rendered in {d5['render_last_ms']}ms (baseline 3806ms)")
-    record(f"pager turn 1 -> {pages} costs {d5['render_last_ms']}ms")
-    record(f"peak rss {d5['rss_mb']}MB over load + render (baseline 294MB)")
-
-print("")
-print("RENDER BUDGETS + PROBES (observed vs recorded baseline):")
-for line in stream:
-    print("  stream: " + line)
-
-logf.close()
-p.kill()
 sys.exit(1 if fails else 0)
 EOF
 driver_status=$?

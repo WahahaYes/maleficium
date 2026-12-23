@@ -10,7 +10,7 @@ use typed_path::Utf8UnixPathBuf;
 use crate::ProjectIndex;
 use crate::graph::{dir_of, resolve_input};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum RefKind {
     /// A `\ref`-family or `\label` key.
@@ -25,7 +25,7 @@ pub enum RefKind {
 
 /// What sits under a position: its kind and key as written (a macro keeps
 /// its backslash; an input keeps its command for name resolution).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct RefAt {
     pub kind: RefKind,
     pub key: String,
@@ -36,9 +36,8 @@ pub struct RefAt {
 }
 
 /// One place a reference is defined.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Definition {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
@@ -49,7 +48,7 @@ pub struct Definition {
 
 /// A lookup's answer: what was looked up, and every definition found
 /// (several for a duplicate key; none for an undefined one).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Lookup {
     #[serde(rename = "ref")]
     #[ts(rename = "ref")]

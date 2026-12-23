@@ -28,7 +28,7 @@ const MAX_TEXT_CHARS: usize = 500;
 
 /// One converted heading: its latexml id, its typeset title and its depth
 /// (1 for a top-level section). The bibliography section is not one.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
     pub id: String,
@@ -39,7 +39,7 @@ pub struct Section {
 /// One `ltx_theorem` block: its latexml id (empty when unlabeled), the
 /// environment kind (`theorem`, `lemma`, …), its heading when it has one
 /// and its text, capped at [`MAX_TEXT_CHARS`] chars.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Theorem {
     pub id: String,
@@ -53,7 +53,7 @@ pub struct Theorem {
 /// One `ltx_Math` element: its latexml id, the TeX latexml read
 /// (`alttext`), whether it sat inline or as a block, and the equation
 /// number beside it when the conversion typeset one.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Equation {
     pub id: String,
@@ -67,7 +67,7 @@ pub struct Equation {
 /// One bibliography entry by its converted id: how many `ltx_cite` links
 /// point at it and its entry text, capped at [`MAX_TEXT_CHARS`] chars.
 /// Cited ids with no entry keep `entry` absent.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Citation {
     pub key: String,
@@ -80,7 +80,7 @@ pub struct Citation {
 /// One `ltx_figure`: its latexml id, its caption text and the graphic the
 /// converter recorded for it (`data-graphic`), absent for widget floats
 /// and uncaptioned images.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Figure {
     pub id: String,
@@ -91,7 +91,7 @@ pub struct Figure {
 }
 
 /// One widget placeholder of the conversion, in document order.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetRef {
     pub index: u32,
@@ -107,12 +107,11 @@ pub struct WidgetRef {
 }
 
 /// The six categories of one paper, in document order within each.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentStructure {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub sections: Vec<Section>,

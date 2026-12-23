@@ -34,14 +34,21 @@ use std::path::{Path, PathBuf};
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
 
+/// Where a paper bundle goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BundleDest {
+    /// An absolute path outside the project.
+    pub path: String,
+    pub profile: BundleProfile,
+    /// Whether it may take the place of a file or an earlier bundle there.
+    pub overwrite: bool,
+}
+
 /// What an export job writes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Export {
-    /// A paper bundle at `dest`, outside the project.
-    Bundle {
-        dest: String,
-        profile: BundleProfile,
-    },
+    /// A paper bundle.
+    Bundle(BundleDest),
     /// The browser preview, opened in the default browser when `open`.
     Preview { open: bool },
 }
@@ -49,7 +56,7 @@ pub enum Export {
 impl Export {
     pub fn profile(&self) -> BundleProfile {
         match self {
-            Export::Bundle { profile, .. } => *profile,
+            Export::Bundle(dest) => dest.profile,
             Export::Preview { .. } => BundleProfile::SingleFile,
         }
     }
@@ -59,7 +66,7 @@ impl Export {
     pub(crate) fn dest(&self, cx: &Core, root_id: &str) -> Result<PathBuf, String> {
         let root = crate::fs::session_root(cx, root_id)?;
         match self {
-            Export::Bundle { dest, profile, .. } => check_destination(&root, dest, *profile),
+            Export::Bundle(dest) => check_destination(&root, dest),
             Export::Preview { .. } => Ok(scratch_dir(cx, &root, false).join("index.html")),
         }
     }
@@ -73,9 +80,7 @@ impl Export {
         cancel: &CancelToken,
     ) -> Result<BundleExported, String> {
         match self {
-            Export::Bundle { dest, profile } => {
-                export_bundle(cx, root_id, main_rel, dest, *profile, cancel)
-            }
+            Export::Bundle(dest) => export_bundle(cx, root_id, main_rel, dest, cancel),
             Export::Preview { open } => {
                 let r = preview_bundle(cx, root_id, main_rel, cancel)?;
                 if *open {
@@ -88,7 +93,7 @@ impl Export {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
     /// A widget's page names a file that is not there, or its folder holds
@@ -115,14 +120,14 @@ pub enum BundleWarningKind {
     PlaceholderPoster,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct BundleWarning {
     pub kind: BundleWarningKind,
     pub message: String,
 }
 
 /// What an export wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BundleExported {
     /// The folder written, or for single-file the file.
@@ -710,23 +715,23 @@ fn is_earlier_bundle(dir: &Path) -> bool {
 }
 
 /// What an export may do at `dest` before anything is written.
-fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<PathBuf, String> {
-    let out = crate::export::destination(root, dest)?;
+fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> {
+    let out = crate::export::destination(root, &dest.path)?;
     if root.starts_with(&out) {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
         );
     }
-    check_replaceable(&out, profile)?;
+    check_replaceable(&out, dest)?;
     Ok(out)
 }
 
 /// Whether an export may take the place of what is at `out` now, if anything
-/// is; `Err` says why not.
-fn check_replaceable(out: &Path, profile: BundleProfile) -> Result<(), String> {
+/// is; `Err` says why not. An empty folder holds nothing to overwrite.
+fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
     match std::fs::symlink_metadata(out) {
         Err(_) => {}
-        Ok(m) => match profile {
+        Ok(m) => match dest.profile {
             BundleProfile::SingleFile => {
                 if m.is_dir() {
                     return Err(format!(
@@ -735,25 +740,30 @@ fn check_replaceable(out: &Path, profile: BundleProfile) -> Result<(), String> {
                         out.join("paper.html").display()
                     ));
                 }
+                crate::export::check_overwrite(out, dest.overwrite)?;
             }
             _ => {
                 if !m.is_dir() {
                     return Err(format!(
                         "export destination is a file: {}. The {} profile writes a folder: pass a path that does not exist yet (it is created) or an earlier bundle to replace",
                         out.display(),
-                        profile_name(profile)
+                        profile_name(dest.profile)
                     ));
                 }
                 let empty = std::fs::read_dir(out)
                     .map_err(|e| format!("cannot list {}: {e}", out.display()))?
                     .next()
                     .is_none();
-                if !empty && !is_earlier_bundle(out) {
+                if empty {
+                    return Ok(());
+                }
+                if !is_earlier_bundle(out) {
                     return Err(format!(
                         "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
                         out.display()
                     ));
                 }
+                crate::export::check_overwrite(out, dest.overwrite)?;
             }
         },
     }
@@ -763,8 +773,8 @@ fn check_replaceable(out: &Path, profile: BundleProfile) -> Result<(), String> {
 /// Puts the finished bundle at `stage` in the place of what is at `out`,
 /// which may have changed since the export began: it is checked again right
 /// before it is removed.
-fn place(stage: &Path, out: &Path, profile: BundleProfile) -> Result<(), String> {
-    check_replaceable(out, profile)?;
+fn place(stage: &Path, out: &Path, dest: &BundleDest) -> Result<(), String> {
+    check_replaceable(out, dest)?;
     if let Ok(m) = std::fs::symlink_metadata(out) {
         let removed = if m.is_dir() {
             std::fs::remove_dir_all(out)
@@ -860,8 +870,11 @@ fn scratch_export(
         cx,
         root_id,
         main_rel,
-        &dest.to_string_lossy(),
-        BundleProfile::SingleFile,
+        &BundleDest {
+            path: dest.to_string_lossy().into_owned(),
+            profile: BundleProfile::SingleFile,
+            overwrite: true,
+        },
         cancel,
         article_tab,
     );
@@ -901,24 +914,23 @@ pub fn export_bundle(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    dest: &str,
-    profile: BundleProfile,
+    dest: &BundleDest,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    export_inner(cx, root_id, main_rel, dest, profile, cancel, false)
+    export_inner(cx, root_id, main_rel, dest, cancel, false)
 }
 
 fn export_inner(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    dest: &str,
-    profile: BundleProfile,
+    dest: &BundleDest,
     cancel: &CancelToken,
     article_tab: bool,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let out = check_destination(&root, dest, profile)?;
+    let out = check_destination(&root, dest)?;
+    let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
@@ -1074,7 +1086,7 @@ fn export_inner(
         }
         Ok(())
     })();
-    let placed = written.and_then(|()| place(&stage, &out, profile));
+    let placed = written.and_then(|()| place(&stage, &out, dest));
     if let Err(e) = placed {
         // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
         let _ = clear_stage(&stage);

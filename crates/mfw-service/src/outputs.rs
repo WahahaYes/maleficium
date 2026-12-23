@@ -2,6 +2,8 @@
 //! root-relative path. The outdir is derived here and never crosses the seam.
 
 use crate::Core;
+use crate::compile::JobStatus;
+use maleficium_events::CompileFailure;
 use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
@@ -77,7 +79,7 @@ pub fn log_tail(
 
 /// Where the main file's pdf is, and when and how large it was last
 /// written: whoever compiled it (this app, an agent over MCP) changes it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputStamp {
     pub path: String,
@@ -128,6 +130,18 @@ pub fn output_pdf_bytes(
 /// Diagnostics [`output_info`] reports; the rest are counted.
 const MAX_DIAGNOSTICS: usize = 100;
 
+/// How a compile ended.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LastCompile {
+    /// Never [`JobStatus::Running`].
+    pub status: JobStatus,
+    /// Why it left no pdf; `None` on success.
+    pub failure: Option<CompileFailure>,
+    /// The failure (or cancel) in a sentence; empty on success.
+    pub message: String,
+}
+
 /// What the last compile of one main file left.
 #[derive(Debug, Clone, serde::Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -142,7 +156,7 @@ pub struct OutputInfo {
     /// How this session's last compile ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub last: Option<crate::compile::CompileOutcome>,
+    pub last: Option<LastCompile>,
     /// The end of the engine log, when asked for and there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -168,18 +182,16 @@ pub fn output_info(
             .transpose()?,
         stamp,
         diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
-        last: crate::compile::last_outcome(cx, root_id, main_rel)?,
+        last: crate::compile::last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
+            status: o.status,
+            failure: o.failure,
+            message: o.message,
+        }),
         log: log_lines
             .filter(|_| log_path(&o).is_file())
             .map(|n| log_tail(cx, root_id, main_rel, n))
             .transpose()?,
     })
-}
-
-/// Whether a previous compile left a pdf for this main file.
-pub fn outputs_fresh(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<bool, String> {
-    let o = outputs_of(cx, root_id, main_rel)?;
-    Ok(o.outdir.join(&o.pdf_name).is_file())
 }
 
 /// Remove the build artifacts of this main file's outdir; sources are never
@@ -228,7 +240,6 @@ mod tests {
     fn outputs_live_in_the_app_cache_and_round_trip() {
         let cx = &Core::default();
         let (id, root) = project(cx, "rt");
-        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
         assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 0);
         assert!(engine_log(cx, &id, main_tex()).is_err());
 
@@ -237,12 +248,10 @@ mod tests {
         std::fs::create_dir_all(o.outdir.join("keep")).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
         std::fs::write(log_path(&o), "a\nb\nc").unwrap();
-        assert!(outputs_fresh(cx, &id, main_tex()).unwrap());
         assert_eq!(engine_log(cx, &id, main_tex()).unwrap(), "a\nb\nc");
         assert_eq!(log_tail(cx, &id, main_tex(), 2).unwrap(), "b\nc");
 
         assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 2);
-        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
         assert!(root.join("main.tex").is_file());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
@@ -254,7 +263,7 @@ mod tests {
         let mut bads = crate::test_scratch::escapes();
         bads.extend(["ch", "missing.tex", ""]);
         for bad in bads {
-            assert!(outputs_fresh(cx, &id, path(bad)).is_err(), "{}", bad);
+            assert!(output_info(cx, &id, path(bad), None).is_err(), "{}", bad);
             assert!(clean_outputs(cx, &id, path(bad)).is_err(), "{}", bad);
             assert!(engine_log(cx, &id, path(bad)).is_err(), "{}", bad);
         }

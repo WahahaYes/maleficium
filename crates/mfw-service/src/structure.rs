@@ -40,33 +40,30 @@ fn source_of(doc: &Document, index: &ProjectIndex) -> String {
     })
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineDoc {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub entries: Vec<ms::OutlineEntry>,
     pub truncated: usize,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphFile {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub exists: bool,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileGraph {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub files: Vec<GraphFile>,
@@ -74,11 +71,10 @@ pub struct FileGraph {
     pub truncated: usize,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelDef {
     pub key: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
@@ -86,23 +82,21 @@ pub struct LabelDef {
     pub duplicate: bool,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyUse {
     pub key: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub resolved: bool,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelsRefs {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub labels: Vec<LabelDef>,
@@ -110,13 +104,12 @@ pub struct LabelsRefs {
     pub truncated: usize,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BibFile {
     /// The resource as written (`.bib` added for `\bibliography`).
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<String>")]
     #[ts(optional, as = "Option<String>")]
     pub rel: Option<Utf8UnixPathBuf>,
     pub exists: bool,
@@ -124,12 +117,11 @@ pub struct BibFile {
     pub entries: usize,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Citations {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub bib_files: Vec<BibFile>,
@@ -137,12 +129,11 @@ pub struct Citations {
     pub truncated: usize,
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
     pub source: String,
     pub revision: String,
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub diagnostics: Vec<ms::Diagnostic>,
@@ -374,22 +365,6 @@ pub fn citations(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Ci
     })
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct Precheck {
-    pub source: String,
-    pub revision: String,
-    #[schemars(with = "String")]
-    #[ts(as = "String")]
-    pub main: Utf8UnixPathBuf,
-    pub findings: Vec<ms::Finding>,
-    /// Packages were checked against the cached bundle index (false until
-    /// the first compile has cached it).
-    pub bundle_checked: bool,
-    /// Fonts were checked against this machine's font database.
-    pub fonts_checked: bool,
-}
-
 /// How long `fc-list` may run before it is killed.
 const FC_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -418,12 +393,14 @@ fn font_families() -> Option<HashSet<String>> {
 
 /// Dependency checks over the whole document before compiling: every
 /// package or class neither the project nor the bundle provides, biblatex
-/// needing biber, shell escape, and fontspec fonts this machine lacks.
+/// needing biber, shell escape, and fontspec fonts this machine lacks. A
+/// package is checked once a compile has cached the bundle index, a font
+/// where fontconfig lists the fonts.
 pub fn precompile_checks(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-) -> Result<Precheck, String> {
+) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(cx, root_id, main_rel)?;
     let bundle = super::engine::bundle_files(&super::engine::cache_dir(cx.dirs()));
     super::index::with(cx, root_id, |l| {
@@ -452,15 +429,7 @@ pub fn precompile_checks(
                 .is_some()
                 .then_some(&font_installed as &dyn Fn(&str) -> bool),
         };
-        let findings = ms::precompile_checks(&files, &env);
-        Precheck {
-            source: source_of(&doc, ix),
-            revision: doc.revision(ix, &[]),
-            main: Utf8UnixPathBuf::from(doc.main.as_str()),
-            findings,
-            bundle_checked: bundle.is_some(),
-            fonts_checked: !wants_fonts || families.is_some(),
-        }
+        ms::precompile_checks(&files, &env)
     })
 }
 

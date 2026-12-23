@@ -19,7 +19,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
-use crate::bundle::Export;
+use crate::bundle::{BundleDest, Export};
 use crate::compile::{JobRecord, JobStarted};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
@@ -29,7 +29,7 @@ use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::{OutputInfo, OutputStamp};
 use crate::replace::ReplaceUndone;
-use crate::search::DefinitionTarget;
+use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
@@ -60,13 +60,21 @@ macro_rules! params {
 }
 
 params! {
-    ProjectOpenParams { path: String },
+    ProjectOpenParams {
+        /// The absolute path of the project folder.
+        path: String,
+    },
     SessionInfoParams {},
     MainResolveParams { root_id: String, opened_abs: Option<String> },
     MainSetParams { root_id: String, rel: Rel },
     FileReadParams { root_id: String, rel: Rel },
     FileReadBytesParams { root_id: String, rel: Rel },
-    FileListParams { root_id: String, rel: Rel },
+    FileListParams {
+        root_id: String,
+        /// The project's own folder when absent.
+        #[serde(default)]
+        rel: Rel,
+    },
     FileStatParams { root_id: String, rel: Rel },
     FileSaveParams {
         root_id: String,
@@ -84,13 +92,25 @@ params! {
         /// `rel` again: without it the call is refused.
         confirm: Option<Rel>,
     },
-    FileUndoTrashParams { root_id: String, token: String },
+    FileUndoTrashParams {
+        root_id: String,
+        /// What the delete returned.
+        token: String,
+    },
     CompileStartParams {
         root_id: String,
         /// The project's main file when absent.
         main_rel: Option<Rel>,
     },
-    JobPollParams { job: String, wait_ms: Option<u64>, tail: Option<usize> },
+    JobPollParams {
+        job: String,
+        /// How long to wait for the job to finish, in milliseconds: 0 when
+        /// absent, 60000 at most.
+        wait_ms: Option<u64>,
+        /// How many of a running job's last lines to return, 50 when absent;
+        /// a finished job returns every line.
+        tail: Option<usize>,
+    },
     JobCancelParams { job: String },
     OutputInfoParams {
         root_id: String,
@@ -100,8 +120,23 @@ params! {
     },
     OutputPdfBytesParams { root_id: String, main_rel: Rel },
     OutputsCleanParams { root_id: String, main_rel: Rel },
-    SyncForwardParams { root_id: String, main_rel: Rel, tex_rel: Rel, line: u32 },
-    SyncInverseParams { root_id: String, main_rel: Rel, page: u32, x: f32, y: f32 },
+    SyncForwardParams {
+        root_id: String,
+        main_rel: Rel,
+        tex_rel: Rel,
+        /// 1-based.
+        line: u32,
+    },
+    SyncInverseParams {
+        root_id: String,
+        main_rel: Rel,
+        /// 1-based.
+        page: u32,
+        /// Points (1/72 inch) from the page's left edge.
+        x: f32,
+        /// Points from the page's top edge.
+        y: f32,
+    },
     OutlineParams {
         root_id: String,
         rel: Rel,
@@ -118,7 +153,7 @@ params! {
         rel: Rel,
         /// 1-based.
         line: u32,
-        /// The UTF-16 column.
+        /// The 0-based UTF-16 column.
         col: u32,
         /// The file's text as the caller holds it, read in place of the
         /// indexed one.
@@ -132,24 +167,28 @@ params! {
         query: Query,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
+        /// How many hits to return: 100 when absent, 1000 at most.
         max: Option<usize>,
     },
     SearchFilesParams {
         root_id: String,
         /// A fuzzy file name.
         name: String,
+        /// How many files to return: 50 when absent.
         max: Option<usize>,
     },
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
     ReplacePreviewParams {
         root_id: String,
         query: Query,
+        /// With a regular expression, `$1` or `${name}` is a group's text.
         replacement: String,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
     },
     ReplaceApplyParams {
         root_id: String,
+        /// What the preview returned.
         token: String,
         /// Files open in the caller's buffers: their new text comes back
         /// instead of being written.
@@ -158,6 +197,7 @@ params! {
     },
     ReplaceUndoParams {
         root_id: String,
+        /// What the apply returned.
         batch: String,
         /// Files open in the caller's buffers: their prior text comes
         /// back instead of being written.
@@ -169,18 +209,48 @@ params! {
     HistoryRestoreParams { root_id: String, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
+        /// A template's id.
         template: String,
-        /// The absolute folder the project goes in; the welcome project has
-        /// its own and takes none.
+        /// The absolute folder the project goes in. Required, except for
+        /// `welcome`, which without one goes in the app's data folder.
         parent: Option<String>,
         /// The project's folder name: the template's id when absent.
         name: Option<String>,
     },
     PackageAddInteractiveParams { root_id: String, main_rel: Rel },
-    ExportPdfParams { root_id: String, main_rel: Rel, dest: String },
-    ExportZipParams { root_id: String, dest: String },
-    ExportBundleParams { root_id: String, main_rel: Rel, dest: String, profile: BundleProfile },
-    ExportPreviewParams { root_id: String, main_rel: Rel, open: bool },
+    ExportPdfParams {
+        root_id: String,
+        main_rel: Rel,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportZipParams {
+        root_id: String,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportBundleParams {
+        root_id: String,
+        main_rel: Rel,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        profile: BundleProfile,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportPreviewParams {
+        root_id: String,
+        main_rel: Rel,
+        /// Open the page in the default browser once it is written.
+        open: bool,
+    },
     ArticleBuildParams { root_id: String, main_rel: Rel },
     IndexOpenParams { root_id: String },
     IndexWatchedParams { root_id: String, watched: bool },
@@ -193,9 +263,16 @@ params! {
     EventRotateParams {},
 }
 
+/// The caller, for a handler that `operations!` lists with `actor`.
+macro_rules! caller {
+    (actor, $caller:expr) => {
+        $caller
+    };
+}
+
 macro_rules! operations {
     (
-        json { $($op:ident via $handler:ident($params:ty) -> $result:ty),* $(,)? }
+        json { $($op:ident via $handler:ident($params:ty $(, $actor:ident)?) -> $result:ty),* $(,)? }
         blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
@@ -219,8 +296,10 @@ macro_rules! operations {
             $($blob($bparams)),*
         }
 
-        /// Every operation's name, those that answer in bytes included.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        /// Every operation's name, those that answer in bytes included. It
+        /// serializes as the `op` of its request.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+        #[serde(rename_all = "camelCase")]
         pub enum RequestKind {
             $($op,)*
             $($blob,)*
@@ -231,6 +310,18 @@ macro_rules! operations {
                 $(RequestKind::$op,)*
                 $(RequestKind::$blob,)*
             ];
+
+            /// The JSON schema of the operation's params, every type inline.
+            pub fn params_schema(self) -> serde_json::Value {
+                let mut schemas = schemars::generate::SchemaSettings::draft2020_12()
+                    .with(|s| s.inline_subschemas = true)
+                    .into_generator();
+                match self {
+                    $(Self::$op => schemas.root_schema_for::<$params>(),)*
+                    $(Self::$blob => schemas.root_schema_for::<$bparams>(),)*
+                }
+                .to_value()
+            }
         }
 
         impl Request {
@@ -241,10 +332,13 @@ macro_rules! operations {
             }
         }
 
-        /// Run one operation against the core. Errors are plain strings.
-        pub fn dispatch(cx: &Core, req: Request) -> Result<Response, String> {
+        /// Run one operation against the core on behalf of `actor`. Errors
+        /// are plain strings.
+        pub fn dispatch(cx: &Core, actor: Actor, req: Request) -> Result<Response, String> {
             match req {
-                $(Request::$op(p) => $handler(cx, p).map(Response::$op)),*
+                $(Request::$op(p) => {
+                    $handler(cx, p $(, caller!($actor, actor))?).map(Response::$op)
+                })*
             }
         }
 
@@ -272,7 +366,7 @@ operations! {
         FileMkdir via file_mkdir(FileMkdirParams) -> (),
         FileTrash via file_trash(FileTrashParams) -> Trashed,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams) -> String,
-        CompileStart via compile_start(CompileStartParams) -> JobStarted,
+        CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
         JobPoll via job_poll(JobPollParams) -> JobRecord,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
@@ -298,8 +392,8 @@ operations! {
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> Exported,
         ExportZip via export_zip(ExportZipParams) -> Exported,
-        ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
-        ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
+        ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
+        ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
         IndexOpen via index_open(IndexOpenParams) -> usize,
         IndexWatched via index_watched(IndexWatchedParams) -> (),
@@ -327,16 +421,14 @@ fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String>
     crate::session::info(cx)
 }
 
-/// The window is this contract's one caller, and its compiles are the
-/// user's.
-fn compile_start(cx: &Core, p: CompileStartParams) -> Result<JobStarted, String> {
+fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = crate::mainfile::given_or_resolved(cx, &p.root_id, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
         &p.root_id,
         &main,
         crate::compile::COMPILE_TIMEOUT_SECS,
-        Actor::User,
+        actor,
     )
 }
 
@@ -363,11 +455,11 @@ fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
-    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest)
+    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest, p.overwrite)
 }
 
 fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
-    crate::export::export_zip(cx, &p.root_id, &p.dest)
+    crate::export::export_zip(cx, &p.root_id, &p.dest, p.overwrite)
 }
 
 fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
@@ -382,18 +474,18 @@ fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<
     crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
-/// The window's exports: it logs them itself.
-fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<JobStarted, String> {
-    let export = Export::Bundle {
-        dest: p.dest,
+fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
+    let export = Export::Bundle(BundleDest {
+        path: p.dest,
         profile: p.profile,
-    };
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
+        overwrite: p.overwrite,
+    });
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
-fn export_preview(cx: &Core, p: ExportPreviewParams) -> Result<JobStarted, String> {
+fn export_preview(cx: &Core, p: ExportPreviewParams, actor: Actor) -> Result<JobStarted, String> {
     let export = Export::Preview { open: p.open };
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
 /// The in-app article, shelved for the app's frame: its token and heading
@@ -431,13 +523,13 @@ fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentS
 }
 
 fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
-    let at = DefinitionTarget::At {
+    let at = Position {
         rel: p.rel.into(),
         line: p.line,
         col: p.col,
         text: p.text,
     };
-    crate::search::definition(cx, &p.root_id, at, p.main_rel.as_deref())
+    crate::search::definition(cx, &p.root_id, &at, p.main_rel.as_deref())
 }
 
 fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
@@ -450,7 +542,7 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
         &p.root_id,
         &p.query,
         p.main_rel.as_deref(),
-        p.max.unwrap_or(crate::search::MAX_HITS),
+        p.max.unwrap_or(DEFAULT_HITS).min(MAX_HITS),
     )
 }
 
@@ -608,6 +700,7 @@ pub fn typescript() -> String {
         Exported::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
+        crate::outputs::LastCompile::decl(&cfg),
         crate::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         Trashed::decl(&cfg),
@@ -732,7 +825,7 @@ mod tests {
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["op"], "templateList");
         let back: Request = serde_json::from_value(json).unwrap();
-        let resp = dispatch(cx, back).unwrap();
+        let resp = dispatch(cx, Actor::User, back).unwrap();
         assert!(matches!(resp, Response::TemplateList(_)));
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["op"], "templateList");
@@ -755,7 +848,7 @@ mod tests {
         let search = serde_json::json!({"rootId": "r", "query": query});
         let e = serde_json::from_value::<SearchTextParams>(search).unwrap_err();
         assert!(e.to_string().contains("wholeWord"), "{e}");
-        let schema = serde_json::to_value(schemars::schema_for!(FileRenameParams)).unwrap();
+        let schema = RequestKind::FileRename.params_schema();
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(
             schema["required"],
@@ -764,11 +857,43 @@ mod tests {
         assert_eq!(schema["properties"]["oldRel"]["type"], "string");
     }
 
+    /// A list needs no folder to list the project's own. A search that names
+    /// no `max` answers the default, and none answers more than the cap.
+    #[test]
+    fn a_list_defaults_to_the_root_and_a_search_is_capped() {
+        let cx = &Core::default();
+        let dir = crate::test_scratch::dir("api-defaults");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
+        crate::grant_root(cx, "api", &dir.to_string_lossy()).unwrap();
+        let ask = |op: RequestKind, params: serde_json::Value| {
+            let req = serde_json::json!({"op": op, "params": params});
+            dispatch(cx, Actor::Agent, serde_json::from_value(req).unwrap()).unwrap()
+        };
+        let list = ask(RequestKind::FileList, serde_json::json!({"rootId": "api"}));
+        let Response::FileList(entries) = list else {
+            panic!("{list:?}");
+        };
+        assert_eq!(entries.len(), 1);
+        for (max, hits) in [(None, DEFAULT_HITS), (Some(400_000), MAX_HITS)] {
+            let found = ask(
+                RequestKind::SearchText,
+                serde_json::json!({"rootId": "api", "query": {"pattern": "x"}, "max": max}),
+            );
+            let Response::SearchText(found) = found else {
+                panic!("{found:?}");
+            };
+            assert_eq!(found.hits as usize, hits);
+            assert_eq!(found.truncated as usize, MAX_HITS + 5 - hits);
+        }
+    }
+
     #[test]
     fn dispatch_rejects_unknown_roots_like_the_commands_did() {
         let cx = &Core::default();
         let err = dispatch(
             cx,
+            Actor::User,
             Request::IndexOpen(IndexOpenParams {
                 root_id: "nope".into(),
             }),

@@ -44,7 +44,7 @@ pub struct Conversion {
 }
 
 /// Turns a main file into HTML. The product path is [`Engine`]; a test
-/// installs its own with [`Core::set_converter`].
+/// installs its own with `Core::set_converter`.
 pub trait Converter: Send + Sync {
     /// Convert `main` (a canonical `.tex` path), writing anything the
     /// converter needs under `work`, an empty app-owned scratch directory;

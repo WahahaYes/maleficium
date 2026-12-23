@@ -63,7 +63,7 @@ fn overlay(shared: &Path) -> BuildResult<Vec<(String, Option<Vec<String>>)>> {
 }
 
 /// Embeds `templates/<id>/**` as `TEMPLATES: &[(id, &[(rel path, bytes)])]`,
-/// shared by the desktop app and the MCP binary.
+/// shared by the desktop app and the command line.
 fn embed_templates() -> BuildResult {
     let root = env_path("CARGO_MANIFEST_DIR")?.join("../../src-tauri/templates");
     println!("cargo:rerun-if-changed={}", root.display());

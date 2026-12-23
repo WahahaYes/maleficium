@@ -6,7 +6,6 @@ members = [
     "src-tauri",
     "crates/mfw-cli",
     "crates/mfw-service",
-    "crates/mcp",
     "crates/mfw-structure",
     "crates/events",
     "crates/index",
@@ -16,7 +15,6 @@ members = [
 default-members = [
     "crates/mfw-cli",
     "crates/mfw-service",
-    "crates/mcp",
     "crates/mfw-structure",
     "crates/events",
     "crates/index",

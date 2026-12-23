@@ -111,8 +111,18 @@ fn project_on(name: &str, sidecar: &str, dirs: crate::Dirs) -> Project {
     p
 }
 
+/// `path` as a destination an export may write over.
+fn over(path: &str, profile: BundleProfile) -> BundleDest {
+    BundleDest {
+        path: path.to_string(),
+        profile,
+        overwrite: true,
+    }
+}
+
 fn export(p: &Project, dest: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-    export_bundle(&p.cx, &p.id, main_tex(), dest, profile, &CancelToken::new())
+    let dest = over(dest, profile);
+    export_bundle(&p.cx, &p.id, main_tex(), &dest, &CancelToken::new())
 }
 
 fn main_tex() -> &'static Utf8UnixPath {
@@ -255,8 +265,7 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
         &p.cx,
         &p.id,
         main,
-        &d,
-        BundleProfile::Folder,
+        &over(&d, BundleProfile::Folder),
         &CancelToken::new(),
     )
     .unwrap();
@@ -637,6 +646,16 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     std::fs::write(PathBuf::from(&d).join("stale.txt"), "old").unwrap();
+    let new_only = |to: &str, profile| {
+        let to = BundleDest {
+            overwrite: false,
+            ..over(to, profile)
+        };
+        export_bundle(&p.cx, &p.id, main_tex(), &to, &CancelToken::new())
+    };
+    let e = new_only(&d, BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("already exists"), "{e}");
+    assert!(PathBuf::from(&d).join("stale.txt").exists());
     export(&p, &d, BundleProfile::Folder).unwrap();
     assert!(
         !PathBuf::from(&d).join("stale.txt").exists(),
@@ -709,7 +728,7 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     // An empty folder is fine; a file where a folder goes is not.
     let empty = p.out.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    export(&p, &empty.to_string_lossy(), BundleProfile::Folder).unwrap();
+    new_only(&empty.to_string_lossy(), BundleProfile::Folder).unwrap();
     let file = p.out.join("a-file");
     std::fs::write(&file, "x").unwrap();
     let e = export(&p, &file.to_string_lossy(), BundleProfile::Folder).unwrap_err();
@@ -717,8 +736,11 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
         e.contains("is a file") && e.contains("folder profile writes a folder"),
         "{e}"
     );
-    // A single-file export overwrites a file but not a folder, and says
-    // what to pass instead.
+    // A single-file export overwrites a file, when told to, but not a
+    // folder, and says what to pass instead.
+    let e = new_only(&file.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
+    assert!(e.contains("already exists"), "{e}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"x");
     export(&p, &file.to_string_lossy(), BundleProfile::SingleFile).unwrap();
     let e = export(&p, &foreign.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
     assert!(
@@ -772,16 +794,25 @@ fn a_folder_that_changed_during_the_export_is_not_replaced() {
         .replace("default-src ", "default-src https://example.org ");
     std::fs::write(&page, hosted).unwrap();
     assert_eq!(
-        check_destination(&p.root, &d, BundleProfile::Folder).as_deref(),
+        check_destination(&p.root, &over(&d, BundleProfile::Folder)).as_deref(),
         Ok(out.as_path())
     );
 
     let stage = p.out.join("stage");
     std::fs::create_dir_all(&stage).unwrap();
     std::fs::write(stage.join("index.html"), "new").unwrap();
-    std::fs::write(&page, "<title>Mine</title>").unwrap();
+    // An export that came at the same moment stays when nothing said to
+    // overwrite.
+    let new_only = BundleDest {
+        overwrite: false,
+        ..over(&d, BundleProfile::Folder)
+    };
     let before = files_under(&out);
-    let e = place(&stage, &out, BundleProfile::Folder).unwrap_err();
+    let e = place(&stage, &out, &new_only).unwrap_err();
+    assert!(e.contains("already exists"), "{e}");
+    assert_eq!(files_under(&out), before);
+    std::fs::write(&page, "<title>Mine</title>").unwrap();
+    let e = place(&stage, &out, &over(&d, BundleProfile::Folder)).unwrap_err();
     assert!(e.contains("not the page of a folder export"), "{e}");
     assert_eq!(files_under(&out), before);
     assert_eq!(
@@ -789,7 +820,7 @@ fn a_folder_that_changed_during_the_export_is_not_replaced() {
         "<title>Mine</title>"
     );
     // A folder that appeared where one file goes stays too.
-    let e = place(&stage, &out, BundleProfile::SingleFile).unwrap_err();
+    let e = place(&stage, &out, &over(&d, BundleProfile::SingleFile)).unwrap_err();
     assert!(e.contains("is a folder"), "{e}");
     assert_eq!(files_under(&out), before);
 }
@@ -995,10 +1026,7 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     use maleficium_events::Actor;
     let p = project("jobs", &recorded());
     let d = dest(&p, "job.html");
-    let bundle = || Export::Bundle {
-        dest: d.clone(),
-        profile: BundleProfile::SingleFile,
-    };
+    let bundle = || Export::Bundle(over(&d, BundleProfile::SingleFile));
     let start = |e: Export| start_export(&p.cx, &p.id, main_tex(), e, Actor::User).unwrap();
     let events = p.cx.subscribe("test");
     let done = exported(&p, &start(bundle()).job);

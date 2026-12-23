@@ -14,7 +14,7 @@ use crate::text::{Lines, base_name, strip_comments};
 pub const MAX_OUTLINE_ENTRIES: usize = 1000;
 
 /// What a row IS: a sectioning command, or a marker riding the tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum OutlineKind {
     Section,
@@ -24,7 +24,7 @@ pub enum OutlineKind {
     Input,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct OutlineEntry {
     pub level: u8,
     pub title: String,

@@ -14,7 +14,7 @@ use typed_path::Utf8UnixPathBuf;
 use crate::graph::Document;
 use crate::{ProjectIndex, Source};
 
-/// A search as the user states it.
+/// What to search for.
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
 )]
@@ -32,7 +32,7 @@ pub struct Query {
 }
 
 /// One match: where it starts, and its line as context.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
     /// 1-based line the match starts on.
@@ -49,10 +49,9 @@ pub struct Hit {
 }
 
 /// The hits in one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileHits {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub source: Source,
@@ -60,7 +59,7 @@ pub struct FileHits {
     pub hits: Vec<Hit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub files: Vec<FileHits>,
@@ -252,10 +251,9 @@ pub fn search(
 }
 
 /// A file the finder offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMatch {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub score: i32,
@@ -317,7 +315,7 @@ pub fn fuzzy_score(query: &str, rel: &str) -> Option<(i32, Vec<u32>)> {
 }
 
 /// One ranked item of a caller's list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Ranked {
     /// Position in the list the caller passed.
     pub index: u32,

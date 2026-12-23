@@ -18,7 +18,7 @@ pub const INTERACTIVE_PACKAGE: &str = "maleficium-interactive.sty";
 pub const WELCOME: &str = "welcome";
 
 /// A template as the gallery shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateInfo {
     pub id: String,
@@ -26,25 +26,23 @@ pub struct TemplateInfo {
     pub description: String,
     pub category: String,
     /// Root-relative main file.
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateList {
     pub templates: Vec<TemplateInfo>,
 }
 
 /// A project made from a template.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Created {
     /// Absolute path of the new project folder.
     pub root: String,
     /// Root-relative main file.
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
 }

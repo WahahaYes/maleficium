@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::ProjectIndex;
 
 /// One input edge.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphEdge {
     pub from: String,
