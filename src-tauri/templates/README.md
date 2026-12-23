@@ -16,7 +16,7 @@ A template adapted from outside work names its source in the header of its main 
 
 ## Shared files
 
-Style files used by more than one template live once in `shared/`. `shared/overlay.txt` says which templates get each file. `core/build.rs` copies them into each template's embedded files, so a new project still holds its own copies and stays self-contained. `e2e/templates.py` reads the same map for scripts that build template projects outside the app.
+Style files used by more than one template live once in `shared/`. `shared/overlay.txt` says which templates get each file. `crates/mfw-service/build.rs` copies them into each template's embedded files, so a new project still holds its own copies and stays self-contained. `e2e/templates.py` reads the same map for scripts that build template projects outside the app.
 
 Every template gets `maleficium-footer.sty`, which draws the "Made with Maleficium" mark at the bottom right of each page. To remove the mark, delete the `\usepackage{maleficium-footer}` line from the project.
 

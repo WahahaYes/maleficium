@@ -2,7 +2,7 @@
 that build template projects outside the app.
 
 The app embeds src-tauri/templates/<id>/ plus the shared files that
-src-tauri/templates/shared/overlay.txt names for it (core/build.rs reads the
+src-tauri/templates/shared/overlay.txt names for it (crates/mfw-service/build.rs reads the
 same file), minus template.json, the template's own metadata. Copying the
 folder alone misses the shared styles, and the project does not compile.
 

@@ -482,7 +482,7 @@ const QUOTED_ERRORS: usize = 5;
 
 /// Packages that only work with shell escape: the converter never enables
 /// it, so a conversion that names one reports it as such. Mirrors the
-/// compile's list (`structure/src/checks.rs` `SHELL_ESCAPE_PACKAGES`).
+/// compile's list (`crates/mfw-structure/src/checks.rs` `SHELL_ESCAPE_PACKAGES`).
 const SHELL_ESCAPE_PACKAGES: &[&str] = &[
     "minted",
     "pythontex",
