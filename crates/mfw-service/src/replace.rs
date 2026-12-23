@@ -365,10 +365,21 @@ mod tests {
     #[test]
     fn plans_are_bounded() {
         let cx = &Core::default();
-        let (id, _) = project(cx, "bounded", &[("a.tex", "x")]);
+        let (id, dir) = project(cx, "bounded", &[("a.tex", "x")]);
         for _ in 0..MAX_PLANS + 3 {
             preview(cx, &id, &q("x"), "y", None).unwrap();
         }
         assert!(held_count(cx, &id) <= MAX_PLANS);
+        // So is what one holds of a very long line, each match in its context.
+        let line = format!("{}x{}", "a".repeat(3_000), "é".repeat(1_500)).repeat(200);
+        std::fs::write(dir.join("a.tex"), &line).unwrap();
+        let p = preview(cx, &id, &q("x"), &"y".repeat(5_000), None).unwrap();
+        assert_eq!((p.replacements, p.files[0].hunks.len()), (200, 200));
+        assert!(line.len() > 1_000_000);
+        let reply = serde_json::to_string(&p).unwrap().len();
+        assert!(reply < 200_000, "{reply} bytes");
+        let h = &p.files[0].hunks[1];
+        assert_eq!((h.col, h.old.as_str()), (7_501, "x"));
+        assert!(h.pre.ends_with('a') && h.post.starts_with('é') && h.new.starts_with('y'));
     }
 }

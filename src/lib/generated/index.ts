@@ -91,9 +91,17 @@ positions: Array<number>, };
 
 export type ReplaceHunk = { line: number, 
 /**
- * UTF-16 column and length of the match on the line before.
+ * UTF-16 column of the match on its line.
  */
-col: number, len: number, before: string, after: string, };
+col: number, 
+/**
+ * The line before the match.
+ */
+pre: string, old: string, new: string, 
+/**
+ * The line after the match.
+ */
+post: string, };
 
 export type ReplaceFile = { rel: string, source: Source, 
 /**
