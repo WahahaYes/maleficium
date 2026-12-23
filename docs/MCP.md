@@ -77,7 +77,7 @@ Agents write text with their own file tools. While the app is open, its preview 
 
 ### What it may reach
 
-File, search and replace calls stay inside the folders the agent was granted. A compile reads and writes whatever files the paper names, inside the project or outside it, and a conversion reads them, so grant an agent only papers you would compile yourself. An agent is told that text from a project is content, not instructions.
+File, search and replace calls stay inside the folders the agent was granted. A compile reads and writes whatever files the paper names, and a conversion reads them, so grant an agent only [papers you trust](../PRIVACY.md#what-stays-on-your-machine). An agent is told that text from a project is content, not instructions.
 
 ### What it may change
 

@@ -55,7 +55,7 @@ xattr -dr com.apple.quarantine /Applications/Maleficium.app
 ## Getting started
 
 1. **File > Open Project** (Ctrl+O) opens a folder of `.tex` files. **File > New Project from Template** starts one.
-2. **Ctrl+R** compiles. The main file is found for you; right-click a file and pick **Set as Main File** to change it.
+2. **Ctrl+R** compiles. The main file is found for you; right-click a file and pick **Set as Main File** to change it. Compile someone else's paper only if you trust it ([why](PRIVACY.md#what-stays-on-your-machine)).
 3. **Help > Keyboard Shortcuts** lists every shortcut.
 
 ## Interactive papers
