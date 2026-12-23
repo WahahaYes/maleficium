@@ -109,6 +109,11 @@ pub fn output_stamp(
     }))
 }
 
+/// Why there is no pdf of `main_rel` to read.
+pub(crate) fn no_pdf(main_rel: &Utf8UnixPath) -> String {
+    format!("{main_rel} has no compiled pdf: compile it first")
+}
+
 /// The main file's compiled pdf, for a viewer; an error before any compile
 /// left one.
 pub fn output_pdf_bytes(
@@ -117,8 +122,7 @@ pub fn output_pdf_bytes(
     main_rel: &Utf8UnixPath,
 ) -> Result<Vec<u8>, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
-    std::fs::read(o.outdir.join(&o.pdf_name))
-        .map_err(|e| format!("{main_rel} has no compiled pdf: {e}"))
+    std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| no_pdf(main_rel))
 }
 
 /// Whether a previous compile left a pdf for this main file.
@@ -211,7 +215,10 @@ mod tests {
         let cx = &Core::default();
         let (id, _dir) = project(cx, "stamp");
         assert_eq!(output_stamp(cx, &id, main_tex()).unwrap(), None);
-        assert!(output_pdf_bytes(cx, &id, main_tex()).is_err());
+        assert_eq!(
+            output_pdf_bytes(cx, &id, main_tex()).unwrap_err(),
+            "main.tex has no compiled pdf: compile it first"
+        );
         let o = outputs_of(cx, &id, main_tex()).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();

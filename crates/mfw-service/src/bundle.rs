@@ -935,7 +935,7 @@ fn export_inner(
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(cx, root_id, main_rel)?;
         let pdf_bytes = std::fs::read(o.outdir.join(&o.pdf_name))
-            .map_err(|_| format!("{main_rel} has no compiled pdf: compile it first"))?;
+            .map_err(|_| crate::outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
     let (list, theme) = (compiled.list(), &compiled.theme);

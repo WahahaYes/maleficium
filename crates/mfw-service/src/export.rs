@@ -64,7 +64,7 @@ pub fn export_pdf(
     let o = super::outputs_of(cx, root_id, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
-        return Err(format!("no compiled pdf for {main_rel}: compile first"));
+        return Err(super::outputs::no_pdf(main_rel));
     }
     let out = destination(&root, dest)?;
     let bytes = std::fs::copy(&pdf, &out).map_err(|e| format!("export failed: {e}"))?;
@@ -267,7 +267,7 @@ mod tests {
                 &out.to_string_lossy()
             )
             .unwrap_err()
-            .contains("compile first")
+            .contains("no compiled pdf")
         );
         let o = super::super::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();

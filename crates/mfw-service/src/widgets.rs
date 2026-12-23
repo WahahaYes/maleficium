@@ -502,7 +502,7 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     if !o.outdir.join(&o.pdf_name).is_file() {
-        return Err(format!("{main_rel} has no compiled pdf: compile it first"));
+        return Err(super::outputs::no_pdf(main_rel));
     }
     let mut paper = recorded(&o)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
