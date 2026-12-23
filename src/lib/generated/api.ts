@@ -417,7 +417,7 @@ export type SearchTextParams = { rootId: string, query: Query,
  */
 mainRel: Rel | null, 
 /**
- * How many hits to return: 1000 when absent, and at most.
+ * How many hits to return: 100 when absent, 1000 at most.
  */
 max: number | null, };
 

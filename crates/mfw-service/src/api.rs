@@ -29,7 +29,7 @@ use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::{OutputInfo, OutputStamp};
 use crate::replace::ReplaceUndone;
-use crate::search::{MAX_HITS, Position};
+use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
@@ -167,7 +167,7 @@ params! {
         query: Query,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
-        /// How many hits to return: 1000 when absent, and at most.
+        /// How many hits to return: 100 when absent, 1000 at most.
         max: Option<usize>,
     },
     SearchFilesParams {
@@ -542,7 +542,7 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
         &p.root_id,
         &p.query,
         p.main_rel.as_deref(),
-        p.max.map_or(MAX_HITS, |max| max.min(MAX_HITS)),
+        p.max.unwrap_or(DEFAULT_HITS).min(MAX_HITS),
     )
 }
 
@@ -856,8 +856,8 @@ mod tests {
         assert_eq!(schema["properties"]["oldRel"]["type"], "string");
     }
 
-    /// A list needs no folder to list the project's own, and a search answers
-    /// no more hits than the cap, whatever the caller asks for.
+    /// A list needs no folder to list the project's own. A search that names
+    /// no `max` answers the default, and none answers more than the cap.
     #[test]
     fn a_list_defaults_to_the_root_and_a_search_is_capped() {
         let cx = &Core::default();
@@ -874,14 +874,17 @@ mod tests {
             panic!("{list:?}");
         };
         assert_eq!(entries.len(), 1);
-        let found = ask(
-            RequestKind::SearchText,
-            serde_json::json!({"rootId": "api", "query": {"pattern": "x"}, "max": 400_000}),
-        );
-        let Response::SearchText(found) = found else {
-            panic!("{found:?}");
-        };
-        assert_eq!((found.hits as usize, found.truncated), (MAX_HITS, 5));
+        for (max, hits) in [(None, DEFAULT_HITS), (Some(400_000), MAX_HITS)] {
+            let found = ask(
+                RequestKind::SearchText,
+                serde_json::json!({"rootId": "api", "query": {"pattern": "x"}, "max": max}),
+            );
+            let Response::SearchText(found) = found else {
+                panic!("{found:?}");
+            };
+            assert_eq!(found.hits as usize, hits);
+            assert_eq!(found.truncated as usize, MAX_HITS + 5 - hits);
+        }
     }
 
     #[test]
