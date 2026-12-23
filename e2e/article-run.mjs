@@ -7,7 +7,7 @@
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
 import { pathToFileURL } from 'node:url';
-import { arg, check, cspContext, finish, launch, sleep, violations } from './browser.mjs';
+import { arg, check, cspContext, finish, launch, sleep, until, violations } from './browser.mjs';
 
 const browser = await launch('e2e/article-run.mjs --single <file.html>', ['--single']);
 const url = pathToFileURL(arg('--single')).href;
@@ -216,6 +216,64 @@ const proofsOf = (page) =>
   );
   check('no csp violations with the card', (await violations(page)).length === 0);
   await ctx.close();
+}
+
+// ---- example folders ----
+// Each folder of examples/widgets draws its content in both colour modes, on
+// the page's background, with no script error and no request to another site.
+// The video player loads on its click, over the thumbnail.
+{
+  const drawn = {
+    'fig-chart': () => document.querySelectorAll('#view .mark-symbol path').length > 300,
+    'fig-plotly': () => document.querySelectorAll('#view .scatterlayer .js-line').length === 2,
+    'fig-model': () => {
+      const canvas = document.getElementById('view');
+      const copy = Object.assign(document.createElement('canvas'), { width: 60, height: 60 });
+      document.getElementById('in').click(); // draws, so the picture can be read
+      const pen = copy.getContext('2d');
+      pen.drawImage(canvas, 0, 0, 60, 60);
+      return pen.getImageData(0, 0, 60, 60).data.some((value) => value > 0);
+    },
+    'fig-table': () => document.querySelectorAll('tbody tr').length === 9,
+    'fig-video': () => document.querySelector('video').duration === 9,
+    'fig-youtube': () => document.querySelector('img').naturalWidth > 0,
+  };
+  for (const colorScheme of ['light', 'dark']) {
+    const { ctx, page } = await open('', { colorScheme });
+    const errors = [];
+    const requests = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await ctx.route(/^https?:/, (route) => {
+      requests.push(route.request().url());
+      return route.fulfill({ contentType: 'text/html', body: 'the player' });
+    });
+    const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    for (const [id, isDrawn] of Object.entries(drawn)) {
+      const figure = page.locator(`[id="${id}"]`);
+      await figure.scrollIntoViewIfNeeded();
+      const frame = await (await figure.locator('iframe').elementHandle()).contentFrame();
+      const ok = await until(() => frame.evaluate(isDrawn).catch(() => false), 15_000);
+      const own = await frame.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      check(
+        `${id} draws in ${colorScheme} mode on the page's background`,
+        ok && own === background,
+        JSON.stringify([ok, own, background]),
+      );
+    }
+    check(
+      `the example folders load nothing from another site in ${colorScheme} mode`,
+      requests.length === 0 && errors.length === 0,
+      JSON.stringify([requests, errors]),
+    );
+    const figure = page.locator('[id="fig-youtube"]');
+    await figure.locator('iframe').first().contentFrame().locator('#player').click();
+    check(
+      'a click on the thumbnail opens the player',
+      await until(() => requests.some((url) => url.includes('/embed/CCmTY0PKGDs')), 5_000),
+      JSON.stringify(requests),
+    );
+    await ctx.close();
+  }
 }
 
 await browser.close();
