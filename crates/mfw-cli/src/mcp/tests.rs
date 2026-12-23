@@ -242,6 +242,10 @@ fn describe_gives_the_exact_fields_and_the_guide() {
     );
     let scaffold = ask(json!({"tool": "scaffold"})).unwrap();
     assert_eq!(scaffold["actions"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        ask(json!({"tool": "scaffold", "action": null})).unwrap(),
+        scaffold
+    );
     let guide = scaffold["guide"].as_str().unwrap();
     assert!(guide.contains("\\interactive"), "{guide}");
     assert!(ask(json!({"tool": "nope"})).unwrap_err().contains("paper"));

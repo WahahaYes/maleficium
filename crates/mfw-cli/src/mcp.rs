@@ -516,10 +516,10 @@ fn group(tool: &str) -> Option<&'static Group> {
     GROUPS.iter().find(|g| g.tool == tool)
 }
 
-/// Takes the string `name` out of `args`.
+/// Takes the string `name` out of `args`; null counts as absent.
 fn take(args: &mut JsonObject, name: &str) -> Result<Option<String>, String> {
     match args.remove(name) {
-        None => Ok(None),
+        None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
         Some(other) => Err(format!("{name} is a string, not {other}")),
     }
