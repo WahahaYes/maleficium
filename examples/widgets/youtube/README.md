@@ -9,7 +9,7 @@ A YouTube video behind its thumbnail. Nothing loads from YouTube until a reader 
 
 ## What to change
 
-- **The video:** `data-video` in `index.html` is the id at the end of the video's address. Change the link and the text below it too: a reader who cannot play the video here follows the link.
+- **The video:** `data-video` in `index.html` is the id at the end of the video's address. Change the `<title>`, which names the player, and the link and the text below it too: a reader who cannot play the video here follows the link.
 - **The thumbnail:** `thumbnail.jpg`, 16 by 9, and its `alt` in `index.html`.
 - **The option `start`** is the time to play from, in seconds.
 

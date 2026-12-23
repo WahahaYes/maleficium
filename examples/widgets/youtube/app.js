@@ -17,7 +17,7 @@ player.addEventListener('click', () => {
   // This page on its own: put the player in the thumbnail's place.
   const frame = document.createElement('iframe');
   frame.src = url;
-  frame.title = 'Perpetual Ocean';
+  frame.title = document.title;
   frame.allow = 'autoplay; encrypted-media; picture-in-picture';
   frame.allowFullscreen = true;
   player.replaceWith(frame);
