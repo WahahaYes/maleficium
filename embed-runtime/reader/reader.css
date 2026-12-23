@@ -549,6 +549,14 @@ body.m-reader {
   height: auto;
   padding: 0.6em;
   color: #000;
+  line-height: 1.2;
+}
+/* Its text is centred on the height TeX gave it, with room for a wider font. */
+.m-reader :where(main) .ltx_foreignobject_container {
+  display: flex;
+  align-items: center;
+  width: calc(1.2 * var(--ltx-fo-width));
+  height: 100%;
 }
 .m-reader :where(main) figure .ltx_picture {
   display: block;
