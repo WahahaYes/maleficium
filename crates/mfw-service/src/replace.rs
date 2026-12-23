@@ -1,12 +1,14 @@
 //! Replace across a project: preview a plan, apply it by token, undo it as
 //! one history batch. Apply refuses the whole plan when any file it covers
-//! has changed since the preview or would grow past what history keeps.
+//! has changed since the preview, takes no writes or would grow past what
+//! history keeps.
 //! Before anything is written, every file's
 //! prior content goes into one history batch, so one undo restores them all.
 
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
+use std::io::Read;
 use std::sync::Mutex;
 
 use maleficium_events::BatchFile;
@@ -116,35 +118,52 @@ pub fn apply(
             .map(|f| f.file.rel.to_string())
             .collect()
     })?;
-    if !stale.is_empty() {
-        return Err(format!(
-            "changed since the preview, nothing replaced: {}",
-            stale.join(", ")
-        ));
-    }
+    unchanged(&stale)?;
     // The undo keeps the text it replaces, so history must take the new text too.
     for f in &held.files {
         super::history::check_keepable(f.file.rel.as_str(), f.after.len())
             .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
+    // The index can lag behind the disk, and holds an unsaved buffer's text.
+    let mut targets = Vec::new();
+    let mut stale = Vec::new();
+    for f in held
+        .files
+        .iter()
+        .filter(|f| !keep_open.contains(&f.file.rel))
+    {
+        let abs = super::fs::resolve_in(cx, root_id, f.file.rel.as_str())?;
+        let mut disk = Vec::new();
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&abs)
+            .and_then(|mut file| file.read_to_end(&mut disk))
+            .map_err(|e| format!("nothing replaced, cannot write {}: {e}", f.file.rel))?;
+        if disk != f.before.as_bytes() {
+            stale.push(f.file.rel.to_string());
+        }
+        targets.push((f, abs));
+    }
+    unchanged(&stale)?;
     let prior: Vec<(String, Vec<u8>)> = held
         .files
         .iter()
         .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
     let batch = super::history::record_batch(cx, root_id, &prior)?;
+    let edits = held
+        .files
+        .iter()
+        .filter(|f| keep_open.contains(&f.file.rel))
+        .map(|f| BufferEdit {
+            rel: f.file.rel.clone(),
+            text: f.after.clone(),
+        })
+        .collect();
     let mut written = Vec::new();
-    let mut edits = Vec::new();
-    for f in &held.files {
-        if keep_open.contains(&f.file.rel) {
-            edits.push(BufferEdit {
-                rel: f.file.rel.clone(),
-                text: f.after.clone(),
-            });
-            continue;
-        }
-        let abs = super::fs::resolve_in(cx, root_id, f.file.rel.as_str())?;
-        std::fs::write(&abs, &f.after)
+    for (f, abs) in targets {
+        super::fs::write_whole(&abs, f.after.as_bytes())
             .map_err(|e| format!("write failed: {}: {}", f.file.rel, e))?;
         super::watch::mark_written(cx, &abs, f.after.as_bytes());
         written.push(f.file.rel.clone());
@@ -156,6 +175,17 @@ pub fn apply(
         edits,
         replacements: held.replacements,
     })
+}
+
+/// Refuses a plan whose files in `stale` do not hold the text it was made from.
+fn unchanged(stale: &[String]) -> Result<(), String> {
+    if stale.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "changed since the preview or unsaved in an editor, nothing replaced: {}",
+        stale.join(", ")
+    ))
 }
 
 /// What undoing a replace did.
@@ -321,6 +351,42 @@ mod tests {
         assert_eq!(read(&dir, "a.tex"), "x");
         assert_eq!(read(&dir, "b.tex"), grows);
         assert!(apply(cx, &id, "r-unknown", &[]).is_err());
+
+        // The disk decides, not the index: an outside edit the watcher has
+        // not reported yet is kept, and so is a saved text under an unsaved
+        // buffer the caller did not say it holds.
+        std::fs::write(dir.join("b.tex"), "x").unwrap();
+        super::super::index::open(cx, &id).unwrap();
+        super::super::index::set_watched(cx, &id, true).unwrap();
+        let refused = |change: &dyn Fn(), kept: &str| {
+            let p = preview(cx, &id, &q("x"), "y", None).unwrap();
+            assert_eq!(p.files.len(), 2);
+            change();
+            let e = apply(cx, &id, &p.token, &[]).unwrap_err();
+            assert!(e.contains("b.tex") && !e.contains("a.tex"), "{e}");
+            assert_eq!(read(&dir, "a.tex"), "x");
+            assert_eq!(read(&dir, "b.tex"), kept);
+        };
+        let edit = || std::fs::write(dir.join("b.tex"), "x outside").unwrap();
+        refused(&edit, "x outside");
+        super::super::index::touch(cx, &id, &["b.tex"]).unwrap();
+        let b = Utf8UnixPath::new("b.tex");
+        super::super::index::overlay(cx, &id, b, Some("x unsaved".into())).unwrap();
+        refused(&|| (), "x outside");
+        super::super::index::overlay(cx, &id, b, None).unwrap();
+        // So is a file that takes no writes, before the others are written.
+        // (Root writes it anyway.)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let abs = dir.join("b.tex");
+            let mode = |m| std::fs::set_permissions(&abs, PermissionsExt::from_mode(m)).unwrap();
+            mode(0o400);
+            if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
+                refused(&|| (), "x outside");
+            }
+            mode(0o600);
+        }
     }
 
     #[test]
