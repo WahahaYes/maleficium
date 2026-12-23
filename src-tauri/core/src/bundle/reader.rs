@@ -312,13 +312,18 @@ mod tests {
     #[test]
     fn a_widget_frame_has_no_origin_and_may_not_move_the_page() {
         let tokens = "'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals'";
-        // The guard frames a widget opened on its own the same way.
+        // The guard frames a widget opened on its own as an export does.
         let guard = fold::widget_document("");
-        assert!(guard.contains(&format!("sandbox=\"{}\"", tokens.trim_matches('\''))));
+        assert!(guard.contains(&format!(
+            "sandbox=\"{} allow-pointer-lock\"",
+            tokens.trim_matches('\'')
+        )));
         for folder in [false, true] {
             let h = page(folder);
             assert_eq!(h.matches(tokens).count(), 1);
-            assert!(h.contains("f.setAttribute('sandbox', SANDBOX);"));
+            assert!(h.contains(
+                "f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');"
+            ));
         }
         let h = page(false);
         let (markup, _) = h.split_once("<script>").unwrap();
@@ -438,11 +443,11 @@ mod tests {
 
     #[test]
     fn each_page_has_the_policy_its_widgets_may_inherit() {
-        // A folder's widgets are documents of their own, which may leave for
-        // any https address.
+        // A folder's widgets are documents of their own, which may frame any
+        // https page and save a `data:` or `blob:` file.
         let folder = page(true);
         assert_eq!(fold::policy_of(&folder), fold::FOLDER_READER_POLICY);
-        assert!(folder.contains("frame-src 'self' https:;"));
+        assert!(folder.contains("frame-src 'self' https: data: blob:;"));
         // A single file's inherit the page's, so it has none.
         assert!(!page(false).contains("http-equiv"));
         // The Article tab's is the offline one in either profile: no host, and
