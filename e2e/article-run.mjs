@@ -218,7 +218,8 @@ const proofsOf = (page) =>
 
 // ---- a drawing ----
 // A TikZ drawing shows with its text, on the paper's colour in dark mode too,
-// and shrinks to a narrow page.
+// and shrinks to a narrow page. One in a line of text or a caption keeps its
+// place there, in the text's colour.
 {
   const { ctx, page } = await open('', {
     colorScheme: 'dark',
@@ -245,6 +246,29 @@ const proofsOf = (page) =>
       d.page <= 400 &&
       d.ground === 'rgb(255, 255, 255)',
     JSON.stringify(d),
+  );
+  const marks = await page.evaluate(() =>
+    [...document.querySelectorAll('.ltx_p svg.ltx_picture, figcaption svg.ltx_picture')].map(
+      (svg) => {
+        const text = svg.closest('.ltx_inline-block').previousSibling;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const line = [...range.getClientRects()].at(-1);
+        const box = svg.getBoundingClientRect();
+        const style = getComputedStyle(svg);
+        const ink = getComputedStyle(svg.querySelector('path')).stroke;
+        return {
+          off: Math.abs((box.top + box.bottom - line.top - line.bottom) / 2),
+          plain: style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)',
+          ink: ink === getComputedStyle(text.parentElement).color,
+        };
+      },
+    ),
+  );
+  check(
+    'a drawing in a line of text or a caption is part of the line',
+    marks.length === 2 && marks.every((m) => m.off < 4 && m.plain && m.ink),
+    JSON.stringify(marks),
   );
   await ctx.close();
 }

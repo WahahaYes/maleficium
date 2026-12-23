@@ -301,6 +301,12 @@ fn post_process(
         }
     }
 
+    // The last first: a drawing moved into its paragraph takes the ones before
+    // it along.
+    for drawing in doc.select("article.ltx_document svg").nodes().iter().rev() {
+        place_drawing(drawing);
+    }
+
     // A proof's closing mark is amsthm's qed symbol (U+220E), which renders
     // as a solid box in fonts without the glyph: draw the box in CSS
     // instead, so the mark reads in every browser.
@@ -444,6 +450,64 @@ fn ltx_background(style: &str) -> Option<String> {
         let (k, v) = d.split_once(':')?;
         (k.trim() == "--ltx-bg-color").then(|| v.trim().to_string())
     })
+}
+
+/// Fits a TikZ drawing to the page. The colour it has where the author gave
+/// none (its ink) becomes the text's, and one that starts a paragraph joins
+/// the text, which latexml puts after it. Two keep their ink: one that stands
+/// alone, marked `m-drawing` to sit on the paper's colour, and one that fills
+/// a shape with a colour, on which the ink may lie.
+fn place_drawing(drawing: &dom_query::NodeRef) {
+    const PAINTS: [&str; 2] = ["fill", "stroke"];
+    let ink = drawing
+        .attr("color")
+        .map_or_else(|| "#000000".to_string(), |c| c.to_string());
+    let (mut has_ink, mut has_fill) = (false, false);
+    for part in drawing.descendants() {
+        for paint in PAINTS {
+            if part.attr(paint).is_some_and(|colour| *colour == *ink) {
+                part.set_attr(paint, "currentColor");
+            }
+        }
+        if !part.has_name("path") && !part.has_name("foreignObject") {
+            continue;
+        }
+        let Some(group) = part
+            .ancestors(None)
+            .into_iter()
+            .find(|g| PAINTS.iter().any(|paint| g.has_attr(paint)))
+        else {
+            continue;
+        };
+        let inked = |paint| group.attr(paint).is_some_and(|c| &*c == "currentColor");
+        has_ink |= inked("fill") || inked("stroke");
+        let hollow = part.attr("style").is_some_and(|s| s.contains("fill:none"));
+        has_fill |= part.has_name("path") && !hollow && group.has_attr("fill") && !inked("fill");
+    }
+    drawing.remove_attr("color");
+
+    let holder = drawing.parent().filter(|p| p.has_class("ltx_inline-block"));
+    let mut alone = holder.and_then(|h| h.parent()).is_some_and(|block| {
+        block.has_name("figure") || block.has_class("ltx_para") || block.has_class("ltx_flex_cell")
+    });
+    let text = holder
+        .and_then(|h| h.next_element_sibling())
+        .filter(|p| p.has_class("ltx_p"));
+    if let (Some(holder), Some(text)) = (holder, text)
+        && alone
+        && !drawing.has_class("ltx_centering")
+    {
+        alone = false;
+        text.prepend_html(" ");
+        text.prepend_child(&holder);
+    }
+    if alone && has_ink {
+        drawing.add_class("m-drawing");
+    }
+    if (alone && has_ink) || has_fill {
+        let style = drawing.attr("style").unwrap_or_default();
+        drawing.set_attr("style", &format!("color:{ink};{style}"));
+    }
 }
 
 /// Replace a proof-final U+220E with a CSS-drawn end mark (`m-qed` in the
