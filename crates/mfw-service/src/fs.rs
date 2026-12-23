@@ -421,7 +421,7 @@ pub(crate) fn write_over(
             .write(true)
             .create_new(old.is_none())
             .open(&abs)
-            .map_err(|e| format!("write failed: {rel}: {e}; nothing was written"))?;
+            .map_err(|e| format!("write failed, nothing was written: {rel}: {e}"))?;
         let written = file.set_len(0).and_then(|()| file.write_all(new));
         drop(file);
         if let Err(e) = written {
@@ -434,7 +434,7 @@ pub(crate) fn write_over(
                 Some(_) if kept => "its text is in history",
                 Some(_) => "its old text is gone",
             };
-            return Err(format!("write failed: {rel}: {e}; {state}"));
+            return Err(format!("write failed, {state}: {rel}: {e}"));
         }
     }
     super::watch::mark_written(cx, &abs, new);
@@ -1108,8 +1108,7 @@ mod tests {
             let before = kept();
             if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
                 let err = save(cx, &id, path("a.tex"), b"x", Some(b"outside")).unwrap_err();
-                assert!(err.starts_with("write failed: a.tex: "), "{err}");
-                assert!(err.ends_with("nothing was written"), "{err}");
+                assert!(err.starts_with("write failed, nothing was written: a.tex: "));
                 assert_eq!(std::fs::read(&abs).unwrap(), b"outside");
                 assert_eq!(kept(), before + 1);
                 assert!(save(cx, &id, path("a.tex"), b"outside", Some(b"outside")).is_ok());

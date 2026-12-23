@@ -49,7 +49,7 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     std::fs::write(root.join("s.txt"), &old).unwrap();
     cap(100_000);
     let e = fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap_err();
-    assert!(e.ends_with("it holds its old text"), "{e}");
+    assert!(e.contains("it holds its old text: s.txt"), "{e}");
     assert_eq!(read("s.txt"), old);
     assert_eq!(revisions("s.txt"), [old.as_slice()]);
     // One that made the file leaves none.
@@ -61,7 +61,7 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     std::fs::write(root.join("g.txt"), &big).unwrap();
     cap(100_000);
     let e = fs::save(cx, &id, rel("g.txt"), &new, Some(&big)).unwrap_err();
-    assert!(e.ends_with("its old text is gone"), "{e}");
+    assert!(e.contains("its old text is gone: g.txt"), "{e}");
     cap(libc::RLIM_INFINITY);
     fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap();
     cap(100_000);
@@ -82,8 +82,8 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     };
     let e = replace();
     assert!(
-        e.contains("b.tex")
-            && e.ends_with("it holds its old text; the files before it are put back"),
+        e.contains("it holds its old text: b.tex")
+            && e.ends_with("; the files before it are put back"),
         "{e}"
     );
     assert_eq!(read("a.tex"), b"x");
@@ -104,8 +104,8 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     let e = replace();
     cap(libc::RLIM_INFINITY);
     assert!(
-        e.contains("b.tex")
-            && e.ends_with("its text is in history; the files before it are put back"),
+        e.contains("its text is in history: b.tex")
+            && e.ends_with("; the files before it are put back"),
         "{e}"
     );
     assert_eq!(read("a.tex"), b"x");
