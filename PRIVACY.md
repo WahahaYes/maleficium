@@ -27,8 +27,8 @@ A paper's widgets are code its author wrote. In the app's Article tab they have 
 ## The MCP server
 
 - It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
-- It works only inside the project folders its agent grants for the session, and refuses paths that escape them.
-- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and adding `maleficium-interactive.sty` beside a main file that lacks it. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project.
+- Its file, search and replace calls work only inside the project folders its agent grants for the session, and refuse paths that leave them. A compile or a conversion reads whatever files the paper names, wherever they are.
+- Inside a project it writes only through its own tools: replace (previewed, with one-step undo), trash with restore, and adding `maleficium-interactive.sty` beside a main file that lacks it. Its other writes go outside your projects: new projects from templates, and exports to a destination outside the project, each where the agent says.
 - Every tool call is appended to the same event log, marked as the agent's, so the log shows what the agent did.
 
 Questions about this policy: open an issue on the Maleficium repository.

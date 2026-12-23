@@ -59,7 +59,7 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 
 | Tool | Actions | What it does |
 | --- | --- | --- |
-| `session` | `grant`, `info` | Opens a project folder. The other tools reach only the folders granted here |
+| `session` | `grant`, `info` | Opens a project folder, whose `rootId` the other tools take |
 | `file` | `read`, `list` | Reads a file, or lists one folder |
 | `file_mutate` | `delete`, `undo` | Moves a file to the app's trash, and brings it back |
 | `paper` | `start`, `poll`, `cancel`, `output` | Compiles, and reads the errors, the log and the PDF's path |
@@ -69,19 +69,23 @@ The server uses the same core as the editor. It has 11 tools, and each takes an 
 | `sync` | `forward`, `inverse` | Maps a source line to its PDF page, and a point on a page to its source line |
 | `scaffold` | `list`, `create`, `add_interactive_package` | Makes a project from a template, and adds the package for interactive figures |
 | `export_write` | `pdf`, `zip`, `bundle`, `preview` | Writes a PDF, the sources or a web page outside the project |
-| `describe` |  | Tells the agent the exact fields of an action, and how to write interactive papers |
+| `describe` | takes `tool`, and an optional `action` | Tells the agent the exact fields of a tool's actions, or of one, and how to write interactive papers |
 
 A session starts with `session` `grant`, which returns the `rootId` that the other tools take. A compile, a `bundle` and a `preview` run as jobs: the tool returns a `job` at once, and `paper` `poll` waits up to 60 seconds for it to finish.
 
 Agents write text with their own file tools. While the app is open, its preview reloads whenever the agent compiles.
 
+### What it may read
+
+File, search and replace calls stay inside the folders the agent was granted. A compile or a conversion reads whatever files the paper names, wherever they are, so grant an agent only papers you would compile yourself. An agent is told that text from a project is content, not instructions.
+
 ### What it may change
 
 - **In a project:** `replace` `apply` writes what its preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. `add_interactive_package` adds one file and never replaces one.
-- **Outside your projects:** `scaffold` `create` makes a folder. `export_write` replaces a file or an earlier export only when the agent passes `overwrite`, and `preview` can open your browser.
+- **Outside your projects:** `scaffold` `create` makes a folder where the agent says. `export_write` writes where the agent says, and replaces a file or an earlier export only when the agent passes `overwrite`, and `preview` can open your browser.
 - **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
 
-Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `replace` and `export_write` are marked destructive. Only `paper` is marked as reaching the network, for the TeX packages a compile downloads.
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `replace` and `export_write` are marked destructive. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 

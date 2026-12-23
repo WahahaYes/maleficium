@@ -36,16 +36,16 @@
 - **A site can set an exported paper in its own pages.** The reader page promises one `</main>` as well as `<main>`, both directly inside `<body>`, so a host can add a masthead before the paper and a footer after it, and the reader's styles stay inside `<main>` and its own `m-` elements, so they leave that chrome alone. The host sets `<main>`'s width and padding, and the paper lays itself out in that width: the contents list moves beside the text when `<main>`, not the window, has room for it. The "Made with Maleficium" line now ends `<main>`, above anything a host adds after it. A host with its own light and dark control sets `data-m-mode` on `<html>`; the reader follows it and hides its own mode button. See [Hosting a bundle](docs/INTERACTIVE-PAPERS.md#hosting-a-bundle).
 - **The MCP server has 11 tools, and every field is camelCase.** `rootId`, `mainRel` and `waitMs` take the place of `root_id`, `main_rel` and `wait_ms`, in what a tool takes and in what it returns. The old names are gone, with no aliases. Unless named here, an action keeps its name:
   - `session` `grant` takes `path` and returns the project's `rootId`; an agent no longer picks the id. `info` lists every granted project.
-  - `paper` `start` returns `job`, `mainRel`, `joined`, `prechecks` and `unsaved`. `poll` and `cancel` take `job`, and `poll` takes `tail` and `waitMs`.
+  - `paper` `start` returns `job`, `mainRel`, `joined`, `prechecks` and `unsaved`. `prechecks` is the list of findings alone: `bundleChecked` and `fontsChecked` are gone. `poll` and `cancel` take `job`, and `poll` takes `tail` and `waitMs`.
   - `paper` `poll` returns `outcome`: null while the job runs, then its `status`, `message` and, for a compile, `missing`, `diagnostics` and `pdfPath`, or for an export `exported`.
-  - `paper` `output` returns the last compile's `diagnostics`, `stamp`, `fresh` and `pdfPath`, and the end of the log with `logTail`. It takes the place of `paper` `diagnostics` and `log` and of the `export_read` tool. `prechecks` come with `start`.
+  - `paper` `output` returns the last compile's `diagnostics`, `stamp`, `fresh` and `pdfPath`, the end of the log with `logTail`, and in `last` how that compile ended. The diagnostics stop at 100, and their `max` is gone. It takes the place of `paper` `diagnostics` and `log` and of the `export_read` tool. `prechecks` come with `start`.
   - `sync_view` is `sync`. `forward` takes `texRel`, and `inverse` needs `x` and `y`.
   - `search` and `replace` take a `query` that holds `pattern`, `regex`, `caseSensitive` and `wholeWord`. `find_files` takes `name`.
-  - `structure` `definition` takes a position, `rel` with `line` and `col`, and no `kind` and `key`. With `text`, it and `outline` read that text in place of the file's.
+  - `structure` `definition` takes a position, `rel` with `line` and `col`, and no `kind` and `key`. With `text`, it and `outline` read that text in place of the file's. It returns `ref` and `definitions` themselves, with no `lookup` around them.
   - `replace` `undo` lists in `skipped` each file it left alone, with the reason.
   - `scaffold` `create` takes `parent`, and returns `root` and `main`.
   - `export_write` `preview` takes `open`, true to show the page in the browser, in place of the `open` action.
-  - `describe` takes `tool`, and returns each action's hint and exact fields.
+  - `describe` takes `tool`, and returns each action's hint and exact fields, with no examples. Its `action` is optional.
   - A result that is a list, a text or nothing comes as `result`. Tools declare no output schema.
 - **An export replaces nothing unless it is told to.** `export_write` `pdf`, `zip` and `bundle` are refused where a file or an earlier export already is, unless `overwrite` is true. An export from the app's dialogs, or with `export` on the command line, replaces.
 - **A search returns 1000 matches at most.** An agent that names no `max` gets 100, a larger one counts as 1000, and `truncated` tells how many more there are.
