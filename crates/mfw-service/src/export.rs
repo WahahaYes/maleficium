@@ -24,8 +24,9 @@ pub struct Exported {
     pub files: Vec<Utf8UnixPathBuf>,
 }
 
-/// An absolute destination whose directory exists, outside the root. The
-/// destination itself may not exist yet, so its parent is canonicalized.
+/// An absolute destination whose directory exists, outside the root, and that
+/// is not a link, which a write would follow. The destination itself may not
+/// exist yet, so its parent is canonicalized.
 pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
     let d = Path::new(dest);
     if !d.is_absolute() {
@@ -48,6 +49,12 @@ pub(crate) fn destination(root: &Path, dest: &str) -> Result<PathBuf, String> {
     if out.starts_with(root) {
         return Err(String::from(
             "export destination is inside the project: choose a folder outside it",
+        ));
+    }
+    if out.is_symlink() {
+        return Err(format!(
+            "export destination is a symlink: {}",
+            out.display()
         ));
     }
     Ok(out)
@@ -251,6 +258,16 @@ mod tests {
                 .contains("inside the project")
         );
         assert!(export_zip(cx, &id, "relative.zip").is_err());
+        // A link there is not written through, into the project or elsewhere.
+        #[cfg(unix)]
+        {
+            let link = crate::test_scratch::dir("export-link.zip");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
+            let e = export_zip(cx, &id, &link.to_string_lossy()).unwrap_err();
+            assert!(e.contains("is a symlink"), "{e}");
+            assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
+        }
         let _ = std::fs::remove_file(out);
     }
 

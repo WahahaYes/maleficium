@@ -118,13 +118,6 @@ fn utf16_len(s: &str) -> u32 {
     u32::try_from(s.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
-fn floor_boundary(s: &str, mut i: usize) -> usize {
-    while !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
 /// Line starts (byte offsets) of `text`.
 pub fn line_starts(text: &str) -> Vec<usize> {
     std::iter::once(0)
@@ -162,16 +155,19 @@ pub fn hit_parts<'a>(
     )
 }
 
+/// The byte range of `line` a preview shows: all of it, or on a long line at
+/// most `PREVIEW_MAX` bytes around the match that starts at `ms`.
+pub fn preview_range(line: &str, ms: usize) -> (usize, usize) {
+    if line.len() <= PREVIEW_MAX {
+        return (0, line.len());
+    }
+    let from = line.floor_char_boundary(ms.saturating_sub(PREVIEW_MAX / 3));
+    (from, line.floor_char_boundary(from + PREVIEW_MAX))
+}
+
 fn hit_at(text: &str, starts: &[usize], m: (usize, usize)) -> Hit {
     let (line_no, col, len, line, ms, _) = hit_parts(text, starts, m);
-    // Clip long lines to a window around the match.
-    let (from, to) = if line.len() <= PREVIEW_MAX {
-        (0, line.len())
-    } else {
-        let from = floor_boundary(line, ms.saturating_sub(PREVIEW_MAX / 3));
-        let to = floor_boundary(line, (from + PREVIEW_MAX).min(line.len()));
-        (from, to.max(from))
-    };
+    let (from, to) = preview_range(line, ms);
     Hit {
         line: line_no,
         col,

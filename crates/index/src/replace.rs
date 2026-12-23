@@ -7,19 +7,26 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::search::{Query, compile, hit_parts, line_starts, matches, ordered};
+use crate::search::{
+    PREVIEW_MAX, Query, compile, hit_parts, line_starts, matches, ordered, preview_range,
+};
 use crate::{ProjectIndex, Source};
 
-/// One replacement as the preview shows it: the line before and after.
+/// One replacement as the preview shows it: the match in its line, and what
+/// comes in its place. The line around the match and the new text are each
+/// capped at `PREVIEW_MAX` bytes; an ellipsis ends an `old` or `new` cut short.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceHunk {
     pub line: u32,
-    /// UTF-16 column and length of the match on the line before.
+    /// UTF-16 column of the match on its line.
     pub col: u32,
-    pub len: u32,
-    pub before: String,
-    pub after: String,
+    /// The line before the match.
+    pub pre: String,
+    pub old: String,
+    pub new: String,
+    /// The line after the match.
+    pub post: String,
 }
 
 /// What replacing would do to one file.
@@ -108,6 +115,13 @@ fn expanded(
     out
 }
 
+/// `text`, or its first `max` bytes and an ellipsis.
+fn clipped(text: &str, max: usize) -> String {
+    let shown = &text[..text.floor_char_boundary(max)];
+    let end = if shown.len() < text.len() { "…" } else { "" };
+    format!("{shown}{end}")
+}
+
 /// Plan replacing every match of `q` with `replacement`, in search order.
 /// Also returns how many hunks were left out of the preview.
 pub fn plan(
@@ -137,17 +151,15 @@ pub fn plan(
             after.push_str(&r);
             last = e;
             if shown < PREVIEW_HUNKS_MAX {
-                let (line, col, len, line_text, ms, me) = hit_parts(text, &starts, (s, e));
-                let mut changed = String::with_capacity(line_text.len() + r.len());
-                changed.push_str(&line_text[..ms]);
-                changed.push_str(&r);
-                changed.push_str(&line_text[me..]);
+                let (line, col, _, line_text, ms, me) = hit_parts(text, &starts, (s, e));
+                let (from, to) = preview_range(line_text, ms);
                 hunks.push(ReplaceHunk {
                     line,
                     col,
-                    len,
-                    before: line_text.to_string(),
-                    after: changed,
+                    pre: line_text[from..ms].to_string(),
+                    old: clipped(&line_text[ms..me], to - ms),
+                    new: clipped(&r, PREVIEW_MAX),
+                    post: line_text[me.min(to)..to].to_string(),
                 });
                 shown += 1;
             } else {
@@ -216,9 +228,10 @@ mod tests {
         assert_eq!(got, [("a.tex", "bar bar\nfood\n", 2), ("c.tex", "bar", 1)]);
         let h = &p[0].file.hunks[1];
         assert_eq!(
-            (h.line, h.col, h.before.as_str(), h.after.as_str()),
-            (1, 4, "Foo foo", "Foo bar")
+            (h.line, h.col, h.pre.as_str(), h.old.as_str()),
+            (1, 4, "Foo ", "foo")
         );
+        assert_eq!((h.new.as_str(), h.post.as_str()), ("bar", ""));
         assert_eq!(p[0].before, "Foo foo\nfood\n");
     }
 

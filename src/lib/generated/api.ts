@@ -297,7 +297,7 @@ export type FileStatParams = { rootId: string, rel: Rel, };
 export type FileSaveParams = { rootId: string, rel: Rel, text: string, 
 /**
  * The text the caller last read: the save is refused when the disk
- * holds something else.
+ * holds something else. Without it the save only creates a file.
  */
 base: string | null, };
 
