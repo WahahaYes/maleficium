@@ -205,6 +205,32 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("no compiled output"), "{}", err);
+
+        let out = crate::outputs_of(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        std::fs::create_dir_all(&out.outdir).unwrap();
+        std::fs::write(out.outdir.join(&out.pdf_name), "%PDF").unwrap();
+        let mut bads = crate::test_scratch::escapes();
+        bads.push("missing.tex");
+        #[cfg(unix)]
+        {
+            let outside = crate::test_scratch::dir("sync-query-outside.tex");
+            std::fs::write(&outside, "x").unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("link.tex")).unwrap();
+            bads.push("link.tex");
+        }
+        let ask = |rel| {
+            forward(
+                cx,
+                &id,
+                Utf8UnixPath::new("main.tex"),
+                Utf8UnixPath::new(rel),
+                1,
+            )
+        };
+        let no_engine = ask("main.tex").unwrap_err();
+        for bad in bads {
+            assert_ne!(ask(bad).unwrap_err(), no_engine, "{bad} reached the engine");
+        }
     }
 
     #[test]
