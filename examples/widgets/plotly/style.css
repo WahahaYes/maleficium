@@ -66,6 +66,33 @@ button[aria-pressed='true'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, var(--bg));
 }
+/* The widths leave room for the longest month and value, so nothing moves as they change. */
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 20px;
+  margin: 12px 4px 4px;
+  font-variant-numeric: tabular-nums;
+}
+.key b {
+  display: inline-block;
+  min-width: 5em;
+}
+#month {
+  min-width: 8.5em;
+}
+@media (max-width: 500px) {
+  #month {
+    width: 100%;
+  }
+}
+.key i {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
 #view {
-  height: 340px;
+  height: 312px;
 }

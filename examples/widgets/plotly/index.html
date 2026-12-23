@@ -13,6 +13,14 @@
       <button type="button" data-years="20">Last 20</button>
       <button type="button" data-years="5">Last 5</button>
     </div>
+    <!-- The chart's key. Each entry is a column of the data, drawn in its mark's colour. -->
+    <p class="key">
+      <b id="month"></b>
+      <span data-column="average"><i style="background: var(--blue)"></i>Monthly mean <b></b></span>
+      <span data-column="trend"
+        ><i style="background: var(--orange)"></i>Seasonal cycle removed <b></b
+      ></span>
+    </p>
     <div id="view"></div>
     <script src="vendor/plotly-basic.min.js"></script>
     <script src="app.js"></script>

@@ -1,5 +1,6 @@
 const options = new URLSearchParams(location.hash.slice(1));
 const buttons = [...document.querySelectorAll('[data-years]')];
+const keys = [...document.querySelectorAll('[data-column]')];
 const touch = matchMedia('(pointer: coarse)').matches;
 let pressed = buttons.find((button) => button.dataset.years === options.get('years')) ?? buttons[0];
 let rows = [];
@@ -10,26 +11,35 @@ function color(name) {
   return getComputedStyle(document.body).outlineColor;
 }
 
+// Writes a row's month and values above the chart.
+function show(row) {
+  const month = { month: 'long', year: 'numeric', timeZone: 'UTC' };
+  document.getElementById('month').textContent = new Date(row.month).toLocaleDateString(
+    'en',
+    month,
+  );
+  for (const key of keys) {
+    const value = row[key.dataset.column];
+    key.querySelector('b').textContent = isNaN(value) ? 'no value' : `${value.toFixed(1)} ppm`;
+  }
+}
+
 // The chart, in Plotly's own language: https://plotly.com/javascript/reference/
 function draw() {
   const start = new Date(rows.at(-1).month);
   start.setUTCFullYear(start.getUTCFullYear() - pressed.dataset.years);
   const shown = rows.filter((row) => new Date(row.month) > start);
   const values = shown.map((row) => row.average).filter(Number.isFinite);
-  const line = (name, column, width, ink) => ({
-    name,
+  const lines = keys.map((key) => ({
     x: rows.map((row) => row.month),
-    y: rows.map((row) => row[column]),
-    line: { color: color(ink), width },
-    hovertemplate: '%{y:.1f} ppm',
-  });
+    y: rows.map((row) => row[key.dataset.column]),
+    line: { color: getComputedStyle(key.querySelector('i')).backgroundColor, width: 2 },
+    hoverinfo: 'none', // show() writes the values
+  }));
   const axis = { gridcolor: color('--rule'), zeroline: false, automargin: true };
   Plotly.react(
     'view',
-    [
-      line('Monthly mean', 'average', 1.5, '--blue'),
-      line('Seasonal cycle removed', 'trend', 2, '--orange'),
-    ],
+    lines,
     {
       font: {
         family: getComputedStyle(document.body).fontFamily,
@@ -38,26 +48,20 @@ function draw() {
       },
       paper_bgcolor: color('--bg'),
       plot_bgcolor: color('--bg'),
-      margin: { l: 8, r: 8, t: 0, b: 8 },
-      legend: {
-        orientation: 'h',
-        x: 0,
-        y: 1.02,
-        yanchor: 'bottom',
-        itemclick: false,
-        itemdoubleclick: false,
-      },
-      hovermode: 'x unified',
-      hoverlabel: { bgcolor: color('--bg'), bordercolor: color('--rule') },
+      margin: { l: 8, r: 8, t: 8, b: 8 },
+      showlegend: false,
+      hovermode: 'x',
       // A finger scrolls the page, and a mouse drags to zoom.
       dragmode: touch ? false : 'zoom',
       xaxis: {
         ...axis,
         showgrid: false,
+        showspikes: true,
+        spikemode: 'across',
+        spikesnap: 'hovered data',
         spikecolor: color('--muted'),
         spikedash: 'solid',
         spikethickness: 1,
-        hoverformat: '%B %Y',
         range: [shown[0].month, shown.at(-1).month],
       },
       yaxis: {
@@ -88,8 +92,14 @@ fetch(document.getElementById('co2').href)
       return { month, average: parseFloat(average), trend: parseFloat(trend) };
     });
     draw();
+    show(rows.at(-1));
+    const view = document.getElementById('view');
+    const showPoint = ({ points }) => show(rows[points[0].pointIndex]);
+    view.on('plotly_hover', showPoint);
+    view.on('plotly_click', showPoint); // a tap, whose month stays
+    if (!touch) view.on('plotly_unhover', () => show(rows.at(-1)));
     // A double click undoes a zoom.
-    document.getElementById('view').on('plotly_doubleclick', draw);
+    view.on('plotly_doubleclick', draw);
   });
 // Draw again in the new colours when the light or dark mode changes.
 function redraw() {
