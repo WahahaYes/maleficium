@@ -396,8 +396,8 @@ keepOpen: Array<Rel>, };
 
 export type ReplaceUndoParams = { rootId: string, batch: string, 
 /**
- * Files open in the caller's buffers: their new text comes back
- * instead of being written.
+ * Files open in the caller's buffers: their prior text comes
+ * back instead of being written.
  */
 keepOpen: Array<Rel>, };
 

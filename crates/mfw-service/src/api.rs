@@ -159,8 +159,8 @@ params! {
     ReplaceUndoParams {
         root_id: String,
         batch: String,
-        /// Files open in the caller's buffers: their new text comes back
-        /// instead of being written.
+        /// Files open in the caller's buffers: their prior text comes
+        /// back instead of being written.
         #[serde(default)]
         keep_open: Vec<Rel>,
     },
