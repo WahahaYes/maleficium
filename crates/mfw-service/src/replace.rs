@@ -1,6 +1,7 @@
 //! Replace across a project: preview a plan, apply it by token, undo it as
 //! one history batch. Apply refuses the whole plan when any file it covers
-//! has changed since the preview. Before anything is written, every file's
+//! has changed since the preview or would grow past what history keeps.
+//! Before anything is written, every file's
 //! prior content goes into one history batch, so one undo restores them all.
 
 use crate::Core;
@@ -121,6 +122,11 @@ pub fn apply(
             stale.join(", ")
         ));
     }
+    // The undo keeps the text it replaces, so history must take the new text too.
+    for f in &held.files {
+        super::history::check_keepable(f.file.rel.as_str(), f.after.len())
+            .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
+    }
     let prior: Vec<(String, Vec<u8>)> = held
         .files
         .iter()
@@ -130,7 +136,7 @@ pub fn apply(
     let mut written = Vec::new();
     let mut edits = Vec::new();
     for f in &held.files {
-        if keep_open.iter().any(|k| k.as_str() == f.file.rel.as_str()) {
+        if keep_open.contains(&f.file.rel) {
             edits.push(BufferEdit {
                 rel: f.file.rel.clone(),
                 text: f.after.clone(),
@@ -160,6 +166,17 @@ pub struct ReplaceUndone {
     pub restored: Vec<BatchFile>,
     /// The prior text of the files the caller keeps open.
     pub edits: Vec<BufferEdit>,
+    /// The files left as they are.
+    pub skipped: Vec<ReplaceSkipped>,
+}
+
+/// A file a replace undo did not put back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceSkipped {
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
+    pub reason: String,
 }
 
 /// Undo a replace: every file of the batch as it was before, on disk or, for
@@ -247,6 +264,17 @@ mod tests {
         assert_eq!(read(&dir, "ch/b.tex"), "old\n");
         assert_eq!(read(&dir, "c.tex"), "keep");
 
+        // A file that has grown past what history keeps is not overwritten,
+        // and the undo says which one and why.
+        let big = "x".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
+        std::fs::write(dir.join("ch/b.tex"), &big).unwrap();
+        let undone = undo(cx, &id, &a.batch, &[]).unwrap();
+        assert_eq!(undone.restored.len(), 1);
+        assert_eq!(undone.skipped.len(), 1);
+        assert_eq!(undone.skipped[0].rel, "ch/b.tex");
+        assert!(undone.skipped[0].reason.contains("over 2 MB"));
+        assert_eq!(read(&dir, "ch/b.tex"), big);
+
         // A folder that became a link out of the project takes neither an
         // undo nor a restored revision; the batch's other files come back.
         #[cfg(unix)]
@@ -260,11 +288,14 @@ mod tests {
             std::fs::write(dir.join("a.tex"), "edited").unwrap();
             let undone = undo(cx, &id, &a.batch, &[]).unwrap();
             assert_eq!(undone.restored.len(), 1);
+            assert_eq!(undone.skipped.len(), 1);
+            assert_eq!(undone.skipped[0].rel, "ch/b.tex");
+            assert!(undone.skipped[0].reason.contains("outside project"));
             assert_eq!(read(&dir, "a.tex"), "old old\r\n");
             let b = Utf8UnixPath::new("ch/b.tex");
             let rev = &crate::history::list(cx, &id, b)[0].rev;
-            assert!(crate::history::get(cx, &id, b, rev).is_some());
-            assert!(crate::history::restore(cx, &id, b, rev).is_none());
+            assert!(crate::history::get(cx, &id, b, rev).is_ok());
+            assert!(crate::history::restore(cx, &id, b, rev).is_err());
             assert_eq!(read(&outside, "b.tex"), "outside");
         }
     }
@@ -278,6 +309,17 @@ mod tests {
         let e = apply(cx, &id, &p.token, &[]).unwrap_err();
         assert!(e.contains("b.tex"), "{e}");
         assert_eq!(read(&dir, "a.tex"), "x", "nothing replaced");
+
+        // So is one that would grow a file past what history keeps: its undo
+        // could not keep the new text.
+        let half = "y".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize / 2);
+        let grows = format!("{half}\nx");
+        std::fs::write(dir.join("b.tex"), &grows).unwrap();
+        let p = preview(cx, &id, &q("x"), &half, None).unwrap();
+        let e = apply(cx, &id, &p.token, &[]).unwrap_err();
+        assert!(e.contains("b.tex") && e.contains("over 2 MB"), "{e}");
+        assert_eq!(read(&dir, "a.tex"), "x");
+        assert_eq!(read(&dir, "b.tex"), grows);
         assert!(apply(cx, &id, "r-unknown", &[]).is_err());
     }
 
@@ -293,7 +335,9 @@ mod tests {
         )
         .unwrap();
         let p = preview(cx, &id, &q("x"), "y", None).unwrap();
-        let a = apply(cx, &id, &p.token, &["a.tex".into()]).unwrap();
+        // The same file however the caller spells it.
+        let open = [crate::fs::project_path("./a.tex").unwrap()];
+        let a = apply(cx, &id, &p.token, &open).unwrap();
         assert_eq!(a.written, ["b.tex"]);
         assert_eq!(
             a.edits,
@@ -304,7 +348,7 @@ mod tests {
         );
         assert_eq!(read(&dir, "a.tex"), "x on disk");
         // Undo hands the open file's prior text back and leaves its disk alone.
-        let undone = undo(cx, &id, &a.batch, &["a.tex".into()]).unwrap();
+        let undone = undo(cx, &id, &a.batch, &open).unwrap();
         assert_eq!(undone.restored.len(), 1);
         assert_eq!(read(&dir, "b.tex"), "x");
         assert_eq!(

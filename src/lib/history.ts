@@ -13,8 +13,9 @@ export interface HistoryStore {
   /** A file's revisions, newest first (none when history is unreadable), and
    *  what the project's history keeps. */
   list(projectId: string, relPath: string): Promise<FileRevisions>;
-  /** Write the revision back to disk (the replaced state is kept first). */
-  restoreRevision(projectId: string, relPath: string, rev: string): Promise<Uint8Array | null>;
+  /** Write the revision back to disk (the replaced state is kept first).
+   *  Rejects with the store's reason when it refuses. */
+  restoreRevision(projectId: string, relPath: string, rev: string): Promise<Uint8Array>;
 }
 
 let impl: HistoryStore | null = null;

@@ -502,12 +502,10 @@ fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String
 
 fn history_get(cx: &Core, p: HistoryGetParams) -> Result<Vec<u8>, String> {
     crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
-        .ok_or_else(|| "revision unavailable".to_string())
 }
 
 fn history_restore(cx: &Core, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
     crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
-        .ok_or_else(|| "revision unavailable".to_string())
 }
 
 fn index_open(cx: &Core, p: IndexOpenParams) -> Result<usize, String> {
@@ -615,6 +613,7 @@ pub fn typescript() -> String {
         Trashed::decl(&cfg),
         FileRevisions::decl(&cfg),
         ReplaceUndone::decl(&cfg),
+        crate::replace::ReplaceSkipped::decl(&cfg),
         TemplateInfo::decl(&cfg),
         TemplateList::decl(&cfg),
         Created::decl(&cfg),

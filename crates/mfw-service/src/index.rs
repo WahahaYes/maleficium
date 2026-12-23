@@ -179,16 +179,27 @@ impl Live {
         self.built = true;
     }
 
-    /// Re-read the given root-relative paths (files or directories).
+    /// Re-read the given root-relative paths (files or directories). A file is
+    /// held at its own path only: one reached through a link is read there,
+    /// and one outside the root is not read.
     fn touch(&mut self, root: &Path, rels: &[String]) {
         for rel in rels {
             if rel.is_empty() || hidden(rel) {
                 continue;
             }
-            match std::fs::symlink_metadata(root.join(rel)) {
+            let real = crate::fs::inside(root, Path::new(rel))
+                .ok()
+                .and_then(|abs| rel_of(root, &abs));
+            if real.as_ref() != Some(rel) {
+                self.forget_tree(rel);
+            }
+            let Some(real) = real.filter(|r| !hidden(r)) else {
+                continue;
+            };
+            match std::fs::symlink_metadata(root.join(&real)) {
                 Ok(m) if m.is_file() => {
-                    if self.stamps.get(rel) != Some(&stamp_of(&m)) {
-                        self.load(root, rel, &m);
+                    if self.stamps.get(&real) != Some(&stamp_of(&m)) {
+                        self.load(root, &real, &m);
                     }
                 }
                 Ok(m) if m.is_dir() => {
@@ -196,19 +207,23 @@ impl Live {
                     self.walk(root);
                     return;
                 }
-                _ => {
-                    self.forget(rel);
-                    let under: Vec<String> = self
-                        .stamps
-                        .keys()
-                        .filter(|k| k.starts_with(&format!("{}/", rel)))
-                        .cloned()
-                        .collect();
-                    for k in under {
-                        self.forget(&k);
-                    }
-                }
+                _ => self.forget_tree(&real),
             }
+        }
+    }
+
+    /// Drop `rel` and every file under it.
+    fn forget_tree(&mut self, rel: &str) {
+        self.forget(rel);
+        let under = format!("{rel}/");
+        let gone: Vec<String> = self
+            .stamps
+            .keys()
+            .filter(|k| k.starts_with(&under))
+            .cloned()
+            .collect();
+        for k in gone {
+            self.forget(&k);
         }
     }
 }
@@ -401,6 +416,29 @@ mod tests {
         std::fs::write(dir.join("e/f/g.tex"), "g").unwrap();
         touch(cx, &id, &["e".to_string()]).unwrap();
         assert_eq!(rels(cx, &id), ["a.tex", "e/f/g.tex"]);
+
+        // A link that leaves the project is never read, whether it was there
+        // from the start or took the place of a folder. One that stays inside
+        // refreshes the file it leads to.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = crate::test_scratch::dir("ix-watch-outside");
+            let _ = std::fs::remove_dir_all(&outside);
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("g.tex"), "secret").unwrap();
+            symlink(&outside, dir.join("link")).unwrap();
+            symlink("a.tex", dir.join("inner.tex")).unwrap();
+            std::fs::remove_dir_all(dir.join("e/f")).unwrap();
+            symlink(&outside, dir.join("e/f")).unwrap();
+            std::fs::write(dir.join("a.tex"), "changed again").unwrap();
+            touch(cx, &id, &["link/g.tex", "e/f/g.tex", "inner.tex"]).unwrap();
+            assert_eq!(rels(cx, &id), ["a.tex"]);
+            with(cx, &id, |l| {
+                assert_eq!(l.index.get("a.tex").unwrap().text, Some("changed again"))
+            })
+            .unwrap();
+        }
     }
 
     #[test]

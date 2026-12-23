@@ -237,20 +237,6 @@ impl ProjectIndex {
         }
     }
 
-    /// Forget every path under the directory `dir` (root-relative).
-    pub fn remove_under(&mut self, dir: &str) {
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
-        let gone: Vec<String> = self
-            .files
-            .range(prefix.clone()..)
-            .take_while(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, _)| k.clone())
-            .collect();
-        for rel in gone {
-            self.remove(&rel);
-        }
-    }
-
     /// Lay unsaved buffer text over `rel`, or lift it (`None`).
     pub fn set_overlay(&mut self, rel: &str, text: Option<String>) {
         match (self.files.get_mut(rel), text) {
@@ -564,16 +550,5 @@ mod tests {
             (v.text, v.unindexed, v.bytes),
             (None, Some(Unindexed::NotText), 9)
         );
-    }
-
-    #[test]
-    fn remove_under_drops_a_directory() {
-        let mut i = ProjectIndex::new();
-        for p in ["ch/a.tex", "ch/b/c.tex", "chx.tex", "main.tex"] {
-            i.set_disk(p, text("x"));
-        }
-        i.remove_under("ch");
-        let left: Vec<&str> = i.iter().map(|f| f.rel).collect();
-        assert_eq!(left, ["chx.tex", "main.tex"]);
     }
 }

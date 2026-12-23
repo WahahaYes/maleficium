@@ -68,7 +68,13 @@ restored: Array<BatchFile>,
 /**
  * The prior text of the files the caller keeps open.
  */
-edits: Array<BufferEdit>, };
+edits: Array<BufferEdit>, 
+/**
+ * The files left as they are.
+ */
+skipped: Array<ReplaceSkipped>, };
+
+export type ReplaceSkipped = { rel: string, reason: string, };
 
 export type TemplateInfo = { id: string, name: string, description: string, category: string, 
 /**

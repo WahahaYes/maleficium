@@ -5,6 +5,8 @@
 use crate::Core;
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -75,51 +77,51 @@ pub fn session_root(cx: &Core, id: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("unknown project root: {}", id))
 }
 
-/// Resolve `candidate` inside the session root: rejects NUL, requires the
-/// canonicalized path to sit under the granted root.
-pub fn resolve_in(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    crate::guard::reject_empty_nul(candidate)?;
-    let root = session_root(cx, id)?;
-    let joined = if Path::new(candidate).is_absolute() {
-        PathBuf::from(candidate)
-    } else {
-        root.join(candidate)
-    };
-    let canon = dunce::canonicalize(&joined)
-        .map_err(|e| format!("forbidden path (unresolvable): {}: {}", candidate, e))?;
-    if !canon.starts_with(&root) {
-        return Err(format!("forbidden path (outside project): {}", candidate));
+/// `path`, joined on `root` and canonicalized: refused when it does not exist
+/// or lies outside `root`.
+pub(crate) fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let canon = dunce::canonicalize(root.join(path))
+        .map_err(|e| format!("forbidden path (unresolvable): {}: {}", path.display(), e))?;
+    if !canon.starts_with(root) {
+        return Err(format!(
+            "forbidden path (outside project): {}",
+            path.display()
+        ));
     }
     Ok(canon)
 }
 
-/// Resolve `candidate` for reading: an existing file must resolve inside the
-/// root; a missing path resolves lexically (no `..` escape past the root).
-pub fn resolve_read(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    if let Ok(p) = resolve_in(cx, id, candidate) {
-        return Ok(p);
-    }
+/// Resolve `candidate` inside the session root: rejects NUL, requires the
+/// canonicalized path to sit under the granted root.
+pub fn resolve_in(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
     crate::guard::reject_empty_nul(candidate)?;
-    let root = session_root(cx, id)?;
-    if candidate.contains('\0') {
-        return Err("forbidden path: NUL byte".to_string());
+    inside(&session_root(cx, id)?, Path::new(candidate))
+}
+
+/// Resolve the folder entry `candidate` names, there or not: its folder must
+/// resolve inside the root, and its last name stays as it is, so a link is the
+/// link itself and never what it leads to.
+fn resolve_entry(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
+    crate::guard::reject_empty_nul(candidate)?;
+    let path = Path::new(candidate);
+    let (parent, name) = path
+        .parent()
+        .zip(path.file_name())
+        .ok_or_else(|| format!("forbidden path (names no file): {}", candidate))?;
+    Ok(inside(&session_root(cx, id)?, parent)?.join(name))
+}
+
+/// Whether a file, a folder or a link, broken ones included, is at `abs`.
+fn occupied(abs: &Path) -> bool {
+    std::fs::symlink_metadata(abs).is_ok()
+}
+
+/// Refuses to move something to `abs` over what is there.
+fn check_free(abs: &Path, rel: &str) -> Result<(), String> {
+    if occupied(abs) {
+        return Err(format!("{rel} already exists: move or rename it first"));
     }
-    if Path::new(candidate).is_absolute() {
-        return Err(format!("forbidden path (outside project): {}", candidate));
-    }
-    let mut depth: i32 = 0;
-    for comp in Path::new(candidate).components() {
-        match comp {
-            std::path::Component::ParentDir => depth -= 1,
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(_) => depth += 1,
-            _ => return Err(format!("forbidden path (outside project): {}", candidate)),
-        }
-        if depth < 0 {
-            return Err(format!("forbidden path (parent escape): {}", candidate));
-        }
-    }
-    Ok(root.join(candidate))
+    Ok(())
 }
 
 /// `path` relative to `base`, `/`-separated on every OS. Refuses a path
@@ -158,20 +160,42 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
     main_rel.parent().unwrap_or(Utf8UnixPath::new(""))
 }
 
-/// Refuses a `\` in a project-relative input when `windows`: there it
-/// would read as a separator, and project paths use `/` on every OS.
-pub fn check_separators(rel: &str, windows: bool) -> Result<(), String> {
-    if windows && rel.contains('\\') {
+/// Refuses, when `windows`, what a project-relative input cannot hold there: a
+/// `\`, which would read as a separator where project paths use `/`, a `:`,
+/// which names a drive or a hidden stream of the file before it, and a name
+/// that ends in a dot or a space, which Windows drops.
+pub(crate) fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
+    if !windows {
+        return Ok(());
+    }
+    if rel.contains('\\') {
         return Err(format!("project paths use '/' separators: {rel}"));
+    }
+    if rel.contains(':') {
+        return Err(format!("a file name cannot hold ':' on Windows: {rel}"));
+    }
+    if rel
+        .split('/')
+        .any(|name| name.ends_with(['.', ' ']) && name != "." && name != "..")
+    {
+        return Err(format!(
+            "a file name cannot end with a dot or a space on Windows: {rel}"
+        ));
     }
     Ok(())
 }
 
-/// A caller's project-relative path, checked by [`check_separators`] for
-/// this OS.
-pub fn project_path(rel: &str) -> Result<&Utf8UnixPath, String> {
-    check_separators(rel, cfg!(windows))?;
-    Ok(Utf8UnixPath::new(rel))
+/// A caller's project-relative path, checked by [`check_spelling`] for this OS
+/// and without its `.` and empty segments. An absolute path and a `..` are
+/// refused, so one file has one spelling.
+pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
+    check_spelling(rel, cfg!(windows))?;
+    if rel.starts_with('/') || rel.split('/').any(|s| s == "..") {
+        return Err(format!(
+            "forbidden path (not relative to the project): {rel}"
+        ));
+    }
+    Ok(rel.split('/').filter(|s| !matches!(*s, "" | ".")).collect())
 }
 
 /// A project-relative path as the operations take it, checked by
@@ -212,8 +236,7 @@ pub mod de {
     use typed_path::Utf8UnixPathBuf;
 
     fn checked<E: serde::de::Error>(s: String) -> Result<Utf8UnixPathBuf, E> {
-        super::project_path(&s).map_err(E::custom)?;
-        Ok(Utf8UnixPathBuf::from(s))
+        super::project_path(&s).map_err(E::custom)
     }
 
     pub fn rel<'de, D: Deserializer<'de>>(d: D) -> Result<Utf8UnixPathBuf, D::Error> {
@@ -257,85 +280,102 @@ fn unescape_component(s: &str) -> Option<String> {
 }
 
 /// `<base>__<c1>__<c2>...__<ms>`, every component escaped.
-fn trash_name(original: &Path, rel: &str) -> String {
-    let base = original
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "file".to_string());
-    let stamp = crate::eventlog::now_ms();
-    let flat_rel: Vec<String> = rel.split('/').map(escape_component).collect();
-    format!(
-        "{}__{}__{}",
-        escape_component(&base),
-        flat_rel.join("__"),
-        stamp
-    )
+fn trash_name(rel: &str, stamp: u64) -> String {
+    let comps: Vec<String> = rel.split('/').map(escape_component).collect();
+    let base = comps.last().map_or("", String::as_str);
+    format!("{base}__{}__{stamp}", comps.join("__"))
 }
 
-fn split_trash_name(name: &str) -> Option<(String, String)> {
+/// The project-relative path a trash entry's name holds, read by the name
+/// rules of the running OS (`windows`).
+fn split_trash_name(name: &str, windows: bool) -> Option<String> {
     let parts: Vec<&str> = name.split("__").collect();
-    if parts.len() < 3 {
+    let [base, comps @ .., stamp] = parts.as_slice() else {
         return None;
-    }
-    let stamp = parts[parts.len() - 1];
-    if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let base = unescape_component(parts[0])?;
-    let comps = parts[1..parts.len() - 1]
-        .iter()
-        .map(|c| unescape_component(c))
-        .collect::<Option<Vec<String>>>()?;
-    if comps.last() != Some(&base) {
-        return None;
-    }
-    let rel = comps.join("/");
-    if !crate::guard::is_bare_filename(&base)
-        || comps.iter().any(|c| c.is_empty())
-        || rel.contains('\0')
+    };
+    if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) || comps.last() != Some(base)
     {
         return None;
     }
-    Some((base, rel))
+    let comps: Vec<String> = comps
+        .iter()
+        .map(|c| unescape_component(c))
+        .collect::<Option<_>>()?;
+    let bad =
+        |c: &String| c.is_empty() || c.contains(['/', '\0']) || check_spelling(c, windows).is_err();
+    let named = comps.last().is_some_and(|c| c != "." && c != "..");
+    (named && !comps.iter().any(bad)).then(|| comps.join("/"))
 }
 
-/// Move a project file to the app-local trash home. `confirm` repeats `rel`;
-/// a call without it is refused, naming the value to pass. Returns the token
-/// [`undo_trash`] takes.
+/// Move a project file to the app-local trash home, a link as the link itself.
+/// `confirm` repeats `rel`; a call without it is refused, naming the value to
+/// pass. Returns the token [`undo_trash`] takes.
 pub fn trash_file(
     cx: &Core,
     id: &str,
     rel: &Utf8UnixPath,
     confirm: Option<&Utf8UnixPath>,
 ) -> Result<String, String> {
-    let abs = resolve_in(cx, id, rel.as_str())?;
+    let abs = resolve_entry(cx, id, rel.as_str())?;
     if confirm != Some(rel) {
         return Err(format!(
             "confirm needed: call again with confirm set to {rel}"
         ));
     }
-    if !abs.is_file() {
+    if !abs.is_symlink() && !abs.is_file() {
         return Err(format!("not a file: {}", rel));
     }
     let root = session_root(cx, id)?;
     let home = trash_home(cx.dirs(), &root);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
-    let token = trash_name(&abs, rel.as_str());
+    let own_rel = rel_to(&root, &abs)?;
+    // The stamp only has to be free: two deletes can share a millisecond.
+    let token = (crate::eventlog::now_ms()..)
+        .map(|stamp| trash_name(own_rel.as_str(), stamp))
+        .find(|token| !occupied(&home.join(token)))
+        .ok_or("no free name in the trash")?;
     move_file(&abs, &home.join(&token), "trash copy")?;
     super::watch::mark_removed(cx, &abs);
     Ok(token)
 }
 
 /// Moves `from` to `to`, by copy and delete when a rename cannot (another
-/// volume); `what` names the step in an error.
+/// volume), a link always as a link; `what` names the step in an error.
 fn move_file(from: &Path, to: &Path, what: &str) -> Result<(), String> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        // Making a link again takes a privilege on Windows.
+        Err(e) if cfg!(windows) && from.is_symlink() => Err(e),
+        Err(_) => copy_then_remove(from, to),
     }
-    let fail = |e: std::io::Error| format!("{what} failed: {e}");
-    let bytes = std::fs::read(from).map_err(fail)?;
-    std::fs::write(to, &bytes).map_err(fail)?;
-    std::fs::remove_file(from).map_err(fail)
+    .map_err(|e| format!("{what} failed: {e}"))
+}
+
+/// Copies `from` to the free name `to`, then removes it. A step that fails
+/// leaves `from` alone and nothing at `to`.
+fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if from.is_symlink() {
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+        return finish_move(from, to, Ok(()));
+    }
+    let bytes = std::fs::read(from)?;
+    // Refused when `to` is taken, so what is there from here on is this copy.
+    let mut copy = std::fs::File::create_new(to)?;
+    let written = copy.write_all(&bytes);
+    drop(copy);
+    finish_move(from, to, written)
+}
+
+/// Removes `from` once its copy at `to` is `written`, or that copy when either
+/// step failed.
+fn finish_move(from: &Path, to: &Path, written: std::io::Result<()>) -> std::io::Result<()> {
+    let moved = written.and_then(|()| std::fs::remove_file(from));
+    if moved.is_err() {
+        // necro-allow rust/swallowed-error: the caller gets the first error; a copy that cannot be removed stays beside the untouched original
+        let _ = std::fs::remove_file(to);
+    }
+    moved
 }
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
@@ -359,20 +399,21 @@ fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
 }
 
 /// Restore the file a [`trash_file`] token names to its original path, which
-/// is returned.
+/// is returned. Refused while something else is there.
 pub fn undo_trash(cx: &Core, id: &str, token: &str) -> Result<String, String> {
     let root = session_root(cx, id)?;
-    let (_base, rel) = split_trash_name(token)
+    let rel = split_trash_name(token, cfg!(windows))
         .filter(|_| Path::new(token).file_name().is_some_and(|n| n == token))
         .ok_or_else(|| format!("not a trash token: {token}"))?;
     let src = trash_home(cx.dirs(), &root).join(token);
-    if !src.is_file() {
+    if !occupied(&src) {
         return Err(format!("no longer in the trash: {rel}"));
     }
     if let Some(parent) = Path::new(&rel).parent() {
         create_dirs_inside(&root, parent)?;
     }
-    let dest = resolve_write(cx, id, &rel)?;
+    let dest = resolve_entry(cx, id, &rel)?;
+    check_free(&dest, &rel)?;
     move_file(&src, &dest, "restore")?;
     super::watch::mark_settled(cx, &dest);
     Ok(dest.to_string_lossy().to_string())
@@ -383,7 +424,7 @@ pub fn list_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<FileEntry
     let dir = if rel.as_str().is_empty() || rel.as_str() == "." {
         session_root(cx, id)?
     } else {
-        resolve_read(cx, id, rel.as_str())?
+        resolve_in(cx, id, rel.as_str())?
     };
     if !dir.is_dir() {
         return Err(format!("not a directory: {}", rel));
@@ -426,37 +467,22 @@ pub fn read_text(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<String, Stri
 }
 
 /// Resolve `candidate` for writing: an existing path resolves strictly
-/// (symlinks followed, must stay under the root); a missing path resolves
-/// lexically with its canonicalized parent checked, so a write never lands
-/// through a symlink that points outside the project. A symlink to nothing is
-/// refused: a write would create its target. Parents must exist: writes never
-/// create them.
+/// (symlinks followed, must stay under the root); a missing one is its name in
+/// its canonicalized folder, so a write never lands through a symlink that
+/// points outside the project. A symlink to nothing is refused: a write would
+/// create its target. Parents must exist: writes never create them.
 pub fn resolve_write(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
-    let probe = resolve_read(cx, id, candidate)?;
-    let root = session_root(cx, id)?;
-    match dunce::canonicalize(&probe) {
-        Ok(canon) => {
-            if canon.starts_with(&root) {
-                Ok(canon)
-            } else {
-                Err(format!("forbidden path (outside project): {}", candidate))
-            }
-        }
-        Err(_) => {
-            let (parent, name) = probe
-                .parent()
-                .zip(probe.file_name())
-                .ok_or_else(|| format!("forbidden path (no parent directory): {}", candidate))?;
-            let canon_parent = dunce::canonicalize(parent)
-                .map_err(|e| format!("forbidden path (unresolvable): {}: {}", candidate, e))?;
-            if !canon_parent.starts_with(&root) {
-                return Err(format!("forbidden path (outside project): {}", candidate));
-            }
-            if canon_parent.join(name).is_symlink() {
-                return Err(format!("forbidden path (broken link): {}", candidate));
-            }
-            Ok(probe)
-        }
+    let existing = resolve_in(cx, id, candidate);
+    if existing.is_ok() {
+        return existing;
+    }
+    let entry = resolve_entry(cx, id, candidate)?;
+    if !occupied(&entry) {
+        Ok(entry)
+    } else if entry.exists() {
+        existing
+    } else {
+        Err(format!("forbidden path (broken link): {}", candidate))
     }
 }
 
@@ -472,8 +498,9 @@ pub fn read_bytes(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<u8>, St
 /// write and snapshot a history revision (keeping the overwritten content
 /// first when history does not hold it yet). A missing file writes fresh, and
 /// with no `base` it is a new file, which gets no revision; a disk that
-/// already holds the new bytes saves without complaint. Returns the revision
-/// outcome for the caller's event log.
+/// already holds the new bytes saves without complaint. A file that is there
+/// but cannot be read is left alone. Returns the revision outcome for the
+/// caller's event log.
 pub fn save(
     cx: &Core,
     id: &str,
@@ -482,8 +509,12 @@ pub fn save(
     base: Option<&[u8]>,
 ) -> Result<RecordOutcome, String> {
     let abs = resolve_write(cx, id, rel.as_str())?;
-    let current = std::fs::read(&abs).ok();
-    // A missing file writes fresh, as the frontend's null-disk read does.
+    let current = match std::fs::read(&abs) {
+        Ok(bytes) => Some(bytes),
+        // A missing file writes fresh, as the frontend's null-disk read does.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read what the save would replace: {e}")),
+    };
     if let (Some(want), Some(cur)) = (base, current.as_deref())
         && cur != want
         && cur != bytes
@@ -504,15 +535,44 @@ pub fn save(
     ))
 }
 
-/// Rename within the project. Both sides stay confined.
+/// Whether `to` is `from` in another letter case, the only entry of the folder
+/// with that name: a disk that ignores case then finds `from` at `to`.
+fn respells(from: &Path, to: &Path) -> bool {
+    let fold = |name: &OsStr| name.to_string_lossy().to_lowercase();
+    let only_entry = |dir: &Path, name: &OsStr| -> std::io::Result<bool> {
+        let mut found = false;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?.file_name();
+            if fold(&entry) == fold(name) {
+                if entry != from.file_name().unwrap_or_default() {
+                    return Ok(false);
+                }
+                found = true;
+            }
+        }
+        Ok(found)
+    };
+    from == to
+        || from.parent() == to.parent()
+            && to
+                .parent()
+                .zip(to.file_name())
+                .is_some_and(|(dir, name)| only_entry(dir, name).unwrap_or(false))
+}
+
+/// Rename within the project, a link as the link itself. Both sides stay
+/// confined, and nothing is replaced.
 pub fn rename_path(
     cx: &Core,
     id: &str,
     old_rel: &Utf8UnixPath,
     new_rel: &Utf8UnixPath,
 ) -> Result<(), String> {
-    let from = resolve_write(cx, id, old_rel.as_str())?;
-    let to = resolve_write(cx, id, new_rel.as_str())?;
+    let from = resolve_entry(cx, id, old_rel.as_str())?;
+    let to = resolve_entry(cx, id, new_rel.as_str())?;
+    if !respells(&from, &to) {
+        check_free(&to, new_rel.as_str())?;
+    }
     std::fs::rename(&from, &to).map_err(|e| format!("rename failed: {}", e))?;
     super::watch::mark_removed(cx, &from);
     super::watch::mark_settled(cx, &to);
@@ -527,8 +587,8 @@ pub fn make_dir(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
     Ok(())
 }
 
-/// Stat of a project file. Missing or unreadable reads as absent (`None`),
-/// matching the frontend seam's contract; escapes are errors.
+/// Stat of a project file. One that is missing, unreadable or outside the
+/// project reads as absent (`None`), as the frontend seam's contract has it.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
@@ -538,20 +598,11 @@ pub struct FileStat {
 }
 
 pub fn stat_path(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
-    let probe = if rel.as_str().is_empty() || rel.as_str() == "." {
-        session_root(cx, id)?
-    } else {
-        resolve_read(cx, id, rel.as_str())?
-    };
     let root = session_root(cx, id)?;
-    let canon = match dunce::canonicalize(&probe) {
-        Ok(c) => c,
-        Err(_) => return Ok(None),
-    };
-    if !canon.starts_with(&root) {
+    let Ok(abs) = inside(&root, Path::new(rel.as_str())) else {
         return Ok(None);
-    }
-    match std::fs::metadata(&canon) {
+    };
+    match std::fs::metadata(&abs) {
         Ok(m) => Ok(Some(FileStat {
             size: m.len(),
             is_file: m.is_file(),
@@ -567,22 +618,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_backslash_in_a_project_path_is_refused_only_on_windows() {
-        assert_eq!(
-            check_separators("ch\\main.tex", true),
-            Err("project paths use '/' separators: ch\\main.tex".to_string())
-        );
-        assert_eq!(check_separators("ch/main.tex", true), Ok(()));
-        assert_eq!(check_separators("ch\\main.tex", false), Ok(()));
+    fn what_windows_reads_otherwise_in_a_project_path_is_refused_only_there() {
+        for (rel, refusal) in [
+            ("ch\\main.tex", "project paths use '/' separators"),
+            ("link.tex:s", "a file name cannot hold ':' on Windows"),
+            ("C:x", "a file name cannot hold ':' on Windows"),
+            (
+                "ch./a.tex",
+                "a file name cannot end with a dot or a space on Windows",
+            ),
+            (
+                "a.tex ",
+                "a file name cannot end with a dot or a space on Windows",
+            ),
+        ] {
+            assert_eq!(check_spelling(rel, true), Err(format!("{refusal}: {rel}")));
+            assert_eq!(check_spelling(rel, false), Ok(()));
+        }
+        assert_eq!(check_spelling("./../ch/main.tex", true), Ok(()));
     }
 
     /// The api params take a project path through the check: refused with
-    /// a `\` on Windows, kept as one name elsewhere.
+    /// a `\` on Windows, kept as one name elsewhere, and spelled one way.
     #[test]
     fn api_params_check_project_paths() {
-        let parsed = serde_json::from_str::<crate::api::FileReadParams>(
-            r#"{"rootId":"x","rel":"ch\\main.tex"}"#,
-        );
+        let parse = |rel: &str| {
+            let v = serde_json::json!({"rootId": "x", "rel": rel});
+            serde_json::from_value::<crate::api::FileReadParams>(v)
+        };
+        for (given, kept) in [
+            ("./ch//a.tex/", "ch/a.tex"),
+            ("ch/./a..b.tex", "ch/a..b.tex"),
+            (".", ""),
+        ] {
+            assert_eq!(parse(given).unwrap().rel.as_str(), kept, "{given}");
+        }
+        let mut bad = crate::test_scratch::escapes();
+        bad.extend(["ch/../a.tex", "ch/..", "//etc/hosts"]);
+        for bad in bad {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        let parsed = parse("ch\\main.tex");
         if cfg!(windows) {
             let e = parsed.unwrap_err().to_string();
             assert!(e.contains("project paths use '/' separators"), "{e}");
@@ -635,7 +711,6 @@ mod tests {
         let (id, _dir) = grant_tmp(cx, "escape");
         for bad in crate::test_scratch::escapes() {
             assert!(resolve_in(cx, &id, bad).is_err(), "{bad}");
-            assert!(resolve_read(cx, &id, bad).is_err(), "{bad}");
         }
         assert!(resolve_in(cx, &id, "").is_err());
         assert!(resolve_in(cx, &id, "a\0b").is_err());
@@ -674,6 +749,58 @@ mod tests {
         assert_eq!(PathBuf::from(back), dir.join(rel));
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(cx, &id, &token).is_err(), "restored once");
+        // Another spelling of the path is the same file.
+        let spelled = path("./a__b//my__notes.tex");
+        let token = trash_file(cx, &id, spelled, Some(spelled)).unwrap();
+        undo_trash(cx, &id, &token).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        // A file made there since the delete is not replaced, and the deleted
+        // one stays in the trash until its place is free.
+        let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
+        std::fs::write(dir.join(rel), "newer").unwrap();
+        let err = undo_trash(cx, &id, &token).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "newer");
+        std::fs::remove_file(dir.join(rel)).unwrap();
+        undo_trash(cx, &id, &token).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        // Deletes of one path in quick succession keep every copy.
+        let tokens: Vec<String> = (0..50)
+            .map(|n| {
+                std::fs::write(dir.join(rel), n.to_string()).unwrap();
+                trash_file(cx, &id, path(rel), Some(path(rel))).unwrap()
+            })
+            .collect();
+        for (n, token) in tokens.iter().enumerate() {
+            undo_trash(cx, &id, token).unwrap();
+            let back = std::fs::read_to_string(dir.join(rel)).unwrap();
+            assert_eq!(back, n.to_string());
+            std::fs::remove_file(dir.join(rel)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            // A `\` is part of a name here, and that name comes back too.
+            for rel in ["a\\b.tex", "a\\", "c\\d/f.tex"] {
+                std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(rel), "slash").unwrap();
+                let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
+                undo_trash(cx, &id, &token).unwrap();
+                assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "slash");
+            }
+            // A file that cannot leave its folder leaves no copy in the trash.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| std::fs::set_permissions(&dir, PermissionsExt::from_mode(m)).unwrap();
+            std::fs::write(dir.join("kept.tex"), "kept").unwrap();
+            mode(0o500);
+            let refused = trash_file(cx, &id, path("kept.tex"), Some(path("kept.tex")));
+            mode(0o700);
+            // Root moves it anyway.
+            if refused.is_err() {
+                assert!(dir.join("kept.tex").exists());
+                let trash = trash_home(cx.dirs(), &dir);
+                assert_eq!(std::fs::read_dir(trash).unwrap().count(), 0);
+            }
+        }
     }
 
     /// A data dir reached through a link (one moved to another disk), and
@@ -724,34 +851,45 @@ mod tests {
             "%5F.tex",
             "sub/a.tex",
         ] {
-            let base = rel.rsplit('/').next().unwrap();
-            let name = trash_name(Path::new(base), rel);
-            let (b, r) = split_trash_name(&name).unwrap();
-            assert_eq!((b.as_str(), r.as_str()), (base, rel), "{}", name);
+            let name = trash_name(rel, 1234);
+            assert_eq!(
+                split_trash_name(&name, true).as_deref(),
+                Some(rel),
+                "{name}"
+            );
         }
         // Plain names keep the pre-escaping format, so old entries still decode.
-        let plain = trash_name(Path::new("a.tex"), "sub/a.tex");
-        assert!(plain.starts_with("a.tex__sub__a.tex__"));
+        let plain = trash_name("sub/a.tex", 1234);
+        assert_eq!(plain, "a.tex__sub__a.tex__1234");
         // The escaped literal below pins the wire format core undo reads.
         assert_eq!(
-            split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234"),
-            Some((
-                "my__notes.tex".to_string(),
-                "a__b/my__notes.tex".to_string()
-            ))
+            split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234", true),
+            Some("a__b/my__notes.tex".to_string())
         );
     }
 
     #[test]
     fn split_trash_name_rejects_malformed() {
-        assert!(split_trash_name("a.tex__a.tex__12x").is_none());
-        assert!(split_trash_name("a.tex__a.tex__").is_none());
-        assert!(split_trash_name("a%41.tex__a%41.tex__1").is_none());
-        assert!(split_trash_name("a%.tex__a%.tex__1").is_none());
-        assert!(split_trash_name("a___b.tex__a___b.tex__1").is_none());
-        assert!(split_trash_name("a.tex__b.tex__1").is_none());
-        assert!(split_trash_name("a.tex__1").is_none());
-        assert!(split_trash_name("b.tex__a____b.tex__1").is_none());
+        for bad in [
+            "a.tex__a.tex__12x",
+            "a.tex__a.tex__",
+            "a%41.tex__a%41.tex__1",
+            "a%.tex__a%.tex__1",
+            "a___b.tex__a___b.tex__1",
+            "a.tex__b.tex__1",
+            "a.tex__1",
+            "b.tex__a____b.tex__1",
+            "..__a__..__1",
+        ] {
+            assert!(split_trash_name(bad, false).is_none(), "{bad}");
+            assert!(split_trash_name(bad, true).is_none(), "{bad}");
+        }
+        // A `\\` and a `:` are part of a name, but on Windows lead elsewhere.
+        for name in ["..\\a.tex", "C:a.tex"] {
+            let token = trash_name(name, 1);
+            assert_eq!(split_trash_name(&token, false).as_deref(), Some(name));
+            assert!(split_trash_name(&token, true).is_none(), "{name}");
+        }
     }
 
     #[test]
@@ -767,6 +905,34 @@ mod tests {
         assert!(!dir.join("sub/a.tex").exists());
         assert_eq!(read_bytes(cx, &id, path("sub/b.tex")).unwrap(), b"hello");
         assert!(stat_path(cx, &id, path("sub/a.tex")).unwrap().is_none());
+        // A rename never replaces a file; one that changes only letter case
+        // is the same file.
+        save(cx, &id, path("sub/c.tex"), b"other", None).unwrap();
+        assert!(rename_path(cx, &id, path("sub/c.tex"), path("sub/b.tex")).is_err());
+        assert_eq!(read_bytes(cx, &id, path("sub/b.tex")).unwrap(), b"hello");
+        rename_path(cx, &id, path("sub/b.tex"), path("sub/B.tex")).unwrap();
+        let mut names: Vec<_> = list_dir(cx, &id, path("sub"))
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        names.sort();
+        assert_eq!(names, ["B.tex", "c.tex"]);
+        // Where case tells two files apart, one never replaces the other, in
+        // a folder that cannot be listed either.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sub = dir.join("sub");
+            std::fs::write(sub.join("b.tex"), "lower").unwrap();
+            for mode in [0o700, 0o300] {
+                std::fs::set_permissions(&sub, PermissionsExt::from_mode(mode)).unwrap();
+                let renamed = rename_path(cx, &id, path("sub/b.tex"), path("sub/B.tex"));
+                std::fs::set_permissions(&sub, PermissionsExt::from_mode(0o700)).unwrap();
+                assert!(renamed.is_err(), "{mode:o}");
+                assert_eq!(std::fs::read(sub.join("B.tex")).unwrap(), b"hello");
+            }
+        }
     }
 
     #[test]
@@ -785,7 +951,7 @@ mod tests {
                 "{bad}"
             );
             assert!(make_dir(cx, &id, path(bad)).is_err(), "{bad}");
-            assert!(stat_path(cx, &id, path(bad)).is_err(), "{bad}");
+            assert!(stat_path(cx, &id, path(bad)).unwrap().is_none(), "{bad}");
             assert!(save(cx, &id, path(bad), b"x", None).is_err(), "{bad}");
         }
         // Writes never create parents on their own.
@@ -816,6 +982,21 @@ mod tests {
         let new = save(cx, &id, path("new.tex"), b"", None).unwrap();
         assert_eq!(new.reason, Some(RevisionSkipReason::NewFile));
         assert!(crate::history::list(cx, &id, path("new.tex")).is_empty());
+        // A file that takes writes but not reads cannot be compared, so it is
+        // left alone. (Unix modes; root reads it anyway.)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let abs = resolve_in(cx, &id, "a.tex").unwrap();
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(&abs, mode(0o200)).unwrap();
+            if std::fs::read(&abs).is_err() {
+                let err = save(cx, &id, path("a.tex"), b"blind", Some(b"forced")).unwrap_err();
+                assert!(err.contains("cannot read"), "{err}");
+            }
+            std::fs::set_permissions(&abs, mode(0o600)).unwrap();
+            assert_eq!(std::fs::read(&abs).unwrap(), b"forced");
+        }
     }
 
     #[test]
@@ -857,11 +1038,13 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("secret.tex"), dir.join("link.tex")).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("linkdir")).unwrap();
         std::os::unix::fs::symlink(outside.join("new.tex"), dir.join("dangling.tex")).unwrap();
-        // Every mutating op refuses the link itself...
+        let secret = path("linkdir/secret.tex");
+        // A write through the link is refused, and so is everything beneath
+        // the linked directory, whether or not the far side exists.
         assert!(save(cx, &id, path("link.tex"), b"x", None).is_err());
-        assert!(rename_path(cx, &id, path("link.tex"), path("b.tex")).is_err());
-        // ...as well as paths beneath the linked directory, whether or not
-        // the far side exists.
+        assert!(list_dir(cx, &id, path("linkdir")).is_err());
+        assert!(rename_path(cx, &id, path("linkdir/secret.tex"), path("b.tex")).is_err());
+        assert!(trash_file(cx, &id, secret, Some(secret)).is_err());
         assert!(save(cx, &id, path("linkdir/a.tex"), b"x", None).is_err());
         assert!(save(cx, &id, path("linkdir/secret.tex"), b"x", None).is_err());
         assert!(make_dir(cx, &id, path("linkdir/sub")).is_err());
@@ -869,15 +1052,12 @@ mod tests {
         assert!(save(cx, &id, path("dangling.tex"), b"x", None).is_err());
         assert!(make_dir(cx, &id, path("dangling.tex")).is_err());
         assert!(!outside.join("new.tex").exists());
-        // A delete is not restored through a folder that became a link out,
-        // reached directly or past a folder that is gone.
-        for (rel, gone) in [("sub/secret.tex", "sub"), ("a/../sub/deep/b.tex", "a")] {
-            std::fs::create_dir_all(dir.join("a")).unwrap();
+        // A delete is not restored through a folder that became a link out.
+        for rel in ["sub/secret.tex", "sub/deep/b.tex"] {
             std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
             std::fs::write(dir.join(rel), "x").unwrap();
             let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
             std::fs::remove_dir_all(dir.join("sub")).unwrap();
-            let _ = std::fs::remove_dir_all(dir.join(gone));
             std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
             assert!(undo_trash(cx, &id, &token).is_err(), "{rel}");
             assert!(!outside.join("deep").exists());
@@ -891,6 +1071,29 @@ mod tests {
         std::fs::write(dir.join("real.tex"), "old").unwrap();
         std::os::unix::fs::symlink(dir.join("real.tex"), dir.join("inner.tex")).unwrap();
         save(cx, &id, path("inner.tex"), b"new", None).unwrap();
+        assert_eq!(read_bytes(cx, &id, path("real.tex")).unwrap(), b"new");
+        std::os::unix::fs::symlink("sub", dir.join("innerdir")).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        save(cx, &id, path("innerdir/n.tex"), b"n", None).unwrap();
+        assert_eq!(list_dir(cx, &id, path("innerdir")).unwrap().len(), 1);
+        // A rename and a delete move the link itself, wherever it leads, and
+        // an undo brings the link back.
+        for rel in [
+            "inner.tex",
+            "innerdir",
+            "dangling.tex",
+            "link.tex",
+            "linkdir",
+        ] {
+            let to = std::fs::read_link(dir.join(rel)).unwrap();
+            rename_path(cx, &id, path(rel), path("moved")).unwrap();
+            assert_eq!(std::fs::read_link(dir.join("moved")).unwrap(), to);
+            let token = trash_file(cx, &id, path("moved"), Some(path("moved"))).unwrap();
+            assert!(!dir.join("moved").is_symlink(), "{rel}");
+            undo_trash(cx, &id, &token).unwrap();
+            rename_path(cx, &id, path("moved"), path(rel)).unwrap();
+            assert_eq!(std::fs::read_link(dir.join(rel)).unwrap(), to);
+        }
         assert_eq!(read_bytes(cx, &id, path("real.tex")).unwrap(), b"new");
         // The outside file is untouched throughout.
         assert_eq!(

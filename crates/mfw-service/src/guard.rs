@@ -24,23 +24,6 @@ pub fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// True when `name` is a bare filename: no `/`, `\`, or NUL, not
-/// empty, not `.`/`..`. Pure — no fs access. For strings interpolated
-/// into a tool argument rather than opened as a path.
-/// Path separators are rejected but interior dots are fine.
-pub fn is_bare_filename(name: &str) -> bool {
-    if name.is_empty() || name.contains('\0') {
-        return false;
-    }
-    if name == "." || name == ".." {
-        return false;
-    }
-    if name.contains('/') || name.contains('\\') {
-        return false;
-    }
-    true
-}
-
 /// Validate a candidate project root: non-empty, no NUL, absolute,
 /// canonicalizable (fails closed on missing paths — symlinks resolved), and
 /// a directory. Returns the canonical path.
@@ -129,20 +112,5 @@ mod tests {
             canonical_root(&base.to_string_lossy()).unwrap(),
             dunce::canonicalize(&base).unwrap()
         );
-    }
-
-    #[test]
-    fn bare_filename_rule() {
-        assert!(is_bare_filename("main.pdf"));
-        assert!(is_bare_filename("ch 1 (final).tex"));
-        assert!(!is_bare_filename(""));
-        assert!(!is_bare_filename("."));
-        assert!(!is_bare_filename(".."));
-        assert!(!is_bare_filename("a/b"));
-        assert!(!is_bare_filename("/abs"));
-        assert!(!is_bare_filename("a\\b"));
-        assert!(!is_bare_filename("../x"));
-        assert!(is_bare_filename("a..b"));
-        assert!(!is_bare_filename("a\0b"));
     }
 }

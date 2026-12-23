@@ -635,6 +635,7 @@ pub enum AppEvent {
         #[ts(as = "String")]
         rel: Utf8UnixPathBuf,
         rev: String,
+        error: String,
     },
 
     #[serde(rename = "outline.parse")]
