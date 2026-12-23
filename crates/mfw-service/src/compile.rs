@@ -17,10 +17,11 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
-    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
+    CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
+    MissingDependency, MissingReason,
 };
 
-use maleficium_events::{Actor, CompileFailure, CompileLine};
+use maleficium_events::{Actor, CompileFailure};
 
 use super::engine;
 use crate::bundle::{BundleExported, Export};
@@ -467,7 +468,7 @@ pub fn failure_text(c: &engine::Compiled) -> String {
     let tail = c
         .lines
         .iter()
-        .filter(|l| l.stream == maleficium_events::CompileStream::Stderr)
+        .filter(|l| l.stream == CompileStream::Stderr)
         .map(|l| l.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
@@ -481,7 +482,7 @@ pub fn failure_text(c: &engine::Compiled) -> String {
 /// A status line of the compile's own (not the engine's).
 fn status(text: String) -> CompileLine {
     CompileLine {
-        stream: maleficium_events::CompileStream::Status,
+        stream: CompileStream::Status,
         text,
         signal: None,
     }
@@ -955,8 +956,8 @@ mod tests {
     fn failed(missing: Option<MissingDependency>) -> engine::Compiled {
         engine::Compiled {
             status: JobStatus::Failed,
-            lines: vec![maleficium_events::CompileLine {
-                stream: maleficium_events::CompileStream::Stderr,
+            lines: vec![CompileLine {
+                stream: CompileStream::Stderr,
                 text: String::from("error: No such file or directory (os error 2)"),
                 signal: None,
             }],

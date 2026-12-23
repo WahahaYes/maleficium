@@ -30,8 +30,8 @@ pub use diagnostics::{
     Diagnostic, Severity, TexWarning, TexWarningKind, diagnostics, tex_warnings,
 };
 pub use engine::{
-    CompilePhase, FetchOutcome, LineSignal, MissingDependency, MissingReason, line_signal,
-    missing_dependency, offline_reading,
+    CompileLine, CompilePhase, CompileStream, FetchOutcome, LineSignal, MissingDependency,
+    MissingReason, line_signal, missing_dependency, offline_reading,
 };
 pub use files::{TEXT_EXTENSIONS, ext_of, is_text_path};
 pub use index::{
@@ -55,6 +55,8 @@ pub fn typescript() -> [(&'static str, String); 2] {
         MissingDependency::decl(&cfg),
         CompilePhase::decl(&cfg),
         LineSignal::decl(&cfg),
+        CompileStream::decl(&cfg),
+        CompileLine::decl(&cfg),
         CheckKind::decl(&cfg),
         Finding::decl(&cfg),
     ]);

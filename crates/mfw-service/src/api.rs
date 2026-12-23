@@ -758,9 +758,9 @@ pub fn typescript() -> String {
         "// Generated from crates/mfw-service (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
+         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\

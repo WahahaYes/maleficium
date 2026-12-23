@@ -32,6 +32,10 @@ export type CompilePhase = "connect" | "first-compile" | "format" | "tex" | "bib
 
 export type LineSignal = { "kind": "fetch", file: string, outcome: FetchOutcome, } | { "kind": "phase", phase: CompilePhase, detail?: string, };
 
+export type CompileStream = "stdout" | "stderr" | "status";
+
+export type CompileLine = { stream: CompileStream, text: string, signal?: LineSignal, };
+
 export type CheckKind = "not-in-bundle" | "external-tool" | "shell-escape" | "system-font";
 
 export type Finding = { kind: CheckKind, 

@@ -1,6 +1,6 @@
 import { blob, request, subscribe } from './core-request.tauri';
-import type { CompileLine, EventKind } from './generated/events';
-import type { Finding, MissingDependency } from './generated/structure';
+import type { EventKind } from './generated/events';
+import type { CompileLine, Finding, MissingDependency } from './generated/structure';
 import type {
   CompileOutcome,
   ExportOutcome,

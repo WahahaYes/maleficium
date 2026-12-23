@@ -5,7 +5,9 @@
 //! tools read one schema. Pure by contract: no
 //! fs, no process, no Tauri.
 
-use mfw_structure::{CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingReason};
+use mfw_structure::{
+    CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, MissingReason,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::{Config, TS};
 use typed_path::Utf8UnixPathBuf;
@@ -146,27 +148,6 @@ pub enum SyncDirection {
 pub enum ArticleWidgetState {
     Ready,
     PosterOnly,
-}
-
-/// Where a compile line came from: the engine's two streams, or the app's
-/// own status line about the run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum CompileStream {
-    Stdout,
-    Stderr,
-    Status,
-}
-
-/// One line of a running compile, with what the line says when it says
-/// something typed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct CompileLine {
-    pub stream: CompileStream,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub signal: Option<LineSignal>,
 }
 
 /// How the preview sizes pages.
@@ -712,8 +693,6 @@ pub fn typescript() -> String {
         WatchChange::decl(&cfg),
         SyncDirection::decl(&cfg),
         ArticleWidgetState::decl(&cfg),
-        CompileStream::decl(&cfg),
-        CompileLine::decl(&cfg),
         ZoomKind::decl(&cfg),
         ExportKind::decl(&cfg),
         BundleProfile::decl(&cfg),
@@ -730,7 +709,7 @@ pub fn typescript() -> String {
         "// Generated from crates/events (maleficium-events). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type {\n  CheckKind,\n  CompilePhase,\n  FetchOutcome,\n  LineSignal,\n  MissingReason,\n  Severity,\n} from './structure';\n",
+         import type {\n  CheckKind,\n  CompilePhase,\n  CompileStream,\n  FetchOutcome,\n  MissingReason,\n  Severity,\n} from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");
