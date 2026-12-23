@@ -151,10 +151,7 @@ addEventListener('message', (event) => {
 ```
 
 - `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
-- The address starts with `https://` and is on another site than the paper.
-- **A page of the paper's own site is refused**, whatever its port. The reader is part of that site, so the site's own protection against framing would let the page in, and a widget could show part of a page that the person reading is signed in to. A page elsewhere that leads back to the paper's address is closed when it arrives, and the widget hears `refused`.
-- To show a page of the paper's own site, link to it with `target="_blank"`, or put an `<iframe>` in the widget. In the `<iframe>` the page has no origin, and it stays out if the site forbids framing. The browser may still send the reader's cookies with it.
-- A preview opened from disk cannot know the paper's site. A page of that site opens in the preview and is refused once the paper is published.
+- The address starts with `https://`. It may be a page of the paper's own site, which runs there as itself, with the reader's cookies.
 - The app's Article tab refuses every page, and a line under the figure names its site. Everywhere else the browser's console gives the reason for a refusal.
 - The widget hears `open` when the reader adds the frame, before the page loads. A site that forbids framing gives `open` too, and the browser shows an empty box or an error there.
 - The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
@@ -174,9 +171,9 @@ A widget with no `poster=`, or one whose file is missing or in another format, s
 
 A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-**In the exported page** a widget may load anything from any site, and its links, forms and dialogs work. On a click it may lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
+**In the exported page** a widget may load anything from any site, and its links, forms and dialogs work. On a click it may go fullscreen or lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
 
-**In the app's Article tab** a widget is offline, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads, forms and pointer lock are blocked there ([Limits](#limits)). Under a widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
+**In the app's Article tab** a widget is offline, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads, forms, fullscreen and pointer lock are blocked there ([Limits](#limits)). Under a widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
 
 ### What is refused
 
@@ -191,14 +188,13 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
 | what follows an unclosed `<script>`, `<style>` or `<!--` | an export warning | close it |
 | a page and files of more than 64 MiB | the export stops | make the files smaller, or load them from another site |
-| in the Article tab: requests to other sites, links, downloads, forms, pointer lock and `embed-open` | a line under the figure names the site of a request or an embed | use **File > Preview in Browser** |
+| in the Article tab: requests to other sites, links, downloads, forms, fullscreen, pointer lock and `embed-open` | a line under the figure names the site of a request or an embed | use **File > Preview in Browser** |
 | `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
 | cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
 | a link with `target="_top"` | the paper stays: nothing opens, or the link opens in a new tab | use `target="_blank"` |
-| fullscreen, the camera, the microphone and the reader's location, in the exported page and in the Article tab | the browser's call fails | none: the widget's page in a tab of its own is refused them too. A page shown with `embed-open` may go fullscreen |
+| the camera, the microphone and the reader's location | the browser's call fails | none: the widget's page in a tab of its own is refused them too |
 | `navigator.clipboard.writeText` in Chromium browsers | the call fails | select the text and call `document.execCommand('copy')` in a click |
 | `embed-open` with an address that is not `https://`, or a `rect` with no size | the widget hears `refused`, and the console gives the reason | correct the message |
-| `embed-open` of a page of the paper's own site | the widget hears `refused`, and the console gives the reason | [link to it or use an `<iframe>`](#a-page-of-another-site-such-as-a-video-player) |
 
 ## Preview and export
 
@@ -225,7 +221,7 @@ An exported bundle is a static site. Upload the folder, or the one file, and let
 - The reader's rules style only what is inside `<main>` and the reader's own elements, whose classes start with `m-`. Chrome a host puts beside `<main>` inherits the body's font and colours and nothing else, apart from `box-sizing: border-box` on every element and smooth scrolling; set your own on your wrapper.
 - A host with its own light and dark control sets `data-m-mode` on `<html>` to `light`, `dark` or `system` before the body loads, for example from a script after `</title>`. The reader then follows the attribute, page and widgets, whenever the host changes it, hides its own mode button and remembers nothing.
 - A folder ships `paper.pdf` beside `index.html` whatever the paper asks, so a host can link it itself. A page with `\maleficiumpdflink` holds one `<a id="pdf-link">`, its download link.
-- A widget can send its own frame to a page of your site, where the page has no origin but may be sent the reader's cookies. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in there, as the paper around it is your site's too. Serve a page that no widget may show with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
+- A widget can show a page of your site, in its own frame or with `embed-open`, and the browser may send the reader's cookies with it. `X-Frame-Options: SAMEORIGIN` and `frame-ancestors 'self'` let it in, as the paper around it is your site's too. Serve a page that no widget may show, such as one with account settings, with `X-Frame-Options: DENY` or `frame-ancestors 'none'`.
 - `<footer class="m-colophon">`, the "Made with Maleficium" line, is the last thing inside `<main>`, so chrome a host adds after `</main>` follows it. A host may remove it, for example from a feed.
 - A folder's `Content-Security-Policy` is the first element in `<head>`, before the charset and the title; a single file has none. It allows inline styles, so a host's `<style>` works. JSON-LD (`<script type="application/ld+json">`) is data the browser never runs, so the policy does not block it.
 

@@ -315,7 +315,7 @@ mod tests {
         // The guard frames a widget opened on its own as an export does.
         let guard = fold::widget_document("");
         assert!(guard.contains(&format!(
-            "sandbox=\"{} allow-pointer-lock\"",
+            "sandbox=\"{} allow-pointer-lock\" allowfullscreen",
             tokens.trim_matches('\'')
         )));
         for folder in [false, true] {
