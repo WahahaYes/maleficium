@@ -7,14 +7,14 @@
 //! [`document_structure`] runs the two ends (convert, then parse) against a
 //! session root. Nothing here parses the PDF. What this reports for widgets
 //! is the conversion's own placeholders in document order (each entry's
-//! `index` and `kind`), so the call works before any compile; the last
-//! compile's sidecar gives their ids.
+//! `index`), so the call works before any compile; the last compile's
+//! sidecar gives their ids and folders.
 //!
 //! Two honest limits of reading the conversion. Citation keys are latexml's
 //! bibliography ids (`bib.bib1`), not the `\cite` keys as written: the
 //! source-level keys live with the `citations` tool. Figures that hold a
 //! widget placeholder are listed under both figures (their caption) and
-//! widgets (their kind).
+//! widgets.
 
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};

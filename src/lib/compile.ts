@@ -214,8 +214,7 @@ export async function exportZip(rootId: string, dest: string): Promise<Exported>
 
 /**
  * Start writing main_rel's paper bundle to `dest` (absolute, outside the
- * project): a folder for `folder`, one file for `single-file`. The core
- * refuses remote assets it cannot hash locally.
+ * project): a folder for `folder`, one file for `single-file`.
  */
 export async function exportBundle(
   rootId: string,

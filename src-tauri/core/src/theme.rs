@@ -3,10 +3,11 @@
 //! the token set with the house values, follows the document's page colour
 //! and fonts, and writes the result into the `<jobname>.mfw` sidecar as
 //! `theme|<mode>|<token>|<value>` lines ([`Lines`] reads them). The
-//! exporter renders the page's CSS from it ([`Theme::css`]), the reader
-//! hands the same values to every widget in its `init` and `theme`
-//! messages ([`Theme::json`]). A paper without the package has no record
-//! and reads in [`Theme::house`].
+//! exporter renders the page's CSS from it ([`Theme::css`]) and gives the
+//! page the token set ([`Theme::json`]). The reader sends each widget the
+//! values the page computes for its colours and fonts, in a `theme`
+//! message. A paper without the package has no record and reads in
+//! [`Theme::house`].
 //!
 //! Token values land in CSS, so every value is checked for anything that
 //! could break out of its declaration ([`value_ok`]) when the record is
@@ -234,8 +235,8 @@ impl Theme {
         }
     }
 
-    /// `{light: {token: value}, dark: {...}}`: what the reader page hands
-    /// its widgets.
+    /// `{light: {token: value}, dark: {...}}`: the reader page takes
+    /// the names of its widgets' tokens from it.
     pub fn json(&self) -> Value {
         let map = |m: &BTreeMap<String, String>| {
             Value::Object(
