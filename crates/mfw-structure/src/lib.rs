@@ -33,12 +33,12 @@ pub use engine::{
     CompileLine, CompilePhase, CompileStream, FetchOutcome, LineSignal, MissingDependency,
     MissingReason, line_signal, missing_dependency, offline_reading,
 };
-pub use files::{TEXT_EXTENSIONS, ext_of, is_text_path};
+pub use files::{TEXT_EXTENSIONS, is_text_path};
 pub use index::{
     Disk, FileView, Loc, MacroDef, Maps, ProjectIndex, ProjectMacro, Source, Unindexed,
 };
-pub use outline::{MAX_OUTLINE_ENTRIES, Outline, OutlineEntry, OutlineKind, outline};
-pub use symbols::{InputAt, KeyAt, MACRO_BODY_MAX, MacroAt, PackageAt, Symbols, bib_keys, symbols};
+pub use outline::{Outline, OutlineEntry, OutlineKind, outline};
+pub use symbols::{InputAt, KeyAt, MacroAt, PackageAt, Symbols, symbols};
 
 /// The generated TypeScript modules for the types the frontend receives, by
 /// file name in `src/lib/generated/`.

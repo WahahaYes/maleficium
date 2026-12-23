@@ -50,7 +50,7 @@ pub const TEXT_EXTENSIONS: &[&str] = &[
 
 /// Lowercase extension of the last path segment, with the dot; empty when
 /// the name has none.
-pub fn ext_of(path: &str) -> String {
+pub(crate) fn ext_of(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     match name.rfind('.') {
         Some(i) => name[i..].to_lowercase(),

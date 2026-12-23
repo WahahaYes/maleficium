@@ -95,12 +95,12 @@ const TEX_EXTENSIONS: &[&str] = &[
 
 /// True for a file parsed for TeX symbols.
 fn is_tex_path(rel: &str) -> bool {
-    TEX_EXTENSIONS.contains(&crate::ext_of(rel).as_str())
+    TEX_EXTENSIONS.contains(&crate::files::ext_of(rel).as_str())
 }
 
 /// True for a bibliography database.
 fn is_bib_path(rel: &str) -> bool {
-    crate::ext_of(rel) == ".bib"
+    crate::files::ext_of(rel) == ".bib"
 }
 
 #[derive(Debug)]
@@ -132,7 +132,7 @@ fn derive(rel: &str, text: Option<&str>) -> Derived {
     let symbols = text.filter(|_| is_tex_path(rel)).map(crate::symbols);
     let bib = text
         .filter(|_| is_bib_path(rel))
-        .map(crate::bib_keys)
+        .map(crate::symbols::bib_keys)
         .unwrap_or_default();
     Derived {
         revision,
@@ -288,7 +288,7 @@ impl ProjectIndex {
     }
 
     /// Every macro the project defines, by name: the first definition in
-    /// path order. A body cut at [`crate::MACRO_BODY_MAX`] is left out, since
+    /// path order. A body cut at `MACRO_BODY_MAX` is left out, since
     /// it no longer says what the macro does.
     pub fn macro_list(&self) -> Vec<ProjectMacro> {
         let mut out: Vec<ProjectMacro> = self
@@ -297,7 +297,7 @@ impl ProjectIndex {
             .iter()
             .filter_map(|(name, defs)| {
                 let d = defs.first()?;
-                (d.body.len() <= crate::MACRO_BODY_MAX).then(|| ProjectMacro {
+                (d.body.len() <= crate::symbols::MACRO_BODY_MAX).then(|| ProjectMacro {
                     name: name.clone(),
                     command: d.command.clone(),
                     params: d.params,
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn macro_list_names_each_macro_once_and_skips_cut_bodies() {
         let mut i = ProjectIndex::new();
-        let long = "x".repeat(crate::MACRO_BODY_MAX + 1);
+        let long = "x".repeat(crate::symbols::MACRO_BODY_MAX + 1);
         i.set_disk(
             "a.tex",
             text(&format!(

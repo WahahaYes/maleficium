@@ -137,7 +137,7 @@ fn line_of(text: &str, line: u32) -> &str {
 }
 
 /// `Author — Title (year)` from the entry starting at `line` of a bib text.
-pub fn bib_summary(text: &str, line: u32) -> String {
+fn bib_summary(text: &str, line: u32) -> String {
     let start = text
         .split_inclusive('\n')
         .take(line.saturating_sub(1) as usize)

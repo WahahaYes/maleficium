@@ -86,7 +86,7 @@ pub struct Planned {
 }
 
 /// Hunks a preview carries across all files; the rest are counted.
-pub const PREVIEW_HUNKS_MAX: usize = 2000;
+const PREVIEW_HUNKS_MAX: usize = 2000;
 
 /// The replacement text for one match.
 fn expanded(
