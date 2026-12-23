@@ -11,12 +11,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 POSTER = Path(__file__).resolve().parent.parent / "figures/bridge-poster.png"
-# The page's light colours: surface, text, then accent, link, muted, warning, error.
+# The page's light colours, reader.css over the house theme: background, surface,
+# text, then accent, link, muted, warning, error.
+BACKGROUND = "#FAF3E8"
 SURFACE = "#F1EFE9"
 TEXT = "#1E1B24"
-SWATCHES = ["#5B2A86", "#5B2A86", "#6B6676", "#8A5A00", "#B3261E"]
+SWATCHES = ["#7A4A1E", "#5B2A86", "#6B6676", "#8A5A00", "#B3261E"]
 
-image = Image.new("RGB", (672, 200), "white")
+image = Image.new("RGB", (672, 200), BACKGROUND)
 draw = ImageDraw.Draw(image)
 draw.rectangle([16, 16, 655, 71], fill=SURFACE)
 draw.text((28, 44), "The page's colours", fill=TEXT, font=ImageFont.load_default(20), anchor="lm")
