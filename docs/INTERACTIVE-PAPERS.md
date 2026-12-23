@@ -108,7 +108,7 @@ An export makes the page one self-contained document. It carries the files the p
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. The export cannot see a file that only a script names, so it does not carry it: the widget works from your web server and misses the file in the Article tab and in the exported page.
 - **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works in the Article tab, and in the exported page after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
 - **Links and frames:** a file of the project in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
-- **Downloads:** such an `<a>` with a `download` attribute saves the file in a single-file export. In a folder export it does so only in Chromium browsers: Firefox and Safari block a download of any `data:` or `blob:` address there. Link to the file on the web with `target="_blank"` instead.
+- **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab blocks downloads.
 - **Hidden files:** a file is hidden when its name, or the name of a folder on its path, starts with a dot, as in `.env` and `.git/config`. A link to a hidden file counts as one too. The page never carries one, because hidden files often hold keys and tokens and an exported page is public. To use such a file, give it another name, and only if it may be published.
 - **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
@@ -195,7 +195,6 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 | `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
 | cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
 | a link with `target="_top"` | the paper stays: nothing opens, or the link opens in a new tab | use `target="_blank"` |
-| a download of a `data:` or `blob:` address, in a folder export in Firefox and Safari | nothing is saved, and the console has an error | export a single file, or link to the file on the web with `target="_blank"` |
 | fullscreen, pointer lock, the camera, the microphone and the reader's location | the browser's call fails | none: the widget's page in a tab of its own is refused them too. A page shown with `embed-open` may go fullscreen |
 | `navigator.clipboard.writeText` in Chromium browsers | the call fails | select the text and call `document.execCommand('copy')` in a click |
 | `embed-open` with an address that is not `https://`, or a `rect` with no size | the widget hears `refused`, and the console gives the reason | correct the message |

@@ -1228,6 +1228,96 @@ if (foldersDir) {
   article.server.close();
 }
 
+// ---- a widget that saves a file ----
+// A click on a link to a data: or a blob: address saves the file, and the
+// widget runs on. A page at such an address that a widget puts in its own frame
+// or in one inside it, or that a page framed over it goes to, has no origin.
+for (const [label, origin] of [
+  ['single-file', single.origin],
+  ['folder', folder.origin],
+]) {
+  const { ctx, page } = await opened('about:blank');
+  await ctx.addInitScript(() => {
+    window.__origins = [];
+    addEventListener('message', (e) => {
+      if (e.data?.says) window.__origins.push(`${e.data.says} ${e.data.origin}`);
+    });
+  });
+  const says = (what) =>
+    `<script>top.postMessage({ says: '${what}', origin: self.origin }, '*')</script>`;
+  const addresses = (what) => ({
+    data: `'data:text/html,' + ${JSON.stringify(encodeURIComponent(says(`${what} data`)))}`,
+    blob: `URL.createObjectURL(new Blob([decodeURIComponent(${JSON.stringify(encodeURIComponent(says(`${what} blob`)))})], { type: 'text/html' }))`,
+  });
+  await ctx.route('https://over.example/*', (route) => {
+    const kind = new URL(route.request().url()).pathname.slice(1);
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><script>location.href = ${addresses('over')[kind]}</script>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+  const fig = page.locator('figure[data-widget="fig-demo"]');
+  await fig.scrollIntoViewIfNeeded();
+  const live = () => fig.evaluate((f) => f.classList.contains('live'));
+  const widget = async () => {
+    await until(live, 10_000);
+    return (await fig.locator('iframe').first().elementHandle()).contentFrame();
+  };
+  const saved = {};
+  for (const [kind, href] of [
+    ['data', `'data:text/csv,a,b'`],
+    ['blob', `URL.createObjectURL(new Blob(['a,b'], { type: 'text/csv' }))`],
+  ]) {
+    const frame = await widget();
+    await frame.evaluate(
+      `document.body.innerHTML = '<a download="${kind}.csv">save</a>';
+       void (document.querySelector('a').href = ${href})`,
+    );
+    const download = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+    await clickOn(page, frame.locator('a'));
+    const path = await (await download)?.path();
+    saved[kind] = [path && readFileSync(path, 'utf8'), await live()];
+  }
+  check(
+    `${label}: a data: and a blob: download each save their file, and the widget runs on`,
+    JSON.stringify(saved) === JSON.stringify({ data: ['a,b', true], blob: ['a,b', true] }),
+    JSON.stringify(saved),
+  );
+  const seen = [];
+  for (const kind of ['data', 'blob']) {
+    await page.goto(`${origin}/`);
+    await fig.scrollIntoViewIfNeeded();
+    const frame = await widget();
+    const steps = {
+      over: `parent.postMessage({ mfw: 1, type: 'embed-open', url: 'https://over.example/${kind}', rect: [0, 0, 200, 100] }, '*')`,
+      inside: `document.body.append(document.createElement('iframe'));
+        document.querySelector('iframe').src = ${addresses('inside')[kind]}`,
+      // Last: the widget goes with it.
+      own: `setTimeout(() => { location.href = ${addresses('own')[kind]} }, 50)`,
+    };
+    for (const [what, step] of Object.entries(steps)) {
+      await frame.evaluate(`{ ${step} }; 0`);
+      const origins = () => page.evaluate(() => window.__origins);
+      await until(async () => (await origins()).some((o) => o.startsWith(what)), 5000);
+    }
+    seen.push(...(await page.evaluate(() => window.__origins)));
+  }
+  check(
+    `${label}: no data: or blob: page has the site's origin`,
+    seen.join() ===
+      ['data', 'blob']
+        .flatMap((kind) => [
+          `over ${kind} ${kind === 'data' ? 'null' : 'https://over.example'}`,
+          `inside ${kind} null`,
+          `own ${kind} null`,
+        ])
+        .join(),
+    seen.join(),
+  );
+  await ctx.close();
+}
+
 // ---- a widget's page opened at its own address ----
 // A widget may open it on a click, as a page of its own.
 {

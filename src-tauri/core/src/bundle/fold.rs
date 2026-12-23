@@ -13,9 +13,10 @@ use regex::{Captures, Regex};
 use std::collections::BTreeSet;
 
 /// The reader page of a folder bundle. Its widgets are documents of their
-/// own and do not inherit it; `frame-src` lets one leave for any https
-/// address.
-pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https:; object-src 'none'; form-action 'none'; base-uri 'none'";
+/// own and do not inherit it. `frame-src` lets one frame any https page, and
+/// `data:` and `blob:` let it save a file: Firefox and WebKit hold a download
+/// to this directive. Such a page never has the site's origin.
+pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https: data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
 
 /// The reader page of the app's Article tab, which runs a project's widgets
 /// without asking. Every widget inherits it: it names no host, and

@@ -391,11 +391,11 @@ mod tests {
 
     #[test]
     fn each_page_has_the_policy_its_widgets_may_inherit() {
-        // A folder's widgets are documents of their own, which may leave for
-        // any https address.
+        // A folder's widgets are documents of their own, which may frame any
+        // https page and save a `data:` or `blob:` file.
         let folder = page(true);
         assert_eq!(fold::policy_of(&folder), fold::FOLDER_READER_POLICY);
-        assert!(folder.contains("frame-src 'self' https:;"));
+        assert!(folder.contains("frame-src 'self' https: data: blob:;"));
         // A single file's inherit the page's, so it has none.
         assert!(!page(false).contains("http-equiv"));
         // The Article tab's is the offline one in either profile: no host, and
