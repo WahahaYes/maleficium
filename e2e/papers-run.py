@@ -67,56 +67,51 @@ def load_papers(names):
     return papers
 
 
-def blocker(rec, diags):
+def blocker(rec, outcome):
     """The first thing standing between this paper and a clean build."""
-    missing = rec.get("missing") or diags.get("missing")
+    missing = outcome.get("missing")
     if missing:
         return "missing %s (%s)" % (missing.get("file"), missing.get("reason"))
-    for d in diags.get("diagnostics", []):
+    for d in outcome.get("diagnostics", []):
         if d.get("severity") == "error":
-            where = "%s:%s: " % (d.get("file"), d.get("line")) if d.get("file") else ""
+            where = "%s:%s: " % (d.get("path"), d.get("line")) if d.get("path") else ""
             return (where + (d.get("message") or "")).strip()[:160]
-    if rec.get("status") != "success":
+    if outcome.get("status") != "success":
         for line in rec.get("lines") or []:
             if line.startswith("error:"):
                 return line[:160]
-        return "compile " + str(rec.get("status"))
+        return "compile " + str(outcome.get("status"))
     return ""
 
 
 def run_paper(mcp, paper, scratch):
     proj = os.path.join(scratch, paper["name"])
     shutil.copytree(paper["dir"], proj)
-    ok, g = mcp.tool("session", {"root_id": paper["name"], "action": "grant", "root": proj})
+    ok, g = mcp.tool("session", {"action": "grant", "path": proj})
     if not ok:
         return {"status": "grant-failed", "blocker": g}
-    ok, pre = mcp.tool("paper", {"action": "prechecks", "root_id": paper["name"], "main_rel": paper["main"]})
-    findings = pre.get("findings", []) if ok else []
     t0 = time.time()
-    ok, job = mcp.tool("paper", {"action": "start", "root_id": paper["name"], "main_rel": paper["main"]})
+    ok, job = mcp.tool("paper", {"action": "start", "rootId": g["rootId"], "mainRel": paper["main"]})
     if not ok:
         return {"status": "refused", "blocker": job}
-    rec, deadline = {"status": "running"}, t0 + COMPILE_TIMEOUT
-    while rec.get("status") == "running" and time.time() < deadline:
-        ok, rec = mcp.tool("paper", {"action": "poll", "job_id": job["job_id"], "tail_lines": 40, "wait_ms": 30000})
+    rec, deadline = {}, t0 + COMPILE_TIMEOUT
+    while not rec.get("outcome") and time.time() < deadline:
+        ok, rec = mcp.tool("paper", {"action": "poll", "job": job["job"], "tail": 40, "waitMs": 30000})
         if not ok:
             return {"status": "poll-failed", "blocker": rec}
-    if rec.get("status") == "running":
-        mcp.tool("paper", {"action": "cancel", "job_id": job["job_id"]})
-        rec["status"] = "timeout"
-    ok, diags = mcp.tool("paper", {"action": "diagnostics", "root_id": paper["name"], "main_rel": paper["main"]})
-    diags = diags if ok else {}
-    found = diags.get("diagnostics", [])
+    if not rec.get("outcome"):
+        mcp.tool("paper", {"action": "cancel", "job": job["job"]})
+    outcome = rec.get("outcome") or {"status": "timeout"}
+    found = outcome.get("diagnostics", [])
     sev = [d.get("severity") for d in found]
     return {
-        "status": rec.get("status"),
+        "status": outcome["status"],
         "seconds": round(time.time() - t0, 1),
         "errors": sev.count("error"),
         "warnings": sev.count("warning"),
-        "precheck": ["%s %s" % (f.get("kind"), f.get("name")) for f in findings],
+        "precheck": ["%s %s" % (f.get("kind"), f.get("name")) for f in job["prechecks"]],
         "diagnostics": [{k: d.get(k) for k in ("severity", "path", "line", "message")} for d in found],
-        "truncated": diags.get("truncated", 0),
-        "blocker": blocker(rec, diags),
+        "blocker": blocker(rec, outcome),
     }
 
 
@@ -129,8 +124,6 @@ def print_diagnostics(r):
         counts[key] = counts.get(key, 0) + 1
     for (sev, where, msg), n in counts.items():
         print("%-28s %-7s %-14s %s%s" % ("", sev, where, msg[:100], " (%dx)" % n if n > 1 else ""))
-    if r.get("truncated"):
-        print("%-28s the app truncated %s more" % ("", r["truncated"]))
 
 
 def main():

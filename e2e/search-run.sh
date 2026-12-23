@@ -36,10 +36,12 @@ def call(name, args):
     ok, r = mcp.tool(name, args)
     return {"ok": True, **r} if ok else {"ok": False, "error": r}
 
-check("grant", call("session", {"root_id": "s", "action": "grant", "root": ROOT})["ok"])
+granted = call("session", {"action": "grant", "path": ROOT})
+check("grant", granted["ok"], granted)
+S = granted.get("rootId", "")
 
 t0 = time.time()
-r = call("search", {"root_id": "s", "action": "search", "pattern": "figure", "main_rel": "main.tex"})
+r = call("search", {"rootId": S, "action": "search", "query": {"pattern": "figure"}, "mainRel": "main.tex"})
 ms = (time.time() - t0) * 1000
 files = [f["rel"] for f in r.get("files", [])]
 check("literal search returns ranked rows, main document first", r["ok"] and files and files[0] == "main.tex", r)
@@ -49,26 +51,26 @@ hit = r["files"][0]["hits"][0]
 line = open(os.path.join(ROOT, "main.tex"), encoding="utf-8").read().split("\n")[hit["line"] - 1]
 check("hit line and column point at the match", line[hit["col"]:hit["col"] + hit["len"]].lower() == "figure", (hit, line))
 
-r = call("search", {"root_id": "s", "action": "search", "pattern": r"\\ref\{[^}]*\}", "regex": True, "case_sensitive": True})
+r = call("search", {"rootId": S, "action": "search", "query": {"pattern": r"\\ref\{[^}]*\}", "regex": True, "caseSensitive": True}})
 check("regex search", r["ok"] and r["hits"] > 0, r)
-r = call("search", {"root_id": "s", "action": "search", "pattern": "(", "regex": True})
+r = call("search", {"rootId": S, "action": "search", "query": {"pattern": "(", "regex": True}})
 check("an invalid regex is an error result", not r["ok"] and "invalid pattern" in r["error"], r)
-r = call("search", {"root_id": "s", "action": "search", "pattern": "e", "max": 5})
+r = call("search", {"rootId": S, "action": "search", "query": {"pattern": "e"}, "max": 5})
 check("cap truncates and counts the rest", r["ok"] and r["hits"] == 5 and r["truncated"] > 0, r)
 
 open(os.path.join(ROOT, "chapters", "fresh.tex"), "w").write("a brand new zebracorn\n")
-r = call("search", {"root_id": "s", "action": "search", "pattern": "zebracorn"})
+r = call("search", {"rootId": S, "action": "search", "query": {"pattern": "zebracorn"}})
 check("a file written after the first search is found (no watcher: stat walk)", r["ok"] and [f["rel"] for f in r["files"]] == ["chapters/fresh.tex"], r)
 
-r = call("search", {"root_id": "s", "action": "find_files", "query": "meth"})
-check("find_files ranks the fuzzy match first", r["ok"] and r["files"][0]["rel"] == "chapters/method.tex", r)
+r = call("search", {"rootId": S, "action": "find_files", "name": "meth"})
+check("find_files ranks the fuzzy match first", r["ok"] and r["result"][0]["rel"] == "chapters/method.tex", r)
 
-lr = call("structure", {"root_id": "s", "action": "labels_refs", "main_rel": "main.tex"})
+lr = call("structure", {"rootId": S, "action": "labels_refs", "mainRel": "main.tex"})
 check("labels_refs reads the index", lr["ok"] and lr["source"] == "disk" and any(l["key"] == "sec:intro" for l in lr["labels"]), lr)
-fg = call("structure", {"root_id": "s", "action": "file_graph", "main_rel": "main.tex"})
+fg = call("structure", {"rootId": S, "action": "file_graph", "mainRel": "main.tex"})
 check("file_graph reads the index", fg["ok"] and any(f["rel"] == "chapters/method.tex" for f in fg["files"]), fg)
 
-check("escape fails closed", not call("search", {"root_id": "nope", "action": "search", "pattern": "x"})["ok"])
+check("escape fails closed", not call("search", {"rootId": "nope", "action": "search", "query": {"pattern": "x"}})["ok"])
 
 # Replace: preview writes nothing, apply by token, stale plans refused
 # whole, undo restores exact bytes.
@@ -80,33 +82,37 @@ def snap():
             out[os.path.relpath(path, ROOT)] = open(path, "rb").read()
     return out
 orig = snap()
-pv = call("replace", {"root_id": "s", "action": "preview", "pattern": r"\\ref\{(sec:\w+)\}", "regex": True, "case_sensitive": True, "replacement": r"\cref{$1}"})
+pv = call("replace", {"rootId": S, "action": "preview", "query": {"pattern": r"\\ref\{(sec:\w+)\}", "regex": True, "caseSensitive": True}, "replacement": r"\cref{$1}"})
 check("replace preview plans files and writes nothing", pv["ok"] and pv["replacements"] > 0 and snap() == orig, pv)
-ap = call("replace", {"root_id": "s", "action": "apply", "token": pv["token"]})
+ap = call("replace", {"rootId": S, "action": "apply", "token": pv["token"]})
 check("replace apply writes every planned file", ap["ok"] and sorted(ap["written"]) == sorted(f["rel"] for f in pv["files"]), ap)
 after = snap()
 changed = [k for k in orig if orig[k] != after[k]]
 check("only planned files changed, with groups expanded", sorted(changed) == sorted(ap["written"]) and b"\\cref{sec:" in after[changed[0]], changed)
-check("a plan applies once", not call("replace", {"root_id": "s", "action": "apply", "token": pv["token"]})["ok"])
-un = call("replace", {"root_id": "s", "action": "undo", "batch": ap["batch"]})
+check("a plan applies once", not call("replace", {"rootId": S, "action": "apply", "token": pv["token"]})["ok"])
+un = call("replace", {"rootId": S, "action": "undo", "batch": ap["batch"]})
 check("replace undo restores the exact bytes", un["ok"] and snap() == orig, un)
 
-d = call("structure", {"root_id": "s", "action": "definition", "kind": "label", "key": "sec:intro"})
-check("definition finds a label", d["ok"] and d["lookup"]["definitions"][0]["rel"] == "main.tex", d)
-d = call("structure", {"root_id": "s", "action": "definition", "kind": "citation", "key": "knuth1984texbook"})
-check("definition summarizes a bib entry", d["ok"] and d["lookup"]["definitions"][0]["rel"] == "refs.bib" and "—" in d["lookup"]["definitions"][0]["summary"], d)
+def definition(line, col, **more):
+    return call("structure", {"rootId": S, "action": "definition", "rel": "main.tex", "line": line, "col": col, **more})
+def first(d):
+    return (d.get("definitions") or [{}])[0]
+d = definition(1, 6, text="\\ref{sec:intro}")
+check("definition finds a label", first(d).get("rel") == "main.tex", d)
+d = definition(1, 7, text="\\cite{knuth1984texbook}")
+check("definition summarizes a bib entry", first(d).get("rel") == "refs.bib" and "—" in first(d)["summary"], d)
 main_lines = open(os.path.join(ROOT, "main.tex"), encoding="utf-8").read().split("\n")
 ln = next(i for i, l in enumerate(main_lines) if "\\input{chapters/method}" in l)
-d = call("structure", {"root_id": "s", "action": "definition", "rel": "main.tex", "line": ln + 1, "col": main_lines[ln].index("chapters"), "main_rel": "main.tex"})
-check("definition at a position resolves an input", d["ok"] and d["lookup"]["definitions"][0]["rel"] == "chapters/method.tex", d)
-d = call("structure", {"root_id": "s", "action": "definition", "kind": "label", "key": "no:such"})
-check("an undefined key has no definitions", d["ok"] and d["lookup"]["definitions"] == [], d)
+d = definition(ln + 1, main_lines[ln].index("chapters"), mainRel="main.tex")
+check("definition at a position resolves an input", first(d).get("rel") == "chapters/method.tex", d)
+d = definition(1, 6, text="\\ref{no:such}")
+check("an undefined key has no definitions", d["ok"] and d.get("definitions") == [], d)
 
-pv = call("replace", {"root_id": "s", "action": "preview", "pattern": "Figure", "case_sensitive": True, "replacement": "Fig."})
+pv = call("replace", {"rootId": S, "action": "preview", "query": {"pattern": "Figure", "caseSensitive": True}, "replacement": "Fig."})
 target = os.path.join(ROOT, pv["files"][-1]["rel"])
 open(target, "a").write("\n% edited after the preview\n")
 before_apply = snap()
-ap = call("replace", {"root_id": "s", "action": "apply", "token": pv["token"]})
+ap = call("replace", {"rootId": S, "action": "apply", "token": pv["token"]})
 check("a stale plan is refused whole", not ap["ok"] and "changed since the preview" in ap["error"] and snap() == before_apply, ap)
 
 mcp.close()
