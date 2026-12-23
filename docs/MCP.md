@@ -101,7 +101,7 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [-
 | `<project-dir>` | yes | The project root |
 | `--main <rel>` | yes | Main TeX file, relative to the project root |
 | `--out <dest>` | yes | Where to write: a folder, or with `--single-file` a file whose name ends in `.html`. Outside the project |
-| `--single-file` | no | Write a self-contained `index.html` instead of a folder bundle |
+| `--single-file` | no | Write one self-contained HTML file instead of a folder bundle |
 | `--deny-warnings` | no | Exit with code 3 if any export warnings are produced |
 
 **Exit codes:**

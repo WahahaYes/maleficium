@@ -290,7 +290,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "export_write",
-        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. The name of a file ends in `.pdf`, `.zip` or `.html`, as its action says. `bundle` and `preview` return a `job` to follow with `paper` `poll`.",
+        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. `bundle` and `preview` return a `job` to follow with `paper` `poll`.",
         actions: &[
             action(
                 "pdf",

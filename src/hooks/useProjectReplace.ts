@@ -89,7 +89,7 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
         scope: 'fs',
         kind: 'success',
         actor: 'user',
-        message: `undid replace in ${restored} files, over later edits too: what it wrote over on disk is in File History`,
+        message: `undid replace in ${restored} files. Any later edits you had saved in them are in File History`,
         event: { action: 'replace.undo', batch, files: restored },
       });
     } else {
@@ -97,7 +97,7 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
         scope: 'fs',
         kind: 'warn',
         actor: 'user',
-        message: `undo replace restored ${restored} files, not ${skipped.join(', ')}`,
+        message: `undo replace restored ${restored} files, not ${skipped.join(', ')}. Any later edits you had saved in the restored files are in File History`,
         event: { action: 'replace.failed', error: `${batch} left ${skipped.join(', ')}` },
       });
     }
