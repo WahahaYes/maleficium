@@ -39,7 +39,7 @@ fn img(graphic: &str) -> String {
 }
 
 fn single(html: &str, root: &Path, opts: &Options) -> Embedded {
-    embed(html, root, root, &Mode::SingleFile, opts).unwrap()
+    embed(html, root, &Mode::SingleFile, opts).unwrap()
 }
 
 fn src_of(html: &str) -> String {
@@ -155,20 +155,6 @@ fn graphicspath_is_searched_after_the_root_in_order() {
 }
 
 #[test]
-fn a_hostile_graphicspath_entry_is_dropped_with_a_warning() {
-    let (root, other) = project("gpath-bad");
-    write(&other, "a.png", PNG);
-    let o = Options {
-        graphics_paths: vec!["../other/".into(), "/etc/".into()],
-    };
-    let e = single(&img("a"), &root, &o);
-    assert_eq!(e.warnings.len(), 3, "{:?}", e.warnings);
-    assert_eq!(e.warnings[0].reason, FigureReason::Escapes);
-    assert_eq!(e.warnings[1].reason, FigureReason::Escapes);
-    assert_eq!(e.warnings[2].reason, FigureReason::Missing);
-}
-
-#[test]
 fn pdf_figures_become_a_capped_png() {
     let (root, _) = project("pdf");
     write(&root, "plot.pdf", &crate::raster::tests::tiny_pdf());
@@ -249,109 +235,42 @@ fn a_missing_file_is_a_placeholder_and_a_warning() {
 }
 
 #[test]
-fn paths_out_of_the_root_are_rejected_even_when_the_file_exists() {
-    let (root, other) = project("escapes");
-    fs::create_dir_all(root.join("figs")).unwrap();
-    write(&other, "out.png", PNG);
-    let abs = other.join("out.png").to_string_lossy().into_owned();
-    // Absolute paths; `..` past the root, a file there or not; empty and NUL.
-    for raw in [
-        abs.as_str(),
-        "/etc/passwd",
-        "\\windows\\x.png",
-        "C:\\x.png",
-        "C:/x.png",
-        "../other/out.png",
-        "figs/../../other/out.png",
-        "../other/gone.png",
-        "..",
-        "",
-        "a\0b.png",
-    ] {
-        let e = single(&img(raw), &root, &Options::default());
-        assert_placeholder(&e);
-        assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
-    }
-}
-
-#[test]
-fn paths_start_from_the_main_files_folder_and_may_climb_to_the_root() {
-    let (root, other) = project("climb");
+fn a_figure_is_found_where_tex_finds_it_in_the_project_or_not() {
+    let (root, other) = project("reach");
     write(&root, "figures/a.png", PNG);
     write(&root, "a.png", JPG);
-    write(&other, "out.png", PNG);
+    write(&other, "out.gif", GIF);
     let paper = root.join("paper");
     fs::create_dir_all(&paper).unwrap();
-    let from_paper = |raw: &str, paths: &[&str]| {
-        let opts = Options {
-            graphics_paths: paths.iter().map(|p| p.to_string()).collect(),
-        };
-        embed(&img(raw), &root, &paper, &Mode::SingleFile, &opts).unwrap()
-    };
-    for (raw, paths, kind) in [
-        ("../figures/a.png", &[][..], "png"),
-        ("../figures/a", &[], "png"),
-        ("../a.png", &[], "jpeg"),
-        ("a.png", &["../figures/"], "png"),
-        // Past the root from one folder, inside it from the next.
-        ("../../a.png", &["../figures/deep/"], "jpeg"),
+    let absolute = other.join("out.gif").to_string_lossy().into_owned();
+    let outside = other.to_string_lossy().into_owned();
+    for (raw, path, kind) in [
+        ("../figures/a.png", "", "png"),
+        ("../figures/a", "", "png"),
+        ("../a.png", "", "jpeg"),
+        ("a.png", "../figures/", "png"),
+        ("../../other/out", "", "gif"),
+        (&absolute, "", "gif"),
+        ("out", "../../other/", "gif"),
+        ("out.gif", &outside, "gif"),
     ] {
-        fs::create_dir_all(root.join("figures/deep")).unwrap();
-        let e = from_paper(raw, paths);
+        let opts = Options {
+            graphics_paths: vec![path.into()],
+        };
+        let e = embed(&img(raw), &paper, &Mode::SingleFile, &opts).unwrap();
         assert!(e.warnings.is_empty(), "{raw}: {:?}", e.warnings);
         let src = src_of(&e.html);
         assert!(src.starts_with(&format!("data:image/{kind}")), "{raw}");
     }
-    let e = from_paper("../../other/out.png", &[]);
-    assert_placeholder(&e);
-    assert_eq!(only_warning(&e).reason, FigureReason::Escapes);
-    let e = from_paper("a.png", &[]);
-    assert_eq!(only_warning(&e).reason, FigureReason::Missing);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlink_leaving_the_root_is_rejected() {
-    use std::os::unix::fs::symlink;
-    let (root, other) = project("symlink");
-    write(&other, "secret.png", PNG);
-    write(&other, "dir/inner.png", PNG);
-    symlink(other.join("secret.png"), root.join("link.png")).unwrap();
-    symlink(other.join("dir"), root.join("linkdir")).unwrap();
-    // A link to a file, a path through a linked directory, and a dangling link
-    // are all kept out (the dangling one reads as missing).
-    fs::create_dir_all(root.join("figs")).unwrap();
-    for raw in ["link.png", "linkdir/inner.png", "link", "figs/../link.png"] {
-        let e = single(&img(raw), &root, &Options::default());
-        assert_placeholder(&e);
-        assert_eq!(only_warning(&e).reason, FigureReason::Escapes, "{raw}");
-        assert!(!e.html.contains("data:"), "{raw}");
-    }
-    symlink(root.join("gone.png"), root.join("dangling.png")).unwrap();
-    let e = single(&img("dangling.png"), &root, &Options::default());
-    assert_eq!(only_warning(&e).reason, FigureReason::Missing);
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlink_staying_inside_the_root_is_followed() {
-    use std::os::unix::fs::symlink;
-    let (root, _) = project("symlink-in");
-    write(&root, "real/a.png", PNG);
-    symlink(root.join("real/a.png"), root.join("alias.png")).unwrap();
-    let e = single(&img("alias.png"), &root, &Options::default());
-    assert!(e.warnings.is_empty(), "{:?}", e.warnings);
 }
 
 #[test]
-fn remote_and_other_schemes_are_never_fetched_or_kept() {
+fn a_url_is_never_fetched_or_kept() {
     let (root, _) = project("remote");
     for (raw, reason) in [
         ("http://example.com/x.png", FigureReason::Remote),
         ("HTTPS://example.com/x.png", FigureReason::Remote),
-        ("//example.com/x.png", FigureReason::Remote),
-        ("file:///etc/passwd", FigureReason::Escapes),
-        ("data:image/png;base64,AAAA", FigureReason::Escapes),
+        ("data:image/png;base64,AAAA", FigureReason::Missing),
     ] {
         let html = format!(
             "<img src=\"{}\" data-graphic=\"{}\" class=\"ltx_graphics\">",
@@ -414,7 +333,6 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     let e = embed(
         &html,
         &root,
-        &root,
         &Mode::Folder { dir: out.clone() },
         &Options::default(),
     )
@@ -459,7 +377,6 @@ fn folder_mode_writes_hash_named_files_and_deduplicates() {
     let again = embed(
         &html,
         &root,
-        &root,
         &Mode::Folder { dir: out },
         &Options::default(),
     )
@@ -479,7 +396,6 @@ fn the_figure_file_names_do_not_come_from_the_author() {
     write(&root, name, PNG);
     let e = embed(
         &img(name),
-        &root,
         &root,
         &Mode::Folder { dir: out },
         &Options::default(),
@@ -504,12 +420,10 @@ fn a_hostile_file_name_cannot_break_out_of_the_placeholder_markup() {
 }
 
 #[test]
-fn an_unusable_root_is_an_error() {
+fn an_unusable_main_folder_is_an_error() {
     let (root, _) = project("badroot");
-    let gone = root.join("nope");
-    let relative = Path::new("relative");
-    for (root, main_dir) in [(&*gone, &*root), (relative, &root), (&root, &gone)] {
-        let e = embed("", root, main_dir, &Mode::SingleFile, &Options::default());
-        assert!(e.is_err(), "{} {}", root.display(), main_dir.display());
+    for dir in [&*root.join("nope"), Path::new("relative")] {
+        let e = embed("", dir, &Mode::SingleFile, &Options::default());
+        assert!(e.is_err(), "{}", dir.display());
     }
 }

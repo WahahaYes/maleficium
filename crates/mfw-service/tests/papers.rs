@@ -265,6 +265,10 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
+    // plain.tex shows a figure from beside the project.
+    let shared = root.with_file_name("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
     let before = walk(root, None);
     let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
@@ -494,6 +498,14 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
+        if stem == "plain" {
+            let quiet = r.as_ref().is_ok_and(|r| {
+                r.warnings
+                    .iter()
+                    .all(|w| w.kind != BundleWarningKind::Figure)
+            });
+            check! {c, format!("{rel}: {name} shows the figure from outside the project"), quiet && html.contains("<img src="), r}
+        }
         if stem == "missing-poster" {
             let said: Vec<(BundleWarningKind, &str)> = r
                 .iter()

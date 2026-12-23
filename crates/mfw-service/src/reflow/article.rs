@@ -117,8 +117,6 @@ fn group_undefined(texts: Vec<String>) -> Vec<UndefinedMacro> {
 pub struct Input<'a> {
     /// The converted HTML document.
     pub html: &'a str,
-    /// The project: a figure outside it becomes a placeholder.
-    pub root: &'a Path,
     /// The main file's folder, which figure paths start from.
     pub main_dir: &'a Path,
     pub mode: figures::Mode,
@@ -206,14 +204,14 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
 }
 
 /// Runs steps 2 to 5. Fails only when the figures cannot be written at all
-/// (the project or the main file's folder is not a directory, or `figures/`
+/// (the main file's folder is not a directory, or `figures/`
 /// cannot be created).
 pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
     let opts = figures::Options {
         graphics_paths: input.paper.graphics_paths.clone(),
     };
-    let mut embedded = figures::embed(input.html, input.root, input.main_dir, &input.mode, &opts)?;
+    let mut embedded = figures::embed(input.html, input.main_dir, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
     let joined = join::join(&embedded.html, &input.paper.widgets)

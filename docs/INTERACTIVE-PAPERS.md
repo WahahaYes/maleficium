@@ -176,7 +176,7 @@ addEventListener('message', (event) => {
 
 The PDF shows a still picture of each widget, its poster. `poster=` names it: a PDF, PNG or JPEG file of the project, drawn at the widget's size. The exported page shows the same picture until the widget runs, with scripts off, and in print.
 
-The path starts from the main file's folder, and `\graphicspath` does not apply to it. It may climb with `../` but not out of the project, where the exported page shows a placeholder instead. The file ends in `.pdf`, `.png`, `.jpg` or `.jpeg`, all lower or all upper case.
+The path starts from the main file's folder, and `\graphicspath` does not apply to it. It may be absolute or climb with `../`, out of the project too. The file ends in `.pdf`, `.png`, `.jpg` or `.jpeg`, all lower or all upper case.
 
 A widget with no `poster=`, or one whose file is missing or in another format, shows a box labelled "Interactive figure" in the PDF and on the page. The compile and the export each warn once about it, the compile on the widget's line of the source, and neither stops.
 

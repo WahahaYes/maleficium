@@ -41,7 +41,6 @@ fn build_with(html: &str, sidecar: &str, mode: figures::Mode) -> Article {
     let paper = crate::widgets::Paper::parse(sidecar).unwrap();
     build(Input {
         html,
-        root: &root,
         main_dir: &root,
         mode,
         paper: &paper,

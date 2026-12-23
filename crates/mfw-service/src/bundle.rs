@@ -109,8 +109,8 @@ pub enum BundleWarningKind {
     /// The article's widget placeholders and the compile's widget sidecar
     /// disagree; the widgets are listed at the end of the article.
     WidgetJoin,
-    /// A figure the article shows as a placeholder (missing, outside the
-    /// project, EPS, too large).
+    /// A figure the article shows as a placeholder (missing, EPS,
+    /// too large).
     Figure,
     /// The author's reader stylesheet was refused (a remote or escaping
     /// url(), @import, or script); the page keeps the theme alone.
@@ -1001,7 +1001,6 @@ fn export_with(
     let mount_units = mounts(&list.widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
-        root: &root,
         main_dir: &main_dir,
         mode: if single {
             reflow::figures::Mode::SingleFile

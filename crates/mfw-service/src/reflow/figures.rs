@@ -9,8 +9,8 @@
 //! - SVG files are inlined in both: one opened at its own address would run
 //!   its scripts as the site that hosts the folder;
 //! - a PDF figure is rasterized (first page, 150 dpi, 2400 px longest side);
-//! - EPS, other formats, missing files, remote references and anything
-//!   outside the project become a visible placeholder plus a typed warning.
+//! - EPS, other formats, missing files and remote references become a visible
+//!   placeholder plus a typed warning.
 //!
 //! Input contract. The converter must record the path exactly as written in
 //! `\includegraphics{...}` in a `data-graphic` attribute on the `<img>`.
@@ -21,18 +21,9 @@
 //! [`FigureReason::NoSource`] warning, never a silent hole. Whatever `src` it
 //! carried is discarded too, so no author-supplied URL survives.
 //!
-//! Trust boundary. The HTML comes from the author's own source, but a figure
-//! path is still untrusted text: it is only ever used to read a file under
-//! the canonical project root. Rejected without touching the disk: empty or
-//! NUL, absolute (`/x`, `\x`, `C:\x`), and any URL scheme (`http:`, `https:`,
-//! `file:`, `data:`, `//`).
-//! Nothing is ever fetched; a remote reference becomes a placeholder, so the
-//! reader never loads an external image. A path is taken from the main file's
-//! folder, resolved, and must land under the root: `..` may climb as far as
-//! the root, and neither it nor a symlink may leave it. File names the
-//! output uses are made here from a content hash, never from the author's
-//! text. The file is read through the canonical path. A race that swaps a
-//! path for a symlink after canonicalization is not defended.
+//! A path is taken from the main file's folder, as TeX takes it, so it may be
+//! absolute or lead out of the project. Nothing is ever fetched. File names the
+//! output uses are made here from a content hash, never from the author's text.
 //! The format is decided by the file's magic bytes, not its name.
 
 use crate::guard;
@@ -59,8 +50,7 @@ pub enum Mode {
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     /// `\graphicspath` directories, relative to the main file's folder, in
-    /// the order LaTeX searches them after that folder. Each follows the same
-    /// confinement rules as a figure path.
+    /// the order LaTeX searches them after that folder.
     pub graphics_paths: Vec<String>,
 }
 
@@ -68,9 +58,7 @@ pub struct Options {
 pub enum FigureReason {
     /// The converter recorded no path for this image (`data-graphic` absent).
     NoSource,
-    /// Empty, NUL, absolute, or it resolves outside the project root.
-    Escapes,
-    /// An `http:`, `https:` or other URL; never fetched.
+    /// An `http:` or `https:` URL; never fetched.
     Remote,
     /// No file matched, even after trying the usual extensions.
     Missing,
@@ -86,7 +74,6 @@ impl FigureReason {
     pub(crate) fn describe(&self) -> String {
         match self {
             FigureReason::NoSource => "the converter recorded no file name".into(),
-            FigureReason::Escapes => "the path is not inside the project".into(),
             FigureReason::Remote => "remote images are not loaded".into(),
             FigureReason::Missing => "file not found".into(),
             FigureReason::Eps => "EPS is not supported, use PDF or PNG".into(),
@@ -113,22 +100,13 @@ pub struct Embedded {
 }
 
 /// Rewrites every `ltx_graphics` image of `html`, whose paths start from
-/// `main_dir`, the main file's folder in the project `root`. Fails only when
-/// one of the two is not a usable directory or the folder mode cannot create
-/// `figures/`; a bad figure is a warning, not an error. Run it once on
+/// `main_dir`, the main file's folder. Fails only when that is not a usable
+/// directory or the folder mode cannot create `figures/`; a bad figure is a warning, not an error. Run it once on
 /// converter output (an already rewritten article has no `data-graphic` left
 /// and would turn into placeholders).
-pub fn embed(
-    html: &str,
-    root: &Path,
-    main_dir: &Path,
-    mode: &Mode,
-    opts: &Options,
-) -> Result<Embedded, String> {
-    let root = guard::canonical_root(&root.to_string_lossy())?;
+pub fn embed(html: &str, main_dir: &Path, mode: &Mode, opts: &Options) -> Result<Embedded, String> {
     let main_dir = guard::canonical_root(&main_dir.to_string_lossy())?;
     let mut warnings = Vec::new();
-    let bases = graphics_bases(opts, &root, &main_dir, &mut warnings);
     let figures_dir = match mode {
         Mode::Folder { dir } => {
             let d = dir.join("figures");
@@ -139,9 +117,8 @@ pub fn embed(
         Mode::SingleFile => None,
     };
     let mut figures = Figures {
-        root,
         main_dir,
-        bases,
+        graphics_paths: opts.graphics_paths.clone(),
         figures_dir,
         cache: HashMap::new(),
     };
@@ -191,9 +168,8 @@ struct Embedding {
 
 /// The figure files embedded so far.
 pub struct Figures {
-    root: PathBuf,
     main_dir: PathBuf,
-    bases: Vec<String>,
+    graphics_paths: Vec<String>,
     figures_dir: Option<PathBuf>,
     /// By canonical source path, so a figure used twice is read and
     /// rendered once.
@@ -204,7 +180,6 @@ impl Figures {
     /// The `src` of the file `graphic` names, as `\includegraphics` would
     /// find it.
     pub fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {
-        check_reference(graphic)?;
         let path = self.resolve(graphic)?;
         let emb = match self.cache.get(&path) {
             Some(r) => r.clone(),
@@ -219,28 +194,20 @@ impl Figures {
 
     /// The file `graphic` names, the way LaTeX looks for it: the main file's
     /// folder first, then each graphicspath entry; as written, then with the
-    /// usual extensions. A file outside the project that LaTeX would take is
-    /// refused, never passed over for a later one.
+    /// usual extensions.
     fn resolve(&self, graphic: &str) -> Result<PathBuf, FigureReason> {
-        let names = candidate_names(graphic);
-        let mut dirs: Vec<&str> = vec![""];
-        dirs.extend(self.bases.iter().map(String::as_str));
-        let mut reason = FigureReason::Missing;
-        for dir in dirs {
-            for name in &names {
-                let written = self.main_dir.join(format!("{dir}{name}"));
-                let path = guard::resolved(&written);
-                if !path.starts_with(&self.root) {
-                    reason = FigureReason::Escapes;
-                    if written.exists() {
-                        return Err(reason);
-                    }
-                } else if written.is_file() {
-                    return Ok(path);
-                }
-            }
+        let scheme = graphic.split_once("://").map(|(s, _)| s);
+        if scheme.is_some_and(|s| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
+        {
+            return Err(FigureReason::Remote);
         }
-        Err(reason)
+        let names = candidate_names(graphic);
+        std::iter::once("")
+            .chain(self.graphics_paths.iter().map(String::as_str))
+            .flat_map(|dir| names.iter().map(move |n| self.main_dir.join(dir).join(n)))
+            .find(|file| file.is_file())
+            .map(|file| guard::resolved(&file))
+            .ok_or(FigureReason::Missing)
     }
 
     fn build(&self, path: &Path) -> Result<Embedding, FigureReason> {
@@ -287,81 +254,6 @@ impl Figures {
         };
         Ok(Embedding { src })
     }
-}
-
-/// `\graphicspath` entries that pass the same rules as a figure path, each
-/// normalized to end in `/`. A bad entry is dropped with a warning.
-fn graphics_bases(
-    opts: &Options,
-    root: &Path,
-    main_dir: &Path,
-    warnings: &mut Vec<FigureWarning>,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    for entry in &opts.graphics_paths {
-        let trimmed = entry.trim_start_matches("./");
-        let probe = if trimmed.is_empty() { "x" } else { trimmed };
-        let mut checked = check_reference(probe);
-        if checked.is_ok() && !guard::resolved(&main_dir.join(trimmed)).starts_with(root) {
-            checked = Err(FigureReason::Escapes);
-        }
-        match checked {
-            Ok(()) => {
-                let mut b = trimmed.trim_end_matches('/').to_string();
-                if !b.is_empty() {
-                    b.push('/');
-                }
-                out.push(b);
-            }
-            Err(reason) => warnings.push(FigureWarning {
-                file: entry.clone(),
-                reason,
-            }),
-        }
-    }
-    out
-}
-
-/// What a reference may look like, before the disk is asked where it lands.
-fn check_reference(raw: &str) -> Result<(), FigureReason> {
-    if guard::reject_empty_nul(raw).is_err() {
-        return Err(FigureReason::Escapes);
-    }
-    let lower = raw.to_ascii_lowercase();
-    if raw.starts_with("//") || raw.starts_with("\\\\") || has_scheme(&lower) {
-        return Err(
-            if lower.starts_with("http:") || lower.starts_with("https:") || raw.starts_with("//") {
-                FigureReason::Remote
-            } else {
-                FigureReason::Escapes
-            },
-        );
-    }
-    if raw.starts_with('/')
-        || raw.starts_with('\\')
-        || is_drive_path(raw)
-        || Path::new(raw).is_absolute()
-    {
-        return Err(FigureReason::Escapes);
-    }
-    Ok(())
-}
-
-/// `scheme:` at the start: two or more scheme characters before the colon
-/// (a single letter is a Windows drive, rejected as absolute).
-fn has_scheme(s: &str) -> bool {
-    match s.find(':') {
-        Some(i) if i >= 2 => s[..i]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')),
-        _ => false,
-    }
-}
-
-/// `C:\x` or `C:/x`, whatever platform we run on.
-fn is_drive_path(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 const EXTENSIONS: [&str; 8] = ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "eps"];
