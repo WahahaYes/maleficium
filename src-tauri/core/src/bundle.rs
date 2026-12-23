@@ -913,8 +913,7 @@ fn export_inner(
         (compiled, pdf_bytes)
     };
     let (list, theme) = (compiled.list(), &compiled.theme);
-    // The page's CSS and the widgets' tokens come from this one theme;
-    // its values are checked again as the CSS is written.
+    // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
     if let Some(w) = list.widgets.iter().find(|w| w.theme != "house") {
         return Err(format!(
@@ -936,17 +935,7 @@ fn export_inner(
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
         match crate::reader_style::load(cx, root_id, crate::fs::main_dir(main_rel), style) {
-            Ok(css) => {
-                // Its tokens are already in `theme` (widgets::read); say
-                // which declarations the widgets do not get.
-                for why in crate::reader_style::tokens(&css).refused {
-                    plan.warn(
-                        BundleWarningKind::ReaderStyle,
-                        format!("reader style `{style}`: {why}; widgets keep the theme's value"),
-                    );
-                }
-                author_css = css;
-            }
+            Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }
     }
@@ -1033,7 +1022,6 @@ fn export_inner(
             pdf_link,
             islands,
             article_tab,
-            theme,
             theme_css: &theme_css,
             author_css: &author_css,
         })

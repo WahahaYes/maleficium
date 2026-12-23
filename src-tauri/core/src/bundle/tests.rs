@@ -519,10 +519,9 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     // No theme record: the house theme.
     let house = crate::theme::Theme::house();
     assert!(html.contains(&house.css().unwrap()));
-    assert_eq!(island_json(&html, "mfw-theme"), house.json());
-    // Islands: widgets, theme; then the script. A document string never
-    // closes its island.
-    assert_eq!(html.matches("</script>").count(), 3);
+    // The widgets' island, then the script. A document string never closes
+    // its island.
+    assert_eq!(html.matches("</script>").count(), 2);
 }
 
 #[test]
@@ -1411,70 +1410,40 @@ const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 
 /// The real sidecar with the theme a cream page in Times records.
 fn themed_sidecar() -> String {
-    format!("{}{}", recorded(), CREAM.strip_prefix("mfw 2\n").unwrap())
+    let theme: String = CREAM
+        .split_inclusive('\n')
+        .filter(|l| l.starts_with("theme|"))
+        .collect();
+    recorded() + &theme
 }
 
 #[test]
-fn the_page_css_and_every_widgets_tokens_come_from_the_sidecars_theme() {
+fn the_page_css_comes_from_the_sidecars_theme() {
     let p = project("themed", &themed_sidecar());
     let theme = crate::widgets::Paper::parse(CREAM).unwrap().theme;
     let d = dest(&p, "paper.html");
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
     assert!(html.contains(&theme.css().unwrap()));
-    assert!(html.contains("--m-figure-bg:#FFF8E7;"));
+    assert!(html.contains("--m-paper:#FFF8E7;"));
     assert!(html.contains("\"TeX Gyre Termes\""));
-    assert_eq!(island_json(&html, "mfw-theme"), theme.json());
-    assert_eq!(
-        island_json(&html, "mfw-theme")["dark"]["--m-figure-bg"],
-        "#1C1F25"
-    );
 
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
     let index = reader_html(&d, BundleProfile::Folder);
     assert!(index.contains(&theme.css().unwrap()));
-    assert_eq!(island_json(&index, "mfw-theme"), theme.json());
-}
-
-#[test]
-fn the_reader_stylesheets_tokens_reach_every_widget() {
-    let p = project(
-        "styletokens",
-        &format!("{}style|reader.css\n", themed_sidecar()),
-    );
-    std::fs::write(
-        p.root.join("reader.css"),
-        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:t\\6fmato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
-    )
-    .unwrap();
-    let d = dest(&p, "paper.html");
-    let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
-    let html = std::fs::read_to_string(&d).unwrap();
-    let theme = island_json(&html, "mfw-theme");
-    assert_eq!(theme["light"]["--m-cat-1"], "#7A4A1E");
-    assert_eq!(theme["dark"]["--m-cat-1"], "#D2A679");
-    assert_eq!(theme["light"]["--m-cat-2"], "#EB6834");
-    assert!(
-        r.warnings
-            .iter()
-            .any(|w| w.kind == BundleWarningKind::ReaderStyle
-                && w.message.contains("--m-cat-2: `t\\6fmato`")),
-        "{:?}",
-        r.warnings
-    );
 }
 
 #[test]
 fn a_hostile_theme_value_refuses_the_export() {
     let bad = themed_sidecar().replace(
-        "theme|light|--m-figure-bg|#FFF8E7",
-        "theme|light|--m-figure-bg|#fff}</style><script>alert(1)</script>",
+        "theme|light|--m-paper|#FFF8E7",
+        "theme|light|--m-paper|#fff}</style><script>alert(1)</script>",
     );
     let p = project("hostiletheme", &bad);
     let d = dest(&p, "paper.html");
     let e = export(&p, &d, BundleProfile::SingleFile).unwrap_err();
-    assert!(e.contains("--m-figure-bg"), "{e}");
+    assert!(e.contains("--m-paper"), "{e}");
     assert!(!PathBuf::from(&d).exists());
 }
 

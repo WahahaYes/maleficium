@@ -1,6 +1,5 @@
 // @ts-check
 /** @typedef {'light' | 'dark'} ColorMode */
-/** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} ThemeIsland */
 /** A mounted widget's frame. `over`: the page framed over it.
  *  @typedef {{id: string, alt: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,
  *    height?: number, sizing?: boolean, applied?: number}} Frame */
@@ -31,8 +30,6 @@
   // load: a page whose widgets stay off screen never parses them.
   /** @type {Record<string, unknown> | null} */
   var docs = null;
-  // The paper's theme record, the one the page's CSS was written from.
-  var themes = /** @type {ThemeIsland} */ (island('mfw-theme'));
   var dark = window.matchMedia('(prefers-color-scheme: dark)');
   // The colour mode is the reader's choice, kept in this browser: system
   // (prefers-color-scheme), light or dark. A host page with a control of
@@ -89,9 +86,7 @@
     else if (d.type === 'blocked' && offline) blocked(rec, addressOf(d.address));
   }
   // The tokens a widget gets, as the page itself computes them.
-  var TOKENS = Object.keys(themes.light || {}).filter(function (name) {
-    return /^--m-(color-|font-|size-base$|radius$)/.test(name);
-  });
+  var TOKENS = __TOKENS__;
   /** @param {Frame} rec */
   function sendTheme(rec) {
     var style = getComputedStyle(body);

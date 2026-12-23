@@ -67,7 +67,7 @@ body.m-reader {
   width: max(calc(var(--fw, 1) * 100%), min(100%, 20rem));
   margin-inline: auto;
   aspect-ratio: var(--ar, 4/3);
-  background: var(--m-figure-bg);
+  background: var(--m-color-bg);
   border: 1px solid var(--m-color-rule);
   border-radius: var(--m-radius);
   /* clip: nothing in the frame, a framed page's focus included, scrolls it. */
@@ -85,9 +85,8 @@ body.m-reader {
 .m-reader :where(main) .frame.sized {
   aspect-ratio: auto;
 }
-/* Posters are pictures of the page, light in both modes, like graphics:
-  they keep the paper's light plate. The live widget is on the mode's
-  plate, --m-figure-bg. */
+/* A poster is a picture made for the paper, like a graphic: it sits on the
+  paper's own colour in both modes. */
 .m-reader :where(main) .frame .poster {
   object-fit: contain;
   background: var(--m-paper);
@@ -1094,7 +1093,6 @@ body.m-reader {
     --m-color-link: #000;
     --m-color-accent: #000;
     --m-color-target: transparent;
-    --m-figure-bg: #fff;
     --m-paper: #fff;
     --m-color-error: #b3261e;
   }

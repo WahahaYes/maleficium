@@ -23,7 +23,7 @@ fn the_house_theme_is_what_the_package_records_on_a_white_page_in_the_house_font
 fn the_package_tables_are_the_house_values() {
     let hex = |s: &str| format!("#{s}");
     let pat = regex::Regex::new(
-        r"(?m)^\\mfw@(tok|col|mtok|fig)\{(--m-[a-z0-9-]+)\}\{([^}]*)\}(?:\{([^}]*)\})?",
+        r"(?m)^\\mfw@(tok|col|mtok)\{(--m-[a-z0-9-]+)\}\{([^}]*)\}(?:\{([^}]*)\})?",
     )
     .unwrap();
     let mut seen = 0;
@@ -32,41 +32,37 @@ fn the_package_tables_are_the_house_values() {
         let (l, d) = match &c[1] {
             "tok" => (c[3].replace("\\mfw@pct", "%"), None),
             "mtok" => (c[3].to_string(), Some(c[4].to_string())),
-            // A figure token's house light value is its light-plate value,
-            // its dark one the dark-plate value (the house dark plate is dark).
             _ => (hex(&c[3]), Some(hex(&c[4]))),
         };
         assert_eq!(t.light, l, "{}", t.name);
         assert_eq!(t.dark.map(str::to_string), d, "{}", t.name);
         seen += 1;
     }
-    // The fonts and the plate itself (bg, surface) are computed, not tabled.
-    assert_eq!(seen, TOKENS.len() - 5);
+    // The three document fonts and the paper are computed, not tabled.
+    assert_eq!(seen, TOKENS.len() - 4);
 }
 
 #[test]
-fn a_dark_page_is_the_plate_in_both_modes_with_light_ink_on_it() {
-    let t = theme_of(DARK_PAGE);
-    for m in [Mode::Light, Mode::Dark] {
-        assert_eq!(t.tokens(m)["--m-figure-bg"], "#1A1F33");
-        assert_eq!(t.tokens(m)["--m-figure-ink"], "#DFE1E6");
+fn the_paper_is_the_page_colour_and_the_fonts_follow_the_document() {
+    for (record, paper, font) in [
+        (
+            DARK_PAGE,
+            "#1A1F33",
+            "\"Latin Modern Roman\", Georgia, serif",
+        ),
+        (
+            CREAM,
+            "#FFF8E7",
+            "\"TeX Gyre Termes\", \"Times New Roman\", Times, Georgia, serif",
+        ),
+    ] {
+        let t = theme_of(record);
+        assert_eq!(t.light["--m-paper"], paper);
+        assert_eq!(t.light["--m-font-body"], font);
+        // The page around it keeps the house colours in both modes.
+        assert_eq!(t.light["--m-color-bg"], "#FBFAF7");
+        assert_eq!(t.dark, Theme::house().dark);
     }
-    assert_eq!(
-        t.tokens(Mode::Light)["--m-font-body"],
-        "\"Latin Modern Roman\", Georgia, serif"
-    );
-    // The chrome keeps the house light page.
-    assert_eq!(t.tokens(Mode::Light)["--m-color-bg"], "#FBFAF7");
-}
-
-#[test]
-fn a_light_page_colour_is_the_light_plate_and_the_fonts_follow_the_document() {
-    let t = theme_of(CREAM);
-    assert_eq!(t.tokens(Mode::Light)["--m-figure-bg"], "#FFF8E7");
-    assert_eq!(t.tokens(Mode::Light)["--m-figure-ink"], "#1E1B24");
-    assert_eq!(t.tokens(Mode::Dark)["--m-figure-bg"], "#1C1F25");
-    assert!(t.tokens(Mode::Light)["--m-font-body"].starts_with("\"TeX Gyre Termes\""));
-    assert!(t.css().unwrap().contains("--m-paper:#FFF8E7}"));
 }
 
 fn lum(hex: &str) -> f64 {
@@ -88,28 +84,18 @@ fn contrast(a: &str, b: &str) -> f64 {
 }
 
 #[test]
-fn text_on_the_plate_and_the_chrome_reads_in_every_record_and_mode() {
-    for (name, t) in [
-        ("house", Theme::house()),
-        ("dark page", theme_of(DARK_PAGE)),
-        ("cream", theme_of(CREAM)),
-    ] {
-        for m in [Mode::Light, Mode::Dark] {
-            let v = t.tokens(m);
-            let pairs = [
-                ("--m-figure-ink", "--m-figure-bg", 4.5),
-                ("--m-figure-ink", "--m-figure-surface", 4.5),
-                ("--m-figure-accent", "--m-figure-bg", 3.0),
-                ("--m-tooltip-fg", "--m-tooltip-bg", 4.5),
-                ("--m-color-text", "--m-color-bg", 4.5),
-                ("--m-color-error", "--m-color-bg", 4.5),
-                ("--m-color-error", "--m-color-error-bg", 4.5),
-                ("--m-color-warning", "--m-color-bg", 4.5),
-            ];
-            for (fg, bg, min) in pairs {
-                let r = contrast(&v[fg], &v[bg]);
-                assert!(r >= min, "{name} {m:?}: {fg} on {bg} is {r:.2}");
-            }
+fn text_reads_on_its_background_in_both_modes() {
+    let t = Theme::house();
+    for (mode, v) in [("light", &t.light), ("dark", &t.dark)] {
+        for (fg, bg) in [
+            ("--m-tooltip-fg", "--m-tooltip-bg"),
+            ("--m-color-text", "--m-color-bg"),
+            ("--m-color-error", "--m-color-bg"),
+            ("--m-color-error", "--m-color-error-bg"),
+            ("--m-color-warning", "--m-color-bg"),
+        ] {
+            let r = contrast(&v[fg], &v[bg]);
+            assert!(r >= 4.5, "{mode}: {fg} on {bg} is {r:.2}");
         }
     }
 }
@@ -120,7 +106,7 @@ fn the_css_carries_every_token_and_the_dark_overrides() {
     let (light, dark) = css.split_once("\n.m-reader[data-theme=\"dark\"]").unwrap();
     for t in TOKENS {
         assert!(
-            light.contains(&format!("{}:{};", t.name, t.light)),
+            light.contains(&format!("{}:{}", t.name, t.light)),
             "{}",
             t.name
         );
@@ -130,7 +116,6 @@ fn the_css_carries_every_token_and_the_dark_overrides() {
             assert!(!dark.contains(t.name), "{}", t.name);
         }
     }
-    assert!(light.contains("--m-paper:#FFFFFF}"));
 }
 
 const HOSTILE: &[&str] = &[
@@ -213,34 +198,7 @@ fn malformed_theme_lines_are_errors_naming_the_line() {
             "{v:?}: {e}"
         );
     }
-    let e = Paper::parse(&HOUSE.replace("theme|dark|--m-figure-ink|#DFE1E6\n", "")).unwrap_err();
-    assert!(e.contains("lacks --m-figure-ink"), "{e}");
+    let e = Paper::parse(&HOUSE.replace("theme|dark|--m-color-text|#DFE1E6\n", "")).unwrap_err();
+    assert!(e.contains("lacks --m-color-text"), "{e}");
     assert_eq!(Paper::parse("mfw 2\n").unwrap().theme, Theme::house());
-}
-
-#[test]
-fn a_reader_stylesheet_restyles_as_the_page_cascade_does() {
-    let s = crate::reader_style::tokens(
-        ".m-reader[data-theme=dark]{--m-cat-1:#222222;--m-radius:2px}\n\
-         .m-reader{--m-cat-1:#111111;--m-cat-2:#333333;--m-radius:4px}",
-    );
-    let t = Theme::house().restyled(&s);
-    let (l, d) = (t.tokens(Mode::Light), t.tokens(Mode::Dark));
-    assert_eq!(
-        (l["--m-cat-1"].as_str(), d["--m-cat-1"].as_str()),
-        ("#111111", "#222222")
-    );
-    // A light value of a moded token leaves dark mode the theme's, as the
-    // theme's dark rule outranks the author's .m-reader on the page.
-    assert_eq!(l["--m-cat-2"], "#333333");
-    assert_eq!(
-        d["--m-cat-2"],
-        Theme::house().tokens(Mode::Dark)["--m-cat-2"]
-    );
-    // A shared token follows into dark mode unless the dark rule sets it.
-    assert_eq!(
-        (l["--m-radius"].as_str(), d["--m-radius"].as_str()),
-        ("4px", "2px")
-    );
-    assert!(t.css().is_ok());
 }

@@ -224,15 +224,9 @@ const isRect = (rect, want) => !!rect && rect.every((v, i) => Math.abs(v - want[
 const inspect = (page) =>
   page.evaluate(() => {
     const figs = [...document.querySelectorAll('figure[data-widget]')];
-    // Resolve the plate token through a dummy so hex and rgb compare equal.
-    const dummy = document.createElement('div');
-    dummy.style.background = 'var(--m-figure-bg)';
-    document.body.append(dummy);
-    const plateToken = getComputedStyle(dummy).backgroundColor;
-    dummy.remove();
     return {
       order: figs.map((f) => f.dataset.widget),
-      plateToken,
+      background: getComputedStyle(document.body).backgroundColor,
       frames: figs.map((f) => {
         const fr = f.querySelectorAll('iframe');
         return {
@@ -252,13 +246,7 @@ const inspect = (page) =>
             f.querySelector('.poster'),
           ),
           note: f.querySelector('.m-widget-note')?.textContent?.trim() ?? '',
-          plate: (() => {
-            // The plate is the .frame box inside the figure, not the
-            // figure itself (which stays transparent).
-            const bg = getComputedStyle(f.querySelector('.frame') ?? f).backgroundColor;
-            const alpha = bg.startsWith('rgba') ? Number(bg.split(',').pop().replace(')', '')) : 1;
-            return { bg, opaque: alpha === 1 };
-          })(),
+          background: getComputedStyle(f.querySelector('.frame')).backgroundColor,
           mounted: !!(fr[0] && (fr[0].srcdoc || fr[0].getAttribute('src'))),
         };
       }),
@@ -411,11 +399,9 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
   check(
-    `${label}: every widget frame sits on the opaque figure plate`,
-    s.frames.length > 0 &&
-      s.plateToken !== 'rgba(0, 0, 0, 0)' &&
-      s.frames.every((f) => f.plate.opaque),
-    JSON.stringify([s.plateToken, s.frames.map((f) => f.plate.bg)]),
+    `${label}: every widget's frame has the page's background`,
+    s.frames.length > 0 && s.frames.every((f) => f.background === s.background),
+    JSON.stringify([s.background, s.frames.map((f) => f.background)]),
   );
   check(`${label}: the page's policy is its profile's`, s.csp === expectCsp, s.csp);
   const broken = await violations(page);

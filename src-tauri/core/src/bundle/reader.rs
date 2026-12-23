@@ -63,10 +63,7 @@ pub(super) struct Reader<'a> {
     pub islands: &'a str,
     /// The page of the app's Article tab, which takes the offline policy.
     pub article_tab: bool,
-    /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
-    /// page is styled by the one and hands the other's values to every
-    /// widget, so chrome and widgets agree.
-    pub theme: &'a crate::theme::Theme,
+    /// The CSS of the paper's theme ([`crate::theme::Theme::css`]).
     pub theme_css: &'a str,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
@@ -158,8 +155,12 @@ pub(super) fn render(r: &Reader) -> String {
     ));
     page.push_str("</main>");
     page.push_str(r.islands);
-    page.push_str(&super::island("mfw-theme", &r.theme.json()));
-    let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
+    let js = JS
+        .replace("__FOLDER__", if folder { "true" } else { "false" })
+        .replace(
+            "__TOKENS__",
+            &serde_json::json!(crate::theme::widget_tokens()).to_string(),
+        );
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
     page
 }
@@ -214,7 +215,6 @@ mod tests {
             pdf_link,
             islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
             article_tab: false,
-            theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
         })
@@ -259,7 +259,6 @@ mod tests {
 
     #[test]
     fn the_body_carries_where_the_contents_list_goes() {
-        let theme = crate::theme::Theme::house();
         let head = no_head();
         for folder in [false, true] {
             let body = |contents| {
@@ -273,7 +272,6 @@ mod tests {
                     pdf_link: PdfLink::Off,
                     islands: "",
                     article_tab: false,
-                    theme: &theme,
                     theme_css: "",
                     author_css: "",
                 });
@@ -536,20 +534,12 @@ mod tests {
     }
 
     #[test]
-    fn the_page_css_and_the_widget_tokens_come_from_one_theme() {
+    fn the_page_has_the_themes_css_and_the_names_its_widgets_get() {
         let h = page(false);
         let theme = crate::theme::Theme::house();
         assert!(h.contains(&theme.css().unwrap()));
-        let island = format!(
-            "<script type=\"application/json\" id=\"mfw-theme\">{}</script>",
-            serde_json::to_string(&theme.json())
-                .unwrap()
-                .replace('<', "\\u003c")
-        );
-        assert!(
-            h.contains(&island),
-            "the reader hands widgets the record's values"
-        );
-        assert!(h.contains("island('mfw-theme')"));
+        assert!(h.contains(
+            r#"var TOKENS = ["--m-font-body","--m-font-heading","--m-font-mono","--m-font-math","--m-size-base","--m-radius","--m-color-bg","#
+        ));
     }
 }

@@ -509,10 +509,9 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
 }
 
 /// The paper of `main_rel`'s last compile, its widget folders made
-/// root-relative and its theme with the reader stylesheet's tokens on top
-/// ([`crate::reader_style::tokens`]). Fails when the document was never
-/// compiled and when the sidecar is unreadable or malformed. A compile of a
-/// document without the package leaves no sidecar: an empty paper.
+/// root-relative. Fails when the document was never compiled and when the
+/// sidecar is unreadable or malformed. A compile of a document without the
+/// package leaves no sidecar: an empty paper.
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     if !o.outdir.join(&o.pdf_name).is_file() {
@@ -520,13 +519,6 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     }
     let mut paper = recorded(&o)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    // The reader stylesheet's tokens reach the widgets as they reach the
-    // page; one the page refuses changes nothing here either.
-    if let Some(style) = paper.theme.style.clone()
-        && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
-    {
-        paper.theme = paper.theme.restyled(&crate::reader_style::tokens(&css));
-    }
     for w in &mut paper.widgets {
         w.folder = root_relative(main_dir_rel, &w.folder);
     }
