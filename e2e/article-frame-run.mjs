@@ -3,8 +3,8 @@
 // with that policy loads the Article tab's page into a sandbox="allow-scripts"
 // frame the way ArticleView does: from its own URL (the maleficium-article
 // scheme, here its Windows http://maleficium-article.localhost form), where
-// the page's own CSP meta governs it. Every widget figure must mount, with
-// no CSP violation. The control loads the same bytes as srcdoc, which
+// the page's own CSP meta governs it. Every widget figure must run live,
+// with no CSP violation. The control loads the same bytes as srcdoc, which
 // inherits the window's policy: the reader's inline script is refused and
 // nothing mounts. If the control ever mounts, this check no longer proves
 // why the frame needs its own URL.
@@ -108,15 +108,9 @@ async function run(how) {
 
 const url = await run('src');
 check('the reader page has widget figures', url.states.length > 0, 'no figure[data-widget] found');
-const unmounted = url.states.filter(([, st]) => !st || st === 'deferred');
 check(
-  'every figure mounts in a frame loaded from its own url',
-  url.states.length > 0 && unmounted.length === 0,
-  JSON.stringify(url.states),
-);
-check(
-  'some widget runs live',
-  url.states.some(([, st]) => st === 'ready'),
+  'every widget runs live in a frame loaded from its own url',
+  url.states.length > 0 && url.states.every(([, st]) => st === 'ready'),
   JSON.stringify(url.states),
 );
 check('no csp violation from its own url', url.violations.length === 0, url.violations.join(' | '));

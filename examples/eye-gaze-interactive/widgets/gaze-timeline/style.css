@@ -1,13 +1,32 @@
+/* The page's colours, with a light one each for this page on its own, and the
+   widget's own palette in both modes. */
+:root {
+  --bg: var(--m-color-bg, #fff);
+  --surface: var(--m-color-surface, #f0f0f0);
+  --ink: var(--m-color-text, #1e1b24);
+  --muted: var(--m-color-muted, #6b6676);
+  --accent: var(--m-color-accent, #5b2a86);
+  --blue: #2a78d6;
+  --orange: #eb6834;
+  --green: #1baf7a;
+  --red: #e34948;
+}
+[data-theme='dark'] {
+  --blue: #3987e5;
+  --orange: #d95926;
+  --green: #199e70;
+  --red: #e66767;
+}
 [hidden] {
   display: none !important;
 }
-/* Mobile first. The host gives the width; the height is the content's (the
+/* Mobile first. The figure gives the width; the height is the content's (the
    frame follows the document), so nothing sizes from the frame's height. */
 html,
 body {
   margin: 0;
-  background: var(--m-figure-bg, #fff);
-  color: var(--m-figure-ink, #1e1b24);
+  background: var(--bg);
+  color: var(--ink);
   font: 13px / 1.4 var(--m-font-body, Georgia, serif);
 }
 /* One column: the scene, its controls, the prompt, the curve. From 560 px
@@ -44,10 +63,10 @@ body {
   margin: 0;
   min-height: 1.4em;
   font-size: 11.5px;
-  color: color-mix(in srgb, var(--m-figure-ink) 70%, var(--m-figure-bg));
+  color: var(--muted);
 }
 .offframe b {
-  color: var(--m-figure-ink);
+  color: var(--ink);
   font-weight: 600;
 }
 .side {
@@ -65,7 +84,7 @@ body {
 .prompt {
   padding: 6px 8px;
   border-radius: var(--m-radius, 6px);
-  background: var(--m-figure-surface, #f0f0f0);
+  background: var(--surface);
 }
 .prompt p {
   margin: 0 0 4px;
@@ -81,7 +100,7 @@ body {
   font-weight: 700;
 }
 .prompt .ctx {
-  color: var(--m-cat-8, #e34948);
+  color: var(--red);
   font-weight: 700;
   font-style: italic;
 }
@@ -93,7 +112,7 @@ body {
   opacity: 0.7;
 }
 .prompt .ok {
-  color: var(--m-cat-3, #1baf7a);
+  color: var(--green);
   font-weight: 700;
 }
 .slider {
@@ -108,7 +127,7 @@ body {
 }
 .slider input {
   width: 100%;
-  accent-color: var(--m-figure-accent, #5b2a86);
+  accent-color: var(--accent);
 }
 .slider output {
   font-weight: 700;
@@ -137,14 +156,13 @@ body {
   grid-column: 1 / -1;
   color: var(--m-color-error, #b3261e);
 }
-/* House controls: one look for every button, segmented group and toggle
-   (the reader chrome and the showcase use the same rules on their tokens). */
+/* One look for every button, segmented group and toggle. */
 button {
   font: 600 12px/1.25 var(--m-font-heading, system-ui, sans-serif);
   letter-spacing: 0.01em;
-  color: var(--m-figure-ink, #1e1b24);
+  color: var(--ink);
   background: transparent;
-  border: 1px solid color-mix(in srgb, var(--m-figure-ink, #1e1b24) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
   border-radius: 999px;
   padding: 4px 11px;
   cursor: pointer;
@@ -155,23 +173,23 @@ button {
     color 0.12s;
 }
 button:hover {
-  border-color: var(--m-figure-accent, #5b2a86);
-  background: color-mix(in srgb, var(--m-figure-accent, #5b2a86) 10%, transparent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 button[aria-pressed='true'],
 button[aria-checked='true'] {
-  background: var(--m-figure-accent, #5b2a86);
-  border-color: var(--m-figure-accent, #5b2a86);
-  color: var(--m-figure-bg, #fff);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--m-figure-accent, #5b2a86);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .seg {
   display: inline-flex;
-  border: 1px solid color-mix(in srgb, var(--m-figure-ink, #1e1b24) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
   border-radius: 999px;
   overflow: hidden;
 }
@@ -180,11 +198,11 @@ input:focus-visible {
   border-radius: 0;
 }
 .seg button + button {
-  border-left: 1px solid color-mix(in srgb, var(--m-figure-ink, #1e1b24) 28%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
 }
 input[type='range'],
 input[type='checkbox'] {
-  accent-color: var(--m-figure-accent, #5b2a86);
+  accent-color: var(--accent);
 }
 @media (max-width: 559px) {
   .prompt details,

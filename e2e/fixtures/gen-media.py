@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Regenerate the model, video and poster fixtures of the interactive and playground papers.
+"""Regenerate the model, video and poster fixtures of the interactive papers.
 
 Run from the repo root: python3 e2e/fixtures/gen-media.py
 
-Provenance: every file is generated here, with no third-party asset, and is
-dedicated to the public domain under CC0 1.0.
+Provenance: every file is generated here, into interactive/, with no
+third-party asset, and is dedicated to the public domain under CC0 1.0.
   models/mesh.glb  a 24-vertex colored cube as binary glTF 2.0 (about 2 KB),
                    written with the standard library only.
   media/clip.mp4   a 2 s, 160x90 H.264 test pattern from ffmpeg's built-in
                    `testsrc2` generator (needs ffmpeg with libx264).
-  playground/figures/clip.png  frame 1 s into clip.mp4, scaled to 640x360: the
-                   video's poster, a picture of the real clip.
-  interactive/figures/still.pdf   one hand-written page of flat shapes: a
-                   vector poster.
-  interactive/figures/still.png, still.webp  frame 1 s into clip.mp4, 160x90:
+  figures/still.pdf  one hand-written page of flat shapes: a vector poster.
+  figures/still.png, still.webp  frame 1 s into clip.mp4, 160x90:
                    the same poster in a format XeTeX takes and in one it does
                    not (needs ffmpeg with libwebp).
 Never write these through a text tool: the bytes are binary.
@@ -24,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TARGETS = [HERE / "interactive", HERE / "playground"]
+TARGET = HERE / "interactive"
 
 # One quad per face: (outward normal, color); the quad's corners follow from the normal.
 FACES = [
@@ -124,11 +121,9 @@ def frame(clip: Path, width: int, height: int, to: Path) -> None:
 
 
 def main() -> None:
-    glb = cube()
-    for t in TARGETS:
-        (t / "models").mkdir(exist_ok=True)
-        (t / "models" / "mesh.glb").write_bytes(glb)
-    clip = TARGETS[0] / "media" / "clip.mp4"
+    (TARGET / "models").mkdir(exist_ok=True)
+    (TARGET / "models" / "mesh.glb").write_bytes(cube())
+    clip = TARGET / "media" / "clip.mp4"
     clip.parent.mkdir(exist_ok=True)
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
@@ -136,15 +131,10 @@ def main() -> None:
          "-movflags", "+faststart", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:v", "+bitexact", str(clip)],
         check=True,
     )
-    figures = TARGETS[0] / "figures"
+    figures = TARGET / "figures"
     (figures / "still.pdf").write_bytes(still_pdf())
     for name in ["still.png", "still.webp"]:
         frame(clip, 160, 90, figures / name)
-    for t in TARGETS[1:]:
-        (t / "media").mkdir(exist_ok=True)
-        (t / "media" / "clip.mp4").write_bytes(clip.read_bytes())
-        (t / "figures").mkdir(exist_ok=True)
-        frame(clip, 640, 360, t / "figures" / "clip.png")
 
 
 if __name__ == "__main__":
