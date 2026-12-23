@@ -193,7 +193,7 @@ fn the_hints_and_the_gates_are_told() {
         hints(|a| a.destructive),
         ["file_mutate", "replace", "export_write"]
     );
-    assert_eq!(hints(|a| a.open_world), ["paper"]);
+    assert_eq!(hints(|a| a.open_world), ["paper", "export_write"]);
     let says = |tool: &str, text: &str| {
         let told = group(tool).unwrap().description();
         assert!(told.contains(text), "{told}");

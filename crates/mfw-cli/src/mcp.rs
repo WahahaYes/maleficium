@@ -32,7 +32,7 @@ struct Annotations {
     destructive: bool,
     /// Calling again with the same arguments changes nothing more.
     idempotent: bool,
-    /// Reaches the network.
+    /// Reaches the network, or opens a page that may.
     open_world: bool,
 }
 
@@ -315,7 +315,10 @@ const GROUPS: &[Group] = &[
                 "writes the web page to a scratch folder; `open` true then shows it in the user's browser.",
             ),
         ],
-        annotations: REPLACES,
+        annotations: Annotations {
+            open_world: true,
+            ..REPLACES
+        },
         guide: None,
     },
 ];
