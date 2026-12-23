@@ -52,9 +52,13 @@
 
 - **Undo and rename never replace a file.** Undo Delete and a rename are refused when a file is already at the destination. Undoing a replace, or restoring a revision, leaves a file alone when history cannot keep what it holds now, and the window says why, for each file an undo left. A replace that would grow a file past the 2 MB history keeps is refused before anything is written.
 - **Deleting or renaming a link acts on the link.** A delete trashed the file the link led to, and could not be undone. A broken link can be renamed and deleted.
-- **A link that leaves the project is not followed.** Its folder is not listed, and search does not find text in it.
+- **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.
 - **A project path has one spelling.** Operations take a path relative to the project, with no `..`; an absolute path is refused, `export --main` included. On Windows a name that holds a `:`, or ends in a dot or a space, is refused, a new project's folder name included.
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
+- **A save that fails leaves the file as it was.** It left a cut-off file. What a save replaces is in history before the write. A file history cannot keep, over 2 MB or not text, is replaced only by an editor that has read it.
+- **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced.
+- **The replace preview shows the text around each match, not the whole line.** A very long line with many matches ran out of memory.
+- **An export does not write through a link.** A pdf or zip sent to a link replaced the file it led to.
 - **`\maleficiumcontents{margin}` hangs the list in the margin in every font.** With a narrow text font the page was too small for it, and the list stayed in the text. It still does with `\maleficiummeasure{full}`, which leaves no margin.
 - **A short abstract is as wide as the text.** Beside a contents list it shrank to its words and sat in the middle.
 - **A widget with no caption shows no caption.** In the exported page, a widget outside a captioned figure showed its `alt=` text as a visible caption under it. Alt text is now only the poster's alt, for screen readers, and a numbered or labelled widget shows its number or label alone.
