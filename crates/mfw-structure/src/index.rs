@@ -163,18 +163,12 @@ pub struct FileView<'a> {
 #[derive(Debug, Default)]
 pub struct ProjectIndex {
     files: BTreeMap<String, Record>,
-    generation: u64,
     maps: OnceLock<Maps>,
 }
 
 impl ProjectIndex {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Bumped on every change; readers compare it to know their view is stale.
-    pub fn generation(&self) -> u64 {
-        self.generation
     }
 
     pub fn len(&self) -> usize {
@@ -186,7 +180,6 @@ impl ProjectIndex {
     }
 
     fn changed(&mut self, rel: &str) {
-        self.generation += 1;
         self.maps = OnceLock::new();
         if let Some(r) = self.files.get_mut(rel) {
             let text = r.text().map(|(t, _)| t);
@@ -226,7 +219,6 @@ impl ProjectIndex {
             self.changed(rel);
         } else {
             self.files.remove(rel);
-            self.generation += 1;
             self.maps = OnceLock::new();
         }
     }
@@ -241,7 +233,6 @@ impl ProjectIndex {
                 r.overlay = t;
                 if r.disk.is_none() && r.overlay.is_none() {
                     self.files.remove(rel);
-                    self.generation += 1;
                     self.maps = OnceLock::new();
                     return;
                 }
@@ -490,9 +481,7 @@ mod tests {
         let mut i = ProjectIndex::new();
         i.set_disk("a.tex", text("\\label{one}"));
         assert!(i.maps().labels.contains_key("one"));
-        let g = i.generation();
         i.set_disk("a.tex", text("\\label{two}"));
-        assert!(i.generation() > g);
         assert!(!i.maps().labels.contains_key("one"));
         i.remove("a.tex");
         assert!(i.maps().labels.is_empty());
