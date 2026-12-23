@@ -72,10 +72,10 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
   const undoReplace = useCallback(async () => {
     if (!projectId || !root || !lastReplace) return;
     const { batch, files } = lastReplace;
-    setLastReplace(null);
     let restored: number;
     try {
       const res = await projectIndex().replaceUndo(projectId, batch, openRels());
+      setLastReplace((last) => (last?.batch === batch ? null : last));
       for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
       restored = res.restored.length + res.edits.length;
     } catch (e) {
