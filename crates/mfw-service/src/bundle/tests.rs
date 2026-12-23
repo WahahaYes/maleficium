@@ -417,7 +417,7 @@ fn a_folder_without_a_page_is_an_error_on_its_line_until_fixed() {
             .map(|d| format!("{}: {}", d.line, d.message))
             .collect::<Vec<_>>()
     };
-    let root = "the project's own folder cannot be a widget: give its page a folder of its own";
+    let root = "a widget needs a folder with a name of its own: put its page in one";
     assert_eq!(
         said(),
         [

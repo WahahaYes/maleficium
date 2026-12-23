@@ -71,7 +71,7 @@ const LOST: [(u32, &str); 4] = [
     (5, "widget no-page: there is no figures/index.html"),
     (
         7,
-        "widget root: the project's own folder cannot be a widget: give its page a folder of its own",
+        "widget root: a widget needs a folder with a name of its own: put its page in one",
     ),
     (8, "widget outside: there is no ../outside/index.html"),
 ];

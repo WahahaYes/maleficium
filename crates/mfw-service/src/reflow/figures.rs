@@ -18,8 +18,7 @@
 //! `ltx_missing ltx_missing_image` and drops the path, the options and the
 //! graphicspath (see `fixtures/figures-probe.frag`). An `ltx_graphics` image
 //! with no `data-graphic` therefore becomes a placeholder with a
-//! [`FigureReason::NoSource`] warning, never a silent hole. Whatever `src` it
-//! carried is discarded too, so no author-supplied URL survives.
+//! [`FigureReason::NoSource`] warning, never a silent hole.
 //!
 //! A path is taken from the main file's folder, as TeX takes it, so it may be
 //! absolute or lead out of the project. Nothing is ever fetched. File names the
@@ -42,8 +41,7 @@ pub const PDF_MAX_PX: u32 = 2400;
 pub enum Mode {
     /// Inline every figure as a `data:` URI.
     SingleFile,
-    /// Write figures into `<dir>/figures/` and reference them as
-    /// `figures/<hash>.<ext>`, but for SVG, inlined as above. `dir` is the bundle folder, chosen by the app.
+    /// Write figures into `<dir>/figures/`, but for SVG, inlined as above.
     Folder { dir: PathBuf },
 }
 
@@ -100,10 +98,9 @@ pub struct Embedded {
 }
 
 /// Rewrites every `ltx_graphics` image of `html`, whose paths start from
-/// `main_dir`, the main file's folder. Fails only when that is not a usable
-/// directory or the folder mode cannot create `figures/`; a bad figure is a warning, not an error. Run it once on
-/// converter output (an already rewritten article has no `data-graphic` left
-/// and would turn into placeholders).
+/// `main_dir`, the main file's folder. Fails when that is not a usable
+/// directory or the folder mode cannot create `figures/`; a bad figure is a
+/// warning. Run it once: a rewritten image has no `data-graphic` left.
 pub fn embed(html: &str, main_dir: &Path, mode: &Mode, opts: &Options) -> Result<Embedded, String> {
     let main_dir = guard::canonical_root(&main_dir.to_string_lossy())?;
     let mut warnings = Vec::new();

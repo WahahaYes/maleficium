@@ -264,7 +264,7 @@ fn folder_address<'a>(root: &Path, folder: &'a str) -> Result<&'a str, String> {
     let path = Utf8UnixPath::new(folder);
     let name = path
         .file_name()
-        .ok_or("the project's own folder cannot be a widget: give its page a folder of its own")?;
+        .ok_or("a widget needs a folder with a name of its own: put its page in one")?;
     let outside = Path::new(folder).has_root() || path.starts_with("..");
     let address = if outside { name } else { folder };
     // Either one names another place on Windows, where the export writes the
