@@ -156,7 +156,7 @@ pub(super) fn render(r: &Reader) -> String {
 mod tests {
     use super::*;
 
-    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"assets/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
+    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
         page_with(folder, Measure::Default)
