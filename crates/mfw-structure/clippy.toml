@@ -1,0 +1,32 @@
+# This crate is pure: text in, records out. Clippy reads only the nearest
+# clippy.toml, so the root's canonicalize entries are here too.
+disallowed-types = [
+    "std::fs::File",
+    "std::fs::OpenOptions",
+    "std::net::TcpListener",
+    "std::net::TcpStream",
+    "std::net::UdpSocket",
+    "std::process::Command",
+    "std::time::Instant",
+    "std::time::SystemTime",
+]
+disallowed-methods = [
+    { path = "std::path::Path::canonicalize", reason = "use dunce::canonicalize" },
+    { path = "std::fs::canonicalize", reason = "use dunce::canonicalize" },
+    "std::env::current_dir",
+    "std::env::var",
+    "std::env::var_os",
+    "std::env::vars",
+    "std::fs::create_dir_all",
+    "std::fs::exists",
+    "std::fs::metadata",
+    "std::fs::read",
+    "std::fs::read_dir",
+    "std::fs::read_to_string",
+    "std::fs::write",
+    "std::path::Path::exists",
+    "std::path::Path::is_dir",
+    "std::path::Path::is_file",
+    "std::path::Path::metadata",
+    "std::path::Path::read_dir",
+]
