@@ -13,7 +13,7 @@ A YouTube video behind its thumbnail. Nothing loads from YouTube until a reader 
 - **The thumbnail:** `thumbnail.jpg`, 16 by 9, and its `alt` in `index.html`.
 - **The option `start`** is the time to play from, in seconds.
 
-YouTube does not run inside a widget's frame, so the paper shows the player over the thumbnail: see [A page over a widget](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#a-page-over-a-widget-such-as-a-video-player). The app's Article tab is offline and plays no video, so check it with **File > Preview in Browser**. A page opened from disk may not play it either.
+YouTube does not run inside a widget's frame, so the paper shows the player over the thumbnail: see [A page over a widget](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#a-page-over-a-widget-such-as-a-video-player). It does not play in the app's Article tab, so check it with **File > Preview in Browser**. A page opened from disk may not play it either.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 

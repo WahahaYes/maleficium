@@ -2,7 +2,7 @@
 //! every paper compiles or fails naming its cause, the sidecar and the widget
 //! list read as the papers say, and the exportable papers export in both
 //! profiles into `target/papers-bundles/` with each converted widget
-//! placeholder joined to its record, and as the Article tab shows them.
+//! placeholder joined to its record.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
 use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
@@ -375,7 +375,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
         (BundleProfile::SingleFile, "single.html"),
     ]
     .map(|(p, name)| export_to(cx, "main.tex", &again.join(name), p));
-    article_to(c, cx, IP, "main.tex", &again);
     let first = walk(&bundles.join("main"), None).into_values();
     let same = e.iter().all(Result::is_ok) && first.eq(walk(&again, None).into_values());
     check! {c, "a second compile and export of main.tex is byte-identical", r.failure.is_none() && same, e}
@@ -400,13 +399,6 @@ fn bundle_dest(path: &Path, profile: BundleProfile) -> BundleDest {
         profile,
         overwrite: true,
     }
-}
-
-/// Write `rel`'s Article tab page to `dir` as `article.html`.
-fn article_to(c: &mut Vec<String>, cx: &Core, id: &str, rel: &str, dir: &Path) {
-    let page = bundle::article_page(cx, id, path(rel)).map(|a| a.html);
-    check! {c, format!("{rel}: the Article tab's page builds"), page.is_ok(), page}
-    std::fs::write(dir.join("article.html"), page.unwrap_or_default()).unwrap();
 }
 
 /// main.tex: its sidecar, its pdf text and its widget list.
@@ -482,15 +474,14 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
     check! {c, "reader-flags: the bundle carries the flags and the head", body && head && link, page.get(..600)}
 }
 
-/// Export `<stem>.tex` in both profiles into `dir`, the Article tab's page
-/// beside them; every converted widget placeholder must join a widget record.
+/// Export `<stem>.tex` in both profiles into `dir`; every converted widget
+/// placeholder must join a widget record.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
         .map(|l| l.widgets.len())
         .unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
-    article_to(c, cx, IP, &rel, dir);
     for (profile, name, reader) in [
         (BundleProfile::Folder, "folder", "folder/index.html"),
         (BundleProfile::SingleFile, "single.html", "single.html"),
@@ -553,7 +544,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
 /// The playground paper (e2e/fixtures/playground, with the folders of
 /// examples/widgets beside its own): it compiles clean with
 /// its bibliography, its sidecar, pdf and widget list say what the paper
-/// does, and its single-file export and Article tab page go to `dir` for
+/// does, and its single-file export goes to `dir` for
 /// article-run.mjs and article-frame-run.mjs.
 fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     walk(&repo().join("e2e/fixtures/playground"), Some(root));
@@ -627,7 +618,6 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         &CancelToken::default(),
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
-    article_to(c, cx, "pg", "main.tex", dir);
     let figures: Vec<_> = e
         .iter()
         .flat_map(|e| &e.warnings)

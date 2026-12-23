@@ -20,8 +20,6 @@
       return {};
     }
   }
-  // The app's Article tab, where a widget reaches no network.
-  var offline = body.hasAttribute('data-offline');
   // What a widget's frame may do: never act as the page's site
   // (allow-same-origin).
   var SANDBOX =
@@ -73,17 +71,15 @@
       return;
     }
   });
-  // What a widget says: its frame script asks for the theme, reports
-  // the height and, in the Article tab, an address the page's policy kept it
-  // from; the author's own script asks for an embedded page.
-  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, address?: unknown, url?: unknown, rect?: unknown}} d */
+  // What a widget says: its frame script asks for the theme and reports
+  // the height; the author's own script asks for an embedded page.
+  /** @param {Frame} rec @param {{type?: unknown, height?: unknown, url?: unknown, rect?: unknown}} d */
   function heard(rec, d) {
     if (d.type === 'theme') sendTheme(rec);
     else if (d.type === 'size') size(rec, d.height);
     else if (d.type === 'embed-open') openEmbed(rec, d);
     else if (d.type === 'embed-move') moveOver(rec, d.rect);
     else if (d.type === 'embed-close') closeOver(rec);
-    else if (d.type === 'blocked' && offline) blocked(rec, addressOf(d.address));
   }
   // The tokens a widget gets, as the page itself computes them.
   var TOKENS = __TOKENS__;
@@ -104,11 +100,6 @@
     } catch (_) {
       return null;
     }
-  }
-  /** @param {Frame} rec @param {URL | null} address */
-  function blocked(rec, address) {
-    if (address && /^(http|ws)s?:$/.test(address.protocol))
-      note(rec.fig, 'Loads from ' + address.host + '. It works in the exported page.');
   }
   // Pages a widget has the reader frame over it. A widget's frame has no
   // origin, and some pages, video players among them, do not run without
@@ -146,11 +137,6 @@
     if (!url || url.protocol !== 'https:')
       return refuse('the address is not a whole https:// address');
     if (!r) return refuse('the rect is not [x, y, width, height] with a size above 0');
-    if (offline) {
-      blocked(rec, url);
-      tell(rec, 'refused');
-      return;
-    }
     openOver(rec, url.href, r);
   }
   /** @param {Frame} rec @param {string} url @param {number[]} r */
@@ -290,15 +276,9 @@
   /** @param {Element} fig */
   function posterOnly(fig) {
     fig.setAttribute('data-state', 'poster-only');
-    note(fig, 'Interactive version unavailable in this copy.');
-  }
-  // One line under a figure, its first.
-  /** @param {Element} fig @param {string} text */
-  function note(fig, text) {
-    if (fig.querySelector('.m-widget-note')) return;
     var p = document.createElement('p');
     p.className = 'm-widget-note';
-    p.textContent = text;
+    p.textContent = 'Interactive version unavailable in this copy.';
     fig.appendChild(p);
   }
   // The address of a folder's page, one for every figure that shows it: the
@@ -387,9 +367,9 @@
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
     // The whole screen and the pointer are the browser's to give, on a click
-    // or a key and until Escape. The Article tab gives neither.
-    f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');
-    if (!offline) f.setAttribute('allowfullscreen', '');
+    // or a key and until Escape.
+    f.setAttribute('sandbox', SANDBOX + ' allow-pointer-lock');
+    f.setAttribute('allowfullscreen', '');
     f.setAttribute('title', alt || id);
     f.setAttribute('referrerpolicy', 'no-referrer');
     f.src = page + (options ? '#' + options : '');

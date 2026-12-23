@@ -1,8 +1,8 @@
 //! The `maleficium-article` scheme: serves the in-app article page the core
 //! shelved (`maleficium_core::article_shelf`) at `/<token>`, so the Article
-//! tab's frame loads it from its own URL and runs under the reader's CSP
-//! meta instead of inheriting the window's policy, as a `srcdoc` would.
-//! The frame stays `sandbox="allow-scripts"` (an opaque origin).
+//! tab's frame loads it from its own URL instead of inheriting the window's
+//! policy, as a `srcdoc` would. The frame's sandbox gives it an opaque origin
+//! (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
 use maleficium_core::Core;
 use tauri::http::{Request, Response};

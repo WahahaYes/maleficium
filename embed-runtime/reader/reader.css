@@ -126,12 +126,11 @@ body.m-reader {
   margin-top: var(--m-space-2);
   font-size: var(--m-size-small);
 }
-/* One line under a widget's figure (reader.js, note). */
+/* The line under a figure whose widget is not in the page (reader.js, posterOnly). */
 .m-reader .m-widget-note {
   margin: var(--m-space-1) 0 0;
   font-size: var(--m-size-small);
   color: var(--m-color-muted);
-  overflow-wrap: anywhere;
 }
 
 /* ---- The article: latexml's ltx_* classes are the hooks (reader contract). ---- */

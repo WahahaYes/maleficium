@@ -2,7 +2,7 @@
 //
 // The `articleBuild` operation shelves the page under a token, served by the
 // `maleficium-article` scheme. The frame loads that URL rather than a
-// srcdoc, so the page runs under its own CSP meta, not the window's.
+// srcdoc, which would run the page under the window's CSP.
 
 import { convertFileSrc } from '@tauri-apps/api/core';
 

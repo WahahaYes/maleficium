@@ -1,10 +1,12 @@
 // article.ts — view logic for the in-app Article tab.
 //
-// The article renders its bundle bytes in a sandboxed frame: opaque origin,
-// scripts only, no Tauri bridge inside. It is in the main window, so there is
-// no second window and no capability set to grant. The bytes keep the
-// reader's own CSP meta intact, and the window holds what no policy does
-// (src-tauri/src/offline.rs).
+// The article renders its bundle bytes in a sandboxed frame of the main
+// window. Neither it nor a widget in it can call an app command:
+// - The frame has no origin, and Tauri refuses an `ipc:` request without one.
+// - On Linux and macOS a frame never holds the invoke key, which Tauri asks of
+//   every call.
+// - On Windows a frame does hold it, but the messages a frame posts are not
+//   delivered to the app.
 //
 // Editor-to-article sync is forward-only: the caret's section maps to an
 // anchor (below) and the frame scrolls there. There is no inverse sync:
@@ -99,13 +101,13 @@ export function shouldRefreshArticle(
   );
 }
 
-/** The only sandbox the article frame ever gets. */
-export const ARTICLE_SANDBOX = 'allow-scripts';
-
-/** The sandbox attribute value for the article frame, exactly. */
-export function articleSandbox(): string {
-  return ARTICLE_SANDBOX;
-}
+/**
+ * The article frame's sandbox: what the page's widgets may do in an export
+ * (reader.js), as a frame gets nothing its parent lacks. Never
+ * allow-same-origin: Tauri takes the article scheme's origin for the app's own.
+ */
+export const ARTICLE_SANDBOX =
+  'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
 
 const WIDGET_STATES: readonly ArticleWidgetState[] = ['ready', 'poster-only'];
 

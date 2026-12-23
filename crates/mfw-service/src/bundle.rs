@@ -13,8 +13,8 @@
 //! 2026-09-30 browser export spike): see [`fold`].
 //!
 //! A widget's page is folded once, however many figures name its folder. The
-//! browser preview is the single-file export; the app's Article tab shows the
-//! same page under a policy that names no host ([`article_page`]).
+//! browser preview is the single-file export, and the app's Article tab shows
+//! that page without the PDF ([`article_page`]).
 
 pub(crate) mod fold;
 mod reader;
@@ -67,7 +67,7 @@ impl Export {
         let root = crate::fs::session_root(cx, root_id)?;
         match self {
             Export::Bundle(dest) => check_destination(&root, dest),
-            Export::Preview { .. } => Ok(scratch_dir(cx, &root, false).join("index.html")),
+            Export::Preview { .. } => Ok(scratch_dir(cx, &root, PREVIEWS).join("index.html")),
         }
     }
 
@@ -147,8 +147,8 @@ pub struct ArticleAnchor {
     pub text: String,
 }
 
-/// The in-app article: the reader page's bytes, its offline policy
-/// included, plus the heading anchors the editor-to-article sync scrolls to.
+/// The in-app article: the reader page's bytes and the heading anchors the
+/// editor-to-article sync scrolls to.
 #[derive(Debug)]
 pub struct ArticleView {
     pub html: String,
@@ -810,6 +810,11 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
     removed.map_err(|e| format!("cannot clear {}: {e}", stage.display()))
 }
 
+/// The scratch folders of the browser previews and of the Article tab's pages,
+/// under the data dir.
+const PREVIEWS: &str = "bundle-previews";
+const ARTICLES: &str = "article-previews";
+
 /// The browser preview: the single-file bundle of `main_rel`'s last compile.
 /// The caller decides whether to open it; `cancel` kills the HTML conversion.
 pub fn preview_bundle(
@@ -818,21 +823,20 @@ pub fn preview_bundle(
     main_rel: &Utf8UnixPath,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    scratch_export(cx, root_id, main_rel, false, cancel).map(|(r, _)| r)
+    scratch_export(cx, root_id, main_rel, PREVIEWS, cancel)
 }
 
-/// The page of the app's Article tab: the single-file bundle of
-/// `main_rel`'s last compile without the PDF link, under the policy that
-/// names no host ([`fold::ARTICLE_TAB_POLICY`]), since the tab runs a
-/// project's widgets without asking.
+/// The page of the app's Article tab: the page [`preview_bundle`] writes, but
+/// with no PDF link and no PDF, which the app shows beside it. It has a folder
+/// of its own, as the tab and a preview may be built at one time.
 pub fn article_page(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<ArticleView, String> {
-    let (_, dest) = scratch_export(cx, root_id, main_rel, true, cx.exit_token())?;
-    let html = std::fs::read_to_string(&dest)
-        .map_err(|e| format!("cannot read the article {}: {e}", dest.display()))?;
+    let page = scratch_export(cx, root_id, main_rel, ARTICLES, cx.exit_token())?.path;
+    let html = std::fs::read_to_string(&page)
+        .map_err(|e| format!("cannot read the article {page}: {e}"))?;
     let anchors = reflow::article::anchors_of(&html)
         .into_iter()
         .map(|a| ArticleAnchor {
@@ -844,33 +848,31 @@ pub fn article_page(
 }
 
 /// Exports `main_rel`'s last compile as one file, `index.html`, into a
-/// scratch folder under the data dir (never in the project): one folder per
-/// project for the previews and one for the Article tab, cleared first so a
-/// failed run leaves nothing stale.
+/// scratch folder of `kind` ([`PREVIEWS`], [`ARTICLES`]), never in the project:
+/// one folder per project, cleared first so a failed run leaves nothing stale.
 fn scratch_export(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
-    article_tab: bool,
+    kind: &str,
     cancel: &CancelToken,
-) -> Result<(BundleExported, PathBuf), String> {
+) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
-    let what = if article_tab { "article" } else { "preview" };
-    let dir = scratch_dir(cx, &root, article_tab);
+    let dir = scratch_dir(cx, &root, kind);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
-            "the {what} folder {} overlaps the project: refusing to write there",
+            "the preview folder {} overlaps the project: refusing to write there",
             dir.display()
         ));
     }
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
-            .map_err(|e| format!("cannot clear the old {what} {}: {e}", dir.display()))?;
+            .map_err(|e| format!("cannot clear the old preview {}: {e}", dir.display()))?;
     }
     std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("cannot create the {what} folder {}: {e}", dir.display()))?;
+        .map_err(|e| format!("cannot create the preview folder {}: {e}", dir.display()))?;
     let dest = dir.join("index.html");
-    let r = export_inner(
+    let r = export_with(
         cx,
         root_id,
         main_rel,
@@ -880,29 +882,20 @@ fn scratch_export(
             overwrite: true,
         },
         cancel,
-        article_tab,
+        kind == PREVIEWS,
     );
     if r.is_err() {
         // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial run, which the next run clears first
         let _ = std::fs::remove_dir_all(&dir);
     }
-    Ok((r?, dest))
+    r
 }
 
-/// The scratch folder of `root`'s browser previews or in-app articles.
-fn scratch_dir(cx: &Core, root: &Path, article_tab: bool) -> PathBuf {
-    let base = if article_tab {
-        "article-previews"
-    } else {
-        "bundle-previews"
-    };
-    preview_dir(&cx.dirs().data().join(base), root)
-}
-
-/// `<base>/<first 16 hex of sha256(project root)>`: stable per project.
-fn preview_dir(base: &Path, root: &Path) -> PathBuf {
+/// `<data dir>/<kind>/<first 16 hex of sha256(project root)>`: stable per
+/// project.
+fn scratch_dir(cx: &Core, root: &Path, kind: &str) -> PathBuf {
     let digest = Sha256::digest(root.to_string_lossy().as_bytes());
-    base.join(
+    cx.dirs().data().join(kind).join(
         digest
             .iter()
             .take(8)
@@ -921,16 +914,18 @@ pub fn export_bundle(
     dest: &BundleDest,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    export_inner(cx, root_id, main_rel, dest, cancel, false)
+    export_with(cx, root_id, main_rel, dest, cancel, true)
 }
 
-fn export_inner(
+/// [`export_bundle`], with the PDF link the paper asks for only when
+/// `offers_pdf`. A single file without the link carries no PDF.
+fn export_with(
     cx: &Core,
     root_id: &str,
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
     cancel: &CancelToken,
-    article_tab: bool,
+    offers_pdf: bool,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
     let out = check_destination(&root, dest)?;
@@ -998,12 +993,10 @@ fn export_inner(
     let front = front_matter(&converted, &stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
-    // The in-app article's frame cannot download, so it shows no pdf link
-    // and carries no pdf.
-    let pdf_link = if article_tab {
-        PdfLink::Off
-    } else {
+    let pdf_link = if offers_pdf {
         reader_flags.pdf_link
+    } else {
+        PdfLink::Off
     };
     let mount_units = mounts(&list.widgets);
     let article = reflow::article::build(reflow::article::Input {
@@ -1051,7 +1044,6 @@ fn export_inner(
             pdf,
             pdf_link,
             islands,
-            article_tab,
             theme_css: &theme_css,
             author_css: &author_css,
         })

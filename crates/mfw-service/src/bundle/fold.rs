@@ -19,12 +19,6 @@ use std::collections::BTreeSet;
 /// origin.
 pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https: data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
 
-/// The reader page of the app's Article tab, which runs a project's widgets
-/// without asking. Every widget inherits it: it names no host, and
-/// `frame-src` lists none a widget could navigate its own frame to. The app's
-/// window holds what no policy does (`src-tauri/src/offline.rs`).
-pub const ARTICLE_TAB_POLICY: &str = "default-src 'unsafe-inline' 'unsafe-eval' data: blob:; frame-src blob:; form-action 'none'; base-uri 'none'";
-
 /// The most a widget's page and the files it names may be together.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -72,9 +66,6 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// shape until scrolled to, and the page jumping then. The root element's
 /// box is measured, not `scrollHeight`: a document that fills its frame
 /// (`height: 100%`) reports the frame's own height and never grows it.
-///
-/// The blocked address: the first one a policy keeps the widget from
-/// (`blocked {address}`), which the app's Article tab shows on the figure.
 const WIDGET_FRAME: &str = include_str!("../../../../embed-runtime/reader/widget-frame.js");
 
 /// A widget's document: the exporter's own doctype, charset and

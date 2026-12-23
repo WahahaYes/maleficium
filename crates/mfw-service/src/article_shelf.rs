@@ -4,8 +4,8 @@
 //! parent's policy container, so the app window's CSP (`script-src 'self'`)
 //! would govern the article and every widget frame nested in it, and the
 //! reader's inline script would never run. A document loaded from its own
-//! URL takes its policy from its own bytes instead: the reader's CSP meta,
-//! the same as the exported bundle in a browser.
+//! URL has only the policy of its own bytes, the same as the exported bundle
+//! in a browser.
 //!
 //! [`serve`] exports the article and shelves the page under a fresh token,
 //! one page per project (the next load replaces it); [`page`] reads it back
@@ -82,7 +82,7 @@ pub fn serve(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Articl
 }
 
 /// The page shelved under `token`, if it is still the latest of its project.
-/// The bytes carry their own CSP meta; serve them as `text/html`.
+/// Serve the bytes as `text/html`.
 pub fn page(cx: &Core, token: &str) -> Option<Arc<String>> {
     cx.articles().get(token)
 }
