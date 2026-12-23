@@ -1,7 +1,7 @@
 const options = new URLSearchParams(location.hash.slice(1));
 const buttons = [...document.querySelectorAll('[data-years]')];
 const touch = matchMedia('(pointer: coarse)').matches;
-let years = options.get('years') ?? '100';
+let pressed = buttons.find((button) => button.dataset.years === options.get('years')) ?? buttons[0];
 let rows = [];
 
 // Plotly takes no CSS variables, so this gives a variable's colour as rgb().
@@ -12,8 +12,10 @@ function color(name) {
 
 // The chart, in Plotly's own language: https://plotly.com/javascript/reference/
 function draw() {
-  const shown = rows.slice(-12 * years);
-  const values = shown.map((row) => row.average);
+  const start = new Date(rows.at(-1).month);
+  start.setUTCFullYear(start.getUTCFullYear() - pressed.dataset.years);
+  const shown = rows.filter((row) => new Date(row.month) > start);
+  const values = shown.map((row) => row.average).filter(Number.isFinite);
   const line = (name, column, width, ink) => ({
     name,
     x: rows.map((row) => row.month),
@@ -57,14 +59,14 @@ function draw() {
         range: [Math.min(...values) - 2, Math.max(...values) + 2],
       },
     },
-    { displayModeBar: false, responsive: true },
+    { displayModeBar: false, responsive: true, doubleClick: false },
   );
-  for (const button of buttons) button.ariaPressed = button.dataset.years === years;
+  for (const button of buttons) button.ariaPressed = button === pressed;
 }
 
 for (const button of buttons) {
   button.addEventListener('click', () => {
-    years = button.dataset.years;
+    pressed = button;
     draw();
   });
 }
@@ -72,12 +74,15 @@ for (const button of buttons) {
 fetch(document.getElementById('co2').href)
   .then((file) => file.text())
   .then((text) => {
-    const lines = text.trim().split('\n').slice(1);
+    const lines = text.trim().split(/\r?\n/).slice(1);
     rows = lines.map((line) => {
       const [month, average, trend] = line.split(',');
-      return { month, average: Number(average), trend: Number(trend) };
+      // A blank cell is not a number, which leaves a gap in the line.
+      return { month, average: parseFloat(average), trend: parseFloat(trend) };
     });
     draw();
+    // A double click undoes a zoom.
+    document.getElementById('view').on('plotly_doubleclick', draw);
   });
 // Draw again in the new colours when the light or dark mode changes.
 function redraw() {
