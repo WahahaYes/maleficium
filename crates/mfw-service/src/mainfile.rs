@@ -148,13 +148,13 @@ fn store_assocs(path: &Path, map: &HashMap<String, String>) -> Result<(), String
 
 /// The explicit association for one root (a rel, as stored), or `None`.
 pub fn association(cx: &Core, root_id: &str) -> Result<Option<String>, String> {
-    super::fs::session_root(cx, root_id)?;
+    cx.roots().get(root_id)?;
     Ok(load_assocs(&assoc_path(cx.dirs())).remove(root_id))
 }
 
 /// Persist the explicit association ("Set as Main File") for one root.
 pub fn set_association(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
-    super::fs::session_root(cx, root_id)?;
+    cx.roots().get(root_id)?;
     if rel.as_str().trim().is_empty() {
         return Err(String::from("empty main-file association"));
     }
@@ -172,7 +172,7 @@ pub fn resolve(
     root_id: &str,
     opened_abs: Option<&str>,
 ) -> Result<MainResolution, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let assoc = load_assocs(&assoc_path(cx.dirs())).remove(root_id);
     Ok(resolve_with(&root, assoc.as_deref(), opened_abs))
 }
@@ -180,9 +180,9 @@ pub fn resolve(
 /// The main file [`resolve`] finds with no file open, root-relative; `None`
 /// when there is none inside the root.
 pub fn main_rel(cx: &Core, root_id: &str) -> Result<Option<Utf8UnixPathBuf>, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let main = resolve(cx, root_id, None)?.main;
-    Ok(main.and_then(|abs| super::fs::rel_to(&root, Path::new(&abs)).ok()))
+    Ok(main.and_then(|abs| mfw_project::fs::rel_to(&root, Path::new(&abs)).ok()))
 }
 
 /// `given`, else the root's [`main_rel`]; an error when it has none.
@@ -211,7 +211,7 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
 
     // 2) magic comment in the opened file
     if let Some(opened) = opened_abs
-        && let Ok(own) = super::fs::inside(root, Path::new(opened))
+        && let Ok(own) = mfw_project::fs::inside(root, Path::new(opened))
         && let Ok(content) = std::fs::read_to_string(own)
         && let Some(magic) = parse_magic_comment(&content)
     {
@@ -442,7 +442,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::fs::grant_root(cx, "mainfile-empty-rel", &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("mainfile-empty-rel", &canon.to_string_lossy())
+            .unwrap();
         assert!(set_association(cx, "mainfile-empty-rel", Utf8UnixPath::new("  ")).is_err());
     }
 
@@ -451,7 +453,7 @@ mod tests {
         let cx = &Core::default();
         let root = fixture("mainfile-rel", &[("paper/main.tex", MAIN)]);
         let id = "mainfile-rel";
-        super::super::fs::grant_root(cx, id, &root.to_string_lossy()).unwrap();
+        cx.roots().grant_root(id, &root.to_string_lossy()).unwrap();
         assert_eq!(given_or_resolved(cx, id, None).unwrap(), "paper/main.tex");
         let given = Some(Utf8UnixPathBuf::from("other.tex"));
         assert_eq!(given_or_resolved(cx, id, given).unwrap(), "other.tex");

@@ -25,15 +25,6 @@ pub const MAX_LINE_BYTES: usize = 2048;
 /// Message text is cut to this many characters before serializing.
 pub const MAX_MESSAGE_CHARS: usize = 300;
 
-/// Epoch milliseconds now.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        // Saturates: u64 milliseconds last 584 million years.
-        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or(0)
-}
-
 /// The shared log file: `<data>/maleficium-log/events.jsonl`, the same
 /// path the frontend's `eventLogPath` names under the app dirs.
 pub fn log_path(dirs: &Dirs) -> PathBuf {

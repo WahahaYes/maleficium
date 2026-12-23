@@ -17,7 +17,7 @@ pub fn outputs_of(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<MainOutputs, String> {
-    let main = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
+    let main = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
     if !main.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
@@ -105,7 +105,7 @@ pub fn output_stamp(
         // Saturates: u64 milliseconds last 584 million years.
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Ok(Some(OutputStamp {
-        path: super::fs::path_url(&pdf)?,
+        path: mfw_project::fs::path_url(&pdf)?,
         mtime_ms,
         bytes: meta.len(),
     }))
@@ -178,7 +178,7 @@ pub fn output_info(
         fresh: stamp.is_some(),
         pdf_path: stamp
             .is_some()
-            .then(|| super::fs::path_text(&pdf).map(str::to_string))
+            .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
         diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
@@ -232,7 +232,9 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("out-{}", name);
-        crate::fs::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         (id, canon)
     }
 
@@ -288,7 +290,7 @@ mod tests {
         assert_eq!(output_pdf_bytes(cx, &id, main_tex()).unwrap(), b"%PDF-1");
         let a = output_stamp(cx, &id, main_tex()).unwrap().unwrap();
         assert_eq!(a.bytes, 6);
-        let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
+        let want = mfw_project::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
         assert_eq!(a.path, want);
         std::fs::write(log_path(&o), "a\nb\nc").unwrap();
         let info = output_info(cx, &id, main_tex(), Some(2)).unwrap();

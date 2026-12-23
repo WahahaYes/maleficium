@@ -95,7 +95,7 @@ fn project_on(name: &str, sidecar: &str, dirs: mfw_project::Dirs) -> Project {
     );
     let root = dunce::canonicalize(&root_dir).unwrap();
     let id = format!("bundle-{name}");
-    crate::fs::grant_root(&cx, &id, &root.to_string_lossy()).unwrap();
+    cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
     let o = crate::outputs::outputs_of(&cx, &id, main_tex()).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
@@ -139,7 +139,11 @@ fn files_under(dir: &Path) -> Vec<String> {
             if e.file_type().unwrap().is_dir() {
                 walk(base, &e.path(), out);
             } else {
-                out.push(crate::fs::rel_to(base, &e.path()).unwrap().into_string());
+                out.push(
+                    mfw_project::fs::rel_to(base, &e.path())
+                        .unwrap()
+                        .into_string(),
+                );
             }
         }
     }

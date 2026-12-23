@@ -11,9 +11,6 @@ pub mod document;
 pub mod engine;
 pub mod eventlog;
 pub mod export;
-pub mod fs;
-pub mod history;
-pub mod index;
 pub mod mainfile;
 pub mod outputs;
 pub mod papers;
@@ -27,11 +24,9 @@ pub mod structure;
 pub mod synctex;
 pub mod templates;
 pub mod theme;
-pub mod watch;
 pub mod widgets;
 
 pub use compile::{CompileOutcome, JobStatus};
-pub use fs::{grant_project, grant_root, resolve_write, save, session_root};
 pub use outputs::{
     clean_outputs, engine_log, log_file, output_info, output_pdf_bytes, outputs_of, tex_log,
     tex_log_file, write_engine_log,
@@ -125,15 +120,15 @@ impl Core {
 
 struct State {
     config: CoreConfig,
-    sessions: fs::Sessions,
+    roots: Roots,
     articles: article_shelf::Shelf,
     jobs: compile::Jobs,
     bus: session::Bus,
-    indexes: index::Indexes,
+    indexes: Indexes,
     plans: replace::Plans,
-    watchers: watch::Watchers,
-    queues: watch::Queues,
-    owns: watch::OwnWrites,
+    watchers: Watchers,
+    queues: Queues,
+    owns: OwnWrites,
     converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     exit: proc::CancelToken,
 }
@@ -153,7 +148,7 @@ impl Core {
         config.engine.precheck = Some(Arc::new(move || identity.changed()));
         Self(Arc::new(State {
             config,
-            sessions: Default::default(),
+            roots: Default::default(),
             articles: Default::default(),
             jobs: Default::default(),
             bus: Default::default(),
@@ -175,8 +170,17 @@ impl Core {
     pub(crate) fn mode(&self) -> session::SessionMode {
         self.0.config.mode
     }
-    pub(crate) fn sessions(&self) -> &fs::Sessions {
-        &self.0.sessions
+    /// The projects open in the session.
+    pub fn roots(&self) -> &Roots {
+        &self.0.roots
+    }
+    /// The open project `id`.
+    pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
+        Ok(Project {
+            id,
+            root: self.roots().get(id)?,
+            dirs: self.dirs(),
+        })
     }
     pub(crate) fn articles(&self) -> &article_shelf::Shelf {
         &self.0.articles
@@ -197,19 +201,20 @@ impl Core {
     pub fn subscribe(&self, key: &str) -> std::sync::mpsc::Receiver<session::SessionEvent> {
         self.0.bus.subscribe(key)
     }
-    pub(crate) fn indexes(&self) -> &index::Indexes {
+    pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
     }
     pub(crate) fn plans(&self) -> &replace::Plans {
         &self.0.plans
     }
-    pub(crate) fn watchers(&self) -> &watch::Watchers {
+    pub(crate) fn watchers(&self) -> &Watchers {
         &self.0.watchers
     }
-    pub(crate) fn queues(&self) -> &watch::Queues {
+    pub(crate) fn queues(&self) -> &Queues {
         &self.0.queues
     }
-    pub(crate) fn owns(&self) -> &watch::OwnWrites {
+    /// What the session itself wrote, for its watchers to leave out.
+    pub fn owns(&self) -> &OwnWrites {
         &self.0.owns
     }
     /// The converter exports use instead of the bundled engine: tests
@@ -231,31 +236,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mfw_project::dirs::env_path;
+use mfw_project::dirs::hash_root;
+use mfw_project::fs::{Project, Roots};
+use mfw_project::live::Indexes;
+use mfw_project::watch::{OwnWrites, Queues, Watchers};
 use mfw_project::{Dirs, proc};
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-/// djb2 hex (8 chars) for per-project dir sharding.
-pub fn hash_root(root: &str) -> String {
-    let mut h: u32 = 5381;
-    for b in root.bytes() {
-        h = h.wrapping_mul(33).wrapping_add(b as u32);
-    }
-    format!("{:08x}", h)
-}
 
 /// App-local compile-output home for one project root.
 pub fn out_dir_for(base: &Path, root: &str) -> PathBuf {
     base.join("maleficium-out").join(hash_root(root))
-}
-
-/// Entry kind for directory listings.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct FileEntry {
-    pub name: String,
-    pub entry_type: String,
 }
 
 /// Where the engine writes for one main file: it compiles inside the file's
@@ -288,34 +277,9 @@ pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, Stri
     })
 }
 
-/// Names never shown in listings (build artifacts + trash).
-pub fn is_hidden_name(name: &str) -> bool {
-    const EXACT: &[&str] = &[".git", ".maleficium-trash", "out"];
-    const SUFFIX: &[&str] = &[".aux", ".log", ".fls", ".fdb_latexmk", ".synctex.gz"];
-    if EXACT.contains(&name) {
-        return true;
-    }
-    if name.starts_with('.') && name != ".maleficium.json" && name != ".gitignore" {
-        return true;
-    }
-    SUFFIX.iter().any(|s| name.ends_with(s))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hash_root_is_deterministic_8_hex() {
-        assert_eq!(hash_root("/home/u/paper"), hash_root("/home/u/paper"));
-        assert_ne!(hash_root("/home/u/other"), hash_root("/home/u/paper"));
-        let h = hash_root("/home/u/paper");
-        assert_eq!(h.len(), 8);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
-        // The frontend keys main-file associations and trash by this id and
-        // never rehashes (UTF-8 bytes: a UTF-16 hash gave 6ea6b60c here).
-        assert_eq!(hash_root("/home/josé/thèse"), "53bf67b2");
-    }
 
     #[test]
     fn out_dir_shards_tmp_per_root() {
@@ -341,13 +305,6 @@ mod tests {
     fn no_engine_names_mfw_engine() {
         let err = EngineCfg::default().require_exe().unwrap_err();
         assert!(err.contains("MFW_ENGINE"), "{err}");
-    }
-
-    #[test]
-    fn hidden_names_skip_artifacts() {
-        assert!(is_hidden_name(".git"));
-        assert!(is_hidden_name("x.aux"));
-        assert!(!is_hidden_name("main.tex"));
     }
 
     #[test]

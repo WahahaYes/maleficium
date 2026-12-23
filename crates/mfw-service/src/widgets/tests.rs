@@ -20,7 +20,7 @@ fn compiled(
     std::fs::write(&main_path, "x").unwrap();
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("widgets-{name}");
-    crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
+    cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
     let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new(main)).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();

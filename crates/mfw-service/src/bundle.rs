@@ -64,7 +64,7 @@ impl Export {
     /// Where the export writes in `root_id`'s session (checked): its jobs
     /// share this destination's slot.
     pub(crate) fn dest(&self, cx: &Core, root_id: &str) -> Result<PathBuf, String> {
-        let root = crate::fs::session_root(cx, root_id)?;
+        let root = cx.roots().get(root_id)?;
         match self {
             Export::Bundle(dest) => check_destination(&root, dest),
             Export::Preview { .. } => Ok(scratch_dir(cx, &root, PREVIEWS).join("index.html")),
@@ -256,7 +256,7 @@ fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Hea
     }
 }
 
-/// Whether `file`, a path [`crate::fs::resolve_in`] gives, is hidden: its own
+/// Whether `file`, a path [`mfw_project::fs::resolve_in`] gives, is hidden: its own
 /// name in the project, or a folder's on the way there, starts with a dot.
 /// Hidden files hold keys and history, and an exported page is public.
 fn is_hidden(root: &Path, file: &Path) -> bool {
@@ -281,8 +281,8 @@ fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String>
         return Err(format!("{folder} has a \\ or a : in its path: rename it"));
     }
     let page = format!("{folder}/{}", fold::ENTRY);
-    let root = crate::fs::session_root(cx, root_id)?;
-    let outside = match crate::fs::resolve_in(cx, root_id, &page) {
+    let root = cx.roots().get(root_id)?;
+    let outside = match mfw_project::fs::resolve_in(&cx.project(root_id)?, &page) {
         Ok(file) if is_hidden(&root, &file) => {
             return Err(format!(
                 "{page} is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder"
@@ -385,9 +385,10 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
     if p.folders.contains_key(&page) {
         return Ok(());
     }
-    let (cx, root_id, root) = (p.cx, p.root_id, &p.root);
+    let (project, root) = (&p.cx.project(p.root_id)?, &p.root);
     let folded = fold::inline(&page, &|path, most| {
-        let file = crate::fs::resolve_in(cx, root_id, path).map_err(|_| fold::NotRead::Missing)?;
+        let file =
+            mfw_project::fs::resolve_in(project, path).map_err(|_| fold::NotRead::Missing)?;
         if is_hidden(root, &file) {
             return Err(fold::NotRead::Hidden);
         }
@@ -857,7 +858,7 @@ fn scratch_export(
     kind: &str,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let dir = scratch_dir(cx, &root, kind);
     if dir.starts_with(&root) || root.starts_with(&dir) {
         return Err(format!(
@@ -927,7 +928,7 @@ fn export_with(
     cancel: &CancelToken,
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
-    let root = crate::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let out = check_destination(&root, dest)?;
     let profile = dest.profile;
 
@@ -959,7 +960,7 @@ fn export_with(
     // the theme alone.
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
-        match crate::reader_style::load(cx, root_id, crate::fs::main_dir(main_rel), style) {
+        match crate::reader_style::load(cx, root_id, mfw_project::fs::main_dir(main_rel), style) {
             Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }
@@ -980,7 +981,7 @@ fn export_with(
     // (figures, widget mounts, contents, sanitizing). Its problems are
     // reported; only a conversion that produced no HTML at all refuses.
     let scratch = Scratch::new(&o.outdir, "reader-export")?;
-    let main_canon = crate::fs::resolve_in(cx, root_id, main_rel.as_str())?;
+    let main_canon = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
     let main_dir = main_canon
         .parent()
         .map(Path::to_path_buf)
@@ -1139,7 +1140,7 @@ pub fn event(
         ),
     };
     BusEvent {
-        at: crate::eventlog::now_ms(),
+        at: mfw_project::now_ms(),
         scope: EventScope::App,
         kind,
         actor,

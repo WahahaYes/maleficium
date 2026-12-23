@@ -89,7 +89,7 @@ pub fn load(
     if !rel.as_str().to_ascii_lowercase().ends_with(".css") {
         return Err(format!("reader style `{style}` is not a .css file"));
     }
-    let bytes = crate::fs::read_bytes(cx, root_id, &rel)
+    let bytes = mfw_project::fs::read_bytes(&cx.project(root_id)?, &rel)
         .map_err(|e| format!("reader style `{style}` cannot be read: {e}"))?;
     let css = String::from_utf8(bytes)
         .map_err(|_| format!("reader style `{style}` is not UTF-8 text"))?;
@@ -101,7 +101,7 @@ pub fn load(
     }
     let css_dir = rel.parent().unwrap_or(Utf8UnixPath::new(""));
     inline_urls(&css, css_dir, |path| {
-        crate::fs::read_bytes(cx, root_id, Utf8UnixPath::new(path))
+        mfw_project::fs::read_bytes(&cx.project(root_id)?, Utf8UnixPath::new(path))
     })
     .map_err(|e| format!("reader style `{style}` is not applied: {e}"))
 }
@@ -271,7 +271,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("paper/fonts")).unwrap();
         let root = dunce::canonicalize(&dir).unwrap();
-        crate::grant_root(cx, "rs", &root.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("rs", &root.to_string_lossy())
+            .unwrap();
         std::fs::write(dir.join("paper/fonts/a.woff2"), b"WOF2").unwrap();
         std::fs::write(
             dir.join("paper/reader.css"),

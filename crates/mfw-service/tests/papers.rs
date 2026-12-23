@@ -270,7 +270,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
-    let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
+    let granted = cx.roots().grant_root(IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
     let same = std::fs::read(root.join("maleficium-interactive.sty")).unwrap()
         == std::fs::read(sty()).unwrap();
@@ -558,7 +558,9 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     );
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
-    maleficium_core::grant_root(cx, "pg", &root.to_string_lossy()).unwrap();
+    cx.roots()
+        .grant_root("pg", &root.to_string_lossy())
+        .unwrap();
     let (r, text) = compile(cx, "pg", "main.tex");
     check! {c, "playground compiles", r.failure.is_none() && r.pdf_path.is_some(), text}
     let out = out(cx, "pg", "main.tex");

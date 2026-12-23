@@ -40,7 +40,7 @@ struct Query {
 
 /// Resolve the main file inside the root and require its compiled output.
 fn query_for(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Query, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let out = super::outputs_of(cx, root_id, main_rel)?;
     if !out.outdir.join(&out.pdf_name).is_file() {
         return Err(format!("no compiled output for {}", main_rel));
@@ -115,7 +115,7 @@ fn rel_in_root(root: &Path, main_dir: &Path, input: &str) -> Option<String> {
         main_dir.join(p)
     };
     let canon = dunce::canonicalize(&abs).ok()?;
-    crate::fs::rel_to(root, &canon)
+    mfw_project::fs::rel_to(root, &canon)
         .ok()
         .map(|r| r.into_string())
 }
@@ -137,7 +137,7 @@ pub fn forward(
     line: u32,
 ) -> Result<ForwardHit, String> {
     let q = query_for(cx, root_id, main_rel)?;
-    let tex = super::fs::resolve_in(cx, root_id, tex_rel.as_str())?;
+    let tex = mfw_project::fs::resolve_in(&cx.project(root_id)?, tex_rel.as_str())?;
     // CWD=outdir with the bare pdf name: an absolute `-o` resolves the `-i`
     // tag against the wrong file table. The gz stores absolute Input paths.
     let text = run_sidecar(
@@ -187,7 +187,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("sync-{}", name);
-        crate::fs::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         (id, canon)
     }
 

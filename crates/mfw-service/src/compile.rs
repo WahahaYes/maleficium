@@ -613,10 +613,10 @@ pub fn shutdown(cx: &Core) {
 /// of the main's graph was written within 2 s before it (mtime
 /// granularity and event latency). Without a watcher, never.
 fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
-    let Some(last_change) = crate::watch::flush(cx, root_id) else {
+    let Some(last_change) = mfw_project::watch::flush(cx.watchers(), root_id) else {
         return false;
     };
-    let Ok(root) = crate::fs::session_root(cx, root_id) else {
+    let Ok(root) = cx.roots().get(root_id) else {
         return false;
     };
     let floor = started_at - Duration::from_secs(2);
@@ -641,11 +641,11 @@ pub fn start(
     timeout_secs: u64,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
+    let abs = mfw_project::fs::resolve_in(&cx.project(root_id)?, rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {rel}"));
     }
-    let main = super::fs::rel_to(&super::fs::session_root(cx, root_id)?, &abs)?;
+    let main = mfw_project::fs::rel_to(&cx.roots().get(root_id)?, &abs)?;
     let out = super::main_outputs(cx.dirs().cache(), &abs)?;
     let key = SlotKey::Compile(root_id.to_string(), main.clone());
     let running = {
@@ -1027,7 +1027,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
-        super::super::fs::grant_root(cx, "job-escape", &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("job-escape", &canon.to_string_lossy())
+            .unwrap();
         assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
             assert!(
@@ -1154,7 +1156,7 @@ mod tests {
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
         let root = dunce::canonicalize(&dir).unwrap();
         let id = format!("scripted-{name}");
-        crate::fs::grant_root(cx, &id, &root.to_string_lossy()).unwrap();
+        cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
         id
     }
 
@@ -1338,15 +1340,25 @@ mod tests {
     /// flushes, so its start time precedes any job; its engine runs exit 0.
     fn watched(cx: &Core, name: &str) -> (String, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
-        let root = crate::fs::session_root(cx, &id).unwrap();
+        let root = cx.roots().get(&id).unwrap();
         std::fs::File::options()
             .write(true)
             .open(root.join("main.tex"))
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
-        crate::watch::start(cx, &id).unwrap();
-        assert!(crate::watch::flush(cx, &id).is_some(), "watcher answers");
+        mfw_project::watch::start(
+            &cx.project(&id).unwrap(),
+            cx.watchers(),
+            cx.queues(),
+            cx.owns(),
+            cx.indexes(),
+        )
+        .unwrap();
+        assert!(
+            mfw_project::watch::flush(cx.watchers(), &id).is_some(),
+            "watcher answers"
+        );
         (id, root)
     }
 
@@ -1384,7 +1396,7 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
 
-        crate::watch::stop(cx, &id).unwrap();
+        mfw_project::watch::stop(cx.watchers(), cx.indexes(), &id).unwrap();
         let lock = hold_lock(cx, &id);
         let e = run(cx, &id, 60);
         let f = run(cx, &id, 60);
@@ -1402,8 +1414,11 @@ mod tests {
                 r#"{"compile": [{"exit": 0}]}"#
             ),
         );
-        let root = crate::fs::session_root(cx, &id).unwrap();
-        crate::fs::grant_root(other, &id, &root.to_string_lossy()).unwrap();
+        let root = cx.roots().get(&id).unwrap();
+        other
+            .roots()
+            .grant_root(&id, &root.to_string_lossy())
+            .unwrap();
         let first = run(cx, &id, 60).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
         let second = run(other, &id, 60).job;

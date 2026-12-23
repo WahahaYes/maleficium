@@ -5,6 +5,8 @@
 //! tools read one schema. Pure by contract: no
 //! fs, no process, no Tauri.
 
+use mfw_project::history::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
+use mfw_project::watch::WatchChange;
 use mfw_structure::{
     CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, MissingReason,
 };
@@ -101,21 +103,6 @@ pub enum CleanSkippedReason {
     NoProjectFile,
 }
 
-/// Why a save produced no revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "kebab-case")]
-pub enum RevisionSkipReason {
-    NotText,
-    TooLarge,
-    Unchanged,
-    /// The save made the file: there was nothing to keep.
-    NewFile,
-    Unavailable,
-    /// The project's history index exists but cannot be read; it is left
-    /// untouched rather than replaced.
-    IndexUnreadable,
-}
-
 /// What asked for a save: the user's Ctrl+S, or the app on their behalf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
@@ -124,14 +111,6 @@ pub enum SaveTrigger {
     Switch,
     Close,
     Auto,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
-#[serde(rename_all = "lowercase")]
-pub enum WatchChange {
-    Create,
-    Modify,
-    Delete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
@@ -175,57 +154,6 @@ pub enum BundleProfile {
     Folder,
     /// One html file that holds everything.
     SingleFile,
-}
-
-/// One stored revision as it crosses the seam: opaque id, no hash, no path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct Revision {
-    pub rev: String,
-    /// Milliseconds since the Unix epoch.
-    pub at: u64,
-    pub bytes: u64,
-    /// The replace batch this revision was taken for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub batch: Option<String>,
-}
-
-/// History caps and what one project currently holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct RetentionInfo {
-    pub max_revisions_per_file: u32,
-    pub max_history_bytes_per_project: u64,
-    pub min_revisions_kept_per_file: u32,
-    pub snapshot_max_file_bytes: u64,
-    /// Revisions currently held across the project.
-    pub revisions: u32,
-    /// Summed distinct blob bytes currently held.
-    pub bytes: u64,
-}
-
-/// What recording one revision did: stored (possibly reusing a blob), or
-/// why nothing was stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct RecordOutcome {
-    pub stored: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub rev: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub deduped: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reason: Option<RevisionSkipReason>,
-}
-
-/// One file of a replace batch and the revision holding its prior content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-pub struct BatchFile {
-    #[ts(as = "String")]
-    pub rel: Utf8UnixPathBuf,
-    pub rev: String,
 }
 
 /// How the pre-compile panel came up: on its own after a compile, or at the

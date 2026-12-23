@@ -73,7 +73,7 @@ pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<
 
 /// Refuses to write over what is at `out` unless the caller said `overwrite`.
 pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
-    if !overwrite && crate::fs::occupied(out) {
+    if !overwrite && mfw_project::fs::occupied(out) {
         return Err(format!(
             "{} already exists: choose another destination, or {PASS_OVERWRITE}",
             out.display()
@@ -103,7 +103,7 @@ pub fn export_pdf(
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
@@ -138,10 +138,10 @@ pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
             std::fs::read_dir(&dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let name = crate::fs::path_text(Path::new(&name))?;
+            let name = mfw_project::fs::path_text(Path::new(&name))?;
             let Ok(ft) = entry.file_type() else { continue };
             let child = rel.join(name);
-            if super::is_hidden_name(name) {
+            if mfw_project::fs::is_hidden_name(name) {
                 continue;
             }
             if ft.is_dir() {
@@ -163,7 +163,7 @@ pub fn export_zip(
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let out = destination(&root, dest, Some(".zip"))?;
     check_overwrite(&out, overwrite)?;
     let files = walk_sources(&root)?;
@@ -289,7 +289,9 @@ mod tests {
         std::fs::write(dir.join(".git/HEAD"), "ref").unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("exp-{name}");
-        super::super::fs::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         (id, canon)
     }
 

@@ -14,7 +14,8 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-pub use mfw_structure::graph::GraphEdge;
+use mfw_project::{fs, live};
+use mfw_structure::graph::GraphEdge;
 use mfw_structure::graph::{Document, join_rel};
 use mfw_structure::{self as ms, ProjectIndex, Source};
 use serde::Serialize;
@@ -151,12 +152,12 @@ pub(crate) fn main_of(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<Utf8UnixPathBuf, String> {
-    let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
+    let root = cx.roots().get(root_id)?;
+    let abs = fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
     if !abs.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    super::fs::rel_to(&root, &abs)
+    fs::rel_to(&root, &abs)
 }
 
 /// Symbols of every reachable TeX file, in graph order.
@@ -187,6 +188,7 @@ pub fn outline_of(
     rel: &Utf8UnixPath,
     text: Option<&str>,
 ) -> Result<OutlineDoc, String> {
+    let p = &cx.project(root_id)?;
     let of = |rel: Utf8UnixPathBuf, text: &str, source, revision| {
         let o = ms::outline(text);
         OutlineDoc {
@@ -201,11 +203,11 @@ pub fn outline_of(
         let revision = ms::revision([(rel.as_str(), text)]);
         return Ok(of(rel.to_owned(), text, Source::Buffer, revision));
     }
-    let root = super::fs::session_root(cx, root_id)?;
-    let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
-    let rel = super::fs::rel_to(&root, &abs)?;
-    super::index::with(cx, root_id, |l| {
-        let (text, f) = super::index::indexed_text(l, &rel)?;
+    let root = cx.roots().get(root_id)?;
+    let abs = fs::resolve_in(p, rel.as_str())?;
+    let rel = fs::rel_to(&root, &abs)?;
+    live::with(p, cx.indexes(), |l| {
+        let (text, f) = live::indexed_text(l, &rel)?;
         Ok(of(rel.clone(), text, f.source, f.revision.to_string()))
     })?
 }
@@ -213,7 +215,7 @@ pub fn outline_of(
 /// Files and input edges reachable from a main file.
 pub fn file_graph(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<FileGraph, String> {
     let main = main_of(cx, root_id, main_rel)?;
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut edges = doc.edges.clone();
@@ -243,7 +245,7 @@ pub(crate) fn graph_rels(
     root_id: &str,
     main: &Utf8UnixPath,
 ) -> Result<Vec<String>, String> {
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         Document::walk(&l.index, main.as_str()).files
     })
 }
@@ -255,7 +257,7 @@ pub fn labels_refs(
     main_rel: &Utf8UnixPath,
 ) -> Result<LabelsRefs, String> {
     let main = main_of(cx, root_id, main_rel)?;
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut labels = Vec::new();
@@ -306,7 +308,7 @@ pub fn labels_refs(
 /// Citation uses across the document, checked against its bibliographies.
 pub fn citations(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Citations, String> {
     let main = main_of(cx, root_id, main_rel)?;
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let mut cites = Vec::new();
@@ -402,7 +404,7 @@ pub fn precompile_checks(
 ) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(cx, root_id, main_rel)?;
     let bundle = super::engine::bundle_files(&super::engine::cache_dir(cx.dirs()));
-    super::index::with(cx, root_id, |l| {
+    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
         let files: Vec<(String, &ms::Symbols)> = doc_symbols(&doc, ix)
@@ -446,9 +448,9 @@ pub fn diagnostics(
     main_rel: &Utf8UnixPath,
     max: usize,
 ) -> Result<Diagnostics, String> {
-    let root = super::fs::session_root(cx, root_id)?;
+    let root = cx.roots().get(root_id)?;
     let o = super::outputs_of(cx, root_id, main_rel)?;
-    let main = super::fs::rel_to(&root, &o.dir.join(&o.main_file))?;
+    let main = fs::rel_to(&root, &o.dir.join(&o.main_file))?;
     if !super::log_file(&o.outdir, &o.main_file).is_file() {
         return Ok(Diagnostics {
             source: "disk".into(),
@@ -505,7 +507,7 @@ fn of_widgets(
         let at = paper.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
         let path = match &at.file {
             None => main.clone(),
-            Some(f) => super::fs::rel_to(root, &o.dir.join(f.as_str())).ok()?,
+            Some(f) => fs::rel_to(root, &o.dir.join(f.as_str())).ok()?,
         };
         Some((path, at.line))
     };
@@ -612,7 +614,9 @@ mod tests {
         }
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("st-{}", name);
-        super::super::grant_root(cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         (id, canon)
     }
 
@@ -756,8 +760,8 @@ mod tests {
         let cx = &Core::default();
         let (id, _) = sample(cx, "overlay");
         assert_eq!(labels_refs(cx, &id, paper_main()).unwrap().source, "disk");
-        super::super::index::overlay(
-            cx,
+        live::overlay(
+            cx.indexes(),
             &id,
             path("paper/chapters/b.tex"),
             Some("\\label{fresh}".into()),

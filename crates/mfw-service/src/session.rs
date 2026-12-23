@@ -56,7 +56,7 @@ fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<Project
 
 /// Register the folder at `path` as a session root.
 pub fn open_project(cx: &Core, path: &str) -> Result<ProjectInfo, String> {
-    let (canon, root_id) = crate::grant_project(cx, path)?;
+    let (canon, root_id) = cx.roots().grant_project(path)?;
     project(cx, root_id, &canon)
 }
 
@@ -67,7 +67,9 @@ pub fn info(cx: &Core) -> Result<SessionInfo, String> {
         mode: cx.mode(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         data_dir: cx.dirs().data().to_string_lossy().into_owned(),
-        projects: crate::fs::roots(cx)?
+        projects: cx
+            .roots()
+            .all()?
             .into_iter()
             .map(|(id, path)| project(cx, id, &path))
             .collect::<Result<_, _>>()?,

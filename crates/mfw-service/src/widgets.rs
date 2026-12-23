@@ -505,7 +505,7 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
         return Err(super::outputs::no_pdf(main_rel));
     }
     let mut paper = recorded(&o)?;
-    let main_dir_rel = crate::fs::main_dir(main_rel);
+    let main_dir_rel = mfw_project::fs::main_dir(main_rel);
     for w in &mut paper.widgets {
         w.folder = root_relative(main_dir_rel, &w.folder);
     }

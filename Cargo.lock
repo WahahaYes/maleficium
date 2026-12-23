@@ -2141,7 +2141,6 @@ dependencies = [
  "maleficium-events",
  "mfw-project",
  "mfw-structure",
- "notify",
  "open",
  "regex",
  "schemars 1.2.3",
@@ -2156,6 +2155,7 @@ dependencies = [
 name = "maleficium-events"
 version = "0.1.0"
 dependencies = [
+ "mfw-project",
  "mfw-structure",
  "schemars 1.2.3",
  "serde",
@@ -2210,7 +2210,14 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "libc",
+ "mfw-structure",
+ "notify",
+ "schemars 1.2.3",
+ "serde",
  "serde_json",
+ "sha2",
+ "ts-rs",
+ "typed-path",
  "windows-sys 0.61.2",
 ]
 

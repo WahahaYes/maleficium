@@ -575,7 +575,7 @@ fn logged(tool: &str, action: Option<&str>, outcome: &Result<Value, String>) -> 
     let ok = outcome.is_ok();
     let name = action.map_or_else(|| tool.to_owned(), |action| format!("{tool} {action}"));
     BusEvent {
-        at: eventlog::now_ms(),
+        at: mfw_project::now_ms(),
         scope: EventScope::App,
         kind: if ok {
             EventKind::Success

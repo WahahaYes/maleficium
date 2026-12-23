@@ -58,9 +58,30 @@ pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
+/// djb2 hex (8 chars) for per-project dir sharding.
+pub fn hash_root(root: &str) -> String {
+    let mut h: u32 = 5381;
+    for b in root.bytes() {
+        h = h.wrapping_mul(33).wrapping_add(b as u32);
+    }
+    format!("{:08x}", h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hash_root_is_deterministic_8_hex() {
+        assert_eq!(hash_root("/home/u/paper"), hash_root("/home/u/paper"));
+        assert_ne!(hash_root("/home/u/other"), hash_root("/home/u/paper"));
+        let h = hash_root("/home/u/paper");
+        assert_eq!(h.len(), 8);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+        // The frontend keys main-file associations and trash by this id and
+        // never rehashes (UTF-8 bytes: a UTF-16 hash gave 6ea6b60c here).
+        assert_eq!(hash_root("/home/josé/thèse"), "53bf67b2");
+    }
 
     #[test]
     fn a_data_dir_holds_the_cache() {

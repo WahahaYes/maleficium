@@ -2,8 +2,8 @@
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
-use maleficium_core::{Core, CoreConfig, EngineCfg, fs, history, replace};
-use mfw_project::Dirs;
+use maleficium_core::{Core, CoreConfig, EngineCfg, replace};
+use mfw_project::{Dirs, fs, history};
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -34,13 +34,14 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
         mode: maleficium_core::session::SessionMode::Private,
     });
     let root = dir.join("proj");
-    let (_, id) = fs::grant_project(cx, &root.to_string_lossy()).unwrap();
+    let (_, id) = cx.roots().grant_project(&root.to_string_lossy()).unwrap();
+    let (p, own) = (&cx.project(&id).unwrap(), cx.owns());
     let rel = Utf8UnixPath::new;
     let read = |name: &str| std::fs::read(root.join(name)).unwrap();
     let revisions = |name: &str| -> Vec<Vec<u8>> {
-        history::list(cx, &id, rel(name))
+        history::list(p, rel(name))
             .iter()
-            .map(|r| history::get(cx, &id, rel(name), &r.rev).unwrap())
+            .map(|r| history::get(p, rel(name), &r.rev).unwrap())
             .collect()
     };
     let old = vec![b'o'; 50_000];
@@ -49,22 +50,22 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     // A save: the file gets its old text back, and saves again with room.
     std::fs::write(root.join("s.txt"), &old).unwrap();
     cap(100_000);
-    let e = fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap_err();
+    let e = fs::save(p, own, rel("s.txt"), &new, Some(&old)).unwrap_err();
     assert!(e.contains("it holds its old text: s.txt"), "{e}");
     assert_eq!(read("s.txt"), old);
     assert_eq!(revisions("s.txt"), [old.as_slice()]);
     // One that made the file leaves none.
-    assert!(fs::save(cx, &id, rel("n.txt"), &new, None).is_err());
+    assert!(fs::save(p, own, rel("n.txt"), &new, None).is_err());
     assert!(!root.join("n.txt").exists());
     // An old text too big for the disk and for history is said to be gone.
     let big = vec![b'o'; 150_000];
     cap(libc::RLIM_INFINITY);
     std::fs::write(root.join("g.txt"), &big).unwrap();
     cap(100_000);
-    let e = fs::save(cx, &id, rel("g.txt"), &new, Some(&big)).unwrap_err();
+    let e = fs::save(p, own, rel("g.txt"), &new, Some(&big)).unwrap_err();
     assert!(e.contains("its old text is gone: g.txt"), "{e}");
     cap(libc::RLIM_INFINITY);
-    fs::save(cx, &id, rel("s.txt"), &new, Some(&old)).unwrap();
+    fs::save(p, own, rel("s.txt"), &new, Some(&old)).unwrap();
     cap(100_000);
 
     // A replace: the file that fails and the one written before it are put
@@ -94,8 +95,8 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     cap(libc::RLIM_INFINITY);
     let held = format!("x{}", "b".repeat(150_000));
     fs::save(
-        cx,
-        &id,
+        p,
+        own,
         rel("b.tex"),
         held.as_bytes(),
         Some(grows.as_bytes()),

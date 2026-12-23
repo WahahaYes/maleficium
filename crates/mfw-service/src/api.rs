@@ -9,7 +9,11 @@
 
 use crate::Core;
 
-use maleficium_events::{Actor, BundleProfile, BusEvent, RecordOutcome};
+use maleficium_events::{Actor, BundleProfile, BusEvent};
+use mfw_project::fs::{FileStat, Rel};
+use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
+use mfw_project::watch::WatchEvent;
+use mfw_project::{fs, history, live, watch};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -24,17 +28,13 @@ use crate::compile::{JobRecord, JobStarted};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
-use crate::fs::{FileStat, Rel};
-use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::{OutputInfo, OutputStamp};
-use crate::replace::ReplaceUndone;
 use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
-use crate::watch::WatchEvent;
 
 /// A file moved to the trash.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -359,7 +359,7 @@ operations! {
         MainResolve via main_resolve(MainResolveParams) -> MainResolution,
         MainSet via main_set(MainSetParams) -> (),
         FileRead via file_read(FileReadParams) -> String,
-        FileList via file_list(FileListParams) -> Vec<crate::FileEntry>,
+        FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
         FileSave via file_save(FileSaveParams) -> RecordOutcome,
         FileRename via file_rename(FileRenameParams) -> (),
@@ -586,46 +586,53 @@ fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String
 }
 
 fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String> {
+    let project = &cx.project(&p.root_id)?;
     Ok(FileRevisions {
-        revisions: crate::history::list(cx, &p.root_id, &p.rel),
-        retention: crate::history::retention(cx, &p.root_id),
+        revisions: history::list(project, &p.rel),
+        retention: history::retention(project),
     })
 }
 
 fn history_get(cx: &Core, p: HistoryGetParams) -> Result<Vec<u8>, String> {
-    crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
+    history::get(&cx.project(&p.root_id)?, &p.rel, &p.rev)
 }
 
 fn history_restore(cx: &Core, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
-    crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
+    history::restore(&cx.project(&p.root_id)?, cx.owns(), &p.rel, &p.rev)
 }
 
 fn index_open(cx: &Core, p: IndexOpenParams) -> Result<usize, String> {
-    crate::index::open(cx, &p.root_id)
+    live::open(&cx.project(&p.root_id)?, cx.indexes())
 }
 
 fn index_watched(cx: &Core, p: IndexWatchedParams) -> Result<(), String> {
-    crate::index::set_watched(cx, &p.root_id, p.watched)
+    live::set_watched(cx.indexes(), &p.root_id, p.watched)
 }
 
 fn index_touch(cx: &Core, p: IndexTouchParams) -> Result<(), String> {
-    crate::index::touch(cx, &p.root_id, &p.paths)
+    live::touch(&cx.project(&p.root_id)?, cx.indexes(), &p.paths)
 }
 
 fn index_overlay(cx: &Core, p: IndexOverlayParams) -> Result<(), String> {
-    crate::index::overlay(cx, &p.root_id, &p.rel, p.text)
+    live::overlay(cx.indexes(), &p.root_id, &p.rel, p.text)
 }
 
 fn watch_start(cx: &Core, p: WatchStartParams) -> Result<(), String> {
-    crate::watch::start(cx, &p.root_id)
+    watch::start(
+        &cx.project(&p.root_id)?,
+        cx.watchers(),
+        cx.queues(),
+        cx.owns(),
+        cx.indexes(),
+    )
 }
 
 fn watch_poll(cx: &Core, p: WatchPollParams) -> Result<Vec<WatchEvent>, String> {
-    crate::watch::poll(cx, &p.root_id)
+    watch::poll(&cx.project(&p.root_id)?, cx.queues())
 }
 
 fn watch_stop(cx: &Core, p: WatchStopParams) -> Result<(), String> {
-    crate::watch::stop(cx, &p.root_id)
+    watch::stop(cx.watchers(), cx.indexes(), &p.root_id)
 }
 
 fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
@@ -637,46 +644,51 @@ fn main_set(cx: &Core, p: MainSetParams) -> Result<(), String> {
 }
 
 fn file_read(cx: &Core, p: FileReadParams) -> Result<String, String> {
-    crate::fs::read_text(cx, &p.root_id, &p.rel)
+    fs::read_text(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_read_bytes(cx: &Core, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
-    crate::fs::read_bytes(cx, &p.root_id, &p.rel)
+    fs::read_bytes(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_save(cx: &Core, p: FileSaveParams) -> Result<RecordOutcome, String> {
-    crate::fs::save(
-        cx,
-        &p.root_id,
+    fs::save(
+        &cx.project(&p.root_id)?,
+        cx.owns(),
         &p.rel,
         p.text.as_bytes(),
         p.base.as_deref().map(str::as_bytes),
     )
 }
 
-fn file_list(cx: &Core, p: FileListParams) -> Result<Vec<crate::FileEntry>, String> {
-    crate::fs::list_dir(cx, &p.root_id, &p.rel)
+fn file_list(cx: &Core, p: FileListParams) -> Result<Vec<fs::FileEntry>, String> {
+    fs::list_dir(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_rename(cx: &Core, p: FileRenameParams) -> Result<(), String> {
-    crate::fs::rename_path(cx, &p.root_id, &p.old_rel, &p.new_rel)
+    fs::rename_path(&cx.project(&p.root_id)?, cx.owns(), &p.old_rel, &p.new_rel)
 }
 
 fn file_mkdir(cx: &Core, p: FileMkdirParams) -> Result<(), String> {
-    crate::fs::make_dir(cx, &p.root_id, &p.rel)
+    fs::make_dir(&cx.project(&p.root_id)?, cx.owns(), &p.rel)
 }
 
 fn file_stat(cx: &Core, p: FileStatParams) -> Result<Option<FileStat>, String> {
-    crate::fs::stat_path(cx, &p.root_id, &p.rel)
+    fs::stat_path(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_trash(cx: &Core, p: FileTrashParams) -> Result<Trashed, String> {
-    let token = crate::fs::trash_file(cx, &p.root_id, &p.rel, p.confirm.as_deref())?;
+    let token = fs::trash_file(
+        &cx.project(&p.root_id)?,
+        cx.owns(),
+        &p.rel,
+        p.confirm.as_deref(),
+    )?;
     Ok(Trashed { token })
 }
 
 fn file_undo_trash(cx: &Core, p: FileUndoTrashParams) -> Result<String, String> {
-    crate::fs::undo_trash(cx, &p.root_id, &p.token)
+    fs::undo_trash(&cx.project(&p.root_id)?, cx.owns(), &p.token)
 }
 
 fn event_append(cx: &Core, p: EventAppendParams) -> Result<(), String> {
@@ -693,7 +705,7 @@ fn event_rotate(cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String
 pub fn typescript() -> String {
     let cfg = ts_rs::Config::new().with_large_int("number");
     let mut decls = vec![
-        crate::fs::Rel::decl(&cfg),
+        fs::Rel::decl(&cfg),
         crate::session::SessionMode::decl(&cfg),
         ProjectInfo::decl(&cfg),
         SessionInfo::decl(&cfg),
@@ -701,12 +713,12 @@ pub fn typescript() -> String {
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
         crate::outputs::LastCompile::decl(&cfg),
-        crate::FileEntry::decl(&cfg),
+        fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         Trashed::decl(&cfg),
         FileRevisions::decl(&cfg),
         ReplaceUndone::decl(&cfg),
-        crate::replace::ReplaceSkipped::decl(&cfg),
+        history::ReplaceSkipped::decl(&cfg),
         TemplateInfo::decl(&cfg),
         TemplateList::decl(&cfg),
         Created::decl(&cfg),
@@ -870,7 +882,9 @@ mod tests {
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
-        crate::grant_root(cx, "api", &dir.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root("api", &dir.to_string_lossy())
+            .unwrap();
         let ask = |op: RequestKind, params: serde_json::Value| {
             let req = serde_json::json!({"op": op, "params": params});
             dispatch(cx, Actor::Agent, serde_json::from_value(req).unwrap()).unwrap()

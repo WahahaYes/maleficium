@@ -380,7 +380,7 @@ pub fn document_structure(
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
     let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
-    let abs = super::fs::resolve_in(cx, root_id, main_rel.as_str())?;
+    let abs = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
     let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
     let conversion = super::reflow::convert::converter(cx).convert(
         cx,
@@ -563,7 +563,9 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("doc-{name}");
-        crate::grant_root(&cx, &id, &canon.to_string_lossy()).unwrap();
+        cx.roots()
+            .grant_root(&id, &canon.to_string_lossy())
+            .unwrap();
         cx.set_converter(std::sync::Arc::new(Fixed { html }));
         (cx, id)
     }
