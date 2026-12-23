@@ -48,7 +48,7 @@
 
 ### Fixes
 
-- **`\maleficiumcontents{margin}` hangs the list in the margin in every font.** With a narrow text font the page was too small for it, and the list stayed in the text.
+- **`\maleficiumcontents{margin}` hangs the list in the margin in every font.** With a narrow text font the page was too small for it, and the list stayed in the text. It still does with `\maleficiummeasure{full}`, which leaves no margin.
 - **A short abstract is as wide as the text.** Beside a contents list it shrank to its words and sat in the middle.
 - **A widget with no caption shows no caption.** In the exported page, a widget outside a captioned figure showed its `alt=` text as a visible caption under it. Alt text is now only the poster's alt, for screen readers, and a numbered or labelled widget shows its number or label alone.
 - **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.

@@ -984,9 +984,10 @@ body.m-reader {
 /* Contents in the margin: the text keeps the centre of main, so it lines up
    with what a host centres around the paper, and the list hangs in the
    margin to its left. That takes room for a list on both sides, from 74rem
-   of main; below it the list stays in the text. The reader's own width for
-   main grows to make that room, whatever the measure and the font; a host's
-   rule on main still wins. */
+   of main; below it the list stays in the text, as it does with a full
+   measure, which leaves no margin (reader.js). The reader's own width for
+   main grows to make that room, whatever the font; a host's rule on main
+   still wins. */
 :where(.m-reader.m-contents-margin) main {
   max-width: min(
     100%,

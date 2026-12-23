@@ -79,7 +79,8 @@ function fileIn(root, rel) {
 // One static host per bundle. `hosted` serves the same index.html with a
 // host's head script that sets the colour mode to dark and a host's header
 // before <main>; `inline` and `margin` as a paper with its contents there (the
-// nav already sits after the abstract, where the exporter puts both lists).
+// nav already sits after the abstract, where the exporter puts both lists), and
+// `margin-full` with a full measure too.
 const contentsAt = (place) => (html) =>
   html.replace('<body class="m-reader"', `$& data-contents="${place}"`);
 const pages = {
@@ -87,6 +88,7 @@ const pages = {
   '/index.html': (html) => html,
   '/inline.html': contentsAt('inline'),
   '/margin.html': contentsAt('margin'),
+  '/margin-full.html': contentsAt('margin" data-measure="full'),
   '/hosted.html': (html) =>
     html
       .replace(
@@ -558,7 +560,8 @@ await fH.ctx.close();
 
 // ---- a paper whose contents sit in the text, or in the margin ----
 // In a window with room beside the text, inline keeps the list in the text,
-// open, and margin hangs it left of the text, which stays centered.
+// open, and margin hangs it left of the text, which stays centered. Text of a
+// full measure leaves no margin, so there the list stays in the text.
 for (const [label, origin] of [
   ['folder', folder.origin],
   ['single-file', single.origin],
@@ -595,6 +598,12 @@ for (const [label, origin] of [
     `${label}: contents margin: in a wide window the list hangs left of the centered text, open`,
     margin.open && !margin.above && margin.left && margin.offCentre < 2,
     JSON.stringify(margin),
+  );
+  const full = await layout('margin-full');
+  check(
+    `${label}: contents margin with a full measure: the list stays in the text, open`,
+    full.open && full.above && !full.left,
+    JSON.stringify(full),
   );
   await ctx.close();
 }
