@@ -641,7 +641,7 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     let foreign = p.out.join("notes");
     std::fs::create_dir_all(&foreign).unwrap();
     std::fs::write(foreign.join("mine.txt"), "keep").unwrap();
-    let ours = "<meta name=\"generator\" content=\"Maleficium 1.0.0\">";
+    let ours = "<meta name=\"generator\" content=\"Maleficium 1.0.0 (folder)\">";
     let far = format!("<title>{}</title>{ours}", "x".repeat(1 << 17));
     let refused = |what: &str| {
         let before = files_under(&foreign);
@@ -658,10 +658,11 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
         "",
         "<title>Mine</title>",
         "<meta name=generator content=\"Hugo 0.1\">",
-        "<meta name=generator content=\"Not Maleficium 1.0.0\">",
-        "<meta name=generator content=\"Maleficiumish 1.0.0\">",
+        "<meta name=generator content=\"Not Maleficium 1.0.0 (folder)\">",
+        "<meta name=generator content=\"Maleficiumish 1.0.0 (folder)\">",
+        "<meta name=generator content=\"Maleficium 1.0.0\">",
         "<meta name=generator>",
-        "<meta name=description content=\"Maleficium 1.0.0\">",
+        "<meta name=description content=\"Maleficium 1.0.0 (folder)\">",
         &format!("<meta name=Generator content=Hugo>{ours}"),
         &format!("<!-- {ours} --><title>Mine</title>"),
         &format!("<title>{ours}</title>"),
@@ -730,6 +731,62 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
         e.contains("no-such-folder") && e.contains("inside a folder that already exists"),
         "{e}"
     );
+}
+
+#[test]
+fn a_single_file_saved_as_a_sites_index_does_not_give_its_folder_away() {
+    let p = project("site", &recorded());
+    let site = p.out.join("site");
+    std::fs::create_dir_all(site.join("posts")).unwrap();
+    std::fs::write(site.join("posts/mine.md"), "keep").unwrap();
+    std::fs::write(site.join("style.css"), "keep").unwrap();
+    let index = site.join("index.html").to_string_lossy().to_string();
+    export(&p, &index, BundleProfile::SingleFile).unwrap();
+    let page = std::fs::read(&index).unwrap();
+
+    let e = export(&p, &site.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("not the page of a folder export"), "{e}");
+    assert_eq!(
+        files_under(&site),
+        ["index.html", "posts/mine.md", "style.css"]
+    );
+    assert_eq!(std::fs::read(&index).unwrap(), page);
+}
+
+#[test]
+fn a_folder_that_changed_during_the_export_is_not_replaced() {
+    let p = project("changed", &recorded());
+    let d = dest(&p, "paper");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let out = PathBuf::from(&d);
+    let page = out.join("index.html");
+    // A host may add tags and widen the policy: still the folder's own page.
+    let hosted = std::fs::read_to_string(&page)
+        .unwrap()
+        .replace("</title>", "</title><link rel=icon href=/i.png>")
+        .replace("default-src ", "default-src https://example.org ");
+    std::fs::write(&page, hosted).unwrap();
+    assert_eq!(
+        check_destination(&p.root, &d, BundleProfile::Folder).as_deref(),
+        Ok(out.as_path())
+    );
+
+    let stage = p.out.join("stage");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join("index.html"), "new").unwrap();
+    std::fs::write(&page, "<title>Mine</title>").unwrap();
+    let before = files_under(&out);
+    let e = place(&stage, &out, BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("not the page of a folder export"), "{e}");
+    assert_eq!(files_under(&out), before);
+    assert_eq!(
+        std::fs::read_to_string(&page).unwrap(),
+        "<title>Mine</title>"
+    );
+    // A folder that appeared where one file goes stays too.
+    let e = place(&stage, &out, BundleProfile::SingleFile).unwrap_err();
+    assert!(e.contains("is a folder"), "{e}");
+    assert_eq!(files_under(&out), before);
 }
 
 #[test]

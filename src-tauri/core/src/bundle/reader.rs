@@ -27,8 +27,11 @@ const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
 
 /// The name in the page's `<meta name="generator">`, before a space and the
-/// version. An export replaces only a folder whose page has it.
+/// version.
 pub(super) const GENERATOR: &str = "Maleficium";
+/// What follows the version on a folder's page. An export replaces only a
+/// folder whose page has it.
+pub(super) const FOLDER_MARK: &str = " (folder)";
 
 /// The author's head defaults (`\\maleficiumlanguage`,
 /// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
@@ -100,11 +103,12 @@ pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
     let policy = policy(folder, r.article_tab).map(fold::meta_csp);
     let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}\"><title>",
+        "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
         fold::attr(&r.head.language),
         policy.unwrap_or_default(),
         fold::CHARSET_META,
-        env!("CARGO_PKG_VERSION")
+        env!("CARGO_PKG_VERSION"),
+        if folder { FOLDER_MARK } else { "" }
     );
     page.push_str(&fold::text(r.title));
     page.push_str("</title>");

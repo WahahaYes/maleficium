@@ -679,10 +679,11 @@ fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), Stri
 /// generator ahead of the title, so an export holds it well within this.
 const HEAD_BYTES: u64 = 64 * 1024;
 
-/// Whether `dir` holds an earlier export: the only non-empty folder an
+/// Whether `dir` holds an earlier folder export: the only non-empty folder an
 /// export replaces, deleting all that is in it. Its `index.html` is a file,
-/// not a link, whose head has one generator, [`reader::GENERATOR`] of some
-/// version.
+/// not a link, whose head has one generator: [`reader::GENERATOR`], a version
+/// and [`reader::FOLDER_MARK`]. A single file saved under that name lacks the
+/// mark.
 fn is_earlier_bundle(dir: &Path) -> bool {
     let page = dir.join("index.html");
     if !std::fs::symlink_metadata(&page).is_ok_and(|m| m.is_file()) {
@@ -702,6 +703,7 @@ fn is_earlier_bundle(dir: &Path) -> bool {
     match generators.as_slice() {
         [one] => one
             .strip_prefix(reader::GENERATOR)
+            .and_then(|rest| rest.strip_suffix(reader::FOLDER_MARK))
             .is_some_and(|version| version.starts_with(' ')),
         _ => false,
     }
@@ -715,7 +717,14 @@ fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<
             "export destination contains the project: choose a folder outside it".to_string(),
         );
     }
-    match std::fs::symlink_metadata(&out) {
+    check_replaceable(&out, profile)?;
+    Ok(out)
+}
+
+/// Whether an export may take the place of what is at `out` now, if anything
+/// is; `Err` says why not.
+fn check_replaceable(out: &Path, profile: BundleProfile) -> Result<(), String> {
+    match std::fs::symlink_metadata(out) {
         Err(_) => {}
         Ok(m) if m.file_type().is_symlink() => {
             return Err(format!(
@@ -741,20 +750,37 @@ fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<
                         profile_name(profile)
                     ));
                 }
-                let empty = std::fs::read_dir(&out)
+                let empty = std::fs::read_dir(out)
                     .map_err(|e| format!("cannot list {}: {e}", out.display()))?
                     .next()
                     .is_none();
-                if !empty && !is_earlier_bundle(&out) {
+                if !empty && !is_earlier_bundle(out) {
                     return Err(format!(
-                        "export destination is not empty, and its index.html does not say that Maleficium exported it: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
+                        "export destination is not empty, and its index.html is not the page of a folder export by Maleficium: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
                         out.display()
                     ));
                 }
             }
         },
     }
-    Ok(out)
+    Ok(())
+}
+
+/// Puts the finished bundle at `stage` in the place of what is at `out`,
+/// which may have changed since the export began: it is checked again right
+/// before it is removed.
+fn place(stage: &Path, out: &Path, profile: BundleProfile) -> Result<(), String> {
+    check_replaceable(out, profile)?;
+    if let Ok(m) = std::fs::symlink_metadata(out) {
+        let removed = if m.is_dir() {
+            std::fs::remove_dir_all(out)
+        } else {
+            std::fs::remove_file(out)
+        };
+        removed.map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
+    }
+    std::fs::rename(stage, out)
+        .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
 }
 
 fn staging_name(out: &Path) -> PathBuf {
@@ -1060,18 +1086,7 @@ fn export_inner(
         }
         Ok(())
     })();
-    let placed = written.and_then(|()| {
-        if let Ok(m) = std::fs::symlink_metadata(&out) {
-            let removed = if m.is_dir() {
-                std::fs::remove_dir_all(&out)
-            } else {
-                std::fs::remove_file(&out)
-            };
-            removed.map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
-        }
-        std::fs::rename(&stage, &out)
-            .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
-    });
+    let placed = written.and_then(|()| place(&stage, &out, profile));
     if let Err(e) = placed {
         // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
         let _ = clear_stage(&stage);
