@@ -34,15 +34,6 @@
       ]
     },
     {
-      "identifier": "fs:allow-write-text-file",
-      "allow": [
-        { "path": "$TEMP/**" },
-        { "path": "$APPDATA/**" },
-        { "path": "$APPLOCALDATA/**" },
-        { "path": "$APPCACHE/**" }
-      ]
-    },
-    {
       "identifier": "fs:allow-read-dir",
       "allow": [
         { "path": "$TEMP/**" },
@@ -53,15 +44,6 @@
     },
     {
       "identifier": "fs:allow-mkdir",
-      "allow": [
-        { "path": "$TEMP/**" },
-        { "path": "$APPDATA/**" },
-        { "path": "$APPLOCALDATA/**" },
-        { "path": "$APPCACHE/**" }
-      ]
-    },
-    {
-      "identifier": "fs:allow-remove",
       "allow": [
         { "path": "$TEMP/**" },
         { "path": "$APPDATA/**" },
