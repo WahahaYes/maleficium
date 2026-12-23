@@ -230,6 +230,118 @@ fn a_call_answers_with_an_object_or_says_how_to_call() {
     assert_eq!(e, "action is a string, not 3");
 }
 
+/// Every action succeeds once over one project, on the fake engine.
+#[test]
+fn every_action_answers() {
+    let converted = r#"<article class="ltx_document"><section class="ltx_section" id="S1"><h2 class="ltx_title ltx_title_section">Hi</h2></section></article>"#;
+    let synctex =
+        json!({"synctex": [{"out": "Page:3"}, {"out": "Input:main.tex"}, {"out": "Line:1"}]});
+    let script = [
+        json!({"compile": [
+            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+            {"write": {"path": "{outdir}/fake-engine.jsonl", "text": synctex.to_string()}},
+        ]}),
+        json!({"convert": [{"write": {"path": "{out}", "text": converted}}]}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let (cx, id, dir) = project("mcp-every", &script);
+    let out = maleficium_core::test_scratch::dir("mcp-every-out");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut answered = Vec::new();
+    // A call with `rootId` and, where the action takes one, `mainRel`.
+    let mut ask = |tool: &'static str, name: &'static str, sent: Value| {
+        let action = group(tool).unwrap().action(name).unwrap();
+        let mut sent = args(sent);
+        sent.insert("action".to_owned(), json!(name));
+        for (field, _) in properties(&params(action.op)) {
+            match field.as_str() {
+                "rootId" => sent.insert(field.clone(), json!(id)),
+                "mainRel" => sent.insert(field.clone(), json!("main.tex")),
+                _ => None,
+            };
+        }
+        answered.push((tool, name));
+        run_in(&cx, tool, Value::Object(sent)).unwrap_or_else(|e| panic!("{tool} {name}: {e}"))
+    };
+    let query = json!({"pattern": "Hi"});
+
+    ask("session", "grant", json!({"path": dir}));
+    assert_eq!(
+        ask("session", "info", json!({}))["projects"][0]["rootId"],
+        id
+    );
+    ask("file", "read", json!({"rel": "main.tex"}));
+    ask("file", "list", json!({}));
+    let found = ask("search", "search", json!({"query": query}));
+    assert_eq!(found["hits"], 1);
+    let files = ask("search", "find_files", json!({"name": "main"}));
+    assert_eq!(files["result"][0]["rel"], "main.tex");
+
+    let job = ask("paper", "start", json!({}))["job"].clone();
+    let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
+    assert_eq!(done["outcome"]["status"], "success");
+    let output = ask("paper", "output", json!({}));
+    assert_eq!(output["pdfPath"], done["outcome"]["pdfPath"]);
+    let page = ask("sync", "forward", json!({"texRel": "main.tex", "line": 1}));
+    assert_eq!(page["page"], 3);
+    let source = ask("sync", "inverse", json!({"page": 1, "x": 1, "y": 1}));
+    assert_eq!(source, json!({"relPath": "main.tex", "line": 1}));
+
+    let outline = ask("structure", "outline", json!({"rel": "main.tex"}));
+    assert_eq!(outline["entries"].as_array().unwrap().len(), 1, "{outline}");
+    for name in ["file_graph", "labels_refs", "citations"] {
+        assert_eq!(ask("structure", name, json!({}))["main"], "main.tex");
+    }
+    let at = json!({"rel": "main.tex", "line": 1, "col": 1});
+    ask("structure", "definition", at);
+    let converted = ask("structure", "document_structure", json!({}));
+    assert_eq!(converted["sections"].as_array().unwrap().len(), 1);
+
+    let plan = ask(
+        "replace",
+        "preview",
+        json!({"query": query, "replacement": "Ho"}),
+    );
+    let batch = ask("replace", "apply", json!({"token": plan["token"]}))["batch"].clone();
+    ask("replace", "undo", json!({"batch": batch}));
+    let gone = ask(
+        "file_mutate",
+        "delete",
+        json!({"rel": "main.tex", "confirm": "main.tex"}),
+    );
+    let back = ask("file_mutate", "undo", json!({"token": gone["token"]}));
+    assert!(back["result"].as_str().unwrap().ends_with("main.tex"));
+
+    ask("scaffold", "list", json!({}));
+    let made = json!({"template": "welcome", "parent": out});
+    assert_eq!(ask("scaffold", "create", made)["main"], "welcome.tex");
+    ask("scaffold", "add_interactive_package", json!({}));
+
+    ask("export_write", "pdf", json!({"dest": out.join("a.pdf")}));
+    ask("export_write", "zip", json!({"dest": out.join("a.zip")}));
+    let bundle = json!({"dest": out.join("web"), "profile": "folder"});
+    let bundle = ask("export_write", "bundle", bundle)["job"].clone();
+    let preview = ask("export_write", "preview", json!({"open": false}))["job"].clone();
+    for job in [bundle, preview] {
+        let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
+        let wrote = done["outcome"]["exported"]["path"].as_str();
+        let wrote = wrote.unwrap_or_else(|| panic!("{done}"));
+        assert!(std::path::Path::new(wrote).exists(), "{wrote}");
+    }
+
+    let missed: Vec<_> = GROUPS
+        .iter()
+        .flat_map(|g| g.actions.iter().map(|a| (g.tool, a.name)))
+        .filter(|one| !answered.contains(one))
+        .collect();
+    assert_eq!(
+        missed,
+        [("paper", "cancel")],
+        "only a running job is cancelled"
+    );
+}
+
 #[test]
 fn describe_gives_the_exact_fields_and_the_guide() {
     let cx = &Core::default();
