@@ -14,7 +14,7 @@ use crate::{ProjectIndex, Source};
 
 /// One replacement as the preview shows it: the match in its line, and what
 /// comes in its place. The line around the match and the new text are each
-/// capped at `PREVIEW_MAX` bytes.
+/// capped at `PREVIEW_MAX` bytes; an ellipsis ends an `old` or `new` cut short.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceHunk {
@@ -115,6 +115,13 @@ fn expanded(
     out
 }
 
+/// `text`, or its first `max` bytes and an ellipsis.
+fn clipped(text: &str, max: usize) -> String {
+    let shown = &text[..text.floor_char_boundary(max)];
+    let end = if shown.len() < text.len() { "…" } else { "" };
+    format!("{shown}{end}")
+}
+
 /// Plan replacing every match of `q` with `replacement`, in search order.
 /// Also returns how many hunks were left out of the preview.
 pub fn plan(
@@ -146,14 +153,13 @@ pub fn plan(
             if shown < PREVIEW_HUNKS_MAX {
                 let (line, col, _, line_text, ms, me) = hit_parts(text, &starts, (s, e));
                 let (from, to) = preview_range(line_text, ms);
-                let me = me.min(to);
                 hunks.push(ReplaceHunk {
                     line,
                     col,
                     pre: line_text[from..ms].to_string(),
-                    old: line_text[ms..me].to_string(),
-                    new: r[..r.floor_char_boundary(PREVIEW_MAX)].to_string(),
-                    post: line_text[me..to].to_string(),
+                    old: clipped(&line_text[ms..me], to - ms),
+                    new: clipped(&r, PREVIEW_MAX),
+                    post: line_text[me.min(to)..to].to_string(),
                 });
                 shown += 1;
             } else {
