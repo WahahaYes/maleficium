@@ -77,7 +77,7 @@ pub fn log_tail(
 
 /// Where the main file's pdf is, and when and how large it was last
 /// written: whoever compiled it (this app, an agent over MCP) changes it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutputStamp {
     pub path: String,
@@ -176,12 +176,6 @@ pub fn output_info(
     })
 }
 
-/// Whether a previous compile left a pdf for this main file.
-pub fn outputs_fresh(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<bool, String> {
-    let o = outputs_of(cx, root_id, main_rel)?;
-    Ok(o.outdir.join(&o.pdf_name).is_file())
-}
-
 /// Remove the build artifacts of this main file's outdir; sources are never
 /// there. Returns how many files went. A missing outdir is already clean.
 pub fn clean_outputs(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<usize, String> {
@@ -228,7 +222,6 @@ mod tests {
     fn outputs_live_in_the_app_cache_and_round_trip() {
         let cx = &Core::default();
         let (id, root) = project(cx, "rt");
-        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
         assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 0);
         assert!(engine_log(cx, &id, main_tex()).is_err());
 
@@ -237,12 +230,10 @@ mod tests {
         std::fs::create_dir_all(o.outdir.join("keep")).unwrap();
         std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
         std::fs::write(log_path(&o), "a\nb\nc").unwrap();
-        assert!(outputs_fresh(cx, &id, main_tex()).unwrap());
         assert_eq!(engine_log(cx, &id, main_tex()).unwrap(), "a\nb\nc");
         assert_eq!(log_tail(cx, &id, main_tex(), 2).unwrap(), "b\nc");
 
         assert_eq!(clean_outputs(cx, &id, main_tex()).unwrap(), 2);
-        assert!(!outputs_fresh(cx, &id, main_tex()).unwrap());
         assert!(root.join("main.tex").is_file());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
@@ -254,7 +245,7 @@ mod tests {
         let mut bads = crate::test_scratch::escapes();
         bads.extend(["ch", "missing.tex", ""]);
         for bad in bads {
-            assert!(outputs_fresh(cx, &id, path(bad)).is_err(), "{}", bad);
+            assert!(output_info(cx, &id, path(bad), None).is_err(), "{}", bad);
             assert!(clean_outputs(cx, &id, path(bad)).is_err(), "{}", bad);
             assert!(engine_log(cx, &id, path(bad)).is_err(), "{}", bad);
         }

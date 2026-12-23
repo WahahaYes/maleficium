@@ -22,7 +22,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 /// Where a file's indexed text came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
     Disk,
@@ -31,7 +31,7 @@ pub enum Source {
 }
 
 /// Why a listed file has no indexed text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum Unindexed {
     /// Not a text file by extension.
@@ -52,18 +52,16 @@ pub enum Disk {
 }
 
 /// A place in the project: root-relative file and 1-based line.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Loc {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
 }
 
 /// One macro definition and where it is.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct MacroDef {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
@@ -74,7 +72,7 @@ pub struct MacroDef {
 
 /// One macro the project defines, by name: what a math preview needs to
 /// render the source the way the document reads it.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ProjectMacro {
     /// With its backslash, as written.
     pub name: String,

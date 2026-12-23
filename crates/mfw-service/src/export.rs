@@ -12,14 +12,13 @@ use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// What an export wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Exported {
     /// The file written.
     pub path: String,
     pub bytes: u64,
     /// Root-relative paths packed (zip only; empty for a pdf).
-    #[schemars(with = "Vec<String>")]
     #[ts(as = "Vec<String>")]
     pub files: Vec<Utf8UnixPathBuf>,
 }

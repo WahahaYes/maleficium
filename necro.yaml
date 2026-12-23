@@ -1,5 +1,5 @@
 version: 0
-include: [necro/manifests.yaml, necro/mcp-tools.yaml, necro:rust]
+include: [necro/manifests.yaml, necro:rust]
 rules:
   one-child-runner:
     command: "necro grep 'Command::new\\(' -- 'src-tauri/**.rs' 'crates/**.rs' ':!crates/mfw-service/src/proc.rs' ':!src-tauri/engine/src/session.rs' ':!src-tauri/*/tests/**' ':!crates/*/tests/**' ':!crates/mfw-service/src/bin/fake-engine.rs'"

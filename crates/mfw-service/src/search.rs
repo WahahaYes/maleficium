@@ -7,7 +7,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::index::indexed_text;
 use maleficium_index::ProjectMacro;
-use maleficium_index::definition::{self, Lookup, RefAt};
+use maleficium_index::definition::{self, Lookup};
 use maleficium_index::search::{self, FileMatch, Query, SearchResult};
 
 /// Hits one search operation returns, by default and at most. On a very long
@@ -44,49 +44,35 @@ pub fn macros(cx: &Core, root_id: &str) -> Result<Vec<ProjectMacro>, String> {
     super::index::with(cx, root_id, |l| l.index.macro_list())
 }
 
-/// Where a reference is defined, `None` when the position holds none. Inputs
+/// Where the reference at a position is defined, `None` when it holds none. Inputs
 /// resolve from `main_rel`'s folder, else from the root.
 pub fn definition(
     cx: &Core,
     root_id: &str,
-    target: DefinitionTarget,
+    at: &Position,
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
     super::index::with(cx, root_id, |l| {
-        let r = match &target {
-            DefinitionTarget::Ref(r) => Some(r.clone()),
-            DefinitionTarget::At {
-                rel,
-                line,
-                col,
-                text,
-            } => {
-                let text = match text {
-                    Some(t) => t,
-                    None => indexed_text(l, rel)?.0,
-                };
-                let line_text = text
-                    .lines()
-                    .nth(line.saturating_sub(1) as usize)
-                    .unwrap_or("");
-                definition::ref_at(line_text, *col)
-            }
+        let text = match &at.text {
+            Some(t) => t,
+            None => indexed_text(l, &at.rel)?.0,
         };
-        Ok(r.map(|r| definition::lookup(&l.index, &r, main_rel.map(Utf8UnixPath::as_str))))
+        let line = text
+            .lines()
+            .nth(at.line.saturating_sub(1) as usize)
+            .unwrap_or("");
+        Ok(definition::ref_at(line, at.col)
+            .map(|r| definition::lookup(&l.index, &r, main_rel.map(Utf8UnixPath::as_str))))
     })?
 }
 
-/// What `definition` looks up.
-pub enum DefinitionTarget {
-    Ref(RefAt),
-    /// The one at a 1-based line and UTF-16 column of a file: of `text`, its
-    /// text as the caller holds it, else as indexed.
-    At {
-        rel: Utf8UnixPathBuf,
-        line: u32,
-        col: u32,
-        text: Option<String>,
-    },
+/// A 1-based line and UTF-16 column of a file: of `text`, its text as the
+/// caller holds it, else as indexed.
+pub struct Position {
+    pub rel: Utf8UnixPathBuf,
+    pub line: u32,
+    pub col: u32,
+    pub text: Option<String>,
 }
 
 #[cfg(test)]
@@ -124,13 +110,13 @@ mod tests {
         );
         assert!(search(cx, "nope", &q, None, 10).is_err());
         let at = |line, col, text: Option<&str>| {
-            let at = DefinitionTarget::At {
+            let at = Position {
                 rel: "main.tex".into(),
                 line,
                 col,
                 text: text.map(str::to_string),
             };
-            definition(cx, "search-t", at, Some(Utf8UnixPath::new("main.tex"))).unwrap()
+            definition(cx, "search-t", &at, Some(Utf8UnixPath::new("main.tex"))).unwrap()
         };
         assert_eq!(at(1, 3, None).unwrap().definitions[0].rel, "ch/a.tex");
         // The text the caller holds is read in place of the saved file.

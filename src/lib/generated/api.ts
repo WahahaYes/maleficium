@@ -278,7 +278,11 @@ export type WatchEvent = { rel: string, change: WatchChange, };
 
 export type RotateReport = { path: string, kept: number, dropped: number, };
 
-export type ProjectOpenParams = { path: string, };
+export type ProjectOpenParams = { 
+/**
+ * The absolute path of the project folder.
+ */
+path: string, };
 
 export type SessionInfoParams = Record<symbol, never>;
 
@@ -315,7 +319,11 @@ export type FileTrashParams = { rootId: string, rel: Rel,
  */
 confirm: Rel | null, };
 
-export type FileUndoTrashParams = { rootId: string, token: string, };
+export type FileUndoTrashParams = { rootId: string, 
+/**
+ * What the delete returned.
+ */
+token: string, };
 
 export type CompileStartParams = { rootId: string, 
 /**
@@ -323,7 +331,17 @@ export type CompileStartParams = { rootId: string,
  */
 mainRel: Rel | null, };
 
-export type JobPollParams = { job: string, waitMs: number | null, tail: number | null, };
+export type JobPollParams = { job: string, 
+/**
+ * How long to wait for the job to finish, in milliseconds: 0 when
+ * absent, 60000 at most.
+ */
+waitMs: number | null, 
+/**
+ * How many of a running job's last lines to return, 50 when absent;
+ * a finished job returns every line.
+ */
+tail: number | null, };
 
 export type JobCancelParams = { job: string, };
 
@@ -337,9 +355,25 @@ export type OutputPdfBytesParams = { rootId: string, mainRel: Rel, };
 
 export type OutputsCleanParams = { rootId: string, mainRel: Rel, };
 
-export type SyncForwardParams = { rootId: string, mainRel: Rel, texRel: Rel, line: number, };
+export type SyncForwardParams = { rootId: string, mainRel: Rel, texRel: Rel, 
+/**
+ * 1-based.
+ */
+line: number, };
 
-export type SyncInverseParams = { rootId: string, mainRel: Rel, page: number, x: number, y: number, };
+export type SyncInverseParams = { rootId: string, mainRel: Rel, 
+/**
+ * 1-based.
+ */
+page: number, 
+/**
+ * Points (1/72 inch) from the page's left edge.
+ */
+x: number, 
+/**
+ * Points from the page's top edge.
+ */
+y: number, };
 
 export type OutlineParams = { rootId: string, rel: Rel, 
 /**
@@ -362,7 +396,7 @@ export type DefinitionAtParams = { rootId: string, rel: Rel,
  */
 line: number, 
 /**
- * The UTF-16 column.
+ * The 0-based UTF-16 column.
  */
 col: number, 
 /**
@@ -399,20 +433,32 @@ max: number | null, };
 
 export type FuzzyRankParams = { query: string, items: Array<string>, max: number | null, };
 
-export type ReplacePreviewParams = { rootId: string, query: Query, replacement: string, 
+export type ReplacePreviewParams = { rootId: string, query: Query, 
+/**
+ * With a regular expression, `$1` or `${name}` is a group's text.
+ */
+replacement: string, 
 /**
  * Files of this document rank first.
  */
 mainRel: Rel | null, };
 
-export type ReplaceApplyParams = { rootId: string, token: string, 
+export type ReplaceApplyParams = { rootId: string, 
+/**
+ * What the preview returned.
+ */
+token: string, 
 /**
  * Files open in the caller's buffers: their new text comes back
  * instead of being written.
  */
 keepOpen: Array<Rel>, };
 
-export type ReplaceUndoParams = { rootId: string, batch: string, 
+export type ReplaceUndoParams = { rootId: string, 
+/**
+ * What the apply returned.
+ */
+batch: string, 
 /**
  * Files open in the caller's buffers: their prior text comes
  * back instead of being written.
@@ -427,7 +473,11 @@ export type HistoryRestoreParams = { rootId: string, rel: Rel, rev: string, };
 
 export type TemplateListParams = Record<symbol, never>;
 
-export type TemplateCreateParams = { template: string, 
+export type TemplateCreateParams = { 
+/**
+ * A template's id.
+ */
+template: string, 
 /**
  * The absolute folder the project goes in; the welcome project has
  * its own and takes none.

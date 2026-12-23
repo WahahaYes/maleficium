@@ -29,7 +29,7 @@ use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
 use crate::outputs::{OutputInfo, OutputStamp};
 use crate::replace::ReplaceUndone;
-use crate::search::{DefinitionTarget, MAX_HITS};
+use crate::search::{MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
@@ -60,7 +60,10 @@ macro_rules! params {
 }
 
 params! {
-    ProjectOpenParams { path: String },
+    ProjectOpenParams {
+        /// The absolute path of the project folder.
+        path: String,
+    },
     SessionInfoParams {},
     MainResolveParams { root_id: String, opened_abs: Option<String> },
     MainSetParams { root_id: String, rel: Rel },
@@ -89,13 +92,25 @@ params! {
         /// `rel` again: without it the call is refused.
         confirm: Option<Rel>,
     },
-    FileUndoTrashParams { root_id: String, token: String },
+    FileUndoTrashParams {
+        root_id: String,
+        /// What the delete returned.
+        token: String,
+    },
     CompileStartParams {
         root_id: String,
         /// The project's main file when absent.
         main_rel: Option<Rel>,
     },
-    JobPollParams { job: String, wait_ms: Option<u64>, tail: Option<usize> },
+    JobPollParams {
+        job: String,
+        /// How long to wait for the job to finish, in milliseconds: 0 when
+        /// absent, 60000 at most.
+        wait_ms: Option<u64>,
+        /// How many of a running job's last lines to return, 50 when absent;
+        /// a finished job returns every line.
+        tail: Option<usize>,
+    },
     JobCancelParams { job: String },
     OutputInfoParams {
         root_id: String,
@@ -105,8 +120,23 @@ params! {
     },
     OutputPdfBytesParams { root_id: String, main_rel: Rel },
     OutputsCleanParams { root_id: String, main_rel: Rel },
-    SyncForwardParams { root_id: String, main_rel: Rel, tex_rel: Rel, line: u32 },
-    SyncInverseParams { root_id: String, main_rel: Rel, page: u32, x: f32, y: f32 },
+    SyncForwardParams {
+        root_id: String,
+        main_rel: Rel,
+        tex_rel: Rel,
+        /// 1-based.
+        line: u32,
+    },
+    SyncInverseParams {
+        root_id: String,
+        main_rel: Rel,
+        /// 1-based.
+        page: u32,
+        /// Points (1/72 inch) from the page's left edge.
+        x: f32,
+        /// Points from the page's top edge.
+        y: f32,
+    },
     OutlineParams {
         root_id: String,
         rel: Rel,
@@ -123,7 +153,7 @@ params! {
         rel: Rel,
         /// 1-based.
         line: u32,
-        /// The UTF-16 column.
+        /// The 0-based UTF-16 column.
         col: u32,
         /// The file's text as the caller holds it, read in place of the
         /// indexed one.
@@ -151,12 +181,14 @@ params! {
     ReplacePreviewParams {
         root_id: String,
         query: Query,
+        /// With a regular expression, `$1` or `${name}` is a group's text.
         replacement: String,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
     },
     ReplaceApplyParams {
         root_id: String,
+        /// What the preview returned.
         token: String,
         /// Files open in the caller's buffers: their new text comes back
         /// instead of being written.
@@ -165,6 +197,7 @@ params! {
     },
     ReplaceUndoParams {
         root_id: String,
+        /// What the apply returned.
         batch: String,
         /// Files open in the caller's buffers: their prior text comes
         /// back instead of being written.
@@ -176,6 +209,7 @@ params! {
     HistoryRestoreParams { root_id: String, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
+        /// A template's id.
         template: String,
         /// The absolute folder the project goes in; the welcome project has
         /// its own and takes none.
@@ -489,13 +523,13 @@ fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentS
 }
 
 fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
-    let at = DefinitionTarget::At {
+    let at = Position {
         rel: p.rel.into(),
         line: p.line,
         col: p.col,
         text: p.text,
     };
-    crate::search::definition(cx, &p.root_id, at, p.main_rel.as_deref())
+    crate::search::definition(cx, &p.root_id, &at, p.main_rel.as_deref())
 }
 
 fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {

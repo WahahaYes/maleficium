@@ -1,0 +1,343 @@
+use super::*;
+
+/// The operations no tool offers, and why.
+const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
+    (
+        RequestKind::MainResolve,
+        "`paper` `start` resolves the main file",
+    ),
+    (RequestKind::MainSet, "the user's choice in the window"),
+    (RequestKind::FileReadBytes, "bytes for the window's viewers"),
+    (RequestKind::FileStat, "for the window's reload check"),
+    (
+        RequestKind::FileSave,
+        "agents write text with their own tools",
+    ),
+    (
+        RequestKind::FileRename,
+        "agents rename with their own tools",
+    ),
+    (
+        RequestKind::FileMkdir,
+        "agents make folders with their own tools",
+    ),
+    (
+        RequestKind::OutputPdfBytes,
+        "`paper` `output` gives the pdf's path",
+    ),
+    (
+        RequestKind::OutputsClean,
+        "the user's command in the window",
+    ),
+    (RequestKind::Macros, "for the editor's completion"),
+    (RequestKind::FuzzyRank, "for the window's own lists"),
+    (RequestKind::HistoryList, "the user's safety net"),
+    (RequestKind::HistoryGet, "the user's safety net"),
+    (RequestKind::HistoryRestore, "the user's safety net"),
+    (RequestKind::ArticleBuild, "for the window's Article tab"),
+    (RequestKind::IndexOpen, "the window's index upkeep"),
+    (RequestKind::IndexWatched, "the window's index upkeep"),
+    (RequestKind::IndexTouch, "takes paths it does not check"),
+    (RequestKind::IndexOverlay, "the editor's unsaved text"),
+    (RequestKind::WatchStart, "the window's file watch"),
+    (RequestKind::WatchPoll, "the window's file watch"),
+    (RequestKind::WatchStop, "the window's file watch"),
+    (
+        RequestKind::EventAppend,
+        "would let an agent write as the user",
+    ),
+    (RequestKind::EventRotate, "the window's log upkeep"),
+];
+
+fn args(value: Value) -> JsonObject {
+    match value {
+        Value::Object(map) => map,
+        other => panic!("not an object: {other}"),
+    }
+}
+
+fn run_in(cx: &Core, tool: &str, value: Value) -> Result<Value, String> {
+    call(cx, tool, group(tool), args(value))
+}
+
+/// A core on the fake engine, and a granted project of one main file whose
+/// engine runs play `script`.
+fn project(name: &str, script: &str) -> (Core, String, std::path::PathBuf) {
+    let cx = Core::new(maleficium_core::CoreConfig {
+        dirs: maleficium_core::Dirs::scratch(),
+        engine: maleficium_core::EngineCfg {
+            exe: Some(maleficium_core::testing::fake_engine()),
+            ..Default::default()
+        },
+        mode: maleficium_core::session::SessionMode::Private,
+    });
+    let dir = maleficium_core::test_scratch::dir(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
+    std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+    let grant = json!({"action": "grant", "path": dir});
+    let id = run_in(&cx, "session", grant).unwrap()["rootId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (cx, id, dir)
+}
+
+/// Every operation is an action of one tool or withheld, never both.
+#[test]
+fn every_operation_is_offered_once_or_withheld() {
+    for op in RequestKind::ALL {
+        let offered = GROUPS
+            .iter()
+            .flat_map(|g| g.actions)
+            .filter(|a| a.op == *op)
+            .count();
+        let withheld = NOT_FOR_AGENTS.iter().filter(|(k, _)| k == op).count();
+        assert_eq!(offered + withheld, 1, "{op:?}");
+    }
+}
+
+/// No tool reaches a withheld operation, whether its name comes as the
+/// action, beside a real action, or as a field a request would carry.
+#[test]
+fn a_withheld_operation_has_no_way_in() {
+    let cx = &Core::default();
+    for (op, _) in NOT_FOR_AGENTS {
+        let wire = serde_json::to_value(op).unwrap();
+        let camel = wire.as_str().unwrap();
+        let snake: String = camel
+            .chars()
+            .flat_map(|c| {
+                let gap = c.is_ascii_uppercase().then_some('_');
+                gap.into_iter().chain([c.to_ascii_lowercase()])
+            })
+            .collect();
+        for name in [camel.to_owned(), snake, format!("{op:?}")] {
+            assert!(group(&name).is_none(), "{name} is a tool");
+            for g in GROUPS {
+                let e = run(cx, g, args(json!({"action": name}))).unwrap_err();
+                assert!(e.contains("has no action"), "{} {name}: {e}", g.tool);
+                for a in g.actions {
+                    for field in ["op", "params", "kind", "request"] {
+                        let sent = json!({"action": a.name, field: name});
+                        let e = run(cx, g, args(sent)).unwrap_err();
+                        assert!(e.contains("unknown field"), "{} {}: {e}", g.tool, a.name);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A tool takes its action and the fields of all its actions, nothing else,
+/// and a field means one type whichever action takes it.
+#[test]
+fn a_tool_takes_the_action_and_the_fields_of_its_operations() {
+    for g in GROUPS {
+        let input = g.input_schema();
+        assert_eq!(input["additionalProperties"], false, "{}", g.tool);
+        assert_eq!(
+            input["properties"]["action"]["enum"],
+            json!(g.action_names())
+        );
+        let mut fields = vec!["action".to_owned()];
+        for a in g.actions {
+            let schema = params(a.op);
+            for (name, field) in properties(&schema) {
+                let mut offered = input["properties"][name].clone();
+                offered.as_object_mut().unwrap().remove("description");
+                assert_eq!(offered, plain(field).0, "{} {} {name}", g.tool, a.name);
+                fields.push(name.clone());
+            }
+        }
+        fields.sort();
+        fields.dedup();
+        let have: Vec<_> = input["properties"].as_object().unwrap().keys().collect();
+        assert_eq!(have, fields.iter().collect::<Vec<_>>(), "{}", g.tool);
+    }
+    let paper = group("paper").unwrap().input_schema();
+    assert_eq!(paper["required"], json!(["action"]));
+    let file = group("file").unwrap().input_schema();
+    assert_eq!(file["required"], json!(["action", "rootId"]));
+}
+
+/// What a client reads before its first call stays small.
+#[test]
+fn every_tool_is_short() {
+    let tools = tools();
+    assert_eq!(tools.len(), 11);
+    for t in &tools {
+        let schema = serde_json::to_string(&t.input_schema).unwrap();
+        let tokens = (schema.len() + t.description.as_deref().unwrap().len()) / 4;
+        assert!(tokens < 1000, "{} takes about {tokens} tokens", t.name);
+    }
+    for g in GROUPS {
+        assert!(g.actions.len() < 12, "{}", g.tool);
+        let sentences = g.blurb.trim_end_matches('.').split(". ").count();
+        assert!((2..=4).contains(&sentences), "{}: {sentences}", g.tool);
+    }
+}
+
+/// The hints say the worst a tool does, and a gated write says its gate.
+#[test]
+fn the_hints_and_the_gates_are_told() {
+    let hints = |pick: fn(&Annotations) -> bool| -> Vec<&str> {
+        let with = GROUPS.iter().filter(|g| pick(&g.annotations));
+        with.map(|g| g.tool).collect()
+    };
+    assert_eq!(
+        hints(|a| a.read_only),
+        ["file", "structure", "search", "sync"]
+    );
+    assert_eq!(
+        hints(|a| a.destructive),
+        ["file_mutate", "replace", "export_write"]
+    );
+    assert_eq!(hints(|a| a.open_world), ["paper"]);
+    let says = |tool: &str, text: &str| {
+        let told = group(tool).unwrap().description();
+        assert!(told.contains(text), "{told}");
+    };
+    says("file_mutate", "refused unless `confirm` repeats `rel`");
+    says("replace", "`preview` first, then `apply` its token");
+    says("replace", "Nothing is written when a file changed");
+    says("export_write", "unless `overwrite` is true");
+}
+
+/// A result that is no object comes as `result`, and a wrong call says how
+/// to make it.
+#[test]
+fn a_call_answers_with_an_object_or_says_how_to_call() {
+    let (cx, id, _) = project("mcp-answers", "");
+    let read = json!({"action": "read", "rootId": id, "rel": "main.tex"});
+    let read = run_in(&cx, "file", read).unwrap();
+    assert_eq!(read, json!({"result": "\\section{Hi}\n"}));
+    let outline = json!({"action": "outline", "rootId": id, "rel": "main.tex"});
+    let outline = run_in(&cx, "structure", outline).unwrap();
+    assert!(outline.get("result").is_none(), "{outline}");
+    let definition = |text| {
+        let at = json!({"action": "definition", "rootId": id, "rel": "main.tex", "line": 1, "col": 6, "text": text});
+        run_in(&cx, "structure", at).unwrap()
+    };
+    assert_eq!(definition("\\ref{sec:hi}")["ref"]["key"], "sec:hi");
+    assert_eq!(definition("plain words"), json!({"result": null}));
+    let refused = |tool, sent| run_in(&cx, tool, sent).unwrap_err();
+    let e = refused("paper", json!({"action": "start", "root_id": id}));
+    assert!(e.contains("call paper as start(rootId, mainRel?)"), "{e}");
+    let e = refused("paper", json!({}));
+    assert!(e.contains("one of start, poll, cancel, output"), "{e}");
+    let e = refused("paper", json!({"action": 3}));
+    assert_eq!(e, "action is a string, not 3");
+}
+
+#[test]
+fn describe_gives_the_exact_fields_and_the_guide() {
+    let cx = &Core::default();
+    let ask = |sent| run_in(cx, DESCRIBE, sent);
+    let one = ask(json!({"tool": "file_mutate", "action": "undo"})).unwrap();
+    assert_eq!(one["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        one["actions"][0]["params"]["required"],
+        json!(["rootId", "token"])
+    );
+    let scaffold = ask(json!({"tool": "scaffold"})).unwrap();
+    assert_eq!(scaffold["actions"].as_array().unwrap().len(), 3);
+    let guide = scaffold["guide"].as_str().unwrap();
+    assert!(guide.contains("\\interactive"), "{guide}");
+    assert!(ask(json!({"tool": "nope"})).unwrap_err().contains("paper"));
+    assert!(ask(json!({"tool": "paper", "x": 1})).is_err());
+}
+
+/// The log holds a line for each call, as the agent's, with the reason of a
+/// refusal.
+#[test]
+fn a_call_is_logged_as_the_agents() {
+    let ok = logged("search", &Ok(json!({})));
+    assert_eq!((ok.actor, ok.kind), (Actor::Agent, EventKind::Success));
+    let failed = logged("file", &Err("x".repeat(500)));
+    assert_eq!(failed.kind, EventKind::Error);
+    let AppEvent::McpCall { tool, ok, error } = failed.event else {
+        panic!("{:?}", failed.event);
+    };
+    assert_eq!((tool.as_str(), ok), ("file", false));
+    assert_eq!(error.unwrap().len(), 200);
+}
+
+/// A client on a duplex: what it sends, and the reply to a request id.
+struct Client {
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::io::DuplexStream>>,
+}
+
+impl Client {
+    async fn send(&mut self, messages: &[Value]) {
+        use tokio::io::AsyncWriteExt;
+        let text: String = messages.iter().map(|m| format!("{m}\n")).collect();
+        let stream = self.lines.get_mut().get_mut();
+        stream.write_all(text.as_bytes()).await.unwrap();
+    }
+
+    async fn reply(&mut self, id: u64) -> Value {
+        let wait = std::time::Duration::from_secs(60);
+        let line = tokio::time::timeout(wait, self.lines.next_line()).await;
+        let line = line.expect("a reply in time").unwrap().expect("a reply");
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["id"], id, "{reply}");
+        reply["result"].clone()
+    }
+
+    async fn call(&mut self, id: u64, tool: &str, args: Value) -> Value {
+        let params = json!({"name": tool, "arguments": args});
+        self.send(&[json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params})])
+            .await;
+        let result = self.reply(id).await;
+        assert_eq!(result["isError"], false, "{result}");
+        result["structuredContent"].clone()
+    }
+}
+
+/// A client that sends its whole handshake at once gets every answer, and
+/// compiles as the agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_shakes_hands_in_one_write_and_compiles() {
+    use maleficium_core::session::SessionEvent;
+    use tokio::io::AsyncBufReadExt;
+
+    let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
+    let (cx, root, _) = project("mcp-duplex", script);
+    let events = cx.subscribe("test");
+    let (near, far) = tokio::io::duplex(1 << 16);
+    let server = tokio::spawn(serve(far, cx.clone()));
+    let mut client = Client {
+        lines: tokio::io::BufReader::new(near).lines(),
+    };
+    let hello = json!({
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "0"},
+    });
+    client
+        .send(&[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        ])
+        .await;
+    let info = client.reply(1).await["serverInfo"].clone();
+    assert_eq!(info["name"], "maleficium");
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    let listed = client.reply(2).await;
+    assert_eq!(listed["tools"].as_array().unwrap().len(), 11);
+
+    let start = json!({"action": "start", "rootId": root});
+    let started = client.call(3, "paper", start).await;
+    assert_eq!(started["mainRel"], "main.tex");
+    let poll = json!({"action": "poll", "job": started["job"], "waitMs": 60_000});
+    let record = client.call(4, "paper", poll).await;
+    assert_eq!(record["outcome"]["kind"], "compile", "{record}");
+    assert_eq!(record["outcome"]["status"], "success", "{record}");
+    let SessionEvent::Job { actor, .. } = events.recv().unwrap();
+    assert_eq!(actor, Actor::Agent);
+
+    drop(client);
+    server.await.unwrap().unwrap();
+}

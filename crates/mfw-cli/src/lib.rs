@@ -11,6 +11,7 @@ use maleficium_core::session::SessionMode;
 use maleficium_core::{Core, CoreConfig, EngineCfg};
 
 mod export;
+mod mcp;
 
 /// Which binary called [`run`]: it picks the usage text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +151,7 @@ fn dispatch(
         return Ok(ExitCode::from(2));
     }
     match mode.as_ref() {
-        "--mcp" => maleficium_mcp::serve_stdio(Core::new(options.config()))?,
+        "--mcp" => mcp::serve_stdio(Core::new(options.config()))?,
         "export" => export::export_cli(args, options.config())?,
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,

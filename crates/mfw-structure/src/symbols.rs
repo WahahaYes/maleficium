@@ -8,14 +8,14 @@ use crate::patterns;
 use crate::text::{Lines, strip_comments};
 
 /// A key (or path, as written) and the 1-based line it appears on.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KeyAt {
     pub key: String,
     pub line: u32,
 }
 
 /// One `\input` / `\include` / `\subfile` edge, target as written.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InputAt {
     pub command: String,
     pub target: String,
@@ -24,7 +24,7 @@ pub struct InputAt {
 
 /// A package (`\usepackage`, `\RequirePackage`) or class (`\documentclass`,
 /// `\LoadClass`) the text loads, with its options as written.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PackageAt {
     pub name: String,
     pub class: bool,
@@ -36,7 +36,7 @@ pub struct PackageAt {
 /// `\NewDocumentCommand`, …): name with its backslash, the defining command,
 /// the parameter count where the form states one, and the body as written
 /// (capped at `MACRO_BODY_MAX` bytes).
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MacroAt {
     pub name: String,
     pub command: String,
@@ -48,7 +48,7 @@ pub struct MacroAt {
 /// Longest macro body kept, in bytes.
 pub const MACRO_BODY_MAX: usize = 400;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Symbols {
     pub labels: Vec<KeyAt>,
     pub refs: Vec<KeyAt>,

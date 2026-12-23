@@ -36,17 +36,13 @@ pub mod theme;
 pub mod watch;
 pub mod widgets;
 
-pub use compile::{CompileOutcome, JobRecord, JobStatus, Progress};
-pub use fs::{
-    FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, rename_path,
-    resolve_in, resolve_write, save, session_root, stat_path, trash_file, undo_trash,
-};
+pub use compile::{CompileOutcome, JobStatus};
+pub use fs::{grant_project, grant_root, resolve_write, save, session_root};
 pub use outputs::{
-    OutputInfo, OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_info,
-    output_pdf_bytes, output_stamp, outputs_fresh, outputs_of, tex_log, tex_log_file,
-    write_engine_log,
+    clean_outputs, engine_log, log_file, output_info, output_pdf_bytes, outputs_of, tex_log,
+    tex_log_file, write_engine_log,
 };
-pub use synctex::{ForwardHit, InverseHit, forward, inverse};
+pub use synctex::{forward, inverse};
 
 /// Where a session keeps its state (`data`) and its rebuildable outputs
 /// (`cache`). Both are absolute and resolved through their existing

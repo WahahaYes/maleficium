@@ -27,8 +27,8 @@ use crate::bundle::{BundleExported, Export};
 use crate::proc::CancelToken;
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 
-/// One compile timeout for every adapter: the MCP job service and the CLI
-/// export both give the engine this long before killing it.
+/// One compile timeout for every caller: a job and the CLI export both
+/// give the engine this long before killing it.
 pub const COMPILE_TIMEOUT_SECS: u64 = 120;
 
 /// The longest a [`poll`] waits for a running job to finish.
@@ -43,18 +43,6 @@ pub enum JobStatus {
     Failed,
     TimedOut,
     Cancelled,
-}
-
-impl JobStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            JobStatus::Running => "running",
-            JobStatus::Success => "success",
-            JobStatus::Failed => "failed",
-            JobStatus::TimedOut => "timed-out",
-            JobStatus::Cancelled => "cancelled",
-        }
-    }
 }
 
 /// How a finished compile ended.
@@ -153,13 +141,6 @@ impl JobOutcome {
             JobOutcome::Export(o) => o.status,
         }
     }
-
-    pub fn message(&self) -> &str {
-        match self {
-            JobOutcome::Compile(o) => &o.message,
-            JobOutcome::Export(o) => &o.message,
-        }
-    }
 }
 
 /// What a poll returns: the job's lines and progress so far, and its
@@ -173,18 +154,9 @@ pub struct JobRecord {
     pub outcome: Option<JobOutcome>,
 }
 
-impl JobRecord {
-    /// The outcome's status, or [`JobStatus::Running`].
-    pub fn status(&self) -> JobStatus {
-        self.outcome
-            .as_ref()
-            .map_or(JobStatus::Running, JobOutcome::status)
-    }
-}
-
 /// How far a job got: the latest phase its lines signalled, and the TeX
 /// support files it downloaded on the way.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     /// `None` until the engine reports a phase.
@@ -201,7 +173,7 @@ pub struct Progress {
 
 impl Progress {
     /// Fold one line's signal in.
-    pub fn note(&mut self, signal: Option<&LineSignal>) {
+    fn note(&mut self, signal: Option<&LineSignal>) {
         match signal {
             Some(LineSignal::Phase { phase, detail }) => {
                 self.phase = Some(*phase);
@@ -683,9 +655,7 @@ pub fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let (job, joined) = enqueue(cx, key, fresh, task, main.clone(), actor);
-    let prechecks = crate::structure::precompile_checks(cx, root_id, &main)
-        .map(|p| p.findings)
-        .unwrap_or_default();
+    let prechecks = crate::structure::precompile_checks(cx, root_id, &main).unwrap_or_default();
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -964,6 +934,13 @@ mod tests {
     use super::*;
 
     impl JobRecord {
+        /// The outcome's status, or [`JobStatus::Running`].
+        fn status(&self) -> JobStatus {
+            self.outcome
+                .as_ref()
+                .map_or(JobStatus::Running, JobOutcome::status)
+        }
+
         /// The finished compile's outcome.
         fn compiled(self) -> CompileOutcome {
             match self.outcome {
@@ -1022,6 +999,22 @@ mod tests {
         // Other support files the bundle lacks keep the engine's own text.
         let text = failure_text(&failed(not_in_bundle("nofont.tfm")));
         assert!(text.starts_with("bundled tectonic failed"), "{text}");
+    }
+
+    #[test]
+    fn progress_follows_the_phase_and_counts_downloads() {
+        let mut p = Progress::default();
+        for line in [
+            "note: downloading article.cls",
+            "note: downloading size10.clo",
+            "warning: failed to download \"x.sty\"; please check your network connection",
+            "note: Running TeX ...",
+            "plain text with no signal",
+        ] {
+            p.note(maleficium_structure::line_signal(line).as_ref());
+        }
+        assert_eq!(p.phase, Some(CompilePhase::Tex));
+        assert_eq!((p.fetched, p.fetch_failed), (2, 1));
     }
 
     #[test]

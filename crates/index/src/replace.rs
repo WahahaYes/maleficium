@@ -15,7 +15,7 @@ use crate::{ProjectIndex, Source};
 /// One replacement as the preview shows it: the match in its line, and what
 /// comes in its place. The line around the match and the new text are each
 /// capped at `PREVIEW_MAX` bytes; an ellipsis ends an `old` or `new` cut short.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceHunk {
     pub line: u32,
@@ -30,10 +30,9 @@ pub struct ReplaceHunk {
 }
 
 /// What replacing would do to one file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceFile {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub source: Source,
@@ -46,7 +45,7 @@ pub struct ReplaceFile {
 
 /// A replace plan as the caller sees it before applying: every file it
 /// would change, the first hunks, and the token that applies it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacePreview {
     /// Pass back to apply; refused once any listed file has changed.
@@ -58,22 +57,20 @@ pub struct ReplacePreview {
 }
 
 /// Text a caller applies itself (an open editor buffer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct BufferEdit {
-    #[schemars(with = "String")]
     #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub text: String,
 }
 
 /// What applying a plan did.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceApplied {
     /// History batch holding every file's prior content: undo restores it.
     pub batch: String,
     /// Files written on disk.
-    #[schemars(with = "Vec<String>")]
     #[ts(as = "Vec<String>")]
     pub written: Vec<Utf8UnixPathBuf>,
     /// New text for files the caller keeps open, not written here.

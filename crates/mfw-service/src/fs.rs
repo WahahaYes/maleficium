@@ -140,7 +140,7 @@ pub fn rel_to(base: &Path, path: &Path) -> Result<Utf8UnixPathBuf, String> {
         .collect()
 }
 
-/// An OS path as text for the JSON/MCP boundary. Refuses one that is not
+/// An OS path as text. Refuses one that is not
 /// UTF-8.
 pub fn path_text(path: &Path) -> Result<&str, String> {
     path.to_str()
@@ -201,7 +201,10 @@ pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
 /// A project-relative path as the operations take it, checked by
 /// [`project_path`] as it is parsed. The default is the project's own folder.
 #[derive(Debug, Clone, Default, Serialize, schemars::JsonSchema, TS)]
-#[schemars(inline)]
+#[schemars(
+    inline,
+    description = "A path relative to the project, with `/` and no `..`."
+)]
 pub struct Rel(
     #[ts(as = "String")]
     #[schemars(with = "String")]
@@ -210,7 +213,10 @@ pub struct Rel(
 
 impl<'de> Deserialize<'de> for Rel {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        de::rel(d).map(Rel)
+        let rel = String::deserialize(d)?;
+        project_path(&rel)
+            .map(Rel)
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -224,27 +230,6 @@ impl std::ops::Deref for Rel {
 impl From<Rel> for Utf8UnixPathBuf {
     fn from(rel: Rel) -> Self {
         rel.0
-    }
-}
-
-/// `deserialize_with` for project-relative inputs: each value passes
-/// [`project_path`]. `rel_opt` needs `default` beside it; on a JsonSchema
-/// input also `skip_serializing_if = "Option::is_none"`, which keeps the
-/// schema free of a `default`.
-pub mod de {
-    use serde::{Deserialize, Deserializer};
-    use typed_path::Utf8UnixPathBuf;
-
-    fn checked<E: serde::de::Error>(s: String) -> Result<Utf8UnixPathBuf, E> {
-        super::project_path(&s).map_err(E::custom)
-    }
-
-    pub fn rel<'de, D: Deserializer<'de>>(d: D) -> Result<Utf8UnixPathBuf, D::Error> {
-        checked(String::deserialize(d)?)
-    }
-
-    pub fn rel_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Utf8UnixPathBuf>, D::Error> {
-        Option::<String>::deserialize(d)?.map(checked).transpose()
     }
 }
 
