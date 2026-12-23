@@ -55,8 +55,10 @@
 - **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.
 - **A project path has one spelling.** Operations take a path relative to the project, with no `..`; an absolute path is refused, `export --main` included. On Windows a name that holds a `:`, or ends in a dot or a space, is refused, a new project's folder name included.
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
-- **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The error says when the old text is in history. A file history cannot keep, over 2 MB or not text, is replaced only by an editor that has read it.
-- **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced. When a write fails partway, the files already written are put back.
+- **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The file now gets its old text back, and the error says so, or that the text is in history, or that it is gone.
+- **A new file never replaces one.** A second New File… emptied the first `untitled.tex`, and Ctrl+S on a figure's preview could empty the figure. The first is refused with "already exists", and the second does nothing.
+- **A file cut down from over 2 MB keeps its new text in history.** The save recorded nothing.
+- **Replace All checks every file on disk first.** It overwrote an edit another program had just made. A file that changed since the preview, or takes no writes, is named, and nothing is replaced. Each file is checked once more right before its write. When one has changed or its write fails, the files already written get their old text back, but for any edited since, which the error names.
 - **The replace preview shows the text around each match, not the whole line.** A very long line with many matches ran out of memory.
 - **An export does not write through a link.** A pdf or zip sent to a link replaced the file it led to.
 - **`\maleficiumcontents{margin}` hangs the list in the margin in every font.** With a narrow text font the page was too small for it, and the list stayed in the text. It still does with `\maleficiummeasure{full}`, which leaves no margin.
