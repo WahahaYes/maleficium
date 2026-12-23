@@ -6,8 +6,8 @@
   --muted: var(--m-color-muted, #6b6676);
   --rule: var(--m-color-rule, #d9d5e0);
   --blue: #2a78d6;
-  --orange: #eb6834;
-  --green: #1baf7a;
+  --orange: #c94a17;
+  --green: #0f8259;
   --accent: var(--m-color-accent, #5b2a86);
 }
 /* Dark mode, on its own. */
