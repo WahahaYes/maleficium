@@ -752,6 +752,10 @@ mod tests {
         );
         let e = start(serde_json::json!({"rootId": "r", "main": "a.tex"})).unwrap_err();
         assert!(e.to_string().contains("mainRel"), "{e}");
+        let query = serde_json::json!({"pattern": "a", "wholeWrod": true});
+        let search = serde_json::json!({"rootId": "r", "query": query});
+        let e = serde_json::from_value::<SearchTextParams>(search).unwrap_err();
+        assert!(e.to_string().contains("wholeWord"), "{e}");
         let schema = serde_json::to_value(schemars::schema_for!(FileRenameParams)).unwrap();
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(
