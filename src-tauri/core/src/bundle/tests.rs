@@ -669,9 +669,69 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     let foreign = p.out.join("notes");
     std::fs::create_dir_all(&foreign).unwrap();
     std::fs::write(foreign.join("mine.txt"), "keep").unwrap();
-    let e = export(&p, &foreign.to_string_lossy(), BundleProfile::Folder).unwrap_err();
-    assert!(e.contains("not empty"), "{e}");
-    assert!(foreign.join("mine.txt").is_file());
+    let ours = "<meta name=\"generator\" content=\"Maleficium 1.0.0\">";
+    let far = format!("<title>{}</title>{ours}", "x".repeat(1 << 17));
+    let refused = |what: &str| {
+        let before = files_under(&foreign);
+        let e = export(&p, &foreign.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+        assert!(
+            e.contains("not empty") && e.contains("older version, delete it first"),
+            "{what}: {e}"
+        );
+        assert_eq!(files_under(&foreign), before, "{what}");
+    };
+    refused("no page");
+    // An export of an older version.
+    let old = foreign.join("manifest.json");
+    std::fs::write(&old, "{\"format\":\"maleficium-paper-bundle\"}").unwrap();
+    refused("a manifest and no page");
+    let page = foreign.join("index.html");
+    for html in [
+        "",
+        "<title>Mine</title>",
+        "<meta name=generator content=\"Hugo 0.1\">",
+        "<meta name=generator content=\"Not Maleficium 1.0.0\">",
+        "<meta name=generator content=\"Maleficiumish 1.0.0\">",
+        "<meta name=generator>",
+        "<meta name=description content=\"Maleficium 1.0.0\">",
+        &format!("<meta name=Generator content=Hugo>{ours}"),
+        &format!("<!-- {ours} --><title>Mine</title>"),
+        &format!("<title>{ours}</title>"),
+        &format!("<script>'{ours}'</script>"),
+        &format!("<style>{ours}</style>"),
+        &format!("<noscript>{ours}</noscript>"),
+        &format!("<template>{ours}</template>"),
+        &format!("<html data-x='{ours}'><title>Mine</title>"),
+        &format!("<body>{ours}"),
+        &format!("<p>Mine</p>{ours}"),
+        &format!("<svg>{ours}</svg>"),
+        &far,
+    ] {
+        std::fs::write(&page, html).unwrap();
+        refused(html.get(..120).unwrap_or(html));
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), html);
+    }
+    std::fs::write(&page, b"\xff\xfe\0\0").unwrap();
+    refused("not text");
+    std::fs::remove_file(&page).unwrap();
+    std::fs::create_dir(&page).unwrap();
+    std::fs::write(page.join("mine.txt"), "keep").unwrap();
+    refused("a folder for a page");
+    std::fs::remove_dir_all(&page).unwrap();
+    #[cfg(unix)]
+    {
+        // A link to an export, for the page and for the folder.
+        std::os::unix::fs::symlink(Path::new(&d).join("index.html"), &page).unwrap();
+        refused("a linked page");
+        std::fs::remove_file(&page).unwrap();
+        let linked = p.out.join("linked");
+        std::os::unix::fs::symlink(&d, &linked).unwrap();
+        for to in [linked.clone(), linked.join("")] {
+            let e = export(&p, &to.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+            assert!(e.contains("is a symlink"), "{e}");
+        }
+        assert!(linked.is_symlink() && Path::new(&d).join("paper.pdf").is_file());
+    }
     // An empty folder is fine; a file where a folder goes is not.
     let empty = p.out.join("empty");
     std::fs::create_dir_all(&empty).unwrap();

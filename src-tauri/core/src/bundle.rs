@@ -772,19 +772,36 @@ fn put(root: &Path, rel: &str, bytes: &[u8], total: &mut u64) -> Result<(), Stri
     Ok(())
 }
 
-/// A manifest of any version: its format and nothing else.
-#[derive(Deserialize)]
-struct FormatOnly {
-    #[serde(rename = "format")]
-    _format: manifest::Format,
-}
+/// How much of a page [`is_earlier_bundle`] reads: the exporter writes the
+/// generator ahead of the title, so an export holds it well within this.
+const HEAD_BYTES: u64 = 64 * 1024;
 
-/// Whether `dir` holds an earlier bundle of ours (its manifest names the
-/// format): the only non-empty folder an export replaces.
+/// Whether `dir` holds an earlier export: the only non-empty folder an
+/// export replaces, deleting all that is in it. Its `index.html` is a file,
+/// not a link, whose head has one generator, [`reader::GENERATOR`] of some
+/// version.
 fn is_earlier_bundle(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join("manifest.json"))
-        .ok()
-        .is_some_and(|t| serde_json::from_str::<FormatOnly>(&t).is_ok())
+    let page = dir.join("index.html");
+    if !std::fs::symlink_metadata(&page).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut start = Vec::new();
+    let read = std::fs::File::open(page).and_then(|f| f.take(HEAD_BYTES).read_to_end(&mut start));
+    if read.is_err() {
+        return false;
+    }
+    let doc = dom_query::Document::from(String::from_utf8_lossy(&start).as_ref());
+    let generators: Vec<_> = doc
+        .select("html > head > meta[name=generator i]")
+        .iter()
+        .map(|m| m.attr("content").unwrap_or_default())
+        .collect();
+    match generators.as_slice() {
+        [one] => one
+            .strip_prefix(reader::GENERATOR)
+            .is_some_and(|version| version.starts_with(' ')),
+        _ => false,
+    }
 }
 
 /// What an export may do at `dest` before anything is written.
@@ -827,7 +844,7 @@ fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<
                     .is_none();
                 if !empty && !is_earlier_bundle(&out) {
                     return Err(format!(
-                        "export destination is not empty and is not an earlier bundle: {}. Pass a path that does not exist yet (it is created) or an earlier bundle to replace",
+                        "export destination is not empty, and its index.html does not say that Maleficium exported it: {}. Pass a path that does not exist yet (it is created). If the folder is an export of an older version, delete it first",
                         out.display()
                     ));
                 }

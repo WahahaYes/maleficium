@@ -26,6 +26,10 @@ const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 /// Where the "Made with Maleficium" colophon links, like `\mlHome`.
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
 
+/// The name in the page's `<meta name="generator">`, before a space and the
+/// version. An export replaces only a folder whose page has it.
+pub(super) const GENERATOR: &str = "Maleficium";
+
 /// The author's head defaults (`\\maleficiumlanguage`,
 /// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
 /// escaped: written right after `</title>`, where a host adds its own tags.
@@ -96,10 +100,11 @@ pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
     let policy = policy(folder, r.article_tab).map(fold::meta_csp);
     let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}{}<title>",
+        "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}\"><title>",
         fold::attr(&r.head.language),
         policy.unwrap_or_default(),
-        fold::CHARSET_META
+        fold::CHARSET_META,
+        env!("CARGO_PKG_VERSION")
     );
     page.push_str(&fold::text(r.title));
     page.push_str("</title>");
@@ -358,7 +363,7 @@ mod tests {
             let first = if folder {
                 "<meta http-equiv=\"Content-Security-Policy\""
             } else {
-                "<meta charset=\"utf-8\"><title>"
+                "<meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium "
             };
             assert!(after_head.starts_with(first), "{folder}: {after_head}");
         }

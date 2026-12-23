@@ -522,7 +522,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             .unwrap_or("");
         let first = match profile {
             BundleProfile::Folder => "<head><meta http-equiv=\"Content-Security-Policy\"",
-            _ => "<head><meta charset=\"utf-8\"><title>",
+            _ => "<head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium ",
         };
         let anchors = html.contains(first)
             && page.matches("<title>").count() == 1
