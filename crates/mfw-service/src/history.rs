@@ -478,7 +478,7 @@ pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Ve
 
 pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Vec<u8>> {
     let store = store_of(cx, root_id).ok()?;
-    let abs = super::resolve_read(cx, root_id, rel.as_str()).ok()?;
+    let abs = super::resolve_write(cx, root_id, rel.as_str()).ok()?;
     let bytes = restore_to(&store, rel.as_str(), rev, &abs)?;
     super::watch::mark_written(cx, &abs, &bytes);
     Some(bytes)
@@ -486,7 +486,8 @@ pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Optio
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file whose revision was evicted is in neither and is left as it is.
+/// file whose revision was evicted, or whose path cannot be written inside
+/// the project, is in neither and is left as it is.
 pub fn restore_batch(
     cx: &Core,
     root_id: &str,
@@ -512,7 +513,9 @@ pub fn restore_batch(
             }
             continue;
         }
-        let abs = super::resolve_read(cx, root_id, f.rel.as_str())?;
+        let Ok(abs) = super::resolve_write(cx, root_id, f.rel.as_str()) else {
+            continue;
+        };
         if let Some(bytes) = restore_to(&store, f.rel.as_str(), &f.rev, &abs) {
             super::watch::mark_written(cx, &abs, &bytes);
             done.restored.push(f);

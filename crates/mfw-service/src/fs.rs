@@ -338,6 +338,26 @@ fn move_file(from: &Path, to: &Path, what: &str) -> Result<(), String> {
     std::fs::remove_file(from).map_err(fail)
 }
 
+/// Create the missing folders of `rel` under `root`, one at a time, so none
+/// is made past a link that leaves the project.
+fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
+    let mut dir = root.to_path_buf();
+    for part in rel.components() {
+        dir.push(part);
+        match dunce::canonicalize(&dir) {
+            Ok(canon) if canon.starts_with(root) => {}
+            Ok(_) => {
+                return Err(format!(
+                    "forbidden path (outside project): {}",
+                    rel.display()
+                ));
+            }
+            Err(_) => std::fs::create_dir(&dir).map_err(|e| format!("restore failed: {e}"))?,
+        }
+    }
+    Ok(())
+}
+
 /// Restore the file a [`trash_file`] token names to its original path, which
 /// is returned.
 pub fn undo_trash(cx: &Core, id: &str, token: &str) -> Result<String, String> {
@@ -349,10 +369,10 @@ pub fn undo_trash(cx: &Core, id: &str, token: &str) -> Result<String, String> {
     if !src.is_file() {
         return Err(format!("no longer in the trash: {rel}"));
     }
-    let dest = resolve_read(cx, id, &rel)?;
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("restore failed: {}", e))?;
+    if let Some(parent) = Path::new(&rel).parent() {
+        create_dirs_inside(&root, parent)?;
     }
+    let dest = resolve_write(cx, id, &rel)?;
     move_file(&src, &dest, "restore")?;
     super::watch::mark_settled(cx, &dest);
     Ok(dest.to_string_lossy().to_string())
@@ -408,8 +428,9 @@ pub fn read_text(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<String, Stri
 /// Resolve `candidate` for writing: an existing path resolves strictly
 /// (symlinks followed, must stay under the root); a missing path resolves
 /// lexically with its canonicalized parent checked, so a write never lands
-/// through a symlink that points outside the project. Parents must exist:
-/// writes never create them.
+/// through a symlink that points outside the project. A symlink to nothing is
+/// refused: a write would create its target. Parents must exist: writes never
+/// create them.
 pub fn resolve_write(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String> {
     let probe = resolve_read(cx, id, candidate)?;
     let root = session_root(cx, id)?;
@@ -422,14 +443,17 @@ pub fn resolve_write(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, St
             }
         }
         Err(_) => {
-            let parent = probe
+            let (parent, name) = probe
                 .parent()
-                .filter(|p| !p.as_os_str().is_empty())
+                .zip(probe.file_name())
                 .ok_or_else(|| format!("forbidden path (no parent directory): {}", candidate))?;
             let canon_parent = dunce::canonicalize(parent)
                 .map_err(|e| format!("forbidden path (unresolvable): {}: {}", candidate, e))?;
             if !canon_parent.starts_with(&root) {
                 return Err(format!("forbidden path (outside project): {}", candidate));
+            }
+            if canon_parent.join(name).is_symlink() {
+                return Err(format!("forbidden path (broken link): {}", candidate));
             }
             Ok(probe)
         }
@@ -832,6 +856,7 @@ mod tests {
         std::fs::write(outside.join("secret.tex"), "secret").unwrap();
         std::os::unix::fs::symlink(outside.join("secret.tex"), dir.join("link.tex")).unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("linkdir")).unwrap();
+        std::os::unix::fs::symlink(outside.join("new.tex"), dir.join("dangling.tex")).unwrap();
         // Every mutating op refuses the link itself...
         assert!(save(cx, &id, path("link.tex"), b"x", None).is_err());
         assert!(rename_path(cx, &id, path("link.tex"), path("b.tex")).is_err());
@@ -840,6 +865,33 @@ mod tests {
         assert!(save(cx, &id, path("linkdir/a.tex"), b"x", None).is_err());
         assert!(save(cx, &id, path("linkdir/secret.tex"), b"x", None).is_err());
         assert!(make_dir(cx, &id, path("linkdir/sub")).is_err());
+        // A link to nothing is refused before its target is made.
+        assert!(save(cx, &id, path("dangling.tex"), b"x", None).is_err());
+        assert!(make_dir(cx, &id, path("dangling.tex")).is_err());
+        assert!(!outside.join("new.tex").exists());
+        // A delete is not restored through a folder that became a link out,
+        // reached directly or past a folder that is gone.
+        for (rel, gone) in [("sub/secret.tex", "sub"), ("a/../sub/deep/b.tex", "a")] {
+            std::fs::create_dir_all(dir.join("a")).unwrap();
+            std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(rel), "x").unwrap();
+            let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
+            std::fs::remove_dir_all(dir.join("sub")).unwrap();
+            let _ = std::fs::remove_dir_all(dir.join(gone));
+            std::os::unix::fs::symlink(&outside, dir.join("sub")).unwrap();
+            assert!(undo_trash(cx, &id, &token).is_err(), "{rel}");
+            assert!(!outside.join("deep").exists());
+            std::fs::remove_file(dir.join("sub")).unwrap();
+            // It is still in the trash, and comes back once the link is gone.
+            undo_trash(cx, &id, &token).unwrap();
+            assert!(dir.join(rel).is_file(), "{rel}");
+            std::fs::remove_dir_all(dir.join("sub")).unwrap();
+        }
+        // A link to a file of the project takes writes.
+        std::fs::write(dir.join("real.tex"), "old").unwrap();
+        std::os::unix::fs::symlink(dir.join("real.tex"), dir.join("inner.tex")).unwrap();
+        save(cx, &id, path("inner.tex"), b"new", None).unwrap();
+        assert_eq!(read_bytes(cx, &id, path("real.tex")).unwrap(), b"new");
         // The outside file is untouched throughout.
         assert_eq!(
             std::fs::read_to_string(outside.join("secret.tex")).unwrap(),

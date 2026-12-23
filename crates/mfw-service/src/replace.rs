@@ -246,6 +246,27 @@ mod tests {
         assert_eq!(read(&dir, "a.tex"), "old old\r\n");
         assert_eq!(read(&dir, "ch/b.tex"), "old\n");
         assert_eq!(read(&dir, "c.tex"), "keep");
+
+        // A folder that became a link out of the project takes neither an
+        // undo nor a restored revision; the batch's other files come back.
+        #[cfg(unix)]
+        {
+            let outside = crate::test_scratch::dir("rp-roundtrip-outside");
+            let _ = std::fs::remove_dir_all(&outside);
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("b.tex"), "outside").unwrap();
+            std::fs::remove_dir_all(dir.join("ch")).unwrap();
+            std::os::unix::fs::symlink(&outside, dir.join("ch")).unwrap();
+            std::fs::write(dir.join("a.tex"), "edited").unwrap();
+            let undone = undo(cx, &id, &a.batch, &[]).unwrap();
+            assert_eq!(undone.restored.len(), 1);
+            assert_eq!(read(&dir, "a.tex"), "old old\r\n");
+            let b = Utf8UnixPath::new("ch/b.tex");
+            let rev = &crate::history::list(cx, &id, b)[0].rev;
+            assert!(crate::history::get(cx, &id, b, rev).is_some());
+            assert!(crate::history::restore(cx, &id, b, rev).is_none());
+            assert_eq!(read(&outside, "b.tex"), "outside");
+        }
     }
 
     #[test]
