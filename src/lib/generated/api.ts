@@ -42,11 +42,25 @@ pdfPath: string | null, diagnostics: Diagnostics,
 /**
  * How this session's last compile ended.
  */
-last?: CompileOutcome, 
+last?: LastCompile, 
 /**
  * The end of the engine log, when asked for and there is one.
  */
 log?: string, };
+
+export type LastCompile = { 
+/**
+ * Never [`JobStatus::Running`].
+ */
+status: JobStatus, 
+/**
+ * Why it left no pdf; `None` on success.
+ */
+failure: CompileFailure | null, 
+/**
+ * The failure (or cancel) in a sentence; empty on success.
+ */
+message: string, };
 
 export type FileEntry = { name: string, entryType: string, };
 

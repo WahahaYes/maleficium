@@ -700,6 +700,7 @@ pub fn typescript() -> String {
         Exported::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
+        crate::outputs::LastCompile::decl(&cfg),
         crate::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         Trashed::decl(&cfg),

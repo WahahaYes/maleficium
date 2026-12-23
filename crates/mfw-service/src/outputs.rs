@@ -2,6 +2,8 @@
 //! root-relative path. The outdir is derived here and never crosses the seam.
 
 use crate::Core;
+use crate::compile::JobStatus;
+use maleficium_events::CompileFailure;
 use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
@@ -128,6 +130,18 @@ pub fn output_pdf_bytes(
 /// Diagnostics [`output_info`] reports; the rest are counted.
 const MAX_DIAGNOSTICS: usize = 100;
 
+/// How a compile ended.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LastCompile {
+    /// Never [`JobStatus::Running`].
+    pub status: JobStatus,
+    /// Why it left no pdf; `None` on success.
+    pub failure: Option<CompileFailure>,
+    /// The failure (or cancel) in a sentence; empty on success.
+    pub message: String,
+}
+
 /// What the last compile of one main file left.
 #[derive(Debug, Clone, serde::Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -142,7 +156,7 @@ pub struct OutputInfo {
     /// How this session's last compile ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub last: Option<crate::compile::CompileOutcome>,
+    pub last: Option<LastCompile>,
     /// The end of the engine log, when asked for and there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -168,7 +182,11 @@ pub fn output_info(
             .transpose()?,
         stamp,
         diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
-        last: crate::compile::last_outcome(cx, root_id, main_rel)?,
+        last: crate::compile::last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
+            status: o.status,
+            failure: o.failure,
+            message: o.message,
+        }),
         log: log_lines
             .filter(|_| log_path(&o).is_file())
             .map(|n| log_tail(cx, root_id, main_rel, n))
