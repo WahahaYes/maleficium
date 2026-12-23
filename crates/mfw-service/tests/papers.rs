@@ -474,7 +474,8 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
     check! {c, "reader-flags: the bundle carries the flags and the head", body && head && link, page.get(..600)}
 }
 
-/// Export `<stem>.tex` in both profiles into `dir`; every converted widget placeholder must join a widget record.
+/// Export `<stem>.tex` in both profiles into `dir`; every converted widget
+/// placeholder must join a widget record.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel)
