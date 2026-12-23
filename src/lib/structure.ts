@@ -1,6 +1,6 @@
 // structure.ts — the document-structure seam.
 //
-// One parser for every surface: the Rust `maleficium-structure` crate. The
+// One parser for every surface: the Rust `mfw-structure` crate. The
 // desktop impl reaches it over IPC; a web client compiles the same crate to
 // wasm and runs it in the page (no server round trip). Callers hand over
 // text they already hold (the live buffer) and get records back; nothing

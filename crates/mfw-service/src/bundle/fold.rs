@@ -8,7 +8,7 @@
 //! be seen from here; the exporter warns of every file nothing named.
 
 use base64::Engine;
-use maleficium_structure::patterns;
+use mfw_structure::patterns;
 use regex::{Captures, Regex};
 use std::collections::BTreeSet;
 

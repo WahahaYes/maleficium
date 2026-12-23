@@ -4,7 +4,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use maleficium_structure as ms;
+use mfw_structure as ms;
 use serde::Serialize;
 use ts_rs::TS;
 

@@ -16,7 +16,7 @@ pub mod search;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
-use maleficium_structure::{self as ms, KeyAt, MacroAt, Symbols};
+use mfw_structure::{self as ms, KeyAt, MacroAt, Symbols};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;

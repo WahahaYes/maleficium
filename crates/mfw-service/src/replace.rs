@@ -54,7 +54,7 @@ pub fn preview(
     );
     let token = format!(
         "r{}",
-        maleficium_structure::revision(
+        mfw_structure::revision(
             std::iter::once(("plan", seed.as_str())).chain(
                 files
                     .iter()

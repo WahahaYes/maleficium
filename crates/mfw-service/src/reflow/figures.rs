@@ -37,7 +37,7 @@
 
 use crate::guard;
 use base64::Engine;
-use maleficium_structure::patterns;
+use mfw_structure::patterns;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

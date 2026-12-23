@@ -2,7 +2,7 @@
 //! (a label key, a citation key, a macro, an input target), and where that
 //! is defined, with a one-line summary for hover.
 
-use maleficium_structure::patterns;
+use mfw_structure::patterns;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;

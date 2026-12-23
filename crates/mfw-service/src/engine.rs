@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use maleficium_events::{CompileLine, CompileStream};
-use maleficium_structure::{
-    self as ms, CompilePhase, LineSignal, MissingDependency, MissingReason,
-};
+use mfw_structure::{self as ms, CompilePhase, LineSignal, MissingDependency, MissingReason};
 
 use super::{Dirs, EngineCfg, JobStatus, MainOutputs};
 use crate::proc::{self, CancelToken, ChildSpec, Ended, Stream};

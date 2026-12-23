@@ -17,7 +17,7 @@ use std::time::Duration;
 pub use maleficium_index::graph::GraphEdge;
 use maleficium_index::graph::{Document, join_rel};
 use maleficium_index::{ProjectIndex, Source};
-use maleficium_structure as ms;
+use mfw_structure as ms;
 use serde::Serialize;
 use ts_rs::TS;
 

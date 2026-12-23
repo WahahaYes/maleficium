@@ -79,7 +79,7 @@ impl Live {
     /// Read one file into the index.
     fn load(&mut self, root: &Path, rel: &str, meta: &std::fs::Metadata) {
         let bytes = meta.len();
-        let disk = if !maleficium_structure::is_text_path(rel) {
+        let disk = if !mfw_structure::is_text_path(rel) {
             Disk::Listed {
                 bytes,
                 reason: Unindexed::NotText,

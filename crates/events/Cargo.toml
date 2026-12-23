@@ -7,7 +7,7 @@ rust-version.workspace = true
 description = "App event catalog: the one definition of every bus payload (pure, wasm32-ready); TypeScript is generated from it"
 
 [dependencies]
-maleficium-structure = { path = "../mfw-structure" }
+mfw-structure = { path = "../mfw-structure" }
 serde = { version = "1.0.229", features = ["derive"] }
 schemars = "1.2.2"
 ts-rs = "12.0.1"

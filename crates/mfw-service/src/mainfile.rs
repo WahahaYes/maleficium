@@ -12,7 +12,7 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use maleficium_structure::patterns;
+use mfw_structure::patterns;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};

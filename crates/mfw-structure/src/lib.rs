@@ -49,7 +49,7 @@ pub fn typescript() -> String {
         Finding::decl(&cfg),
     ];
     let mut out = String::from(
-        "// Generated from crates/mfw-structure (maleficium-structure). Do not edit:\n\
+        "// Generated from crates/mfw-structure. Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n",
     );

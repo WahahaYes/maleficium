@@ -143,7 +143,7 @@ fn evict(index: &mut Index) {
 
 /// Why a path cannot be snapshotted, if it cannot.
 fn ineligible(rel: &str, len: u64) -> Option<RevisionSkipReason> {
-    if !maleficium_structure::is_text_path(rel) {
+    if !mfw_structure::is_text_path(rel) {
         return Some(RevisionSkipReason::NotText);
     }
     if len > SNAPSHOT_MAX_FILE_BYTES {

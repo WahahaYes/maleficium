@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use maleficium_structure::{
+use mfw_structure::{
     CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
 };
 
@@ -1013,7 +1013,7 @@ mod tests {
             "note: Running TeX ...",
             "plain text with no signal",
         ] {
-            p.note(maleficium_structure::line_signal(line).as_ref());
+            p.note(mfw_structure::line_signal(line).as_ref());
         }
         assert_eq!(p.phase, Some(CompilePhase::Tex));
         assert_eq!((p.fetched, p.fetch_failed), (2, 1));
@@ -1179,11 +1179,11 @@ mod tests {
         let bare = r#"{"compile": []}"#;
         let runs = [&old, fails, &misread, bare, &current, fails, bare];
         let id = scripted(cx, "misread", &runs.join("\n"));
-        let error = |line: u32, message: &str| maleficium_structure::Diagnostic {
+        let error = |line: u32, message: &str| mfw_structure::Diagnostic {
             path: Some("main.tex".into()),
             line,
             message: message.into(),
-            severity: maleficium_structure::Severity::Error,
+            severity: mfw_structure::Severity::Error,
             external: false,
         };
         let failed = [error(3, "Undefined control sequence")];

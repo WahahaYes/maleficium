@@ -5,9 +5,7 @@
 //! tools read one schema. Pure by contract: no
 //! fs, no process, no Tauri.
 
-use maleficium_structure::{
-    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingReason,
-};
+use mfw_structure::{CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingReason};
 use serde::{Deserialize, Serialize};
 use ts_rs::{Config, TS};
 use typed_path::Utf8UnixPathBuf;
@@ -773,8 +771,7 @@ mod tests {
             message: "m".into(),
             event: AppEvent::CompileProblem {
                 root_id: Some("r".into()),
-                diagnostic: maleficium_structure::diagnostics("error: a.tex:3: x", "/p", "/p")
-                    .remove(0),
+                diagnostic: mfw_structure::diagnostics("error: a.tex:3: x", "/p", "/p").remove(0),
             },
         };
         let json = serde_json::to_value(&e).unwrap();

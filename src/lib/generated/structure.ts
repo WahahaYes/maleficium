@@ -1,4 +1,4 @@
-// Generated from crates/mfw-structure (maleficium-structure). Do not edit:
+// Generated from crates/mfw-structure. Do not edit:
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
