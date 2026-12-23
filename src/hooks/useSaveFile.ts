@@ -33,6 +33,8 @@ export function useSaveFile({
       });
       return;
     }
+    // A preview holds no text to save.
+    if (active.kind !== 'text') return;
     try {
       const cur = buffers.get(fileName);
       const text = cur?.value ?? tex;
