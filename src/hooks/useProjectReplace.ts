@@ -74,12 +74,16 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
     const { batch } = lastReplace;
     let restored: number;
     let skipped: string[];
+    let changed: string;
     try {
       const res = await projectIndex().replaceUndo(projectId, batch, openRels());
       setLastReplace((last) => (last?.batch === batch ? null : last));
       for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
       restored = res.restored.length + res.edits.length;
       skipped = res.skipped.map((s) => `${s.rel} (${s.reason})`);
+      changed = res.changed.length
+        ? `; what changed since the replace is in the file history of ${res.changed.join(', ')}`
+        : '';
     } catch (e) {
       emitFailure('fs', 'user', 'undo replace failed', e, { action: 'replace.failed' }, 'warn');
       return;
@@ -87,9 +91,9 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
     if (skipped.length === 0) {
       emit({
         scope: 'fs',
-        kind: 'success',
+        kind: changed ? 'warn' : 'success',
         actor: 'user',
-        message: `undid replace in ${restored} files`,
+        message: `undid replace in ${restored} files${changed}`,
         event: { action: 'replace.undo', batch, files: restored },
       });
     } else {
@@ -97,7 +101,7 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
         scope: 'fs',
         kind: 'warn',
         actor: 'user',
-        message: `undo replace restored ${restored} files, not ${skipped.join(', ')}`,
+        message: `undo replace restored ${restored} files, not ${skipped.join(', ')}${changed}`,
         event: { action: 'replace.failed', error: `${batch} left ${skipped.join(', ')}` },
       });
     }

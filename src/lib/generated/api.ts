@@ -87,6 +87,11 @@ restored: Array<BatchFile>,
  */
 edits: Array<BufferEdit>, 
 /**
+ * The files of `restored` and `edits` that had changed since the
+ * replace: the text they held is in history.
+ */
+changed: Array<string>, 
+/**
  * The files left as they are.
  */
 skipped: Array<ReplaceSkipped>, };
