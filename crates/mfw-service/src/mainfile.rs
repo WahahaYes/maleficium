@@ -91,21 +91,24 @@ fn has_documentclass(content: &str) -> bool {
     patterns::DOCUMENTCLASS.is_match(content)
 }
 
-/// Folders the scan never descends into: version control, build outputs
-/// and the trash staging dir.
+/// The `.tex` files under `root`. Version control, build outputs, the trash
+/// staging dir and symlinks are skipped.
 fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        if kind.is_dir() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name == ".git" || name == "out" || name == ".maleficium-trash" {
                 continue;
             }
             walk_tex(&path, out);
-        } else if path.is_file() && path.extension().is_some_and(|e| e == "tex") {
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "tex") {
             out.push(path);
         }
     }
@@ -441,6 +444,18 @@ mod tests {
         let given = Some(Utf8UnixPathBuf::from("other.tex"));
         assert_eq!(given_or_resolved(cx, id, given).unwrap(), "other.tex");
         std::fs::remove_file(root.join("paper/main.tex")).unwrap();
+        // Links are not followed, neither out of the project nor in circles.
+        #[cfg(unix)]
+        {
+            let outside = fixture("mainfile-rel-outside", &[("main.tex", MAIN)]);
+            for (target, link) in [
+                (outside.as_path(), "out-link"),
+                (Path::new("."), "a"),
+                (Path::new("."), "b"),
+            ] {
+                std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+            }
+        }
         assert_eq!(main_rel(cx, id).unwrap(), None);
         assert!(given_or_resolved(cx, id, None).is_err());
     }
