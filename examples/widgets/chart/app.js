@@ -4,11 +4,26 @@ const species = [...document.querySelectorAll('[data-species]')];
 const names = species.map((button) => button.dataset.species);
 let csv = '';
 
+// The colour or shape of each group, from its button's mark, or `other` for a group with no button.
+function look(attribute, other) {
+  const range = species.map((button) => button.querySelector('path').getAttribute(attribute));
+  return {
+    condition: {
+      test: { field: 'species', oneOf: names },
+      field: 'species',
+      legend: null,
+      scale: { domain: names, range },
+    },
+    value: other,
+  };
+}
+
 // The chart, in Vega-Lite's own language: https://vega.github.io/vega-lite/docs/
 // A CSS variable works as a colour, so the chart follows the page's.
 function spec() {
   const title = y.selectedOptions[0].text;
-  const shown = species.filter((button) => button.ariaPressed === 'true');
+  const off = species.filter((button) => button.ariaPressed === 'false');
+  const faded = off.map((button) => button.dataset.species);
   const text = { labelColor: 'var(--ink)', titleColor: 'var(--ink)' };
   return {
     description: `Penguins: ${title} against flipper length, by species`,
@@ -25,26 +40,9 @@ function spec() {
         scale: { zero: false },
       },
       y: { field: y.value, type: 'quantitative', title, scale: { zero: false } },
-      color: {
-        field: 'species',
-        legend: null,
-        scale: {
-          domain: names,
-          range: ['var(--blue)', 'var(--orange)', 'var(--green)'],
-        },
-      },
-      shape: {
-        field: 'species',
-        legend: null,
-        scale: { domain: names, range: ['circle', 'triangle-up', 'square'] },
-      },
-      opacity: {
-        condition: {
-          test: { field: 'species', oneOf: shown.map((button) => button.dataset.species) },
-          value: 0.8,
-        },
-        value: 0.08,
-      },
+      color: look('fill', 'var(--muted)'),
+      shape: look('d', 'cross'),
+      opacity: { condition: { test: { field: 'species', oneOf: faded }, value: 0.08 }, value: 0.8 },
       tooltip: [
         { field: 'species', title: 'Species' },
         { field: 'island', title: 'Island' },

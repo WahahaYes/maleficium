@@ -8,16 +8,18 @@
     <link rel="data" id="penguins" href="penguins.csv" />
   </head>
   <body>
+    <!-- A button names a group, and its mark is the one the chart draws. -->
     <div class="controls">
       <button type="button" data-species="Adelie" aria-pressed="true">
-        <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="var(--blue)" /></svg>Adelie
+        <svg viewBox="-1 -1 2 2">
+          <path d="M-1 0A1 1 0 1 1 1 0A1 1 0 1 1-1 0Z" fill="var(--blue)" /></svg
+        >Adelie
       </button>
       <button type="button" data-species="Chinstrap" aria-pressed="true">
-        <svg viewBox="0 0 12 12"><path d="M6 0.5 11.5 11H0.5Z" fill="var(--orange)" /></svg
-        >Chinstrap
+        <svg viewBox="-1 -1 2 2"><path d="M0-.9 1 .9H-1Z" fill="var(--orange)" /></svg>Chinstrap
       </button>
       <button type="button" data-species="Gentoo" aria-pressed="true">
-        <svg viewBox="0 0 12 12"><path d="M1 1h10v10H1Z" fill="var(--green)" /></svg>Gentoo
+        <svg viewBox="-1 -1 2 2"><path d="M-.9-.9H.9V.9H-.9Z" fill="var(--green)" /></svg>Gentoo
       </button>
       <label class="axis">
         Vertical axis
