@@ -39,7 +39,14 @@ function draw() {
       paper_bgcolor: color('--bg'),
       plot_bgcolor: color('--bg'),
       margin: { l: 8, r: 8, t: 0, b: 8 },
-      legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom', itemclick: false },
+      legend: {
+        orientation: 'h',
+        x: 0,
+        y: 1.02,
+        yanchor: 'bottom',
+        itemclick: false,
+        itemdoubleclick: false,
+      },
       hovermode: 'x unified',
       hoverlabel: { bgcolor: color('--bg'), bordercolor: color('--rule') },
       // A finger scrolls the page, and a mouse drags to zoom.
