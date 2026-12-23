@@ -14,7 +14,7 @@ A long time series drawn by [Plotly](https://plotly.com/javascript/). Buttons sh
 - **The buttons:** each has its number of years in `index.html`.
 - **Other kinds of chart:** this build of Plotly draws lines, points, bars and pies. For heatmaps or 3D, replace the file in `vendor/` with another [build](https://github.com/plotly/plotly.js/blob/master/dist/README.md) and its name in `index.html`.
 - **The option `years`** picks the button the figure starts with. Without it, or with a number no button has, all years show.
-- **The poster:** run `python3 -m http.server` in this folder and open `http://localhost:8000/#years=20` in Firefox, in light mode and in a window about 700 pixels wide. Right-click beside the figure, choose **Take Screenshot**, then **Save full page**, and keep the picture as `figures/plotly.png`. In the line above, `height` is its height over its width.
+- **The poster:** run `python3 -m http.server` in the paper's folder and open `http://localhost:8000/widgets/plotly/#years=20` in Firefox, in light mode and in a window about 700 pixels wide. Right-click below the figure and choose **Take Screenshot**. Point at the figure's left edge, where the dashed frame goes round all of it, click, and choose **Download**. Keep the picture as `figures/plotly.png`. In the line above, `height` is its height over its width.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 

@@ -10,10 +10,11 @@ A scatter plot drawn by [Vega-Lite](https://vega.github.io/vega-lite/), with a b
 ## What to change
 
 - **The data:** `penguins.csv`, and its name in `index.html`.
-- **The columns:** the choices of the vertical axis are the `<option>`s in `index.html`. The horizontal axis and the groups are in `spec()` in `app.js`, the groups' buttons in `index.html`, and their colours in `style.css`. Each group needs a button.
+- **The columns:** the choices of the vertical axis are the `<option>`s in `index.html`. The horizontal axis and the groups are in `spec()` in `app.js`, the groups' buttons in `index.html`.
+- **The groups:** a button's `data-species` is the group's name in the data, and its mark is the one the chart draws, so the two always agree. For a new group, copy a button, then change the name, the mark's `fill` and its path `d`, such as `M0-1 1 0 0 1-1 0Z` for a diamond. The path runs from -1 to 1. Add the colour in `style.css`, for light and for dark. A group with no button is drawn as grey crosses.
 - **The chart:** `spec()` is a Vega-Lite specification, so any of its [examples](https://vega.github.io/vega-lite/examples/) can take its place.
 - **The option `y`** names the column the figure starts with. Without it, or with a name that is not there, the first one shows.
-- **The poster:** run `python3 -m http.server` in this folder and open `http://localhost:8000/#y=bill_length_mm` in Firefox, in light mode and in a window about 700 pixels wide. Right-click beside the figure, choose **Take Screenshot**, then **Save full page**, and keep the picture as `figures/chart.png`. In the line above, `height` is its height over its width.
+- **The poster:** run `python3 -m http.server` in the paper's folder and open `http://localhost:8000/widgets/chart/#y=bill_length_mm` in Firefox, in light mode and in a window about 700 pixels wide. Right-click below the figure and choose **Take Screenshot**. Point at the figure's left edge, where the dashed frame goes round all of it, click, and choose **Download**. Keep the picture as `figures/chart.png`. In the line above, `height` is its height over its width.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 
