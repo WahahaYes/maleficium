@@ -15,6 +15,7 @@ A 3D model from a glTF file, drawn by [three.js](https://threejs.org/). A drag o
 - **The canvas's `aria-label`** in `index.html` says what the model is.
 - **The light:** `environmentIntensity` in `app.js`.
 - **The option `view`** names the button the figure starts with. Without it, the first one is used.
+- **The poster:** run `python3 -m http.server` in this folder and open `http://localhost:8000/#view=Front` in Firefox, in light mode and in a window about 700 pixels wide. Right-click beside the figure, choose **Take Screenshot**, then **Save full page**, and keep the picture as `figures/model.png`. In the line above, `height` is its height over its width.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 

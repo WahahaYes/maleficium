@@ -1,4 +1,4 @@
-"""Make examples/widgets/video/spots.mp4 and its first picture, spots.jpg.
+"""Make examples/widgets/video/spots.mp4 and spots.jpg, a still from 5 s in.
 
 Run from the repo root: python3 e2e/fixtures/playground/tools/spots_video.py
 Needs NumPy, Pillow and ffmpeg.

@@ -108,7 +108,7 @@ epoch,ours,baseline
 | [video](../examples/widgets/video/) | a video file, with buttons that jump to its moments | none |
 | [youtube](../examples/widgets/youtube/) | a YouTube video, loaded when a reader presses play | none |
 
-A library is one file in the folder's `vendor/`, with its licence, so nothing loads from another site. To see a folder on its own, serve it from a local web server, for example `python3 -m http.server`, and open its `index.html`. A picture of it there makes its poster.
+A library's files are in the folder's `vendor/`, with their licences, so nothing loads from another site. To see a folder on its own, serve it from a local web server, for example `python3 -m http.server`, and open its `index.html`. A picture of it there makes its poster. That server cannot jump to a moment of a video in Chromium, so open the video folder's `index.html` from disk.
 
 ### Keys
 

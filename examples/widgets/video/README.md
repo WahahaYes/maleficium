@@ -14,6 +14,8 @@ A video file in the browser's own player, with buttons that jump to its moments.
 - **The moments:** each button in `index.html` holds a time in seconds.
 - **The option `start`** is the time the figure starts at, in seconds.
 
+To see the figure on its own, open `index.html` from disk. Chromium cannot jump in a video that `python3 -m http.server` serves, so the buttons do nothing there. In an exported paper they work.
+
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 
 ## What is in it

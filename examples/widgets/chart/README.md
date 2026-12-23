@@ -4,15 +4,16 @@ A scatter plot drawn by [Vega-Lite](https://vega.github.io/vega-lite/), with a b
 
 ```latex
 \interactive[poster=figures/chart.png, width=\linewidth, height=0.582\linewidth, id=fig-chart,
-  options={y=bill_length_mm}, alt={Body mass of 342 penguins against flipper length}]{widgets/chart/}
+  options={y=bill_length_mm}, alt={Bill length of 342 penguins against flipper length}]{widgets/chart/}
 ```
 
 ## What to change
 
 - **The data:** `penguins.csv`, and its name in `index.html`.
-- **The columns:** the choices of the vertical axis are the `<option>`s in `index.html`. The horizontal axis and the groups are in `spec()` in `app.js`, the groups' buttons in `index.html`, and their colours in `style.css`.
+- **The columns:** the choices of the vertical axis are the `<option>`s in `index.html`. The horizontal axis and the groups are in `spec()` in `app.js`, the groups' buttons in `index.html`, and their colours in `style.css`. Each group needs a button.
 - **The chart:** `spec()` is a Vega-Lite specification, so any of its [examples](https://vega.github.io/vega-lite/examples/) can take its place.
-- **The option `y`** names the column the figure starts with. Without it, the first one shows.
+- **The option `y`** names the column the figure starts with. Without it, or with a name that is not there, the first one shows.
+- **The poster:** run `python3 -m http.server` in this folder and open `http://localhost:8000/#y=bill_length_mm` in Firefox, in light mode and in a window about 700 pixels wide. Right-click beside the figure, choose **Take Screenshot**, then **Save full page**, and keep the picture as `figures/chart.png`. In the line above, `height` is its height over its width.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 
