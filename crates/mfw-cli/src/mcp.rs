@@ -236,7 +236,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::ReplaceUndo,
-                "puts the files of a `batch` back as they were before it. `changed` names each file that had been edited since the replace: its later text is in the app's file history, where the user can restore it. `skipped` names each file it left alone, with the reason.",
+                "puts the files of a `batch` back as they were before it, over later edits too: what it writes over is in the file's File History, in the app. `skipped` names each file it left alone, with the reason.",
             ),
         ],
         annotations: REPLACES,

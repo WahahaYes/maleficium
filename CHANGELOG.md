@@ -43,7 +43,7 @@
   - `sync_view` is `sync`. `forward` takes `texRel`, and `inverse` needs `x` and `y`.
   - `search` and `replace` take a `query` that holds `pattern`, `regex`, `caseSensitive` and `wholeWord`. `find_files` takes `name`.
   - `structure` `definition` takes a position, `rel` with `line` and `col`, and no `kind` and `key`. With `text`, it and `outline` read that text in place of the file's. It returns `ref` and `definitions` themselves, with no `lookup` around them.
-  - `replace` `undo` lists in `skipped` each file it left alone, with the reason, and in `changed` each file it put back over later edits.
+  - `replace` `undo` lists in `skipped` each file it left alone, with the reason.
   - `scaffold` `create` takes `parent`, and returns `root` and `main`.
   - `export_write` `preview` takes `open`, true to show the page in the browser, in place of the `open` action.
   - `describe` takes `tool`, and returns each action's hint and exact fields, with no examples. Its `action` is optional.
@@ -51,7 +51,6 @@
 - **An export replaces nothing unless it is told to.** `export_write` `pdf`, `zip` and `bundle` are refused where a file or an earlier export already is, unless `overwrite` is true. The app asks before it replaces: the save dialog does for the name you pick, and the app does for a name it completed with its extension and for a paper bundle's folder. `export` on the command line replaces.
 - **An exported file is named for what it is.** The app adds a missing `.pdf`, `.zip` or `.html` to the name you type. `export_write`, and `export` with `--single-file`, refuse a name with another ending.
 - **An export never writes over what it reads.** Exporting the PDF onto the compiled PDF emptied it and reported success. That is refused, and so is a zip onto another name of a file it packs.
-- **Undoing a replace says when it covers later edits.** The message names each file that had changed since the replace, unsaved text included, and what it held is in File History. Revisions and replaces recorded by earlier versions are not read.
 - **A search returns 1000 matches at most.** An agent that names no `max` gets 100, a larger one counts as 1000, and `truncated` tells how many more there are.
 - **The privacy policy says what compiling a paper allows.** A paper can read and write files with your permissions while it compiles, so compile only papers you trust.
 - **Agents confirm a delete with the path they delete.** `file_mutate` `delete` takes `confirm` equal to `rel`, not the file's absolute path. It returns a `token` that `undo` takes back, not a place on disk.

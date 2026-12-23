@@ -146,16 +146,12 @@ pub fn apply(
         targets.push(f);
     }
     unchanged(&stale)?;
-    let replaced: Vec<_> = held
+    let prior: Vec<(String, Vec<u8>)> = held
         .files
         .iter()
-        .map(|f| super::history::Replaced {
-            rel: f.file.rel.as_str(),
-            before: f.before.as_bytes(),
-            after: f.after.as_bytes(),
-        })
+        .map(|f| (f.file.rel.to_string(), f.before.clone().into_bytes()))
         .collect();
-    let batch = super::history::record_batch(cx, root_id, &replaced)?;
+    let batch = super::history::record_batch(cx, root_id, &prior)?;
     let edits = held
         .files
         .iter()
@@ -231,10 +227,6 @@ pub struct ReplaceUndone {
     pub restored: Vec<BatchFile>,
     /// The prior text of the files the caller keeps open.
     pub edits: Vec<BufferEdit>,
-    /// The files of `restored` and `edits` that had changed since the
-    /// replace: the text they held is in history.
-    #[ts(as = "Vec<String>")]
-    pub changed: Vec<Utf8UnixPathBuf>,
     /// The files left as they are.
     pub skipped: Vec<ReplaceSkipped>,
 }
@@ -301,13 +293,6 @@ mod tests {
         std::fs::read_to_string(dir.join(rel)).unwrap()
     }
 
-    /// The text of the file's newest revision.
-    fn newest(cx: &Core, root_id: &str, rel: &str) -> String {
-        let rel = Utf8UnixPath::new(rel);
-        let rev = &crate::history::list(cx, root_id, rel)[0].rev;
-        String::from_utf8(crate::history::get(cx, root_id, rel, rev).unwrap()).unwrap()
-    }
-
     #[test]
     fn preview_apply_undo_round_trips_bytes() {
         let cx = &Core::default();
@@ -336,7 +321,6 @@ mod tests {
         assert!(again.files.is_empty());
         let undone = undo(cx, &id, &a.batch, &[]).unwrap();
         assert_eq!((undone.restored.len(), undone.edits.len()), (2, 0));
-        assert!(undone.changed.is_empty(), "nothing came after the replace");
         assert_eq!(read(&dir, "a.tex"), "old old\r\n");
         assert_eq!(read(&dir, "ch/b.tex"), "old\n");
         assert_eq!(read(&dir, "c.tex"), "keep");
@@ -345,13 +329,8 @@ mod tests {
         // and the undo says which one and why.
         let big = "x".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
         std::fs::write(dir.join("ch/b.tex"), &big).unwrap();
-        std::fs::write(dir.join("a.tex"), "new new, edited").unwrap();
         let undone = undo(cx, &id, &a.batch, &[]).unwrap();
         assert_eq!(undone.restored.len(), 1);
-        // Later edits it puts the old text over are named, and in history.
-        assert_eq!(undone.changed, ["a.tex"]);
-        assert_eq!(newest(cx, &id, "a.tex"), "new new, edited");
-        assert_eq!(read(&dir, "a.tex"), "old old\r\n");
         assert_eq!(undone.skipped.len(), 1);
         assert_eq!(undone.skipped[0].rel, "ch/b.tex");
         assert!(undone.skipped[0].reason.contains("over 2 MB"));
@@ -524,15 +503,6 @@ mod tests {
                 text: "x unsaved".into()
             }]
         );
-        assert_eq!(read(&dir, "a.tex"), "x on disk");
-        assert!(undone.changed.is_empty());
-        // Unsaved text typed since the replace is named and kept the same way.
-        let later = Some("y unsaved, later".into());
-        super::super::index::overlay(cx, &id, Utf8UnixPath::new("a.tex"), later).unwrap();
-        let undone = undo(cx, &id, &a.batch, &open).unwrap();
-        assert_eq!((undone.edits.len(), undone.skipped.len()), (1, 0));
-        assert_eq!(undone.changed, ["a.tex"]);
-        assert_eq!(newest(cx, &id, "a.tex"), "y unsaved, later");
         assert_eq!(read(&dir, "a.tex"), "x on disk");
         assert!(undo(cx, &id, "b999", &[]).is_err());
     }

@@ -31,7 +31,7 @@ pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Replace batches remembered per project, newest kept.
 pub const MAX_BATCHES: usize = 20;
 
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 2;
 
 const UNAVAILABLE: &str = "the revision is not in history";
 
@@ -48,23 +48,7 @@ struct Entry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Batch {
     at: u64,
-    files: Vec<BatchMember>,
-}
-
-/// One file of a batch as the index keeps it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BatchMember {
-    #[serde(flatten)]
-    file: BatchFile,
-    /// The hash of the text the replace gave it.
-    after: String,
-}
-
-/// One file a replace is about to change.
-pub struct Replaced<'a> {
-    pub rel: &'a str,
-    pub before: &'a [u8],
-    pub after: &'a [u8],
+    files: Vec<BatchFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,28 +353,25 @@ impl Store {
 
     /// Snapshot the prior content of every file a replace will change, as one
     /// batch. Refuses the whole batch when any file cannot be snapshotted.
-    pub fn record_batch(&self, files: &[Replaced]) -> Result<String, String> {
-        for f in files {
-            check_keepable(f.rel, f.before.len())?;
+    pub fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
+        for (rel, bytes) in files {
+            check_keepable(rel, bytes.len())?;
         }
         let _lock = self.lock()?;
         let mut index = self.read_index()?;
         let id = format!("b{}", index.seq + 1);
         let mut members = Vec::new();
-        for f in files {
-            let rev = match self.add(&mut index, f.rel, f.before, Some(&id))? {
+        for (rel, bytes) in files {
+            let rev = match self.add(&mut index, rel, bytes, Some(&id))? {
                 Some((rev, _)) => rev,
-                None => index.files[f.rel]
+                None => index.files[rel]
                     .last()
                     .map(|e| e.rev.clone())
                     .unwrap_or_default(),
             };
-            members.push(BatchMember {
-                file: BatchFile {
-                    rel: Utf8UnixPathBuf::from(f.rel),
-                    rev,
-                },
-                after: hash_bytes(f.after),
+            members.push(BatchFile {
+                rel: Utf8UnixPathBuf::from(rel.as_str()),
+                rev,
             });
         }
         index.batches.insert(
@@ -434,7 +415,7 @@ impl Store {
     }
 
     /// The files of one replace batch; empty for an unknown or evicted batch.
-    pub fn batch_files(&self, batch: &str) -> Vec<BatchMember> {
+    pub fn batch_files(&self, batch: &str) -> Vec<BatchFile> {
         self.read_index()
             .ok()
             .and_then(|i| i.batches.get(batch).map(|b| b.files.clone()))
@@ -473,7 +454,11 @@ pub(crate) fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
     ))
 }
 
-pub fn record_batch(cx: &Core, root_id: &str, files: &[Replaced]) -> Result<String, String> {
+pub fn record_batch(
+    cx: &Core,
+    root_id: &str,
+    files: &[(String, Vec<u8>)],
+) -> Result<String, String> {
     store_of(cx, root_id)?.record_batch(files)
 }
 
@@ -500,17 +485,6 @@ pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Ve
 /// restore is itself undoable: refused when history cannot keep that. Returns
 /// the restored bytes.
 pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
-    swap(cx, root_id, rel, rev).map(|s| s.restored)
-}
-
-/// A restored revision, and what was there before it, now in history.
-struct Swap {
-    restored: Vec<u8>,
-    replaced: Option<Vec<u8>>,
-}
-
-/// `restore`, with what it replaced.
-fn swap(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Swap, String> {
     let store = store_of(cx, root_id)?;
     let abs = super::resolve_write(cx, root_id, rel.as_str())?;
     let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
@@ -520,32 +494,12 @@ fn swap(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Swap,
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
     crate::fs::write_over(cx, root_id, rel.as_str(), current.as_deref(), &bytes, true)?;
-    Ok(Swap {
-        restored: bytes,
-        replaced: current,
-    })
-}
-
-/// `swap` for a file the caller keeps open: its text, unsaved edits included,
-/// goes into history, and the disk is left alone.
-fn swap_open(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Swap, String> {
-    let restored = get(cx, root_id, rel, rev)?;
-    let replaced = crate::index::with(cx, root_id, |l| {
-        let text = l.index.get(rel.as_str()).and_then(|f| f.text);
-        text.map(|t| t.as_bytes().to_vec())
-    })?;
-    if let Some(text) = &replaced {
-        store_of(cx, root_id)?
-            .keep(rel.as_str(), text)
-            .map_err(not_kept)?;
-    }
-    Ok(Swap { restored, replaced })
+    Ok(bytes)
 }
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file that cannot be put back is left as it is and named in `skipped`, and
-/// one put back over later edits is named in `changed`.
+/// file that cannot be put back is left as it is and named in `skipped`.
 pub fn restore_batch(
     cx: &Core,
     root_id: &str,
@@ -559,29 +513,22 @@ pub fn restore_batch(
     let mut done = ReplaceUndone {
         restored: Vec::new(),
         edits: Vec::new(),
-        changed: Vec::new(),
         skipped: Vec::new(),
     };
-    for BatchMember { file: f, after } in files {
+    for f in files {
         let open = keep_open.contains(&f.rel);
-        let swap = if open { swap_open } else { swap };
-        let Swap { restored, replaced } = match swap(cx, root_id, &f.rel, &f.rev) {
-            Ok(swapped) => swapped,
-            Err(reason) => {
-                done.skipped.push(ReplaceSkipped { rel: f.rel, reason });
-                continue;
-            }
-        };
-        if replaced.is_some_and(|text| text != restored && hash_bytes(&text) != after) {
-            done.changed.push(f.rel.clone());
-        }
-        if open {
-            done.edits.push(BufferEdit {
-                text: String::from_utf8_lossy(&restored).into_owned(),
-                rel: f.rel,
-            });
+        let prior = if open {
+            get(cx, root_id, &f.rel, &f.rev)
         } else {
-            done.restored.push(f);
+            restore(cx, root_id, &f.rel, &f.rev)
+        };
+        match prior {
+            Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
+            Ok(bytes) if open => done.edits.push(BufferEdit {
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                rel: f.rel,
+            }),
+            Ok(_) => done.restored.push(f),
         }
     }
     Ok(done)
@@ -602,14 +549,6 @@ mod tests {
         let dir = crate::test_scratch::dir(&format!("history-{}", name));
         let _ = std::fs::remove_dir_all(&dir);
         (Store::at(dir.join("history")), dir)
-    }
-
-    fn replaced<'a>(rel: &'a str, before: &'a [u8]) -> Replaced<'a> {
-        Replaced {
-            rel,
-            before,
-            after: b"new",
-        }
     }
 
     fn entry(rev: u64, hash: &str, at: u64, bytes: u64) -> Entry {
@@ -675,14 +614,14 @@ mod tests {
     fn refuses_to_replace_a_damaged_index() {
         let (s, _) = tmp_store("damaged");
         s.record("a.tex", b"x");
-        std::fs::write(s.index_path(), r#"{"v":3,"seq":"#).unwrap();
+        std::fs::write(s.index_path(), r#"{"v":2,"seq":"#).unwrap();
         assert_eq!(
             s.record("a.tex", b"y").reason,
             Some(RevisionSkipReason::IndexUnreadable)
         );
         assert_eq!(
             std::fs::read_to_string(s.index_path()).unwrap(),
-            r#"{"v":3,"seq":"#
+            r#"{"v":2,"seq":"#
         );
     }
 
@@ -779,13 +718,15 @@ mod tests {
     fn batch_records_prior_content() {
         let (s, _) = tmp_store("batch");
         s.record("a.tex", b"a0");
-        let id = s
-            .record_batch(&[replaced("a.tex", b"a0"), replaced("b.tex", b"b0")])
-            .unwrap();
+        let files = vec![
+            ("a.tex".to_string(), b"a0".to_vec()),
+            ("b.tex".to_string(), b"b0".to_vec()),
+        ];
+        let id = s.record_batch(&files).unwrap();
         let members = s.batch_files(&id);
         assert_eq!(members.len(), 2);
         assert_eq!(
-            members[0].file.rev, "1",
+            members[0].rev, "1",
             "unchanged content reuses the latest revision"
         );
         assert_eq!(s.list("b.tex")[0].batch.as_deref(), Some(id.as_str()));
@@ -794,7 +735,10 @@ mod tests {
     #[test]
     fn batch_refuses_when_any_file_is_ineligible() {
         let (s, _) = tmp_store("batch-refuse");
-        let files = [replaced("a.tex", b"x"), replaced("p.png", b"y")];
+        let files = vec![
+            ("a.tex".to_string(), b"x".to_vec()),
+            ("p.png".to_string(), b"y".to_vec()),
+        ];
         assert!(s.record_batch(&files).is_err());
         assert!(s.list("a.tex").is_empty());
     }
@@ -805,7 +749,7 @@ mod tests {
         let mut ids = Vec::new();
         for n in 0..MAX_BATCHES + 2 {
             ids.push(
-                s.record_batch(&[replaced("a.tex", n.to_string().as_bytes())])
+                s.record_batch(&[("a.tex".to_string(), format!("{}", n).into_bytes())])
                     .unwrap(),
             );
         }
@@ -832,7 +776,9 @@ mod tests {
         let blocker = dir.join("file");
         std::fs::write(&blocker, b"x").unwrap();
         let s = Store::at(blocker.join("history"));
-        let err = s.record_batch(&[replaced("a.tex", b"x")]).unwrap_err();
+        let err = s
+            .record_batch(&[("a.tex".to_string(), b"x".to_vec())])
+            .unwrap_err();
         assert!(
             err.contains(&blocker.join("history").to_string_lossy().to_string()),
             "{err}"
