@@ -1546,7 +1546,7 @@ fn a_hostile_theme_value_refuses_the_export() {
 // ---- in-app article ---------------------------------------------------------
 
 #[test]
-fn the_article_is_the_previews_page_in_a_folder_of_its_own() {
+fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
     let p = project(
         "article-page",
         &format!("{}reader|pdflink|top\n", recorded()),
@@ -1555,9 +1555,15 @@ fn the_article_is_the_previews_page_in_a_folder_of_its_own() {
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     // A preview open in a browser keeps its file.
     let html = std::fs::read_to_string(&preview.path).unwrap();
-    assert!(view.html == html, "the tab and the preview differ");
     assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
-    assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
+    let (before, link) = html.split_once("<p class=\"m-pdf-link\">").unwrap();
+    let (link, after) = link.split_once("</p>").unwrap();
+    assert!(link.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
+    assert!(!view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"));
+    assert!(
+        view.html == format!("{before}{after}"),
+        "the tab differs by more than the link"
+    );
     let base = p.cx.dirs().data().join("article-previews");
     assert_eq!(std::fs::read_dir(base).unwrap().count(), 1);
     assert_eq!(

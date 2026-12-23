@@ -14,7 +14,7 @@
 //!
 //! A widget's page is folded once, however many figures name its folder. The
 //! browser preview is the single-file export, and the app's Article tab shows
-//! the same page ([`article_page`]).
+//! that page without the PDF ([`article_page`]).
 
 pub(crate) mod fold;
 mod reader;
@@ -22,7 +22,7 @@ mod reader;
 use crate::Core;
 use crate::proc::CancelToken;
 use crate::reflow;
-use crate::widgets::{Contents, Widget};
+use crate::widgets::{Contents, PdfLink, Widget};
 
 pub use maleficium_events::BundleProfile;
 
@@ -826,8 +826,9 @@ pub fn preview_bundle(
     scratch_export(cx, root_id, main_rel, PREVIEWS, cancel)
 }
 
-/// The page of the app's Article tab: the page [`preview_bundle`] writes, in a
-/// folder of its own, as the tab and a preview may be built at one time.
+/// The page of the app's Article tab: the page [`preview_bundle`] writes, but
+/// with no PDF link and no PDF, which the app shows beside it. It has a folder
+/// of its own, as the tab and a preview may be built at one time.
 pub fn article_page(
     cx: &Core,
     root_id: &str,
@@ -871,7 +872,7 @@ fn scratch_export(
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("cannot create the preview folder {}: {e}", dir.display()))?;
     let dest = dir.join("index.html");
-    let r = export_bundle(
+    let r = export_with(
         cx,
         root_id,
         main_rel,
@@ -881,6 +882,7 @@ fn scratch_export(
             overwrite: true,
         },
         cancel,
+        kind == PREVIEWS,
     );
     if r.is_err() {
         // necro-allow rust/swallowed-error: best-effort cleanup; a failure leaves the partial run, which the next run clears first
@@ -911,6 +913,19 @@ pub fn export_bundle(
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
     cancel: &CancelToken,
+) -> Result<BundleExported, String> {
+    export_with(cx, root_id, main_rel, dest, cancel, true)
+}
+
+/// [`export_bundle`], with the PDF link the paper asks for only when
+/// `offers_pdf`. A single file without the link carries no PDF.
+fn export_with(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    dest: &BundleDest,
+    cancel: &CancelToken,
+    offers_pdf: bool,
 ) -> Result<BundleExported, String> {
     let root = crate::fs::session_root(cx, root_id)?;
     let out = check_destination(&root, dest)?;
@@ -978,6 +993,11 @@ pub fn export_bundle(
     let front = front_matter(&converted, &stem, &mut plan.warnings);
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
+    let pdf_link = if offers_pdf {
+        reader_flags.pdf_link
+    } else {
+        PdfLink::Off
+    };
     let mount_units = mounts(&list.widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
@@ -1000,7 +1020,7 @@ pub fn export_bundle(
             }
             Contents::Off => reflow::article::ContentsAt::Nowhere,
         },
-        pdf_link: reader_flags.pdf_link,
+        pdf_link,
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
@@ -1022,7 +1042,7 @@ pub fn export_bundle(
             contents: reader_flags.contents,
             measure: reader_flags.measure,
             pdf,
-            pdf_link: reader_flags.pdf_link,
+            pdf_link,
             islands,
             theme_css: &theme_css,
             author_css: &author_css,

@@ -262,15 +262,12 @@
       applyMode();
     }).observe(root, { attributes: true, attributeFilter: [HOST_MODE] });
   // An embedding app (the in-app Article tab) sets the mode itself; only
-  // the parent is heard, and its choice is not stored here. The app shows the
-  // PDF beside the article, and its window's policy stops the PDF link.
+  // the parent is heard, and its choice is not stored here.
   window.addEventListener('message', function (e) {
     var d = e.data;
     if (parent === window || e.source !== parent || !d || d.mfw !== 1) return;
     if (d.type !== 'article-mode' || MODES.indexOf(d.mode) < 0) return;
     toggle.hidden = true;
-    var pdf = document.querySelector('.m-pdf-link');
-    if (pdf) pdf.remove();
     if (d.mode === choice) return;
     choice = d.mode;
     applyMode();
