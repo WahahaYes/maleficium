@@ -123,7 +123,7 @@ const pages = {
       ),
 };
 // A bundle's page of widget `w`, from the bundle's root.
-const pageOf = (w) => (w.folder ? `/${w.folder}/index.html` : `/${w.entry}`);
+const pageOf = (w) => `/${w.folder}/index.html`;
 const host = (root, indexFile) =>
   serve((rel) =>
     pages[rel]
@@ -372,7 +372,7 @@ const inspect = (page) =>
   });
 
 async function reader(label, url, expectCsp, requests = null) {
-  const ctx = await cspContext(browser, { viewport: { width: 900, height: 700 } });
+  const ctx = await cspContext(browser, { viewport: { width: 900, height: 400 } });
   const page = await ctx.newPage();
   await page.goto(url);
   // Lazy mount: give a wrong eager mount time to happen first.
@@ -463,9 +463,9 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(s.posters),
   );
   check(
-    `${label}: each poster carries its alt text, which no caption repeats; fig-plotly gave none`,
+    `${label}: each poster carries its alt text, which no caption repeats; fig-no-alt gave none`,
     s.frames.every((f) =>
-      f.id === 'fig-plotly' ? f.alt === '' : f.alt.trim().length > 0 && !f.caption.includes(f.alt),
+      f.id === 'fig-no-alt' ? f.alt === '' : f.alt.trim().length > 0 && !f.caption.includes(f.alt),
     ),
     JSON.stringify(s.frames.map((f) => [f.alt, f.caption])),
   );
@@ -476,53 +476,6 @@ async function reader(label, url, expectCsp, requests = null) {
       s.frames.every((f) => f.plate.opaque),
     JSON.stringify([s.plateToken, s.frames.map((f) => f.plate.bg)]),
   );
-  // Chart hover tooltip.
-  {
-    const { found, shown, text } = await chartTip(page);
-    check(
-      `${label}: chart hover shows its tooltip`,
-      found && shown,
-      found ? JSON.stringify(text.slice(0, 120)) : 'no chart widget on this page',
-    );
-  }
-  // Plotly hover: its own hover label, drawn into the plot's hover layer.
-  {
-    let found = false;
-    let text = '';
-    for (const fr of page.frames()) {
-      let has = false;
-      try {
-        has = (await fr.locator('#plot .main-svg').count()) > 0;
-      } catch {
-        continue;
-      }
-      if (!has) continue;
-      found = true;
-      try {
-        const plot = fr.locator('#plot .nsewdrag').first();
-        const bb = await plot.boundingBox();
-        if (bb) {
-          for (const fx of [0.15, 0.4, 0.6, 0.85]) {
-            await plot.hover({
-              position: { x: Math.floor(bb.width * fx), y: Math.floor(bb.height * 0.5) },
-              timeout: 5000,
-            });
-            await page.waitForTimeout(250);
-            text = (await fr.locator('#plot .hoverlayer .hovertext').allTextContents()).join(' ');
-            if (text.trim()) break;
-          }
-        }
-      } catch {
-        /* detached mid-hover; text stays empty with the evidence below */
-      }
-      break;
-    }
-    check(
-      `${label}: plotly hover shows its label`,
-      found && text.trim().length > 0,
-      found ? JSON.stringify(text.slice(0, 120)) : 'no plotly widget on this page',
-    );
-  }
   check(`${label}: the page's policy is its profile's`, s.csp === expectCsp, s.csp);
   const broken = await violations(page);
   check(
@@ -535,12 +488,7 @@ async function reader(label, url, expectCsp, requests = null) {
 
 const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
-// The fixture's chart@1 and table@1 run on the kit: a folder mounts kit
-// widgets as srcdoc, so its page's policy carries what they inherit: their
-// media and WebAssembly. A single file has no policy.
-const FOLDER_CSP = constant('FOLDER_READER_POLICY')
-  .replace('font-src', 'media-src data: blob:; font-src')
-  .replace("'unsafe-inline'; style-src", "'unsafe-inline' 'wasm-unsafe-eval'; style-src");
+const FOLDER_CSP = constant('FOLDER_READER_POLICY');
 
 // ---- the three loads ----
 const sH = await reader('single-file over http', `${single.origin}/`, undefined);
@@ -568,7 +516,7 @@ check(
 check(
   'folder over http: only bundle files were requested',
   folder.requests.every(
-    (p) => p === '/' || p === '/favicon.ico' || /^\/(assets|widgets|figures|kit)\//.test(p),
+    (p) => p === '/' || p === '/favicon.ico' || /^\/(widgets|figures)\//.test(p),
   ),
   folder.requests.join(','),
 );
@@ -715,144 +663,55 @@ await fH.ctx.close();
   await ctx.close();
 }
 
-// ---- the model and the chart under input ----
-// The model's snapshot (asked for over the bridge) follows the reader into
-// dark mode and changes as a drag orbits its camera. A sibling frame posting
-// a forged init and a magenta theme to every frame reaches none of them.
-// Hovering the chart's bar fires its mouseover param (a red stroke) and shows
-// the tooltip; leaving hides it. In print each live widget gives its place
-// back to its poster.
+// ---- a widget among others, and in print ----
+// A sibling frame posting a forged theme to every frame reaches none of them:
+// a widget takes its theme from the reader alone. In print each live widget
+// gives its place back to its poster.
 {
   const { ctx, page } = await opened(`${single.origin}/`, {
     colorScheme: 'light',
     viewport: { width: 900, height: 900 },
   });
-  check(
-    'input: the model and the chart reach live',
-    !!(await liveAll(page, ['fig-mesh', 'fig-chart'])),
-  );
-  const mesh = page.locator('figure[data-widget="fig-mesh"]');
-  await mesh.scrollIntoViewIfNeeded();
-  const snap = async () => {
-    const png = await page.evaluate(
-      (id) =>
-        new Promise((done) => {
-          const win = document.querySelector(`figure[data-widget="${id}"] iframe`).contentWindow;
-          const requestId = `r${Math.random()}`;
-          addEventListener('message', (e) => {
-            if (e.source === win && e.data?.requestId === requestId) done(e.data.png);
-          });
-          win.postMessage({ mfw: 1, type: 'snapshot-request', requestId }, '*');
-          setTimeout(() => done(null), 5000);
-        }),
-      'fig-mesh',
-    );
-    const look = await page.evaluate(async (src) => {
-      if (!src) return null;
-      const img = new Image();
-      img.src = src;
-      await img.decode();
-      const c = Object.assign(document.createElement('canvas'), {
-        width: img.width,
-        height: img.height,
-      });
-      const g = c.getContext('2d');
-      g.drawImage(img, 0, 0);
-      const d = g.getImageData(0, 0, c.width, c.height).data;
-      let magenta = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i] > 240 && d[i + 1] < 20 && d[i + 2] > 240) magenta++;
+  check('siblings: every widget is live', !!(await liveAll(page, ids)));
+  const sheet = await (
+    await page.locator('figure[data-widget="fig-above"] iframe').elementHandle()
+  ).contentFrame();
+  // The colour the widget drew, and its theme's.
+  const look = () =>
+    sheet.evaluate(() => {
+      const root = document.documentElement;
+      const drawn = document.querySelector('canvas').getContext('2d').getImageData(5, 5, 1, 1).data;
+      return [
+        root.dataset.theme,
+        getComputedStyle(root).getPropertyValue('--m-color-text'),
+        ...drawn,
+      ].join();
+    });
+  await sheet.evaluate(() => {
+    window.forged = 0;
+    addEventListener('message', (e) => {
+      if (e.source !== parent && e.data?.type === 'theme') window.forged++;
+    });
+  });
+  const before = await look();
+  await page.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.setAttribute('sandbox', 'allow-scripts');
+    f.srcdoc =
+      `<script>
+      for (let i = 0; i < parent.frames.length; i++) {
+        const tokens = { '--m-color-text': '#ff00ff' };
+        parent.frames[i].postMessage({ mfw: 1, type: 'theme', mode: 'dark', tokens }, '*');
       }
-      return { corner: [d[0], d[1], d[2]], magenta };
-    }, png);
-    return { png, ...look };
-  };
-  const light = await snap();
-  for (let i = 0; i < 3 && (await page.getAttribute('body', 'data-theme')) !== 'dark'; i++) {
-    await page.click('.m-mode');
-  }
-  await sleep(500);
-  const dark = await snap();
+    <` + '/script>';
+    document.body.append(f);
+  });
+  const heard = await until(() => sheet.evaluate(() => window.forged), 5000);
+  const after = await look();
   check(
-    'input: dark mode changes the model background',
-    light.corner?.every((v) => v > 200) && dark.corner?.[0] < 60 && dark.corner?.[2] < 60,
-    JSON.stringify([light.corner, dark.corner]),
-  );
-  const box = await mesh.locator('iframe').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2 + 40, { steps: 8 });
-  await page.mouse.up();
-  await sleep(300);
-  const turned = await snap();
-  check('input: dragging orbits the model camera', !!turned.png && turned.png !== dark.png);
-  const reached = await page.evaluate(
-    () =>
-      new Promise((done) => {
-        addEventListener('message', (e) => {
-          if (e.data?.forged >= 0) done(e.data.forged);
-        });
-        const f = document.createElement('iframe');
-        f.setAttribute('sandbox', 'allow-scripts');
-        f.srcdoc =
-          `<script>
-var n = 0, b = new ArrayBuffer(8), bg = { '--m-figure-bg': '#ff00ff' };
-(function all(w) {
-  for (var i = 0; i < w.frames.length; i++) {
-    var t = w.frames[i];
-    if (t === window) continue;
-    t.postMessage({ mfw: 1, type: 'init', protocol: 1, widgetId: 'forged', runtime: 'x@1', alt: 'forged',
-      options: {}, theme: { mode: 'dark', tokens: bg }, sources: { model: { name: 'x', mime: '', sha256: '', bytes: b } } }, '*');
-    t.postMessage({ mfw: 1, type: 'theme', mode: 'dark', tokens: bg }, '*');
-    n++;
-    all(t);
-  }
-})(parent);
-parent.postMessage({ forged: n }, '*');
-<` + '/script>';
-        document.body.append(f);
-        setTimeout(() => done(-1), 5000);
-      }),
-  );
-  await sleep(800);
-  const after = await snap();
-  const targets = page.frames().length - 2;
-  check(
-    "input: a sibling's forged init and theme reach every frame and change nothing",
-    targets >= 2 &&
-      reached === targets &&
-      (await mesh.getAttribute('data-state')) === 'ready' &&
-      after.magenta === 0 &&
-      JSON.stringify(after.corner) === JSON.stringify(turned.corner),
-    JSON.stringify([
-      reached,
-      targets,
-      await mesh.getAttribute('data-state'),
-      after.magenta,
-      after.corner,
-    ]),
-  );
-  const chart = await frameOf(page, () => !!document.querySelector('#chart svg'));
-  const bar = chart.locator('.mark-rect path').first();
-  await page.locator('figure[data-widget="fig-chart"]').scrollIntoViewIfNeeded();
-  await sleep(300);
-  const bb = await bar.boundingBox();
-  const tip = () => chart.locator('#tip').evaluate((t) => (t.hidden ? null : t.textContent));
-  await page.mouse.move(2, 2);
-  const before = await until(async () => (await tip()) === null, 3000);
-  await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2, { steps: 4 });
-  const stroke = () => bar.getAttribute('stroke');
-  check(
-    'input: hovering the bar fires its mouseover param with the SVG renderer',
-    (await until(async () => (await stroke()) === '#cc0000', 5000)) === true,
-    String(await stroke()),
-  );
-  const shown = await until(tip, 5000);
-  await page.mouse.move(2, 2, { steps: 4 });
-  check(
-    'input: the chart tooltip shows only while the pointer is over a bar',
-    before === true && !!shown && (await until(async () => (await tip()) === null, 5000)) === true,
-    JSON.stringify([before, shown, await tip()]),
+    "siblings: a sibling's forged theme arrives and changes nothing",
+    heard === 1 && after === before && before.startsWith('light,'),
+    JSON.stringify([heard, before, after]),
   );
   await page.emulateMedia({ media: 'print' });
   const printed = await page.evaluate(() => {
@@ -864,7 +723,7 @@ parent.postMessage({ forged: n }, '*');
     ]);
   });
   check(
-    'input: print shows every poster and no live view',
+    'print shows every poster and no live view',
     printed.some(([live]) => live) && printed.every(([, poster, frame]) => poster && !frame),
     JSON.stringify(printed),
   );
@@ -1757,8 +1616,8 @@ if (foldersDir) {
   article.server.close();
 }
 
-// ---- a folder's files opened at their own addresses ----
-// A widget may open any of them on a click, as a page of its own.
+// ---- a widget's page opened at its own address ----
+// A widget may open it on a click, as a page of its own.
 {
   const page = await browser.newPage();
   const widgetPage = `${folder.origin}/widgets/demo/index.html`;
@@ -1801,43 +1660,6 @@ if (foldersDir) {
   );
   await page.close();
 }
-{
-  // The chart's second source is a web page that asks its host for /ran.
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
-  const source = Object.values(
-    manifestOf(readFileSync(join(folderDir, 'index.html'), 'utf8')).assets,
-  ).find((a) => a.source === 'data/page.html');
-  const ran = () => folder.requests.filter((p) => p === '/ran').length;
-  await ctx.route(`${folder.origin}/control`, (route) =>
-    route.fulfill({ contentType: 'text/html', body: readFileSync(join(folderDir, source.path)) }),
-  );
-  const page = await ctx.newPage();
-  await page.goto(`${folder.origin}/`);
-  const fig = page.locator('figure[data-widget="fig-demo"]');
-  await fig.scrollIntoViewIfNeeded();
-  await until(async () => (await fig.getAttribute('data-state')) === 'ready');
-  const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
-  // One click in the widget opens `path` as a page of its own.
-  const click = async (path) => {
-    await frame.evaluate((url) => {
-      document.onclick = () => window.open(url);
-    }, `${folder.origin}/${path}`);
-    await frame.locator('p').click();
-  };
-  await click(source.path);
-  await until(() => folder.requests.includes(`/${source.path}`), 5000);
-  await sleep(1000);
-  const asSource = ran();
-  await click('control');
-  await until(() => ran() > asSource, 5000);
-  check(
-    'a web page among the sources does not run when a widget opens it, and would as a web page',
-    folder.requests.includes(`/${source.path}`) && asSource === 0 && ran() === 1,
-    JSON.stringify([source, asSource, ran()]),
-  );
-  await ctx.close();
-}
-
 await browser.close();
 single.server.close();
 folder.server.close();

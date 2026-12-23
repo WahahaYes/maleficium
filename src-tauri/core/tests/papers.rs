@@ -49,15 +49,14 @@ bad-runtime-key.tex: option key `Color' must be a lowercase letter then up to 23
 bad-runtime-comma.tex: character `,' is not allowed in color
 bad-runtime-comma-path.tex: character `,' is not allowed in tex
 bad-runtime-bar.tex: character `|' is not allowed
-bad-interactive-key.tex: `plate' undefined in families
+bad-option.tex: `zoom' undefined in families
 bad-interactive-repeat.tex: options= gives `sheet' twice
 bad-interactive-novalue.tex: option `wide' needs a value: write wide=...
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
 bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
 /// The papers that compile but whose widget list refuses them:
 /// `<paper>: <words>|<words>`, every part in the refusal.
-const REFUSED: &str = r"builtin-option-type.tex: fig-yes|option loop=`yes` is not a boolean
-bad-option.tex: runtime model@1 has no option `zoom`";
+const REFUSED: &str = r"builtin-option-type.tex: fig-yes|option loop=`yes` is not a boolean";
 
 /// The papers that export, by stem.
 const EXPORTS: &str = "main plain runtime builtin-options reader-flags \
@@ -132,8 +131,8 @@ fig-pair-b widgets/bridge fig:pair-b
 demo-bare widgets/demo -
 demo-inline widgets/demo -";
 
-const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
-const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
+const MAIN_IDS: &str = "fig-above fig-below fig-no-alt fig-demo";
+const UNFLOATED: &str = "fig-no-alt fig-demo";
 
 fn table(t: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
     t.lines().map(|l| l.split_once(": ").unwrap())
@@ -431,7 +430,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     }
     let page = std::fs::read_to_string(bundles.join("main/folder/index.html")).unwrap_or_default();
     let alt = page
-        .split_once("<figure id=\"fig-plotly\"")
+        .split_once("<figure id=\"fig-no-alt\"")
         .and_then(|(_, f)| f.split_once("</figure>"))
         .is_some_and(|(f, _)| f.contains(" alt=\"\">"));
     check! {c, "main: a widget without alt= has an empty img alt", alt, ""}
@@ -480,22 +479,16 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let records = paper.map(|p| p.widgets).unwrap_or_default();
     let by_id: HashMap<&str, &Widget> = records.iter().map(|w| (w.id.as_str(), w)).collect();
     check! {c, "the paper's widgets are the document's, in document order", records.iter().map(|w| w.id.as_str()).eq(MAIN_IDS.split_whitespace()), records}
-    let mut runtimes: Vec<&str> = records
-        .iter()
-        .filter_map(|w| w.runtime.as_deref())
-        .collect();
-    runtimes.sort();
-    check! {c, "the paper's runtimes", runtimes == ["chart@1", "model@1", "plotly@1", "table@1", "video@1"], runtimes}
-    check! {c, "the paper's alts are as given, fig-plotly's empty", records.iter().all(|w| w.alt.is_empty() == (w.id == "fig-plotly")), records}
+    check! {c, "the paper's alts are as given, fig-no-alt's empty", records.iter().all(|w| w.alt.is_empty() == (w.id == "fig-no-alt")), records}
     let log = read(&out, "log");
-    check! {c, "a widget without alt= warns", log.contains("widget fig-plotly has no alt="), ""}
+    check! {c, "a widget without alt= warns", log.contains("widget fig-no-alt has no alt="), ""}
     let float = |id: &str| {
         by_id
             .get(id)
             .map(|w| (w.label.as_deref(), w.figure.as_deref()))
     };
-    check! {c, "post-caption float captures label and figure", float("fig-mesh") == Some((Some("fig:mesh"), Some("1"))), float("fig-mesh")}
-    check! {c, "pre-caption float fills its label and figure", float("fig-clip") == Some((Some("fig:clip"), Some("2"))), float("fig-clip")}
+    check! {c, "post-caption float captures label and figure", float("fig-above") == Some((Some("fig:above"), Some("1"))), float("fig-above")}
+    check! {c, "pre-caption float fills its label and figure", float("fig-below") == Some((Some("fig:below"), Some("2"))), float("fig-below")}
     check! {c, "widgets outside a captioned float record no label or figure", UNFLOATED.split_whitespace().all(|id| float(id) == Some((None, None))), text}
 
     let pdf = out.with_extension("pdf");
@@ -506,34 +499,25 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
     let wl = w.map(|l| l.widgets).unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
     let agrees = |x: &Widget| {
+        let folder = |w: &Widget| {
+            w.folder
+                .as_deref()
+                .map(|f| f.trim_end_matches('/').to_string())
+        };
         by_id
             .get(x.id.as_str())
-            .is_some_and(|w| x.kind == w.kind && x.runtime == w.runtime)
+            .is_some_and(|w| x.kind == w.kind && folder(x) == folder(w))
     };
-    check! {c, "widget list agrees with the paper on type and runtime", wl.iter().all(agrees), wl}
+    check! {c, "widget list agrees with the paper on type and folder", wl.iter().all(agrees), wl}
     check! {c, "every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wby: HashMap<&str, &Widget> = wl.iter().map(|x| (x.id.as_str(), x)).collect();
-    let mesh = wby.get("fig-mesh").is_some_and(|m| {
-        m.sources.len() == 1
-            && m.sources[0].role == "model"
-            && m.sources[0].path.as_str() == "models/mesh.glb"
-    });
-    let rows = wby.get("tab-results").is_some_and(|t| {
-        t.options
-            .iter()
-            .any(|o| o.key == "pdfrows" && o.value == "2")
-    });
-    let demo = wby.get("fig-demo").is_some_and(|d| d.sources.is_empty());
-    check! {c, "widget sources and options are typed", mesh && rows && demo, wby}
-    let clip = wby.get("fig-clip");
-    check! {c, "pre-caption widget takes its float's label and figure number", clip.is_some_and(|w| w.label.as_deref() == Some("fig:clip") && w.figure.as_deref() == Some("2")), clip}
+    let below = wby.get("fig-below");
+    check! {c, "pre-caption widget takes its float's label and figure number", below.is_some_and(|w| w.label.as_deref() == Some("fig:below") && w.figure.as_deref() == Some("2")), below}
     check! {c, "widgets outside a float list no label or figure", UNFLOATED.split_whitespace().all(|id| wby.get(id).is_some_and(|w| w.label.is_none() && w.figure.is_none())), wby}
 
     let txt = pdf_text(&pdf);
     check! {c, "no bundle url in the text", !txt.contains("example.org/papers/demo"), txt}
     check! {c, "no interactive mark in the text", !txt.contains("Interactive version"), txt}
-    check! {c, "table keeps the header and two rows", txt.contains("alpha") && txt.contains("beta"), txt}
-    check! {c, "table drops rows past pdfrows", !txt.contains("gamma") && !txt.contains("delta"), txt}
 }
 
 /// reader-flags.tex: the paper records the last value of each flag and the

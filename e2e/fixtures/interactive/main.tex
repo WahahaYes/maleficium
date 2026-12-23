@@ -7,22 +7,19 @@
 % Post-caption placement captures the float's label and number.
 \begin{figure}
 \centering
-\caption{A model.}
-\label{fig:mesh}
-\interactiveruntime[runtime=model@1, poster=figures/mesh.png, height=6cm, id=fig-mesh, alt={Avatar mesh before and after protection}]{models/mesh.glb}
+\caption{A sheet.}
+\label{fig:above}
+\interactive[poster=figures/demo.png, height=8cm, id=fig-above, alt={A sheet under its caption}, options={label=above}]{widgets/shared sheet/}
 \end{figure}
 % Pre-caption placement waits for the float's own label and number.
 \begin{figure}
 \centering
-\interactiveruntime[runtime=video@1, poster=figures/clip.png, height=5cm, id=fig-clip, alt={Session playback}]{media/clip.mp4}
-\caption{A video.}
-\label{fig:clip}
+\interactive[poster=figures/chart.png, height=8cm, id=fig-below, alt={A sheet over its caption}, options={label=below}]{widgets/shared sheet/}
+\caption{Another sheet.}
+\label{fig:below}
 \end{figure}
-\interactiveruntime[runtime=table@1, pdfrows=2, id=tab-results, alt={Full scores for all configurations}]{data/results.csv}
-% reader-run.mjs opens the web page among its sources at its own address.
-\interactiveruntime[runtime=chart@1, poster=figures/chart.png, height=5cm, id=fig-chart, alt={Ablation chart}, sources={data=data/page.html}]{charts/ablation.vl.json}
 % A widget without alt= compiles with a warning and an empty alt.
-\interactiveruntime[runtime=plotly@1, poster=figures/chart.png, height=5cm, id=fig-plotly]{charts/ablation.plotly.json}
+\interactive[poster=figures/chart.png, height=8cm, id=fig-no-alt]{widgets/shared sheet/}
 \interactive[poster=figures/demo.png, height=8cm, id=fig-demo, alt={Live demo widget}]{widgets/demo/}
 \section{Notes}
 A second section, so the reader lists its contents.
