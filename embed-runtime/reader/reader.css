@@ -566,8 +566,8 @@ body.m-reader {
   display: none;
 }
 /* Headings and captions keep the reader's size over the author's. */
-.m-reader :where(main) .ltx_title .ltx_text,
-.m-reader :where(main) .ltx_caption .ltx_text {
+.m-reader :where(main) .ltx_title .ltx_text[style*='font-size'],
+.m-reader :where(main) .ltx_caption .ltx_text[style*='font-size'] {
   font-size: inherit !important;
 }
 /* The TeX and LaTeX logos space their letters alike. */
