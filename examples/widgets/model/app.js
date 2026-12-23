@@ -55,8 +55,9 @@ canvas.addEventListener('keydown', (event) => {
   turns[event.key]();
 });
 for (const button of views) button.addEventListener('click', () => look(button));
-document.getElementById('in').addEventListener('click', () => controls.dollyIn(1.2));
-document.getElementById('out').addEventListener('click', () => controls.dollyOut(1.2));
+// A step nearer or farther: a scale under 1 is a longer step.
+document.getElementById('in').addEventListener('click', () => controls.dollyIn(0.8));
+document.getElementById('out').addEventListener('click', () => controls.dollyOut(0.8));
 controls.addEventListener('change', draw);
 
 new THREE.GLTFLoader().load(document.getElementById('model').href, ({ scene: model }) => {
