@@ -671,6 +671,7 @@ await fH.ctx.close();
 }
 
 // ---- a widget among others, and in print ----
+// A real click at a point of the page reaches the live widget drawn there.
 // A sibling frame posting a forged theme to every frame reaches none of them:
 // a widget takes its theme from the reader alone. In print each live widget
 // gives its place back to its poster.
@@ -683,6 +684,12 @@ await fH.ctx.close();
   const sheet = await (
     await page.locator('figure[data-widget="fig-above"] iframe').elementHandle()
   ).contentFrame();
+  const mark = sheet.locator('#mark');
+  await mark.scrollIntoViewIfNeeded();
+  const box = await mark.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const clicked = await until(async () => (await mark.textContent()) === 'A clicked', 5000);
+  check('a mouse click on a live widget reaches it', !!clicked, await mark.textContent());
   // The colour the widget drew, and its theme's.
   const look = () =>
     sheet.evaluate(() => {
