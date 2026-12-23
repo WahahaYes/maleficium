@@ -2,18 +2,12 @@ use tauri::Manager;
 
 mod article;
 mod commands;
-mod offline;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> tauri::Result<()> {
-    let mut context = tauri::generate_context!();
-    offline::dead_proxy(context.config_mut())?;
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        // A plugin's init script reaches a window from the config only when
-        // the plugin is registered here, before the window exists.
-        .plugin(offline::no_webrtc())
         // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
         // to them.
         .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
@@ -27,7 +21,7 @@ pub fn run() -> tauri::Result<()> {
             commands::api::blob,
             commands::api::subscribe
         ])
-        .build(context)?
+        .build(tauri::generate_context!())?
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event
                 && let Some(cx) = app.try_state::<maleficium_core::Core>()

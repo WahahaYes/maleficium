@@ -12,16 +12,16 @@
 // request beyond the bundle's own files, and the sandbox controls: an
 // unsandboxed and an allow-same-origin frame read their parent (red), a frame
 // with the widget sandbox does not. A widget reaches the network from both
-// exports and not from the Article tab's page (--article), and a folder's
-// widget page opened at its own address runs with no origin.
+// exports, and a folder's widget page opened at its own address runs with no
+// origin.
 //
-//   node e2e/reader-run.mjs --single <file.html> --folder <dir> --article <file.html> [--browser chromium|firefox|webkit]
+//   node e2e/reader-run.mjs --single <file.html> --folder <dir> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the bundles (tests/papers.rs) and calls this with them. Needs a
 // browser for playwright-core (npx playwright-core install firefox chromium webkit).
 //
 // With --folders it reads the folders paper's exports in dark mode, the folder
-// one from file:// too, and its Article tab page (see "folder widgets").
+// one from file:// too (see "folder widgets").
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
@@ -31,11 +31,10 @@ import { arg, check, cspContext, finish, launch, sleep, until, violations } from
 const singleFile = arg('--single');
 const folderDir = arg('--folder');
 const foldersDir = arg('--folders');
-const articleFile = arg('--article');
-const browser = await launch(
-  'e2e/reader-run.mjs --single <file.html> --folder <dir> --article <file.html>',
-  ['--single', '--folder', '--article'],
-);
+const browser = await launch('e2e/reader-run.mjs --single <file.html> --folder <dir>', [
+  '--single',
+  '--folder',
+]);
 
 const MIME = {
   '.html': 'text/html',
@@ -47,7 +46,7 @@ const MIME = {
 };
 
 // The sandbox of a page framed over a widget, before its own two, and of every
-// widget's frame in an export.
+// widget's frame.
 const SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
 const WIDGET_SANDBOX = `${SANDBOX} allow-pointer-lock`;
@@ -107,19 +106,6 @@ const host = (root, indexFile) =>
     pages[rel]
       ? { type: 'text/html', body: pages[rel](readFileSync(indexFile, 'utf8')) }
       : fileIn(root, rel),
-  );
-
-// An Article tab page, at /article.html in the frame ArticleView gives it.
-const articleHost = (file) =>
-  serve((path) =>
-    path === '/'
-      ? {
-          type: 'text/html',
-          body: '<!doctype html><iframe sandbox="allow-scripts" src="/article.html" style="width:900px;height:900px"></iframe>',
-        }
-      : path === '/article.html'
-        ? { type: 'text/html', body: readFileSync(file, 'utf8') }
-        : null,
   );
 
 const singleHtml = readFileSync(singleFile, 'utf8');
@@ -1057,85 +1043,16 @@ if (foldersDir) {
     await open(frames.one, PLAYER);
     await frames.one.evaluate((to) => void (location.href = to), PLAYER);
     check(`folders ${label}: a page goes with the widget that opened it`, await gone());
-    await frames.two.evaluate(() =>
-      parent.postMessage({ mfw: 1, type: 'blocked', address: 'https://x.example/' }, '*'),
-    );
-    await sleep(200);
-    check(
-      `folders ${label}: an exported page says nothing of blocked addresses`,
-      (await page.locator('.m-widget-note').count()) === 0,
-    );
     await ctx.close();
   }
   for (const site of sites) site.server.close();
-
-  // The Article tab: nothing loads, and the figure says what would.
-  const tab = await articleHost(join(foldersDir, 'article.html'));
-  const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
-  const arrived = [];
-  await ctx.route(/^https:/, (route) => {
-    arrived.push(route.request().url());
-    return route.fulfill({ body: '' });
-  });
-  const page = await ctx.newPage();
-  await page.goto(`${tab.origin}/`);
-  const reader = await until(() =>
-    frameOf(page, () => !!document.querySelector('figure[data-widget]')),
-  );
-  await widgetFrame(reader, 'fixed');
-  const one = await widgetFrame(reader, 'one');
-  const states = [await open(one, PLAYER), await open(one, 'https://other.example/')];
-  // Only an address on the network has a host to name.
-  await (
-    await widgetFrame(reader, 'two')
-  ).evaluate(() =>
-    parent.postMessage({ mfw: 1, type: 'blocked', address: 'chrome-extension://x/y.js' }, '*'),
-  );
-  const notes = () =>
-    reader.evaluate(() =>
-      Object.fromEntries(
-        [...document.querySelectorAll('figure[data-widget]')].map((f) => [
-          f.dataset.widget,
-          [...f.querySelectorAll('.m-widget-note')].map((n) => n.textContent),
-        ]),
-      ),
-    );
-  const line = (host) => [`Loads from ${host}. It works in the exported page.`];
-  const want = {
-    one: line('player.example'),
-    two: [],
-    fixed: line('cdn.example.org:8443'),
-    tall: [],
-  };
-  const said = await until(async () => {
-    const n = await notes();
-    return JSON.stringify(n) === JSON.stringify(want) ? n : null;
-  }, 5000);
-  check(
-    'folders Article tab: a blocked script and a refused page each leave one line naming the host',
-    !!said &&
-      states.join() === 'refused,refused' &&
-      arrived.length === 0 &&
-      (await one.evaluate(() => document.getElementById('label').textContent)) === LABELS.one,
-    JSON.stringify([await notes(), states, arrived]),
-  );
-  const wasm = await one.evaluate(() =>
-    WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => 'ran', String),
-  );
-  check('folders Article tab: a widget runs WebAssembly', wasm === 'ran', wasm);
-  await ctx.close();
-  tab.server.close();
 }
 
-// ---- the network: open in an export, shut in the Article tab ----
+// ---- the network ----
 // A widget tries fetch, an image, a script and then its own location against
-// an https address the route below answers. All of them arrive from both
-// exports. From the Article tab's page none does, whichever widget tries: its
-// page is loaded from its own address in a sandbox="allow-scripts" frame, as
-// ArticleView does.
+// an https address the route below answers. All of them arrive.
 {
   const OUT = 'https://out.example';
-  const article = await articleHost(articleFile);
   // What the page heard back from each try but the last, which unloads it.
   const tryAll = (out) => {
     const heard = (el, src) =>
@@ -1167,10 +1084,9 @@ if (foldersDir) {
     '/script': ['text/javascript', ''],
     '/location': ['text/html', '<!doctype html>'],
   };
-  for (const [label, url, tried, open] of [
-    ['single-file', `${single.origin}/`, ['fig-demo'], true],
-    ['folder', `${folder.origin}/`, ['fig-demo'], true],
-    ['Article tab', `${article.origin}/`, ids, false],
+  for (const [label, origin] of [
+    ['single-file', single.origin],
+    ['folder', folder.origin],
   ]) {
     const ctx = await browser.newContext({ viewport: { width: 1000, height: 900 } });
     const arrived = [];
@@ -1185,29 +1101,22 @@ if (foldersDir) {
       });
     });
     const page = await ctx.newPage();
-    await page.goto(url);
-    const reader = await until(() =>
-      frameOf(page, () => !!document.querySelector('figure[data-widget]')),
+    await page.goto(`${origin}/`);
+    const fig = page.locator('figure[data-widget="fig-demo"]');
+    await fig.scrollIntoViewIfNeeded();
+    const ready = await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+    const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+    const said = await frame.evaluate(tryAll, OUT);
+    await until(() => arrived.includes('/location'), 10_000);
+    check(
+      `${label}: a widget reaches the network four ways`,
+      !!ready &&
+        said.every((s) => s === 'loaded') &&
+        arrived.sort().join() === Object.keys(answers).sort().join(),
+      JSON.stringify([ready, said, arrived]),
     );
-    for (const id of tried) {
-      const fig = reader.locator(`figure[data-widget="${id}"]`);
-      await fig.scrollIntoViewIfNeeded();
-      const ready = await until(async () => (await fig.getAttribute('data-state')) === 'ready');
-      const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
-      const said = await frame.evaluate(tryAll, OUT);
-      if (open) await until(() => arrived.includes('/location'), 10_000);
-      else await sleep(1000);
-      check(
-        `${label}: ${id} runs, and ${open ? 'reaches' : 'cannot reach'} the network four ways`,
-        !!ready &&
-          said.every((s) => s === (open ? 'loaded' : 'blocked')) &&
-          arrived.sort().join() === (open ? Object.keys(answers).sort().join() : ''),
-        JSON.stringify([ready, said, arrived]),
-      );
-    }
     await ctx.close();
   }
-  article.server.close();
 }
 
 // ---- a widget that saves a file ----
@@ -1303,12 +1212,10 @@ for (const [label, origin] of [
 }
 
 // ---- the whole screen and the pointer ----
-// On a click a widget of an export fills the screen, and its figure has its
-// height back after; a click also gives it the pointer. In the Article tab
-// neither works. What the browser gives no plain page here is left out:
-// WebKit's pointer needs a window with focus.
+// On a click a widget fills the screen, and its figure has its height back
+// after; a click also gives it the pointer. What the browser gives no plain
+// page here is left out: WebKit's pointer needs a window with focus.
 {
-  const article = await articleHost(articleFile);
   const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
   const page = await ctx.newPage();
   // Whether a click in `frame` got it; the drawing fills its frame.
@@ -1342,22 +1249,18 @@ for (const [label, origin] of [
       );
       continue;
     }
-    for (const [label, url, want] of [
-      ['single-file', `${single.origin}/`, true],
-      ['folder', `${folder.origin}/`, true],
-      ['Article tab', `${article.origin}/`, false],
+    for (const [label, origin] of [
+      ['single-file', single.origin],
+      ['folder', folder.origin],
     ]) {
-      await page.goto(url);
-      const reader = await until(() =>
-        frameOf(page, () => !!document.querySelector('figure[data-widget]')),
-      );
-      const fig = reader.locator('figure[data-widget="fig-demo"]');
+      await page.goto(`${origin}/`);
+      const fig = page.locator('figure[data-widget="fig-demo"]');
       await fig.scrollIntoViewIfNeeded();
       await until(async () => (await fig.getAttribute('data-state')) === 'ready');
       const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
       const height = () => fig.locator('.frame').evaluate((f) => f.offsetHeight);
       const before = await height();
-      await reader.evaluate(() => {
+      await page.evaluate(() => {
         window.__tallest = 0;
         addEventListener('message', (e) => {
           if (e.data?.type === 'size') window.__tallest = Math.max(window.__tallest, e.data.height);
@@ -1367,21 +1270,20 @@ for (const [label, origin] of [
       let after = before;
       if (got && what === 'fullscreen') {
         // The reader has heard how tall the widget is on the whole screen.
-        await until(() => reader.evaluate((h) => window.__tallest > h, before), 5000);
+        await until(() => page.evaluate((h) => window.__tallest > h, before), 5000);
         await frame.evaluate(() => document.exitFullscreen());
         await until(() => frame.evaluate(() => !document.fullscreenElement), 5000);
         await until(async () => (await height()) <= before, 5000);
         after = await height();
       }
       check(
-        `${label}: a widget ${want ? 'gets' : 'does not get'} ${what}`,
-        got === want && after <= before,
+        `${label}: a widget gets ${what}`,
+        got && after <= before,
         JSON.stringify([got, before, after]),
       );
     }
   }
   await ctx.close();
-  article.server.close();
 }
 
 // ---- a widget's page opened at its own address ----

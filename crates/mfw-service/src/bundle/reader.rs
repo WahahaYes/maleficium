@@ -64,24 +64,11 @@ pub(super) struct Reader<'a> {
     /// The widgets' documents, as the `<script type="application/json">`
     /// island a single file's page reads; empty in a folder.
     pub islands: &'a str,
-    /// The page of the app's Article tab, which takes the offline policy.
-    pub article_tab: bool,
     /// The CSS of the paper's theme ([`crate::theme::Theme::css`]).
     pub theme_css: &'a str,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
     pub author_css: &'a str,
-}
-
-/// The reader page's policy. A `blob:` widget inherits it, so a single file has
-/// none and the Article tab's is offline. A folder's widgets are documents of
-/// their own.
-fn policy(folder: bool, article_tab: bool) -> Option<&'static str> {
-    if article_tab {
-        Some(fold::ARTICLE_TAB_POLICY)
-    } else {
-        folder.then_some(fold::FOLDER_READER_POLICY)
-    }
 }
 
 /// The download link paragraph: the PDF inline as a `data:` url in a single
@@ -101,7 +88,9 @@ fn pdf_link(pdf: Option<&[u8]>) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
-    let policy = policy(folder, r.article_tab).map(fold::meta_csp);
+    // A single file's `blob:` widgets would inherit a policy, so it has none. A
+    // folder's widgets are documents of their own.
+    let policy = folder.then(|| fold::meta_csp(fold::FOLDER_READER_POLICY));
     let mut page = format!(
         "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
         fold::attr(&r.head.language),
@@ -137,10 +126,6 @@ pub(super) fn render(r: &Reader) -> String {
     }
     if r.measure != Measure::default() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
-    }
-    // There the reader refuses what needs the network, and says so.
-    if r.article_tab {
-        page.push_str(" data-offline");
     }
     page.push_str("><main>");
     page.push_str("<noscript><p class=\"note\">Scripts are off, so the interactive figures do not run.</p></noscript>");
@@ -218,7 +203,6 @@ mod tests {
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             pdf_link,
             islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
-            article_tab: false,
             theme_css: &theme.css().unwrap(),
             author_css,
         })
@@ -275,7 +259,6 @@ mod tests {
                     pdf: (!folder).then_some(b"%PDF"),
                     pdf_link: PdfLink::Off,
                     islands: "",
-                    article_tab: false,
                     theme_css: "",
                     author_css: "",
                 });
@@ -321,9 +304,7 @@ mod tests {
         for folder in [false, true] {
             let h = page(folder);
             assert_eq!(h.matches(tokens).count(), 1);
-            assert!(h.contains(
-                "f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');"
-            ));
+            assert!(h.contains("f.setAttribute('sandbox', SANDBOX + ' allow-pointer-lock');"));
         }
         let h = page(false);
         let (markup, _) = h.split_once("<script>").unwrap();
@@ -450,18 +431,6 @@ mod tests {
         assert!(folder.contains("frame-src 'self' https: data: blob:;"));
         // A single file's inherit the page's, so it has none.
         assert!(!page(false).contains("http-equiv"));
-        // The Article tab's is the offline one in either profile: no host, and
-        // no frame but the page's own.
-        for folder in [false, true] {
-            assert_eq!(policy(folder, true), Some(fold::ARTICLE_TAB_POLICY));
-        }
-        assert!(
-            ["http:", "https:", "ws", "'self'", "*"]
-                .iter()
-                .all(|open| !fold::ARTICLE_TAB_POLICY.contains(open)),
-            "{}",
-            fold::ARTICLE_TAB_POLICY
-        );
     }
 
     #[test]
