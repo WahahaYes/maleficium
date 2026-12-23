@@ -252,12 +252,16 @@ const proofsOf = (page) =>
       const figure = page.locator(`[id="${id}"]`);
       await figure.scrollIntoViewIfNeeded();
       const frame = await (await figure.locator('iframe').elementHandle()).contentFrame();
-      const ok = await until(() => frame.evaluate(isDrawn).catch(() => false), 15_000);
-      const own = await frame.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      let state = [];
+      const ok = await until(async () => {
+        const own = await frame.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        state = [await frame.evaluate(isDrawn).catch(() => false), own];
+        return state[0] && own === background;
+      }, 15_000);
       check(
         `${id} draws in ${colorScheme} mode on the page's background`,
-        ok && own === background,
-        JSON.stringify([ok, own, background]),
+        ok,
+        JSON.stringify([...state, background]),
       );
     }
     check(
