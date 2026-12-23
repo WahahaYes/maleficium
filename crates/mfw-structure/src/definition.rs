@@ -2,7 +2,7 @@
 //! (a label key, a citation key, a macro, an input target), and where that
 //! is defined, with a one-line summary for hover.
 
-use maleficium_structure::patterns;
+use crate::patterns;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -137,7 +137,7 @@ fn line_of(text: &str, line: u32) -> &str {
 }
 
 /// `Author — Title (year)` from the entry starting at `line` of a bib text.
-pub fn bib_summary(text: &str, line: u32) -> String {
+fn bib_summary(text: &str, line: u32) -> String {
     let start = text
         .split_inclusive('\n')
         .take(line.saturating_sub(1) as usize)

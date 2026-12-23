@@ -12,6 +12,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::graph::Document;
+use crate::text::line_starts;
 use crate::{ProjectIndex, Source};
 
 /// What to search for.
@@ -74,7 +75,7 @@ pub struct SearchResult {
 }
 
 /// Longest preview line kept, in bytes.
-pub const PREVIEW_MAX: usize = 240;
+pub(crate) const PREVIEW_MAX: usize = 240;
 
 /// Compile a query into a regex.
 pub fn compile(q: &Query) -> Result<Regex, String> {
@@ -117,17 +118,10 @@ fn utf16_len(s: &str) -> u32 {
     u32::try_from(s.encode_utf16().count()).unwrap_or(u32::MAX)
 }
 
-/// Line starts (byte offsets) of `text`.
-pub fn line_starts(text: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-        .collect()
-}
-
 /// Where a match sits on its start line: 1-based line, UTF-16 column and
 /// length, the line (without newline or CR), and the match's byte range
 /// within that line (clipped at the line end).
-pub fn hit_parts<'a>(
+pub(crate) fn hit_parts<'a>(
     text: &'a str,
     starts: &[usize],
     (s, e): (usize, usize),
@@ -156,7 +150,7 @@ pub fn hit_parts<'a>(
 
 /// The byte range of `line` a preview shows: all of it, or on a long line at
 /// most `PREVIEW_MAX` bytes around the match that starts at `ms`.
-pub fn preview_range(line: &str, ms: usize) -> (usize, usize) {
+pub(crate) fn preview_range(line: &str, ms: usize) -> (usize, usize) {
     if line.len() <= PREVIEW_MAX {
         return (0, line.len());
     }
@@ -177,7 +171,7 @@ fn hit_at(text: &str, starts: &[usize], m: (usize, usize)) -> Hit {
 }
 
 /// Paths in search order: the main file's document first, then the rest.
-pub fn ordered<'a>(index: &'a ProjectIndex, main: Option<&str>) -> Vec<&'a str> {
+pub(crate) fn ordered<'a>(index: &'a ProjectIndex, main: Option<&str>) -> Vec<&'a str> {
     let mut out: Vec<&str> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     if let Some(main) = main {
@@ -265,7 +259,7 @@ pub struct FileMatch {
 /// in order (case-insensitive). Consecutive runs, starts of path segments
 /// and words, and matches in the file name score higher; longer paths score
 /// slightly lower. `None` when the query does not match.
-pub fn fuzzy_score(query: &str, rel: &str) -> Option<(i32, Vec<u32>)> {
+fn fuzzy_score(query: &str, rel: &str) -> Option<(i32, Vec<u32>)> {
     let q: Vec<char> = query
         .chars()
         .filter(|c| !c.is_whitespace())

@@ -3,7 +3,8 @@
 
 use crate::Core;
 use crate::compile::JobOutcome;
-use maleficium_events::{Actor, CompileLine};
+use maleficium_events::Actor;
+use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};

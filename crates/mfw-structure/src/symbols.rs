@@ -46,7 +46,7 @@ pub struct MacroAt {
 }
 
 /// Longest macro body kept, in bytes.
-pub const MACRO_BODY_MAX: usize = 400;
+pub(crate) const MACRO_BODY_MAX: usize = 400;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Symbols {
@@ -264,7 +264,7 @@ fn macro_rest(text: &str, command: &str, i: usize) -> Option<(Option<u8>, String
 }
 
 /// Entry keys of a `.bib` text (`@comment`, `@string`, `@preamble` skipped).
-pub fn bib_keys(text: &str) -> Vec<KeyAt> {
+pub(crate) fn bib_keys(text: &str) -> Vec<KeyAt> {
     let lines = Lines::new(text);
     patterns::BIB_ENTRY_HEAD
         .captures_iter(text)

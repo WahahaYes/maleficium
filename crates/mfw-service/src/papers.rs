@@ -2,7 +2,7 @@
 
 use crate::Core;
 use crate::widgets::{LostPoster, Paper, PosterLoss, Widget};
-use maleficium_structure::Severity;
+use mfw_structure::Severity;
 
 /// What the export would refuse, or the compile warns of, about one widget.
 #[derive(Debug, Clone, PartialEq, Eq)]

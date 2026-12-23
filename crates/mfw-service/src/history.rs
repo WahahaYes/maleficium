@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::replace::{ReplaceSkipped, ReplaceUndone};
 use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
-use maleficium_index::replace::BufferEdit;
+use mfw_structure::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
@@ -143,7 +143,7 @@ fn evict(index: &mut Index) {
 
 /// Why a path cannot be snapshotted, if it cannot.
 fn ineligible(rel: &str, len: u64) -> Option<RevisionSkipReason> {
-    if !maleficium_structure::is_text_path(rel) {
+    if !mfw_structure::is_text_path(rel) {
         return Some(RevisionSkipReason::NotText);
     }
     if len > SNAPSHOT_MAX_FILE_BYTES {

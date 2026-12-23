@@ -11,7 +11,7 @@ use crate::patterns;
 use crate::text::{Lines, base_name, strip_comments};
 
 /// Rows past this cap are counted in `Outline::truncated`, not returned.
-pub const MAX_OUTLINE_ENTRIES: usize = 1000;
+const MAX_OUTLINE_ENTRIES: usize = 1000;
 
 /// What a row IS: a sectioning command, or a marker riding the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

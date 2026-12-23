@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use maleficium_index::{Disk, FileView, ProjectIndex, Unindexed};
+use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
 
 /// Files larger than this are listed without text.
 pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -79,7 +79,7 @@ impl Live {
     /// Read one file into the index.
     fn load(&mut self, root: &Path, rel: &str, meta: &std::fs::Metadata) {
         let bytes = meta.len();
-        let disk = if !maleficium_structure::is_text_path(rel) {
+        let disk = if !mfw_structure::is_text_path(rel) {
             Disk::Listed {
                 bytes,
                 reason: Unindexed::NotText,

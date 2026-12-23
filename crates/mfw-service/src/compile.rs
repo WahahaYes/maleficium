@@ -16,11 +16,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use maleficium_structure::{
-    CompilePhase, Diagnostic, FetchOutcome, Finding, LineSignal, MissingDependency, MissingReason,
+use mfw_structure::{
+    CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
+    MissingDependency, MissingReason,
 };
 
-use maleficium_events::{Actor, CompileFailure, CompileLine};
+use maleficium_events::{Actor, CompileFailure};
 
 use super::engine;
 use crate::bundle::{BundleExported, Export};
@@ -467,7 +468,7 @@ pub fn failure_text(c: &engine::Compiled) -> String {
     let tail = c
         .lines
         .iter()
-        .filter(|l| l.stream == maleficium_events::CompileStream::Stderr)
+        .filter(|l| l.stream == CompileStream::Stderr)
         .map(|l| l.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
@@ -481,7 +482,7 @@ pub fn failure_text(c: &engine::Compiled) -> String {
 /// A status line of the compile's own (not the engine's).
 fn status(text: String) -> CompileLine {
     CompileLine {
-        stream: maleficium_events::CompileStream::Status,
+        stream: CompileStream::Status,
         text,
         signal: None,
     }
@@ -955,8 +956,8 @@ mod tests {
     fn failed(missing: Option<MissingDependency>) -> engine::Compiled {
         engine::Compiled {
             status: JobStatus::Failed,
-            lines: vec![maleficium_events::CompileLine {
-                stream: maleficium_events::CompileStream::Stderr,
+            lines: vec![CompileLine {
+                stream: CompileStream::Stderr,
                 text: String::from("error: No such file or directory (os error 2)"),
                 signal: None,
             }],
@@ -1013,7 +1014,7 @@ mod tests {
             "note: Running TeX ...",
             "plain text with no signal",
         ] {
-            p.note(maleficium_structure::line_signal(line).as_ref());
+            p.note(mfw_structure::line_signal(line).as_ref());
         }
         assert_eq!(p.phase, Some(CompilePhase::Tex));
         assert_eq!((p.fetched, p.fetch_failed), (2, 1));
@@ -1179,11 +1180,11 @@ mod tests {
         let bare = r#"{"compile": []}"#;
         let runs = [&old, fails, &misread, bare, &current, fails, bare];
         let id = scripted(cx, "misread", &runs.join("\n"));
-        let error = |line: u32, message: &str| maleficium_structure::Diagnostic {
+        let error = |line: u32, message: &str| mfw_structure::Diagnostic {
             path: Some("main.tex".into()),
             line,
             message: message.into(),
-            severity: maleficium_structure::Severity::Error,
+            severity: mfw_structure::Severity::Error,
             external: false,
         };
         let failed = [error(3, "Undefined control sequence")];
