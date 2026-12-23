@@ -5,7 +5,7 @@
   if (self.origin !== 'null') {
     try {
       document.write(
-        '<body style="margin:0"><iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock" allowfullscreen style="border:0;width:100%;height:100vh"></iframe><plaintext style="display:none">',
+        '<body style="margin:0"><iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock" style="border:0;width:100%;height:100vh"></iframe><plaintext style="display:none">',
       );
       document.querySelector('iframe').src = location.href;
     } catch (e) {

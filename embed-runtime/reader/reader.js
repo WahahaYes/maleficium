@@ -4,8 +4,8 @@
 /** @typedef {import('../schemas/types').ColorMode} ColorMode */
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} ThemeIsland */
 /** A mounted widget's frame. `over`: the page framed over it.
- *  @typedef {{id: string, fig: Element, el: HTMLIFrameElement, win: Window,
- *    over?: HTMLIFrameElement | null, height?: number, sizing?: boolean, applied?: number}} Frame */
+ *  @typedef {{id: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,
+ *    height?: number, sizing?: boolean, applied?: number}} Frame */
 (function () {
   'use strict';
   var FOLDER = __FOLDER__;
@@ -234,8 +234,6 @@
   /** @param {Frame} rec @param {unknown} h */
   function size(rec, h) {
     if (typeof h !== 'number' || !isFinite(h) || h < 0) return;
-    // The height of a widget that fills the screen says nothing of its figure.
-    if (document.fullscreenElement === rec.el) return;
     rec.height = h;
     if (!rec.fig.classList.contains('live')) {
       rec.fig.classList.add('live');
@@ -425,17 +423,16 @@
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
-    // The whole screen and the pointer are the browser's to give, on a click
-    // or a key and until Escape. The Article tab gives neither.
+    // The pointer is the browser's to give, on a click and until Escape. The
+    // Article tab does not give it.
     f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');
-    if (!offline) f.setAttribute('allowfullscreen', '');
     f.setAttribute('title', w.alt || w.id);
     f.setAttribute('referrerpolicy', 'no-referrer');
     f.src = page + (w.fragment ? '#' + w.fragment : '');
     frame.appendChild(f);
     if (!f.contentWindow) return;
     /** @type {Frame} */
-    var rec = { id: w.id, fig: fig, el: f, win: f.contentWindow };
+    var rec = { id: w.id, fig: fig, win: f.contentWindow };
     frames.push(rec);
     // A widget that leaves its page takes the page framed over it along.
     var loads = 0;
