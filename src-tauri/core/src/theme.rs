@@ -1,11 +1,10 @@
-//! The paper's theme: the token values the reader page, its chrome and the
-//! widgets all take, from one record. `maleficium-interactive.sty` defines
-//! the token set with the house values, follows the document's page colour
-//! and fonts, and writes the result into the `<jobname>.mfw` sidecar as
-//! `theme|<mode>|<token>|<value>` lines ([`Lines`] reads them). The
-//! exporter renders the page's CSS from it ([`Theme::css`]) and gives the
-//! page the token set ([`Theme::json`]). The reader sends each widget the
-//! values the page computes for its colours and fonts, in a `theme`
+//! The paper's theme: the token values the reader page and its chrome
+//! take, from one record. `maleficium-interactive.sty` defines the token set
+//! with the house values, follows the document's page colour and fonts, and
+//! writes the result into the `<jobname>.mfw` sidecar as
+//! `theme|<mode>|<token>|<value>` lines ([`Lines`] reads them). The exporter
+//! renders the page's CSS from it ([`Theme::css`]). The reader sends each
+//! widget the values the page computes for [`widget_tokens`], in a `theme`
 //! message. A paper without the package has no record and reads in
 //! [`Theme::house`].
 //!
@@ -14,7 +13,6 @@
 //! read, and again when CSS is written. Names outside [`TOKENS`] are
 //! refused.
 
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// One token of the set: its name, the house light value, and the house
@@ -69,6 +67,7 @@ pub const TOKENS: &[Token] = &[
     shared("--m-space-5", "2.5rem"),
     shared("--m-space-6", "4rem"),
     shared("--m-radius", "6px"),
+    shared("--m-paper", "#FFFFFF"),
     moded("--m-color-bg", "#FBFAF7", "#16181D"),
     moded("--m-color-surface", "#F1EFE9", "#1F2229"),
     moded("--m-color-text", "#1E1B24", "#DFE1E6"),
@@ -88,30 +87,24 @@ pub const TOKENS: &[Token] = &[
         "0 2px 8px rgba(30, 27, 36, 0.16)",
         "0 2px 10px rgba(0, 0, 0, 0.5)",
     ),
-    moded("--m-figure-bg", "#FFFFFF", "#1C1F25"),
-    moded("--m-figure-surface", "#F0F0F0", "#2A2C32"),
-    moded("--m-figure-ink", "#1E1B24", "#DFE1E6"),
-    moded("--m-figure-accent", "#5B2A86", "#B79AD4"),
-    moded("--m-cat-1", "#2A78D6", "#3987E5"),
-    moded("--m-cat-2", "#EB6834", "#D95926"),
-    moded("--m-cat-3", "#1BAF7A", "#199E70"),
-    moded("--m-cat-4", "#EDA100", "#C98500"),
-    moded("--m-cat-5", "#E87BA4", "#D55181"),
-    moded("--m-cat-6", "#008300", "#008300"),
-    moded("--m-cat-7", "#4A3AA7", "#9085E9"),
-    moded("--m-cat-8", "#E34948", "#E66767"),
-    moded("--m-seq-1", "#CDE2FB", "#0D366B"),
-    moded("--m-seq-2", "#86B6EF", "#1C5CAB"),
-    moded("--m-seq-3", "#3987E5", "#3987E5"),
-    moded("--m-seq-4", "#1C5CAB", "#86B6EF"),
-    moded("--m-seq-5", "#0D366B", "#CDE2FB"),
-    moded("--m-div-low", "#256ABF", "#3987E5"),
-    moded("--m-div-mid", "#F0EFEC", "#383835"),
-    moded("--m-div-high", "#E34948", "#E66767"),
 ];
 
 fn token(name: &str) -> Option<&'static Token> {
     TOKENS.iter().find(|t| t.name == name)
+}
+
+/// The tokens a widget gets: the colours, the fonts, the base size and the
+/// corner radius.
+pub fn widget_tokens() -> Vec<&'static str> {
+    TOKENS
+        .iter()
+        .map(|t| t.name)
+        .filter(|n| {
+            n.starts_with("--m-color-")
+                || n.starts_with("--m-font-")
+                || matches!(*n, "--m-size-base" | "--m-radius")
+        })
+        .collect()
 }
 
 /// Whether `v` cannot break out of its declaration: it is not blank, has
@@ -145,20 +138,8 @@ fn balanced(v: &str) -> bool {
     quote.is_none() && closers.is_empty()
 }
 
-/// Whether `value` may be the value of token `name`; `Err` says why not,
-/// for a warning.
-pub fn check(name: &str, value: &str) -> Result<(), String> {
-    token(name).ok_or_else(|| format!("{name} is not a theme token"))?;
-    if value_ok(value) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{name}: `{value}` could break out of its declaration"
-        ))
-    }
-}
-
-/// Every token's value in both modes. Built only from checked values:
+/// Every token's light value, and the dark one of each token that changes
+/// with the mode. Built only from checked values:
 /// [`Theme::house`], or a record read by [`Lines`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -170,36 +151,16 @@ pub struct Theme {
     pub style: Option<String>,
 }
 
-/// The two colour modes.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-    ts_rs::TS,
-)]
-#[serde(rename_all = "lowercase")]
-#[schemars(rename = "ColorMode")]
-#[ts(rename = "ColorMode")]
-pub enum Mode {
-    Light,
-    Dark,
-}
-
 impl Theme {
     /// The house values, for a paper with no theme record.
     pub fn house() -> Self {
-        let light: BTreeMap<String, String> = TOKENS
+        let light = TOKENS
             .iter()
             .map(|t| (t.name.to_string(), t.light.to_string()))
             .collect();
         let dark = TOKENS
             .iter()
-            .map(|t| (t.name.to_string(), t.dark.unwrap_or(t.light).to_string()))
+            .filter_map(|t| Some((t.name.to_string(), t.dark?.to_string())))
             .collect();
         Self {
             light,
@@ -208,51 +169,9 @@ impl Theme {
         }
     }
 
-    /// The theme with a reader stylesheet's token declarations on top, as
-    /// the page's cascade resolves them: a `.m-reader` value is the light
-    /// one, and the dark one too for a token that does not change with the
-    /// mode; a `[data-theme=dark]` value is the dark one, whatever the
-    /// order. Values come checked from [`crate::reader_style::tokens`].
-    pub fn restyled(&self, s: &crate::reader_style::StyleTokens) -> Theme {
-        let mut t = self.clone();
-        for (k, v) in &s.light {
-            t.light.insert(k.clone(), v.clone());
-            if token(k).is_some_and(|t| t.dark.is_none()) {
-                t.dark.insert(k.clone(), v.clone());
-            }
-        }
-        for (k, v) in &s.dark {
-            t.dark.insert(k.clone(), v.clone());
-        }
-        t
-    }
-
-    /// Every token's value in `mode`.
-    pub fn tokens(&self, mode: Mode) -> &BTreeMap<String, String> {
-        match mode {
-            Mode::Light => &self.light,
-            Mode::Dark => &self.dark,
-        }
-    }
-
-    /// `{light: {token: value}, dark: {...}}`: the reader page takes
-    /// the names of its widgets' tokens from it.
-    pub fn json(&self) -> Value {
-        let map = |m: &BTreeMap<String, String>| {
-            Value::Object(
-                m.iter()
-                    .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
-                    .collect::<Map<_, _>>(),
-            )
-        };
-        serde_json::json!({ "light": map(&self.light), "dark": map(&self.dark) })
-    }
-
-    /// The page's token CSS: every token on `.m-reader`, the ones that
-    /// change in dark mode again under `[data-theme="dark"]`, and
-    /// `--m-paper`, the light plate the page's own pictures (graphics and
-    /// widget posters) keep in both modes. Every value is checked again
-    /// here; one that fails is an error, never written.
+    /// The page's token CSS: every token on `.m-reader`, and the ones that
+    /// change in dark mode again under `[data-theme="dark"]`. Every value is
+    /// checked again here; one that fails is an error, never written.
     pub fn css(&self) -> Result<String, String> {
         let decls = |m: &BTreeMap<String, String>, only_moded: bool| -> Result<String, String> {
             let mut out = String::new();
@@ -273,10 +192,9 @@ impl Theme {
             }
             Ok(out)
         };
-        let paper = &self.light["--m-figure-bg"];
         Ok(format!(
-            ".m-reader{{{}--m-paper:{paper}}}\n.m-reader[data-theme=\"dark\"]{{{}}}\n",
-            decls(&self.light, false)?,
+            ".m-reader{{{}}}\n.m-reader[data-theme=\"dark\"]{{{}}}\n",
+            decls(&self.light, false)?.trim_end_matches(';'),
             decls(&self.dark, true)?.trim_end_matches(';'),
         ))
     }
@@ -345,11 +263,9 @@ impl Lines {
                 missing.join(", ")
             ));
         }
-        let mut dark = self.light.clone();
-        dark.extend(self.dark);
         Ok(Some(Theme {
             light: self.light,
-            dark,
+            dark: self.dark,
             style: None,
         }))
     }

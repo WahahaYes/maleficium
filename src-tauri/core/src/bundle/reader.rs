@@ -10,13 +10,13 @@
 //! A widget's frame may run scripts and open links, downloads, forms and
 //! dialogs, but never has an origin (`allow-same-origin`). It points at the
 //! widget's page, `<folder>/index.html` beside this one, or in a single file a
-//! `blob:` URL of it, with the figure's options in the fragment. A widget mounts lazily: the poster stands until the figure nears the
-//! screen while the page is visible, and only then does its frame get its
-//! document.
+//! `blob:` URL of it, with the figure's options in the fragment. A widget
+//! mounts lazily: the poster stands until the figure nears the screen while the
+//! page is visible, and only then does its frame get its document.
 
 use super::fold;
 use crate::reflow::article::PDF_LINK_SLOT;
-use crate::widgets::{Measure, PdfLink};
+use crate::widgets::{Contents, Measure, PdfLink};
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
@@ -25,6 +25,13 @@ const JS: &str = include_str!("../../../../embed-runtime/reader/reader.js");
 const MARK: &str = include_str!("../../../../embed-runtime/reader/mark.svg");
 /// Where the "Made with Maleficium" colophon links, like `\mlHome`.
 const HOME: &str = "https://github.com/WahahaYes/maleficium";
+
+/// The name in the page's `<meta name="generator">`, before a space and the
+/// version.
+pub(super) const GENERATOR: &str = "Maleficium";
+/// What follows the version on a folder's page. An export replaces only a
+/// folder whose page has it.
+pub(super) const FOLDER_MARK: &str = " (folder)";
 
 /// The author's head defaults (`\\maleficiumlanguage`,
 /// `\\maleficiumdescription`, `\\maleficiumcanonical`) as written,
@@ -44,22 +51,22 @@ pub(super) struct Reader<'a> {
     /// The sanitized `<article>`, mount units in place; unless the link is
     /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
     pub article: &'a str,
-    /// The article column width (`paper.reader.measure`): a closed token,
-    /// rendered as a `data-measure` override of the theme's `--m-measure`.
+    /// Where the contents list goes, for the page script to put it there.
+    pub contents: Contents,
+    /// The article column width: a closed token, rendered as a
+    /// `data-measure` override of the theme's `--m-measure`.
     pub measure: Measure,
     /// The pdf bytes of a single-file bundle; `None` is a folder, which
     /// ships `paper.pdf` beside the page.
     pub pdf: Option<&'a [u8]>,
-    /// Where the page offers the PDF as a download (`paper.reader.pdfLink`).
+    /// Where the page offers the PDF as a download.
     pub pdf_link: PdfLink,
-    /// The `<script type="application/json">` islands the page reads.
+    /// The widgets' documents, as the `<script type="application/json">`
+    /// island a single file's page reads; empty in a folder.
     pub islands: &'a str,
     /// The page of the app's Article tab, which takes the offline policy.
     pub article_tab: bool,
-    /// The paper's theme, and its CSS ([`crate::theme::Theme::css`]): the
-    /// page is styled by the one and hands the other's values to every
-    /// widget, so chrome and widgets agree.
-    pub theme: &'a crate::theme::Theme,
+    /// The CSS of the paper's theme ([`crate::theme::Theme::css`]).
     pub theme_css: &'a str,
     /// The author's checked reader stylesheet ([`crate::reader_style`]),
     /// written after the reader's own so it wins at equal specificity.
@@ -96,10 +103,12 @@ pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
     let policy = policy(folder, r.article_tab).map(fold::meta_csp);
     let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}{}<title>",
+        "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
         fold::attr(&r.head.language),
         policy.unwrap_or_default(),
-        fold::CHARSET_META
+        fold::CHARSET_META,
+        env!("CARGO_PKG_VERSION"),
+        if folder { FOLDER_MARK } else { "" }
     );
     page.push_str(&fold::text(r.title));
     page.push_str("</title>");
@@ -120,9 +129,13 @@ pub(super) fn render(r: &Reader) -> String {
     page.push_str(CSS);
     page.push_str(r.author_css);
     page.push_str("</style></head><body class=\"m-reader\"");
-    // Only a non-default measure rides along, as its closed token (the
-    // widths live in reader.css): `default` is the theme's 68ch.
-    if r.measure.width().is_some() {
+    // Only what is not the default rides along, as its closed token. The
+    // widths of the measures live in reader.css: `default` is the theme's
+    // 68ch.
+    if r.contents != Contents::default() {
+        page.push_str(&format!(" data-contents=\"{}\"", r.contents.token()));
+    }
+    if r.measure != Measure::default() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
     }
     // There the reader refuses what needs the network, and says so.
@@ -146,8 +159,12 @@ pub(super) fn render(r: &Reader) -> String {
     ));
     page.push_str("</main>");
     page.push_str(r.islands);
-    page.push_str(&super::island("mfw-theme", &r.theme.json()));
-    let js = JS.replace("__FOLDER__", if folder { "true" } else { "false" });
+    let js = JS
+        .replace("__FOLDER__", if folder { "true" } else { "false" })
+        .replace(
+            "__TOKENS__",
+            &serde_json::json!(crate::theme::widget_tokens()).to_string(),
+        );
     page.push_str(&format!("<script>{js}</script></body></html>\n"));
     page
 }
@@ -156,7 +173,7 @@ pub(super) fn render(r: &Reader) -> String {
 mod tests {
     use super::*;
 
-    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
+    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" data-folder=\"widgets/a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
         page_with(folder, Measure::Default)
@@ -196,12 +213,12 @@ mod tests {
             title: "T & <title>",
             head,
             article: &article,
+            contents: Contents::Left,
             measure,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             pdf_link,
-            islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
+            islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
             article_tab: false,
-            theme: &theme,
             theme_css: &theme.css().unwrap(),
             author_css,
         })
@@ -241,6 +258,36 @@ mod tests {
                 h.contains(&format!("--m-measure: {width};")),
                 "{token} maps to its closed width"
             );
+        }
+    }
+
+    #[test]
+    fn the_body_carries_where_the_contents_list_goes() {
+        let head = no_head();
+        for folder in [false, true] {
+            let body = |contents| {
+                let h = render(&Reader {
+                    title: "T",
+                    head: &head,
+                    article: ARTICLE,
+                    contents,
+                    measure: Measure::Default,
+                    pdf: (!folder).then_some(b"%PDF"),
+                    pdf_link: PdfLink::Off,
+                    islands: "",
+                    article_tab: false,
+                    theme_css: "",
+                    author_css: "",
+                });
+                let at = h.find("<body").unwrap();
+                h[at..].split_once("<main>").unwrap().0.to_string()
+            };
+            assert_eq!(
+                body(Contents::Margin),
+                "<body class=\"m-reader\" data-contents=\"margin\">"
+            );
+            // The page script's own default.
+            assert_eq!(body(Contents::Left), "<body class=\"m-reader\">");
         }
     }
 
@@ -363,7 +410,7 @@ mod tests {
             let first = if folder {
                 "<meta http-equiv=\"Content-Security-Policy\""
             } else {
-                "<meta charset=\"utf-8\"><title>"
+                "<meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium "
             };
             assert!(after_head.starts_with(first), "{folder}: {after_head}");
         }
@@ -496,20 +543,12 @@ mod tests {
     }
 
     #[test]
-    fn the_page_css_and_the_widget_tokens_come_from_one_theme() {
+    fn the_page_has_the_themes_css_and_the_names_its_widgets_get() {
         let h = page(false);
         let theme = crate::theme::Theme::house();
         assert!(h.contains(&theme.css().unwrap()));
-        let island = format!(
-            "<script type=\"application/json\" id=\"mfw-theme\">{}</script>",
-            serde_json::to_string(&theme.json())
-                .unwrap()
-                .replace('<', "\\u003c")
-        );
-        assert!(
-            h.contains(&island),
-            "the reader hands widgets the record's values"
-        );
-        assert!(h.contains("island('mfw-theme')"));
+        assert!(h.contains(
+            r#"var TOKENS = ["--m-font-body","--m-font-heading","--m-font-mono","--m-font-math","--m-size-base","--m-radius","--m-color-bg","#
+        ));
     }
 }

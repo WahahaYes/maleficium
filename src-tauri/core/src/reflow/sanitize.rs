@@ -31,11 +31,13 @@
 //!   bundle-relative `figures/NAME`;
 //! - `id`: never one the page itself owns ([`reserved_id`]), so the article
 //!   cannot shadow the reader's own elements;
-//! - the mount unit: `data-widget` and the one `style` the page
-//!   needs (`--ar:W / H`, then the author's width as `; --fw:0.NNN`)
-//!   are kept only on a `figure` whose `data-widget`
-//!   names a widget of this export, at most once per widget.
+//! - the mount unit: `data-widget`, `data-folder`, `data-options` and the one
+//!   `style` the page needs (`--ar:W / H`, then the author's width as
+//!   `; --fw:0.NNN`) are kept only on a `figure` whose `data-widget` names a
+//!   widget of this export, at most once per widget. The folder and the
+//!   options must be that widget's own, so no figure frames another page.
 
+use super::article::Mount;
 use std::collections::BTreeSet;
 
 /// HTML elements written as themselves.
@@ -213,7 +215,10 @@ pub const ELEMENT_ATTRS: &[(&str, &[&str])] = &[
     ("col", &["span"]),
     ("colgroup", &["span"]),
     ("details", &["open"]),
-    ("figure", &["data-widget", "style"]),
+    (
+        "figure",
+        &["data-folder", "data-options", "data-widget", "style"],
+    ),
     ("img", &["alt", "height", "src", "width"]),
     ("li", &["value"]),
     ("ol", &["reversed", "start", "type"]),
@@ -279,9 +284,8 @@ const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
 const VOID: &[&str] = &["br", "col", "hr", "img", "wbr"];
 
 /// The article fragment `html`, reduced to what the tables allow. `mounts`
-/// are the widget ids of this export: the only values a mount unit's
-/// `data-widget` may carry.
-pub fn sanitize(html: &str, mounts: &BTreeSet<String>) -> String {
+/// are the widgets of this export, the only ones a mount unit may name.
+pub fn sanitize(html: &str, mounts: &[Mount]) -> String {
     let doc = dom_query::Document::fragment(html);
     let mut out = String::with_capacity(html.len());
     let mut mounted: BTreeSet<String> = BTreeSet::new();
@@ -377,7 +381,7 @@ fn kept_attrs(
     ns: &str,
     name: &str,
     attrs: &[(String, String)],
-    mounts: &BTreeSet<String>,
+    mounts: &[Mount],
     mounted: &mut BTreeSet<String>,
 ) -> Vec<(&'static str, String)> {
     let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -391,11 +395,11 @@ fn kept_attrs(
         GLOBAL_ATTRS.iter().chain(own).copied().collect()
     };
     // A mount unit: a figure naming one of this export's widgets, once.
-    let mount = name == "figure"
-        && ns == HTML_NS
-        && get("data-widget").is_some_and(|id| mounts.contains(id) && !mounted.contains(id));
-    if mount && let Some(id) = get("data-widget") {
-        mounted.insert(id.to_string());
+    let mount = get("data-widget")
+        .filter(|id| name == "figure" && ns == HTML_NS && !mounted.contains(*id))
+        .and_then(|id| mounts.iter().find(|m| m.id == id));
+    if let Some(m) = mount {
+        mounted.insert(m.id.to_string());
     }
     let mut out: Vec<(&'static str, String)> = Vec::new();
     for (raw, value) in attrs {
@@ -410,8 +414,10 @@ fn kept_attrs(
             (_, "id") => !reserved_id(value),
             ("a", "href") => safe_href(value),
             ("img", "src") => safe_src(value),
-            ("figure", "data-widget") => mount,
-            ("figure", "style") => mount && aspect_style(value),
+            ("figure", "data-widget") => mount.is_some(),
+            ("figure", "data-folder") => mount.is_some_and(|m| value == m.folder),
+            ("figure", "data-options") => mount.is_some_and(|m| value == m.options),
+            ("figure", "style") => mount.is_some() && aspect_style(value),
             _ => true,
         };
         if ok {
@@ -438,7 +444,7 @@ fn safe_href(raw: &str) -> bool {
     url.starts_with('#') || lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// A base64 image `data:` URI, or a bundle-relative figure or asset file.
+/// A base64 image `data:` URI, or a bundle-relative figure file.
 fn safe_src(raw: &str) -> bool {
     let url = url_of(raw);
     let scheme = url.get(..5).map(str::to_ascii_lowercase);

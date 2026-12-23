@@ -23,7 +23,7 @@ use super::sanitize;
 use crate::bundle::fold;
 use crate::widgets::PdfLink;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// One widget's mount unit, as the page's script finds and mounts it.
@@ -40,6 +40,12 @@ pub struct Mount<'a> {
     /// The author's `width=` as a fraction of the line (`--fw`), when it is
     /// less than the full line.
     pub fraction: Option<f64>,
+    /// Its folder, from the project root. The page is `<folder>/index.html`, a
+    /// file of a folder export and a document of a single file.
+    pub folder: &'a str,
+    /// Its options, percent-encoded as `name=value&...`: the fragment of its
+    /// page's address. Empty when it has none.
+    pub options: &'a str,
     /// Its `poster=` file, relative to [`Input::main_dir`], or why it has none
     /// to show.
     pub poster: Result<&'a str, String>,
@@ -152,8 +158,9 @@ pub struct Article {
     pub issues: Vec<Issue>,
 }
 
-/// The mount unit markup `reader.js` mounts a widget into, with its poster's
-/// `src`, or a placeholder of the same size without one. Its alt text is the
+/// The mount unit markup `reader.js` mounts a widget into: a figure that names
+/// the widget's folder and options, with its poster's `src`, or a placeholder
+/// of the same size without one. Its alt text is the
 /// picture's `alt` and never visible text. Its caption is the document's
 /// figure number or label alone, and a widget with neither has no caption.
 pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
@@ -176,6 +183,10 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
             fold::text(n)
         )
     });
+    let options = match m.options {
+        "" => String::new(),
+        o => format!(" data-options=\"{}\"", fold::attr(o)),
+    };
     let alt = fold::attr(m.alt);
     let poster = match poster {
         Some(src) => format!(
@@ -192,8 +203,9 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
         }
     };
     format!(
-        "<figure id=\"{id}\" data-widget=\"{id}\" style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}</figure>",
+        "<figure id=\"{id}\" data-widget=\"{id}\" data-folder=\"{folder}\"{options} style=\"--ar:{ar}{author}\"><div class=\"frame\">{poster}</div>{cap}</figure>",
         id = fold::attr(m.id),
+        folder = fold::attr(m.folder),
     )
 }
 
@@ -242,9 +254,8 @@ pub fn build(input: Input) -> Result<Article, String> {
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
-    let ids: BTreeSet<String> = input.mounts.iter().map(|m| m.id.to_string()).collect();
     Ok(Article {
-        html: sanitize::sanitize(&post, &ids),
+        html: sanitize::sanitize(&post, input.mounts),
         issues,
     })
 }

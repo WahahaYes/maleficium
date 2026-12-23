@@ -29,6 +29,8 @@ fn mounts() -> Vec<Mount<'static>> {
         width: 200.0,
         height: 100.0,
         fraction: None,
+        folder: "widgets/a & b",
+        options: if figure.is_some() { "x=1&y=%22" } else { "" },
         poster,
     })
     .collect()
@@ -56,7 +58,7 @@ fn the_mount_unit_is_the_markup_the_page_script_mounts() {
     let m = &mounts()[0];
     assert_eq!(
         mount_unit(m, Some("figures/m.png")),
-        "<figure id=\"fig-above\" data-widget=\"fig-above\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/m.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
+        "<figure id=\"fig-above\" data-widget=\"fig-above\" data-folder=\"widgets/a &amp; b\" data-options=\"x=1&amp;y=%22\" style=\"--ar:200.00 / 100.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/m.png\" alt=\"Alt &amp; text\"></div><figcaption><strong>1</strong></figcaption></figure>"
     );
     let bare = Mount {
         width: 0.0,
@@ -66,6 +68,7 @@ fn the_mount_unit_is_the_markup_the_page_script_mounts() {
     let html = mount_unit(&bare, None);
     assert!(html.contains("--ar:4 / 3"), "{html}");
     assert!(!html.contains("<figcaption>"), "{html}");
+    assert!(!html.contains("data-options"), "{html}");
     // Without a poster, a box named by the alt text; without alt text, the
     // box is its words alone.
     assert!(
@@ -147,6 +150,10 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
     assert!(h.contains("class=\"ltx_missing_figure\" role=\"img\""));
     assert!(a.issues.iter().any(|i| matches!(i, Issue::Figure(w) if w.file == "figures/absent.png" && w.reason == FigureReason::Missing)));
 
+    // Each names its folder and options to the page script.
+    assert_eq!(h.matches(" data-folder=\"widgets/a &amp; b\"").count(), 4);
+    assert_eq!(h.matches(" data-options=\"x=1&amp;y=%22\"").count(), 1);
+
     // Links: the citation reaches the bibliography entry in the page, the
     // figure reference stays, a dead fragment is unlinked, the web stays.
     assert!(h.contains("<a href=\"#bib.bib1\" title=\"\" class=\"ltx_ref\">1</a>"));
@@ -185,7 +192,7 @@ fn the_whole_pipeline_mounts_every_widget_in_place_and_sanitizes_last() {
         "style=\"color",
         "javascript:",
         "alert(4)",
-        "mfw-manifest",
+        "mfw-widgets",
         "<link",
         "<meta",
         "<title",
@@ -417,7 +424,7 @@ fn anchors_follow_the_contents_flattened_and_ignore_outside_markup() {
     let page = format!(
         "<!doctype html><html><head><title>t</title></head><body>\
         <section id=\"S9\"><h2>9 Elsewhere</h2></section>\
-        <script id=\"mfw-manifest\" type=\"application/json\">{{\"note\":\"<section id=S9><h2>9 Island</h2></section>\"}}</script>\
+        <script id=\"mfw-widgets\" type=\"application/json\">{{\"note\":\"<section id=S9><h2>9 Island</h2></section>\"}}</script>\
         {}</body></html>",
         a.html
     );

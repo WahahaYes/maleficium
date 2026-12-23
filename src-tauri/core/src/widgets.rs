@@ -6,7 +6,6 @@ use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// The sidecar's first line: the format and its version.
 const SIDECAR_HEADER: &str = "mfw 2";
@@ -126,10 +125,8 @@ fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
     Ok(out)
 }
 
-/// Where the reader puts the contents list (`paper.reader.contents`).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+/// Where the reader puts the contents list (`\maleficiumcontents`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
@@ -147,12 +144,17 @@ pub enum Contents {
     Off,
 }
 
-/// The article column width (`paper.reader.measure`): closed tokens only,
+impl Contents {
+    /// The page's token for it, which is the sidecar's.
+    pub fn token(self) -> String {
+        to_token(self)
+    }
+}
+
+/// The article column width (`\maleficiummeasure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
 /// `--m-measure` (`68ch`) and needs no override.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Measure {
     Narrow,
@@ -164,30 +166,14 @@ pub enum Measure {
 }
 
 impl Measure {
-    /// The sidecar and manifest token: its serde name.
+    /// The page's token for it, which is the sidecar's.
     pub fn token(self) -> String {
-        match serde_json::to_value(self) {
-            Ok(serde_json::Value::String(t)) => t,
-            _ => String::new(),
-        }
-    }
-
-    /// The `--m-measure` override the reader page writes for the token, or
-    /// `None` when the theme's own value (`68ch`) is the default.
-    pub fn width(self) -> Option<&'static str> {
-        match self {
-            Measure::Narrow => Some("56ch"),
-            Measure::Default => None,
-            Measure::Wide => Some("80ch"),
-            Measure::Full => Some("100%"),
-        }
+        to_token(self)
     }
 }
 
-/// Where the reader offers the PDF as a download (`paper.reader.pdfLink`).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+/// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PdfLink {
     /// No link: a single-file page carries no PDF at all.
@@ -202,6 +188,14 @@ pub enum PdfLink {
 /// The reader setting a sidecar token names, by its serde name.
 fn from_token<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(token.to_string())).ok()
+}
+
+/// The sidecar token of a reader setting, its serde name.
+fn to_token(setting: impl Serialize) -> String {
+    match serde_json::to_value(setting) {
+        Ok(serde_json::Value::String(t)) => t,
+        _ => String::new(),
+    }
 }
 
 /// The document's reader settings, from its `reader|` lines.
@@ -504,10 +498,9 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
 }
 
 /// The paper of `main_rel`'s last compile, its widget folders made
-/// root-relative and its theme with the reader stylesheet's tokens on top
-/// ([`crate::reader_style::tokens`]). Fails when the document was never
-/// compiled and when the sidecar is unreadable or malformed. A compile of a
-/// document without the package leaves no sidecar: an empty paper.
+/// root-relative. Fails when the document was never compiled and when the
+/// sidecar is unreadable or malformed. A compile of a document without the
+/// package leaves no sidecar: an empty paper.
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
     let o = super::outputs::outputs_of(cx, root_id, main_rel)?;
     if !o.outdir.join(&o.pdf_name).is_file() {
@@ -515,13 +508,6 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     }
     let mut paper = recorded(&o)?;
     let main_dir_rel = crate::fs::main_dir(main_rel);
-    // The reader stylesheet's tokens reach the widgets as they reach the
-    // page; one the page refuses changes nothing here either.
-    if let Some(style) = paper.theme.style.clone()
-        && let Ok(css) = crate::reader_style::load(cx, root_id, main_dir_rel, &style)
-    {
-        paper.theme = paper.theme.restyled(&crate::reader_style::tokens(&css));
-    }
     for w in &mut paper.widgets {
         w.folder = root_relative(main_dir_rel, &w.folder);
     }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Headless CLI export test: runs `maleficium-cli export` without a display,
 # compiling a small fixture and checking the bundle has index.html,
-# manifest.json, paper.pdf (folder profile) or a single index.html
+# paper.pdf (folder profile) or a single index.html
 # (single-file profile). Exit codes: 0 success, 1 compile failure,
 # 2 usage error, 3 warnings with --deny-warnings.
 set -euo pipefail
@@ -43,9 +43,8 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" export "$ROOT" --main main.tex --out "$
 
 # Check required files exist
 [ -f "$OUT_FOLDER/index.html" ] || fail "folder: index.html missing"
-[ -f "$OUT_FOLDER/manifest.json" ] || fail "folder: manifest.json missing"
 [ -f "$OUT_FOLDER/paper.pdf" ] || fail "folder: paper.pdf missing"
-pass "folder profile: index.html, manifest.json, paper.pdf present"
+pass "folder profile: index.html, paper.pdf present"
 
 # Test 2: single-file profile export
 OUT_SINGLE="$SCRATCH/out-single.html"
@@ -53,11 +52,11 @@ env -u DISPLAY -u WAYLAND_DISPLAY "$BIN" export "$ROOT" --main main.tex --out "$
   || fail "single-file profile export failed"
 
 [ -f "$OUT_SINGLE" ] || fail "single-file: output file missing"
-# Check it's a single HTML file with the manifest inlined and, with no
+# Check it's our page and, with no
 # \maleficiumpdflink, no pdf
-grep -q 'id="mfw-manifest"' "$OUT_SINGLE" || fail "single-file: manifest not inlined"
+grep -q '<meta name="generator" content="Maleficium ' "$OUT_SINGLE" || fail "single-file: no generator"
 ! grep -q 'data:application/pdf' "$OUT_SINGLE" || fail "single-file: pdf carried with no link"
-pass "single-file profile: self-contained index.html with the manifest and no pdf"
+pass "single-file profile: self-contained index.html with its generator and no pdf"
 
 # Test 3: --deny-warnings on a clean fixture (should succeed, no warnings)
 OUT_CLEAN="$SCRATCH/out-clean"

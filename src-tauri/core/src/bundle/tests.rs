@@ -123,10 +123,6 @@ fn dest(p: &Project, name: &str) -> String {
     p.out.join(name).to_string_lossy().to_string()
 }
 
-fn manifest_of(folder: &Path) -> Value {
-    serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).unwrap()).unwrap()
-}
-
 fn files_under(dir: &Path) -> Vec<String> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -164,33 +160,18 @@ fn kinds(e: &BundleExported) -> Vec<BundleWarningKind> {
 }
 
 #[test]
-fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
+fn the_folder_profile_writes_the_page_its_pdf_figures_and_widget_folders() {
     let p = project("folder", &recorded());
     let d = dest(&p, "paper");
     let r = export(&p, &d, BundleProfile::Folder).unwrap();
     let folder = PathBuf::from(&d);
     assert_eq!((r.widgets, r.profile), (4, BundleProfile::Folder));
 
-    let m = manifest_of(&folder);
-    read_back(&m).unwrap();
-    assert_eq!(m["format"], "maleficium-paper-bundle");
-    assert_eq!(m["profile"], "folder");
-    assert_eq!(m["pdf"]["path"], "paper.pdf");
     assert_eq!(
         std::fs::read(folder.join("paper.pdf")).unwrap(),
         REAL_PDF,
         "paper.pdf is the compiled pdf, byte for byte"
     );
-    assert_eq!(m["pdf"]["sha256"], sha_of(REAL_PDF));
-    assert!(m["pdf"]["pages"].as_u64().unwrap() >= 3);
-
-    let ids: Vec<&str> = m["widgets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|w| w["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]);
     // One page for each folder, whatever the number of figures naming it, and
     // the posters beside the page like any figure.
     let files = files_under(&folder);
@@ -200,10 +181,7 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         rest,
         [
             "index.html",
-            "manifest.json",
             "paper.pdf",
-            "theme/theme.css",
-            "theme/theme.json",
             "widgets/demo/index.html",
             "widgets/shared sheet/index.html",
         ]
@@ -227,12 +205,8 @@ fn the_folder_profile_writes_the_layout_and_the_manifest_validates() {
         placeholders(&r),
         ["widget fig-demo shows a placeholder: it has no poster="]
     );
-    assert_eq!(m["formatVersion"], 2);
-    let digest = source_digest(&p.root, main_tex(), BundleProfile::Folder).unwrap();
-    assert_eq!(m["source"], json!({ "digest": digest }));
 
-    // Nothing was written into the project, and no staging folder is left.
-    assert!(!files_under(&p.root).iter().any(|f| f.contains("manifest")));
+    // No staging folder is left.
     let left: Vec<_> = std::fs::read_dir(&p.out)
         .unwrap()
         .flatten()
@@ -390,22 +364,11 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
             "{name}: once for the folder"
         );
         let index = reader_html(&d, profile);
-        let m = island_json(&index, "mfw-manifest");
-        read_back(&m).unwrap();
-        let records: Vec<_> = m["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| (w["folder"].clone(), w["fragment"].clone()))
-            .collect();
-        let folder = json!("widgets/two words");
-        assert_eq!(
-            records,
-            [
-                (folder.clone(), json!("sheet=goap")),
-                (folder, json!("label=a%20%26%20b"))
-            ]
-        );
+        for (id, options) in [("one", "sheet=goap"), ("two", "label=a%20%26%20b")] {
+            assert!(index.contains(&format!(
+                "data-widget=\"{id}\" data-folder=\"widgets/two words\" data-options=\"{options}\""
+            )));
+        }
         let doc = if profile == BundleProfile::Folder {
             let pages = files_under(&Path::new(&d).join("widgets"));
             assert_eq!(pages, ["two words/index.html"], "the page and nothing else");
@@ -505,10 +468,7 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
 
 #[test]
 fn a_folder_with_the_path_of_another_file_of_the_export_is_refused() {
-    for (i, folder) in ["index.html", "paper.pdf", "manifest.json/w"]
-        .iter()
-        .enumerate()
-    {
+    for (i, folder) in ["index.html", "paper.pdf"].iter().enumerate() {
         let p = folders(&format!("clash-{i}"), &[("one", folder, "")]);
         write(&p, &format!("{folder}/index.html"), b"<p>");
         let d = dest(&p, "paper");
@@ -535,10 +495,6 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     let html = std::fs::read_to_string(&d).unwrap();
     assert_eq!(r.bytes, html.len() as u64);
 
-    let m = island_json(&html, "mfw-manifest");
-    read_back(&m).unwrap();
-    assert_eq!(m["profile"], "single-file");
-    assert!(m["pdf"]["path"].is_null());
     let href = html
         .split("id=\"pdf-link\" href=\"data:application/pdf;base64,")
         .nth(1)
@@ -563,12 +519,9 @@ fn the_single_file_profile_is_one_file_with_everything_inline() {
     // No theme record: the house theme.
     let house = crate::theme::Theme::house();
     assert!(html.contains(&house.css().unwrap()));
-    assert_eq!(island_json(&html, "mfw-theme"), house.json());
-    let digest = source_digest(&p.root, main_tex(), BundleProfile::SingleFile).unwrap();
-    assert_eq!(m["source"], json!({ "digest": digest }));
-    // Islands: manifest, widgets, theme; then the script. A document string never
-    // closes its island.
-    assert_eq!(html.matches("</script>").count(), 4);
+    // The widgets' island, then the script. A document string never closes
+    // its island.
+    assert_eq!(html.matches("</script>").count(), 2);
 }
 
 #[test]
@@ -637,8 +590,32 @@ fn an_authors_text_reaches_the_page_as_data_and_never_as_markup() {
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = reader_html(&d, BundleProfile::SingleFile);
     assert!(!html.contains("<img src=x"), "it never lands as markup");
-    let m = island_json(&html, "mfw-manifest");
-    assert_eq!(m["widgets"][3]["alt"], hostile);
+    let label = format!("aria-label=\"{}\"", fold::attr(hostile));
+    assert!(html.contains(&label));
+
+    // A folder's name and the options, from a sidecar the package did not
+    // write: they stay in their attributes, and in the island.
+    // Windows allows no quote mark or angle bracket in a name.
+    let name = if cfg!(windows) {
+        "widgets/a&quot; b='x' &gt;"
+    } else {
+        "widgets/a\"><meta name='generator' content='x'>"
+    };
+    let options = "x=\"><figure data-widget='two' data-folder='w'>";
+    let p = folders("hostile-folder", &[("one", name, options)]);
+    write(&p, &format!("{name}/index.html"), b"<p>");
+    for (d, profile) in [
+        (dest(&p, "folder"), BundleProfile::Folder),
+        (dest(&p, "one.html"), BundleProfile::SingleFile),
+    ] {
+        export(&p, &d, profile).unwrap();
+        let doc = dom_query::Document::from(reader_html(&d, profile));
+        assert_eq!(doc.select("meta[name=generator]").length(), 1);
+        let figure = doc.select("[data-widget], [data-folder]");
+        assert_eq!(figure.length(), 1);
+        assert_eq!(figure.attr("data-folder").as_deref(), Some(name));
+        assert_eq!(figure.attr("data-options").as_deref(), Some(options));
+    }
 }
 
 #[test]
@@ -669,9 +646,66 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     let foreign = p.out.join("notes");
     std::fs::create_dir_all(&foreign).unwrap();
     std::fs::write(foreign.join("mine.txt"), "keep").unwrap();
-    let e = export(&p, &foreign.to_string_lossy(), BundleProfile::Folder).unwrap_err();
-    assert!(e.contains("not empty"), "{e}");
-    assert!(foreign.join("mine.txt").is_file());
+    let ours = "<meta name=\"generator\" content=\"Maleficium 1.0.0 (folder)\">";
+    let far = format!("<title>{}</title>{ours}", "x".repeat(1 << 17));
+    let refused = |what: &str| {
+        let before = files_under(&foreign);
+        let e = export(&p, &foreign.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+        assert!(
+            e.contains("not empty") && e.contains("older version, delete it first"),
+            "{what}: {e}"
+        );
+        assert_eq!(files_under(&foreign), before, "{what}");
+    };
+    refused("no page");
+    let page = foreign.join("index.html");
+    for html in [
+        "",
+        "<title>Mine</title>",
+        "<meta name=generator content=\"Hugo 0.1\">",
+        "<meta name=generator content=\"Not Maleficium 1.0.0 (folder)\">",
+        "<meta name=generator content=\"Maleficiumish 1.0.0 (folder)\">",
+        "<meta name=generator content=\"Maleficium 1.0.0\">",
+        "<meta name=generator>",
+        "<meta name=description content=\"Maleficium 1.0.0 (folder)\">",
+        &format!("<meta name=Generator content=Hugo>{ours}"),
+        &format!("<!-- {ours} --><title>Mine</title>"),
+        &format!("<title>{ours}</title>"),
+        &format!("<script>'{ours}'</script>"),
+        &format!("<style>{ours}</style>"),
+        &format!("<noscript>{ours}</noscript>"),
+        &format!("<template>{ours}</template>"),
+        &format!("<html data-x='{ours}'><title>Mine</title>"),
+        &format!("<body>{ours}"),
+        &format!("<p>Mine</p>{ours}"),
+        &format!("<svg>{ours}</svg>"),
+        &far,
+    ] {
+        std::fs::write(&page, html).unwrap();
+        refused(html.get(..120).unwrap_or(html));
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), html);
+    }
+    std::fs::write(&page, b"\xff\xfe\0\0").unwrap();
+    refused("not text");
+    std::fs::remove_file(&page).unwrap();
+    std::fs::create_dir(&page).unwrap();
+    std::fs::write(page.join("mine.txt"), "keep").unwrap();
+    refused("a folder for a page");
+    std::fs::remove_dir_all(&page).unwrap();
+    #[cfg(unix)]
+    {
+        // A link to an export, for the page and for the folder.
+        std::os::unix::fs::symlink(Path::new(&d).join("index.html"), &page).unwrap();
+        refused("a linked page");
+        std::fs::remove_file(&page).unwrap();
+        let linked = p.out.join("linked");
+        std::os::unix::fs::symlink(&d, &linked).unwrap();
+        for to in [linked.clone(), linked.join("")] {
+            let e = export(&p, &to.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+            assert!(e.contains("is a symlink"), "{e}");
+        }
+        assert!(linked.is_symlink() && Path::new(&d).join("paper.pdf").is_file());
+    }
     // An empty folder is fine; a file where a folder goes is not.
     let empty = p.out.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
@@ -705,6 +739,62 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
 }
 
 #[test]
+fn a_single_file_saved_as_a_sites_index_does_not_give_its_folder_away() {
+    let p = project("site", &recorded());
+    let site = p.out.join("site");
+    std::fs::create_dir_all(site.join("posts")).unwrap();
+    std::fs::write(site.join("posts/mine.md"), "keep").unwrap();
+    std::fs::write(site.join("style.css"), "keep").unwrap();
+    let index = site.join("index.html").to_string_lossy().to_string();
+    export(&p, &index, BundleProfile::SingleFile).unwrap();
+    let page = std::fs::read(&index).unwrap();
+
+    let e = export(&p, &site.to_string_lossy(), BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("not the page of a folder export"), "{e}");
+    assert_eq!(
+        files_under(&site),
+        ["index.html", "posts/mine.md", "style.css"]
+    );
+    assert_eq!(std::fs::read(&index).unwrap(), page);
+}
+
+#[test]
+fn a_folder_that_changed_during_the_export_is_not_replaced() {
+    let p = project("changed", &recorded());
+    let d = dest(&p, "paper");
+    export(&p, &d, BundleProfile::Folder).unwrap();
+    let out = PathBuf::from(&d);
+    let page = out.join("index.html");
+    // A host may add tags and widen the policy: still the folder's own page.
+    let hosted = std::fs::read_to_string(&page)
+        .unwrap()
+        .replace("</title>", "</title><link rel=icon href=/i.png>")
+        .replace("default-src ", "default-src https://example.org ");
+    std::fs::write(&page, hosted).unwrap();
+    assert_eq!(
+        check_destination(&p.root, &d, BundleProfile::Folder).as_deref(),
+        Ok(out.as_path())
+    );
+
+    let stage = p.out.join("stage");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join("index.html"), "new").unwrap();
+    std::fs::write(&page, "<title>Mine</title>").unwrap();
+    let before = files_under(&out);
+    let e = place(&stage, &out, BundleProfile::Folder).unwrap_err();
+    assert!(e.contains("not the page of a folder export"), "{e}");
+    assert_eq!(files_under(&out), before);
+    assert_eq!(
+        std::fs::read_to_string(&page).unwrap(),
+        "<title>Mine</title>"
+    );
+    // A folder that appeared where one file goes stays too.
+    let e = place(&stage, &out, BundleProfile::SingleFile).unwrap_err();
+    assert!(e.contains("is a folder"), "{e}");
+    assert_eq!(files_under(&out), before);
+}
+
+#[test]
 fn the_export_has_no_network_code() {
     // The app does not fetch: no http client is a dependency of core, and
     // the exporter opens no socket.
@@ -730,89 +820,20 @@ fn the_export_has_no_network_code() {
     }
 }
 
-// ---- the manifest read back ---------------------------------------------
-
-/// The manifest as its type reads it back.
-fn read_back(m: &Value) -> Result<BundleManifest, String> {
-    serde_json::from_value(m.clone()).map_err(|e| e.to_string())
-}
-
-#[test]
-fn a_manifest_reads_back_as_its_type_which_refuses_what_it_forbids() {
-    let p = project("manifest-schema", &recorded());
-    let d = dest(&p, "m");
-    export(&p, &d, BundleProfile::Folder).unwrap();
-    let good = manifest_of(Path::new(&d));
-    read_back(&good).unwrap();
-    assert_eq!(
-        good["paper"]["reader"],
-        json!({"contents": "left", "measure": "default", "pdfLink": "off"})
-    );
-    for (f, msg) in [
-        (
-            &(|m: &mut Value| m.as_object_mut().unwrap().retain(|k, _| k != "theme"))
-                as &dyn Fn(&mut Value),
-            "`theme`",
-        ),
-        (&|m| m["formatVersion"] = 1.into(), "formatVersion 1"),
-        (&|m| m["format"] = "other".into(), "`other`"),
-        (&|m| m["extra"] = true.into(), "`extra`"),
-        (
-            &|m| {
-                m["paper"]
-                    .as_object_mut()
-                    .unwrap()
-                    .retain(|k, _| k != "reader")
-            },
-            "`reader`",
-        ),
-        // The reader block is closed: no open place or width reaches the
-        // page.
-        (&|m| m["paper"]["reader"] = "wide".into(), "\"wide\""),
-        (&|m| m["paper"]["reader"]["contents"] = true.into(), "true"),
-        (&|m| m["paper"]["reader"]["contents"] = "on".into(), "`on`"),
-        (
-            &|m| m["paper"]["reader"]["measure"] = "huge".into(),
-            "`huge`",
-        ),
-        (&|m| m["paper"]["reader"]["pdfLink"] = "on".into(), "`on`"),
-        (&|m| m["paper"]["reader"]["extra"] = true.into(), "`extra`"),
-        (&|m| m["widgets"][0]["folder"] = Value::Null, "null"),
-    ] {
-        let mut m = good.clone();
-        f(&mut m);
-        let e = read_back(&m).unwrap_err();
-        assert!(e.contains(msg), "{msg}: {e}");
-    }
-}
-
 // ---- paper metadata -----------------------------------------------------
 
 #[test]
 fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
-    // latexml's conversion of `\title{Towards {Private} Avatars\thanks{funded}}`,
-    // `\author{Ada Lovelace\\University A \and Alan Turing\thanks{x}\\University~B}`
+    // latexml's conversion of `\title{Towards {Private} Avatars\thanks{funded}}`
     // and an abstract.
     let html = concat!(
         "<article class=\"ltx_document ltx_authors_1line\">\n",
         "<h1 class=\"ltx_title ltx_title_document\">Towards Private Avatars<span class=\"ltx_pubnotes\"><span class=\"ltx_pubnotes_content\"><span class=\"ltx_pubnote ltx_role_thanks\"><span class=\"ltx_note_name\">Thanks: </span>funded</span></span></span></h1>\n",
-        "<div class=\"ltx_authors\">\n<span class=\"ltx_creator ltx_role_author\">\n<span class=\"ltx_personname\">Ada Lovelace\n</span><span class=\"ltx_author_notes\"><span class=\"ltx_author_notes_content\">\n",
-        "<span class=\"ltx_contact ltx_role_affiliation\"><span class=\"ltx_contact_name\">Affiliation: </span>University A\n</span></span></span></span>\n",
-        "<span class=\"ltx_author_before\">  </span><span class=\"ltx_creator ltx_role_author\">\n<span class=\"ltx_personname\">Alan Turing\n</span>",
-        "<span class=\"ltx_note ltx_note_frontmatter ltx_thanks_note ltx_role_thanks\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_outer\"><span class=\"ltx_note_content\"><sup class=\"ltx_note_mark\">†</sup><span class=\"ltx_note_type\">thanks: </span>x</span></span></span>",
-        "<span class=\"ltx_author_notes\"><span class=\"ltx_author_notes_content\">\n<span class=\"ltx_contact ltx_role_affiliation\"><span class=\"ltx_contact_name\">Affiliation: </span>University B\n</span></span></span></span></div>\n",
         "<div id=\"abstract1\" class=\"ltx_abstract\"><h6 class=\"ltx_title ltx_title_abstract\">Abstract</h6>\n<p class=\"ltx_p\">We study 50% of <math alttext=\"f(x)\"><mi>f</mi><mo>\u{2061}</mo><mrow><mo>(</mo><mi>x</mi><mo>)</mo></mrow></math>.</p>\n</div>\n</article>"
     );
     let mut w = Vec::new();
     let f = front_matter(html, "main", &mut w);
     assert_eq!(f.title, "Towards Private Avatars");
-    assert_eq!(
-        f.authors,
-        [
-            ("Ada Lovelace".to_string(), vec!["University A".to_string()]),
-            ("Alan Turing".to_string(), vec!["University B".to_string()])
-        ]
-    );
     assert_eq!(f.abstract_text.as_deref(), Some("We study 50% of f(x)."));
     // No meta lines: the description is the abstract, the language en.
     let h = head(&crate::widgets::Meta::default(), f.abstract_text.as_deref());
@@ -825,12 +846,9 @@ fn the_front_matter_comes_from_the_article_and_the_head_from_the_sidecar() {
         "main",
         &mut w,
     );
-    assert_eq!(
-        (f.title.as_str(), f.authors.len(), f.abstract_text),
-        ("main", 1, None)
-    );
-    assert_eq!(w.len(), 2);
-    assert!(w.iter().all(|x| x.kind == BundleWarningKind::Metadata));
+    assert_eq!((f.title.as_str(), f.abstract_text), ("main", None));
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].kind, BundleWarningKind::Metadata);
 
     // The meta lines win over the defaults; a url keeps what TeX escaped.
     let meta = |lines: &str| {
@@ -914,7 +932,7 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     assert!(
         std::fs::read_to_string(&html)
             .unwrap()
-            .contains("mfw-manifest")
+            .contains("mfw-widgets")
     );
     assert_eq!(files_under(&p.root), before, "the project is untouched");
 
@@ -1197,7 +1215,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
 // ---- reader flags -------------------------------------------------------
 
 #[test]
-fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
+fn reader_flags_shape_the_page() {
     let flagged = format!(
         "{}reader|contents|off\nreader|measure|wide\nreader|pdflink|end\n",
         recorded()
@@ -1214,20 +1232,13 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
     ] {
         let d = dest(&p, name);
         export(&p, &d, profile).unwrap();
-        if profile == BundleProfile::Folder {
-            let m = manifest_of(Path::new(&d));
-            assert_eq!(
-                m["paper"]["reader"],
-                json!({"contents": "off", "measure": "wide", "pdfLink": "end"})
-            );
-        }
         let html = reader_html(&d, profile);
         assert!(
             !html.contains("<nav class=\"m-contents\""),
             "{name}: contents:off omits the nav"
         );
         assert!(
-            html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
+            html.contains("<body class=\"m-reader\" data-contents=\"off\" data-measure=\"wide\">"),
             "{name}: the wide token overrides the column"
         );
         let href = link.captures(&html).map(|c| c[1].to_string());
@@ -1320,7 +1331,7 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
         "javascript:",
         "alert(",
         "<script",
-        "mfw-manifest",
+        "mfw-widgets",
     ] {
         assert!(!article.contains(gone), "{gone} reached the page");
     }
@@ -1461,71 +1472,40 @@ const CREAM: &str = include_str!("../../testdata/theme/cream-times.mfw");
 
 /// The real sidecar with the theme a cream page in Times records.
 fn themed_sidecar() -> String {
-    format!("{}{}", recorded(), CREAM.strip_prefix("mfw 2\n").unwrap())
+    let theme: String = CREAM
+        .split_inclusive('\n')
+        .filter(|l| l.starts_with("theme|"))
+        .collect();
+    recorded() + &theme
 }
 
 #[test]
-fn the_page_css_and_every_widgets_tokens_come_from_the_sidecars_theme() {
+fn the_page_css_comes_from_the_sidecars_theme() {
     let p = project("themed", &themed_sidecar());
     let theme = crate::widgets::Paper::parse(CREAM).unwrap().theme;
     let d = dest(&p, "paper.html");
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = std::fs::read_to_string(&d).unwrap();
     assert!(html.contains(&theme.css().unwrap()));
-    assert!(html.contains("--m-figure-bg:#FFF8E7;"));
+    assert!(html.contains("--m-paper:#FFF8E7;"));
     assert!(html.contains("\"TeX Gyre Termes\""));
-    assert_eq!(island_json(&html, "mfw-theme"), theme.json());
-    assert_eq!(
-        island_json(&html, "mfw-theme")["dark"]["--m-figure-bg"],
-        "#1C1F25"
-    );
 
     let d = dest(&p, "paper");
     export(&p, &d, BundleProfile::Folder).unwrap();
-    let css = std::fs::read_to_string(PathBuf::from(&d).join("theme/theme.css")).unwrap();
-    assert_eq!(css, theme.css().unwrap());
-    let index = std::fs::read_to_string(PathBuf::from(&d).join("index.html")).unwrap();
-    assert_eq!(island_json(&index, "mfw-theme"), theme.json());
-}
-
-#[test]
-fn the_reader_stylesheets_tokens_reach_every_widget() {
-    let p = project(
-        "styletokens",
-        &format!("{}style|reader.css\n", themed_sidecar()),
-    );
-    std::fs::write(
-        p.root.join("reader.css"),
-        ".m-reader{--m-cat-1:#7A4A1E;--m-cat-2:t\\6fmato}\n.m-reader[data-theme=dark]{--m-cat-1:#D2A679}",
-    )
-    .unwrap();
-    let d = dest(&p, "paper.html");
-    let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
-    let html = std::fs::read_to_string(&d).unwrap();
-    let theme = island_json(&html, "mfw-theme");
-    assert_eq!(theme["light"]["--m-cat-1"], "#7A4A1E");
-    assert_eq!(theme["dark"]["--m-cat-1"], "#D2A679");
-    assert_eq!(theme["light"]["--m-cat-2"], "#EB6834");
-    assert!(
-        r.warnings
-            .iter()
-            .any(|w| w.kind == BundleWarningKind::ReaderStyle
-                && w.message.contains("--m-cat-2: `t\\6fmato`")),
-        "{:?}",
-        r.warnings
-    );
+    let index = reader_html(&d, BundleProfile::Folder);
+    assert!(index.contains(&theme.css().unwrap()));
 }
 
 #[test]
 fn a_hostile_theme_value_refuses_the_export() {
     let bad = themed_sidecar().replace(
-        "theme|light|--m-figure-bg|#FFF8E7",
-        "theme|light|--m-figure-bg|#fff}</style><script>alert(1)</script>",
+        "theme|light|--m-paper|#FFF8E7",
+        "theme|light|--m-paper|#fff}</style><script>alert(1)</script>",
     );
     let p = project("hostiletheme", &bad);
     let d = dest(&p, "paper.html");
     let e = export(&p, &d, BundleProfile::SingleFile).unwrap_err();
-    assert!(e.contains("--m-figure-bg"), "{e}");
+    assert!(e.contains("--m-paper"), "{e}");
     assert!(!PathBuf::from(&d).exists());
 }
 
@@ -1553,14 +1533,10 @@ fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
     assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
 
     // The article's frame cannot download: no link and no pdf bytes, though
-    // the manifest keeps the author's flag.
+    // the paper asks for them.
     assert!(
         !view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"),
         "the article carries no pdf"
-    );
-    assert_eq!(
-        island_json(&view.html, "mfw-manifest")["paper"]["reader"]["pdfLink"],
-        "top"
     );
     assert_eq!(
         view.anchors
@@ -1600,46 +1576,4 @@ fn an_article_for_an_unknown_root_fails_without_naming_a_path() {
     let e = article_page(&cx, "no-such-root", main_tex()).unwrap_err();
     assert!(!e.is_empty() && !e.contains('/'), "{e}");
     assert!(preview_bundle(&cx, "no-such-root", main_tex(), &CancelToken::new()).is_err());
-}
-
-#[test]
-fn the_source_digest_follows_the_sources_and_nothing_else() {
-    let base = crate::test_scratch::dir("bundle-source-digest");
-    let _ = std::fs::remove_dir_all(&base);
-    let a = base.join("a");
-    std::fs::create_dir_all(a.join("figs")).unwrap();
-    std::fs::write(a.join("main.tex"), "\\documentclass{article}").unwrap();
-    std::fs::write(a.join("figs/one.csv"), "1,2\n").unwrap();
-    let d = |root: &Path, main: &str| {
-        source_digest(root, Utf8UnixPath::new(main), BundleProfile::Folder).unwrap()
-    };
-    let first = d(&a, "main.tex");
-    assert!(
-        first.starts_with("sha256:") && first.len() == 7 + 64,
-        "{first}"
-    );
-    assert_eq!(d(&a, "main.tex"), first, "stable across runs");
-    let b = base.join("b");
-    crate::test_scratch::copy_dir(&a, &b);
-    assert_eq!(
-        d(&b, "main.tex"),
-        first,
-        "a copied project has the same digest"
-    );
-    // Hidden files and folders are not sources.
-    std::fs::create_dir_all(a.join(".cache/sub")).unwrap();
-    std::fs::write(a.join(".cache/sub/fig.png"), "png").unwrap();
-    std::fs::write(a.join(".hidden"), "x").unwrap();
-    assert_eq!(d(&a, "main.tex"), first, "hidden files do not count");
-    assert_ne!(d(&a, "other.tex"), first, "the main file counts");
-    assert_ne!(
-        source_digest(&a, main_tex(), BundleProfile::SingleFile).unwrap(),
-        first,
-        "the profile counts"
-    );
-    std::fs::write(a.join("figs/one.csv"), "1,3\n").unwrap();
-    let edited = d(&a, "main.tex");
-    assert_ne!(edited, first, "one changed byte counts");
-    std::fs::rename(a.join("figs/one.csv"), a.join("figs/two.csv")).unwrap();
-    assert_ne!(d(&a, "main.tex"), edited, "a renamed file counts");
 }

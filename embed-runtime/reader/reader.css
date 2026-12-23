@@ -67,7 +67,7 @@ body.m-reader {
   width: max(calc(var(--fw, 1) * 100%), min(100%, 20rem));
   margin-inline: auto;
   aspect-ratio: var(--ar, 4/3);
-  background: var(--m-figure-bg);
+  background: var(--m-color-bg);
   border: 1px solid var(--m-color-rule);
   border-radius: var(--m-radius);
   /* clip: nothing in the frame, a framed page's focus included, scrolls it. */
@@ -85,9 +85,8 @@ body.m-reader {
 .m-reader :where(main) .frame.sized {
   aspect-ratio: auto;
 }
-/* Posters are pictures of the page, light in both modes, like graphics:
-  they keep the paper's light plate. The live widget is on the mode's
-  plate, --m-figure-bg. */
+/* A poster is a picture made for the paper, like a graphic: it sits on the
+  paper's own colour in both modes. */
 .m-reader :where(main) .frame .poster {
   object-fit: contain;
   background: var(--m-paper);
@@ -152,7 +151,7 @@ body.m-reader {
   hyphens: auto;
   overflow-wrap: break-word;
 }
-/* Reader flags (paper.reader.measure): closed tokens only, overriding the
+/* The measure (`\maleficiummeasure`): closed tokens only, overriding the
    theme's --m-measure for the article column. `default` is the theme's
    68ch and needs no rule. */
 .m-reader[data-measure='narrow'] {
@@ -373,7 +372,7 @@ body.m-reader {
   color: var(--m-color-accent);
 }
 .m-reader :where(main) .ltx_abstract {
-  margin: var(--m-space-4) auto;
+  margin: var(--m-space-4) 0;
   padding: var(--m-space-2) var(--m-space-3);
   background: var(--m-color-surface);
   border-left: 3px solid var(--m-color-accent);
@@ -985,12 +984,14 @@ body.m-reader {
 /* Contents in the margin: the text keeps the centre of main, so it lines up
    with what a host centres around the paper, and the list hangs in the
    margin to its left. That takes room for a list on both sides, from 74rem
-   of main; below it the list stays in the text. The reader's own width for
-   main grows to make that room; a host's rule on main still wins. */
+   of main; below it the list stays in the text, as it does with a full
+   measure, which leaves no margin (reader.js). The reader's own width for
+   main grows to make that room, whatever the font; a host's rule on main
+   still wins. */
 :where(.m-reader.m-contents-margin) main {
   max-width: min(
     100%,
-    calc(var(--m-measure) + 2 * (15rem + var(--m-space-5)) + 2 * var(--m-space-3))
+    max(74rem, var(--m-measure) + 2 * (15rem + var(--m-space-5))) + 2 * var(--m-space-3)
   );
 }
 @container m-main (width >= 74rem) {
@@ -1093,7 +1094,6 @@ body.m-reader {
     --m-color-link: #000;
     --m-color-accent: #000;
     --m-color-target: transparent;
-    --m-figure-bg: #fff;
     --m-paper: #fff;
     --m-color-error: #b3261e;
   }
