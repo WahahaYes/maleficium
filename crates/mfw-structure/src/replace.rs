@@ -7,9 +7,8 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::search::{
-    PREVIEW_MAX, Query, compile, hit_parts, line_starts, matches, ordered, preview_range,
-};
+use crate::search::{PREVIEW_MAX, Query, compile, hit_parts, matches, ordered, preview_range};
+use crate::text::line_starts;
 use crate::{ProjectIndex, Source};
 
 /// One replacement as the preview shows it: the match in its line, and what
