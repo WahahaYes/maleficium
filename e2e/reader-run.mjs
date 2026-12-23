@@ -686,7 +686,13 @@ await fH.ctx.close();
   ).contentFrame();
   const mark = sheet.locator('#mark');
   await mark.scrollIntoViewIfNeeded();
-  const box = await mark.boundingBox();
+  // The reader scrolls smoothly: the point is taken once the widget is still.
+  let box = null;
+  await until(async () => {
+    const last = box?.y;
+    box = await mark.boundingBox();
+    return box.y === last;
+  });
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const clicked = await until(async () => (await mark.textContent()) === 'A clicked', 5000);
   check('a mouse click on a live widget reaches it', !!clicked, await mark.textContent());
