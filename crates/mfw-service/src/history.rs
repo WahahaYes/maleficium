@@ -33,7 +33,7 @@ pub const MAX_BATCHES: usize = 20;
 
 const FORMAT: u32 = 2;
 
-const UNAVAILABLE: &str = "revision unavailable";
+const UNAVAILABLE: &str = "the revision is not in history";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
@@ -150,6 +150,28 @@ fn ineligible(rel: &str, len: u64) -> Option<RevisionSkipReason> {
         return Some(RevisionSkipReason::TooLarge);
     }
     None
+}
+
+/// `reason` in words, as the end of a sentence about a file.
+fn in_words(reason: RevisionSkipReason) -> String {
+    match reason {
+        RevisionSkipReason::NotText => "it is not a text file".to_string(),
+        RevisionSkipReason::TooLarge => {
+            format!("it is over {} MB", SNAPSHOT_MAX_FILE_BYTES / (1024 * 1024))
+        }
+        RevisionSkipReason::Unchanged => "it has not changed".to_string(),
+        RevisionSkipReason::NewFile => "it is a new file".to_string(),
+        RevisionSkipReason::Unavailable => "the history cannot be written".to_string(),
+        RevisionSkipReason::IndexUnreadable => "the history cannot be read".to_string(),
+    }
+}
+
+/// Refuses content of `len` bytes that history could not keep for `rel`.
+pub(crate) fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
+    match ineligible(rel, len as u64) {
+        Some(r) => Err(format!("{rel} cannot be kept in history: {}", in_words(r))),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
@@ -326,9 +348,7 @@ impl Store {
     /// batch. Refuses the whole batch when any file cannot be snapshotted.
     pub fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
         for (rel, bytes) in files {
-            if let Some(r) = ineligible(rel, bytes.len() as u64) {
-                return Err(format!("{} cannot be kept in history ({:?})", rel, r));
-            }
+            check_keepable(rel, bytes.len())?;
         }
         let _lock = self.lock()?;
         let mut index = self.read_index()?;
@@ -425,7 +445,12 @@ pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Result<Vec
     match std::fs::read(abs) {
         Ok(current) => match store.record(rel, &current).reason {
             None | Some(RevisionSkipReason::Unchanged) => {}
-            Some(r) => return Err(format!("the file there cannot be kept in history ({r:?})")),
+            Some(r) => {
+                return Err(format!(
+                    "the file there cannot be kept in history: {}",
+                    in_words(r)
+                ));
+            }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("cannot read what the restore would replace: {e}")),
@@ -731,7 +756,7 @@ mod tests {
         let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
         std::fs::write(&abs, &big).unwrap();
         let err = restore_to(&s, "main.tex", "1", &abs).unwrap_err();
-        assert!(err.contains("TooLarge"), "{err}");
+        assert!(err.contains("over 2 MB"), "{err}");
         assert_eq!(std::fs::read(&abs).unwrap(), big);
     }
 

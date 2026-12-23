@@ -1,6 +1,7 @@
 //! Replace across a project: preview a plan, apply it by token, undo it as
 //! one history batch. Apply refuses the whole plan when any file it covers
-//! has changed since the preview. Before anything is written, every file's
+//! has changed since the preview or would grow past what history keeps.
+//! Before anything is written, every file's
 //! prior content goes into one history batch, so one undo restores them all.
 
 use crate::Core;
@@ -120,6 +121,11 @@ pub fn apply(
             "changed since the preview, nothing replaced: {}",
             stale.join(", ")
         ));
+    }
+    // The undo keeps the text it replaces, so history must take the new text too.
+    for f in &held.files {
+        super::history::check_keepable(f.file.rel.as_str(), f.after.len())
+            .map_err(|e| format!("nothing replaced, the new text of {e}"))?;
     }
     let prior: Vec<(String, Vec<u8>)> = held
         .files
@@ -266,7 +272,7 @@ mod tests {
         assert_eq!(undone.restored.len(), 1);
         assert_eq!(undone.skipped.len(), 1);
         assert_eq!(undone.skipped[0].rel, "ch/b.tex");
-        assert!(undone.skipped[0].reason.contains("TooLarge"));
+        assert!(undone.skipped[0].reason.contains("over 2 MB"));
         assert_eq!(read(&dir, "ch/b.tex"), big);
 
         // A folder that became a link out of the project takes neither an
@@ -303,6 +309,17 @@ mod tests {
         let e = apply(cx, &id, &p.token, &[]).unwrap_err();
         assert!(e.contains("b.tex"), "{e}");
         assert_eq!(read(&dir, "a.tex"), "x", "nothing replaced");
+
+        // So is one that would grow a file past what history keeps: its undo
+        // could not keep the new text.
+        let half = "y".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize / 2);
+        let grows = format!("{half}\nx");
+        std::fs::write(dir.join("b.tex"), &grows).unwrap();
+        let p = preview(cx, &id, &q("x"), &half, None).unwrap();
+        let e = apply(cx, &id, &p.token, &[]).unwrap_err();
+        assert!(e.contains("b.tex") && e.contains("over 2 MB"), "{e}");
+        assert_eq!(read(&dir, "a.tex"), "x");
+        assert_eq!(read(&dir, "b.tex"), grows);
         assert!(apply(cx, &id, "r-unknown", &[]).is_err());
     }
 
