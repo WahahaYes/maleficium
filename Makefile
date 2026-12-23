@@ -13,8 +13,12 @@ check: ## Run prek on all files, then the full npm check gate
 	prek run --all-files --show-diff-on-failure
 	npm run check
 
+.PHONY: crate-graph
+crate-graph: ## Check what each crate depends on
+	sh scripts/crate-graph.sh
+
 .PHONY: test-rust
-test-rust: ## Build the fake engine, then cargo test the default members
+test-rust: crate-graph ## Check the crate graph, build the fake engine, then cargo test the default members
 	cargo build -p maleficium-core --bin fake-engine
 	cargo test
 
