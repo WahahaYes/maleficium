@@ -5,7 +5,6 @@ import {
   anchorMatchesSection,
   articleAvailable,
   articleModeMessage,
-  articleSandbox,
   articleScrollMessage,
   articleWidgetState,
   articleZoomLabel,
@@ -15,12 +14,11 @@ import {
   stepArticleZoom,
 } from './article';
 
-// The frame keeps the article's code from the app's window: with
-// allow-same-origin it would run as the app.
+// With allow-same-origin the article would have an origin Tauri takes for the
+// app's own.
 describe('article sandbox', () => {
-  it('is allow-scripts exactly, never allow-same-origin', () => {
-    expect(articleSandbox()).toBe('allow-scripts');
-    expect(ARTICLE_SANDBOX).not.toContain('allow-same-origin');
+  it('gives the article no origin and no way to move the window', () => {
+    expect(ARTICLE_SANDBOX).not.toMatch(/allow-(same-origin|top-navigation)/);
   });
 });
 

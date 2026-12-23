@@ -1,13 +1,11 @@
 // ArticleView.tsx — the Article tab body.
 //
-// The reader page renders in a sandboxed frame: sandbox="allow-scripts"
-// exactly (the reader e2e probes pin this shape), opaque origin, no bridge
-// inside. The frame loads the page from its own URL (the core's shelf, via
-// the `maleficium-article` scheme), never as srcdoc: a srcdoc inherits the
-// window's CSP, which refuses the reader's inline script, so nothing would
-// mount. From its URL the page runs under its own CSP meta, which its widgets
-// inherit. They run without asking; that policy and the window's own settings
-// (src-tauri/src/offline.rs) keep them off the network.
+// The page Preview in Browser shows, in a sandboxed frame (ARTICLE_SANDBOX):
+// opaque origin, no bridge inside. The frame loads the page from its own URL
+// (the core's shelf, via the `maleficium-article` scheme), never as srcdoc: a
+// srcdoc inherits the window's CSP, which refuses the reader's inline script,
+// so nothing would mount. From its URL the page and its widgets run as they do
+// in a browser, with the network.
 // Editor-to-article sync is forward-only: the caret's anchor posts into the
 // frame and the bytes scroll to it; the article reports back only where
 // each figure settled, which the app logs (article.widget).
@@ -17,8 +15,8 @@ import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import {
+  ARTICLE_SANDBOX,
   articleModeMessage,
-  articleSandbox,
   articleScrollMessage,
   articleWidgetState,
 } from '../lib/article';
@@ -159,7 +157,8 @@ export default function ArticleView({
         <iframe
           ref={frameRef}
           title="Article"
-          sandbox={articleSandbox()}
+          sandbox={ARTICLE_SANDBOX}
+          allowFullScreen
           referrerPolicy="no-referrer"
           src={src}
           onLoad={onFrameLoad}

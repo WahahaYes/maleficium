@@ -29,7 +29,6 @@ PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
 BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
 # The reader run: main's bundles, then the folders paper's.
 READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
-	--article $(BUNDLES)/main/article.html \
 	--folders $(BUNDLES)/folders
 
 .PHONY: test-papers
@@ -39,7 +38,7 @@ test-papers: fetch-engine ## Compile, check and export the fixture papers with t
 	for b in chromium firefox webkit; do \
 		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
 		timeout 300 node e2e/article-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
-		timeout 300 node e2e/article-frame-run.mjs --article $(BUNDLES)/playground/article.html --browser $$b || exit 1; \
+		timeout 300 node e2e/article-frame-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
 	done
 	MFW_ENGINE=$$(sh scripts/engine-path.sh) PAPERS_CACHE=$(PAPERS_CACHE) python3 e2e/papers-run.py --brief
 

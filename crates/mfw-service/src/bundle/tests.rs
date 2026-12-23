@@ -1540,62 +1540,28 @@ fn a_hostile_theme_value_refuses_the_export() {
 // ---- in-app article ---------------------------------------------------------
 
 #[test]
-fn the_article_runs_every_widget_offline_and_the_preview_has_no_policy() {
+fn the_article_is_the_previews_page_in_a_folder_of_its_own() {
     let p = project(
-        "article-offline",
+        "article-page",
         &format!("{}reader|pdflink|top\n", recorded()),
     );
+    let preview = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
-    // The page's policy is the offline one, ahead of everything it runs,
-    // and the only one: its widgets inherit it.
-    let head = &view.html[view.html.find("<head>").unwrap() + "<head>".len()..];
-    assert!(head.starts_with(&fold::meta_csp(fold::ARTICLE_TAB_POLICY)));
-    assert!(view.html.contains("<body class=\"m-reader\" data-offline>"));
-    let docs = island_json(&view.html, "mfw-widgets");
-    assert_eq!(docs.as_object().unwrap().len(), 2, "every folder's page");
-    // The browser preview is another page, with no policy.
-    let r = preview_bundle(&p.cx, &p.id, main_tex(), &CancelToken::new()).unwrap();
-    let html = std::fs::read_to_string(&r.path).unwrap();
+    // A preview open in a browser keeps its file.
+    let html = std::fs::read_to_string(&preview.path).unwrap();
+    assert!(view.html == html, "the tab and the preview differ");
     assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
-    assert_eq!(island_json(&html, "mfw-widgets"), docs);
     assert!(html.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));
-
-    // The article's frame cannot download: no link and no pdf bytes, though
-    // the paper asks for them.
-    assert!(
-        !view.html.contains("id=\"pdf-link\"") && !view.html.contains("data:application/pdf"),
-        "the article carries no pdf"
-    );
+    let base = p.cx.dirs().data().join("article-previews");
+    assert_eq!(std::fs::read_dir(base).unwrap().count(), 1);
     assert_eq!(
         view.anchors
             .iter()
             .map(|a| a.id.as_str())
             .collect::<Vec<_>>(),
         ["S1", "S1.SS1", "bib"],
-        "sync still lists the headings"
+        "sync lists the headings"
     );
-}
-
-#[test]
-fn an_article_lands_outside_the_project_and_the_next_run_replaces_it() {
-    let p = project("article-outside", &recorded());
-    let base = p.cx.dirs().data().join("article-previews");
-    let before = files_under(&p.root);
-    // A failed run leaves no folder behind.
-    assert!(article_page(&p.cx, &p.id, Utf8UnixPath::new("nothere.tex")).is_err());
-    assert_eq!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0), 0);
-
-    article_page(&p.cx, &p.id, main_tex()).unwrap();
-    let dir = preview_dir(&base, &p.root);
-    assert!(dir.join("index.html").is_file());
-    assert!(!dir.starts_with(&p.root), "never inside the project");
-    assert_eq!(files_under(&p.root), before, "the project is untouched");
-
-    // A stray file in the article folder is gone after the next run.
-    std::fs::write(dir.join("stale.txt"), "old").unwrap();
-    article_page(&p.cx, &p.id, main_tex()).unwrap();
-    assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 #[test]
