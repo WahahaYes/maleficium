@@ -1,6 +1,7 @@
 const options = new URLSearchParams(location.hash.slice(1));
 const y = document.getElementById('y');
 const species = [...document.querySelectorAll('[data-species]')];
+const names = species.map((button) => button.dataset.species);
 let csv = '';
 
 // The chart, in Vega-Lite's own language: https://vega.github.io/vega-lite/docs/
@@ -28,14 +29,14 @@ function spec() {
         field: 'species',
         legend: null,
         scale: {
-          domain: ['Adelie', 'Chinstrap', 'Gentoo'],
+          domain: names,
           range: ['var(--blue)', 'var(--orange)', 'var(--green)'],
         },
       },
       shape: {
         field: 'species',
         legend: null,
-        scale: { range: ['circle', 'triangle-up', 'square'] },
+        scale: { domain: names, range: ['circle', 'triangle-up', 'square'] },
       },
       opacity: {
         condition: {
@@ -81,7 +82,8 @@ for (const button of species) {
   });
 }
 y.addEventListener('change', draw);
-if (options.has('y')) y.value = options.get('y');
+y.value = options.get('y');
+if (!y.value) y.selectedIndex = 0;
 
 fetch(document.getElementById('penguins').href)
   .then((file) => file.text())
