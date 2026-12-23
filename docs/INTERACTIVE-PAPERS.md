@@ -128,7 +128,7 @@ They change when a reader changes the mode, so CSS that uses them follows on its
 
 The figure sets the widget's width and the page's content sets its height, from 120 pixels up to 960 or twice the window's height, whichever is larger. A canvas or a map needs a height of its own. One that fills its frame (`height: 100vh`) keeps the poster's shape. The reader sees the poster until the page and what it names have loaded.
 
-### A page of another site, such as a video player
+### A page over a widget, such as a video player
 
 A widget's frame has no origin, and some sites do not run in it, YouTube and Vimeo among them. The widget can ask the reader to show such a page over it instead:
 
