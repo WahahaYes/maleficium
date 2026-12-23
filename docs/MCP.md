@@ -82,7 +82,7 @@ File, search and replace calls stay inside the folders the agent was granted. A 
 ### What it may change
 
 - **In a granted project:** `replace` `apply` writes the changes it previewed, in the files the preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. `add_interactive_package` adds one file and never replaces one.
-- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. Its `preview` writes to the app's own folder and can open your browser.
+- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` can write anywhere outside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. It never writes over the compiled PDF or a source it reads. Its `preview` writes to the app's own folder and can open your browser.
 - **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
 

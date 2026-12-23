@@ -70,6 +70,28 @@ pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String>
     Ok(())
 }
 
+/// Refuses to write over one of `sources`, the files the export reads, under
+/// whatever name `out` gives it.
+fn check_not_source(out: &Path, sources: &[PathBuf]) -> Result<(), String> {
+    if !out.is_file() {
+        return Ok(());
+    }
+    let file = |path: &Path| {
+        same_file::Handle::from_path(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))
+    };
+    let there = file(out)?;
+    for source in sources {
+        if file(source)? == there {
+            return Err(format!(
+                "export destination {} is a file the export reads: choose another destination",
+                out.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The file at `out`, open to be written: a new one, or an emptied one when
 /// `overwrite`.
 fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
@@ -98,6 +120,7 @@ pub fn export_pdf(
         return Err(super::outputs::no_pdf(main_rel));
     }
     let out = destination(&root, dest)?;
+    check_not_source(&out, std::slice::from_ref(&pdf))?;
     check_overwrite(&out, overwrite)?;
     let mut pdf = std::fs::File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
     let bytes = std::io::copy(&mut pdf, &mut create(&out, overwrite)?)
@@ -146,8 +169,10 @@ pub fn export_zip(
 ) -> Result<Exported, String> {
     let root = super::fs::session_root(cx, root_id)?;
     let out = destination(&root, dest)?;
-    check_overwrite(&out, overwrite)?;
     let files = walk_sources(&root)?;
+    let sources: Vec<_> = files.iter().map(|rel| root.join(rel)).collect();
+    check_not_source(&out, &sources)?;
+    check_overwrite(&out, overwrite)?;
     let mut entries = Vec::with_capacity(files.len());
     for rel in &files {
         let data = std::fs::read(root.join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?;
@@ -302,6 +327,14 @@ mod tests {
                 .contains("inside the project")
         );
         assert!(export_zip(cx, &id, "relative.zip", false).is_err());
+        // Another name of a file it would pack is not written over.
+        let hard = crate::test_scratch::dir("export-hard.zip");
+        let _ = std::fs::remove_file(&hard);
+        std::fs::hard_link(root.join("main.tex"), &hard).unwrap();
+        let e = export_zip(cx, &id, &hard.to_string_lossy(), true).unwrap_err();
+        assert!(e.contains("is a file the export reads"), "{e}");
+        assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
+        std::fs::remove_file(hard).unwrap();
         // A link there is not written through, into the project or elsewhere.
         #[cfg(unix)]
         {
@@ -333,6 +366,19 @@ mod tests {
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
         assert_eq!(pdf(true).unwrap().bytes, 6);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
+        // The compiled pdf is not written over itself, under any name.
+        let pdf = o.outdir.join(&o.pdf_name);
+        let hard = out.with_file_name("export-hard.pdf");
+        let _ = std::fs::remove_file(&hard);
+        std::fs::hard_link(&pdf, &hard).unwrap();
+        for dest in [&pdf, &hard] {
+            for overwrite in [false, true] {
+                let e = export_pdf(cx, &id, main, &dest.to_string_lossy(), overwrite).unwrap_err();
+                assert!(e.contains("is a file the export reads"), "{e}");
+                assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2");
+            }
+        }
+        std::fs::remove_file(hard).unwrap();
         let _ = std::fs::remove_file(out);
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
