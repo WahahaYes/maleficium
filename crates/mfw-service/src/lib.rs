@@ -295,7 +295,8 @@ impl Core {
     }
     /// The converter exports use instead of the bundled engine: tests
     /// install one that needs no engine.
-    pub fn set_converter(&self, c: Arc<dyn reflow::convert::Converter>) {
+    #[cfg(test)]
+    pub(crate) fn set_converter(&self, c: Arc<dyn reflow::convert::Converter>) {
         *self.0.converter.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
     }
     pub(crate) fn converter(&self) -> Option<Arc<dyn reflow::convert::Converter>> {
