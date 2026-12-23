@@ -6,7 +6,7 @@
 // the list is always the way back.
 
 import { useCallback, useEffect, useState } from 'react';
-import { emit } from '../lib/events';
+import { emit, emitFailure } from '../lib/events';
 import { revisionRecordData, revisionRestoreData } from '../lib/eventlog';
 import { historyStore, type RecordOutcome } from '../lib/history';
 import {
@@ -112,16 +112,19 @@ export function useRevisionHistory() {
       if (!projectId || !fileName || !rel) return;
       setRestoringRev(rev);
       try {
-        const bytes = await history.restoreRevision(projectId, rel, rev);
-        if (!bytes) {
-          workspace.setStatus('restore unavailable');
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'user',
-            message: 'restore unavailable for ' + rel,
-            event: { action: 'revision.restore-unavailable', rel, rev },
-          });
+        let bytes: Uint8Array;
+        try {
+          bytes = await history.restoreRevision(projectId, rel, rev);
+        } catch (e) {
+          const failed = emitFailure(
+            'fs',
+            'user',
+            `${rel} not restored`,
+            e,
+            { action: 'revision.restore-unavailable', rel, rev },
+            'warn',
+          );
+          workspace.setStatus(failed.message);
           return;
         }
         const text = new TextDecoder().decode(bytes);
