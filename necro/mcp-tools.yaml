@@ -137,7 +137,7 @@ rules:
       for t in sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src))):
           if t.endswith("_schema"):
               print(f"{p}:1: per-noun `{t}` tool: fold it into the noun tool as an action")
-      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "RuntimeReadAction": ["Validate"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Output", "Log"]}
+      want_actions = {"SearchAction": ["Search", "FindFiles"], "ReplaceAction": ["Preview", "Apply", "Undo"], "ExportReadAction": ["Stamp", "Status"], "ExportWriteAction": ["Pdf", "Zip", "Bundle", "Preview", "Open"], "PaperAction": ["Start", "Poll", "Cancel", "Diagnostics", "Prechecks", "Output", "Log"]}
       for enum, want in want_actions.items():
           m = re.search(r"enum %s \{(.*?)\n\}" % enum, psrc, re.S)
           got = re.findall(r"^    ([A-Z]\w*),?\s*$", m.group(1), re.M)
@@ -151,7 +151,7 @@ rules:
           body = m.group(1)
           if "    pub(crate) root_id: String," not in body or f"    pub(crate) action: {action}," not in body:
               print(f"{pp}:1: `{struct}` must require exactly [root_id, action: {action}]")
-      scoped_params = {"PaperParams": "PaperAction", "RuntimeReadParams": "RuntimeReadAction"}
+      scoped_params = {"PaperParams": "PaperAction"}
       for struct, action in scoped_params.items():
           m = re.search(r"struct %s \{(.*?)\n\}" % struct, psrc, re.S)
           if m is None:
