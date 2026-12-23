@@ -456,15 +456,14 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
         },
     );
     check! {c, "reader-flags: the paper records the last flags, the description as plain text and the head as written", paper.as_ref().is_ok_and(|p| (p.reader, p.meta.clone()) == want), paper}
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(folder.join("manifest.json")).unwrap_or_default())
-            .unwrap_or_default();
     let page = std::fs::read_to_string(folder.join("index.html")).unwrap_or_default();
     let head = page.contains("<html lang=\"de\">")
         && page.contains("<meta name=\"description\" content=\"Reader flags, checked. #1\">")
         && page.contains("<link rel=\"canonical\" href=\"https://example.org/flags/?q=1%#top\">");
     let link = page.contains("<p class=\"m-pdf-link\"><a id=\"pdf-link\" href=\"paper.pdf\" download=\"paper.pdf\">Download PDF</a></p></article><footer class=\"m-colophon\">");
-    check! {c, "reader-flags: the bundle carries the flags and the head", manifest["paper"]["reader"] == json!({"contents": "off", "measure": "wide", "pdfLink": "end"}) && head && link, (&manifest["paper"], page.get(..600))}
+    let body =
+        page.contains("<body class=\"m-reader\" data-contents=\"off\" data-measure=\"wide\">");
+    check! {c, "reader-flags: the bundle carries the flags and the head", body && head && link, page.get(..600)}
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`, the Article tab's page

@@ -16,7 +16,7 @@
 
 use super::fold;
 use crate::reflow::article::PDF_LINK_SLOT;
-use crate::widgets::{Measure, PdfLink};
+use crate::widgets::{Contents, Measure, PdfLink};
 use base64::Engine;
 
 const CSS: &str = include_str!("../../../../embed-runtime/reader/reader.css");
@@ -48,13 +48,15 @@ pub(super) struct Reader<'a> {
     /// The sanitized `<article>`, mount units in place; unless the link is
     /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
     pub article: &'a str,
-    /// The article column width (`paper.reader.measure`): a closed token,
-    /// rendered as a `data-measure` override of the theme's `--m-measure`.
+    /// Where the contents list goes, for the page script to put it there.
+    pub contents: Contents,
+    /// The article column width: a closed token, rendered as a
+    /// `data-measure` override of the theme's `--m-measure`.
     pub measure: Measure,
     /// The pdf bytes of a single-file bundle; `None` is a folder, which
     /// ships `paper.pdf` beside the page.
     pub pdf: Option<&'a [u8]>,
-    /// Where the page offers the PDF as a download (`paper.reader.pdfLink`).
+    /// Where the page offers the PDF as a download.
     pub pdf_link: PdfLink,
     /// The `<script type="application/json">` islands the page reads.
     pub islands: &'a str,
@@ -125,9 +127,13 @@ pub(super) fn render(r: &Reader) -> String {
     page.push_str(CSS);
     page.push_str(r.author_css);
     page.push_str("</style></head><body class=\"m-reader\"");
-    // Only a non-default measure rides along, as its closed token (the
-    // widths live in reader.css): `default` is the theme's 68ch.
-    if r.measure.width().is_some() {
+    // Only what is not the default rides along, as its closed token. The
+    // widths of the measures live in reader.css: `default` is the theme's
+    // 68ch.
+    if r.contents != Contents::default() {
+        page.push_str(&format!(" data-contents=\"{}\"", r.contents.token()));
+    }
+    if r.measure != Measure::default() {
         page.push_str(&format!(" data-measure=\"{}\"", r.measure.token()));
     }
     // There the reader refuses what needs the network, and says so.
@@ -161,7 +167,7 @@ pub(super) fn render(r: &Reader) -> String {
 mod tests {
     use super::*;
 
-    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
+    const ARTICLE: &str = "<article class=\"ltx_document\"><h1 class=\"ltx_title ltx_title_document\">T</h1><figure id=\"fig-a\" data-widget=\"fig-a\" data-folder=\"widgets/a\" style=\"--ar:2.00 / 1.00\"><div class=\"frame\"><img class=\"poster\" src=\"figures/aa.png\" alt=\"A\"></div><figcaption>A</figcaption></figure></article>";
 
     fn page(folder: bool) -> String {
         page_with(folder, Measure::Default)
@@ -201,6 +207,7 @@ mod tests {
             title: "T & <title>",
             head,
             article: &article,
+            contents: Contents::Left,
             measure,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             pdf_link,
@@ -246,6 +253,38 @@ mod tests {
                 h.contains(&format!("--m-measure: {width};")),
                 "{token} maps to its closed width"
             );
+        }
+    }
+
+    #[test]
+    fn the_body_carries_where_the_contents_list_goes() {
+        let theme = crate::theme::Theme::house();
+        let head = no_head();
+        for folder in [false, true] {
+            let body = |contents| {
+                let h = render(&Reader {
+                    title: "T",
+                    head: &head,
+                    article: ARTICLE,
+                    contents,
+                    measure: Measure::Default,
+                    pdf: (!folder).then_some(b"%PDF"),
+                    pdf_link: PdfLink::Off,
+                    islands: "",
+                    article_tab: false,
+                    theme: &theme,
+                    theme_css: "",
+                    author_css: "",
+                });
+                let at = h.find("<body").unwrap();
+                h[at..].split_once("<main>").unwrap().0.to_string()
+            };
+            assert_eq!(
+                body(Contents::Margin),
+                "<body class=\"m-reader\" data-contents=\"margin\">"
+            );
+            // The page script's own default.
+            assert_eq!(body(Contents::Left), "<body class=\"m-reader\">");
         }
     }
 

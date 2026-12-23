@@ -528,6 +528,8 @@ fn mounts(list: &[Widget]) -> Vec<reflow::article::Mount<'_>> {
             fraction: author_width(w)
                 .map(|pt| pt / w.line_width)
                 .filter(|f| *f < 0.995),
+            folder: &w.folder,
+            options: option(w, "options").unwrap_or_default(),
             poster: match crate::papers::no_poster(w) {
                 Some(why) => Err(why),
                 None => Ok(w.poster.as_deref().unwrap_or_default()),
@@ -1186,6 +1188,7 @@ fn export_inner(
             title: &front.title,
             head: &head,
             article: &article.html,
+            contents: reader_flags.contents,
             measure: reader_flags.measure,
             pdf,
             pdf_link,

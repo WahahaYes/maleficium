@@ -87,7 +87,7 @@
       ]
     },
     "Contents": {
-      "description": "Where the reader puts the contents list (`paper.reader.contents`).",
+      "description": "Where the reader puts the contents list (`\\maleficiumcontents`).",
       "oneOf": [
         {
           "description": "Beside the text when `<main>` has room, in the text after the\nabstract otherwise.",
@@ -145,7 +145,7 @@
       ]
     },
     "Measure": {
-      "description": "The article column width (`paper.reader.measure`): closed tokens only,\nso no author string ever reaches CSS. `Default` is the theme's\n`--m-measure` (`68ch`) and needs no override.",
+      "description": "The article column width (`\\maleficiummeasure`): closed tokens only,\nso no author string ever reaches CSS. `Default` is the theme's\n`--m-measure` (`68ch`) and needs no override.",
       "oneOf": [
         {
           "type": "string",
@@ -223,7 +223,7 @@
       ]
     },
     "PdfLink": {
-      "description": "Where the reader offers the PDF as a download (`paper.reader.pdfLink`).",
+      "description": "Where the reader offers the PDF as a download (`\\maleficiumpdflink`).",
       "oneOf": [
         {
           "description": "No link: a single-file page carries no PDF at all.",

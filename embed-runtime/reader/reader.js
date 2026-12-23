@@ -1,10 +1,8 @@
 // @ts-check
-/** @typedef {import('../schemas/types').BundleManifest} BundleManifest */
-/** @typedef {import('../schemas/types').WidgetRecord} WidgetRecord */
 /** @typedef {import('../schemas/types').ColorMode} ColorMode */
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} ThemeIsland */
 /** A mounted widget's frame. `over`: the page framed over it.
- *  @typedef {{id: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,
+ *  @typedef {{id: string, alt: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,
  *    height?: number, sizing?: boolean, applied?: number}} Frame */
 (function () {
   'use strict';
@@ -29,7 +27,6 @@
   // (allow-same-origin).
   var SANDBOX =
     'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
-  var manifest = /** @type {Partial<BundleManifest>} */ (island('mfw-manifest'));
   // The single-file widget documents are read on the first mount, not at
   // load: a page whose widgets stay off screen never parses them.
   /** @type {Record<string, unknown> | null} */
@@ -68,11 +65,6 @@
     body.setAttribute('data-theme', mode());
   }
   paint();
-  /** @type {Record<string, WidgetRecord>} */
-  var widgets = {};
-  (Array.isArray(manifest.widgets) ? manifest.widgets : []).forEach(function (w) {
-    if (w && typeof w.id === 'string') widgets[w.id] = w;
-  });
   /** @type {Frame[]} */
   var frames = [];
   window.addEventListener('message', function (e) {
@@ -189,7 +181,7 @@
     closeOver(rec, true);
     var f = document.createElement('iframe');
     f.className = 'm-over';
-    f.setAttribute('title', widgets[rec.id].alt || 'Video');
+    f.setAttribute('title', rec.alt || 'Video');
     f.setAttribute('sandbox', SANDBOX + ' allow-same-origin allow-presentation');
     f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
     f.setAttribute('allowfullscreen', '');
@@ -351,7 +343,7 @@
   // the screen (half a screen ahead) while the page is visible, and only
   // then gets its frame. Once mounted a widget stays
   // mounted.
-  /** @typedef {{fig: Element, w: WidgetRecord, near: boolean}} Waiting */
+  /** @typedef {{fig: Element, near: boolean}} Waiting */
   /** @type {Waiting[]} */
   var waiting = [];
   /** @param {Waiting} item */
@@ -361,7 +353,7 @@
     waiting.splice(i, 1);
     if (io) io.unobserve(item.fig);
     try {
-      mount(item.fig, item.w);
+      mount(item.fig);
     } catch (_) {
       try {
         posterOnly(item.fig);
@@ -394,43 +386,36 @@
       : null;
   document.addEventListener('visibilitychange', flush);
   Array.prototype.forEach.call(document.querySelectorAll('figure[data-widget]'), function (fig) {
-    var w = widgets[fig.getAttribute('data-widget')];
-    try {
-      if (!w) {
-        posterOnly(fig);
-        return;
-      }
-      fig.setAttribute('data-state', 'deferred');
-      var item = { fig: fig, w: w, near: false };
-      waiting.push(item);
-      if (io) io.observe(fig);
-    } catch (_) {
-      try {
-        posterOnly(fig);
-      } catch (_e) {
-        /* the poster stays as it is */
-      }
-    }
+    fig.setAttribute('data-state', 'deferred');
+    waiting.push({ fig: fig, near: false });
+    if (io) io.observe(fig);
   });
   flush();
-  /** @param {Element} fig @param {WidgetRecord} w */
-  function mount(fig, w) {
-    var page = pageOf(w.folder);
+  // The figure names its widget: the id, the folder and the options, which are
+  // the fragment of the page's address. Its poster holds the alt text.
+  /** @param {Element} fig */
+  function mount(fig) {
+    var id = fig.getAttribute('data-widget') || '';
+    var folder = fig.getAttribute('data-folder');
+    var options = fig.getAttribute('data-options');
+    var poster = fig.querySelector('.poster');
+    var alt = (poster && (poster.getAttribute('alt') || poster.getAttribute('aria-label'))) || '';
+    var page = folder && pageOf(folder);
     var frame = fig.querySelector('.frame');
-    if (page === null || !frame) {
+    if (!page || !frame) {
       posterOnly(fig);
       return;
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
     f.setAttribute('sandbox', SANDBOX);
-    f.setAttribute('title', w.alt || w.id);
+    f.setAttribute('title', alt || id);
     f.setAttribute('referrerpolicy', 'no-referrer');
-    f.src = page + (w.fragment ? '#' + w.fragment : '');
+    f.src = page + (options ? '#' + options : '');
     frame.appendChild(f);
     if (!f.contentWindow) return;
     /** @type {Frame} */
-    var rec = { id: w.id, fig: fig, win: f.contentWindow };
+    var rec = { id: id, alt: alt, fig: fig, win: f.contentWindow };
     frames.push(rec);
     // A widget that leaves its page takes the page framed over it along.
     var loads = 0;
@@ -480,21 +465,6 @@
 // the article still reads, so nothing below is needed to read it.
 (function () {
   'use strict';
-  // Its own manifest read: the widget IIFE above owns its `manifest`, and
-  // sharing across the scopes reads as a ReferenceError that kills every
-  // nicety below on a multi-section page.
-  /** @param {string} id @returns {object} */
-  function island(id) {
-    var el = document.getElementById(id);
-    if (!el) return {};
-    try {
-      var v = JSON.parse(el.textContent || '');
-      return v && typeof v === 'object' ? v : {};
-    } catch (_) {
-      return {};
-    }
-  }
-  var manifest = /** @type {Partial<BundleManifest>} */ (island('mfw-manifest'));
   // acmart's Creative Commons licence converts to a bare "© cc" line and a
   // note holding only the type ("by", "by-sa", ...): show it as the licence
   // it names (acmart's default version, 4.0).
@@ -791,14 +761,8 @@
   // in the text, before the abstract (top) or after it (left, margin and
   // inline); left moves beside the text when main has room, and margin into
   // the margin left of the centered text. It is always open.
-  // Defensive: the exporter omits the nav when paper.reader.contents is off,
-  // but a preview reuse may carry one anyway.
-  var place = (manifest.paper && manifest.paper.reader && manifest.paper.reader.contents) || 'left';
+  var place = document.body.getAttribute('data-contents') || 'left';
   var nav = article.querySelector('nav.m-contents');
-  if (nav && place === 'off') {
-    nav.remove();
-  }
-  nav = article.querySelector('nav.m-contents');
   if (!nav) return;
   var menu = nav;
   /** @type {Record<string, Element>} */

@@ -41,9 +41,6 @@ export async function until(fn, ms = 30_000) {
   return null;
 }
 
-export const manifestOf = (html) =>
-  JSON.parse(/<script type="application\/json" id="mfw-manifest">(.*?)<\/script>/s.exec(html)[1]);
-
 /** A context whose pages push each CSP violation but the favicon's onto window.__csp. */
 export async function cspContext(browser, options = {}) {
   const ctx = await browser.newContext(options);

@@ -390,22 +390,11 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
             "{name}: once for the folder"
         );
         let index = reader_html(&d, profile);
-        let m = island_json(&index, "mfw-manifest");
-        read_back(&m).unwrap();
-        let records: Vec<_> = m["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|w| (w["folder"].clone(), w["fragment"].clone()))
-            .collect();
-        let folder = json!("widgets/two words");
-        assert_eq!(
-            records,
-            [
-                (folder.clone(), json!("sheet=goap")),
-                (folder, json!("label=a%20%26%20b"))
-            ]
-        );
+        for (id, options) in [("one", "sheet=goap"), ("two", "label=a%20%26%20b")] {
+            assert!(index.contains(&format!(
+                "data-widget=\"{id}\" data-folder=\"widgets/two words\" data-options=\"{options}\""
+            )));
+        }
         let doc = if profile == BundleProfile::Folder {
             let pages = files_under(&Path::new(&d).join("widgets"));
             assert_eq!(pages, ["two words/index.html"], "the page and nothing else");
@@ -637,8 +626,27 @@ fn an_authors_text_reaches_the_page_as_data_and_never_as_markup() {
     export(&p, &d, BundleProfile::SingleFile).unwrap();
     let html = reader_html(&d, BundleProfile::SingleFile);
     assert!(!html.contains("<img src=x"), "it never lands as markup");
-    let m = island_json(&html, "mfw-manifest");
-    assert_eq!(m["widgets"][3]["alt"], hostile);
+    let label = format!("aria-label=\"{}\"", fold::attr(hostile));
+    assert!(html.contains(&label));
+
+    // A folder's name and the options, from a sidecar the package did not
+    // write: they stay in their attributes, and in the island.
+    let name = "widgets/a\"><meta name='generator' content='x'>";
+    let options = "x=\"><figure data-widget='two' data-folder='w'>";
+    let p = folders("hostile-folder", &[("one", name, options)]);
+    write(&p, &format!("{name}/index.html"), b"<p>");
+    for (d, profile) in [
+        (dest(&p, "folder"), BundleProfile::Folder),
+        (dest(&p, "one.html"), BundleProfile::SingleFile),
+    ] {
+        export(&p, &d, profile).unwrap();
+        let doc = dom_query::Document::from(reader_html(&d, profile));
+        assert_eq!(doc.select("meta[name=generator]").length(), 1);
+        let figure = doc.select("[data-widget], [data-folder]");
+        assert_eq!(figure.length(), 1);
+        assert_eq!(figure.attr("data-folder").as_deref(), Some(name));
+        assert_eq!(figure.attr("data-options").as_deref(), Some(options));
+    }
 }
 
 #[test]
@@ -1287,7 +1295,7 @@ fn reader_flags_resolve_to_the_manifest_and_shape_the_page() {
             "{name}: contents:off omits the nav"
         );
         assert!(
-            html.contains("<body class=\"m-reader\" data-measure=\"wide\">"),
+            html.contains("<body class=\"m-reader\" data-contents=\"off\" data-measure=\"wide\">"),
             "{name}: the wide token overrides the column"
         );
         let href = link.captures(&html).map(|c| c[1].to_string());

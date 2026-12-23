@@ -126,7 +126,7 @@ fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
     Ok(out)
 }
 
-/// Where the reader puts the contents list (`paper.reader.contents`).
+/// Where the reader puts the contents list (`\maleficiumcontents`).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
 )]
@@ -147,7 +147,14 @@ pub enum Contents {
     Off,
 }
 
-/// The article column width (`paper.reader.measure`): closed tokens only,
+impl Contents {
+    /// The page's token for it, which is the sidecar's.
+    pub fn token(self) -> String {
+        to_token(self)
+    }
+}
+
+/// The article column width (`\maleficiummeasure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
 /// `--m-measure` (`68ch`) and needs no override.
 #[derive(
@@ -164,12 +171,9 @@ pub enum Measure {
 }
 
 impl Measure {
-    /// The sidecar and manifest token: its serde name.
+    /// The page's token for it, which is the sidecar's.
     pub fn token(self) -> String {
-        match serde_json::to_value(self) {
-            Ok(serde_json::Value::String(t)) => t,
-            _ => String::new(),
-        }
+        to_token(self)
     }
 
     /// The `--m-measure` override the reader page writes for the token, or
@@ -184,7 +188,7 @@ impl Measure {
     }
 }
 
-/// Where the reader offers the PDF as a download (`paper.reader.pdfLink`).
+/// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
 )]
@@ -202,6 +206,14 @@ pub enum PdfLink {
 /// The reader setting a sidecar token names, by its serde name.
 fn from_token<T: serde::de::DeserializeOwned>(token: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(token.to_string())).ok()
+}
+
+/// The sidecar token of a reader setting, its serde name.
+fn to_token(setting: impl Serialize) -> String {
+    match serde_json::to_value(setting) {
+        Ok(serde_json::Value::String(t)) => t,
+        _ => String::new(),
+    }
 }
 
 /// The document's reader settings, from its `reader|` lines.

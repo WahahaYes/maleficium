@@ -26,17 +26,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  arg,
-  check,
-  cspContext,
-  finish,
-  launch,
-  manifestOf,
-  sleep,
-  until,
-  violations,
-} from './browser.mjs';
+import { arg, check, cspContext, finish, launch, sleep, until, violations } from './browser.mjs';
 
 const singleFile = arg('--single');
 const folderDir = arg('--folder');
@@ -88,13 +78,15 @@ function fileIn(root, rel) {
 
 // One static host per bundle. `hosted` serves the same index.html with a
 // host's head script that sets the colour mode to dark and a host's header
-// before <main>; `inline` with paper.reader.contents set to inline in its
-// manifest (the nav already sits after the abstract, where the exporter puts
-// an inline list).
+// before <main>; `inline` and `margin` as a paper with its contents there (the
+// nav already sits after the abstract, where the exporter puts both lists).
+const contentsAt = (place) => (html) =>
+  html.replace('<body class="m-reader"', `$& data-contents="${place}"`);
 const pages = {
   '/': (html) => html,
   '/index.html': (html) => html,
-  '/inline.html': (html) => html.replace('"contents":"left"', '"contents":"inline"'),
+  '/inline.html': contentsAt('inline'),
+  '/margin.html': contentsAt('margin'),
   '/hosted.html': (html) =>
     html
       .replace(
@@ -106,8 +98,6 @@ const pages = {
         '<header class="note host-chrome"><a href="/">Host</a><h1>Site</h1></header><main>',
       ),
 };
-// A bundle's page of widget `w`, from the bundle's root.
-const pageOf = (w) => `/${w.folder}/index.html`;
 const host = (root, indexFile) =>
   serve((rel) =>
     pages[rel]
@@ -129,12 +119,20 @@ const articleHost = (file) =>
   );
 
 const singleHtml = readFileSync(singleFile, 'utf8');
-const manifest = manifestOf(singleHtml);
-const ids = manifest.widgets.map((w) => w.id);
-const folderManifest = JSON.parse(readFileSync(join(folderDir, 'manifest.json'), 'utf8'));
+// The widgets of a bundle's page: each figure's id and its folder's page, from
+// the bundle's root.
+const widgetsOf = (html) =>
+  Object.fromEntries(
+    [...html.matchAll(/ data-widget="([^"]*)" data-folder="([^"]*)"/g)].map(([, id, folder]) => [
+      id,
+      `/${folder}/index.html`,
+    ]),
+  );
+const pageFor = widgetsOf(readFileSync(join(folderDir, 'index.html'), 'utf8'));
+const ids = Object.keys(pageFor);
 check(
-  'both bundles list the same widgets in the same order',
-  JSON.stringify(folderManifest.widgets.map((w) => w.id)) === JSON.stringify(ids) && ids.length > 0,
+  'both bundles have the same widgets in the same order',
+  JSON.stringify(widgetsOf(singleHtml)) === JSON.stringify(pageFor) && ids.length > 0,
   ids.join(','),
 );
 
@@ -330,7 +328,6 @@ async function reader(label, url, expectCsp, requests = null) {
     JSON.stringify(inView),
   );
   if (requests) {
-    const pageFor = Object.fromEntries(folderManifest.widgets.map((w) => [w.id, pageOf(w)]));
     const early = far.filter((f) => requests.includes(pageFor[f.id]));
     check(
       `${label}: an off-screen widget's document is not requested until it mounts`,
@@ -573,36 +570,45 @@ await fH.ctx.close();
   await ctx.close();
 }
 
-// ---- a paper whose contents sit in the text ----
-// paper.reader.contents inline keeps the list in the text, open, even where
-// main has room to put it beside the text.
-{
+// ---- a paper whose contents sit in the text, or in the margin ----
+// In a window with room beside the text, inline keeps the list in the text,
+// open, and margin hangs it left of the text, which stays centered.
+for (const [label, origin] of [
+  ['folder', folder.origin],
+  ['single-file', single.origin],
+]) {
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-  const page = await ctx.newPage();
-  await page.goto(`${folder.origin}/inline.html`);
-  const layout = () =>
-    page.evaluate(() => {
+  const layout = async (place) => {
+    const page = await ctx.newPage();
+    await page.goto(`${origin}/${place}.html`);
+    await until(() => page.locator('.m-contents ol').isVisible(), 10_000);
+    const seen = await page.evaluate(() => {
+      const box = (e) => e.getBoundingClientRect();
       const nav = document.querySelector('.m-contents');
+      const list = box(nav);
+      const text = box(document.querySelector('main section'));
       return {
-        manifest: JSON.parse(document.getElementById('mfw-manifest').textContent).paper.reader
-          .contents,
-        grid: getComputedStyle(document.querySelector('main article')).display === 'grid',
-        open: (nav?.querySelector('ol')?.getBoundingClientRect().height ?? 0) > 0,
-        toggle: !!nav?.querySelector('button'),
-        above:
-          !!nav &&
-          nav.getBoundingClientRect().bottom <=
-            document.querySelector('main section').getBoundingClientRect().top,
+        open: box(nav.querySelector('ol')).height > 0,
+        toggle: !!nav.querySelector('button'),
+        above: list.bottom <= text.top,
+        left: list.right <= text.left,
+        offCentre: Math.abs(text.left + text.right - document.documentElement.clientWidth) / 2,
       };
     });
-  const inline = await until(async () => {
-    const l = await layout();
-    return l.open ? l : null;
-  }, 10_000);
+    await page.close();
+    return seen;
+  };
+  const inline = await layout('inline');
   check(
-    'contents inline: in a wide window the list stays in the text, open, with no toggle',
-    inline?.manifest === 'inline' && !inline.grid && !inline.toggle && inline.above,
-    JSON.stringify(inline ?? (await layout())),
+    `${label}: contents inline: in a wide window the list stays in the text, open, with no toggle`,
+    inline.open && !inline.toggle && inline.above && !inline.left,
+    JSON.stringify(inline),
+  );
+  const margin = await layout('margin');
+  check(
+    `${label}: contents margin: in a wide window the list hangs left of the centered text, open`,
+    margin.open && !margin.above && margin.left && margin.offCentre < 2,
+    JSON.stringify(margin),
   );
   await ctx.close();
 }

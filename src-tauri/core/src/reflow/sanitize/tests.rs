@@ -1,11 +1,25 @@
 use super::*;
 
-fn mounts(ids: &[&str]) -> BTreeSet<String> {
-    ids.iter().map(|s| s.to_string()).collect()
-}
-
 fn clean(html: &str) -> String {
-    sanitize(html, &mounts(&["fig-a", "fig-b"]))
+    let mount = |id, folder, options| Mount {
+        id,
+        figure: None,
+        label: None,
+        alt: "",
+        width: 4.0,
+        height: 3.0,
+        fraction: None,
+        folder,
+        options,
+        poster: Err(String::new()),
+    };
+    sanitize(
+        html,
+        &[
+            mount("fig-a", "widgets/a \"&\" b", "sheet=1&x=%22"),
+            mount("fig-b", "widgets/b", ""),
+        ],
+    )
 }
 
 /// Nothing that runs, loads or navigates survives, and the output is a fixed
@@ -218,7 +232,7 @@ fn comment_hidden_payloads_do_not_survive() {
 fn page_owned_ids_cannot_be_shadowed() {
     assert_eq!(
         clean(
-            "<span id=\"mfw-manifest\">{}</span><span id=\"MFW-assets\"></span><a id=\"pdf-link\">x</a><p id=\"S1.p1\">y</p>"
+            "<span id=\"mfw-widgets\">{}</span><span id=\"MFW-widgets\"></span><a id=\"pdf-link\">x</a><p id=\"S1.p1\">y</p>"
         ),
         "<span>{}</span><span></span><a>x</a><p id=\"S1.p1\">y</p>"
     );
@@ -256,8 +270,25 @@ fn a_mount_unit_survives_once_per_known_widget() {
     assert!(!mount.iter().any(|a| out.contains(a)), "{out}");
     // Mount attributes on anything but a figure are dropped.
     assert_eq!(
-        clean("<div data-widget=\"fig-a\" style=\"--ar:1 / 1\">x</div>"),
+        clean("<div data-widget=\"fig-b\" data-folder=\"widgets/b\" style=\"--ar:1 / 1\">x</div>"),
         "<div>x</div>"
+    );
+    // The folder and the options are the widget's own or none at all.
+    let own = "<figure data-widget=\"fig-a\" data-folder=\"widgets/a &quot;&amp;&quot; b\" data-options=\"sheet=1&amp;x=%22\"></figure>";
+    assert_eq!(clean(own), own);
+    for forged in [
+        "<figure data-widget=\"fig-b\" data-folder=\"private\" data-options=\"x=1\"></figure>",
+        "<figure data-widget=\"fig-b\" data-folder=\"widgets/a\" data-options=\"sheet=1\"></figure>",
+    ] {
+        assert_eq!(clean(forged), "<figure data-widget=\"fig-b\"></figure>");
+    }
+    assert_eq!(
+        clean("<figure data-widget=\"fig-z\" data-folder=\"widgets/b\"></figure>"),
+        "<figure></figure>"
+    );
+    assert_eq!(
+        clean("<figure data-folder=\"widgets/b\" data-options=\"\"></figure>"),
+        "<figure></figure>"
     );
     assert!(aspect_style("--ar:4 / 3") && aspect_style("--ar:595.28 / 841.89"));
     // The author's width follows the aspect: a fraction below 1, once.
