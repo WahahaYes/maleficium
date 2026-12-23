@@ -34,8 +34,6 @@ notify = "9"
 # The reader's sanitizer and article post-processing parse HTML with
 # html5ever through this DOM (already in the tree via tauri-utils).
 dom_query = { version = "0.30", default-features = false }
-# Whether an export would write over the file it reads (already in the tree via walkdir).
-same-file = "1.0.6"
 # A browser preview opens in the OS default handler.
 open = "5.4.4"
 
