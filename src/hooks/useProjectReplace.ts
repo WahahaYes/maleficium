@@ -71,18 +71,20 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
   );
   const undoReplace = useCallback(async () => {
     if (!projectId || !root || !lastReplace) return;
-    const { batch, files } = lastReplace;
+    const { batch } = lastReplace;
     let restored: number;
+    let skipped: string[];
     try {
       const res = await projectIndex().replaceUndo(projectId, batch, openRels());
       setLastReplace((last) => (last?.batch === batch ? null : last));
       for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
       restored = res.restored.length + res.edits.length;
+      skipped = res.skipped.map((s) => `${s.rel} (${s.reason})`);
     } catch (e) {
       emitFailure('fs', 'user', 'undo replace failed', e, { action: 'replace.failed' }, 'warn');
       return;
     }
-    if (restored === files) {
+    if (skipped.length === 0) {
       emit({
         scope: 'fs',
         kind: 'success',
@@ -95,11 +97,8 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
         scope: 'fs',
         kind: 'warn',
         actor: 'user',
-        message: `undo replace restored ${restored} of ${files} files`,
-        event: {
-          action: 'replace.failed',
-          error: `restored ${restored} of ${files} files of ${batch}`,
-        },
+        message: `undo replace restored ${restored} files, not ${skipped.join(', ')}`,
+        event: { action: 'replace.failed', error: `${batch} left ${skipped.join(', ')}` },
       });
     }
   }, [projectId, root, lastReplace]);

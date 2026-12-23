@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::replace::ReplaceUndone;
+use crate::replace::{ReplaceSkipped, ReplaceUndone};
 use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
 use maleficium_index::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_BATCHES: usize = 20;
 
 const FORMAT: u32 = 2;
+
+const UNAVAILABLE: &str = "revision unavailable";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
@@ -416,14 +418,20 @@ impl Store {
 }
 
 /// Write a revision back to `abs`, snapshotting what is on disk first so the
-/// restore is itself undoable. Returns the restored bytes.
-pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Option<Vec<u8>> {
-    let bytes = store.get(rel, rev)?;
-    if let Ok(current) = std::fs::read(abs) {
-        store.record(rel, &current);
+/// restore is itself undoable: refused when history cannot keep that. Returns
+/// the restored bytes.
+pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Result<Vec<u8>, String> {
+    let bytes = store.get(rel, rev).ok_or(UNAVAILABLE)?;
+    match std::fs::read(abs) {
+        Ok(current) => match store.record(rel, &current).reason {
+            None | Some(RevisionSkipReason::Unchanged) => {}
+            Some(r) => return Err(format!("the file there cannot be kept in history ({r:?})")),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot read what the restore would replace: {e}")),
     }
-    std::fs::write(abs, &bytes).ok()?;
-    Some(bytes)
+    std::fs::write(abs, &bytes).map_err(|e| format!("write failed: {e}"))?;
+    Ok(bytes)
 }
 
 // Session-root adapters: the project is named by its session root id, paths
@@ -472,53 +480,52 @@ pub fn list(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Vec<Revision> {
         .unwrap_or_default()
 }
 
-pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Vec<u8>> {
-    store_of(cx, root_id).ok()?.get(rel.as_str(), rev)
+pub fn get(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
+    let bytes = store_of(cx, root_id)?.get(rel.as_str(), rev);
+    bytes.ok_or_else(|| UNAVAILABLE.to_string())
 }
 
-pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Option<Vec<u8>> {
-    let store = store_of(cx, root_id).ok()?;
-    let abs = super::resolve_write(cx, root_id, rel.as_str()).ok()?;
+/// [`restore_to`] for a session root.
+pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String> {
+    let store = store_of(cx, root_id)?;
+    let abs = super::resolve_write(cx, root_id, rel.as_str())?;
     let bytes = restore_to(&store, rel.as_str(), rev, &abs)?;
     super::watch::mark_written(cx, &abs, &bytes);
-    Some(bytes)
+    Ok(bytes)
 }
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file whose revision was evicted, or whose path cannot be written inside
-/// the project, is in neither and is left as it is.
+/// file that cannot be put back is left as it is and named in `skipped`.
 pub fn restore_batch(
     cx: &Core,
     root_id: &str,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    let store = store_of(cx, root_id)?;
-    let files = store.batch_files(batch);
+    let files = store_of(cx, root_id)?.batch_files(batch);
     if files.is_empty() {
         return Err(format!("unknown replace batch: {}", batch));
     }
     let mut done = ReplaceUndone {
         restored: Vec::new(),
         edits: Vec::new(),
+        skipped: Vec::new(),
     };
     for f in files {
-        if keep_open.contains(&f.rel) {
-            if let Some(bytes) = store.get(f.rel.as_str(), &f.rev) {
-                done.edits.push(BufferEdit {
-                    text: String::from_utf8_lossy(&bytes).into_owned(),
-                    rel: f.rel,
-                });
-            }
-            continue;
-        }
-        let Ok(abs) = super::resolve_write(cx, root_id, f.rel.as_str()) else {
-            continue;
+        let open = keep_open.contains(&f.rel);
+        let prior = if open {
+            get(cx, root_id, &f.rel, &f.rev)
+        } else {
+            restore(cx, root_id, &f.rel, &f.rev)
         };
-        if let Some(bytes) = restore_to(&store, f.rel.as_str(), &f.rev, &abs) {
-            super::watch::mark_written(cx, &abs, &bytes);
-            done.restored.push(f);
+        match prior {
+            Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
+            Ok(bytes) if open => done.edits.push(BufferEdit {
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+                rel: f.rel,
+            }),
+            Ok(_) => done.restored.push(f),
         }
     }
     Ok(done)
@@ -719,7 +726,13 @@ mod tests {
             s.get("main.tex", &prior.rev).unwrap(),
             b"new unsaved-to-history"
         );
-        assert!(restore_to(&s, "main.tex", "99", &abs).is_none());
+        assert!(restore_to(&s, "main.tex", "99", &abs).is_err());
+        // Content history cannot keep is not overwritten.
+        let big = vec![b'a'; SNAPSHOT_MAX_FILE_BYTES as usize + 1];
+        std::fs::write(&abs, &big).unwrap();
+        let err = restore_to(&s, "main.tex", "1", &abs).unwrap_err();
+        assert!(err.contains("TooLarge"), "{err}");
+        assert_eq!(std::fs::read(&abs).unwrap(), big);
     }
 
     #[test]

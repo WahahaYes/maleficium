@@ -160,6 +160,17 @@ pub struct ReplaceUndone {
     pub restored: Vec<BatchFile>,
     /// The prior text of the files the caller keeps open.
     pub edits: Vec<BufferEdit>,
+    /// The files left as they are.
+    pub skipped: Vec<ReplaceSkipped>,
+}
+
+/// A file a replace undo did not put back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceSkipped {
+    #[ts(as = "String")]
+    pub rel: Utf8UnixPathBuf,
+    pub reason: String,
 }
 
 /// Undo a replace: every file of the batch as it was before, on disk or, for
@@ -247,6 +258,17 @@ mod tests {
         assert_eq!(read(&dir, "ch/b.tex"), "old\n");
         assert_eq!(read(&dir, "c.tex"), "keep");
 
+        // A file that has grown past what history keeps is not overwritten,
+        // and the undo says which one and why.
+        let big = "x".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
+        std::fs::write(dir.join("ch/b.tex"), &big).unwrap();
+        let undone = undo(cx, &id, &a.batch, &[]).unwrap();
+        assert_eq!(undone.restored.len(), 1);
+        assert_eq!(undone.skipped.len(), 1);
+        assert_eq!(undone.skipped[0].rel, "ch/b.tex");
+        assert!(undone.skipped[0].reason.contains("TooLarge"));
+        assert_eq!(read(&dir, "ch/b.tex"), big);
+
         // A folder that became a link out of the project takes neither an
         // undo nor a restored revision; the batch's other files come back.
         #[cfg(unix)]
@@ -260,11 +282,14 @@ mod tests {
             std::fs::write(dir.join("a.tex"), "edited").unwrap();
             let undone = undo(cx, &id, &a.batch, &[]).unwrap();
             assert_eq!(undone.restored.len(), 1);
+            assert_eq!(undone.skipped.len(), 1);
+            assert_eq!(undone.skipped[0].rel, "ch/b.tex");
+            assert!(undone.skipped[0].reason.contains("outside project"));
             assert_eq!(read(&dir, "a.tex"), "old old\r\n");
             let b = Utf8UnixPath::new("ch/b.tex");
             let rev = &crate::history::list(cx, &id, b)[0].rev;
-            assert!(crate::history::get(cx, &id, b, rev).is_some());
-            assert!(crate::history::restore(cx, &id, b, rev).is_none());
+            assert!(crate::history::get(cx, &id, b, rev).is_ok());
+            assert!(crate::history::restore(cx, &id, b, rev).is_err());
             assert_eq!(read(&outside, "b.tex"), "outside");
         }
     }
