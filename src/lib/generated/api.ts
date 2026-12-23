@@ -6,6 +6,9 @@ import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, Compile
 import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
 
+/** How the refusal of an export that `overwrite` would let through ends. */
+export const PASS_OVERWRITE = "pass overwrite: true to replace it";
+
 export type Rel = string;
 
 export type SessionMode = "window" | "background" | "private";

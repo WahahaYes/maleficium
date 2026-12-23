@@ -49,7 +49,7 @@ describe('paper bundle export adapter', () => {
       unsaved: [],
     };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
-    const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder');
+    const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true);
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
         op: 'exportBundle',
@@ -66,7 +66,7 @@ describe('paper bundle export adapter', () => {
     // Red control: the core, not the adapter, refuses a destination inside
     // the project, so a refusal comes back as a rejected call.
     vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
-    await expect(exportBundle('1a2b3c4d', 'main.tex', '/r/x', 'single-file')).rejects.toMatch(
+    await expect(exportBundle('1a2b3c4d', 'main.tex', '/r/x', 'single-file', true)).rejects.toMatch(
       /inside the project/,
     );
   });
@@ -168,11 +168,14 @@ describe('job adapter', () => {
     const exported = { status: 'success' as const, message: '', exported: null };
     backend(() => send('job-1', { type: 'done', kind: 'export', ...exported }, 'bundle'));
     const started = vi.fn();
-    const r = await exportJob(() => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder'), {
-      started,
-      line: () => {},
-      cancelAsked: () => false,
-    });
+    const r = await exportJob(
+      () => exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true),
+      {
+        started,
+        line: () => {},
+        cancelAsked: () => false,
+      },
+    );
     expect(started).toHaveBeenCalledWith(startedJob);
     expect(r).toMatchObject({ kind: 'export', ...exported });
     vi.mocked(invoke).mockReset();

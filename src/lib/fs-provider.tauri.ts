@@ -5,7 +5,7 @@
 // dialog destinations) reach plugin-fs.
 
 import { homeDir } from '@tauri-apps/api/path';
-import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
   mkdir,
   readDir,
@@ -110,4 +110,6 @@ export const desktopDialog: DialogProvider = {
     const picked = await saveDialog({ ...opts, defaultPath });
     return typeof picked === 'string' ? picked : null;
   },
+  confirm: ({ title, message, okLabel }) =>
+    ask(message, { title, kind: 'warning', okLabel, cancelLabel: 'Cancel' }),
 };

@@ -13,16 +13,72 @@ import {
 } from '../lib/compile';
 import { emit, errorText } from '../lib/events';
 import type { BundleProfile, ExportKind } from '../lib/generated/events';
-import type { ExportOutcome, JobStarted } from '../lib/generated/api';
+import { PASS_OVERWRITE, type ExportOutcome, type JobStarted } from '../lib/generated/api';
 import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
-import { baseName, joinPath } from '../lib/paths';
+import { baseName, joinPath, withExtension } from '../lib/paths';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
 /** The last path segment without a `.tex` suffix, for default file names. */
 function stem(path: string): string {
   const base = baseName(path);
   return base.endsWith('.tex') ? base.slice(0, -4) : base;
+}
+
+/** Where an export goes. */
+type Dest = {
+  dest: string;
+  /** The system's dialog asked before it gave a name that is taken. */
+  asked: boolean;
+};
+
+/** Pick a file named `stem.ext`, or null. */
+async function pickFile(
+  title: string,
+  stem: string,
+  type: string,
+  ext: string,
+): Promise<Dest | null> {
+  const picked = await dialog().saveFile({
+    title,
+    defaultPath: `${stem}.${ext}`,
+    filters: [{ name: type, extensions: [ext] }],
+  });
+  if (!picked) return null;
+  const dest = withExtension(picked, ext);
+  return { dest, asked: dest === picked };
+}
+
+/** Pick the folder that `name` goes in, or null. */
+async function pickFolder(title: string, name: string): Promise<Dest | null> {
+  const parent = await dialog().openDirectory({ title });
+  return parent ? { dest: joinPath(parent, name), asked: false } : null;
+}
+
+/** The user chose to keep what is at the destination. */
+class Kept extends Error {}
+
+/**
+ * Export to `dest`. What is there is replaced once the user has said so: in
+ * the save dialog (`asked`), or here when the core finds it there. Rejects
+ * with `Kept` when they do not.
+ */
+async function writeTo<T>(
+  { dest, asked }: Dest,
+  write: (overwrite: boolean) => Promise<T>,
+): Promise<T> {
+  try {
+    return await write(asked);
+  } catch (err) {
+    if (!String(err).endsWith(PASS_OVERWRITE)) throw err;
+  }
+  const replace = await dialog().confirm({
+    title: 'Replace Export',
+    message: `${dest} already exists. Replacing it deletes what it holds now.`,
+    okLabel: 'Replace',
+  });
+  if (!replace) throw new Kept();
+  return await write(true);
 }
 
 export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoot | null }) {
@@ -39,8 +95,11 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     }
   }
 
-  /** Run one export job under the progress bar: how it ended. */
-  async function runJob(label: string, start: () => Promise<JobStarted>): Promise<ExportOutcome> {
+  /** Run one export job under the progress bar: how it ended, or null when the user kept what was there. */
+  async function runJob(
+    label: string,
+    start: () => Promise<JobStarted>,
+  ): Promise<ExportOutcome | null> {
     try {
       return await exportJob(start, {
         started: ({ job }) => setRun(startRun(label, job)),
@@ -49,6 +108,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
         cancelAsked: () => false,
       });
     } catch (err) {
+      if (err instanceof Kept) return null;
       return { status: 'failed', message: errorText(err, 300), exported: null };
     } finally {
       setRun(null);
@@ -64,14 +124,16 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
           message: `exported ${kind} to ${e.path} (${e.bytes} bytes)`,
           event: { action: 'export.done', kind, path: e.path, bytes: e.bytes },
         }),
-      (err: unknown) =>
+      (err: unknown) => {
+        if (err instanceof Kept) return;
         emit({
           scope: 'app',
           kind: 'error',
           actor: 'user',
           message: `export ${kind} failed: ` + errorText(err),
           event: { action: 'export.failed', kind, error: errorText(err) },
-        }),
+        });
+      },
     );
 
   async function exportPdfAs() {
@@ -80,12 +142,10 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       await report('pdf', Promise.reject(new Error('no compiled pdf to export: compile first')));
       return;
     }
-    const dest = await dialog().saveFile({
-      title: 'Export PDF',
-      defaultPath: stem(src.mainRel) + '.pdf',
-      filters: [{ name: 'PDF', extensions: ['pdf'] }],
-    });
-    if (dest) await report('pdf', exportPdf(src.rootId, src.mainRel, dest));
+    const to = await pickFile('Export PDF', stem(src.mainRel), 'PDF', 'pdf');
+    if (!to) return;
+    const write = (overwrite: boolean) => exportPdf(src.rootId, src.mainRel, to.dest, overwrite);
+    await report('pdf', writeTo(to, write));
   }
 
   async function exportZipAs() {
@@ -94,12 +154,12 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       await report('zip', Promise.reject(new Error('open a project to export it')));
       return;
     }
-    const dest = await dialog().saveFile({
-      title: 'Export Project as Zip',
-      defaultPath: stem(p.path) + '.zip',
-      filters: [{ name: 'Zip archive', extensions: ['zip'] }],
-    });
-    if (dest) await report('zip', exportZip(p.rootId, dest));
+    const to = await pickFile('Export Project as Zip', stem(p.path), 'Zip archive', 'zip');
+    if (!to) return;
+    await report(
+      'zip',
+      writeTo(to, (overwrite) => exportZip(p.rootId, to.dest, overwrite)),
+    );
   }
 
   /** A bundle or preview that wrote nothing: `label` names it in the message. */
@@ -130,19 +190,16 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       failed('', profile, label, 'no compiled pdf to export: compile first');
       return;
     }
-    const single = profile === 'single-file';
-    const picked = single
-      ? await dialog().saveFile({
-          title: 'Export Paper Bundle as One File',
-          defaultPath: stem(src.mainRel) + '.html',
-          filters: [{ name: 'HTML', extensions: ['html'] }],
-        })
-      : await dialog().openDirectory({ title: 'Export Paper Bundle: choose a parent folder' });
-    if (!picked) return;
-    const dest = single ? picked : joinPath(picked, stem(src.mainRel) + '-bundle');
-    const o = await runJob(`${profile} bundle`, () =>
-      exportBundle(src.rootId, src.mainRel, dest, profile),
-    );
+    const name = stem(src.mainRel);
+    const to =
+      profile === 'single-file'
+        ? await pickFile('Export Paper Bundle as One File', name, 'HTML', 'html')
+        : await pickFolder('Export Paper Bundle: choose a parent folder', `${name}-bundle`);
+    if (!to) return;
+    const write = (overwrite: boolean) =>
+      exportBundle(src.rootId, src.mainRel, to.dest, profile, overwrite);
+    const o = await runJob(`${profile} bundle`, () => writeTo(to, write));
+    if (!o) return;
     if (o.status === 'cancelled') {
       cancelled(src.mainRel, profile, label, o.message);
       return;
@@ -182,6 +239,7 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       return;
     }
     const o = await runJob('browser preview', () => exportPreview(src.rootId, src.mainRel));
+    if (!o) return;
     if (o.status === 'cancelled') {
       cancelled(src.mainRel, profile, 'preview', o.message);
       return;

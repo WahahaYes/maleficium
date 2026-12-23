@@ -716,7 +716,11 @@ fn is_earlier_bundle(dir: &Path) -> bool {
 
 /// What an export may do at `dest` before anything is written.
 fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> {
-    let out = crate::export::destination(root, &dest.path)?;
+    let ext = match dest.profile {
+        BundleProfile::SingleFile => Some(".html"),
+        BundleProfile::Folder => None,
+    };
+    let out = crate::export::destination(root, &dest.path, ext)?;
     if root.starts_with(&out) {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
