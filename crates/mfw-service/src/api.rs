@@ -193,9 +193,16 @@ params! {
     EventRotateParams {},
 }
 
+/// The caller, for a handler that `operations!` lists with `actor`.
+macro_rules! caller {
+    (actor, $caller:expr) => {
+        $caller
+    };
+}
+
 macro_rules! operations {
     (
-        json { $($op:ident via $handler:ident($params:ty) -> $result:ty),* $(,)? }
+        json { $($op:ident via $handler:ident($params:ty $(, $actor:ident)?) -> $result:ty),* $(,)? }
         blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
@@ -241,10 +248,13 @@ macro_rules! operations {
             }
         }
 
-        /// Run one operation against the core. Errors are plain strings.
-        pub fn dispatch(cx: &Core, req: Request) -> Result<Response, String> {
+        /// Run one operation against the core on behalf of `actor`. Errors
+        /// are plain strings.
+        pub fn dispatch(cx: &Core, actor: Actor, req: Request) -> Result<Response, String> {
             match req {
-                $(Request::$op(p) => $handler(cx, p).map(Response::$op)),*
+                $(Request::$op(p) => {
+                    $handler(cx, p $(, caller!($actor, actor))?).map(Response::$op)
+                })*
             }
         }
 
@@ -272,7 +282,7 @@ operations! {
         FileMkdir via file_mkdir(FileMkdirParams) -> (),
         FileTrash via file_trash(FileTrashParams) -> Trashed,
         FileUndoTrash via file_undo_trash(FileUndoTrashParams) -> String,
-        CompileStart via compile_start(CompileStartParams) -> JobStarted,
+        CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
         JobPoll via job_poll(JobPollParams) -> JobRecord,
         JobCancel via job_cancel(JobCancelParams) -> (),
         OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
@@ -298,8 +308,8 @@ operations! {
         PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> Exported,
         ExportZip via export_zip(ExportZipParams) -> Exported,
-        ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
-        ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
+        ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
+        ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
         IndexOpen via index_open(IndexOpenParams) -> usize,
         IndexWatched via index_watched(IndexWatchedParams) -> (),
@@ -327,16 +337,14 @@ fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String>
     crate::session::info(cx)
 }
 
-/// The window is this contract's one caller, and its compiles are the
-/// user's.
-fn compile_start(cx: &Core, p: CompileStartParams) -> Result<JobStarted, String> {
+fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = crate::mainfile::given_or_resolved(cx, &p.root_id, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
         &p.root_id,
         &main,
         crate::compile::COMPILE_TIMEOUT_SECS,
-        Actor::User,
+        actor,
     )
 }
 
@@ -382,18 +390,17 @@ fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<
     crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
 }
 
-/// The window's exports: it logs them itself.
-fn export_bundle(cx: &Core, p: ExportBundleParams) -> Result<JobStarted, String> {
+fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
     let export = Export::Bundle {
         dest: p.dest,
         profile: p.profile,
     };
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
-fn export_preview(cx: &Core, p: ExportPreviewParams) -> Result<JobStarted, String> {
+fn export_preview(cx: &Core, p: ExportPreviewParams, actor: Actor) -> Result<JobStarted, String> {
     let export = Export::Preview { open: p.open };
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, Actor::User)
+    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
 /// The in-app article, shelved for the app's frame: its token and heading
@@ -732,7 +739,7 @@ mod tests {
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["op"], "templateList");
         let back: Request = serde_json::from_value(json).unwrap();
-        let resp = dispatch(cx, back).unwrap();
+        let resp = dispatch(cx, Actor::User, back).unwrap();
         assert!(matches!(resp, Response::TemplateList(_)));
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["op"], "templateList");
@@ -769,6 +776,7 @@ mod tests {
         let cx = &Core::default();
         let err = dispatch(
             cx,
+            Actor::User,
             Request::IndexOpen(IndexOpenParams {
                 root_id: "nope".into(),
             }),
