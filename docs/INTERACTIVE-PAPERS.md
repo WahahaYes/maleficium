@@ -97,7 +97,7 @@ epoch,ours,baseline
 
 ### Keys
 
-`\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. `poster` is [the picture in the PDF](#posters), and `width` and `height` are its size. `alt` is the widget's text alternative in the exported page: a widget without it compiles with a warning and gets an empty one. An `id` is made of lower-case letters, digits and hyphens, and starts and ends with a letter or a digit. `alt` and `poster` hold no `|`. Another key, or a value that breaks these rules, stops the compile. A folder the widget cannot use is an error on its line, which stops the export but not the PDF ([What is refused](#what-is-refused)).
+`\interactive` takes `poster`, `width`, `height`, `id`, `alt` and `options`. `poster` is [the picture in the PDF](#posters), and `width` and `height` are its size. `alt` is the widget's text alternative in the exported page: a widget without it compiles with a warning and gets an empty one. An `id` is made of lower-case letters, digits and hyphens, and starts and ends with a letter or a digit. `alt`, `poster` and the folder's path hold no `|`. Another key, or a value that breaks these rules, stops the compile. A folder the widget cannot use is an error on its line, which stops the export but not the PDF ([What is refused](#what-is-refused)).
 
 `options` are for the page alone, and arrive as text in its address: `new URLSearchParams(location.hash.slice(1)).get('model')`. Write `\#`, `\%`, `\&`, `\_`, `\$`, `\{` and `\}` for those characters, and put a value that holds a comma in braces. Each option has a value (`x=` for an empty one) and is given once. An accent or a symbol, such as `\'e`, `\textdegree` or `\ldots`, arrives as its character. Any other command goes and leaves the text it holds: `\textbf{ours}` arrives as `ours`. A length is text too, so `\hspace{1cm}` leaves `1cm`. Any number of figures may show one folder with different options, and an export holds the folder's page once.
 
@@ -182,8 +182,9 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 
 | Refused | What you see | What to do |
 | --- | --- | --- |
-| another key, an `id` with a capital letter, a `\|` in `alt` or `poster`, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
+| another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
 | a widget folder with no `index.html`, one that is hidden or outside the project, the project's own folder, or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
+| a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
 | a [hidden file](#files), such as `.env` | the export's warning names it | rename it, only if it may be published |
 | a file outside the project | the export's warning names it | copy it into the project |
 | a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
