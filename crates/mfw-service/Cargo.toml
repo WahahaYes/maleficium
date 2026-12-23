@@ -25,7 +25,7 @@ libc = { version = "0.2.189", optional = true }
 maleficium-structure = { path = "../mfw-structure" }
 maleficium-events = { path = "../events" }
 maleficium-index = { path = "../index" }
-# A reader stylesheet carries its fonts and images as data URLs.
+# What an exported page holds inline.
 base64 = "0.23.1"
 # Rasterizes figure pdfs' first pages (src/raster.rs). No embedded fonts: Tectonic embeds every font.
 hayro = { version = "0.9", default-features = false }

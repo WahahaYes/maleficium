@@ -1,5 +1,5 @@
-//! One typed operation contract for every adapter: the desktop Tauri
-//! commands and the MCP tools. A small `macro_rules!` list names each
+//! One typed operation contract, which the desktop's Tauri commands serve. A
+//! small `macro_rules!` list names each
 //! operation once; it generates the `Request` and `Response` enums,
 //! `RequestKind` and `dispatch`. Per operation, hand-written: its params
 //! struct and its thin handler into the domain modules.

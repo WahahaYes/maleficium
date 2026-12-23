@@ -122,7 +122,7 @@ rules:
     files: '^crates/mcp/src/(tools|params)\.rs$'
     message: a gated write lost its gate
     why: >-
-      file_mutate's delete needs the absolute path back as confirm before it trashes (two calls) and undo restores only by trash_path, and replace applies only by preview token and undoes only by batch. The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (crates/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file) and the token state machine in replace_token_flow (same file).
+      file_mutate's delete needs rel repeated as confirm before it trashes (two calls) and undo restores only by trash_path, and replace applies only by preview token and undoes only by batch. The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (crates/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file) and the token state machine in replace_token_flow (same file).
     fix: >-
       restore the two-call confirm or the token/batch threading.
 
