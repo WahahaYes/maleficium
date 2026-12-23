@@ -55,7 +55,6 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     );
     assert_eq!(above.poster.as_deref(), Some("figures/demo.png"));
     assert_eq!(above.alt, "A sheet under its caption");
-    assert_eq!(above.theme, "house");
     assert_eq!(
         (above.width, above.height, above.line_width),
         (228.02924, 227.62204, 345.0)
@@ -120,7 +119,7 @@ fn a_main_that_never_compiled_is_an_error() {
 #[test]
 fn a_malformed_sidecar_fails_loudly() {
     let cx = &Core::default();
-    let line = "widget|fig-part|widgets/part|fig:part|1|house|figures/part.png|height=1pt|Alt";
+    let line = "widget|fig-part|widgets/part|fig:part|1|figures/part.png|height=1pt|Alt";
     let cases: [(&str, String, &str); 6] = [
         (
             "hdr",
@@ -131,7 +130,7 @@ fn a_malformed_sidecar_fails_loudly() {
         (
             "fields",
             "mfw 2\nwidget|a|widgets/a\n".to_string(),
-            "3 fields, expected 9",
+            "3 fields, expected 8",
         ),
         ("kind", "mfw 2\nthing|a\n".to_string(), "unknown record"),
         ("dup", format!("mfw 2\n{line}\n{line}\n"), "duplicate id"),
@@ -166,7 +165,7 @@ fn a_widgets_folder_is_named_from_the_project_root() {
 }
 
 /// A widget line as the package writes it.
-const LINE: &str = "widget|fig-part|widgets/part/|||house|figures/part.png|height=170.71652pt,options=expr=a%3Db&ratio=0.5|Orbitable flange";
+const LINE: &str = "widget|fig-part|widgets/part/|||figures/part.png|height=170.71652pt,options=expr=a%3Db&ratio=0.5|Orbitable flange";
 
 /// A paper of the one widget `line` records, with its size.
 fn paper(line: &str) -> Result<Paper, String> {

@@ -84,10 +84,10 @@ const LOST: [(u32, &str); 4] = [
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
 const EXACT: &str = r#"folders.tex
-widget|one|widgets/shared sheet/|||house|figures/demo.png|height=170.71652pt,options=label=plain|The plain sheet
-widget|two|widgets/shared sheet|||house|figures/demo.png|height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
-widget|fixed|widgets/fixed/|||house||height=142.26378pt|A fixed panel
-widget|tall|widgets/tall/|||house||height=142.26378pt|A tall page"#;
+widget|one|widgets/shared sheet/|||figures/demo.png|height=170.71652pt,options=label=plain|The plain sheet
+widget|two|widgets/shared sheet|||figures/demo.png|height=170.71652pt,options=label=a%20%26%20b%23%2050%25%2Bc_d&note=x%20%23%20y%2C%20%245%20%22Ours%22%7E%C3%A9|The "marked" sheet, 20°C…
+widget|fixed|widgets/fixed/||||height=142.26378pt|A fixed panel
+widget|tall|widgets/tall/||||height=142.26378pt|A tall page"#;
 
 /// The playground paper's widgets in document order: `<id> <folder> <label>`,
 /// `-` for no label.

@@ -277,7 +277,7 @@ fn folders(name: &str, widgets: &[(&str, &str, &str)]) -> Project {
             o => format!(",options={o}"),
         };
         sidecar.push_str(&format!(
-            "widget|{id}|{folder}|||house|figures/demo.png|height=60pt{options}|A demo\nsize|{id}|80pt|60pt|345pt\nat|{id}|{}|\n",
+            "widget|{id}|{folder}|||figures/demo.png|height=60pt{options}|A demo\nsize|{id}|80pt|60pt|345pt\nat|{id}|{}|\n",
             i + 11
         ));
         html.push_str("<p class=\"ltx_p\"><span class=\"ltx_text m-widget\"></span></p>");

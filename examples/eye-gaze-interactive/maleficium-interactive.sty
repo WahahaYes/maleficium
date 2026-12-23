@@ -12,7 +12,6 @@
 % width= is 4:3.
 %
 % Usage:
-%   \maleficiumtheme{house}                    % optional; house is default
 %   \maleficiumcontents{top}                   % optional: left (default), margin, top, inline or off
 %   \maleficiummeasure{wide}                   % optional: narrow, default, wide or full
 %   \maleficiumpdflink{top}                    % optional: off (default), top or end
@@ -24,7 +23,7 @@
 %   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
 %
 % Sidecar line (pipe-separated, one per widget):
-%   widget|<id>|<folder>|<label>|<figure>|<theme>|<poster>|<options>|<alt>
+%   widget|<id>|<folder>|<label>|<figure>|<poster>|<options>|<alt>
 % The folder is as written, and the options are k=v,...: height=, width= and
 % options=<name>=<value>&..., each name and value percent-encoded. A | in a
 % recorded value is an error; dimensions ride as pt.
@@ -91,7 +90,6 @@
 \newlength{\mfw@dim}
 \newlength{\mfw@dimw}
 \newif\ifmfw@ok
-\def\mfw@theme{house}
 \def\mfw@contents{left}
 \def\mfw@measure{default}
 \def\mfw@pdflink{off}
@@ -111,17 +109,6 @@
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
   \def\mfw@id{}\def\mfw@alt{}\def\mfw@encoded{}\def\mfw@lostposter{}%
-}
-
-% The theme id rides into the sidecar; an unknown id never affects the PDF.
-\newcommand{\maleficiumtheme}[1]{%
-  \mfw@valid@theme{#1}%
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {Theme id `#1' must be lowercase letters, digits and dashes}%
-      {Use \protect\maleficiumtheme{house} or another id matching [a-z0-9-]+.}%
-  \fi
-  \gdef\mfw@theme{#1}%
 }
 
 % Reader flags: document-level reader settings. They change nothing in the
@@ -191,12 +178,6 @@
 }
 \cs_new_protected:Npn \mfw_valid:n #1 {
   \regex_match:nnTF { \A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
-\cs_new_protected:Npn \mfw_valid_theme:n #1 {
-  \regex_match:nnTF { \A[a-z0-9-]+\Z } {#1}
     { \bool_set_true:N \l_mfw_ok_bool }
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
@@ -316,7 +297,6 @@
 \cs_new_protected:Npn \mfw@slugify { \mfw_slugify: }
 \cs_new_protected:Npn \mfw@valid@id { \exp_args:NV \mfw_valid:n \mfw@id }
 \cs_new_protected:Npn \mfw@valid@slug { \exp_args:NV \mfw_valid:n \g_mfw_slug_str }
-\cs_new_protected:Npn \mfw@valid@theme #1 { \mfw_valid_theme:n {#1} }
 % A reader stylesheet is a plain .css path.
 \cs_new_protected:Npn \mfw@valid@css #1 {
   \regex_match:nnTF { \A[A-Za-z0-9._/-]+\.[cC][sS][sS]\Z } {#1}
@@ -472,12 +452,11 @@
   \mfw@safe{#1}{mfw@s@folder}%
   \mfw@safe{\mfw@floatlabel}{mfw@s@label}%
   \mfw@safe{\mfw@figno}{mfw@s@fig}%
-  \mfw@safe{\mfw@theme}{mfw@s@theme}%
   \mfw@safe{\mfw@poster}{mfw@s@poster}%
   \mfw@safe{#2}{mfw@s@opt}%
   \mfw@text\mfw@s@alt{\mfw@alt}\mfw@nobar{mfw@s@alt}%
   \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@folder|%
-    \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@opt|\mfw@s@alt}%
+    \mfw@s@label|\mfw@s@fig|\mfw@s@poster|\mfw@s@opt|\mfw@s@alt}%
   % The box as typeset and the line it sits in: the reader keeps the box's
   % shape and gives an author's width= as this fraction of its column.
   \immediate\write\mfw@sidecar{size|\mfw@s@id|\the\wd\mfw@box|%

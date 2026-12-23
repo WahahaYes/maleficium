@@ -1,17 +1,17 @@
 mfw 2
-widget|fig-above|widgets/shared sheet/|fig:above|1|house|figures/demo.png|height=227.62204pt,options=label=above|A sheet under its caption
+widget|fig-above|widgets/shared sheet/|fig:above|1|figures/demo.png|height=227.62204pt,options=label=above|A sheet under its caption
 size|fig-above|228.02924pt|227.62204pt|345.0pt
-at|fig-above|12|
-widget|fig-below|widgets/shared sheet/|||house|figures/chart.png|height=227.62204pt,options=label=below|A sheet over its caption
+at|fig-above|11|
+widget|fig-below|widgets/shared sheet/|||figures/chart.png|height=227.62204pt,options=label=below|A sheet over its caption
 size|fig-below|228.02924pt|227.62204pt|345.0pt
-at|fig-below|17|
+at|fig-below|16|
 float|fig-below|fig:below|2
-widget|fig-no-alt|widgets/shared sheet/|||house|figures/chart.png|height=227.62204pt|
+widget|fig-no-alt|widgets/shared sheet/|||figures/chart.png|height=227.62204pt|
 size|fig-no-alt|228.02924pt|227.62204pt|345.0pt
-at|fig-no-alt|22|
-widget|fig-demo|widgets/demo/|||house||height=227.62204pt|Live demo widget
+at|fig-no-alt|21|
+widget|fig-demo|widgets/demo/||||height=227.62204pt|Live demo widget
 size|fig-demo|303.49605pt|227.62204pt|345.0pt
-at|fig-demo|24|
+at|fig-demo|23|
 reader|contents|left
 reader|measure|default
 reader|pdflink|top
