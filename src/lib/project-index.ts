@@ -4,6 +4,7 @@
 // The app builds it on open, reports watcher batches, and lays unsaved
 // buffers over it, so search and navigation read what the user sees.
 
+import type { DefinitionAtParams, ReplaceUndone } from './generated/api';
 import type {
   FileMatch,
   Lookup,
@@ -26,6 +27,9 @@ export type {
   SearchResult,
 };
 
+/** A place in the editor: a 1-based line and a UTF-16 column of `text`, the buffer's text. */
+export type EditorPlace = Pick<DefinitionAtParams, 'line' | 'col'> & { text: string };
+
 export interface ProjectIndexProvider {
   /** Build the index now (dropping overlays); resolves to the files listed. */
   open(rootId: string): Promise<number>;
@@ -37,16 +41,16 @@ export interface ProjectIndexProvider {
   overlay(rootId: string, rel: string, text: string | null): Promise<void>;
   /** Search every text file; files of `mainRel`'s document rank first. */
   search(rootId: string, query: Query, mainRel: string | null): Promise<SearchResult>;
-  /** Files matching a fuzzy name query, best first. */
-  findFiles(rootId: string, query: string): Promise<FileMatch[]>;
+  /** Files matching a fuzzy name, best first. */
+  findFiles(rootId: string, name: string): Promise<FileMatch[]>;
   /**
-   * What UTF-16 column `col` of `line` (text the editor holds) refers to and
-   * where it is defined; null when nothing sits there.
+   * What `place` of the root-relative file refers to and where it is defined;
+   * null when nothing sits there.
    */
   definitionAt(
     rootId: string,
-    line: string,
-    col: number,
+    rel: string,
+    place: EditorPlace,
     mainRel: string | null,
   ): Promise<Lookup | null>;
   /** Every macro the project defines, by name (for the math preview). */
@@ -65,6 +69,11 @@ export interface ProjectIndexProvider {
    * written; their new text comes back in `edits`.
    */
   replaceApply(rootId: string, token: string, keepOpen: string[]): Promise<ReplaceApplied>;
+  /**
+   * Undo a replace by its batch. Files in `keepOpen` are not written; their
+   * prior text comes back in `edits`.
+   */
+  replaceUndo(rootId: string, batch: string, keepOpen: string[]): Promise<ReplaceUndone>;
 }
 
 let impl: ProjectIndexProvider | null = null;

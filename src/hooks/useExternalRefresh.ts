@@ -8,7 +8,7 @@
 
 import { useEffect } from 'react';
 import { useLatest } from './useLatest';
-import { outputStamp } from '../lib/compile';
+import { outputInfo } from '../lib/compile';
 import { emit, errorText } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import { INITIAL_REFRESH, onAppEvent, onPoll, watchTarget } from '../lib/externalRefresh';
@@ -40,8 +40,8 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
       }
       const shown = doc;
       busy = true;
-      outputStamp(t.source.rootId, t.source.mainRel)
-        .then((now) => {
+      outputInfo(t.source.rootId, t.source.mainRel)
+        .then(({ stamp: now }) => {
           if (doc !== shown || watched !== t.key) return;
           const r = onPoll(state, now);
           state = r.state;

@@ -10,7 +10,7 @@
 //! resolves to `main.tex` instead of travelling with its `..`.
 
 use crate::Core;
-use typed_path::Utf8UnixPath;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use maleficium_structure::patterns;
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,27 @@ pub fn resolve(
     let root = super::fs::session_root(cx, root_id)?;
     let assoc = load_assocs(&assoc_path(cx.dirs())).remove(root_id);
     Ok(resolve_with(&root, assoc.as_deref(), opened_abs))
+}
+
+/// The main file [`resolve`] finds with no file open, root-relative; `None`
+/// when there is none inside the root.
+pub fn main_rel(cx: &Core, root_id: &str) -> Result<Option<Utf8UnixPathBuf>, String> {
+    let root = super::fs::session_root(cx, root_id)?;
+    let main = resolve(cx, root_id, None)?.main;
+    Ok(main.and_then(|abs| super::fs::rel_to(&root, Path::new(&abs)).ok()))
+}
+
+/// `given`, else the root's [`main_rel`]; an error when it has none.
+pub fn given_or_resolved(
+    cx: &Core,
+    root_id: &str,
+    given: Option<Utf8UnixPathBuf>,
+) -> Result<Utf8UnixPathBuf, String> {
+    match given {
+        Some(rel) => Ok(rel),
+        None => main_rel(cx, root_id)?
+            .ok_or_else(|| format!("no main file resolved for root {root_id}")),
+    }
 }
 
 fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) -> MainResolution {
@@ -408,5 +429,19 @@ mod tests {
         let canon = dunce::canonicalize(&dir).unwrap();
         super::super::fs::grant_root(cx, "mainfile-empty-rel", &canon.to_string_lossy()).unwrap();
         assert!(set_association(cx, "mainfile-empty-rel", Utf8UnixPath::new("  ")).is_err());
+    }
+
+    #[test]
+    fn a_root_names_its_main_file_by_its_project_path() {
+        let cx = &Core::default();
+        let root = fixture("mainfile-rel", &[("paper/main.tex", MAIN)]);
+        let id = "mainfile-rel";
+        super::super::fs::grant_root(cx, id, &root.to_string_lossy()).unwrap();
+        assert_eq!(given_or_resolved(cx, id, None).unwrap(), "paper/main.tex");
+        let given = Some(Utf8UnixPathBuf::from("other.tex"));
+        assert_eq!(given_or_resolved(cx, id, given).unwrap(), "other.tex");
+        std::fs::remove_file(root.join("paper/main.tex")).unwrap();
+        assert_eq!(main_rel(cx, id).unwrap(), None);
+        assert!(given_or_resolved(cx, id, None).is_err());
     }
 }

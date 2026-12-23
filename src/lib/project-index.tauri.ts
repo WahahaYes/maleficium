@@ -10,14 +10,14 @@ export const desktopProjectIndex: ProjectIndexProvider = {
   touch: (rootId, paths) => request('indexTouch', { rootId, paths }).then(() => undefined),
   overlay: (rootId, rel, text) =>
     request('indexOverlay', { rootId, rel, text }).then(() => undefined),
-  search: (rootId, query, mainRel) => request('indexSearch', { rootId, query, mainRel, max: null }),
-  findFiles: (rootId, query) => request('indexFindFiles', { rootId, query, max: null }),
+  search: (rootId, query, mainRel) => request('searchText', { rootId, query, mainRel, max: null }),
+  findFiles: (rootId, name) => request('searchFiles', { rootId, name, max: null }),
   rank: (query, items) => request('fuzzyRank', { query, items, max: null }),
-  definitionAt: (rootId, line, col, mainRel) =>
-    request('indexDefinitionAt', { rootId, line, col, mainRel }),
-  macros: (rootId) => request('indexMacros', { rootId }),
+  definitionAt: (rootId, rel, place, mainRel) =>
+    request('definitionAt', { rootId, rel, ...place, mainRel }),
+  macros: (rootId) => request('macros', { rootId }),
   replacePreview: (rootId, query, replacement, mainRel) =>
-    request('indexReplacePreview', { rootId, query, replacement, mainRel }),
-  replaceApply: (rootId, token, keepOpen) =>
-    request('indexReplaceApply', { rootId, token, keepOpen }),
+    request('replacePreview', { rootId, query, replacement, mainRel }),
+  replaceApply: (rootId, token, keepOpen) => request('replaceApply', { rootId, token, keepOpen }),
+  replaceUndo: (rootId, batch, keepOpen) => request('replaceUndo', { rootId, batch, keepOpen }),
 };

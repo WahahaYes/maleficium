@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use maleficium_index::{Disk, ProjectIndex, Unindexed};
+use maleficium_index::{Disk, FileView, ProjectIndex, Unindexed};
 
 /// Files larger than this are listed without text.
 pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -223,6 +223,19 @@ pub fn with<T>(cx: &Core, root_id: &str, f: impl FnOnce(&Live) -> T) -> Result<T
         l.walk(&root);
     }
     Ok(f(&l))
+}
+
+/// The text of `rel` as indexed, and the file's view.
+pub(crate) fn indexed_text<'a>(
+    l: &'a Live,
+    rel: &Utf8UnixPath,
+) -> Result<(&'a str, FileView<'a>), String> {
+    let f = l
+        .index
+        .get(rel.as_str())
+        .ok_or_else(|| format!("not an indexed file: {rel}"))?;
+    let text = f.text.ok_or_else(|| format!("no text for {rel}"))?;
+    Ok((text, f))
 }
 
 /// Build (or rebuild) the root's index now, with no overlays: the opener

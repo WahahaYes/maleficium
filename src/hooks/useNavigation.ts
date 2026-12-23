@@ -4,14 +4,14 @@ import { hoverText } from '../lib/definition.view';
 import { emit } from '../lib/events';
 import type { Hit } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
-import { projectIndex, type ProjectMacro } from '../lib/project-index';
-import { workspace } from '../lib/workspace';
+import { projectIndex, type EditorPlace, type ProjectMacro } from '../lib/project-index';
+import { relInProject, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 /** What the editor asks of the project index: hover text, Ctrl+click, macros. */
 export interface DefinitionBridge {
-  hover: (line: string, col: number) => Promise<string | null>;
-  go: (line: string, col: number) => void;
+  hover: (place: EditorPlace) => Promise<string | null>;
+  go: (place: EditorPlace) => void;
   /** The project's macros, for the math preview. */
   macros: () => Promise<ProjectMacro[]>;
 }
@@ -52,16 +52,18 @@ export function useNavigation({
   );
 
   const lookupAt = useCallback(
-    (line: string, col: number) =>
-      projectId
-        ? projectIndex().definitionAt(projectId, line, col, mainRel)
-        : Promise.resolve(null),
+    async (place: EditorPlace) => {
+      const active = workspace.get().active?.path;
+      const rel = active ? relInProject(workspace.get(), active) : null;
+      if (!projectId || rel === null) return null;
+      return projectIndex().definitionAt(projectId, rel, place, mainRel);
+    },
     [projectId, mainRel],
   );
   const goToDefinitionAt = useCallback(
-    async (line: string, col: number) => {
+    async (place: EditorPlace) => {
       if (!root) return;
-      const l = await lookupAt(line, col).catch(() => null);
+      const l = await lookupAt(place).catch(() => null);
       if (!l) {
         workspace.setStatus('nothing to go to here');
         return;
@@ -94,18 +96,18 @@ export function useNavigation({
   );
   // The editor's definition bridge (hover, Ctrl+click, macro completion).
   const definition: DefinitionBridge = {
-    hover: (line, col) =>
-      lookupAt(line, col).then(
+    hover: (place) =>
+      lookupAt(place).then(
         (l) => (l ? hoverText(l) : null),
         () => null,
       ),
-    go: (line, col) => void goToDefinitionAt(line, col),
+    go: (place) => void goToDefinitionAt(place),
     macros: () => (projectId ? projectIndex().macros(projectId) : Promise.resolve([])),
   };
   /** F12 / the menu: go to the definition under the caret. */
   const goToDefinition = () => {
     const at = viewportRef.current?.caretAt();
-    if (at) void goToDefinitionAt(at.text, at.col);
+    if (at) void goToDefinitionAt(at);
   };
 
   const findFiles = useCallback(

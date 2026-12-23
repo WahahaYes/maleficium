@@ -207,18 +207,7 @@ impl Maleficium {
                     let root_id = p.root_id.as_deref().ok_or_else(|| {
                         "start requires `root_id`: the granted project to compile".to_string()
                     })?;
-                    let rel = match p.main_rel {
-                        Some(r) => r,
-                        None => {
-                            let resolved = core::mainfile::resolve(&self.cx, root_id, None)?;
-                            let abs = resolved
-                                .main
-                                .ok_or_else(|| format!("no main file resolved for root {root_id}"))?;
-                            let root = core::session_root(&self.cx, root_id)?;
-                            core::fs::rel_to(&root, std::path::Path::new(&abs))
-                                .map_err(|e| format!("resolved main file: {e}"))?
-                        }
-                    };
+                    let rel = core::mainfile::given_or_resolved(&self.cx, root_id, p.main_rel)?;
                     let started = core::compile::start(
                         &self.cx,
                         root_id,
@@ -228,7 +217,7 @@ impl Maleficium {
                     )?;
                     Ok(Json(PaperOut::Started(CompileRunOut {
                         job_id: started.job,
-                        main_rel: rel,
+                        main_rel: started.main_rel,
                         prechecks: started.prechecks,
                     })))
                 }
@@ -471,8 +460,11 @@ impl Maleficium {
                 let name = p.name.as_deref().ok_or_else(|| {
                     "create requires `name`: the new project's folder name".to_string()
                 })?;
-                Ok(Json(ScaffoldOut::Created(core::templates::instantiate(
-                    template, parent_dir, name,
+                Ok(Json(ScaffoldOut::Created(core::templates::create(
+                    &self.cx,
+                    template,
+                    Some(parent_dir),
+                    Some(name),
                 )?)))
             }
             ScaffoldAction::AddInteractivePackage => {
@@ -745,7 +737,7 @@ impl Maleficium {
     }
 
     #[tool(
-        description = "Delete a project file to the app-local trash, or restore one: the only way to remove project files. `delete` needs no confirm on the first call: without confirm it is refused with the file's absolute path; call again with that path as confirm to delete. `undo` restores a trashed file by its trash_path.",
+        description = "Delete a project file to the app-local trash, or restore one: the only way to remove project files. `delete` needs no confirm on the first call: without confirm it is refused; call again with confirm repeating rel to delete. `undo` restores a trashed file by the trash_path `delete` returned.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -768,7 +760,7 @@ impl Maleficium {
                             .to_string(),
                     );
                 }
-                let confirm = p.confirm.as_deref().unwrap_or("");
+                let confirm = p.confirm.as_deref().map(Utf8UnixPath::new);
                 let trash_path = core::trash_file(&self.cx, &p.root_id, rel, confirm)?;
                 Ok(Json(FileMutateOut::Deleted(DeleteOut { trash_path })))
             }
@@ -824,7 +816,7 @@ impl Maleficium {
                     }
                 }
                 Ok(Json(StructureOut::Outline(
-                    core::structure::outline_of(&self.cx, &p.root_id, rel)?,
+                    core::structure::outline_of(&self.cx, &p.root_id, rel, None)?,
                 )))
             }
             StructureAction::FileGraph => {
@@ -945,6 +937,7 @@ impl Maleficium {
                         rel,
                         line: narrow_u32(line, "line")?,
                         col: narrow_u32(col, "col")?,
+                        text: None,
                     },
                     _ => return Err("pass kind and key, or rel, line and col".to_string()),
                 };
@@ -1122,7 +1115,7 @@ impl Maleficium {
                         }
                     }
                     Ok(Json(ReplaceOut::Undone(ReplaceUndoOut {
-                        restored: core::replace::undo(&self.cx, &p.root_id, &batch)?,
+                        restored: core::replace::undo(&self.cx, &p.root_id, &batch, &[])?.restored,
                     })))
                 }
             }

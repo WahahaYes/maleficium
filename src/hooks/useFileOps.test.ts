@@ -23,9 +23,6 @@ function memoryFs(files: Map<string, string>): FsProvider {
       if (v === undefined) throw missing(p);
       return v;
     },
-    async writeText(p, c) {
-      files.set(p, c);
-    },
     async readBytes(p) {
       const v = files.get(p);
       if (v === undefined) throw missing(p);
@@ -48,9 +45,6 @@ function memoryFs(files: Map<string, string>): FsProvider {
       if (v === undefined) throw missing(from);
       files.delete(from);
       files.set(to, v);
-    },
-    async remove(p) {
-      if (!files.delete(p)) throw missing(p);
     },
     async mkdir() {},
     async stat(p) {
@@ -104,7 +98,7 @@ beforeEach(() => {
 describe('useFileOps delete → undo', () => {
   it('deletes through core, then restores it', async () => {
     vi.mocked(invoke)
-      .mockResolvedValueOnce({ op: 'fileTrash', result: '/data/trash/fig.tex__fig.tex__7' })
+      .mockResolvedValueOnce({ op: 'fileTrash', result: { token: 'fig.tex__fig.tex__7' } })
       .mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/p/fig.tex' });
     const { state, trash, ops } = harness();
     workspace.openBuffer('/p/fig.tex', 'fig body');
@@ -115,13 +109,13 @@ describe('useFileOps delete → undo', () => {
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
         op: 'fileTrash',
-        params: { rootId: 'p1', rel: 'fig.tex', confirm: '/p/fig.tex' },
+        params: { rootId: 'p1', rel: 'fig.tex', confirm: 'fig.tex' },
       },
     });
     const [entry] = trash.list();
     expect(entry).toMatchObject({
       originalPath: '/p/fig.tex',
-      trashPath: '/data/trash/fig.tex__fig.tex__7',
+      token: 'fig.tex__fig.tex__7',
     });
     expect(workspace.get().buffers.has('/p/fig.tex')).toBe(false);
     expect(workspace.get().active).toEqual({ path: '/p/main.tex', kind: 'text' });
@@ -131,7 +125,7 @@ describe('useFileOps delete → undo', () => {
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
         op: 'fileUndoTrash',
-        params: { rootId: 'p1', trashPath: '/data/trash/fig.tex__fig.tex__7' },
+        params: { rootId: 'p1', token: 'fig.tex__fig.tex__7' },
       },
     });
     expect(trash.size).toBe(0);
@@ -196,20 +190,20 @@ describe('useFileOps create and rename', () => {
 
 describe('useFileOps clean', () => {
   it('asks the backend to clean the main file by root id, never naming the outdir', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'cleanOutputs', result: 3 });
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'outputsClean', result: 3 });
     const { ops } = harness();
 
     await ops().handleClean();
 
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
-      req: { op: 'cleanOutputs', params: { rootId: 'p1', mainRel: 'main.tex' } },
+      req: { op: 'outputsClean', params: { rootId: 'p1', mainRel: 'main.tex' } },
     });
     expect(actions()).toEqual(['compile.clean']);
     expect(data(0)).toEqual({ action: 'compile.clean', target: 'main.tex', removed: 3 });
   });
 
   it('says so when there is nothing to clean', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'cleanOutputs', result: 0 });
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'outputsClean', result: 0 });
     const { ops } = harness();
 
     await ops().handleClean();

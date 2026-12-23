@@ -5,5 +5,5 @@ import { request } from './core-request.tauri';
 import type { StructureProvider } from './structure';
 
 export const desktopStructure: StructureProvider = {
-  outline: (text) => request('structureOutline', { text }),
+  outline: (rootId, rel, text) => request('outline', { rootId, rel, text }),
 };

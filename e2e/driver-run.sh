@@ -261,11 +261,9 @@ check("structure escape is a tool error", not esc["ok"] and "forbidden" in esc.g
 
 d0 = call("file_mutate", {"root_id": "drv", "action": "delete", "rel": "chapters/method.tex"})
 check("delete needs confirm", not d0["ok"] and "confirm" in (d0.get("error") or ""), str(d0))
-abs_target = ROOT + "/chapters/method.tex"
-d1 = call("file_mutate", {"root_id": "drv", "action": "delete", "rel": "chapters/method.tex", "confirm": abs_target})
+d1 = call("file_mutate", {"root_id": "drv", "action": "delete", "rel": "chapters/method.tex", "confirm": "chapters/method.tex"})
 trash = d1.get("trash_path") or ""
 check("delete trashes", d1["ok"] and bool(trash), str(d1))
-check("trash outside project", trash and not trash.startswith(ROOT), trash)
 
 u = call("file_mutate", {"root_id": "drv", "action": "undo", "trash_path": trash})
 check("undo restores", u["ok"] and u.get("path", "").endswith("chapters/method.tex"), str(u))

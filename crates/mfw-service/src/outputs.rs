@@ -125,6 +125,57 @@ pub fn output_pdf_bytes(
     std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| no_pdf(main_rel))
 }
 
+/// Diagnostics [`output_info`] reports; the rest are counted.
+const MAX_DIAGNOSTICS: usize = 100;
+
+/// What the last compile of one main file left.
+#[derive(Debug, Clone, serde::Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputInfo {
+    /// `None` when no compile has left a pdf.
+    pub stamp: Option<OutputStamp>,
+    /// Whether a previous compile left a pdf.
+    pub fresh: bool,
+    /// The pdf's absolute path, when there is one.
+    pub pdf_path: Option<String>,
+    pub diagnostics: crate::structure::Diagnostics,
+    /// How this session's last compile ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last: Option<crate::compile::CompileOutcome>,
+    /// The end of the engine log, when asked for and there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub log: Option<String>,
+}
+
+/// The outputs of `main_rel`, with the last `log_lines` lines of its engine
+/// log. Before any compile there is nothing but `diagnostics` that say so.
+pub fn output_info(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    log_lines: Option<usize>,
+) -> Result<OutputInfo, String> {
+    let o = outputs_of(cx, root_id, main_rel)?;
+    let stamp = output_stamp(cx, root_id, main_rel)?;
+    let pdf = o.outdir.join(&o.pdf_name);
+    Ok(OutputInfo {
+        fresh: stamp.is_some(),
+        pdf_path: stamp
+            .is_some()
+            .then(|| super::fs::path_text(&pdf).map(str::to_string))
+            .transpose()?,
+        stamp,
+        diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
+        last: crate::compile::last_outcome(cx, root_id, main_rel)?,
+        log: log_lines
+            .filter(|_| log_path(&o).is_file())
+            .map(|n| log_tail(cx, root_id, main_rel, n))
+            .transpose()?,
+    })
+}
+
 /// Whether a previous compile left a pdf for this main file.
 pub fn outputs_fresh(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<bool, String> {
     let o = outputs_of(cx, root_id, main_rel)?;
@@ -219,6 +270,9 @@ mod tests {
             output_pdf_bytes(cx, &id, main_tex()).unwrap_err(),
             "main.tex has no compiled pdf: compile it first"
         );
+        let none = output_info(cx, &id, main_tex(), Some(5)).unwrap();
+        assert!(!none.fresh && !none.diagnostics.compiled);
+        assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
         let o = outputs_of(cx, &id, main_tex()).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
@@ -227,6 +281,15 @@ mod tests {
         assert_eq!(a.bytes, 6);
         let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
         assert_eq!(a.path, want);
+        std::fs::write(log_path(&o), "a\nb\nc").unwrap();
+        let info = output_info(cx, &id, main_tex(), Some(2)).unwrap();
+        assert!(info.fresh && info.diagnostics.compiled && info.last.is_none());
+        assert_eq!(info.stamp.as_ref(), Some(&a));
+        assert_eq!(info.log.as_deref(), Some("b\nc"));
+        assert_eq!(
+            PathBuf::from(info.pdf_path.unwrap()),
+            o.outdir.join(&o.pdf_name)
+        );
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
         assert_ne!(output_stamp(cx, &id, main_tex()).unwrap().unwrap(), a);
         assert!(output_stamp(cx, &id, path("../escape.tex")).is_err());

@@ -7,6 +7,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use maleficium_core::session::SessionMode;
 use maleficium_core::{Core, CoreConfig, EngineCfg};
 
 mod export;
@@ -69,6 +70,7 @@ impl Options {
                 dumps: self.dumps.or(env.dumps),
                 precheck: None,
             },
+            mode: SessionMode::Private,
         }
     }
 }

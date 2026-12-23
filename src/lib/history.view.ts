@@ -55,7 +55,7 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Newest first, as `listRevisions` returns them. */
+/** Newest first, as `HistoryStore.list` returns them. */
 export function buildRevisionRows(revisions: Revision[], now: number): RevisionRow[] {
   return revisions.map((r, i) => ({
     rev: r.rev,

@@ -1,23 +1,19 @@
 //! One typed operation contract for every adapter: the desktop Tauri
-//! command, the future HTTP route, and the curated MCP tools all run these
-//! operations. A small `macro_rules!` list names each operation once; it
-//! generates the `Request` and `Response` enums plus `dispatch`. Per
-//! operation, hand-written: its params struct and its thin handler into the
-//! domain modules.
+//! commands and the MCP tools. A small `macro_rules!` list names each
+//! operation once; it generates the `Request` and `Response` enums,
+//! `RequestKind` and `dispatch`. Per operation, hand-written: its params
+//! struct and its thin handler into the domain modules.
 //!
 //! Raw bytes answer through `BlobRequest` and `blob` instead: the same
 //! op/params call, its result the bytes themselves rather than JSON.
-//!
+
 use crate::Core;
 
-use maleficium_events::{
-    Actor, BatchFile, BundleProfile, BusEvent, RecordOutcome, RetentionInfo, Revision,
-};
+use maleficium_events::{Actor, BundleProfile, BusEvent, RecordOutcome};
 use maleficium_index::ProjectMacro;
 use maleficium_index::definition::Lookup;
 use maleficium_index::replace::{ReplaceApplied, ReplacePreview};
 use maleficium_index::search::{FileMatch, Query, Ranked, SearchResult};
-use maleficium_structure::Outline;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -25,96 +21,184 @@ use typed_path::Utf8UnixPathBuf;
 use crate::article_shelf::ArticleServed;
 use crate::bundle::Export;
 use crate::compile::{JobRecord, JobStarted};
+use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
-use crate::fs::FileStat;
+use crate::fs::{FileStat, Rel};
+use crate::history::FileRevisions;
 use crate::mainfile::{MainResolution, MainSource};
-use crate::outputs::OutputStamp;
+use crate::outputs::{OutputInfo, OutputStamp};
+use crate::replace::ReplaceUndone;
+use crate::search::DefinitionTarget;
+use crate::session::{ProjectInfo, SessionInfo};
+use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 use crate::watch::WatchEvent;
 
-/// A granted project: its canonical path and the session-root id the other
-/// operations take. The Tauri adapter mints the fs-scope grant beside this.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+/// A file moved to the trash.
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectGrant {
-    pub path: String,
-    pub root_id: String,
+pub struct Trashed {
+    /// What `FileUndoTrash` takes to restore it.
+    pub token: String,
 }
 
 macro_rules! params {
     ($($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
-        $(#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-        #[serde(rename_all = "camelCase")]
+        $(#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
         pub struct $name {
             $($(#[$attr])* pub $field: $ty),*
         })*
+
+        /// The TypeScript declaration of every params struct.
+        fn params_decls(cfg: &ts_rs::Config) -> Vec<String> {
+            vec![$($name::decl(cfg)),*]
+        }
     };
 }
 
 params! {
-    GrantProjectParams { root: String },
-    CompileStartParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    ProjectOpenParams { path: String },
+    SessionInfoParams {},
+    MainResolveParams { root_id: String, opened_abs: Option<String> },
+    MainSetParams { root_id: String, rel: Rel },
+    FileReadParams { root_id: String, rel: Rel },
+    FileReadBytesParams { root_id: String, rel: Rel },
+    FileListParams { root_id: String, rel: Rel },
+    FileStatParams { root_id: String, rel: Rel },
+    FileSaveParams {
+        root_id: String,
+        rel: Rel,
+        text: String,
+        /// The text the caller last read: the save is refused when the disk
+        /// holds something else.
+        base: Option<String>,
+    },
+    FileRenameParams { root_id: String, old_rel: Rel, new_rel: Rel },
+    FileMkdirParams { root_id: String, rel: Rel },
+    FileTrashParams {
+        root_id: String,
+        rel: Rel,
+        /// `rel` again: without it the call is refused.
+        confirm: Option<Rel>,
+    },
+    FileUndoTrashParams { root_id: String, token: String },
+    CompileStartParams {
+        root_id: String,
+        /// The project's main file when absent.
+        main_rel: Option<Rel>,
+    },
     JobPollParams { job: String, wait_ms: Option<u64>, tail: Option<usize> },
     JobCancelParams { job: String },
-    OutputStampParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    OutputPdfBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    ExportPdfParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String },
+    OutputInfoParams {
+        root_id: String,
+        main_rel: Rel,
+        /// How many of the engine log's last lines to return.
+        log_tail: Option<usize>,
+    },
+    OutputPdfBytesParams { root_id: String, main_rel: Rel },
+    OutputsCleanParams { root_id: String, main_rel: Rel },
+    SyncForwardParams { root_id: String, main_rel: Rel, tex_rel: Rel, line: u32 },
+    SyncInverseParams { root_id: String, main_rel: Rel, page: u32, x: f32, y: f32 },
+    OutlineParams {
+        root_id: String,
+        rel: Rel,
+        /// The file's text as the caller holds it, read in place of the
+        /// indexed one.
+        text: Option<String>,
+    },
+    FileGraphParams { root_id: String, main_rel: Rel },
+    LabelsRefsParams { root_id: String, main_rel: Rel },
+    CitationsParams { root_id: String, main_rel: Rel },
+    DocumentStructureParams { root_id: String, main_rel: Rel },
+    DefinitionAtParams {
+        root_id: String,
+        rel: Rel,
+        /// 1-based.
+        line: u32,
+        /// The UTF-16 column.
+        col: u32,
+        /// The file's text as the caller holds it, read in place of the
+        /// indexed one.
+        text: Option<String>,
+        /// Inputs resolve from its folder, else from the root.
+        main_rel: Option<Rel>,
+    },
+    MacrosParams { root_id: String },
+    SearchTextParams {
+        root_id: String,
+        query: Query,
+        /// Files of this document rank first.
+        main_rel: Option<Rel>,
+        max: Option<usize>,
+    },
+    SearchFilesParams {
+        root_id: String,
+        /// A fuzzy file name.
+        name: String,
+        max: Option<usize>,
+    },
+    FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
+    ReplacePreviewParams {
+        root_id: String,
+        query: Query,
+        replacement: String,
+        /// Files of this document rank first.
+        main_rel: Option<Rel>,
+    },
+    ReplaceApplyParams {
+        root_id: String,
+        token: String,
+        /// Files open in the caller's buffers: their new text comes back
+        /// instead of being written.
+        #[serde(default)]
+        keep_open: Vec<Rel>,
+    },
+    ReplaceUndoParams {
+        root_id: String,
+        batch: String,
+        /// Files open in the caller's buffers: their new text comes back
+        /// instead of being written.
+        #[serde(default)]
+        keep_open: Vec<Rel>,
+    },
+    HistoryListParams { root_id: String, rel: Rel },
+    HistoryGetParams { root_id: String, rel: Rel, rev: String },
+    HistoryRestoreParams { root_id: String, rel: Rel, rev: String },
+    TemplateListParams {},
+    TemplateCreateParams {
+        template: String,
+        /// The absolute folder the project goes in; the welcome project has
+        /// its own and takes none.
+        parent: Option<String>,
+        /// The project's folder name: the template's id when absent.
+        name: Option<String>,
+    },
+    PackageAddInteractiveParams { root_id: String, main_rel: Rel },
+    ExportPdfParams { root_id: String, main_rel: Rel, dest: String },
     ExportZipParams { root_id: String, dest: String },
-    OutputsFreshParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    CleanOutputsParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    TemplatesListParams {},
-    TemplateInstantiateParams { template: String, parent: String, name: String },
-    TemplateWelcomeParams {},
-    PackageAddInteractiveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
-    ExportBundleParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, dest: String, profile: BundleProfile },
-    ExportPreviewParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, open: bool },
-    ForwardSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] tex_rel: Utf8UnixPathBuf, line: u32 },
-    InverseSyncParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf, page: u32, x: f32, y: f32 },
-    StructureOutlineParams { text: String },
-    HistoryRecordParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
-    HistoryListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    HistoryRetentionParams { root_id: String },
-    HistoryBatchFilesParams { root_id: String, batch: String },
-    HistoryGetParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
-    HistoryRestoreParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, rev: String },
-    ArticleBuildParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] main_rel: Utf8UnixPathBuf },
+    ExportBundleParams { root_id: String, main_rel: Rel, dest: String, profile: BundleProfile },
+    ExportPreviewParams { root_id: String, main_rel: Rel, open: bool },
+    ArticleBuildParams { root_id: String, main_rel: Rel },
     IndexOpenParams { root_id: String },
     IndexWatchedParams { root_id: String, watched: bool },
     IndexTouchParams { root_id: String, paths: Vec<String> },
+    IndexOverlayParams { root_id: String, rel: Rel, text: Option<String> },
     WatchStartParams { root_id: String },
     WatchPollParams { root_id: String },
     WatchStopParams { root_id: String },
-    IndexOverlayParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: Option<String> },
-    IndexSearchParams { root_id: String, query: Query, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf>, max: Option<usize> },
-    IndexFindFilesParams { root_id: String, query: String, max: Option<usize> },
-    IndexReplacePreviewParams { root_id: String, query: Query, replacement: String, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
-    IndexReplaceApplyParams { root_id: String, token: String, #[serde(deserialize_with = "crate::fs::de::rel_vec")] #[ts(as = "Vec<String>")] keep_open: Vec<Utf8UnixPathBuf> },
-    FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
-    IndexDefinitionAtParams { root_id: String, line: String, col: u32, #[serde(default, deserialize_with = "crate::fs::de::rel_opt")] #[ts(as = "Option<String>")] main_rel: Option<Utf8UnixPathBuf> },
-    IndexMacrosParams { root_id: String },
-    MainResolveParams { root_id: String, opened_abs: Option<String> },
-    MainSetAssociationParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileReadParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileReadBytesParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileWriteParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String },
-    FileSaveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, text: String, base: Option<String> },
-    FileListParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileRenameParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] old_rel: Utf8UnixPathBuf, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] new_rel: Utf8UnixPathBuf },
-    FileMkdirParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileRemoveParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, recursive: bool },
-    FileStatParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf },
-    FileTrashParams { root_id: String, #[serde(deserialize_with = "crate::fs::de::rel")] #[ts(as = "String")] rel: Utf8UnixPathBuf, confirm: String },
-    FileUndoTrashParams { root_id: String, trash_path: String },
     EventAppendParams { events: Vec<BusEvent> },
     EventRotateParams {},
 }
 
 macro_rules! operations {
-    ($($op:ident via $handler:ident($params:ty) -> $result:ty),* $(,)?) => {
-        /// One operation call: which operation plus its params. The future
-        /// `POST /api` takes the same JSON.
+    (
+        json { $($op:ident via $handler:ident($params:ty) -> $result:ty),* $(,)? }
+        blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
+    ) => {
+        /// One operation call: which operation plus its params.
         #[derive(Debug, Clone, Serialize, Deserialize, TS)]
         #[serde(tag = "op", content = "params", rename_all = "camelCase")]
         pub enum Request {
@@ -128,108 +212,131 @@ macro_rules! operations {
             $($op($result)),*
         }
 
-        /// Run one operation against the core. Errors are plain strings, as
-        /// the per-command handlers returned before.
+        /// One raw-bytes call: which blob plus its params.
+        #[derive(Debug, Deserialize, TS)]
+        #[serde(tag = "op", content = "params", rename_all = "camelCase")]
+        pub enum BlobRequest {
+            $($blob($bparams)),*
+        }
+
+        /// Every operation's name, those that answer in bytes included.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum RequestKind {
+            $($op,)*
+            $($blob,)*
+        }
+
+        impl RequestKind {
+            pub const ALL: &[RequestKind] = &[
+                $(RequestKind::$op,)*
+                $(RequestKind::$blob,)*
+            ];
+        }
+
+        impl Request {
+            pub fn kind(&self) -> RequestKind {
+                match self {
+                    $(Request::$op(_) => RequestKind::$op),*
+                }
+            }
+        }
+
+        /// Run one operation against the core. Errors are plain strings.
         pub fn dispatch(cx: &Core, req: Request) -> Result<Response, String> {
             match req {
                 $(Request::$op(p) => $handler(cx, p).map(Response::$op)),*
+            }
+        }
+
+        /// Run one raw-bytes operation. `HistoryRestore` writes the file
+        /// before it answers with the file's bytes; the others only read.
+        pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
+            match req {
+                $(BlobRequest::$blob(p) => $reader(cx, p)),*
             }
         }
     };
 }
 
 operations! {
-    GrantProjectAccess via grant_project_access(GrantProjectParams) -> ProjectGrant,
-    CompileStart via compile_start(CompileStartParams) -> JobStarted,
-    JobPoll via job_poll(JobPollParams) -> JobRecord,
-    JobCancel via job_cancel(JobCancelParams) -> (),
-    OutputStamp via output_stamp(OutputStampParams) -> Option<OutputStamp>,
-    ExportPdf via export_pdf(ExportPdfParams) -> Exported,
-    ExportZip via export_zip(ExportZipParams) -> Exported,
-    OutputsFresh via outputs_fresh(OutputsFreshParams) -> bool,
-    CleanOutputs via clean_outputs(CleanOutputsParams) -> usize,
-    TemplatesList via templates_list(TemplatesListParams) -> TemplateList,
-    TemplateInstantiate via template_instantiate(TemplateInstantiateParams) -> Created,
-    TemplateWelcome via template_welcome(TemplateWelcomeParams) -> Created,
-    PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
-    ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
-    ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
-    ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
-    ForwardSync via forward_sync(ForwardSyncParams) -> ForwardHit,
-    InverseSync via inverse_sync(InverseSyncParams) -> InverseHit,
-    StructureOutline via structure_outline(StructureOutlineParams) -> Outline,
-    HistoryRecord via history_record(HistoryRecordParams) -> RecordOutcome,
-    HistoryList via history_list(HistoryListParams) -> Vec<Revision>,
-    HistoryRetention via history_retention(HistoryRetentionParams) -> RetentionInfo,
-    HistoryBatchFiles via history_batch_files(HistoryBatchFilesParams) -> Vec<BatchFile>,
-    IndexOpen via index_open(IndexOpenParams) -> usize,
-    IndexWatched via index_watched(IndexWatchedParams) -> (),
-    IndexTouch via index_touch(IndexTouchParams) -> (),
-    WatchStart via watch_start(WatchStartParams) -> (),
-    WatchPoll via watch_poll(WatchPollParams) -> Vec<WatchEvent>,
-    WatchStop via watch_stop(WatchStopParams) -> (),
-    IndexOverlay via index_overlay(IndexOverlayParams) -> (),
-    IndexSearch via index_search(IndexSearchParams) -> SearchResult,
-    IndexFindFiles via index_find_files(IndexFindFilesParams) -> Vec<FileMatch>,
-    IndexReplacePreview via index_replace_preview(IndexReplacePreviewParams) -> ReplacePreview,
-    IndexReplaceApply via index_replace_apply(IndexReplaceApplyParams) -> ReplaceApplied,
-    FuzzyRank via fuzzy_rank(FuzzyRankParams) -> Vec<Ranked>,
-    IndexDefinitionAt via index_definition_at(IndexDefinitionAtParams) -> Option<Lookup>,
-    IndexMacros via index_macros(IndexMacrosParams) -> Vec<ProjectMacro>,
-    MainResolve via main_resolve(MainResolveParams) -> MainResolution,
-    MainSetAssociation via main_set_association(MainSetAssociationParams) -> (),
-    FileRead via file_read(FileReadParams) -> String,
-    FileReadBytes via file_read_bytes(FileReadBytesParams) -> String,
-    FileWrite via file_write(FileWriteParams) -> (),
-    FileSave via file_save(FileSaveParams) -> RecordOutcome,
-    FileList via file_list(FileListParams) -> Vec<crate::FileEntry>,
-    FileRename via file_rename(FileRenameParams) -> (),
-    FileMkdir via file_mkdir(FileMkdirParams) -> (),
-    FileRemove via file_remove(FileRemoveParams) -> (),
-    FileStat via file_stat(FileStatParams) -> Option<FileStat>,
-    FileTrash via file_trash(FileTrashParams) -> String,
-    FileUndoTrash via file_undo_trash(FileUndoTrashParams) -> String,
-    EventAppend via event_append(EventAppendParams) -> (),
-    EventRotate via event_rotate(EventRotateParams) -> RotateReport,
-}
-
-/// One raw-bytes call: which blob plus its params.
-#[derive(Debug, Deserialize, TS)]
-#[serde(tag = "op", content = "params", rename_all = "camelCase")]
-pub enum BlobRequest {
-    OutputPdfBytes(OutputPdfBytesParams),
-    HistoryGet(HistoryGetParams),
-    HistoryRestore(HistoryRestoreParams),
-}
-
-/// Read one blob.
-pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
-    match req {
-        BlobRequest::OutputPdfBytes(p) => crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel),
-        BlobRequest::HistoryGet(p) => crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
-            .ok_or_else(|| "revision unavailable".to_string()),
-        BlobRequest::HistoryRestore(p) => crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
-            .ok_or_else(|| "revision unavailable".to_string()),
+    json {
+        ProjectOpen via project_open(ProjectOpenParams) -> ProjectInfo,
+        SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
+        MainResolve via main_resolve(MainResolveParams) -> MainResolution,
+        MainSet via main_set(MainSetParams) -> (),
+        FileRead via file_read(FileReadParams) -> String,
+        FileList via file_list(FileListParams) -> Vec<crate::FileEntry>,
+        FileStat via file_stat(FileStatParams) -> Option<FileStat>,
+        FileSave via file_save(FileSaveParams) -> RecordOutcome,
+        FileRename via file_rename(FileRenameParams) -> (),
+        FileMkdir via file_mkdir(FileMkdirParams) -> (),
+        FileTrash via file_trash(FileTrashParams) -> Trashed,
+        FileUndoTrash via file_undo_trash(FileUndoTrashParams) -> String,
+        CompileStart via compile_start(CompileStartParams) -> JobStarted,
+        JobPoll via job_poll(JobPollParams) -> JobRecord,
+        JobCancel via job_cancel(JobCancelParams) -> (),
+        OutputInfo via output_info(OutputInfoParams) -> OutputInfo,
+        OutputsClean via outputs_clean(OutputsCleanParams) -> usize,
+        SyncForward via sync_forward(SyncForwardParams) -> ForwardHit,
+        SyncInverse via sync_inverse(SyncInverseParams) -> InverseHit,
+        Outline via outline(OutlineParams) -> OutlineDoc,
+        FileGraph via file_graph(FileGraphParams) -> FileGraph,
+        LabelsRefs via labels_refs(LabelsRefsParams) -> LabelsRefs,
+        Citations via citations(CitationsParams) -> Citations,
+        DocumentStructure via document_structure(DocumentStructureParams) -> DocumentStructure,
+        DefinitionAt via definition_at(DefinitionAtParams) -> Option<Lookup>,
+        Macros via macros(MacrosParams) -> Vec<ProjectMacro>,
+        SearchText via search_text(SearchTextParams) -> SearchResult,
+        SearchFiles via search_files(SearchFilesParams) -> Vec<FileMatch>,
+        FuzzyRank via fuzzy_rank(FuzzyRankParams) -> Vec<Ranked>,
+        ReplacePreview via replace_preview(ReplacePreviewParams) -> ReplacePreview,
+        ReplaceApply via replace_apply(ReplaceApplyParams) -> ReplaceApplied,
+        ReplaceUndo via replace_undo(ReplaceUndoParams) -> ReplaceUndone,
+        HistoryList via history_list(HistoryListParams) -> FileRevisions,
+        TemplateList via template_list(TemplateListParams) -> TemplateList,
+        TemplateCreate via template_create(TemplateCreateParams) -> Created,
+        PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
+        ExportPdf via export_pdf(ExportPdfParams) -> Exported,
+        ExportZip via export_zip(ExportZipParams) -> Exported,
+        ExportBundle via export_bundle(ExportBundleParams) -> JobStarted,
+        ExportPreview via export_preview(ExportPreviewParams) -> JobStarted,
+        ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
+        IndexOpen via index_open(IndexOpenParams) -> usize,
+        IndexWatched via index_watched(IndexWatchedParams) -> (),
+        IndexTouch via index_touch(IndexTouchParams) -> (),
+        IndexOverlay via index_overlay(IndexOverlayParams) -> (),
+        WatchStart via watch_start(WatchStartParams) -> (),
+        WatchPoll via watch_poll(WatchPollParams) -> Vec<WatchEvent>,
+        WatchStop via watch_stop(WatchStopParams) -> (),
+        EventAppend via event_append(EventAppendParams) -> (),
+        EventRotate via event_rotate(EventRotateParams) -> RotateReport,
+    }
+    blob {
+        FileReadBytes via file_read_bytes(FileReadBytesParams),
+        OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
+        HistoryGet via history_get(HistoryGetParams),
+        HistoryRestore via history_restore(HistoryRestoreParams),
     }
 }
 
-fn grant_project_access(cx: &Core, p: GrantProjectParams) -> Result<ProjectGrant, String> {
-    let (canon, root_id) = crate::grant_project(cx, &p.root)?;
-    Ok(ProjectGrant {
-        path: canon.to_string_lossy().to_string(),
-        root_id,
-    })
+fn project_open(cx: &Core, p: ProjectOpenParams) -> Result<ProjectInfo, String> {
+    crate::session::open_project(cx, &p.path)
+}
+
+fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String> {
+    crate::session::info(cx)
 }
 
 /// The window is this contract's one caller, and its compiles are the
 /// user's.
 fn compile_start(cx: &Core, p: CompileStartParams) -> Result<JobStarted, String> {
+    let main = crate::mainfile::given_or_resolved(cx, &p.root_id, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
         &p.root_id,
-        &p.main_rel,
+        &main,
         crate::compile::COMPILE_TIMEOUT_SECS,
-        maleficium_events::Actor::User,
+        Actor::User,
     )
 }
 
@@ -243,8 +350,16 @@ fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<(), String> {
     crate::compile::cancel(cx, &p.job)
 }
 
-fn output_stamp(cx: &Core, p: OutputStampParams) -> Result<Option<OutputStamp>, String> {
-    crate::output_stamp(cx, &p.root_id, &p.main_rel)
+fn output_info(cx: &Core, p: OutputInfoParams) -> Result<OutputInfo, String> {
+    crate::output_info(cx, &p.root_id, &p.main_rel, p.log_tail)
+}
+
+fn output_pdf_bytes(cx: &Core, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
+    crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel)
+}
+
+fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
+    crate::clean_outputs(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
@@ -255,28 +370,16 @@ fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
     crate::export::export_zip(cx, &p.root_id, &p.dest)
 }
 
-fn outputs_fresh(cx: &Core, p: OutputsFreshParams) -> Result<bool, String> {
-    crate::outputs_fresh(cx, &p.root_id, &p.main_rel)
-}
-
-fn clean_outputs(cx: &Core, p: CleanOutputsParams) -> Result<usize, String> {
-    crate::clean_outputs(cx, &p.root_id, &p.main_rel)
-}
-
-fn templates_list(_cx: &Core, _p: TemplatesListParams) -> Result<TemplateList, String> {
+fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
     Ok(crate::templates::list())
 }
 
-fn template_instantiate(_cx: &Core, p: TemplateInstantiateParams) -> Result<Created, String> {
-    crate::templates::instantiate(&p.template, &p.parent, &p.name)
+fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {
+    crate::templates::create(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
     crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
-}
-
-fn template_welcome(cx: &Core, _p: TemplateWelcomeParams) -> Result<Created, String> {
-    crate::templates::welcome(cx)
 }
 
 /// The window's exports: it logs them itself.
@@ -299,37 +402,112 @@ fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, Stri
     crate::article_shelf::serve(cx, &p.root_id, &p.main_rel)
 }
 
-fn forward_sync(cx: &Core, p: ForwardSyncParams) -> Result<ForwardHit, String> {
+fn sync_forward(cx: &Core, p: SyncForwardParams) -> Result<ForwardHit, String> {
     crate::forward(cx, &p.root_id, &p.main_rel, &p.tex_rel, p.line)
 }
 
-fn inverse_sync(cx: &Core, p: InverseSyncParams) -> Result<InverseHit, String> {
+fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
     crate::inverse(cx, &p.root_id, &p.main_rel, p.page, p.x, p.y)
 }
 
-fn structure_outline(_cx: &Core, p: StructureOutlineParams) -> Result<Outline, String> {
-    Ok(maleficium_structure::outline(&p.text))
+fn outline(cx: &Core, p: OutlineParams) -> Result<OutlineDoc, String> {
+    crate::structure::outline_of(cx, &p.root_id, &p.rel, p.text.as_deref())
 }
 
-fn history_record(cx: &Core, p: HistoryRecordParams) -> Result<RecordOutcome, String> {
-    Ok(crate::history::record(
+fn file_graph(cx: &Core, p: FileGraphParams) -> Result<FileGraph, String> {
+    crate::structure::file_graph(cx, &p.root_id, &p.main_rel)
+}
+
+fn labels_refs(cx: &Core, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
+    crate::structure::labels_refs(cx, &p.root_id, &p.main_rel)
+}
+
+fn citations(cx: &Core, p: CitationsParams) -> Result<Citations, String> {
+    crate::structure::citations(cx, &p.root_id, &p.main_rel)
+}
+
+fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentStructure, String> {
+    crate::document::document_structure(cx, &p.root_id, &p.main_rel)
+}
+
+fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
+    let at = DefinitionTarget::At {
+        rel: p.rel.into(),
+        line: p.line,
+        col: p.col,
+        text: p.text,
+    };
+    crate::search::definition(cx, &p.root_id, at, p.main_rel.as_deref())
+}
+
+fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
+    crate::search::macros(cx, &p.root_id)
+}
+
+fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
+    crate::search::search(
         cx,
         &p.root_id,
-        &p.rel,
-        p.text.as_bytes(),
+        &p.query,
+        p.main_rel.as_deref(),
+        p.max.unwrap_or(crate::search::MAX_HITS),
+    )
+}
+
+fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
+    crate::search::find_files(
+        cx,
+        &p.root_id,
+        &p.name,
+        p.max.unwrap_or(crate::search::MAX_FILE_MATCHES),
+    )
+}
+
+fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
+    Ok(maleficium_index::search::rank(
+        &p.query,
+        &p.items,
+        p.max.unwrap_or(p.items.len()),
     ))
 }
 
-fn history_list(cx: &Core, p: HistoryListParams) -> Result<Vec<Revision>, String> {
-    Ok(crate::history::list(cx, &p.root_id, &p.rel))
+fn replace_preview(cx: &Core, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
+    crate::replace::preview(
+        cx,
+        &p.root_id,
+        &p.query,
+        &p.replacement,
+        p.main_rel.as_deref(),
+    )
 }
 
-fn history_retention(cx: &Core, p: HistoryRetentionParams) -> Result<RetentionInfo, String> {
-    Ok(crate::history::retention(cx, &p.root_id))
+fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
+    rels.into_iter().map(Into::into).collect()
 }
 
-fn history_batch_files(cx: &Core, p: HistoryBatchFilesParams) -> Result<Vec<BatchFile>, String> {
-    Ok(crate::history::batch_files(cx, &p.root_id, &p.batch))
+fn replace_apply(cx: &Core, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
+    crate::replace::apply(cx, &p.root_id, &p.token, &paths(p.keep_open))
+}
+
+fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
+    crate::replace::undo(cx, &p.root_id, &p.batch, &paths(p.keep_open))
+}
+
+fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String> {
+    Ok(FileRevisions {
+        revisions: crate::history::list(cx, &p.root_id, &p.rel),
+        retention: crate::history::retention(cx, &p.root_id),
+    })
+}
+
+fn history_get(cx: &Core, p: HistoryGetParams) -> Result<Vec<u8>, String> {
+    crate::history::get(cx, &p.root_id, &p.rel, &p.rev)
+        .ok_or_else(|| "revision unavailable".to_string())
+}
+
+fn history_restore(cx: &Core, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
+    crate::history::restore(cx, &p.root_id, &p.rel, &p.rev)
+        .ok_or_else(|| "revision unavailable".to_string())
 }
 
 fn index_open(cx: &Core, p: IndexOpenParams) -> Result<usize, String> {
@@ -344,6 +522,10 @@ fn index_touch(cx: &Core, p: IndexTouchParams) -> Result<(), String> {
     crate::index::touch(cx, &p.root_id, &p.paths)
 }
 
+fn index_overlay(cx: &Core, p: IndexOverlayParams) -> Result<(), String> {
+    crate::index::overlay(cx, &p.root_id, &p.rel, p.text)
+}
+
 fn watch_start(cx: &Core, p: WatchStartParams) -> Result<(), String> {
     crate::watch::start(cx, &p.root_id)
 }
@@ -356,67 +538,11 @@ fn watch_stop(cx: &Core, p: WatchStopParams) -> Result<(), String> {
     crate::watch::stop(cx, &p.root_id)
 }
 
-fn index_overlay(cx: &Core, p: IndexOverlayParams) -> Result<(), String> {
-    crate::index::overlay(cx, &p.root_id, &p.rel, p.text)
-}
-
-fn index_search(cx: &Core, p: IndexSearchParams) -> Result<SearchResult, String> {
-    crate::search::search(
-        cx,
-        &p.root_id,
-        &p.query,
-        p.main_rel.as_deref(),
-        p.max.unwrap_or(crate::search::MAX_HITS),
-    )
-}
-
-fn index_find_files(cx: &Core, p: IndexFindFilesParams) -> Result<Vec<FileMatch>, String> {
-    crate::search::find_files(
-        cx,
-        &p.root_id,
-        &p.query,
-        p.max.unwrap_or(crate::search::MAX_FILE_MATCHES),
-    )
-}
-
-fn index_replace_preview(
-    cx: &Core,
-    p: IndexReplacePreviewParams,
-) -> Result<ReplacePreview, String> {
-    crate::replace::preview(
-        cx,
-        &p.root_id,
-        &p.query,
-        &p.replacement,
-        p.main_rel.as_deref(),
-    )
-}
-
-fn index_replace_apply(cx: &Core, p: IndexReplaceApplyParams) -> Result<ReplaceApplied, String> {
-    crate::replace::apply(cx, &p.root_id, &p.token, &p.keep_open)
-}
-
-fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
-    Ok(maleficium_index::search::rank(
-        &p.query,
-        &p.items,
-        p.max.unwrap_or(p.items.len()),
-    ))
-}
-
-fn index_definition_at(cx: &Core, p: IndexDefinitionAtParams) -> Result<Option<Lookup>, String> {
-    crate::search::definition_at(cx, &p.root_id, &p.line, p.col, p.main_rel.as_deref())
-}
-
-fn index_macros(cx: &Core, p: IndexMacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    crate::search::macros(cx, &p.root_id)
-}
-
 fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
     crate::mainfile::resolve(cx, &p.root_id, p.opened_abs.as_deref())
 }
 
-fn main_set_association(cx: &Core, p: MainSetAssociationParams) -> Result<(), String> {
+fn main_set(cx: &Core, p: MainSetParams) -> Result<(), String> {
     crate::mainfile::set_association(cx, &p.root_id, &p.rel)
 }
 
@@ -424,14 +550,8 @@ fn file_read(cx: &Core, p: FileReadParams) -> Result<String, String> {
     crate::fs::read_text(cx, &p.root_id, &p.rel)
 }
 
-fn file_read_bytes(cx: &Core, p: FileReadBytesParams) -> Result<String, String> {
-    use base64::Engine as _;
-    let bytes = crate::fs::read_bytes(cx, &p.root_id, &p.rel)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
-}
-
-fn file_write(cx: &Core, p: FileWriteParams) -> Result<(), String> {
-    crate::fs::write_bytes(cx, &p.root_id, &p.rel, p.text.as_bytes())
+fn file_read_bytes(cx: &Core, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
+    crate::fs::read_bytes(cx, &p.root_id, &p.rel)
 }
 
 fn file_save(cx: &Core, p: FileSaveParams) -> Result<RecordOutcome, String> {
@@ -456,20 +576,17 @@ fn file_mkdir(cx: &Core, p: FileMkdirParams) -> Result<(), String> {
     crate::fs::make_dir(cx, &p.root_id, &p.rel)
 }
 
-fn file_remove(cx: &Core, p: FileRemoveParams) -> Result<(), String> {
-    crate::fs::remove_path(cx, &p.root_id, &p.rel, p.recursive)
-}
-
 fn file_stat(cx: &Core, p: FileStatParams) -> Result<Option<FileStat>, String> {
     crate::fs::stat_path(cx, &p.root_id, &p.rel)
 }
 
-fn file_trash(cx: &Core, p: FileTrashParams) -> Result<String, String> {
-    crate::fs::trash_file(cx, &p.root_id, &p.rel, &p.confirm)
+fn file_trash(cx: &Core, p: FileTrashParams) -> Result<Trashed, String> {
+    let token = crate::fs::trash_file(cx, &p.root_id, &p.rel, p.confirm.as_deref())?;
+    Ok(Trashed { token })
 }
 
 fn file_undo_trash(cx: &Core, p: FileUndoTrashParams) -> Result<String, String> {
-    crate::fs::undo_trash(cx, &p.root_id, &p.trash_path)
+    crate::fs::undo_trash(cx, &p.root_id, &p.token)
 }
 
 fn event_append(cx: &Core, p: EventAppendParams) -> Result<(), String> {
@@ -484,14 +601,20 @@ fn event_rotate(cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String
 /// (`src/lib/generated/api.ts`). Payload types owned elsewhere are imported
 /// from their own modules; only core-owned types are declared here.
 pub fn typescript() -> String {
-    use ts_rs::{Config, TS};
-    let cfg = Config::new().with_large_int("number");
-    let decls = [
-        ProjectGrant::decl(&cfg),
+    let cfg = ts_rs::Config::new().with_large_int("number");
+    let mut decls = vec![
+        crate::fs::Rel::decl(&cfg),
+        crate::session::SessionMode::decl(&cfg),
+        ProjectInfo::decl(&cfg),
+        SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
         OutputStamp::decl(&cfg),
+        OutputInfo::decl(&cfg),
         crate::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
+        Trashed::decl(&cfg),
+        FileRevisions::decl(&cfg),
+        ReplaceUndone::decl(&cfg),
         TemplateInfo::decl(&cfg),
         TemplateList::decl(&cfg),
         Created::decl(&cfg),
@@ -499,10 +622,22 @@ pub fn typescript() -> String {
         InverseHit::decl(&cfg),
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
-        GrantProjectParams::decl(&cfg),
-        CompileStartParams::decl(&cfg),
-        JobPollParams::decl(&cfg),
-        JobCancelParams::decl(&cfg),
+        OutlineDoc::decl(&cfg),
+        crate::structure::GraphFile::decl(&cfg),
+        FileGraph::decl(&cfg),
+        crate::structure::LabelDef::decl(&cfg),
+        crate::structure::KeyUse::decl(&cfg),
+        LabelsRefs::decl(&cfg),
+        crate::structure::BibFile::decl(&cfg),
+        Citations::decl(&cfg),
+        crate::structure::Diagnostics::decl(&cfg),
+        crate::document::Section::decl(&cfg),
+        crate::document::Theorem::decl(&cfg),
+        crate::document::Equation::decl(&cfg),
+        crate::document::Citation::decl(&cfg),
+        crate::document::Figure::decl(&cfg),
+        crate::document::WidgetRef::decl(&cfg),
+        DocumentStructure::decl(&cfg),
         JobStarted::decl(&cfg),
         crate::compile::JobStatus::decl(&cfg),
         crate::compile::Progress::decl(&cfg),
@@ -513,75 +648,27 @@ pub fn typescript() -> String {
         crate::session::SessionEvent::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
-        OutputStampParams::decl(&cfg),
-        OutputPdfBytesParams::decl(&cfg),
-        ExportPdfParams::decl(&cfg),
-        ExportZipParams::decl(&cfg),
-        OutputsFreshParams::decl(&cfg),
-        CleanOutputsParams::decl(&cfg),
-        TemplatesListParams::decl(&cfg),
-        TemplateInstantiateParams::decl(&cfg),
-        TemplateWelcomeParams::decl(&cfg),
-        PackageAddInteractiveParams::decl(&cfg),
-        ExportBundleParams::decl(&cfg),
-        ExportPreviewParams::decl(&cfg),
-        ArticleBuildParams::decl(&cfg),
         crate::bundle::BundleWarningKind::decl(&cfg),
         crate::bundle::BundleWarning::decl(&cfg),
         crate::bundle::BundleExported::decl(&cfg),
         crate::bundle::ArticleAnchor::decl(&cfg),
-        crate::article_shelf::ArticleServed::decl(&cfg),
-        ForwardSyncParams::decl(&cfg),
-        InverseSyncParams::decl(&cfg),
-        StructureOutlineParams::decl(&cfg),
-        HistoryRecordParams::decl(&cfg),
-        HistoryListParams::decl(&cfg),
-        HistoryRetentionParams::decl(&cfg),
-        HistoryBatchFilesParams::decl(&cfg),
-        HistoryGetParams::decl(&cfg),
-        HistoryRestoreParams::decl(&cfg),
-        IndexOpenParams::decl(&cfg),
-        IndexWatchedParams::decl(&cfg),
-        IndexTouchParams::decl(&cfg),
-        WatchStartParams::decl(&cfg),
-        WatchPollParams::decl(&cfg),
-        WatchStopParams::decl(&cfg),
+        ArticleServed::decl(&cfg),
         WatchEvent::decl(&cfg),
-        IndexOverlayParams::decl(&cfg),
-        IndexSearchParams::decl(&cfg),
-        IndexFindFilesParams::decl(&cfg),
-        IndexReplacePreviewParams::decl(&cfg),
-        IndexReplaceApplyParams::decl(&cfg),
-        FuzzyRankParams::decl(&cfg),
-        IndexDefinitionAtParams::decl(&cfg),
-        IndexMacrosParams::decl(&cfg),
-        MainResolveParams::decl(&cfg),
-        MainSetAssociationParams::decl(&cfg),
-        FileReadParams::decl(&cfg),
-        FileReadBytesParams::decl(&cfg),
-        FileWriteParams::decl(&cfg),
-        FileSaveParams::decl(&cfg),
-        FileListParams::decl(&cfg),
-        FileRenameParams::decl(&cfg),
-        FileMkdirParams::decl(&cfg),
-        FileRemoveParams::decl(&cfg),
-        FileStatParams::decl(&cfg),
-        FileTrashParams::decl(&cfg),
-        FileUndoTrashParams::decl(&cfg),
-        EventAppendParams::decl(&cfg),
-        EventRotateParams::decl(&cfg),
         RotateReport::decl(&cfg),
+    ];
+    decls.extend(params_decls(&cfg));
+    decls.extend([
         Request::decl(&cfg),
         Response::decl(&cfg),
         BlobRequest::decl(&cfg),
-    ];
+    ]);
     let mut out = String::from(
         "// Generated from crates/mfw-service (maleficium-core). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, CompileLine, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
-         import type { FileMatch, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompilePhase, Diagnostic, Finding, MissingDependency, Outline } from './structure';\n",
+         import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
+         import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
     for d in decls {
         out.push_str("\nexport ");
@@ -620,17 +707,58 @@ mod tests {
         );
     }
 
+    /// The operations every adapter sees: adding, renaming or cutting one is
+    /// a change here.
+    #[test]
+    fn the_contract_is_exactly_these_operations() {
+        let mut have: Vec<String> = RequestKind::ALL.iter().map(|k| format!("{k:?}")).collect();
+        have.sort();
+        let want = "ArticleBuild Citations CompileStart DefinitionAt DocumentStructure \
+            EventAppend EventRotate ExportBundle ExportPdf ExportPreview ExportZip \
+            FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
+            FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
+            HistoryRestore IndexOpen IndexOverlay IndexTouch IndexWatched JobCancel \
+            JobPoll LabelsRefs Macros MainResolve MainSet Outline OutputInfo \
+            OutputPdfBytes OutputsClean PackageAddInteractive ProjectOpen ReplaceApply \
+            ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
+            SyncInverse TemplateCreate TemplateList WatchPoll WatchStart WatchStop";
+        assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
+    }
+
     #[test]
     fn dispatch_round_trips_through_json() {
         let cx = &Core::default();
-        let req = Request::TemplatesList(TemplatesListParams {});
+        let req = Request::TemplateList(TemplateListParams {});
+        assert_eq!(req.kind(), RequestKind::TemplateList);
         let json = serde_json::to_value(&req).unwrap();
-        assert_eq!(json["op"], "templatesList");
+        assert_eq!(json["op"], "templateList");
         let back: Request = serde_json::from_value(json).unwrap();
         let resp = dispatch(cx, back).unwrap();
-        assert!(matches!(resp, Response::TemplatesList(_)));
+        assert!(matches!(resp, Response::TemplateList(_)));
         let v = serde_json::to_value(&resp).unwrap();
-        assert_eq!(v["op"], "templatesList");
+        assert_eq!(v["op"], "templateList");
+    }
+
+    /// Params take their own fields and no others, an optional one may be
+    /// left out, and their schema says both.
+    #[test]
+    fn params_refuse_unknown_fields_and_describe_themselves() {
+        let start = |v| serde_json::from_value::<CompileStartParams>(v);
+        assert!(
+            start(serde_json::json!({"rootId": "r"}))
+                .unwrap()
+                .main_rel
+                .is_none()
+        );
+        let e = start(serde_json::json!({"rootId": "r", "main": "a.tex"})).unwrap_err();
+        assert!(e.to_string().contains("mainRel"), "{e}");
+        let schema = serde_json::to_value(schemars::schema_for!(FileRenameParams)).unwrap();
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(
+            schema["required"],
+            serde_json::json!(["rootId", "oldRel", "newRel"])
+        );
+        assert_eq!(schema["properties"]["oldRel"]["type"], "string");
     }
 
     #[test]

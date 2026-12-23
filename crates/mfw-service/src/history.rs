@@ -13,9 +13,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::replace::ReplaceUndone;
 use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
+use maleficium_index::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use ts_rs::TS;
 
 /// Hard cap per file. Oldest revisions are evicted first.
 pub const MAX_REVISIONS_PER_FILE: usize = 50;
@@ -147,7 +150,7 @@ fn ineligible(rel: &str, len: u64) -> Option<RevisionSkipReason> {
     None
 }
 
-fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
+pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
     RecordOutcome {
         stored: false,
         rev: None,
@@ -433,10 +436,6 @@ fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
     ))
 }
 
-pub fn record(cx: &Core, root_id: &str, rel: &Utf8UnixPath, bytes: &[u8]) -> RecordOutcome {
-    record_over(cx, root_id, rel, None, bytes)
-}
-
 /// `Store::record_over` for a session root.
 pub fn record_over(
     cx: &Core,
@@ -459,6 +458,14 @@ pub fn record_batch(
     store_of(cx, root_id)?.record_batch(files)
 }
 
+/// One file's revisions, newest first, and what the project's history keeps.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRevisions {
+    pub revisions: Vec<Revision>,
+    pub retention: RetentionInfo,
+}
+
 pub fn list(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Vec<Revision> {
     store_of(cx, root_id)
         .map(|s| s.list(rel.as_str()))
@@ -477,26 +484,38 @@ pub fn restore(cx: &Core, root_id: &str, rel: &Utf8UnixPath, rev: &str) -> Optio
     Some(bytes)
 }
 
-pub fn batch_files(cx: &Core, root_id: &str, batch: &str) -> Vec<BatchFile> {
-    store_of(cx, root_id)
-        .map(|s| s.batch_files(batch))
-        .unwrap_or_default()
-}
-
-/// Put every file of a replace batch back on disk. Returns the files
-/// restored; a file whose revision was evicted is left as it is.
-pub fn restore_batch(cx: &Core, root_id: &str, batch: &str) -> Result<Vec<BatchFile>, String> {
+/// Undo a replace batch: each file back on disk as it was, but the files in
+/// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
+/// file whose revision was evicted is in neither and is left as it is.
+pub fn restore_batch(
+    cx: &Core,
+    root_id: &str,
+    batch: &str,
+    keep_open: &[Utf8UnixPathBuf],
+) -> Result<ReplaceUndone, String> {
     let store = store_of(cx, root_id)?;
     let files = store.batch_files(batch);
     if files.is_empty() {
         return Err(format!("unknown replace batch: {}", batch));
     }
-    let mut done = Vec::new();
+    let mut done = ReplaceUndone {
+        restored: Vec::new(),
+        edits: Vec::new(),
+    };
     for f in files {
+        if keep_open.contains(&f.rel) {
+            if let Some(bytes) = store.get(f.rel.as_str(), &f.rev) {
+                done.edits.push(BufferEdit {
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                    rel: f.rel,
+                });
+            }
+            continue;
+        }
         let abs = super::resolve_read(cx, root_id, f.rel.as_str())?;
         if let Some(bytes) = restore_to(&store, f.rel.as_str(), &f.rev, &abs) {
             super::watch::mark_written(cx, &abs, &bytes);
-            done.push(f);
+            done.restored.push(f);
         }
     }
     Ok(done)

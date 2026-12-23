@@ -16,7 +16,7 @@ import {
 describe('FileHistory 50-entry cap', () => {
   it('evicts oldest past 50', () => {
     const h = new FileHistory();
-    for (let i = 0; i < 55; i++) h.record({ originalPath: `/a${i}`, trashPath: `/t${i}` });
+    for (let i = 0; i < 55; i++) h.record({ originalPath: `/a${i}`, token: `t${i}` });
     expect(h.size).toBe(50);
     expect(h.list()[0].originalPath).toBe('/a5');
   });

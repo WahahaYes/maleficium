@@ -2,14 +2,14 @@
 //
 // The trash home, entry naming, and the copy fallback all live in core
 // (shared with the MCP server); this module keeps the app-local undo stack
-// of path references.
+// of trash tokens.
 
 import { request } from './core-request.tauri';
 import type { FileHistory } from './file-history';
 import { relUnder } from './paths';
 
 /**
- * `rootId` is the project's grant id (`ProjectGrant.rootId`); `root` is the
+ * `rootId` is the project's grant id (`ProjectInfo.rootId`); `root` is the
  * granted project path, used to name the entry by its project-relative path.
  */
 export async function moveToTrash(
@@ -21,8 +21,8 @@ export async function moveToTrash(
   const rel = relUnder(root, absPath);
   if (rel === null) return { ok: false, error: `not in project: ${absPath}` };
   try {
-    const trashPath = await request('fileTrash', { rootId, rel, confirm: absPath });
-    history.record({ originalPath: absPath, trashPath });
+    const { token } = await request('fileTrash', { rootId, rel, confirm: rel });
+    history.record({ originalPath: absPath, token });
     return { ok: true };
   } catch (e) {
     return { ok: false, error: String(e) };
@@ -36,14 +36,10 @@ export async function undoTrash(
   const entry = history.pop();
   if (!entry) return { ok: false, error: 'nothing to undo' };
   try {
-    await request('fileUndoTrash', { rootId, trashPath: entry.trashPath });
+    await request('fileUndoTrash', { rootId, token: entry.token });
     return { ok: true };
   } catch (e) {
-    history.record({
-      originalPath: entry.originalPath,
-      trashPath: entry.trashPath,
-      at: entry.at,
-    });
+    history.record(entry);
     return { ok: false, error: String(e) };
   }
 }

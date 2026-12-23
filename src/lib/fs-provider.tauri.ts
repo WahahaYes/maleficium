@@ -11,15 +11,13 @@ import {
   readDir,
   readFile,
   readTextFile,
-  remove,
   rename,
   stat,
   writeFile,
-  writeTextFile,
 } from '@tauri-apps/plugin-fs';
 import { lookupProjectRoot } from './fs-provider';
 import type { DialogProvider, DirEntry, FileStat, FsProvider } from './fs-provider';
-import { request } from './core-request.tauri';
+import { blob, request } from './core-request.tauri';
 import { dialogStart } from './paths';
 
 function fromCoreStat(s: { size: number; isFile: boolean; isDir: boolean }): FileStat {
@@ -36,28 +34,19 @@ export const desktopFs: FsProvider = {
     const p = lookupProjectRoot(path);
     return p ? request('fileRead', { rootId: p.rootId, rel: p.rel }) : readTextFile(path);
   },
-  writeText: async (path, contents) => {
-    const p = lookupProjectRoot(path);
-    if (p) await request('fileWrite', { rootId: p.rootId, rel: p.rel, text: contents });
-    else await writeTextFile(path, contents);
-  },
   readBytes: async (path) => {
     const p = lookupProjectRoot(path);
-    if (!p) return readFile(path);
-    const b64 = await request('fileReadBytes', { rootId: p.rootId, rel: p.rel });
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+    return p ? blob('fileReadBytes', { rootId: p.rootId, rel: p.rel }) : readFile(path);
   },
   writeBytes: async (path, contents, opts) => {
     const p = lookupProjectRoot(path);
     if (p) {
       if (opts?.append) throw new Error('append is not a project operation: ' + path);
-      await request('fileWrite', {
+      await request('fileSave', {
         rootId: p.rootId,
         rel: p.rel,
         text: new TextDecoder('utf-8', { fatal: true }).decode(contents),
+        base: null,
       });
     } else if (opts) await writeFile(path, contents, opts);
     else await writeFile(path, contents);
@@ -87,17 +76,6 @@ export const desktopFs: FsProvider = {
         throw new Error('rename across the project boundary: ' + from);
       await request('fileRename', { rootId: f.rootId, oldRel: f.rel, newRel: t.rel });
     } else await rename(from, to);
-  },
-  remove: async (path, opts) => {
-    const p = lookupProjectRoot(path);
-    if (p)
-      await request('fileRemove', {
-        rootId: p.rootId,
-        rel: p.rel,
-        recursive: opts?.recursive ?? false,
-      });
-    else if (opts) await remove(path, opts);
-    else await remove(path);
   },
   mkdir: async (path, opts) => {
     const p = lookupProjectRoot(path);

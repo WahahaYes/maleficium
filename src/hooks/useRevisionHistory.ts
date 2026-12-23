@@ -44,7 +44,7 @@ export function useRevisionHistory() {
         setRevisionCount(0);
         return 0;
       }
-      const n = (await history.listRevisions(projectId, rel)).length;
+      const n = (await history.list(projectId, rel)).revisions.length;
       setRevisionCount(n);
       return n;
     },
@@ -73,8 +73,8 @@ export function useRevisionHistory() {
   useEffect(() => {
     if (!projectId || !activeRel) return;
     let live = true;
-    void history.listRevisions(projectId, activeRel).then((revs) => {
-      if (live) setRevisionCount(revs.length);
+    void history.list(projectId, activeRel).then(({ revisions }) => {
+      if (live) setRevisionCount(revisions.length);
     });
     return () => {
       live = false;
@@ -96,15 +96,12 @@ export function useRevisionHistory() {
       setHistoryNotice(null);
       return;
     }
-    const [revs, info] = await Promise.all([
-      history.listRevisions(projectId, rel),
-      history.retentionInfo(projectId),
-    ]);
-    const rows = buildRevisionRows(revs, Date.now());
+    const { revisions, retention } = await history.list(projectId, rel);
+    const rows = buildRevisionRows(revisions, Date.now());
     setHistoryRows(rows);
-    setHistorySummary(retentionSummary(info));
-    setHistoryNotice(truncationNotice(rows.length, info));
-    setRevisionCount(revs.length);
+    setHistorySummary(retentionSummary(retention));
+    setHistoryNotice(truncationNotice(rows.length, retention));
+    setRevisionCount(revisions.length);
   }, [fileName, history, projectId, root]);
 
   // Restore writes the revision back to disk; the store keeps the replaced

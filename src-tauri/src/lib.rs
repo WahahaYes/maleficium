@@ -19,6 +19,7 @@ pub fn run() -> tauri::Result<()> {
         .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
             dirs: maleficium_core::app_dirs(),
             engine: maleficium_core::EngineCfg::from_env(),
+            mode: maleficium_core::session::SessionMode::Window,
         }))
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
         .invoke_handler(tauri::generate_handler![

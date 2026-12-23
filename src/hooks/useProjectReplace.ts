@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
-import { historyStore } from '../lib/history';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type Query } from '../lib/project-index';
 import { relInProject as relInWorkspace, workspace } from '../lib/workspace';
@@ -8,6 +7,10 @@ import { useWorkspace } from './useWorkspace';
 
 /** Project-relative path of a file inside the open project, else null. */
 const relInProject = (abs: string) => relInWorkspace(workspace.get(), abs);
+
+/** The project-relative paths of the open buffers. */
+const openRels = () =>
+  [...workspace.get().buffers.keys()].map(relInProject).filter((r): r is string => r != null);
 
 // Project-wide search and replace, plus the one-step undo of the last replace.
 export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
@@ -40,11 +43,8 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
   const runApply = useCallback(
     async (token: string) => {
       if (!projectId || !root) throw new Error('no project open');
-      const keepOpen = [...workspace.get().buffers.keys()]
-        .map((abs) => relInProject(abs))
-        .filter((r): r is string => r != null);
       try {
-        const res = await projectIndex().replaceApply(projectId, token, keepOpen);
+        const res = await projectIndex().replaceApply(projectId, token, openRels());
         // The edits are paths in the project the replace ran in.
         for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
         const files = res.written.length + res.edits.length;
@@ -71,23 +71,18 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
   );
   const undoReplace = useCallback(async () => {
     if (!projectId || !root || !lastReplace) return;
-    const { batch } = lastReplace;
-    const files = await historyStore().batchFiles(projectId, batch);
-    let restored = 0;
-    for (const f of files) {
-      const abs = joinPath(root, f.rel);
-      if (workspace.get().buffers.has(abs)) {
-        const bytes = await historyStore().getRevision(projectId, f.rel, f.rev);
-        if (!bytes) continue;
-        const text = new TextDecoder().decode(bytes);
-        workspace.setText(abs, text);
-        restored += 1;
-      } else if (await historyStore().restoreRevision(projectId, f.rel, f.rev)) {
-        restored += 1;
-      }
-    }
+    const { batch, files } = lastReplace;
     setLastReplace(null);
-    if (restored === files.length && files.length > 0) {
+    let restored: number;
+    try {
+      const res = await projectIndex().replaceUndo(projectId, batch, openRels());
+      for (const e of res.edits) workspace.setText(joinPath(root, e.rel), e.text);
+      restored = res.restored.length + res.edits.length;
+    } catch (e) {
+      emitFailure('fs', 'user', 'undo replace failed', e, { action: 'replace.failed' }, 'warn');
+      return;
+    }
+    if (restored === files) {
       emit({
         scope: 'fs',
         kind: 'success',
@@ -100,10 +95,10 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
         scope: 'fs',
         kind: 'warn',
         actor: 'user',
-        message: `undo replace restored ${restored} of ${files.length} files`,
+        message: `undo replace restored ${restored} of ${files} files`,
         event: {
           action: 'replace.failed',
-          error: `restored ${restored} of ${files.length} files of ${batch}`,
+          error: `restored ${restored} of ${files} files of ${batch}`,
         },
       });
     }

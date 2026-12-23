@@ -38,13 +38,13 @@ pub mod widgets;
 
 pub use compile::{CompileOutcome, JobRecord, JobStatus, Progress};
 pub use fs::{
-    FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, remove_path,
-    rename_path, resolve_in, resolve_read, resolve_write, save, session_root, stat_path,
-    trash_file, undo_trash, write_bytes,
+    FileStat, grant_project, grant_root, list_dir, make_dir, read_bytes, read_text, rename_path,
+    resolve_in, resolve_read, resolve_write, save, session_root, stat_path, trash_file, undo_trash,
 };
 pub use outputs::{
-    OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_pdf_bytes, output_stamp,
-    outputs_fresh, outputs_of, tex_log, tex_log_file, write_engine_log,
+    OutputInfo, OutputStamp, clean_outputs, engine_log, log_file, log_tail, output_info,
+    output_pdf_bytes, output_stamp, outputs_fresh, outputs_of, tex_log, tex_log_file,
+    write_engine_log,
 };
 pub use synctex::{ForwardHit, InverseHit, forward, inverse};
 
@@ -175,6 +175,7 @@ fn engine_beside_exe() -> Option<PathBuf> {
 pub struct CoreConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
+    pub mode: session::SessionMode,
 }
 
 /// Session state one adapter owns: granted roots, compile jobs, live
@@ -190,6 +191,7 @@ impl Default for Core {
         Self::new(CoreConfig {
             dirs: Dirs::scratch(),
             engine: EngineCfg::from_env(),
+            mode: session::SessionMode::Private,
         })
     }
 }
@@ -201,6 +203,7 @@ impl Core {
         Self::new(CoreConfig {
             dirs,
             engine: EngineCfg::from_env(),
+            mode: session::SessionMode::Private,
         })
     }
 }
@@ -253,6 +256,9 @@ impl Core {
     }
     pub fn engine(&self) -> &EngineCfg {
         &self.0.config.engine
+    }
+    pub(crate) fn mode(&self) -> session::SessionMode {
+        self.0.config.mode
     }
     pub(crate) fn sessions(&self) -> &fs::Sessions {
         &self.0.sessions

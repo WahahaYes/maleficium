@@ -6,10 +6,11 @@
 // text they already hold (the live buffer) and get records back; nothing
 // here touches the fs.
 
-import type { Outline } from './generated/structure';
+import type { OutlineDoc } from './generated/api';
 
 export interface StructureProvider {
-  outline(text: string): Promise<Outline>;
+  /** The outline of a root-relative file's `text`. */
+  outline(rootId: string, rel: string, text: string): Promise<OutlineDoc>;
 }
 
 let impl: StructureProvider | null = null;

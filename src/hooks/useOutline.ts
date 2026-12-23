@@ -2,21 +2,29 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { emit } from '../lib/events';
 import type { OutlineEntry } from '../lib/generated/structure';
 import { structure } from '../lib/structure';
+import { relInProject, workspace } from '../lib/workspace';
+import { useWorkspace } from './useWorkspace';
 
 // The active buffer's outline, debounced 500ms. Full-fidelity entries
 // (parse cap 1000); the view slices to 100 per filter (filter-first,
 // cap-second). `sections` feeds the Selection submenus and article sync;
 // `picks` is the Selection > Pick Sections multi-pick set.
 export function useOutline(tex: string, fileName: string | null) {
+  const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const [entries, setEntries] = useState<OutlineEntry[]>([]);
   const [picks, setPicks] = useState<number[]>([]);
   useEffect(() => {
     // A reply for a superseded buffer is dropped: parses resolve async.
     let stale = false;
     const t = setTimeout(() => {
+      const rel = fileName ? relInProject(workspace.get(), fileName) : null;
+      if (!projectId || rel === null) {
+        setEntries([]);
+        return;
+      }
       const t0 = performance.now();
       structure()
-        .outline(tex)
+        .outline(projectId, rel, tex)
         .then(({ entries }) => {
           if (stale) return;
           setEntries(entries);
@@ -39,7 +47,7 @@ export function useOutline(tex: string, fileName: string | null) {
       stale = true;
       clearTimeout(t);
     };
-  }, [tex, fileName]);
+  }, [tex, fileName, projectId]);
   const sections = useMemo(
     () =>
       entries.filter((o) => o.kind === 'section').map((o) => ({ line: o.line, title: o.title })),

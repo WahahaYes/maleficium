@@ -25,14 +25,14 @@ describe('main-file adapter', () => {
     });
     expect(res).toMatchObject({ mainFile: '/r/main.tex', source: 'scan' });
   });
-  it('stores the association as a rel under the grant root id', async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'mainSetAssociation', result: null });
-    // The frontend never hashes: it passes the id the grant returned, even
+  it('stores the association as a rel under the root id', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ op: 'mainSet', result: null });
+    // The frontend never hashes: it passes the id projectOpen returned, even
     // for non-ASCII roots (UTF-8 backend hash of '/home/josé/thèse').
     await setMainFile('53bf67b2', '/home/josé/thèse', '/home/josé/thèse/chapitres/thèse.tex');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
-        op: 'mainSetAssociation',
+        op: 'mainSet',
         params: { rootId: '53bf67b2', rel: 'chapitres/thèse.tex' },
       },
     });
@@ -41,7 +41,13 @@ describe('main-file adapter', () => {
 
 describe('paper bundle export adapter', () => {
   it('starts a job with the profile and cap', async () => {
-    const started = { job: 'job-1', joined: false, prechecks: [] };
+    const started = {
+      job: 'job-1',
+      mainRel: 'main.tex',
+      joined: false,
+      prechecks: [],
+      unsaved: [],
+    };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
     const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
@@ -67,7 +73,13 @@ describe('paper bundle export adapter', () => {
 
 describe('preview in browser', () => {
   it('starts a preview job for a project and main file only, opened by the core', async () => {
-    const started = { job: 'job-2', joined: false, prechecks: [] };
+    const started = {
+      job: 'job-2',
+      mainRel: 'main.tex',
+      joined: false,
+      prechecks: [],
+      unsaved: [],
+    };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportPreview', result: started });
     expect(await exportPreview('1a2b3c4d', 'main.tex')).toEqual(started);
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
@@ -90,7 +102,13 @@ describe('job adapter', () => {
       update,
     });
   const outcome = { ...refusedOutcome(''), status: 'success' as const, failure: null };
-  const startedJob = { job: 'job-1', joined: false, prechecks: [] };
+  const startedJob = {
+    job: 'job-1',
+    mainRel: 'main.tex',
+    joined: false,
+    prechecks: [],
+    unsaved: [],
+  };
   /** The backend: `onStart` runs as compileStart is asked, `ops` answers the rest. */
   const backend = (onStart: () => void, ops: Record<string, () => unknown> = {}) =>
     vi.mocked(invoke).mockImplementation((cmd, args) => {

@@ -11,6 +11,8 @@ use std::sync::Mutex;
 use maleficium_events::BatchFile;
 use maleficium_index::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
 use maleficium_index::search::Query;
+use serde::Serialize;
+use ts_rs::TS;
 
 /// Plans held for apply; the oldest is dropped past this.
 const MAX_PLANS: usize = 8;
@@ -150,10 +152,26 @@ pub fn apply(
     })
 }
 
-/// Undo a replace: every file of the batch back on disk as it was before.
-pub fn undo(cx: &Core, root_id: &str, batch: &str) -> Result<Vec<BatchFile>, String> {
-    let done = super::history::restore_batch(cx, root_id, batch)?;
-    let rels: Vec<_> = done.iter().map(|f| f.rel.clone()).collect();
+/// What undoing a replace did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceUndone {
+    /// The files put back on disk.
+    pub restored: Vec<BatchFile>,
+    /// The prior text of the files the caller keeps open.
+    pub edits: Vec<BufferEdit>,
+}
+
+/// Undo a replace: every file of the batch as it was before, on disk or, for
+/// the files in `keep_open`, as `edits` for the caller's open buffers.
+pub fn undo(
+    cx: &Core,
+    root_id: &str,
+    batch: &str,
+    keep_open: &[Utf8UnixPathBuf],
+) -> Result<ReplaceUndone, String> {
+    let done = super::history::restore_batch(cx, root_id, batch, keep_open)?;
+    let rels: Vec<_> = done.restored.iter().map(|f| f.rel.clone()).collect();
     super::index::touch(cx, root_id, &rels)?;
     Ok(done)
 }
@@ -223,8 +241,8 @@ mod tests {
         // The index sees the write at once.
         let again = preview(cx, &id, &q("old"), "new", None).unwrap();
         assert!(again.files.is_empty());
-        let restored = undo(cx, &id, &a.batch).unwrap();
-        assert_eq!(restored.len(), 2);
+        let undone = undo(cx, &id, &a.batch, &[]).unwrap();
+        assert_eq!((undone.restored.len(), undone.edits.len()), (2, 0));
         assert_eq!(read(&dir, "a.tex"), "old old\r\n");
         assert_eq!(read(&dir, "ch/b.tex"), "old\n");
         assert_eq!(read(&dir, "c.tex"), "keep");
@@ -264,12 +282,19 @@ mod tests {
             }]
         );
         assert_eq!(read(&dir, "a.tex"), "x on disk");
-        let members = super::super::history::batch_files(cx, &id, &a.batch);
-        let a_rev = &members.iter().find(|f| f.rel == "a.tex").unwrap().rev;
+        // Undo hands the open file's prior text back and leaves its disk alone.
+        let undone = undo(cx, &id, &a.batch, &["a.tex".into()]).unwrap();
+        assert_eq!(undone.restored.len(), 1);
+        assert_eq!(read(&dir, "b.tex"), "x");
         assert_eq!(
-            super::super::history::get(cx, &id, Utf8UnixPath::new("a.tex"), a_rev).unwrap(),
-            b"x unsaved"
+            undone.edits,
+            [BufferEdit {
+                rel: "a.tex".into(),
+                text: "x unsaved".into()
+            }]
         );
+        assert_eq!(read(&dir, "a.tex"), "x on disk");
+        assert!(undo(cx, &id, "b999", &[]).is_err());
     }
 
     #[test]

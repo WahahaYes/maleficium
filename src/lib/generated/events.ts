@@ -33,7 +33,7 @@ export type WarmSkippedReason = "no-cached-output";
 
 export type CleanSkippedReason = "no-project-file";
 
-export type RevisionSkipReason = "not-text" | "too-large" | "unchanged" | "unavailable" | "index-unreadable";
+export type RevisionSkipReason = "not-text" | "too-large" | "unchanged" | "new-file" | "unavailable" | "index-unreadable";
 
 export type SaveTrigger = "manual" | "switch" | "close" | "auto";
 

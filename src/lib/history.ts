@@ -4,19 +4,17 @@
 // The store is the Rust core (shared with the MCP server); the desktop impl
 // reaches it over IPC. The project dir never holds history.
 
-import type { BatchFile, RecordOutcome, RetentionInfo, Revision } from './generated/events';
+import type { FileRevisions } from './generated/api';
+import type { RecordOutcome, RetentionInfo, Revision } from './generated/events';
 
-export type { BatchFile, RecordOutcome, RetentionInfo, Revision };
+export type { RecordOutcome, RetentionInfo, Revision };
 
 export interface HistoryStore {
-  /** Newest first; none when history is unreadable. */
-  listRevisions(projectId: string, relPath: string): Promise<Revision[]>;
-  getRevision(projectId: string, relPath: string, rev: string): Promise<Uint8Array | null>;
+  /** A file's revisions, newest first (none when history is unreadable), and
+   *  what the project's history keeps. */
+  list(projectId: string, relPath: string): Promise<FileRevisions>;
   /** Write the revision back to disk (the replaced state is kept first). */
   restoreRevision(projectId: string, relPath: string, rev: string): Promise<Uint8Array | null>;
-  retentionInfo(projectId: string): Promise<RetentionInfo>;
-  /** The files of one replace batch and the revisions holding their prior content. */
-  batchFiles(projectId: string, batch: string): Promise<BatchFile[]>;
 }
 
 let impl: HistoryStore | null = null;
