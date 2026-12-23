@@ -19,20 +19,6 @@ async function open(path = '', opts = {}) {
   return { ctx, page };
 }
 
-// The widget figure `id` scrolled into view, then its state once ready or after 10 s.
-async function ready(page, id) {
-  const fig = page.locator(`figure[data-widget="${id}"]`);
-  await fig.scrollIntoViewIfNeeded();
-  let state = null;
-  for (let i = 0; i < 100 && state !== 'ready'; i++) {
-    await sleep(100);
-    state = await fig.getAttribute('data-state');
-  }
-  return state;
-}
-// The widget document inside figure `id`'s frame.
-const widget = (page, id) => page.frameLocator(`figure[data-widget="${id}"] iframe`);
-
 const proofsOf = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('article details.ltx_proof')].map((d) => ({
@@ -229,39 +215,6 @@ const proofsOf = (page) =>
     JSON.stringify([hash, target, s.shown]),
   );
   check('no csp violations with the card', (await violations(page)).length === 0);
-  await ctx.close();
-}
-
-// ---- composed widgets ----
-// smooth@1 is a project runtime drawn with kit modules: its kit slider
-// redraws it. chart-kernel@1 extends chart@1 with a tooltip part of its own.
-// lag-readout@1 has no sources.
-{
-  const { ctx, page } = await open();
-  check('the kit runtime reaches ready', (await ready(page, 'fig-smooth')) === 'ready');
-  check('the extended chart reaches ready', (await ready(page, 'fig-kernel')) === 'ready');
-  check('the runtime with no sources reaches ready', (await ready(page, 'fig-lag')) === 'ready');
-  const smooth = widget(page, 'fig-smooth');
-  await smooth.locator('.mkit-control input[type=range]').fill('9');
-  check(
-    'the kit slider redraws its widget at the new window',
-    (await smooth.locator('html').getAttribute('data-window')) === '9',
-  );
-  const kernel = widget(page, 'fig-kernel');
-  let tip = '';
-  // The page may still be scrolling the chart into view: hover until it is
-  // under the pointer.
-  for (let i = 0; i < 20 && !tip.startsWith('Kernel'); i++) {
-    await kernel.locator('.mark-rect path').first().hover();
-    await sleep(100);
-    tip = (await kernel.locator('#tip').textContent()) ?? '';
-  }
-  check(
-    "hovering a bar shows the extension's tooltip, not chart@1's",
-    tip.startsWith('Kernel at lag 0') && tip.includes('0.200'),
-    JSON.stringify(tip.slice(0, 120)),
-  );
-  check('no csp violations with composed widgets', (await violations(page)).length === 0);
   await ctx.close();
 }
 

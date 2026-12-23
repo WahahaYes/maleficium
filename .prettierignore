@@ -11,5 +11,4 @@ src/assets/themes/**/*.jsonc
 *.log
 src/lib/generated
 embed-runtime/built
-e2e/fixtures/playground/charts/*.plotly.json
 embed-runtime/schemas

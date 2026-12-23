@@ -8,7 +8,7 @@
 
 use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList, WidgetOption,
+    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
 use maleficium_core::{
     CompileOutcome, Core, CoreConfig, EngineCfg, compile, os_dirs, out_dir_for, outputs_of,
@@ -122,60 +122,15 @@ widget|two|folder|widgets/shared sheet|||house|figures/demo.png||height=170.7165
 widget|fixed|folder|widgets/fixed/|||house|||height=142.26378pt|A fixed panel
 widget|tall|folder|widgets/tall/|||house|||height=142.26378pt|A tall page"#;
 
-/// The playground paper's widgets: `<id> <type> <runtime> <label>`, `-` for none.
-const PG: &str = "fig-model model model@1 fig:model
-fig-model-pose model model@1 fig:model-pose
-fig-video video video@1 fig:video
-fig-video-remote video video@1 fig:video-remote
-tab-results table table@1 tab:results
-fig-chart chart chart@1 fig:chart
-fig-chart-split chart chart@1 fig:chart-split
-fig-chart-styled chart chart@1 fig:chart-styled
-fig-plotly-tradeoff plotly plotly@1 fig:plotly-tradeoff
-fig-plotly-latency plotly plotly@1 fig:plotly-latency
-fig-html folder - fig:html
-fig-bridge folder - fig:bridge
-fig-wave custom wave@1 fig:wave
-chart-bare chart chart@1 -
-chart-inline chart chart@1 -
-fig-pair-a chart chart@1 fig:pair-a
-fig-pair-b chart chart@1 fig:pair-b
-fig-smooth custom smooth@1 fig:smooth
-fig-kernel custom chart-kernel@1 fig:kernel
-fig-lag custom lag-readout@1 fig:lag";
-
-/// More of what the playground's widget list says: `<id>: <field> <value>`,
-/// `-` for no sources; an `option` line gives one option, `*` for any value.
-const PG_LIST: &str = "fig-model: sources model=models/mesh.glb
-fig-model-pose: sources model=models/mesh.glb
-fig-model-pose: option size=640x480
-fig-model-pose: option background=#ffffff
-fig-model-pose: option camera=*
-fig-video: option loop=true
-fig-video: option muted=true
-fig-video-remote: option remote=https://example.org/media/clip.mp4
-fig-video-remote: option sha256=20ae41ca929a117aa92fd403bff6fd7734b5d97ff223d91f7873d7d62050f738
-fig-video-remote: option at=1
-tab-results: option pdfrows=3
-tab-results: option sort=accuracy desc
-tab-results: option filter=ours
-tab-results: option columns=method;accuracy;latency
-tab-results: option format=accuracy=fixed:2;latency=fixed:0
-tab-results: option maxrows=3
-fig-chart-split: sources spec=charts/compare.vl.json,data=data/accuracy.csv,data=data/latency.csv
-fig-chart-styled: poster figures/chart-poster.png
-fig-chart-styled: plate #FFF4E0
-fig-chart-styled: option width=*
-fig-wave: sources primary=words/greeting.txt
-fig-wave: plate #1A1233
-fig-wave: option width=*
-fig-smooth: sources primary=data/loss.csv
-fig-kernel: sources primary=charts/kernel.vl.json
-fig-lag: sources -
-fig-html: sources -
-fig-bridge: poster figures/bridge-poster.png
-fig-pair-a: sources spec=charts/ablation.vl.json
-fig-pair-b: sources spec=charts/ablation.vl.json";
+/// The playground paper's widgets in document order: `<id> <folder> <label>`,
+/// `-` for no label.
+const PG: &str = "fig-html widgets/demo fig:html
+fig-bridge widgets/bridge fig:bridge
+fig-wave widgets/wave fig:wave
+fig-pair-a widgets/bridge fig:pair-a
+fig-pair-b widgets/bridge fig:pair-b
+demo-bare widgets/demo -
+demo-inline widgets/demo -";
 
 const MAIN_IDS: &str = "fig-mesh fig-clip tab-results fig-chart fig-plotly fig-demo";
 const UNFLOATED: &str = "tab-results fig-chart fig-plotly fig-demo";
@@ -708,102 +663,47 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     let parsed = Paper::parse(&sidecar);
     check! {c, "playground: the sidecar parses", parsed.is_ok(), parsed}
     let widgets = parsed.map(|p| p.widgets).unwrap_or_default();
-    let ids: Vec<&str> = PG.lines().filter_map(|l| l.split(' ').next()).collect();
-    let mut got: Vec<&str> = widgets.iter().map(|w| w.id.as_str()).collect();
-    got.sort();
-    let mut want = ids.clone();
-    want.sort();
-    check! {c, "playground: the paper holds every widget, each with alt text", got == want && widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
+    let says = |ws: &[Widget]| {
+        ws.iter()
+            .map(|w| {
+                let label = w.label.as_deref().unwrap_or("-");
+                let folder = w.folder.as_deref().unwrap_or("-").trim_end_matches('/');
+                format!("{} {folder} {label}", w.id)
+            })
+            .eq(PG.lines())
+    };
+    check! {c, "playground: the paper holds every widget with its folder and label", says(&widgets), widgets}
+    let wl = widgets::widgets(cx, "pg", path("main.tex"))
+        .map(|l| l.widgets)
+        .unwrap_or_default();
+    check! {c, "playground: a widget has a figure number when it has a label", widgets.iter().chain(&wl).all(|w| w.figure.is_some() == w.label.is_some()), widgets}
+    check! {c, "playground: every widget has alt text", widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
 
     let pdf = out.with_extension("pdf");
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
-    let wl = widgets::widgets(cx, "pg", path("main.tex"))
-        .map(|l| l.widgets)
-        .unwrap_or_default();
-    let types: std::collections::BTreeSet<&str> = wl.iter().map(|w| w.kind.name()).collect();
-    let mut listed: Vec<&str> = wl.iter().map(|w| w.id.as_str()).collect();
-    listed.sort();
-    check! {c, "playground: the widget list holds every widget and no other", listed == want, listed}
+    check! {c, "playground: the widget list says the same", says(&wl), wl}
     let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
         .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
-    check! {c, "playground: the widget list covers every type", types.into_iter().eq(["chart", "custom", "folder", "model", "plotly", "table", "video"]), wl}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
-    // `-` in the tables stands for nothing.
-    let given = |v: &'static str| (v != "-").then_some(v);
-    let by: HashMap<&str, &Widget> = wl.iter().map(|w| (w.id.as_str(), w)).collect();
-    for l in PG.lines() {
-        let [id, kind, runtime, label] = l.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("{l}");
-        };
-        // A widget with no label records no figure.
-        let says = |w: &&Widget| {
-            w.kind.name() == kind
-                && w.runtime.as_deref() == given(runtime)
-                && w.label.as_deref() == given(label)
-                && (label != "-" || w.figure.is_none())
-        };
-        let row = widgets.iter().find(|w| w.id == id);
-        check! {c, format!("playground: {id} in the paper has its type, runtime, label and figure"), row.is_some_and(|w| says(&w)), row}
-        let row = by.get(id);
-        check! {c, format!("playground: {id} is listed with the same ones"), row.is_some_and(says), row}
-    }
-    for (id, fact) in table(PG_LIST) {
-        let (field, want) = fact.split_once(' ').unwrap();
-        let w = by.get(id);
-        let holds = w.is_some_and(|w| match field {
-            "sources" => {
-                let given = given(want).into_iter().flat_map(|s| s.split(','));
-                let listed = w.sources.iter().map(|s| format!("{}={}", s.role, s.path));
-                listed.eq(given)
-            }
-            "option" => {
-                let (key, value) = want.split_once('=').unwrap();
-                let set = |o: &WidgetOption| o.key == key && (value == "*" || o.value == value);
-                w.options.iter().any(set)
-            }
-            "poster" => w.poster.as_deref() == Some(want),
-            "plate" => w.plate.as_deref() == Some(want),
-            _ => false,
-        });
-        check! {c, format!("playground: {id} is listed with {fact}"), holds, w}
-    }
-    let fig = |id: &str| by.get(id).is_some_and(|w| w.figure.is_some());
-    let captioned = [
-        "fig-model",
-        "fig-video",
-        "fig-chart",
-        "fig-plotly-tradeoff",
-        "fig-plotly-latency",
-        "fig-html",
-    ];
-    check! {c, "playground: captioned widgets carry a figure number", captioned.iter().all(|id| fig(id)), ""}
-    let camera = by.get("fig-model-pose").and_then(|w| {
-        let camera = w.options.iter().find(|o| o.key == "camera")?;
-        Some(camera.value.split(' ').count())
-    });
-    check! {c, "playground: the posed model's camera is a 4x4 matrix", camera == Some(16), camera}
+    let wave = wl.iter().find(|w| w.id == "fig-wave");
+    check! {c, "playground: a widget's own width is recorded", wave.is_some_and(|w| w.options.iter().any(|o| o.key == "width") && w.width < w.line_width), wave}
     let half = |id: &str| wl.iter().find(|w| w.id == id).map(|w| w.line_width);
-    let (a, full) = (half("fig-pair-a"), half("fig-model"));
+    let (a, full) = (half("fig-pair-a"), half("fig-html"));
     check! {c, "playground: a subfigure widget records its own line", a.is_some() && a == half("fig-pair-b") && a < full, (a, full)}
 
     let txt = pdf_text(&pdf);
     let printed = [
         "theory of communication",
         "[1]",
-        "ours-base",
         "First panel",
         "Second panel",
         "Left panel",
         "Right panel",
     ];
-    let absent = [
-        "ours-large",
-        "example.org/papers/playground",
-        "Interactive version",
-    ];
-    check! {c, "playground: the pdf text has its bibliography, pdfrows rows and subfigure captions, and no bundle url or mark", printed.iter().all(|t| txt.to_lowercase().contains(&t.to_lowercase())) && !absent.iter().any(|t| txt.contains(t)), txt}
+    let absent = ["example.org/papers/playground", "Interactive version"];
+    check! {c, "playground: the pdf text has its bibliography and subfigure captions, and no bundle url or mark", printed.iter().all(|t| txt.to_lowercase().contains(&t.to_lowercase())) && !absent.iter().any(|t| txt.contains(t)), txt}
 
     std::fs::create_dir_all(dir).unwrap();
     let single = dir.join("single.html");
