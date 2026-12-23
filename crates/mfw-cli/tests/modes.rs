@@ -7,6 +7,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use maleficium_core::test_scratch::dir as scratch;
+use maleficium_core::testing::fake_engine;
+use serde_json::json;
+
 /// How long the MCP test waits on the server before it fails.
 const DEADLINE: Duration = Duration::from_secs(30);
 
@@ -69,32 +73,124 @@ fn no_arguments_exit_2_with_the_usage() {
     assert!(stderr(&out).starts_with("usage: maleficium-cli"));
 }
 
+/// Each way an export ends, on the fake engine: the arguments after
+/// `export`, the exit code, and what stderr says.
 #[test]
-fn export_without_main_exits_2() {
-    let out = cli(&["export", ".", "--out", "out"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("error: --main is required"));
-}
+fn export_ends_with_the_code_of_its_outcome() {
+    let compile = |sidecar: &str| {
+        json!({"compile": [
+            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+            {"write": {"path": "{outdir}/main.mfw", "text": sidecar}},
+        ]})
+    };
+    let convert = |body: &str| {
+        let page = format!(
+            r#"<article class="ltx_document"><h1 class="ltx_title ltx_title_document">Hi</h1>{body}</article>"#
+        );
+        json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
+    };
+    let widget =
+        "mfw 2\nwidget|demo|widgets/demo||||height=60pt|A demo\nsize|demo|80pt|60pt|345pt\n";
+    let placed = r#"<p class="ltx_p"><span class="ltx_text m-widget"></span></p>"#;
+    let dir = scratch("modes-export");
+    for (project, script) in [
+        ("plain", [compile("mfw 2\n"), convert("")]),
+        ("widget", [compile(widget), convert(placed)]),
+        (
+            "broken",
+            [
+                json!({"compile": [{"err": "note: hidden"}, {"err": "! no such macro"}, {"exit": 1}]}),
+                json!({}),
+            ],
+        ),
+    ] {
+        let page = dir.join(project).join("widgets/demo");
+        std::fs::create_dir_all(&page).expect("a project");
+        std::fs::write(page.join("index.html"), "<p>demo</p>").expect("a widget's page");
+        std::fs::write(dir.join(project).join("main.tex"), "Hi\n").expect("a main file");
+        let script = script.map(|line| line.to_string()).join("\n");
+        std::fs::write(dir.join(project).join("fake-engine.jsonl"), script).expect("a script");
+    }
+    let engine = fake_engine();
 
-#[test]
-fn export_without_out_exits_2() {
-    let out = cli(&["export", ".", "--main", "main.tex"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("error: --out is required"));
-}
-
-#[test]
-fn export_with_an_unknown_argument_exits_2() {
-    let out = cli(&["export", ".", "--main", "main.tex", "--out", "out", "--zip"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("error: unknown argument: --zip"));
-}
-
-#[test]
-fn export_without_a_project_dir_exits_2() {
-    let out = cli(&["export"]);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("error: missing <project-dir>"));
+    for (args, code, says) in [
+        (
+            "plain --main main.tex --out out --deny-warnings",
+            0,
+            "export succeeded: ",
+        ),
+        // The folder the row above wrote is replaced.
+        ("plain --main main.tex --out out", 0, "export succeeded: "),
+        (
+            "plain --main main.tex --out out.html --single-file",
+            0,
+            "export succeeded: ",
+        ),
+        (
+            "widget --main main.tex --out out",
+            0,
+            "placeholder-poster: widget demo",
+        ),
+        (
+            "widget --main main.tex --out out --deny-warnings",
+            3,
+            "placeholder-poster: widget demo",
+        ),
+        ("broken --main main.tex --out out", 1, "! no such macro\n"),
+        (
+            "plain --main gone.tex --out out",
+            1,
+            "Error: compile start failed: ",
+        ),
+        (
+            "plain --main main.tex --out plain/in",
+            1,
+            "Error: export failed: ",
+        ),
+        (
+            "absent --main main.tex --out out",
+            1,
+            "Error: project directory does not exist: absent",
+        ),
+        ("plain --out out", 2, "error: --main is required"),
+        ("plain --main main.tex", 2, "error: --out is required"),
+        ("plain --main", 2, "error: --main requires a value"),
+        (
+            "plain --main main.tex --out",
+            2,
+            "error: --out requires a value",
+        ),
+        (
+            "plain --main ../main.tex --out out",
+            2,
+            "error: forbidden path",
+        ),
+        (
+            "plain --main main.tex --out out --zip",
+            2,
+            "error: unknown argument: --zip",
+        ),
+        ("", 2, "error: missing <project-dir>"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_maleficium-cli"))
+            .current_dir(&dir)
+            .arg("--data-dir")
+            .arg(dir.join("data"))
+            .arg("--engine")
+            .arg(&engine)
+            .arg("export")
+            .args(args.split_whitespace())
+            .stdin(Stdio::null())
+            .output()
+            .expect("maleficium-cli runs");
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(code), "{args}: {err}");
+        assert!(err.contains(says), "{args}: {err}");
+        assert_eq!(err.starts_with("usage: "), code == 2, "{err}");
+        assert!(!err.contains("note: hidden"), "{err}");
+    }
+    assert!(dir.join("out/index.html").is_file());
+    assert!(dir.join("out.html").is_file());
 }
 
 #[test]
