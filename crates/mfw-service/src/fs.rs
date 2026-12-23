@@ -6,9 +6,11 @@ use crate::Core;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::fs::Permissions;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use maleficium_events::{RecordOutcome, RevisionSkipReason};
 use serde::{Deserialize, Serialize};
@@ -357,25 +359,61 @@ fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     if from.is_symlink() {
         std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
-        return finish_move(from, to, Ok(()));
+        return finish_move(from, to);
     }
-    let bytes = std::fs::read(from)?;
-    // Refused when `to` is taken, so what is there from here on is this copy.
-    let mut copy = std::fs::File::create_new(to)?;
-    let written = copy.write_all(&bytes);
-    drop(copy);
-    finish_move(from, to, written)
+    write_new(to, &std::fs::read(from)?, None)?;
+    finish_move(from, to)
 }
 
-/// Removes `from` once its copy at `to` is `written`, or that copy when either
-/// step failed.
-fn finish_move(from: &Path, to: &Path, written: std::io::Result<()>) -> std::io::Result<()> {
-    let moved = written.and_then(|()| std::fs::remove_file(from));
-    if moved.is_err() {
-        // necro-allow rust/swallowed-error: the caller gets the first error; a copy that cannot be removed stays beside the untouched original
-        let _ = std::fs::remove_file(to);
+/// Removes `from`, whose copy is at `to`, or that copy when `from` is there to
+/// stay.
+fn finish_move(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(from) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => or_remove(to, Err(e)),
+        _ => Ok(()),
     }
-    moved
+}
+
+/// `done`, with the file just made at `made` removed when it is an error.
+fn or_remove(made: &Path, done: std::io::Result<()>) -> std::io::Result<()> {
+    if done.is_err() {
+        // necro-allow rust/swallowed-error: the caller gets the first error; a file that cannot be removed stays beside the untouched original
+        let _ = std::fs::remove_file(made);
+    }
+    done
+}
+
+/// Writes `bytes` to the free name `to`, on the disk once this returns. A
+/// failure leaves nothing there.
+fn write_new(to: &Path, bytes: &[u8], mode: Option<Permissions>) -> std::io::Result<()> {
+    // Refused when `to` is taken, so what is there from here on is this file.
+    let mut file = std::fs::File::create_new(to)?;
+    let written = mode
+        .map_or(Ok(()), |mode| file.set_permissions(mode))
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    or_remove(to, written)
+}
+
+/// Writes `bytes` as the whole of the file `abs`, there or not: a failure
+/// leaves what was there. The bytes go to a file beside it first, whose name
+/// is hidden from listings, the index and the watcher.
+pub(crate) fn write_whole(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // A rename replaces a file that takes no writes: opening it refuses that.
+    let mode = match std::fs::OpenOptions::new().write(true).open(abs) {
+        Ok(file) => Some(file.metadata()?.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut tmp = abs.to_path_buf();
+    while occupied(&tmp) || tmp == abs {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        tmp.set_file_name(format!(".mfw-{}-{n}.tmp", std::process::id()));
+    }
+    write_new(&tmp, bytes, mode)?;
+    or_remove(&tmp, std::fs::rename(&tmp, abs))
 }
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
@@ -495,12 +533,13 @@ pub fn read_bytes(cx: &Core, id: &str, rel: &Utf8UnixPath) -> Result<Vec<u8>, St
 
 /// Save a buffer in one call: refuse when the disk holds an outside edit
 /// the caller has not seen (`base`: what the buffer last synced), else
-/// write and snapshot a history revision (keeping the overwritten content
-/// first when history does not hold it yet). A missing file writes fresh, and
-/// with no `base` it is a new file, which gets no revision; a disk that
-/// already holds the new bytes saves without complaint. A file that is there
-/// but cannot be read is left alone. Returns the revision outcome for the
-/// caller's event log.
+/// keep the content it replaces in history, write, and snapshot a revision. A
+/// missing file writes fresh, and with no `base` it is a new file, which gets
+/// no revision; a disk that already holds the new bytes saves without
+/// complaint. A file that is there but cannot be read is left alone, and so,
+/// with no `base`, is one history cannot keep. Returns the revision outcome
+/// for the caller's event log: why nothing was kept when the replaced content
+/// was not.
 pub fn save(
     cx: &Core,
     id: &str,
@@ -521,18 +560,23 @@ pub fn save(
     {
         return Err("changed on disk: reload or keep your edits first".to_string());
     }
-    std::fs::write(&abs, bytes).map_err(|e| format!("write failed: {}", e))?;
+    let store = crate::history::store_of(cx, id)?;
+    let kept = match current.as_deref().filter(|cur| *cur != bytes) {
+        Some(cur) => store.keep(rel.as_str(), cur),
+        None => Ok(()),
+    };
+    if base.is_none() {
+        kept.map_err(crate::history::not_kept)?;
+    }
+    write_whole(&abs, bytes).map_err(|e| format!("write failed: {}", e))?;
     super::watch::mark_written(cx, &abs, bytes);
+    if let Err(reason) = kept {
+        return Ok(crate::history::skipped(reason));
+    }
     if current.is_none() && base.is_none() {
         return Ok(crate::history::skipped(RevisionSkipReason::NewFile));
     }
-    Ok(crate::history::record_over(
-        cx,
-        id,
-        rel,
-        current.as_deref(),
-        bytes,
-    ))
+    Ok(store.record(rel.as_str(), bytes))
 }
 
 /// Whether `to` is `from` in another letter case, the only entry of the folder
@@ -803,6 +847,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_copied_file_outlives_an_original_that_is_already_gone() {
+        let cx = &Core::default();
+        let (_, dir) = grant_tmp(cx, "copy-gone");
+        std::fs::write(dir.join("copy.tex"), "kept").unwrap();
+        finish_move(&dir.join("gone.tex"), &dir.join("copy.tex")).unwrap();
+        assert_eq!(std::fs::read(dir.join("copy.tex")).unwrap(), b"kept");
+    }
+
     /// A data dir reached through a link (one moved to another disk), and
     /// spelled with a `..` through a dir that does not exist yet, still
     /// takes a delete back. (Unix only: a Windows symlink needs a privilege.)
@@ -961,7 +1014,7 @@ mod tests {
     #[test]
     fn save_conflict_check_mirrors_the_frontend() {
         let cx = &Core::default();
-        let (id, _dir) = grant_tmp(cx, "save-conflict");
+        let (id, dir) = grant_tmp(cx, "save-conflict");
         // A missing file writes fresh, and the write snapshots a revision.
         let first = save(cx, &id, path("a.tex"), b"mine", Some(b"synced")).unwrap();
         assert!(first.stored, "{first:?}");
@@ -978,6 +1031,21 @@ mod tests {
                 .unwrap()
                 .stored
         );
+        // What history cannot keep is replaced only by a caller who has read
+        // it, and who is told that nothing was kept.
+        let large = "b".repeat(crate::history::SNAPSHOT_MAX_FILE_BYTES as usize + 1);
+        for (rel, held, reason) in [
+            ("big.tex", large.as_str(), RevisionSkipReason::TooLarge),
+            ("fig.png", "PNG", RevisionSkipReason::NotText),
+        ] {
+            std::fs::write(dir.join(rel), held).unwrap();
+            let err = save(cx, &id, path(rel), b"small", None).unwrap_err();
+            assert!(err.contains("cannot be kept in history"), "{err}");
+            assert_eq!(std::fs::read(dir.join(rel)).unwrap(), held.as_bytes());
+            let done = save(cx, &id, path(rel), b"small", Some(held.as_bytes())).unwrap();
+            assert_eq!((done.stored, done.reason), (false, Some(reason)));
+            assert_eq!(std::fs::read(dir.join(rel)).unwrap(), b"small");
+        }
         // No base and no file: a new file, which has no revision yet.
         let new = save(cx, &id, path("new.tex"), b"", None).unwrap();
         assert_eq!(new.reason, Some(RevisionSkipReason::NewFile));
@@ -996,7 +1064,31 @@ mod tests {
             }
             std::fs::set_permissions(&abs, mode(0o600)).unwrap();
             assert_eq!(std::fs::read(&abs).unwrap(), b"forced");
+            // One that takes no writes is refused too, with its text already
+            // in history.
+            std::fs::write(&abs, "outside").unwrap();
+            std::fs::set_permissions(&abs, mode(0o440)).unwrap();
+            let kept = || crate::history::list(cx, &id, path("a.tex")).len();
+            let before = kept();
+            if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
+                let err = save(cx, &id, path("a.tex"), b"x", Some(b"outside")).unwrap_err();
+                assert!(err.contains("write failed"), "{err}");
+                assert_eq!(std::fs::read(&abs).unwrap(), b"outside");
+                assert_eq!(kept(), before + 1);
+            }
+            // A save keeps the file's mode.
+            std::fs::set_permissions(&abs, mode(0o640)).unwrap();
+            save(cx, &id, path("a.tex"), b"moded", None).unwrap();
+            let now = std::fs::metadata(&abs).unwrap().permissions().mode();
+            assert_eq!(now & 0o777, 0o640);
         }
+        // Nothing but the saved files is left in the folder.
+        let mut names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["a.tex", "big.tex", "fig.png", "new.tex"]);
     }
 
     #[test]
@@ -1013,6 +1105,22 @@ mod tests {
             b"original"
         );
         assert_eq!(read_bytes(cx, &id, path("a.tex")).unwrap(), b"original");
+        // The disk matches the latest revision: only the save is added. An
+        // outside edit since then is kept first.
+        let kept = || crate::history::list(cx, &id, path("a.tex"));
+        save(cx, &id, path("a.tex"), b"two", Some(b"original")).unwrap();
+        assert_eq!(kept().len(), 4);
+        std::fs::write(dir.join("a.tex"), "outside").unwrap();
+        save(cx, &id, path("a.tex"), b"three", None).unwrap();
+        assert_eq!(kept().len(), 6);
+        let outside = crate::history::get(cx, &id, path("a.tex"), &kept()[1].rev);
+        assert_eq!(outside.unwrap(), b"outside");
+        // Saving what is on disk over a file with no history keeps it once.
+        std::fs::write(dir.join("b.tex"), "x").unwrap();
+        assert!(save(cx, &id, path("b.tex"), b"x", None).unwrap().stored);
+        let again = save(cx, &id, path("b.tex"), b"x", None).unwrap();
+        assert_eq!(again.reason, Some(RevisionSkipReason::Unchanged));
+        assert_eq!(crate::history::list(cx, &id, path("b.tex")).len(), 1);
     }
 
     #[test]
@@ -1072,6 +1180,7 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("real.tex"), dir.join("inner.tex")).unwrap();
         save(cx, &id, path("inner.tex"), b"new", None).unwrap();
         assert_eq!(read_bytes(cx, &id, path("real.tex")).unwrap(), b"new");
+        assert!(dir.join("inner.tex").is_symlink());
         std::os::unix::fs::symlink("sub", dir.join("innerdir")).unwrap();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         save(cx, &id, path("innerdir/n.tex"), b"n", None).unwrap();

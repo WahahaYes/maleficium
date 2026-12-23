@@ -10,7 +10,6 @@ use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::replace::{ReplaceSkipped, ReplaceUndone};
@@ -174,6 +173,14 @@ pub(crate) fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
     }
 }
 
+/// The refusal to replace a file whose content history could not keep.
+pub(crate) fn not_kept(reason: RevisionSkipReason) -> String {
+    format!(
+        "the file there cannot be kept in history: {}",
+        in_words(reason)
+    )
+}
+
 pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
     RecordOutcome {
         stored: false,
@@ -239,12 +246,8 @@ impl Store {
     }
 
     fn write_index(&self, index: &Index) -> Result<(), String> {
-        let tmp = self.dir.join("index.json.tmp");
         let body = serde_json::to_vec(index).map_err(|e| e.to_string())?;
-        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(&body).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, self.index_path()).map_err(|e| e.to_string())
+        crate::fs::write_whole(&self.index_path(), &body).map_err(|e| e.to_string())
     }
 
     /// Delete blobs among `touched` that no revision references any more.
@@ -275,7 +278,7 @@ impl Store {
         if !deduped {
             let dir = blob.parent().ok_or("blob path has no parent")?;
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            std::fs::write(&blob, bytes).map_err(|e| e.to_string())?;
+            crate::fs::write_whole(&blob, bytes).map_err(|e| e.to_string())?;
         }
         index.seq += 1;
         let rev = index.seq.to_string();
@@ -300,14 +303,6 @@ impl Store {
 
     /// Snapshot one file's content.
     pub fn record(&self, rel: &str, bytes: &[u8]) -> RecordOutcome {
-        self.record_over(rel, None, bytes)
-    }
-
-    /// Snapshot `bytes` saved over `prior`, the content on disk before the
-    /// write. `prior` is kept first when it is not the latest revision (a
-    /// file's first save, an external edit since), so every save can be
-    /// undone; the outcome is the saved content's.
-    pub fn record_over(&self, rel: &str, prior: Option<&[u8]>, bytes: &[u8]) -> RecordOutcome {
         if let Some(r) = ineligible(rel, bytes.len() as u64) {
             return skipped(r);
         }
@@ -317,19 +312,7 @@ impl Store {
         let Ok(mut index) = self.read_index() else {
             return skipped(RevisionSkipReason::IndexUnreadable);
         };
-        let kept = match prior.filter(|p| ineligible(rel, p.len() as u64).is_none()) {
-            Some(p) => match self.add(&mut index, rel, p, None) {
-                Ok(k) => k,
-                Err(_) => return skipped(RevisionSkipReason::Unavailable),
-            },
-            None => None,
-        };
-        // Saving the bytes already on disk: the prior's revision holds them.
-        let added = match self.add(&mut index, rel, bytes, None) {
-            Ok(None) if prior == Some(bytes) => Ok(kept),
-            r => r,
-        };
-        match added {
+        match self.add(&mut index, rel, bytes, None) {
             Ok(None) => skipped(RevisionSkipReason::Unchanged),
             Ok(Some((rev, deduped))) => match self.commit(index) {
                 Ok(()) => RecordOutcome {
@@ -341,6 +324,15 @@ impl Store {
                 Err(_) => skipped(RevisionSkipReason::Unavailable),
             },
             Err(_) => skipped(RevisionSkipReason::Unavailable),
+        }
+    }
+
+    /// Makes sure history holds `current`, the content a write is about to
+    /// replace, or says why it cannot.
+    pub(crate) fn keep(&self, rel: &str, current: &[u8]) -> Result<(), RevisionSkipReason> {
+        match self.record(rel, current).reason {
+            None | Some(RevisionSkipReason::Unchanged) => Ok(()),
+            Some(reason) => Err(reason),
         }
     }
 
@@ -443,44 +435,22 @@ impl Store {
 pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Result<Vec<u8>, String> {
     let bytes = store.get(rel, rev).ok_or(UNAVAILABLE)?;
     match std::fs::read(abs) {
-        Ok(current) => match store.record(rel, &current).reason {
-            None | Some(RevisionSkipReason::Unchanged) => {}
-            Some(r) => {
-                return Err(format!(
-                    "the file there cannot be kept in history: {}",
-                    in_words(r)
-                ));
-            }
-        },
+        Ok(current) => store.keep(rel, &current).map_err(not_kept)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("cannot read what the restore would replace: {e}")),
     }
-    std::fs::write(abs, &bytes).map_err(|e| format!("write failed: {e}"))?;
+    crate::fs::write_whole(abs, &bytes).map_err(|e| format!("write failed: {e}"))?;
     Ok(bytes)
 }
 
 // Session-root adapters: the project is named by its session root id, paths
 // are root-relative.
 
-fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
+pub(crate) fn store_of(cx: &Core, root_id: &str) -> Result<Store, String> {
     Ok(Store::for_root(
         cx.dirs(),
         &super::session_root(cx, root_id)?,
     ))
-}
-
-/// `Store::record_over` for a session root.
-pub fn record_over(
-    cx: &Core,
-    root_id: &str,
-    rel: &Utf8UnixPath,
-    prior: Option<&[u8]>,
-    bytes: &[u8],
-) -> RecordOutcome {
-    match store_of(cx, root_id) {
-        Ok(s) => s.record_over(rel.as_str(), prior, bytes),
-        Err(_) => skipped(RevisionSkipReason::Unavailable),
-    }
 }
 
 pub fn record_batch(
@@ -607,34 +577,6 @@ mod tests {
         let other = s.record("b.tex", b"x");
         assert_eq!(other.deduped, Some(true));
         assert_eq!(s.retention().bytes, 2);
-    }
-
-    #[test]
-    fn a_save_keeps_the_content_it_overwrites_unless_already_kept() {
-        let (s, _) = tmp_store("over");
-        // First save of a file with no history: the original is kept too.
-        let o = s.record_over("a.tex", Some(b"orig"), b"one");
-        assert_eq!((o.stored, o.rev.as_deref()), (true, Some("2")));
-        assert_eq!(s.get("a.tex", "1").unwrap(), b"orig");
-        // The disk matches the latest revision: only the save is added.
-        s.record_over("a.tex", Some(b"one"), b"two");
-        assert_eq!(s.list("a.tex").len(), 3);
-        // An outside edit since the last revision is kept before the save.
-        s.record_over("a.tex", Some(b"outside"), b"three");
-        let revs: Vec<_> = s.list("a.tex").into_iter().map(|r| r.rev).collect();
-        assert_eq!(revs, ["5", "4", "3", "2", "1"]);
-        assert_eq!(s.get("a.tex", "4").unwrap(), b"outside");
-        // Saving what is on disk over a file with no history keeps it once.
-        let same = s.record_over("b.tex", Some(b"x"), b"x");
-        assert!(same.stored, "{same:?}");
-        assert_eq!(s.list("b.tex").len(), 1);
-        assert_eq!(
-            s.record_over("b.tex", Some(b"x"), b"x").reason,
-            Some(RevisionSkipReason::Unchanged)
-        );
-        // A new file has no prior.
-        s.record_over("c.tex", None, b"new");
-        assert_eq!(s.list("c.tex").len(), 1);
     }
 
     #[test]
