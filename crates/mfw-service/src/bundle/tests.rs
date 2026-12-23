@@ -475,6 +475,18 @@ fn a_folder_outside_the_project_is_exported_under_its_own_name() {
         };
         assert!(doc.ends_with("<script>lib()</script>"), "{name}: {doc}");
     }
+    // An export never replaces a file the paper is made from.
+    let ours = "<meta name=generator content=\"Maleficium 1.0.0 (folder)\">";
+    let page = p.out.join("shared/w/index.html");
+    std::fs::write(&page, ours).unwrap();
+    for (to, profile) in [
+        ("shared/w/index.html", BundleProfile::SingleFile),
+        ("shared/w", BundleProfile::Folder),
+    ] {
+        let e = export(&p, &dest(&p, to), profile).unwrap_err();
+        assert!(e.contains("the paper uses"), "{to}: {e}");
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), ours);
+    }
     // Two folders that would share an address are refused.
     let p = folders(
         "outside-clash",

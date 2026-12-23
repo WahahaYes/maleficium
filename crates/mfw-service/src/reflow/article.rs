@@ -22,7 +22,7 @@ use crate::bundle::fold;
 use crate::widgets::PdfLink;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One widget's mount unit, as the page's script finds and mounts it.
 pub struct Mount<'a> {
@@ -150,6 +150,8 @@ pub struct Article {
     /// The `<article>` element.
     pub html: String,
     pub issues: Vec<Issue>,
+    /// The figure and poster files read, by canonical path.
+    pub files: Vec<PathBuf>,
 }
 
 /// The mount unit markup `reader.js` mounts a widget into: a figure that names
@@ -248,7 +250,11 @@ pub fn build(input: Input) -> Result<Article, String> {
     if !undefined.is_empty() {
         issues.push(Issue::Undefined(undefined));
     }
-    Ok(Article { html: post, issues })
+    Ok(Article {
+        html: post,
+        issues,
+        files: embedded.figures.into_files().collect(),
+    })
 }
 
 /// Step 5. Returns the article element's html and the `ltx_ERROR` spans

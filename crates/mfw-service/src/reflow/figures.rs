@@ -177,6 +177,11 @@ pub struct Figures {
 }
 
 impl Figures {
+    /// Every file read, by its canonical path.
+    pub fn into_files(self) -> impl Iterator<Item = PathBuf> {
+        self.cache.into_keys()
+    }
+
     /// The `src` of the file `graphic` names, as `\includegraphics` would
     /// find it.
     pub fn figure(&mut self, graphic: &str) -> Result<String, FigureReason> {

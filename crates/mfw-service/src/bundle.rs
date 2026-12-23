@@ -20,6 +20,7 @@ pub(crate) mod fold;
 mod reader;
 
 use crate::Core;
+use crate::guard;
 use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
@@ -307,6 +308,8 @@ struct Plan {
     folders: BTreeMap<String, String>,
     /// Each one's document, by its page's address.
     pages: BTreeMap<String, String>,
+    /// The files read so far, by canonical path.
+    files: Vec<PathBuf>,
 }
 
 impl Plan {
@@ -378,7 +381,11 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
             .ok()?;
         Some(bytes)
     })?;
-    let unnamed = crate::export::walk_sources(&p.root.join(folder))?
+    p.files
+        .extend(folded.named.iter().map(|f| guard::resolved(&root.join(f))));
+    // A folder that cannot be listed whole gets no warning of its files.
+    let unnamed = crate::export::walk_sources(&p.root.join(folder))
+        .unwrap_or_default()
         .into_iter()
         .filter(|f| !folded.named.contains(&format!("{folder}/{f}")));
     warn_folded(p, folder, &folded, unnamed);
@@ -753,6 +760,19 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuses, whatever `overwrite` says, a destination `out` that is one of
+/// `files`, which the export read, or a folder that holds one.
+fn check_sources(out: &Path, files: &[PathBuf]) -> Result<(), String> {
+    let out = guard::resolved(out);
+    match files.iter().find(|file| file.starts_with(&out)) {
+        Some(file) => Err(format!(
+            "the paper uses {}, which the export would replace: choose another destination",
+            file.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Puts the finished bundle at `stage` in the place of what is at `out`,
 /// which may have changed since the export began: it is checked again right
 /// before it is removed.
@@ -931,6 +951,7 @@ fn export_with(
         warnings: Vec::new(),
         folders: BTreeMap::new(),
         pages: BTreeMap::new(),
+        files: Vec::new(),
     };
     // The author's reader stylesheet comes after the theme's tokens and the
     // reader's own rules, so it can restyle both; refused, the page keeps
@@ -1005,6 +1026,9 @@ fn export_with(
         &conversion.errors,
         &article.issues,
     ));
+
+    plan.files.extend(article.files);
+    check_sources(&out, &plan.files)?;
 
     // Writing starts only now: every read, hash and check above has passed.
     let stage = staging_name(&out);
