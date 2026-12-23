@@ -1,14 +1,12 @@
 // file-history.ts — file-op undo (separate from text undo).
 //
-// 50-entry memory stack of path references only, never file bytes.
-// Trash entry naming lives in core (`trash_name` in crates/mfw-service/src/fs.rs),
-// shared with the MCP server; this stack only remembers where entries went.
+// 50-entry memory stack of paths and trash tokens only, never file bytes.
 
 export interface FileHistoryEntry {
   /** Original absolute path before the op. */
   originalPath: string;
-  /** Absolute trash path the file was moved to. */
-  trashPath: string;
+  /** What core takes to restore the file from its trash. */
+  token: string;
   at: number;
 }
 

@@ -7,7 +7,7 @@
 import { emit, emitFailure } from '../lib/events';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
-import { cleanOutputs } from '../lib/compile';
+import { outputsClean } from '../lib/compile';
 import { sourceFor } from '../lib/preview-bus';
 import type { FileHistory } from '../lib/file-history';
 import { workspace } from '../lib/workspace';
@@ -108,7 +108,7 @@ export function useFileOps(deps: UseFileOpsDeps) {
       return;
     }
     // The backend owns the outdir: Clean names the main file, never a path.
-    const r = await cleanOutputs(src.rootId, src.mainRel);
+    const r = await outputsClean(src.rootId, src.mainRel);
     if (r.ok) {
       emit({
         scope: 'compile',

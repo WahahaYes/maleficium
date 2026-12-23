@@ -10,12 +10,6 @@ export type OutlineEntry = { level: number, title: string, line: number, kind: O
  */
 detail?: string, };
 
-export type Outline = { entries: Array<OutlineEntry>, 
-/**
- * Rows dropped by the cap.
- */
-truncated: number, };
-
 export type Severity = "error" | "warning";
 
 export type Diagnostic = { 

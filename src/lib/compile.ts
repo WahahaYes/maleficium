@@ -7,7 +7,7 @@ import type {
   Exported,
   JobOutcome,
   JobStarted,
-  OutputStamp,
+  OutputInfo,
   SessionEvent,
 } from './generated/api';
 import type { BundleProfile } from './generated/events';
@@ -192,9 +192,9 @@ export function compileLogTitle(log: string, out: CompiledOutput | null): string
   return out && log === out.text ? out.pdfUrl : undefined;
 }
 
-/** Stamp of the main file's pdf, or null before any compile. */
-export async function outputStamp(rootId: string, mainRel: string): Promise<OutputStamp | null> {
-  return await request('outputStamp', { rootId, mainRel });
+/** What the last compile of mainRel left: its pdf's stamp, or null before any. */
+export async function outputInfo(rootId: string, mainRel: string): Promise<OutputInfo> {
+  return await request('outputInfo', { rootId, mainRel, logTail: null });
 }
 
 /** main_rel's compiled pdf; rejects before any compile left one. */
@@ -237,7 +237,7 @@ export async function exportPreview(rootId: string, mainRel: string): Promise<Jo
 /** Whether a previous compile left a pdf. Never throws. */
 export async function outputsFresh(rootId: string, mainRel: string): Promise<boolean> {
   try {
-    return await request('outputsFresh', { rootId, mainRel });
+    return (await outputInfo(rootId, mainRel)).fresh;
   } catch {
     // Main file no longer resolvable: nothing to warm, the next Compile reports why.
     return false;
@@ -247,9 +247,9 @@ export async function outputsFresh(rootId: string, mainRel: string): Promise<boo
 export type CleanResult = { ok: boolean; removed: number; error: string | null };
 
 /** Remove the main file's build artifacts. Sources are never touched. */
-export async function cleanOutputs(rootId: string, mainRel: string): Promise<CleanResult> {
+export async function outputsClean(rootId: string, mainRel: string): Promise<CleanResult> {
   try {
-    const removed = await request('cleanOutputs', { rootId, mainRel });
+    const removed = await request('outputsClean', { rootId, mainRel });
     return { ok: true, removed, error: null };
   } catch (e) {
     return { ok: false, removed: 0, error: String(e) };

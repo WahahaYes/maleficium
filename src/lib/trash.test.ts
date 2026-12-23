@@ -11,10 +11,10 @@ beforeEach(() => {
 });
 
 describe('moveToTrash', () => {
-  it('trashes through core and records the trash path for undo', async () => {
+  it('trashes through core and records its token for undo', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'fileTrash',
-      result: '/data/trash/a.tex__sub__a.tex__123',
+      result: { token: 'a.tex__sub__a.tex__123' },
     });
 
     const history = new FileHistory();
@@ -24,11 +24,11 @@ describe('moveToTrash', () => {
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
         op: 'fileTrash',
-        params: { rootId: '1a2b3c4d', rel: 'sub/a.tex', confirm: '/root/sub/a.tex' },
+        params: { rootId: '1a2b3c4d', rel: 'sub/a.tex', confirm: 'sub/a.tex' },
       },
     });
     expect(history.list()).toMatchObject([
-      { originalPath: '/root/sub/a.tex', trashPath: '/data/trash/a.tex__sub__a.tex__123' },
+      { originalPath: '/root/sub/a.tex', token: 'a.tex__sub__a.tex__123' },
     ]);
   });
 
@@ -63,14 +63,14 @@ describe('undoTrash', () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/root/main.tex' });
 
     const history = new FileHistory();
-    history.record({ originalPath: '/root/main.tex', trashPath: '/data/trash/x' });
+    history.record({ originalPath: '/root/main.tex', token: 'x' });
     const result = await undoTrash(history, '1a2b3c4d');
 
     expect(result).toMatchObject({ ok: true });
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
       req: {
         op: 'fileUndoTrash',
-        params: { rootId: '1a2b3c4d', trashPath: '/data/trash/x' },
+        params: { rootId: '1a2b3c4d', token: 'x' },
       },
     });
     expect(history.size).toBe(0);
@@ -80,12 +80,10 @@ describe('undoTrash', () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (not a trash entry)');
 
     const history = new FileHistory();
-    history.record({ originalPath: '/root/main.tex', trashPath: '/data/trash/x' });
+    history.record({ originalPath: '/root/main.tex', token: 'x' });
     const result = await undoTrash(history, '1a2b3c4d');
 
     expect(result.ok).toBe(false);
-    expect(history.list()).toMatchObject([
-      { originalPath: '/root/main.tex', trashPath: '/data/trash/x' },
-    ]);
+    expect(history.list()).toMatchObject([{ originalPath: '/root/main.tex', token: 'x' }]);
   });
 });

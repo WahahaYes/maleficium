@@ -18,7 +18,7 @@ use crate::{ProjectIndex, Source};
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
 )]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Query {
     pub pattern: String,
     /// Treat `pattern` as a regular expression (else literal text).

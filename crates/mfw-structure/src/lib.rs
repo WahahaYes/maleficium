@@ -38,7 +38,6 @@ pub fn typescript() -> String {
     let decls = [
         OutlineKind::decl(&cfg),
         OutlineEntry::decl(&cfg),
-        Outline::decl(&cfg),
         Severity::decl(&cfg),
         Diagnostic::decl(&cfg),
         FetchOutcome::decl(&cfg),

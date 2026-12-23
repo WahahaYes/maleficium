@@ -73,12 +73,12 @@ pub(crate) fn action_notes(
             json!({"root_id": "agent", "action": "list", "rel": "chapters"}),
         ),
         ("file_mutate", "delete") => (
-            "delete needs `rel`. Without `confirm` it is refused with the file's absolute path; pass that back as `confirm` to delete.",
+            "delete needs `rel`. Without `confirm` it is refused; repeat `rel` as `confirm` to delete.",
             json!({"root_id": "agent", "action": "delete", "rel": "draft-old.tex"}),
         ),
         ("file_mutate", "undo") => (
-            "undo takes only `trash_path`: the trash path from a `delete`.",
-            json!({"root_id": "agent", "action": "undo", "trash_path": "/tmp/trash/draft-old.tex"}),
+            "undo takes only `trash_path`: what `delete` returned.",
+            json!({"root_id": "agent", "action": "undo", "trash_path": "draft-old.tex__draft-old.tex__1764000000000"}),
         ),
         ("structure", "outline") => (
             "outline takes only `rel`: sections of one file with labels, figures and tables.",
@@ -230,10 +230,10 @@ pub(crate) fn cluster_notes(cluster: &str) -> (Vec<String>, Vec<serde_json::Valu
         "file_mutate" => (
             vec![
                 "The only way to remove project files; replaces never go through here.",
-                "A refused first delete names the absolute path: pass it back as confirm.",
+                "A first delete is refused: call again with confirm repeating rel.",
             ],
             vec![json!({"root_id": "agent", "action": "delete", "rel": "draft-old.tex"})],
-            "Two calls to delete: the first refusal names the path to pass back as confirm. undo takes the trash_path from a delete. A replace batch is separate: file_mutate cannot undo a replace.".to_string(),
+            "Two calls to delete: the second repeats rel as confirm. undo takes the trash_path from a delete. A replace batch is separate: file_mutate cannot undo a replace.".to_string(),
         ),
         "structure" => (
             vec![

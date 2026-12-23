@@ -108,6 +108,8 @@ pub enum RevisionSkipReason {
     NotText,
     TooLarge,
     Unchanged,
+    /// The save made the file: there was nothing to keep.
+    NewFile,
     Unavailable,
     /// The project's history index exists but cannot be read; it is left
     /// untouched rather than replaced.

@@ -405,6 +405,7 @@ pub fn typescript() -> String {
         definition::RefAt::decl(&cfg),
         definition::Definition::decl(&cfg),
         definition::Lookup::decl(&cfg),
+        graph::GraphEdge::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from crates/index (maleficium-index). Do not edit:\n\

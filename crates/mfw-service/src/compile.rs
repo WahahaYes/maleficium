@@ -220,14 +220,23 @@ impl Progress {
     }
 }
 
-/// What a start answers: the job to poll (a new one, or the one it
-/// joined) and the prechecks' findings, which inform and never block.
+/// What a start answers.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct JobStarted {
+    /// The job to poll: a new one, or the one it joined.
     pub job: String,
+    /// The main file the job compiles or exports (root-relative).
+    #[ts(as = "String")]
+    pub main_rel: Utf8UnixPathBuf,
     pub joined: bool,
+    /// The prechecks' findings, which inform and never block; an export has
+    /// none.
     pub prechecks: Vec<Finding>,
+    /// Files whose open buffers differ from the disk the job reads. Buffers
+    /// are not compared, so none is named.
+    #[ts(as = "Vec<String>")]
+    pub unsaved: Vec<Utf8UnixPathBuf>,
 }
 
 /// A slot: a compile's session root and main file (root-relative), or an
@@ -679,8 +688,10 @@ pub fn start(
         .unwrap_or_default();
     Ok(JobStarted {
         job,
+        main_rel: main,
         joined,
         prechecks,
+        unsaved: Vec::new(),
     })
 }
 
@@ -700,8 +711,10 @@ pub fn start_export(
     let (job, joined) = enqueue(cx, key, None, task, main_rel.to_owned(), actor);
     Ok(JobStarted {
         job,
+        main_rel: main_rel.to_owned(),
         joined,
         prechecks: Vec::new(),
+        unsaved: Vec::new(),
     })
 }
 
@@ -917,6 +930,22 @@ pub fn poll(cx: &Core, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord
     }
 }
 
+/// How this session's last compile of `main_rel` ended; `None` before one has.
+pub(crate) fn last_outcome(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+) -> Result<Option<CompileOutcome>, String> {
+    let main = crate::structure::main_of(cx, root_id, main_rel)?;
+    let reg = cx.jobs().reg();
+    let slot = reg.slots.get(&SlotKey::Compile(root_id.to_string(), main));
+    let last = slot.and_then(|s| reg.jobs.get(s.last.as_ref()?));
+    Ok(match last.and_then(|j| j.outcome.as_ref()) {
+        Some(JobOutcome::Compile(o)) => Some(o.clone()),
+        _ => None,
+    })
+}
+
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
@@ -1116,6 +1145,7 @@ mod tests {
                 exe: Some(crate::testing::fake_engine()),
                 ..Default::default()
             },
+            mode: crate::session::SessionMode::Private,
         })
     }
 
@@ -1200,6 +1230,8 @@ mod tests {
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
+        let last = last_outcome(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
             .map(

@@ -10,7 +10,7 @@ import Paper from '@mui/material/Paper';
 import { useTheme } from '@mui/material/styles';
 import { EditorView, basicSetup } from 'codemirror';
 import { hoverTooltip, keymap } from '@codemirror/view';
-import { Compartment, EditorState, EditorSelection, Prec } from '@codemirror/state';
+import { Compartment, EditorState, EditorSelection, Prec, type Text } from '@codemirror/state';
 import { search } from '@codemirror/search';
 import { externalSync, hasUserEdit } from '../lib/editorSync';
 import { appOwnedEditorKeys } from '../lib/editorKeys';
@@ -20,7 +20,13 @@ import type { AppearancePrefs } from '../lib/appearance';
 import { editorTheme } from '../lib/editorTheme';
 import { mathPreview } from '../lib/mathPreview';
 import type { DefinitionBridge } from '../hooks/useNavigation';
+import type { EditorPlace } from '../lib/project-index';
 import FindBar from './FindBar';
+
+function placeAt(doc: Text, pos: number): EditorPlace {
+  const line = doc.lineAt(pos);
+  return { line: line.number, col: pos - line.from, text: doc.toString() };
+}
 
 export interface EditorViewportProps {
   value: string;
@@ -41,8 +47,8 @@ export interface EditorViewportHandle {
   goToLine: (line: number) => void;
   /** Open the in-file find panel. */
   openFind: () => void;
-  /** The caret's line text and UTF-16 column in it. */
-  caretAt: () => { text: string; col: number } | null;
+  /** The caret's place in the document. */
+  caretAt: () => EditorPlace | null;
   /** Current caret line (1-based) — drives double-click forward SyncTeX. */
   caretLine: () => number;
 }
@@ -124,8 +130,7 @@ function EditorViewport({
         hoverTooltip(async (view, pos) => {
           const hover = definitionRef.current?.hover;
           if (!hover) return null;
-          const line = view.state.doc.lineAt(pos);
-          const text = await hover(line.text, pos - line.from);
+          const text = await hover(placeAt(view.state.doc, pos));
           if (!text) return null;
           return {
             pos,
@@ -170,9 +175,8 @@ function EditorViewport({
             if (!(e.ctrlKey || e.metaKey) || !definitionRef.current) return false;
             const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
             if (pos == null) return false;
-            const line = view.state.doc.lineAt(pos);
             e.preventDefault();
-            definitionRef.current.go(line.text, pos - line.from);
+            definitionRef.current.go(placeAt(view.state.doc, pos));
             return true;
           },
           dblclick: (_e, view) => {
@@ -329,9 +333,7 @@ function EditorViewport({
       caretAt: () => {
         const view = viewRef.current;
         if (!view) return null;
-        const head = view.state.selection.main.head;
-        const line = view.state.doc.lineAt(head);
-        return { text: line.text, col: head - line.from };
+        return placeAt(view.state.doc, view.state.selection.main.head);
       },
       openFind: () => {
         doOpenFind();

@@ -15,7 +15,7 @@ pub async fn core_request(cx: State<'_, Core>, req: Request) -> Result<Response,
     maleficium_core::api::dispatch(&cx, req)
 }
 
-/// Read one blob: the bytes come back raw, not as JSON.
+/// Run one raw-bytes operation: its bytes come back raw, not as JSON.
 #[tauri::command(async)]
 pub async fn blob(cx: State<'_, Core>, req: BlobRequest) -> Result<tauri::ipc::Response, String> {
     maleficium_core::api::blob(&cx, req).map(tauri::ipc::Response::new)

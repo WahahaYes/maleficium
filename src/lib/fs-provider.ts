@@ -28,12 +28,10 @@ export interface DirEntry {
 
 export interface FsProvider {
   readText(path: string): Promise<string>;
-  writeText(path: string, contents: string): Promise<void>;
   readBytes(path: string): Promise<Uint8Array>;
   writeBytes(path: string, contents: Uint8Array, opts?: { append?: boolean }): Promise<void>;
   listDir(path: string): Promise<DirEntry[]>;
   rename(from: string, to: string): Promise<void>;
-  remove(path: string, opts?: { recursive?: boolean }): Promise<void>;
   mkdir(path: string, opts?: { recursive?: boolean }): Promise<void>;
   /** Null when the path does not exist. */
   stat(path: string): Promise<FileStat | null>;
@@ -84,7 +82,7 @@ export function dialog(): DialogProvider {
 // for the session, so roots are never unbound.
 const projectRoots = new Map<string, string>();
 
-/** Register a granted root after `grantProjectAccess`. */
+/** Register a granted root after `openProjectRoot`. */
 export function bindProjectRoot(rootId: string, root: string): void {
   projectRoots.set(root, rootId);
 }

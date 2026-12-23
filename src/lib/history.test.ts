@@ -8,7 +8,9 @@ describe('history seam', () => {
   it('returns raw revision bytes, and null when the store refuses', async () => {
     setHistoryStore(desktopHistory);
     vi.mocked(invoke).mockResolvedValueOnce(new Uint8Array([0xff, 0x00]).buffer);
-    expect(await historyStore().getRevision('p', 'a.tex', '1')).toEqual(new Uint8Array([0xff, 0]));
+    expect(await historyStore().restoreRevision('p', 'a.tex', '1')).toEqual(
+      new Uint8Array([0xff, 0]),
+    );
     vi.mocked(invoke).mockRejectedValueOnce('revision unavailable');
     expect(await historyStore().restoreRevision('p', 'a.tex', '9')).toBeNull();
     expect(invoke).toHaveBeenLastCalledWith('blob', {

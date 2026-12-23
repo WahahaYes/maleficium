@@ -147,3 +147,13 @@ export type Definition = { rel: string, line: number,
 summary: string, };
 
 export type Lookup = { ref: RefAt, definitions: Array<Definition>, };
+
+export type GraphEdge = { from: string, line: number, command: string, 
+/**
+ * The argument as written.
+ */
+target: string, 
+/**
+ * Root-relative file it resolves to; `None` when `external`.
+ */
+to?: string, external: boolean, };

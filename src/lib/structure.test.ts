@@ -5,15 +5,15 @@ import { setStructure, structure } from './structure';
 import { desktopStructure } from './structure.tauri';
 
 describe('structure seam', () => {
-  it('desktop impl forwards text to the Rust command', async () => {
+  it('desktop impl outlines the text the editor holds', async () => {
     setStructure(desktopStructure);
     vi.mocked(invoke).mockResolvedValueOnce({
-      op: 'structureOutline',
+      op: 'outline',
       result: { entries: [], truncated: 0 },
     });
-    await structure().outline('\\section{A}');
+    await structure().outline('p', 'a.tex', '\\section{A}');
     expect(invoke).toHaveBeenLastCalledWith('core_request', {
-      req: { op: 'structureOutline', params: { text: '\\section{A}' } },
+      req: { op: 'outline', params: { rootId: 'p', rel: 'a.tex', text: '\\section{A}' } },
     });
   });
 });

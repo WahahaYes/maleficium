@@ -17,7 +17,7 @@ export interface MainFileResolution {
 
 /**
  * Resolve the main file for `root`. `rootId` is the project's grant id
- * (`ProjectGrant.rootId`), the key the explicit association is stored under.
+ * (`ProjectInfo.rootId`), the key the explicit association is stored under.
  */
 export async function resolveMainFileTauri(
   rootId: string,
@@ -38,5 +38,5 @@ export async function setMainFile(
   absOrRelPath: string,
 ): Promise<void> {
   const rel = relUnder(root, absOrRelPath) ?? absOrRelPath;
-  await request('mainSetAssociation', { rootId, rel }).then(() => undefined);
+  await request('mainSet', { rootId, rel });
 }

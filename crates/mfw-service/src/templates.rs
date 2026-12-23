@@ -140,8 +140,26 @@ fn write_into(dest: &Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
+/// Make a project from a template: `parent/name`, with the template's id for
+/// a missing `name`. Without a `parent` it is the welcome project, kept in
+/// the data dir.
+pub fn create(
+    cx: &Core,
+    template: &str,
+    parent: Option<&str>,
+    name: Option<&str>,
+) -> Result<Created, String> {
+    match (parent, name) {
+        (Some(parent), name) => instantiate(template, parent, name.unwrap_or(template)),
+        (None, None) if template == WELCOME => welcome(cx),
+        (None, _) => Err(format!(
+            "{template} needs `parent`: the absolute folder the new project goes in"
+        )),
+    }
+}
+
 /// Make `parent/name` from a template.
-pub fn instantiate(template: &str, parent: &str, name: &str) -> Result<Created, String> {
+fn instantiate(template: &str, parent: &str, name: &str) -> Result<Created, String> {
     valid_folder(name)?;
     let parent = Path::new(parent);
     if !parent.is_absolute() {
@@ -166,7 +184,7 @@ pub fn instantiate(template: &str, parent: &str, name: &str) -> Result<Created, 
 
 /// The welcome project, written into the data dir the first time it is
 /// asked for.
-pub fn welcome(cx: &Core) -> Result<Created, String> {
+fn welcome(cx: &Core) -> Result<Created, String> {
     let dir = welcome_dir(cx.dirs().data());
     let (info, files) = load(WELCOME)?;
     if !dir.join(info.main.as_str()).is_file() {
@@ -379,11 +397,17 @@ mod tests {
     #[test]
     fn welcome_is_written_once_into_app_data() {
         let cx = &Core::default();
-        let c = welcome(cx).unwrap();
+        let c = create(cx, WELCOME, None, None).unwrap();
         assert!(PathBuf::from(&c.root).starts_with(cx.dirs().data()));
         let main = PathBuf::from(&c.root).join(c.main.as_str());
         std::fs::write(&main, "edited").unwrap();
-        assert_eq!(welcome(cx).unwrap(), c);
+        assert_eq!(create(cx, WELCOME, None, None).unwrap(), c);
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "edited");
+        // Any other project goes in a folder the caller names.
+        assert!(create(cx, "article", None, None).is_err());
+        assert!(create(cx, WELCOME, None, Some("tour")).is_err());
+        let parent = tmp("named");
+        let c = create(cx, "article", Some(&parent.to_string_lossy()), None).unwrap();
+        assert_eq!(PathBuf::from(c.root), parent.join("article"));
     }
 }

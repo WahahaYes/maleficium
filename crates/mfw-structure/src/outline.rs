@@ -36,7 +36,7 @@ pub struct OutlineEntry {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Outline {
     pub entries: Vec<OutlineEntry>,
     /// Rows dropped by the cap.
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn serializes_without_empty_detail() {
-        let json = serde_json::to_string(&outline("\\section{A}\n")).unwrap();
+        let json = serde_json::to_string(&outline("\\section{A}\n").entries).unwrap();
         assert!(!json.contains("detail"));
         assert!(json.contains("\"kind\":\"section\""));
     }

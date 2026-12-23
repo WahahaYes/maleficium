@@ -5,6 +5,7 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
+use crate::index::indexed_text;
 use maleficium_index::ProjectMacro;
 use maleficium_index::definition::{self, Lookup, RefAt};
 use maleficium_index::search::{self, FileMatch, Query, SearchResult};
@@ -37,34 +38,13 @@ pub fn find_files(
     super::index::with(cx, root_id, |l| search::find_files(&l.index, query, max))
 }
 
-/// What UTF-16 column `col` of `line` (text the caller holds) refers to,
-/// and where it is defined; `None` when nothing sits there.
-pub fn definition_at(
-    cx: &Core,
-    root_id: &str,
-    line: &str,
-    col: u32,
-    main_rel: Option<&Utf8UnixPath>,
-) -> Result<Option<Lookup>, String> {
-    let Some(r) = definition::ref_at(line, col) else {
-        return Ok(None);
-    };
-    super::index::with(cx, root_id, |l| {
-        Some(definition::lookup(
-            &l.index,
-            &r,
-            main_rel.map(Utf8UnixPath::as_str),
-        ))
-    })
-}
-
 /// Every macro the project defines, for rendering its math.
 pub fn macros(cx: &Core, root_id: &str) -> Result<Vec<ProjectMacro>, String> {
     super::index::with(cx, root_id, |l| l.index.macro_list())
 }
 
-/// Where a reference is defined: a known ref, or the one at a 1-based line
-/// and UTF-16 column of an indexed file.
+/// Where a reference is defined, `None` when the position holds none. Inputs
+/// resolve from `main_rel`'s folder, else from the root.
 pub fn definition(
     cx: &Core,
     root_id: &str,
@@ -72,19 +52,23 @@ pub fn definition(
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
     super::index::with(cx, root_id, |l| {
-        let r = match target {
-            DefinitionTarget::Ref(r) => Some(r),
-            DefinitionTarget::At { rel, line, col } => {
-                let f = l
-                    .index
-                    .get(rel.as_str())
-                    .ok_or_else(|| format!("not an indexed file: {}", rel))?;
-                let text = f.text.ok_or_else(|| format!("no text for {}", rel))?;
+        let r = match &target {
+            DefinitionTarget::Ref(r) => Some(r.clone()),
+            DefinitionTarget::At {
+                rel,
+                line,
+                col,
+                text,
+            } => {
+                let text = match text {
+                    Some(t) => t,
+                    None => indexed_text(l, rel)?.0,
+                };
                 let line_text = text
                     .lines()
                     .nth(line.saturating_sub(1) as usize)
                     .unwrap_or("");
-                definition::ref_at(line_text, col)
+                definition::ref_at(line_text, *col)
             }
         };
         Ok(r.map(|r| definition::lookup(&l.index, &r, main_rel.map(Utf8UnixPath::as_str))))
@@ -94,10 +78,13 @@ pub fn definition(
 /// What `definition` looks up.
 pub enum DefinitionTarget {
     Ref(RefAt),
+    /// The one at a 1-based line and UTF-16 column of a file: of `text`, its
+    /// text as the caller holds it, else as indexed.
     At {
         rel: Utf8UnixPathBuf,
         line: u32,
         col: u32,
+        text: Option<String>,
     },
 }
 
@@ -135,34 +122,20 @@ mod tests {
             "ch/a.tex"
         );
         assert!(search(cx, "nope", &q, None, 10).is_err());
-        let d = definition_at(
-            cx,
-            "search-t",
-            "see \\input{ch/a}",
-            8,
-            Some(Utf8UnixPath::new("main.tex")),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(d.definitions[0].rel, "ch/a.tex");
-        assert!(
-            definition_at(cx, "search-t", "plain words", 3, None)
-                .unwrap()
-                .is_none()
-        );
-        let at = DefinitionTarget::At {
-            rel: "main.tex".into(),
-            line: 1,
-            col: 3,
+        let at = |line, col, text: Option<&str>| {
+            let at = DefinitionTarget::At {
+                rel: "main.tex".into(),
+                line,
+                col,
+                text: text.map(str::to_string),
+            };
+            definition(cx, "search-t", at, Some(Utf8UnixPath::new("main.tex"))).unwrap()
         };
-        assert_eq!(
-            definition(cx, "search-t", at, Some(Utf8UnixPath::new("main.tex")))
-                .unwrap()
-                .unwrap()
-                .definitions[0]
-                .rel,
-            "ch/a.tex"
-        );
+        assert_eq!(at(1, 3, None).unwrap().definitions[0].rel, "ch/a.tex");
+        // The text the caller holds is read in place of the saved file.
+        let unsaved = Some("plain words\nsee \\input{ch/a}\n");
+        assert_eq!(at(2, 8, unsaved).unwrap().definitions[0].rel, "ch/a.tex");
+        assert!(at(1, 3, unsaved).is_none());
     }
 
     /// Budget pin: a regex search over a synthetic 3000-file project.

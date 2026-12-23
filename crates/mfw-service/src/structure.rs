@@ -14,9 +14,9 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use maleficium_index::ProjectIndex;
 pub use maleficium_index::graph::GraphEdge;
 use maleficium_index::graph::{Document, join_rel};
+use maleficium_index::{ProjectIndex, Source};
 use maleficium_structure as ms;
 use serde::Serialize;
 use ts_rs::TS;
@@ -24,110 +24,126 @@ use ts_rs::TS;
 /// Rows per list; the rest are counted in `truncated`.
 const MAX_ROWS: usize = 1000;
 
-fn source_of(doc: &Document, index: &ProjectIndex) -> String {
-    if doc.from_buffer(index) {
-        "buffer"
-    } else {
-        "disk"
+fn source_word(source: Source) -> String {
+    match source {
+        Source::Buffer => "buffer",
+        Source::Disk => "disk",
     }
     .to_string()
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+fn source_of(doc: &Document, index: &ProjectIndex) -> String {
+    source_word(if doc.from_buffer(index) {
+        Source::Buffer
+    } else {
+        Source::Disk
+    })
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct OutlineDoc {
     pub source: String,
     pub revision: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub entries: Vec<ms::OutlineEntry>,
     pub truncated: usize,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphFile {
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub exists: bool,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FileGraph {
     pub source: String,
     pub revision: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub files: Vec<GraphFile>,
     pub edges: Vec<GraphEdge>,
     pub truncated: usize,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelDef {
     pub key: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
     /// Another definition of the same key exists in the document.
     pub duplicate: bool,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyUse {
     pub key: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub rel: Utf8UnixPathBuf,
     pub line: u32,
     pub resolved: bool,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LabelsRefs {
     pub source: String,
     pub revision: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub labels: Vec<LabelDef>,
     pub refs: Vec<KeyUse>,
     pub truncated: usize,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BibFile {
     /// The resource as written (`.bib` added for `\bibliography`).
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
+    #[ts(optional, as = "Option<String>")]
     pub rel: Option<Utf8UnixPathBuf>,
     pub exists: bool,
     pub external: bool,
     pub entries: usize,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Citations {
     pub source: String,
     pub revision: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub bib_files: Vec<BibFile>,
     pub cites: Vec<KeyUse>,
     pub truncated: usize,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
     pub source: String,
     pub revision: String,
     #[schemars(with = "String")]
+    #[ts(as = "String")]
     pub main: Utf8UnixPathBuf,
     pub diagnostics: Vec<ms::Diagnostic>,
     pub truncated: usize,
@@ -173,30 +189,35 @@ pub(crate) fn cap<T>(v: &mut Vec<T>) -> usize {
     over
 }
 
-/// Outline of one file.
-pub fn outline_of(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<OutlineDoc, String> {
+/// Outline of one file: of `text`, its text as the caller holds it, else as
+/// indexed.
+pub fn outline_of(
+    cx: &Core,
+    root_id: &str,
+    rel: &Utf8UnixPath,
+    text: Option<&str>,
+) -> Result<OutlineDoc, String> {
+    let of = |rel: Utf8UnixPathBuf, text: &str, source, revision| {
+        let o = ms::outline(text);
+        OutlineDoc {
+            source: source_word(source),
+            revision,
+            rel,
+            entries: o.entries,
+            truncated: o.truncated,
+        }
+    };
+    if let Some(text) = text {
+        super::fs::resolve_read(cx, root_id, rel.as_str())?;
+        let revision = ms::revision([(rel.as_str(), text)]);
+        return Ok(of(rel.to_owned(), text, Source::Buffer, revision));
+    }
     let root = super::fs::session_root(cx, root_id)?;
     let abs = super::fs::resolve_in(cx, root_id, rel.as_str())?;
     let rel = super::fs::rel_to(&root, &abs)?;
     super::index::with(cx, root_id, |l| {
-        let f = l
-            .index
-            .get(rel.as_str())
-            .ok_or_else(|| format!("not a file: {}", rel))?;
-        let text = f.text.ok_or_else(|| format!("no text for {}", rel))?;
-        let o = ms::outline(text);
-        Ok(OutlineDoc {
-            source: if f.source == maleficium_index::Source::Buffer {
-                "buffer"
-            } else {
-                "disk"
-            }
-            .into(),
-            revision: f.revision.to_string(),
-            rel: rel.clone(),
-            entries: o.entries,
-            truncated: o.truncated,
-        })
+        let (text, f) = super::index::indexed_text(l, &rel)?;
+        Ok(of(rel.clone(), text, f.source, f.revision.to_string()))
     })?
 }
 
@@ -784,10 +805,19 @@ mod tests {
     fn outline_and_escapes() {
         let cx = &Core::default();
         let (id, _) = sample(cx, "outline");
-        let o = outline_of(cx, &id, path("paper/chapters/a.tex")).unwrap();
+        let o = outline_of(cx, &id, path("paper/chapters/a.tex"), None).unwrap();
         assert_eq!(o.rel, "paper/chapters/a.tex");
         assert_eq!(o.entries[0].title, "A");
-        assert!(outline_of(cx, &id, path("../x.tex")).is_err());
+        assert_eq!(o.source, "disk");
+        // A file the caller holds, saved or not, is outlined from its text.
+        let held = outline_of(cx, &id, path("new.tex"), Some("\\section{Draft}")).unwrap();
+        assert_eq!(
+            (held.source.as_str(), &*held.entries[0].title),
+            ("buffer", "Draft")
+        );
+        for text in [None, Some("x")] {
+            assert!(outline_of(cx, &id, path("../x.tex"), text).is_err());
+        }
         assert!(file_graph(cx, &id, path("paper")).is_err());
         assert!(file_graph(cx, "nope", paper_main()).is_err());
     }

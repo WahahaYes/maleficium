@@ -141,9 +141,9 @@ pub(crate) struct FileMutateParams {
     )]
     #[schemars(with = "Option<String>")]
     pub(crate) rel: Option<Utf8UnixPathBuf>,
-    /// Iff action is delete: the absolute path from the refused first call.
+    /// Iff action is delete: `rel` again, once the first call was refused.
     pub(crate) confirm: Option<String>,
-    /// Required iff action is undo: the trash path from a `delete`.
+    /// Required iff action is undo: what `delete` returned.
     pub(crate) trash_path: Option<String>,
 }
 

@@ -23,7 +23,7 @@ export async function forward_sync(
   line: number,
 ): Promise<ForwardResult> {
   try {
-    const hit = await request('forwardSync', {
+    const hit = await request('syncForward', {
       rootId,
       mainRel,
       texRel,
@@ -44,7 +44,7 @@ export async function inverse_sync(
   y = 0,
 ): Promise<InverseResult> {
   try {
-    const hit = await request('inverseSync', {
+    const hit = await request('syncInverse', {
       rootId,
       mainRel,
       page,

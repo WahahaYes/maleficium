@@ -6,11 +6,12 @@ use std::collections::{HashSet, VecDeque};
 
 use maleficium_structure as ms;
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::ProjectIndex;
 
 /// One input edge.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphEdge {
     pub from: String,
@@ -20,6 +21,7 @@ pub struct GraphEdge {
     pub target: String,
     /// Root-relative file it resolves to; `None` when `external`.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub to: Option<String>,
     pub external: bool,
 }

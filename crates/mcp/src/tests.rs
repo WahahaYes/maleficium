@@ -787,13 +787,12 @@ fn every_registered_tool_has_a_case_and_runs() {
         trash_path: None,
     }));
     assert!(unconfirmed.err().unwrap().contains("victim.txt"));
-    let abs = canon.join("victim.txt").to_string_lossy().to_string();
     let trashed = m
         .file_mutate(Parameters(FileMutateParams {
             root_id: "cov".into(),
             action: FileMutateAction::Delete,
             rel: Some("victim.txt".into()),
-            confirm: Some(abs),
+            confirm: Some("victim.txt".into()),
             trash_path: None,
         }))
         .unwrap();
@@ -1218,8 +1217,8 @@ fn file_validates_per_action() {
 }
 
 /// Grouped `file_mutate` keeps the two-call delete confirm gate across
-/// the split: `delete` without confirm is refused with the file's
-/// absolute path, `undo` needs the trash path, each rejects the other's
+/// the split: `delete` without confirm is refused,
+/// `undo` needs the trash path, each rejects the other's
 /// fields, and an unknown action names the valid list with a
 /// did-you-mean hint. The worst action deletes, so the tool is honestly
 /// destructive.
@@ -1253,7 +1252,6 @@ fn file_mutate_keeps_the_two_call_confirm_gate() {
     std::fs::write(dir.join("victim.txt"), "bye").unwrap();
     let root = dunce::canonicalize(&dir).unwrap();
     core::grant_root(&m.cx, "mut", &root.to_string_lossy()).unwrap();
-    let abs = root.join("victim.txt").to_string_lossy().to_string();
 
     let delete = |rel: Option<&str>, confirm: Option<&str>, trash: Option<&str>| {
         m.file_mutate(Parameters(FileMutateParams {
@@ -1271,13 +1269,13 @@ fn file_mutate_keeps_the_two_call_confirm_gate() {
     let err = delete(Some("victim.txt"), None, None)
         .err()
         .expect("delete without confirm is refused");
-    assert!(err.contains(&abs), "{err}");
+    assert!(err.contains("confirm set to victim.txt"), "{err}");
     assert!(root.join("victim.txt").exists());
     let err = delete(Some("victim.txt"), None, Some("/tmp/t"))
         .err()
         .expect("delete rejects a trash path");
     assert!(err.contains("takes no `trash_path`"), "{err}");
-    let trashed = delete(Some("victim.txt"), Some(&abs), None)
+    let trashed = delete(Some("victim.txt"), Some("victim.txt"), None)
         .expect("the confirmed call deletes")
         .0;
     let FileMutateOut::Deleted(trashed) = trashed else {

@@ -238,6 +238,7 @@ fn fixture_papers() {
     let cx = Core::new(CoreConfig {
         dirs: os_dirs(Some(&scratch.join("data"))),
         engine: EngineCfg::from_env(),
+        mode: maleficium_core::session::SessionMode::Private,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {

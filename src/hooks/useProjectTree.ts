@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emit, emitFailure, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
-import { grantProjectAccess } from '../lib/projectAccess';
+import { openProjectRoot } from '../lib/projectAccess';
 import {
   getRecentProjects,
   launchTarget,
@@ -156,7 +156,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
     // root for the core file service. A failed grant leaves the current
     // project untouched.
-    const grant = await grantProjectAccess(r);
+    const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
       const msg = 'open refused: ' + reason;
@@ -303,7 +303,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         // Grant first: the validation stat resolves through the core file
         // service once the grant binds the root. Moved, deleted, or no
         // longer grantable roots are stale.
-        const grant = await grantProjectAccess(r);
+        const grant = await openProjectRoot(r);
         if (!grant.ok || !grant.path) return null;
         try {
           return (await fs().stat(grant.path)) === null ? null : grant.path;
