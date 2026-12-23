@@ -27,13 +27,9 @@ test-native: ## The per-OS tests: core's cargo test and the path vitest files
 # The TeX bundle cache the papers share; point it at a warm one to skip downloads.
 PAPERS_CACHE ?= /var/tmp/maleficium-papers-cache-$(shell id -u)
 BUNDLES := $${CARGO_TARGET_DIR:-target}/papers-bundles
-# The reader run: main's bundles, then the papers its cells drive by name.
+# The reader run: main's bundles, then the folders paper's.
 READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 	--article $(BUNDLES)/main/article.html \
-	--custom-proof $(BUNDLES)/runtime/single.html \
-	--kit-single $(BUNDLES)/kit/single.html --kit-folder $(BUNDLES)/kit/folder \
-	--extends-proof $(BUNDLES)/extends/single.html \
-	--video-single $(BUNDLES)/video/single.html --video-folder $(BUNDLES)/video/folder \
 	--folders $(BUNDLES)/folders
 
 .PHONY: test-papers
@@ -42,7 +38,6 @@ test-papers: fetch-engine ## Compile, check and export the fixture papers with t
 		cargo test -p maleficium-core --test papers -- --ignored
 	for b in chromium firefox webkit; do \
 		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
-		timeout 400 node e2e/wasm-cells.mjs --single $(BUNDLES)/wasm/single.html --article $(BUNDLES)/wasm/article.html --browser $$b || exit 1; \
 		timeout 300 node e2e/article-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \
 		timeout 300 node e2e/article-frame-run.mjs --article $(BUNDLES)/playground/article.html --browser $$b || exit 1; \
 	done

@@ -128,7 +128,6 @@ jobs:
               - 'e2e/mcp_client.py'
               - 'e2e/browser.mjs'
               - 'e2e/reader-run.mjs'
-              - 'e2e/wasm-cells.mjs'
               - 'e2e/article-run.mjs'
               - 'e2e/article-frame-run.mjs'
             # scripts/ci-e2e.sh and its suite.

@@ -1,5 +1,5 @@
-// What the browser drivers (reader-run, wasm-cells, article-run,
-// article-frame-run) share: their flags, the engine --browser names (Firefox
+// What the browser drivers (reader-run, article-run, article-frame-run)
+// share: their flags, the engine --browser names (Firefox
 // by default), check() and the run's exit, polling, and contexts whose pages
 // record CSP violations.
 import { chromium, firefox, webkit } from 'playwright-core';
