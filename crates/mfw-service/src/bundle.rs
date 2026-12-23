@@ -113,7 +113,7 @@ pub enum BundleWarningKind {
     /// A figure the article shows as a placeholder (missing, EPS,
     /// too large).
     Figure,
-    /// The author's reader stylesheet was refused (a remote or escaping
+    /// The author's reader stylesheet was refused (a remote
     /// url(), @import, or script); the page keeps the theme alone.
     ReaderStyle,
     /// A widget has no `poster=` that can be shown: a placeholder of the same
@@ -958,7 +958,8 @@ fn export_with(
     // the theme alone.
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
-        match crate::reader_style::load(cx, root_id, crate::fs::main_dir(main_rel), style) {
+        let main_dir = crate::fs::main_dir(main_rel).as_str();
+        match crate::reader_style::load(&root, main_dir, style, &mut plan.files) {
             Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }

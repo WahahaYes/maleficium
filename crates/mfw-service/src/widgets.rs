@@ -405,7 +405,7 @@ impl Paper {
             }
             if f[0] == "style" {
                 // `style|<path>`: the author's reader stylesheet. The path is
-                // only recorded here; the exporter confines and checks it.
+                // only recorded here; the exporter checks the file.
                 let path = f.get(1).copied().unwrap_or("").trim();
                 if f.len() != 2 || path.is_empty() {
                     return Err(format!(
