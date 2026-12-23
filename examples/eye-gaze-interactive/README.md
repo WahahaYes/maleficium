@@ -13,7 +13,7 @@ One LaTeX source, two outputs. The compiled PDF is pixel-identical to the publis
 | 3 `fig:e1e2` | `e1e2.png` | Task switch, interval and legend toggles, click to pick a context size | `widgets/gaze-curves/`, `view=context` |
 | 4 `fig:query_example` | `query_example.png` | One context slider drives the scanpath, the prompt it builds and the accuracy curve | `widgets/gaze-timeline/` |
 
-PNGs are in `figures/`. Each widget is a folder with an `index.html`, and takes its data from `data/` and `scanpath/`.
+PNGs are in `figures/`. Each widget is a folder with an `index.html`; the charts read their numbers from `data/`, and the scene comes from `scanpath/`.
 
 The only changes to the source are the `\usepackage{maleficium-interactive}` block (with its reader settings) in `main.tex` and four `\includegraphics` lines in `sections/eval_object_size.tex` and `sections/eval_vlm.tex`, each replaced by a widget macro. Every widget uses the published PNG as its `poster=`, so the PDF is unchanged. Its larger `height=` only sizes the reader's frame to fit the controls.
 
