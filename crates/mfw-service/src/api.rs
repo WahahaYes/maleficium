@@ -762,6 +762,11 @@ pub fn typescript() -> String {
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
          import type { CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
+    out.push_str(&format!(
+        "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\
+         export const PASS_OVERWRITE = {:?};\n",
+        crate::export::PASS_OVERWRITE
+    ));
     for d in decls {
         out.push_str("\nexport ");
         out.push_str(&d);

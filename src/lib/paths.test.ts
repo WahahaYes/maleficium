@@ -7,6 +7,7 @@ import {
   joinPath,
   relUnder,
   safeName,
+  withExtension,
 } from './paths';
 import { previewKindFor, isPreviewable } from './files';
 
@@ -31,6 +32,18 @@ describe('native path forms', () => {
     }
     for (const p of ['main.tex', 'sub/main.tex', 'C:main.tex', '..\\x.tex']) {
       expect(isAbsolutePath(p), p).toBe(false);
+    }
+  });
+  it('adds an extension a name lacks', () => {
+    for (const [picked, want] of [
+      ['/out/paper.pdf', '/out/paper.pdf'],
+      ['/out/paper.PDF', '/out/paper.PDF'],
+      ['/out.d/paper', '/out.d/paper.pdf'],
+      ['/out/a.b', '/out/a.b.pdf'],
+      ['C:\\out\\paper.', 'C:\\out\\paper.pdf'],
+      ['C:\\out\\paper.pdf. ', 'C:\\out\\paper.pdf'],
+    ]) {
+      expect(withExtension(picked, 'pdf')).toBe(want);
     }
   });
   it('splits base and dir by the path form', () => {

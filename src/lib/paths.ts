@@ -77,6 +77,15 @@ export function safeName(name: string): string {
 }
 
 /**
+ * `path` with a name that ends in `.ext`, in any letter case: added when it is
+ * missing, in place of dots and spaces at the end.
+ */
+export function withExtension(path: string, ext: string): string {
+  const named = path.replace(/[. ]+$/, '');
+  return named.toLowerCase().endsWith('.' + ext) ? named : `${named}.${ext}`;
+}
+
+/**
  * A native dialog's starting path, anchored at `home` unless already absolute:
  * the pickers never start in the process working directory.
  */

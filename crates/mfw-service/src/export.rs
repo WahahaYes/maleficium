@@ -23,6 +23,9 @@ pub struct Exported {
     pub files: Vec<Utf8UnixPathBuf>,
 }
 
+/// How the refusal of an export that `overwrite` would let through ends.
+pub(crate) const PASS_OVERWRITE: &str = "pass overwrite: true to replace it";
+
 /// An absolute destination whose directory exists, outside the root, and that
 /// is not a link, which a write would follow. Its name ends in `ext`, in any
 /// letter case, when the export writes one file. The destination itself may
@@ -72,7 +75,7 @@ pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<
 pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
     if !overwrite && crate::fs::occupied(out) {
         return Err(format!(
-            "{} already exists: choose another destination, or pass overwrite: true to replace it",
+            "{} already exists: choose another destination, or {PASS_OVERWRITE}",
             out.display()
         ));
     }
