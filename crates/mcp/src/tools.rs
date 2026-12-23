@@ -601,6 +601,7 @@ impl Maleficium {
                     &p.root_id,
                     main_rel,
                     dest,
+                    true,
                 )?)))
             }
             ExportWriteAction::Zip => {
@@ -618,7 +619,7 @@ impl Maleficium {
                     }
                 }
                 Ok(Json(ExportWriteOut::Exported(core::export::export_zip(
-                    &self.cx, &p.root_id, dest,
+                    &self.cx, &p.root_id, dest, true,
                 )?)))
             }
             ExportWriteAction::Bundle => {
@@ -633,10 +634,11 @@ impl Maleficium {
                 let profile = p.profile.ok_or_else(|| {
                     "bundle requires `profile`: folder or single-file".to_string()
                 })?;
-                let export = core::bundle::Export::Bundle {
-                    dest: dest.to_string(),
+                let export = core::bundle::Export::Bundle(core::bundle::BundleDest {
+                    path: dest.to_string(),
                     profile,
-                };
+                    overwrite: true,
+                });
                 self.start_export(&p.root_id, main_rel, export)
             }
             ExportWriteAction::Preview => {

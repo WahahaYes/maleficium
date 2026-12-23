@@ -269,7 +269,7 @@ impl Task {
     fn kind(&self) -> JobKind {
         match self {
             Task::Compile { .. } => JobKind::Compile,
-            Task::Export(Export::Bundle { .. }) => JobKind::Bundle,
+            Task::Export(Export::Bundle(_)) => JobKind::Bundle,
             Task::Export(Export::Preview { .. }) => JobKind::Preview,
         }
     }

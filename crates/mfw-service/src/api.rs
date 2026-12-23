@@ -19,7 +19,7 @@ use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
-use crate::bundle::Export;
+use crate::bundle::{BundleDest, Export};
 use crate::compile::{JobRecord, JobStarted};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
@@ -184,10 +184,39 @@ params! {
         name: Option<String>,
     },
     PackageAddInteractiveParams { root_id: String, main_rel: Rel },
-    ExportPdfParams { root_id: String, main_rel: Rel, dest: String },
-    ExportZipParams { root_id: String, dest: String },
-    ExportBundleParams { root_id: String, main_rel: Rel, dest: String, profile: BundleProfile },
-    ExportPreviewParams { root_id: String, main_rel: Rel, open: bool },
+    ExportPdfParams {
+        root_id: String,
+        main_rel: Rel,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportZipParams {
+        root_id: String,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportBundleParams {
+        root_id: String,
+        main_rel: Rel,
+        /// An absolute path outside the project, in a folder that exists.
+        dest: String,
+        profile: BundleProfile,
+        /// Replace what is at `dest`: without it the export is refused there.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    ExportPreviewParams {
+        root_id: String,
+        main_rel: Rel,
+        /// Open the page in the default browser once it is written.
+        open: bool,
+    },
     ArticleBuildParams { root_id: String, main_rel: Rel },
     IndexOpenParams { root_id: String },
     IndexWatchedParams { root_id: String, watched: bool },
@@ -392,11 +421,11 @@ fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
-    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest)
+    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest, p.overwrite)
 }
 
 fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
-    crate::export::export_zip(cx, &p.root_id, &p.dest)
+    crate::export::export_zip(cx, &p.root_id, &p.dest, p.overwrite)
 }
 
 fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
@@ -412,10 +441,11 @@ fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
-    let export = Export::Bundle {
-        dest: p.dest,
+    let export = Export::Bundle(BundleDest {
+        path: p.dest,
         profile: p.profile,
-    };
+        overwrite: p.overwrite,
+    });
     crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 

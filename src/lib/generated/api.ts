@@ -440,13 +440,41 @@ name: string | null, };
 
 export type PackageAddInteractiveParams = { rootId: string, mainRel: Rel, };
 
-export type ExportPdfParams = { rootId: string, mainRel: Rel, dest: string, };
+export type ExportPdfParams = { rootId: string, mainRel: Rel, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportZipParams = { rootId: string, dest: string, };
+export type ExportZipParams = { rootId: string, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportBundleParams = { rootId: string, mainRel: Rel, dest: string, profile: BundleProfile, };
+export type ExportBundleParams = { rootId: string, mainRel: Rel, 
+/**
+ * An absolute path outside the project, in a folder that exists.
+ */
+dest: string, profile: BundleProfile, 
+/**
+ * Replace what is at `dest`: without it the export is refused there.
+ */
+overwrite: boolean, };
 
-export type ExportPreviewParams = { rootId: string, mainRel: Rel, open: boolean, };
+export type ExportPreviewParams = { rootId: string, mainRel: Rel, 
+/**
+ * Open the page in the default browser once it is written.
+ */
+open: boolean, };
 
 export type ArticleBuildParams = { rootId: string, mainRel: Rel, };
 

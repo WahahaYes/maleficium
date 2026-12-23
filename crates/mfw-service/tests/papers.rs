@@ -5,7 +5,7 @@
 //! placeholder joined to its record, and as the Article tab shows them.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::bundle::{self, BundleExported, BundleProfile, BundleWarningKind};
+use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
 use maleficium_core::proc::CancelToken;
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
@@ -383,8 +383,17 @@ fn export_to(
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
-    let dest = dest.to_string_lossy();
-    bundle::export_bundle(cx, IP, path(rel), &dest, profile, &CancelToken::default())
+    let dest = bundle_dest(dest, profile);
+    bundle::export_bundle(cx, IP, path(rel), &dest, &CancelToken::default())
+}
+
+/// `path` as a destination an export may write over.
+fn bundle_dest(path: &Path, profile: BundleProfile) -> BundleDest {
+    BundleDest {
+        path: path.to_string_lossy().into_owned(),
+        profile,
+        overwrite: true,
+    }
 }
 
 /// Write `rel`'s Article tab page to `dir` as `article.html`.
@@ -603,8 +612,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
         cx,
         "pg",
         path("main.tex"),
-        &single.to_string_lossy(),
-        BundleProfile::SingleFile,
+        &bundle_dest(&single, BundleProfile::SingleFile),
         &CancelToken::default(),
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}

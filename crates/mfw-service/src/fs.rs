@@ -112,7 +112,7 @@ fn resolve_entry(cx: &Core, id: &str, candidate: &str) -> Result<PathBuf, String
 }
 
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
-fn occupied(abs: &Path) -> bool {
+pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
 }
 

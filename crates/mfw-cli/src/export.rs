@@ -4,8 +4,9 @@ pub(crate) fn export_cli(
     mut args: std::iter::Peekable<std::slice::Iter<'_, std::ffi::OsString>>,
     config: maleficium_core::CoreConfig,
 ) -> anyhow::Result<()> {
+    use maleficium_core::Core;
+    use maleficium_core::bundle::{BundleDest, BundleProfile};
     use maleficium_core::compile::{self, COMPILE_TIMEOUT_SECS, JobStatus, MAX_POLL_WAIT_MS};
-    use maleficium_core::{Core, bundle::BundleProfile};
     use std::path::PathBuf;
 
     let project_dir = args
@@ -128,8 +129,11 @@ pub(crate) fn export_cli(
         &cx,
         root_id,
         &main_rel,
-        &out_dir.to_string_lossy(),
-        profile,
+        &BundleDest {
+            path: out_dir.to_string_lossy().into_owned(),
+            profile,
+            overwrite: true,
+        },
         &maleficium_core::proc::CancelToken::default(),
     );
 
