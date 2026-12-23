@@ -5,6 +5,7 @@
 use crate::Core;
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -522,18 +523,29 @@ pub fn save(
     ))
 }
 
-/// Whether renaming `from` to `to` changes only the letter case of its name.
-/// A disk that ignores case then finds `from` at `to`.
+/// Whether `to` is `from` in another letter case, the only entry of the folder
+/// with that name: a disk that ignores case then finds `from` at `to`.
 fn respells(from: &Path, to: &Path) -> bool {
-    let fold = |p: &Path| p.to_string_lossy().to_lowercase();
-    let listed = |dir: &Path| {
-        std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries
-                .flatten()
-                .any(|e| Some(&*e.file_name()) == to.file_name())
-        })
+    let fold = |name: &OsStr| name.to_string_lossy().to_lowercase();
+    let only_entry = |dir: &Path, name: &OsStr| -> std::io::Result<bool> {
+        let mut found = false;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?.file_name();
+            if fold(&entry) == fold(name) {
+                if entry != from.file_name().unwrap_or_default() {
+                    return Ok(false);
+                }
+                found = true;
+            }
+        }
+        Ok(found)
     };
-    from == to || (fold(from) == fold(to) && !to.parent().is_some_and(listed))
+    from == to
+        || from.parent() == to.parent()
+            && to
+                .parent()
+                .zip(to.file_name())
+                .is_some_and(|(dir, name)| only_entry(dir, name).unwrap_or(false))
 }
 
 /// Rename within the project, a link as the link itself. Both sides stay
@@ -846,6 +858,21 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["B.tex", "c.tex"]);
+        // Where case tells two files apart, one never replaces the other, in
+        // a folder that cannot be listed either.
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sub = dir.join("sub");
+            std::fs::write(sub.join("b.tex"), "lower").unwrap();
+            for mode in [0o700, 0o300] {
+                std::fs::set_permissions(&sub, PermissionsExt::from_mode(mode)).unwrap();
+                let renamed = rename_path(cx, &id, path("sub/b.tex"), path("sub/B.tex"));
+                std::fs::set_permissions(&sub, PermissionsExt::from_mode(0o700)).unwrap();
+                assert!(renamed.is_err(), "{mode:o}");
+                assert_eq!(std::fs::read(sub.join("B.tex")).unwrap(), b"hello");
+            }
+        }
     }
 
     #[test]
