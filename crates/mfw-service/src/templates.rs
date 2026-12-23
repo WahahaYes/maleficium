@@ -299,7 +299,8 @@ mod tests {
     /// itself never embeds as a template.
     #[test]
     fn embedded_style_files_match_the_shared_source() {
-        let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../templates/shared");
+        let shared =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/templates/shared");
         assert!(shared.is_dir(), "templates/shared missing");
         for (id, files) in TEMPLATES {
             assert_ne!(*id, "shared", "shared/ must not embed as a template");

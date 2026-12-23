@@ -407,7 +407,7 @@ pub fn typescript() -> String {
         definition::Lookup::decl(&cfg),
     ];
     let mut out = String::from(
-        "// Generated from src-tauri/index (maleficium-index). Do not edit:\n\
+        "// Generated from crates/index (maleficium-index). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n",
     );

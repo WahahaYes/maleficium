@@ -8,5 +8,5 @@ Everything Maleficium copies into an exported paper or into a user's project liv
 ## The boundary
 
 - Code here imports nothing from outside this folder.
-- The app embeds this code with `include_str!`/`include_bytes!` and writes no script or style of its own into a bundle. `src-tauri/core/tests/embed_boundary.rs` checks the exporter.
+- The app embeds this code with `include_str!`/`include_bytes!` and writes no script or style of its own into a bundle. `crates/mfw-service/tests/embed_boundary.rs` checks the exporter.
 - Contributions here are accepted under MIT-0. Moving code in from the rest of the repo relicenses it, so move only code whose authors agree to MIT-0.

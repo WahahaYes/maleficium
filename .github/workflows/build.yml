@@ -66,7 +66,9 @@ jobs:
           filters: |
             src:
               - 'src/**'
+              - 'crates/**'
               - 'src-tauri/**'
+              - 'clippy.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pins.toml'
@@ -80,7 +82,9 @@ jobs:
             # builds, packaging, the install smoke and the toolchain pins (the
             # native job covers core and the TS path layer on every PR).
             platform:
+              - 'crates/**'
               - 'src-tauri/**'
+              - 'clippy.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'pins.toml'
@@ -99,12 +103,7 @@ jobs:
             # the pins, the engine fetch and their own jobs.
             cli: &cli
               - 'embed-runtime/**'
-              - 'src-tauri/core/**'
-              - 'src-tauri/cli/**'
-              - 'src-tauri/mcp/**'
-              - 'src-tauri/structure/**'
-              - 'src-tauri/events/**'
-              - 'src-tauri/index/**'
+              - 'crates/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -283,7 +282,7 @@ jobs:
       # so all of them cross-check from Linux.
       - name: Clippy for Windows (default members)
         if: ${{ !cancelled() }}
-        run: cargo clippy --target x86_64-pc-windows-gnu -p maleficium-core -p mfw-cli -p maleficium-mcp -p maleficium-structure -p maleficium-events -p maleficium-index -- -D warnings
+        run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
   # What can differ by OS without the app or the engine: core's process and
   # path code, and the TS path layer. The steps are make test-native's

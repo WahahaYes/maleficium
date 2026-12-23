@@ -723,7 +723,7 @@ pub fn typescript() -> String {
         LogLine::decl(&cfg),
     ];
     let mut out = String::from(
-        "// Generated from src-tauri/events (maleficium-events). Do not edit:\n\
+        "// Generated from crates/events (maleficium-events). Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type {\n  CheckKind,\n  CompilePhase,\n  FetchOutcome,\n  LineSignal,\n  MissingReason,\n  Severity,\n} from './structure';\n",

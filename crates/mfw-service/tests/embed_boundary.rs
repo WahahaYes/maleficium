@@ -102,17 +102,8 @@ fn no_rust_code_writes_a_script_or_style_of_its_own() {
     // islands, src=).
     let body = Regex::new(r#"<(script|style)>([^"{\\]|\\[^"]|\\$)"#).unwrap();
     let mut files = Vec::new();
-    for dir in [
-        "src",
-        "core/src",
-        "mcp/src",
-        "structure/src",
-        "events/src",
-        "index/src",
-        "engine/src",
-    ] {
-        rust_sources(&core().join("..").join(dir), &mut files);
-    }
+    rust_sources(&repo().join("src-tauri"), &mut files);
+    rust_sources(&repo().join("crates"), &mut files);
     assert!(files.len() > 50, "found only {} Rust files", files.len());
     for path in files {
         for (n, line) in non_test_source(&path).lines().enumerate() {
@@ -133,7 +124,7 @@ fn no_rust_code_writes_a_script_or_style_of_its_own() {
 
 #[test]
 fn the_interactive_package_templates_carry_is_the_embed_runtime_copy() {
-    let overlay = core().join("../templates/shared");
+    let overlay = repo().join("src-tauri/templates/shared");
     let text = std::fs::read_to_string(overlay.join("overlay.txt")).unwrap();
     let entry = text
         .lines()

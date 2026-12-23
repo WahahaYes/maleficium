@@ -2,7 +2,7 @@
 
 Each folder here is a built-in template: a `template.json` manifest plus the project files it creates. The manifest names the template, its gallery category and its main file. Built-in templates are embedded in the app at build time and appear in the New Project from Template gallery, grouped by category.
 
-The `welcome` template is the first-run tour. It opens on first launch, when there are no recent projects, and from **Help > Welcome**. The gallery never lists it: `list` in `src-tauri/core/src/templates.rs` skips the `WELCOME` id.
+The `welcome` template is the first-run tour. It opens on first launch, when there are no recent projects, and from **Help > Welcome**. The gallery never lists it: `list` in `crates/mfw-service/src/templates.rs` skips the `WELCOME` id.
 
 ## License
 
@@ -16,7 +16,7 @@ A template adapted from outside work names its source in the header of its main 
 
 ## Shared files
 
-Style files used by more than one template live once in `shared/`. `shared/overlay.txt` says which templates get each file. `core/build.rs` copies them into each template's embedded files, so a new project still holds its own copies and stays self-contained. `e2e/templates.py` reads the same map for scripts that build template projects outside the app.
+Style files used by more than one template live once in `shared/`. `shared/overlay.txt` says which templates get each file. `crates/mfw-service/build.rs` copies them into each template's embedded files, so a new project still holds its own copies and stays self-contained. `e2e/templates.py` reads the same map for scripts that build template projects outside the app.
 
 Every template gets `maleficium-footer.sty`, which draws the "Made with Maleficium" mark at the bottom right of each page. To remove the mark, delete the `\usepackage{maleficium-footer}` line from the project.
 

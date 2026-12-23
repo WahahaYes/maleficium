@@ -1,7 +1,7 @@
 // events.ts — the app bus front door: every surface reports here with a
 // typed event. Delivery and retention live behind `transport()`.
 //
-// Payload types are generated from the Rust catalog (src-tauri/events);
+// Payload types are generated from the Rust catalog (crates/events);
 // nothing here declares an event shape of its own.
 
 import { transport } from './event-transport';

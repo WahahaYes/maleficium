@@ -2,7 +2,7 @@ rules:
   mcp-hints-explicit:
     command: |-
       python3 -c 'import re
-      p = "src-tauri/mcp/src/tools.rs"
+      p = "crates/mcp/src/tools.rs"
       lines = open(p).readlines()
       ends = [i for i, l in enumerate(lines) if re.match(r"\s*\)\]\s*$", l)]
       starts = [i for i, l in enumerate(lines) if l.lstrip().startswith("#[tool(")]
@@ -34,19 +34,19 @@ rules:
       if ow != ["paper"]:
           print(f"{p}:1: open-world tools are {ow}, want only [paper]")
       '
-    files: '^src-tauri/mcp/src/tools\.rs$'
+    files: '^crates/mcp/src/tools\.rs$'
     message: an MCP tool without explicit worst-case-honest hints
     why: >-
-      every registered tool carries all four annotation hints explicitly, so a new tool without them fails here instead of in a rescan (twin every_tool_carries_all_four_hints at src-tauri/mcp/src/tests.rs). Worst-case honesty is pinned where the regroup decided it: search and export_read read, replace and export_write destroy, and only paper (the fetcher) is open-world.
+      every registered tool carries all four annotation hints explicitly, so a new tool without them fails here instead of in a rescan (twin every_tool_carries_all_four_hints at crates/mcp/src/tests.rs). Worst-case honesty is pinned where the regroup decided it: search and export_read read, replace and export_write destroy, and only paper (the fetcher) is open-world.
     fix: >-
       name all four hints on the #[tool] attribute with the effect the worst action can have, and keep network use on paper alone.
 
   mcp-covered-list-sync:
     command: |-
       python3 -c 'import re
-      p = "src-tauri/mcp/src/tools.rs"
+      p = "crates/mcp/src/tools.rs"
       src = open(p).read()
-      pt = "src-tauri/mcp/src/tests.rs"
+      pt = "crates/mcp/src/tests.rs"
       tsrc = open(pt).read()
       routed = sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src)))
       m = re.search(r"let covered = \[(.*?)\];", tsrc, re.S)
@@ -58,17 +58,17 @@ rules:
       if len(routed) != 12:
           print(f"{pt}:1: router carries {len(routed)} tools, want 12 (the grouped landing)")
       '
-    files: '^src-tauri/mcp/src/(tools|tests)\.rs$'
+    files: '^crates/mcp/src/(tools|tests)\.rs$'
     message: the registered-tool coverage list drifted from the router
     why: >-
-      every_registered_tool_has_a_case_and_runs (src-tauri/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (src-tauri/mcp/src/tests.rs) pins the count at 12.
+      every_registered_tool_has_a_case_and_runs (crates/mcp/src/tests.rs) enumerates its covered list (same file) and fails on any tool without a case, while grouped_tools_stay_under_token_budget (crates/mcp/src/tests.rs) pins the count at 12.
     fix: >-
       register the tool once, add its case beside the others, and keep the count at 12 (or move the pin deliberately with the twins).
 
   mcp-closed-schema:
     command: |-
       python3 -c 'import re
-      p = "src-tauri/mcp/src/params.rs"
+      p = "crates/mcp/src/params.rs"
       lines = open(p).readlines()
       closed = ["ExportReadParams", "ExportWriteParams", "PaperParams", "SearchParams", "ReplaceParams"]
       for i, l in enumerate(lines):
@@ -83,19 +83,19 @@ rules:
               if not seen:
                   print(f"{p}:{i + 1}: `{m.group(1)}` lost deny_unknown_fields")
       '
-    files: '^src-tauri/mcp/src/params\.rs$'
+    files: '^crates/mcp/src/params\.rs$'
     message: a twin-closed MCP params struct without deny_unknown_fields
     why: >-
-      the grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an argument a tool does not have is an error, never a silent extra (twins search_and_replace_reject_unknown_fields and describe_reports_every_cluster_and_action at src-tauri/mcp/src/tests.rs). These five structs are the closed set; other params predate the rule.
+      the grouped params refuse unknown fields at the schema (deny_unknown_fields, which schemars renders as additionalProperties: false) and in handler checks, so an argument a tool does not have is an error, never a silent extra (twins search_and_replace_reject_unknown_fields and describe_reports_every_cluster_and_action at crates/mcp/src/tests.rs). These five structs are the closed set; other params predate the rule.
     fix: >-
       restore #[serde(deny_unknown_fields)] above the struct (and keep the per-action handler checks for fields the schema cannot see).
 
   mcp-trust-gated-writes:
     command: |-
       python3 -c 'import re
-      p = "src-tauri/mcp/src/tools.rs"
+      p = "crates/mcp/src/tools.rs"
       src = open(p).read()
-      pp = "src-tauri/mcp/src/params.rs"
+      pp = "crates/mcp/src/params.rs"
       psrc = open(pp).read()
       pins = ["without confirm it is refused", "apply requires `token`", "undo requires `batch`", "core::trash_file("]
       for pin in pins:
@@ -119,19 +119,19 @@ rules:
       elif not ("token" in m.group(1) and "batch" in m.group(1)):
           print(f"{pp}:1: ReplaceParams lost its token/batch fields")
       '
-    files: '^src-tauri/mcp/src/(tools|params)\.rs$'
+    files: '^crates/mcp/src/(tools|params)\.rs$'
     message: a gated write lost its gate
     why: >-
-      file_mutate's delete needs the absolute path back as confirm before it trashes (two calls) and undo restores only by trash_path, and replace applies only by preview token and undoes only by batch. The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (src-tauri/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file) and the token state machine in replace_token_flow (same file).
+      file_mutate's delete needs the absolute path back as confirm before it trashes (two calls) and undo restores only by trash_path, and replace applies only by preview token and undoes only by batch. The twins pin each gate: the two-call confirm in file_mutate_keeps_the_two_call_confirm_gate (crates/mcp/src/tests.rs) with delete/undo cases in every_registered_tool_has_a_case_and_runs (same file) and the token state machine in replace_token_flow (same file).
     fix: >-
       restore the two-call confirm or the token/batch threading.
 
   mcp-action-enum-closed:
     command: |-
       python3 -c 'import re
-      p = "src-tauri/mcp/src/tools.rs"
+      p = "crates/mcp/src/tools.rs"
       src = open(p).read()
-      pp = "src-tauri/mcp/src/params.rs"
+      pp = "crates/mcp/src/params.rs"
       psrc = open(pp).read()
       lines = src.splitlines(keepends=True)
       for t in sorted(set(re.findall(r"self\.tool(?:_async)?\(\"([a-z_]+)\"", src))):
@@ -179,9 +179,9 @@ rules:
               if not 2 <= n <= 4:
                   print(f"{p}:{s + 1}: `{name}` description runs {n} sentences, keep 2-4")
       '
-    files: '^src-tauri/mcp/src/(tools|params)\.rs$'
+    files: '^crates/mcp/src/(tools|params)\.rs$'
     message: a grouped noun tool drifted from the flat-object recipe
     why: >-
-      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars (project paths are strings on the wire) and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, paper_validates_per_action and search_and_replace_reject_unknown_fields at src-tauri/mcp/src/tests.rs).
+      each noun tool carries one action enum under 12 variants with the valid list and a did-you-mean hint, requires its action (and root_id wherever the action is project-scoped), stays a flat object of scalars (project paths are strings on the wire) and small enums, and describes its actions in 2-4 sentences instead of growing per-noun *_schema tools (twins search_validates_per_action, replace_token_flow, export_read_validates_per_action, export_write_validates_per_action, paper_validates_per_action and search_and_replace_reject_unknown_fields at crates/mcp/src/tests.rs).
     fix: >-
       add the action to the noun tool's enum with its per-action validation, or split the noun deliberately with the twins.
