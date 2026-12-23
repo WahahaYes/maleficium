@@ -738,17 +738,23 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
     );
     // A single-file export overwrites a file, when told to, but not a
     // folder, and says what to pass instead.
+    let e = export(&p, &file.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
+    assert!(e.contains("does not end in .html"), "{e}");
+    let file = p.out.join("a-file.HTML");
+    std::fs::write(&file, "x").unwrap();
     let e = new_only(&file.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
     assert!(e.contains("already exists"), "{e}");
     assert_eq!(std::fs::read(&file).unwrap(), b"x");
     export(&p, &file.to_string_lossy(), BundleProfile::SingleFile).unwrap();
-    let e = export(&p, &foreign.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
+    let folder = p.out.join("folder.html");
+    std::fs::create_dir(&folder).unwrap();
+    let e = export(&p, &folder.to_string_lossy(), BundleProfile::SingleFile).unwrap_err();
     assert!(
         e.contains("is a folder") && e.contains("pass a file path, such as"),
         "{e}"
     );
     assert!(
-        e.contains(&foreign.join("paper.html").display().to_string()),
+        e.contains(&folder.join("paper.html").display().to_string()),
         "{e}"
     );
     // A folder that does not exist yet is named, with what the export needs.

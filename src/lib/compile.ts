@@ -204,15 +204,24 @@ export async function outputPdfBytes(rootId: string, mainRel: string): Promise<U
 
 /**
  * Copy the compiled pdf to `dest` (absolute, outside the project). This and
- * the other exports write over what is there: the user chose `dest` in a dialog.
+ * the other exports are refused where something is, unless `overwrite`.
  */
-export async function exportPdf(rootId: string, mainRel: string, dest: string): Promise<Exported> {
-  return await request('exportPdf', { rootId, mainRel, dest, overwrite: true });
+export async function exportPdf(
+  rootId: string,
+  mainRel: string,
+  dest: string,
+  overwrite: boolean,
+): Promise<Exported> {
+  return await request('exportPdf', { rootId, mainRel, dest, overwrite });
 }
 
 /** Zip the project's sources to `dest` (absolute, outside the project). */
-export async function exportZip(rootId: string, dest: string): Promise<Exported> {
-  return await request('exportZip', { rootId, dest, overwrite: true });
+export async function exportZip(
+  rootId: string,
+  dest: string,
+  overwrite: boolean,
+): Promise<Exported> {
+  return await request('exportZip', { rootId, dest, overwrite });
 }
 
 /**
@@ -224,8 +233,9 @@ export async function exportBundle(
   mainRel: string,
   dest: string,
   profile: BundleProfile,
+  overwrite: boolean,
 ): Promise<JobStarted> {
-  return await request('exportBundle', { rootId, mainRel, dest, profile, overwrite: true });
+  return await request('exportBundle', { rootId, mainRel, dest, profile, overwrite });
 }
 
 /**

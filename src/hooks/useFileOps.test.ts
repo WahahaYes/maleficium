@@ -53,7 +53,11 @@ function memoryFs(files: Map<string, string>): FsProvider {
   };
 }
 
-const noDialog = { openDirectory: async () => null, saveFile: async () => null };
+const noDialog = {
+  openDirectory: async () => null,
+  saveFile: async () => null,
+  confirm: async () => false,
+};
 
 /** An open project with main.tex showing, over the app workspace. */
 function harness(over: Partial<UseFileOpsDeps> = {}) {

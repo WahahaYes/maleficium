@@ -1,0 +1,112 @@
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage: (e: unknown) => void = () => {};
+  },
+}));
+
+import { invoke, type Channel } from '@tauri-apps/api/core';
+import { useExport } from './useExport';
+import { transport } from '../lib/event-transport';
+import { setProviders, type FsProvider } from '../lib/fs-provider';
+import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generated/api';
+
+/** What is on the disk the core writes to. */
+let taken: Set<string>;
+/** Each export the core took: its destination. */
+let written: string[];
+/** The questions the app asked. */
+let asked: string[];
+
+/** The core: refuses a taken destination unless told to overwrite. */
+function core(channel: { current?: Channel<SessionEvent> }) {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'subscribe') {
+      channel.current = (args as { channel: Channel<SessionEvent> }).channel;
+      return null;
+    }
+    const { op, params } = (args as { req: Request }).req;
+    if (op !== 'exportPdf' && op !== 'exportBundle') throw new Error(op);
+    const { dest, overwrite } = params;
+    // Tauri rejects with the core's error as a plain string.
+    if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
+    written.push(dest);
+    if (op !== 'exportBundle') return { op, result: { path: dest, bytes: 1, files: [] } };
+    const exported = { path: dest, profile: params.profile, bytes: 1, widgets: 0, warnings: [] };
+    channel.current?.onmessage({
+      event: 'job',
+      job: 'j1',
+      kind: 'bundle',
+      root: 'p1',
+      main: 'main.tex',
+      actor: 'user',
+      update: { type: 'done', kind: 'export', status: 'success', message: '', exported },
+    });
+    const started = { job: 'j1', mainRel: 'main.tex', joined: false, prechecks: [], unsaved: [] };
+    return { op, result: started };
+  });
+}
+
+/** The hook's handlers, with dialogs that give `picked` and answer `replace`. */
+function exporter(picked: string, replace: boolean) {
+  setProviders({
+    fs: {} as FsProvider,
+    dialog: {
+      openDirectory: async () => picked,
+      saveFile: async () => picked,
+      confirm: async ({ message }) => {
+        asked.push(message);
+        return replace;
+      },
+    },
+  });
+  const held: { hook?: ReturnType<typeof useExport> } = {};
+  const Host = () => {
+    held.hook = useExport({
+      pdf: { rootId: 'p1', rootPath: '/p', mainRel: 'main.tex' },
+      project: { rootId: 'p1', path: '/p' },
+    });
+    return null;
+  };
+  renderToString(createElement(Host));
+  return held.hook!;
+}
+
+const channel: { current?: Channel<SessionEvent> } = {};
+const actions = () =>
+  transport()
+    .snapshot()
+    .map((e) => e.event.action);
+
+beforeEach(() => {
+  transport().clear();
+  taken = new Set();
+  written = [];
+  asked = [];
+  core(channel);
+});
+
+it('asks once before it replaces what the save dialog did not ask about', async () => {
+  // The app completes the name, or picks the folder's: it asks, and Cancel writes nothing.
+  for (const [picked, dest, run] of [
+    ['/out/paper', '/out/paper.pdf', (e) => e.exportPdfAs()],
+    ['/out', '/out/main-bundle', (e) => e.exportBundleAs('folder')],
+  ] as [string, string, (e: ReturnType<typeof useExport>) => Promise<void>][]) {
+    taken.add(dest);
+    await run(exporter(picked, false));
+    expect([asked, written]).toEqual([[expect.stringContaining(dest)], []]);
+    await run(exporter(picked, true));
+    expect([asked.length, written]).toEqual([2, [dest]]);
+    asked = [];
+    written = [];
+  }
+  expect(actions()).toEqual(['export.done', 'bundle.exported']);
+  // The save dialog has asked about the name it gave.
+  taken.add('/out/paper.PDF');
+  await exporter('/out/paper.PDF', false).exportPdfAs();
+  expect([asked, written]).toEqual([[], ['/out/paper.PDF']]);
+});

@@ -54,6 +54,8 @@ export interface DialogProvider {
     defaultPath?: string;
     filters?: DialogFilter[];
   }): Promise<string | null>;
+  /** Ask with a button named `okLabel` and Cancel: whether the user chose the first. */
+  confirm(opts: { title: string; message: string; okLabel: string }): Promise<boolean>;
 }
 
 let fsImpl: FsProvider | null = null;

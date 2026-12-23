@@ -236,7 +236,7 @@ const GROUPS: &[Group] = &[
             action(
                 "undo",
                 RequestKind::ReplaceUndo,
-                "puts the files of a `batch` back as they were before it. `skipped` names each file it left alone, with the reason.",
+                "puts the files of a `batch` back as they were before it, over later edits too: what it writes over is in the file's File History, in the app. `skipped` names each file it left alone, with the reason.",
             ),
         ],
         annotations: REPLACES,
@@ -295,17 +295,17 @@ const GROUPS: &[Group] = &[
             action(
                 "pdf",
                 RequestKind::ExportPdf,
-                "copies the compiled pdf to `dest`.",
+                "copies the compiled pdf to `dest`, a name that ends in `.pdf`.",
             ),
             action(
                 "zip",
                 RequestKind::ExportZip,
-                "packs the project's sources into a zip at `dest`.",
+                "packs the project's sources into a zip at `dest`, a name that ends in `.zip`.",
             ),
             action(
                 "bundle",
                 RequestKind::ExportBundle,
-                "writes the last compile as a web page: a folder, or one html file with profile `single-file`. With `overwrite` a folder is replaced only when it is an earlier export.",
+                "writes the last compile as a web page: a folder, or with profile `single-file` one file whose name ends in `.html`. With `overwrite` a folder is replaced only when it is an earlier export.",
             ),
             action(
                 "preview",
