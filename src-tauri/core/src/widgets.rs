@@ -6,7 +6,6 @@ use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// The sidecar's first line: the format and its version.
 const SIDECAR_HEADER: &str = "mfw 2";
@@ -127,9 +126,7 @@ fn options(field: &str, id: &str) -> Result<Vec<WidgetOption>, String> {
 }
 
 /// Where the reader puts the contents list (`\maleficiumcontents`).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Contents {
     /// Beside the text when `<main>` has room, in the text after the
@@ -157,9 +154,7 @@ impl Contents {
 /// The article column width (`\maleficiummeasure`): closed tokens only,
 /// so no author string ever reaches CSS. `Default` is the theme's
 /// `--m-measure` (`68ch`) and needs no override.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Measure {
     Narrow,
@@ -189,9 +184,7 @@ impl Measure {
 }
 
 /// Where the reader offers the PDF as a download (`\maleficiumpdflink`).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PdfLink {
     /// No link: a single-file page carries no PDF at all.

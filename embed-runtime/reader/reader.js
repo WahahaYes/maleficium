@@ -1,5 +1,5 @@
 // @ts-check
-/** @typedef {import('../schemas/types').ColorMode} ColorMode */
+/** @typedef {'light' | 'dark'} ColorMode */
 /** @typedef {{light?: Record<string, string>, dark?: Record<string, string>}} ThemeIsland */
 /** A mounted widget's frame. `over`: the page framed over it.
  *  @typedef {{id: string, alt: string, fig: Element, win: Window, over?: HTMLIFrameElement | null,

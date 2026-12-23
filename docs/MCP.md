@@ -86,7 +86,7 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [-
 
 ```sh
 maleficium export /path/to/project --main main.tex --out /path/to/bundle
-# produces: /path/to/bundle/index.html, manifest.json, paper.pdf, theme/, figures/,
+# produces: /path/to/bundle/index.html, paper.pdf, figures/,
 # and each widget folder at its own path in the project, such as widgets/demo/
 ```
 
@@ -94,7 +94,7 @@ maleficium export /path/to/project --main main.tex --out /path/to/bundle
 
 ```sh
 maleficium export /path/to/project --main main.tex --out /path/to/bundle.html --single-file
-# produces: /path/to/bundle.html (self-contained, with inlined manifest, and the PDF
+# produces: /path/to/bundle.html (self-contained, with the PDF
 # when the paper uses \maleficiumpdflink)
 ```
 

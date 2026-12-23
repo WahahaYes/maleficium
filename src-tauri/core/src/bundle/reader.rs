@@ -58,7 +58,8 @@ pub(super) struct Reader<'a> {
     pub pdf: Option<&'a [u8]>,
     /// Where the page offers the PDF as a download.
     pub pdf_link: PdfLink,
-    /// The `<script type="application/json">` islands the page reads.
+    /// The widgets' documents, as the `<script type="application/json">`
+    /// island a single file's page reads; empty in a folder.
     pub islands: &'a str,
     /// The page of the app's Article tab, which takes the offline policy.
     pub article_tab: bool,
@@ -211,7 +212,7 @@ mod tests {
             measure,
             pdf: if folder { None } else { Some(b"%PDF-1.4 x") },
             pdf_link,
-            islands: "<script type=\"application/json\" id=\"mfw-manifest\">{}</script>",
+            islands: "<script type=\"application/json\" id=\"mfw-widgets\">{}</script>",
             article_tab: false,
             theme: &theme,
             theme_css: &theme.css().unwrap(),

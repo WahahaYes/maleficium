@@ -1,5 +1,7 @@
-//! Paper bundle export: a compiled main file and its widgets written as the layout of `notes/interactive-papers/2026-09-25-bundle-spec.md`
-//! to a destination outside the project root.
+//! Paper bundle export: a compiled main file as a page that holds its
+//! widgets, written to a destination outside the project root as a folder
+//! (the page, `paper.pdf`, `figures/` and each widget folder's page) or as
+//! one file.
 //!
 //! The export reads project files and the compiled output; it never fetches.
 //!
@@ -15,27 +17,22 @@
 //! same page under a policy that names no host ([`article_page`]).
 
 pub(crate) mod fold;
-pub(crate) mod manifest;
 mod reader;
 
 use crate::Core;
 use crate::proc::CancelToken;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
-use manifest::{BundleManifest, WidgetRecord};
 
 pub use maleficium_events::BundleProfile;
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
-
-const CONTRACT_VERSION: u32 = 1;
 
 /// What an export job writes.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,7 +96,7 @@ pub enum BundleWarningKind {
     UnfoldedFiles,
     /// Another folding limit (module imports, css `@import`, oversized file).
     FoldLimit,
-    /// Paper metadata the export could not read from the source.
+    /// The article has no title.
     Metadata,
     /// The conversion to HTML reported errors (its log, or raw TeX latexml
     /// left inline); the article was still produced.
@@ -153,7 +150,7 @@ pub struct ArticleView {
     pub anchors: Vec<ArticleAnchor>,
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
+fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::new(), |mut s, b| {
         let _ = write!(s, "{b:02x}");
@@ -163,47 +160,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 pub(crate) fn sha_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
-}
-
-/// The source digest: what a host compares to tell whether a frozen export
-/// still matches its project. Covers the files a source zip holds (hidden
-/// names and compile outputs left out), each as its
-/// `/`-separated relative path, a NUL, its sha256 and a newline, in path
-/// order; then the profile and main file, which change the output too.
-pub(crate) fn source_digest(
-    root: &Path,
-    main_rel: &Utf8UnixPath,
-    profile: BundleProfile,
-) -> Result<String, String> {
-    let mut h = Sha256::new();
-    for rel in crate::export::walk_sources(root)? {
-        let sha = hash_file(&root.join(&rel))?;
-        h.update(format!("{rel}\0{sha}\n").as_bytes());
-    }
-    let profile = match profile {
-        BundleProfile::Folder => "folder",
-        BundleProfile::SingleFile => "single-file",
-    };
-    h.update(format!("profile\0{profile}\nmain\0{main_rel}\n").as_bytes());
-    Ok(format!("sha256:{}", hex(&h.finalize())))
-}
-
-/// Streams a file through sha256.
-fn hash_file(path: &Path) -> Result<String, String> {
-    let mut f =
-        std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = f
-            .read(&mut buf)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-    }
-    Ok(hex(&h.finalize()))
 }
 
 fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
@@ -218,7 +174,6 @@ fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {
 /// The paper's front matter, as the converted article shows it.
 struct FrontMatter {
     title: String,
-    authors: Vec<(String, Vec<String>)>,
     abstract_text: Option<String>,
 }
 
@@ -231,54 +186,28 @@ fn words(s: &str) -> String {
         .join(" ")
 }
 
-/// Title, authors and abstract of the converted article (latexml's
-/// `ltx_title_document`, `ltx_creator` with its affiliations, and
-/// `ltx_abstract`), notes left out. A missing title or author gets a named
-/// default and a warning.
+/// Title and abstract of the converted article (latexml's
+/// `ltx_title_document` and `ltx_abstract`), notes left out. A missing title
+/// gets a named default and a warning.
 fn front_matter(html: &str, stem: &str, warnings: &mut Vec<BundleWarning>) -> FrontMatter {
     let doc = dom_query::Document::from(html);
-    doc.select(".ltx_note, .ltx_pubnotes, .ltx_contact_name, .ltx_title_abstract")
+    doc.select(".ltx_note, .ltx_pubnotes, .ltx_title_abstract")
         .remove();
-    let mut warn = |m: String| {
-        warnings.push(BundleWarning {
-            kind: BundleWarningKind::Metadata,
-            message: m,
-        })
-    };
     let title = Some(words(&doc.select(".ltx_title_document").text()))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| {
-            warn(format!(
-                "the article has no title: the manifest title is the file name `{stem}`"
-            ));
+            warnings.push(BundleWarning {
+                kind: BundleWarningKind::Metadata,
+                message: format!(
+                    "the article has no title: the page's title is the file name `{stem}`"
+                ),
+            });
             stem.to_string()
         });
-    let mut authors: Vec<(String, Vec<String>)> = doc
-        .select(".ltx_authors .ltx_creator.ltx_role_author")
-        .iter()
-        .filter_map(|c| {
-            let name = words(&c.select(".ltx_personname").text());
-            let affiliations = c
-                .select(".ltx_role_affiliation")
-                .iter()
-                .map(|a| words(&a.text()))
-                .filter(|a| !a.is_empty())
-                .collect();
-            (!name.is_empty()).then_some((name, affiliations))
-        })
-        .collect();
-    if authors.is_empty() {
-        warn(
-            "the article has no author: the manifest lists one author with an empty name"
-                .to_string(),
-        );
-        authors.push((String::new(), Vec::new()));
-    }
     let abstract_text =
         Some(words(&doc.select(".ltx_abstract").first().text())).filter(|a| !a.is_empty());
     FrontMatter {
         title,
-        authors,
         abstract_text,
     }
 }
@@ -473,34 +402,6 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
     warn_folded(p, folder, &folded, unnamed);
     p.folders.insert(page, fold::widget_document(&folded.html));
     Ok(())
-}
-
-fn plan_widget(p: &mut Plan, w: &Widget) -> Result<WidgetRecord, String> {
-    plan_folder(p, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
-    Ok(WidgetRecord {
-        id: w.id.clone(),
-        folder: w.folder.clone(),
-        fragment: option(w, "options").map(str::to_string),
-        label: w.label.clone(),
-        figure: w.figure.clone(),
-        alt: w.alt.clone(),
-    })
-}
-
-// ---- the theme ------------------------------------------------------------
-
-fn theme_json(id: &str) -> String {
-    let v = json!({
-        "id": id,
-        "name": "Maleficium house",
-        "contractVersion": CONTRACT_VERSION,
-        "author": "Maleficium contributors",
-        "license": "Apache-2.0",
-        "modes": ["light", "dark"],
-        "css": ["theme.css"],
-        "fonts": []
-    });
-    serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
 }
 
 // ---- writing ------------------------------------------------------------
@@ -1015,28 +916,10 @@ fn export_inner(
     // The page's CSS and the widgets' tokens come from this one theme;
     // its values are checked again as the CSS is written.
     let theme_css = theme.css()?;
-    let pdf = hayro::hayro_syntax::Pdf::new(pdf_bytes.clone())
-        .map_err(|e| format!("cannot read the pdf of {main_rel}: {e:?}"))?;
-    let pages = u32::try_from(pdf.pages().len())
-        .map_err(|_| format!("the pdf of {main_rel} has too many pages"))?;
-    if pages == 0 || pdf_bytes.is_empty() {
-        return Err(format!("the pdf of {main_rel} has no pages"));
-    }
-
-    let mut theme_ids: BTreeSet<&str> = list.widgets.iter().map(|w| w.theme.as_str()).collect();
-    if theme_ids.is_empty() {
-        theme_ids.insert("house");
-    }
-    if theme_ids.len() > 1 {
+    if let Some(w) = list.widgets.iter().find(|w| w.theme != "house") {
         return Err(format!(
-            "the widgets name more than one theme ({}): the paper has one",
-            theme_ids.iter().copied().collect::<Vec<_>>().join(", ")
-        ));
-    }
-    let theme_id = theme_ids.into_iter().next().unwrap_or("house").to_string();
-    if theme_id != "house" {
-        return Err(format!(
-            "theme `{theme_id}` is not available: only the built-in house theme is in this build"
+            "theme `{}` is not available: only the built-in house theme is in this build",
+            w.theme
         ));
     }
 
@@ -1074,9 +957,8 @@ fn export_inner(
         .unwrap_or(&o.main_file)
         .to_string();
 
-    let mut planned = Vec::new();
     for w in &list.widgets {
-        planned.push(plan_widget(&mut plan, w)?);
+        plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -1098,7 +980,7 @@ fn export_inner(
     let head = head(&compiled.meta, front.abstract_text.as_deref());
     let reader_flags = compiled.reader;
     // The in-app article's frame cannot download, so it shows no pdf link
-    // and carries no pdf; the manifest keeps the author's flag.
+    // and carries no pdf.
     let pdf_link = if article_tab {
         PdfLink::Off
     } else {
@@ -1134,53 +1016,10 @@ fn export_inner(
         &article.issues,
     ));
 
-    let paper = manifest::Paper {
-        title: front.title.clone(),
-        authors: front
-            .authors
-            .iter()
-            .map(|(name, affiliations)| manifest::Author {
-                name: name.clone(),
-                affiliations: affiliations.clone(),
-            })
-            .collect(),
-        abstract_text: front.abstract_text.clone(),
-        reader: manifest::ReaderRecord {
-            contents: reader_flags.contents,
-            measure: reader_flags.measure,
-            pdf_link: reader_flags.pdf_link,
-        },
-    };
-    let manifest = BundleManifest {
-        format: manifest::Format::PaperBundle,
-        format_version: manifest::FORMAT_VERSION,
-        generator: manifest::Generator {
-            name: manifest::GeneratorName::Maleficium,
-            version: env!("CARGO_PKG_VERSION").to_string(),
-        },
-        source: manifest::Source {
-            digest: source_digest(&root, main_rel, profile)?,
-        },
-        profile,
-        paper,
-        pdf: manifest::Pdf {
-            path: (!single).then(|| "paper.pdf".to_string()),
-            sha256: sha_of(&pdf_bytes),
-            bytes: pdf_bytes.len() as u64,
-            pages,
-        },
-        theme: manifest::ThemeRecord {
-            id: theme_id.clone(),
-            contract_version: CONTRACT_VERSION,
-        },
-        widgets: planned,
-    };
-
     // Writing starts only now: every read, hash and check above has passed.
     let stage = staging_name(&out);
     clear_stage(&stage)?;
     let mut total = 0u64;
-    let manifest_text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
 
     // The reader page: a single file carries the pdf, a folder links it.
     let page = |pdf: Option<&[u8]>, islands: &str| {
@@ -1201,32 +1040,14 @@ fn export_inner(
     };
     let written = (|| -> Result<(), String> {
         if single {
-            let islands = [
-                island("mfw-manifest", &manifest),
-                island("mfw-widgets", &plan.folders),
-            ]
-            .concat();
-            let html = page(Some(&pdf_bytes), &islands);
+            let html = page(Some(&pdf_bytes), &island("mfw-widgets", &plan.folders));
             std::fs::write(&stage, html.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
             total = html.len() as u64;
         } else {
             std::fs::create_dir_all(&stage)
                 .map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
-            put(
-                &stage,
-                "manifest.json",
-                manifest_text.as_bytes(),
-                &mut total,
-            )?;
             put(&stage, "paper.pdf", &pdf_bytes, &mut total)?;
-            put(
-                &stage,
-                "theme/theme.json",
-                theme_json(&theme_id).as_bytes(),
-                &mut total,
-            )?;
-            put(&stage, "theme/theme.css", theme_css.as_bytes(), &mut total)?;
             for (page, doc) in &plan.folders {
                 put(&stage, page, doc.as_bytes(), &mut total)?;
             }
@@ -1246,7 +1067,7 @@ fn export_inner(
                     put(&stage, &format!("figures/{name}"), &bytes, &mut total)?;
                 }
             }
-            let html = page(None, &island("mfw-manifest", &manifest));
+            let html = page(None, "");
             put(&stage, "index.html", html.as_bytes(), &mut total)?;
         }
         Ok(())

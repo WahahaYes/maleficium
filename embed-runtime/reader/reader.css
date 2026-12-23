@@ -152,7 +152,7 @@ body.m-reader {
   hyphens: auto;
   overflow-wrap: break-word;
 }
-/* Reader flags (paper.reader.measure): closed tokens only, overriding the
+/* The measure (`\maleficiummeasure`): closed tokens only, overriding the
    theme's --m-measure for the article column. `default` is the theme's
    68ch and needs no rule. */
 .m-reader[data-measure='narrow'] {

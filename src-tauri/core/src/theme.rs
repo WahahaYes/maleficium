@@ -171,20 +171,7 @@ pub struct Theme {
 }
 
 /// The two colour modes.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    schemars::JsonSchema,
-    ts_rs::TS,
-)]
-#[serde(rename_all = "lowercase")]
-#[schemars(rename = "ColorMode")]
-#[ts(rename = "ColorMode")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Light,
     Dark,
