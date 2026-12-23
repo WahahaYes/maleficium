@@ -941,12 +941,6 @@ fn export_inner(
     let (list, theme) = (compiled.list(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
-    if let Some(w) = list.widgets.iter().find(|w| w.theme != "house") {
-        return Err(format!(
-            "theme `{}` is not available: only the built-in house theme is in this build",
-            w.theme
-        ));
-    }
 
     let mut plan = Plan {
         cx,

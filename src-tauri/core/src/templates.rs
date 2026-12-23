@@ -332,9 +332,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(canon.clone()).unwrap();
-        for macro_name in ["\\interactive", "\\maleficiumtheme"] {
-            assert!(text.contains(macro_name), "{macro_name} missing");
-        }
+        assert!(text.contains("\\interactive"));
         assert!(TEMPLATES.len() >= 10);
         for (id, _) in TEMPLATES {
             let out = tmp(&format!("interactive-{id}"));

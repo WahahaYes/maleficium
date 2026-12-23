@@ -8,7 +8,7 @@ fn sidecar(ids: &[&str]) -> String {
     let mut s = String::from("mfw 2\n");
     for id in ids {
         s.push_str(&format!(
-            "widget|{id}|widgets/{id}/|||house|figures/{id}.png|| Alt for {id}\nsize|{id}|1pt|1pt|1pt\n"
+            "widget|{id}|widgets/{id}/|||figures/{id}.png|| Alt for {id}\nsize|{id}|1pt|1pt|1pt\n"
         ));
     }
     s

@@ -15,9 +15,8 @@
 //
 // Macros of the .sty and what they become here:
 //   \interactive        placeholder, arguments read verbatim and dropped
-//   \maleficiumtheme, \maleficiumsetup,
-//   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
-//   \maleficiumpdflink,
+//   \maleficiumsetup, \maleficiumreaderstyle,
+//   \maleficiumcontents, \maleficiummeasure, \maleficiumpdflink,
 //   \maleficiumdescription, \maleficiumlanguage,
 //   \maleficiumcanonical   no output (the PDF compile records them in the
 //                       sidecar; the article never shows them)
@@ -38,7 +37,6 @@ RequirePackage("hyperref", ["hidelinks"]);
 
 RawTeX("\\definecolor{mfwaccent}{HTML}{5B2A86}\\definecolor{mfwink}{HTML}{1E1B24}\\definecolor{mfwmuted}{HTML}{6B6676}");
 
-DefMacro("\\maleficiumtheme Semiverbatim", |x| "");
 DefMacro("\\maleficiumsetup Semiverbatim", |x| "");
 DefMacro("\\maleficiumreaderstyle Semiverbatim", |x| "");
 DefMacro("\\maleficiumcontents Semiverbatim", |x| "");

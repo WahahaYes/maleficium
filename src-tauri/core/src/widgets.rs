@@ -15,7 +15,7 @@ const OLD_SIDECAR_HEADER: &str = "mfw 1";
 pub(crate) const OLD_PACKAGE: &str =
     "this paper's maleficium-interactive.sty is older than the app, replace it";
 /// Fields of one `widget|...` line, the tag included.
-const SIDECAR_FIELDS: usize = 9;
+const SIDECAR_FIELDS: usize = 8;
 
 /// An option as the document gave it: `width` and `height` in pt, and
 /// `options`, percent-encoded. Options left empty are not listed.
@@ -37,7 +37,6 @@ pub struct Widget {
     pub label: Option<String>,
     /// The float's rendered number, absent with the label.
     pub figure: Option<String>,
-    pub theme: String,
     /// The `poster=` picture, relative to the main file's folder; absent when
     /// the widget has none that can be shown.
     pub poster: Option<String>,
@@ -440,10 +439,9 @@ impl Paper {
                 folder: f[2].to_string(),
                 label: opt(f[3]),
                 figure: opt(f[4]),
-                theme: f[5].to_string(),
-                poster: opt(f[6]),
-                options: options(f[7], id)?,
-                alt: f[8].to_string(),
+                poster: opt(f[5]),
+                options: options(f[6], id)?,
+                alt: f[7].to_string(),
                 // The size record that follows fills these.
                 width: 0.0,
                 height: 0.0,
