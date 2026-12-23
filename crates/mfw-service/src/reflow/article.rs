@@ -325,7 +325,10 @@ fn post_process(
     for a in doc.select("article.ltx_document a[href]").nodes() {
         let href = a.attr("href").map(|h| h.to_string()).unwrap_or_default();
         let lower = href.to_ascii_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") {
+        if ["http://", "https://", "mailto:"]
+            .iter()
+            .any(|kept| lower.starts_with(kept))
+        {
             continue;
         }
         match href.split_once('#') {

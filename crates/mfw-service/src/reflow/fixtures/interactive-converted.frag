@@ -39,7 +39,7 @@
 </figure>
 <div id="S1.SS1.p1" class="ltx_para">
 <p class="ltx_p">As shown in <cite class="ltx_cite ltx_citemacro_cite">[<a href="main.html#bib.bib1" title="" class="ltx_ref">1</a>]</cite> and Figure <a href="#S1.F3" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a>, <span class="ltx_ERROR undefined">\undefinedmacro</span> here.
-A <a href="#nowhere" class="ltx_ref">dead link</a>, <a href="https://example.org/" class="ltx_ref ltx_href">a web link</a>, <math id="S1.SS1.p1.m1" class="ltx_Math" alttext="x^{2}" display="inline"><msup><mi>x</mi><mn>2</mn></msup></math>.</p>
+A <a href="#nowhere" class="ltx_ref">dead link</a>, <a href="https://example.org/" class="ltx_ref ltx_href">a web link</a>, <a href="mailto:a@example.org" class="ltx_ref">mail</a>, <math id="S1.SS1.p1.m1" class="ltx_Math" alttext="x^{2}" display="inline"><msup><mi>x</mi><mn>2</mn></msup></math>.</p>
 </div>
 </section>
 </section>

@@ -158,6 +158,7 @@ fn the_whole_pipeline_mounts_every_widget_in_place() {
     assert!(h.contains("<a href=\"#S1.F3\" class=\"ltx_ref\">"));
     assert!(h.contains("<a class=\"ltx_ref\">dead link</a>"));
     assert!(h.contains("<a href=\"https://example.org/\""));
+    assert!(h.contains("<a href=\"mailto:a@example.org\""));
 
     // The undefined macro stays visible and is grouped by name.
     assert!(h.contains("<span class=\"ltx_ERROR undefined\">\\undefinedmacro</span>"));
