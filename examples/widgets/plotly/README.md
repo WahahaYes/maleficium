@@ -1,0 +1,25 @@
+# Plotly
+
+A long time series drawn by [Plotly](https://plotly.com/javascript/). Buttons show all of it or its last years, and a drag zooms in. A double click goes back.
+
+```latex
+\interactive[poster=figures/plotly.png, width=\linewidth, height=0.582\linewidth, id=fig-plotly,
+  options={years=20}, alt={Carbon dioxide at Mauna Loa by month since 1958}]{widgets/plotly/}
+```
+
+## What to change
+
+- **The data:** `co2.csv`, its name in `index.html`, and its columns where `app.js` reads them.
+- **The chart:** `draw()` in `app.js` gives Plotly its lines and its layout. `color('--blue')` is a colour of `style.css`.
+- **The buttons:** each has its number of years in `index.html`.
+- **Other kinds of chart:** this build of Plotly draws lines, points, bars and pies. For heatmaps or 3D, replace the file in `vendor/` with another [build](https://github.com/plotly/plotly.js/blob/master/dist/README.md) and its name in `index.html`.
+- **The option `years`** picks the button the figure starts with. Without it, all years show.
+
+What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
+
+## What is in it
+
+| File | Source | Licence |
+| --- | --- | --- |
+| `co2.csv` | [NOAA Global Monitoring Laboratory](https://gml.noaa.gov/ccgg/trends/data.html), `co2_mm_mlo.csv` of 16 December 2026: the month, `average` and `deseasonalized` columns. Scripps Institution of Oceanography measured the months before May 1974. | US government data, free to use; NOAA asks for credit |
+| `vendor/plotly-basic.min.js` | [plotly.js-basic-dist-min 4.4.0](https://registry.npmjs.org/plotly.js-basic-dist-min/-/plotly.js-basic-dist-min-4.4.0.tgz), sha256 `44e26bc902faadbc2742acd5a2ecc17a05f9c92f2f3374dd4a298a2780ec414e` | MIT, `vendor/LICENSE` |

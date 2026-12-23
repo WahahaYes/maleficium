@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Carbon dioxide at Mauna Loa</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="data" id="co2" href="co2.csv" />
+  </head>
+  <body>
+    <div class="controls" role="group" aria-label="Years shown">
+      <button type="button" data-years="100">All years</button>
+      <button type="button" data-years="20">Last 20</button>
+      <button type="button" data-years="5">Last 5</button>
+    </div>
+    <div id="view"></div>
+    <script src="vendor/plotly-basic.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

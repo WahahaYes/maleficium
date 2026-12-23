@@ -1,0 +1,56 @@
+/* The paper's colours and fonts, each with a light and a dark one for this page on its own. */
+:root {
+  color-scheme: light dark;
+  --bg: var(--m-color-bg, light-dark(#fff, #1b1a1f));
+  --ink: var(--m-color-text, light-dark(#1e1b24, #eceaf0));
+  --muted: var(--m-color-muted, light-dark(#6b6676, #a5a0b0));
+  --rule: var(--m-color-rule, light-dark(#d9d5e0, #45414e));
+  --accent: var(--m-color-accent, light-dark(#5b2a86, #c4a3e6));
+}
+body {
+  margin: 0;
+  padding: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px / 1.4 var(--m-font-heading, system-ui, sans-serif);
+}
+:root {
+  --blue: light-dark(#2a78d6, #3987e5);
+  --orange: light-dark(#eb6834, #d95926);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+button,
+select,
+input {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--m-radius, 6px);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+#view {
+  height: 340px;
+}

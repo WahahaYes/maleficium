@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Caffeine</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="data" id="model" href="caffeine.glb" />
+  </head>
+  <body>
+    <div class="controls">
+      <button type="button" data-view="1 0.8 2">Angled</button>
+      <button type="button" data-view="0 0 1">Front</button>
+      <button type="button" data-view="1 0 0">Side</button>
+      <button type="button" class="zoom" id="out" aria-label="Zoom out">−</button>
+      <button type="button" id="in" aria-label="Zoom in">+</button>
+    </div>
+    <canvas
+      id="view"
+      tabindex="0"
+      role="img"
+      aria-label="A caffeine molecule. Drag it or press the arrow keys to turn it."
+    ></canvas>
+    <ul class="key">
+      <li style="--color: #5c6270">Carbon</li>
+      <li style="--color: #2a78d6">Nitrogen</li>
+      <li style="--color: #e34948">Oxygen</li>
+      <li style="--color: #c3c6cd">Hydrogen</li>
+    </ul>
+    <script src="vendor/three.bundle.min.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
