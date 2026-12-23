@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::replace::{ReplaceSkipped, ReplaceUndone};
 use maleficium_events::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
-use maleficium_index::replace::BufferEdit;
+use mfw_structure::replace::BufferEdit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;

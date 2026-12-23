@@ -2120,9 +2120,7 @@ dependencies = [
  "anyhow",
  "maleficium-core",
  "maleficium-events",
- "maleficium-index",
  "mfw-cli",
- "mfw-structure",
  "serde",
  "tauri",
  "tauri-build",
@@ -2142,7 +2140,6 @@ dependencies = [
  "hayro",
  "libc",
  "maleficium-events",
- "maleficium-index",
  "mfw-structure",
  "notify",
  "open",
@@ -2161,19 +2158,6 @@ name = "maleficium-events"
 version = "0.1.0"
 dependencies = [
  "mfw-structure",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "ts-rs",
- "typed-path",
-]
-
-[[package]]
-name = "maleficium-index"
-version = "0.1.0"
-dependencies = [
- "mfw-structure",
- "regex",
  "schemars 1.2.3",
  "serde",
  "serde_json",

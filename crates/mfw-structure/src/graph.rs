@@ -4,7 +4,6 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use mfw_structure as ms;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -130,7 +129,7 @@ impl Document {
 
     /// Content revision over the reachable texts, then `extra` in order.
     pub fn revision(&self, index: &ProjectIndex, extra: &[(&str, &str)]) -> String {
-        ms::revision(self.texts(index).chain(extra.iter().copied()))
+        crate::revision(self.texts(index).chain(extra.iter().copied()))
     }
 
     /// True when a reachable file's text came from a buffer.

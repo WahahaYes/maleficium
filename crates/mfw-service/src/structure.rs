@@ -14,10 +14,9 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-pub use maleficium_index::graph::GraphEdge;
-use maleficium_index::graph::{Document, join_rel};
-use maleficium_index::{ProjectIndex, Source};
-use mfw_structure as ms;
+pub use mfw_structure::graph::GraphEdge;
+use mfw_structure::graph::{Document, join_rel};
+use mfw_structure::{self as ms, ProjectIndex, Source};
 use serde::Serialize;
 use ts_rs::TS;
 

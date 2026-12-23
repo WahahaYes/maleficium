@@ -10,10 +10,10 @@
 use crate::Core;
 
 use maleficium_events::{Actor, BundleProfile, BusEvent, RecordOutcome};
-use maleficium_index::ProjectMacro;
-use maleficium_index::definition::Lookup;
-use maleficium_index::replace::{ReplaceApplied, ReplacePreview};
-use maleficium_index::search::{FileMatch, Query, Ranked, SearchResult};
+use mfw_structure::ProjectMacro;
+use mfw_structure::definition::Lookup;
+use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
+use mfw_structure::search::{FileMatch, Query, Ranked, SearchResult};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
@@ -556,7 +556,7 @@ fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, Strin
 }
 
 fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
-    Ok(maleficium_index::search::rank(
+    Ok(mfw_structure::search::rank(
         &p.query,
         &p.items,
         p.max.unwrap_or(p.items.len()),

@@ -26,9 +26,7 @@ anyhow = "1.0.104"
 typed-path = { version = "0.13.0", features = ["serde"] }
 maleficium-core = { path = "../crates/mfw-service" }
 mfw-cli = { path = "../crates/mfw-cli" }
-mfw-structure = { path = "../crates/mfw-structure" }
 maleficium-events = { path = "../crates/events" }
-maleficium-index = { path = "../crates/index" }
 
 [dev-dependencies]
 maleficium-core = { path = "../crates/mfw-service", features = ["test-support"] }

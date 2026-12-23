@@ -6,9 +6,9 @@ use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use crate::index::indexed_text;
-use maleficium_index::ProjectMacro;
-use maleficium_index::definition::{self, Lookup};
-use maleficium_index::search::{self, FileMatch, Query, SearchResult};
+use mfw_structure::ProjectMacro;
+use mfw_structure::definition::{self, Lookup};
+use mfw_structure::search::{self, FileMatch, Query, SearchResult};
 
 /// Hits one search operation returns at most. On a very long line each hit
 /// costs a walk along it.

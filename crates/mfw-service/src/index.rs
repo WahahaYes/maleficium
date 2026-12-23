@@ -11,7 +11,7 @@ use std::path::{Component, Path};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-use maleficium_index::{Disk, FileView, ProjectIndex, Unindexed};
+use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
 
 /// Files larger than this are listed without text.
 pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
