@@ -4,21 +4,17 @@
 // needs expl3 and writes PDF specials and a sidecar that mean nothing in HTML.
 //
 // Placeholder contract (the reader joins on it; see core/src/reflow/join.rs):
-// every widget macro emits exactly one empty inline element
+// \interactive emits exactly one empty inline element
 //
-//     <span class="ltx_text m-widget m-widget-KIND"></span>
+//     <span class="ltx_text m-widget m-widget-folder"></span>
 //
-// with KIND folder (\interactive) or custom (\interactiveruntime, built-in
-// runtimes included). `ltx:text` takes no
-// arbitrary attributes, so the kind rides in a class token and the element
-// itself is the mount point. The element carries no id, options or path: the
+// which is the mount point. The element carries no id, options or path: the
 // i-th placeholder in document order joins the i-th `widget|` record of the
 // <jobname>.mfw sidecar the PDF compile writes, and ids, labels, posters and
 // figure numbers come from there, never from this binding.
 //
 // Macros of the .sty and what they become here:
-//   \interactive, \interactiveruntime   placeholder, arguments read
-//                       verbatim and dropped (custom: any runtime's widget)
+//   \interactive        placeholder, arguments read verbatim and dropped
 //   \maleficiumtheme, \maleficiumsetup,
 //   \maleficiumreaderstyle, \maleficiumcontents, \maleficiummeasure,
 //   \maleficiumpdflink,
@@ -31,8 +27,8 @@
 // Packages: the .sty loads graphicx, xcolor and keyval, and hyperref when the
 // document has not; this binding does the same, so `\includegraphics` and
 // `\textcolor` keep working in documents that rely on the package to load
-// them. tikz, xkeyval and pgfplotstable (PDF poster drawing and error
-// wording only) are not loaded: a document that draws with tikz must load
+// them. tikz and xkeyval (PDF poster drawing and error wording
+// only) are not loaded: a document that draws with tikz must load
 // it itself.
 
 RequirePackage("keyval");
@@ -54,4 +50,3 @@ DefMacro("\\maleficiumcanonical Semiverbatim", |x| "");
 DefMacro("\\mfwSlash", || "");
 
 DefConstructor("\\interactive [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-folder\"/>");
-DefConstructor("\\interactiveruntime [Semiverbatim] Semiverbatim", "<ltx:text class=\"m-widget m-widget-custom\"/>");

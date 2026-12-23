@@ -107,15 +107,6 @@ fn refs_names_and_reserved_names() {
         assert!(!valid_ref(bad), "{bad}");
     }
     assert_eq!(split_ref("stl-viewer@12"), Some(("stl-viewer", 12)));
-    // The .sty refuses the two kinds no runtime backs; a built-in's name
-    // never reaches its check (it dispatches to the kind's hook).
-    let sty = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
-    assert!(sty.contains("(?:html|custom)"));
-    // The package refuses as option keys exactly the macro's own arguments.
-    assert!(
-        sty.contains(&format!("\\A(?:{})\\Z", MACRO_KEYS.join("|"))),
-        "the .sty's reserved keys are MACRO_KEYS"
-    );
     assert!(valid_role("texture") && !valid_role("primary") && !valid_role("a-b"));
     assert!(!valid_role(&"a".repeat(17)) && valid_role(&"a".repeat(16)));
     assert!(valid_option_key("autorotate") && !valid_option_key("auto-rotate"));

@@ -1,12 +1,6 @@
 use super::*;
 use crate::widgets::WidgetType;
-use regex::Regex;
 use std::collections::BTreeSet;
-
-const READER: &str = include_str!("../../../../embed-runtime/reader/reader.js");
-const STY: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty");
-const RHAI: &str = include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai");
-const VITE: &str = include_str!("../../../../embed-runtime/vite.config.ts");
 
 fn names() -> BTreeSet<String> {
     all().iter().map(|b| b.manifest.name.clone()).collect()
@@ -17,16 +11,6 @@ fn kinds() -> BTreeSet<String> {
     let mut k = names();
     k.extend(["html".to_string(), "custom".to_string()]);
     k
-}
-
-fn capture<'a>(text: &'a str, pattern: &str) -> &'a str {
-    Regex::new(pattern)
-        .unwrap()
-        .captures(text)
-        .unwrap_or_else(|| panic!("no match for {pattern}"))
-        .get(1)
-        .unwrap()
-        .as_str()
 }
 
 #[test]
@@ -53,73 +37,4 @@ fn reserved_names_are_the_registry_html_and_custom() {
         assert!(!crate::runtimes::valid_name(&k), "{k}");
     }
     assert!(crate::runtimes::valid_name("stl-viewer"));
-}
-
-#[test]
-fn every_kind_list_matches_the_registry() {
-    // The reader mounts what a manifest's runtimes lists: no kind list.
-    assert!(
-        !READER.contains("KINDS"),
-        "embed-runtime/reader/reader.js keeps a kind list"
-    );
-
-    let sty: BTreeSet<String> = capture(STY, r"\\A\(\?:([a-z|]+)\)\\Z")
-        .split('|')
-        .map(str::to_string)
-        .collect();
-    // A built-in's name dispatches to its hook before the reserved check.
-    let unbacked: BTreeSet<String> = ["html", "custom"].map(String::from).into();
-    assert_eq!(sty, unbacked, ".sty reserved runtime names");
-
-    let rhai: BTreeSet<String> = Regex::new(r"m-widget m-widget-([a-z]+)")
-        .unwrap()
-        .captures_iter(RHAI)
-        .map(|c| c[1].to_string())
-        .collect();
-    // \interactive, and \interactiveruntime for every runtime.
-    assert_eq!(
-        rhai,
-        ["custom", "folder"].map(String::from).into(),
-        ".sty.rhai widget constructors"
-    );
-
-    // vite finds the runtimes the way build.rs does: by their folders.
-    assert!(
-        !VITE.contains("export const RUNTIMES = ["),
-        "embed-runtime/vite.config.ts keeps a runtime list"
-    );
-}
-
-#[test]
-fn each_macro_passes_through_the_options_its_runtime_declares() {
-    // \mfw@bi@options{<keys>}{<kind>}: every option the runtime.json declares
-    // but the pdf's own (those have keys of their own).
-    let sty: std::collections::BTreeMap<String, BTreeSet<String>> =
-        Regex::new(r"\\mfw@bi@options\{([a-z,]*)\}\{([a-z]+)\}")
-            .unwrap()
-            .captures_iter(STY)
-            .map(|c| {
-                let keys = c[1]
-                    .split(',')
-                    .filter(|k| !k.is_empty())
-                    .map(str::to_string)
-                    .collect();
-                (c[2].to_string(), keys)
-            })
-            .collect();
-    // A kind with a package hook passes its plain options through; one
-    // without goes through \interactiveruntime's custom path, which passes all.
-    assert!(!sty.is_empty(), "no \\mfw@bi@options in the package");
-    for (name, keys) in &sty {
-        let b = by_name(name).unwrap_or_else(|| panic!("hook for {name}, not a built-in"));
-        let want: BTreeSet<String> = b
-            .manifest
-            .options
-            .iter()
-            .flat_map(|o| &o.properties)
-            .filter(|(_, o)| !o.pdf)
-            .map(|(k, _)| k.clone())
-            .collect();
-        assert_eq!(keys, &want, "runtime={name}@1 passes through");
-    }
 }

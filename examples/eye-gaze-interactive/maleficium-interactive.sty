@@ -2,14 +2,14 @@
 % Copyright 2026 Ethan Wilson. Licensed under MIT-0 (MIT No Attribution):
 % see LICENSE in the embed-runtime folder of the Maleficium sources.
 %
-% Each macro typesets the widget's poster at the requested size and records
+% \interactive typesets a widget's poster at the requested size and records
 % the widget in the \jobname.mfw sidecar the compile leaves in the outdir.
 %
 % Posters: poster= names a PDF, PNG or JPEG file of the project. It is the
 % widget in the PDF, and in the reader until the widget runs. Without one, or
 % when the file is missing or in another format, a placeholder box of the
 % same size stands in and the app warns on the widget's line. A box without
-% width= is 4:3. A table typesets its rows, whatever its poster=.
+% width= is 4:3.
 %
 % Usage:
 %   \maleficiumtheme{house}                    % optional; house is default
@@ -20,45 +20,23 @@
 %                                              %   the abstract by default
 %   \maleficiumlanguage{en}                    % optional: the reader page's language tag
 %   \maleficiumcanonical{https://...}          % optional: the reader page's canonical url
-%   \interactiveruntime[runtime=model@1, poster=figures/mesh.png, height=6cm]{models/mesh.glb}
-%   \interactiveruntime[runtime=video@1, poster=figures/clip.png,
-%     remote=https://cdn.example.org/clip.mp4, sha256=<hex>]{media/clip.mp4}
-%   \interactiveruntime[runtime=video@1, poster=figures/clip.png, loop=true, muted=true]{media/clip.mp4}
-%   \interactiveruntime[runtime=video@1, poster=figures/clip.png, at=2.5]{media/clip.mp4}  % starts at 2.5 s
-%   \interactiveruntime[runtime=table@1, pdfrows=10]{data/results.csv}
-%   \interactiveruntime[runtime=table@1, sort={score desc}, columns={name;score}, maxrows=20]{data/results.csv}
-%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf]{charts/ablation.vl.json}
-%   \interactiveruntime[runtime=chart@1, poster=figures/chart.pdf, alt={...},
-%     sources={data=data/a.csv, data=data/b.csv}]{charts/ablation.vl.json}
 %   \interactive[poster=figures/demo.png, height=8cm, alt={...}]{widgets/demo/}  % a folder with an index.html
 %   \interactive[poster=figures/b.png, alt={...}, options={sheet=goap, title={R\&D, 2026}}]{widgets/demo/}
-%   \interactiveruntime[runtime=stl-viewer@1, poster=figures/part.png,
-%     alt={...}, sources={texture=img/steel.png}, color=accent]{models/part.stl}
-%   \interactiveruntime[runtime=lag-readout@1, poster=figures/lag.pdf, alt={...}]{}  % a runtime with no sources
 %
 % Sidecar line (pipe-separated, one per widget):
-%   widget|<id>|<type>|<runtime>|<label>|<figure>|<theme>|<poster>|<sources>|<options>|<alt>
-% sources is role=path,... and options is k=v,...; empty fields are empty.
-% \interactive records the type folder and its folder, as written, in the
-% runtime's place. Its options= is one option, options=<name>=<value>&...,
-% each name and value percent-encoded.
-% A built-in runtime (model@1, video@1, table@1, chart@1) records its name
-% as the type and its own source roles. A custom runtime's widget has type
-% custom, runtime <name>@<major> and its
-% main argument under the reserved role primary (the runtime names the role
-% when the exporter binds it; this package needs no runtime installed). An
-% empty main argument, {}, records no primary: a runtime with no sources.
-% A | in a recorded value is an error; dimensions ride as pt.
+%   widget|<id>|folder|<folder>|<label>|<figure>|<theme>|<poster>||<options>|<alt>
+% The folder is as written, and the options are k=v,...: height=, width= and
+% options=<name>=<value>&..., each name and value percent-encoded. A | in a
+% recorded value is an error; dimensions ride as pt.
 %
 % After each widget line, more about that widget:
 %   size|<id>|<width>|<height>|<linewidth>   the typeset box, and the line it sits in
 %   at|<id>|<line>|<file>                    where its macro ends
 %   noposter|<id>|<missing|format>|<path>    a poster= that cannot be shown, and why
-%   plate|<id>|<#RRGGBB>                     its plate=
 %   float|<id>|<label>|<figure>              its float's \label, when it came later
 %
 % Theme lines (written at the end of the document, see "theme" below):
-%   theme|light|<token>|<value>   every token of the reader and the widgets
+%   theme|light|<token>|<value>   every token of the reader
 %   theme|dark|<token>|<value>    the tokens that change in dark mode
 % The values are CSS (a #rrggbb colour, a font-family list, a length);
 % the exporter and the reader read them from here.
@@ -76,14 +54,6 @@
 % HTML img alt); a widget without one compiles with a warning and an empty
 % alt, as the exporter cannot read caption text back.
 %
-% Runtime options: each built-in runtime also takes the options it
-% declares in runtime.json beyond the keys above, recorded as written for the
-% app to check and type (see \mfw@bi@options). Video: loop= and muted= (true
-% or false) and at= (seconds into the video where the view starts). Table:
-% sort= (a column, then asc or desc), filter=, columns= and format= (lists
-% separated by ;, since a recorded value holds no comma) and maxrows=. Any
-% other key is an error.
-%
 % The float's \caption\label may come before or after the widget (image then
 % caption is the usual order): a widget placed first gets its label and figure
 % number when the \label arrives. Outside any float they stay empty rather
@@ -93,14 +63,12 @@
 \ProvidesPackage{maleficium-interactive}[2026/10/01 Maleficium interactive widgets]
 
 \RequirePackage{keyval}
-% Unknown options name their family (`zoom' undefined in families `mfw'):
-% xkeyval used to arrive with qrcode, which is gone, so it is asked for
-% directly.
+% An unknown option is an error that names it (`zoom' undefined in families
+% `mfwi').
 \RequirePackage{xkeyval}
 \RequirePackage{graphicx}
 \RequirePackage{xcolor}
 \RequirePackage{tikz}
-\RequirePackage{pgfplotstable}
 \RequirePackage{etoolbox}
 \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}
 
@@ -133,30 +101,6 @@
 \newsavebox{\mfw@box}
 
 % -- keys --------------------------------------------------------------------
-\define@key{mfw}{poster}{\def\mfw@poster{#1}}
-\define@key{mfw}{height}{\def\mfw@height{#1}}
-\define@key{mfw}{width}{\def\mfw@width{#1}}
-\define@key{mfw}{id}{\def\mfw@id{#1}}
-\define@key{mfw}{runtime}{\def\mfw@runtime{#1}}
-\define@key{mfw}{pdfrows}{\def\mfw@pdfrows{#1}}
-\define@key{mfw}{remote}{\def\mfw@remote{#1}}
-\define@key{mfw}{sha256}{\def\mfw@sha{#1}}
-\define@key{mfw}{data}{\def\mfw@data{#1}}
-\define@key{mfw}{alt}{\def\mfw@alt{#1}}
-% plate=<hex>: this widget's own backdrop (its poster and its live frame, in
-% both modes) instead of the page colour. Six hex digits.
-\define@key{mfw}{plate}{\def\mfw@wplate{#1}}
-% \interactiveruntime takes its own key family: the keys it shares with the
-% others fill the same macros, and every other key is an author option for the
-% runtime (see \mfw@rt@option).
-\define@key{mfwrt}{runtime}{\def\mfw@runtime{#1}}
-\define@key{mfwrt}{poster}{\def\mfw@poster{#1}}
-\define@key{mfwrt}{alt}{\def\mfw@alt{#1}}
-\define@key{mfwrt}{height}{\def\mfw@height{#1}}
-\define@key{mfwrt}{width}{\def\mfw@width{#1}}
-\define@key{mfwrt}{id}{\def\mfw@id{#1}}
-\define@key{mfwrt}{sources}{\def\mfw@rt@sources{#1}}
-\define@key{mfwrt}{plate}{\def\mfw@wplate{#1}}
 % \interactive takes these keys and no other.
 \define@key{mfwi}{poster}{\def\mfw@poster{#1}}
 \define@key{mfwi}{width}{\def\mfw@width{#1}}
@@ -166,9 +110,7 @@
 \define@key{mfwi}{options}{\mfw@encode{#1}}
 \newcommand{\mfw@resetkeys}{%
   \def\mfw@poster{}\def\mfw@height{6cm}\def\mfw@width{}%
-  \def\mfw@id{}\def\mfw@runtime{}\def\mfw@pdfrows{10}%
-  \def\mfw@remote{}\def\mfw@sha{}\def\mfw@data{}\def\mfw@alt{}%
-  \def\mfw@wplate{}\def\mfw@lostposter{}%
+  \def\mfw@id{}\def\mfw@alt{}\def\mfw@encoded{}\def\mfw@lostposter{}%
 }
 
 % The theme id rides into the sidecar; an unknown id never affects the PDF.
@@ -259,22 +201,10 @@
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\cs_new_protected:Npn \mfw_valid_digits:n #1 {
-  \regex_match:nnTF { \A[0-9]+\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
 \cs_new_protected:Npn \mfw_nobar:n #1 {
   \str_if_in:nnTF {#1} {|}
     { \bool_set_false:N \l_mfw_ok_bool }
     { \bool_set_true:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
-\cs_new_protected:Npn \mfw_match:Nn #1 #2 {
-  \exp_args:NnV \regex_match:nnTF {#2} #1
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
 \str_new:N \l_mfw_work_str
@@ -354,57 +284,6 @@
     {A~value~with~a~comma~goes~in~braces.}
 }
 \cs_generate_variant:Nn \str_set_convert:Nnnn { NV }
-% Custom runtimes: shapes of the ref, a source role and an option key (the
-% app checks the same ones again). The reserved names are html and custom;
-% the app also reserves the built-ins' names. The reserved keys are the
-% macro's own arguments and the sidecar's sources and primary. Each takes the
-% macro holding the text and sets \ifmfw@ok.
-\cs_new_protected:Npn \mfw@rt@isref #1
-  { \mfw_match:Nn #1 { \A[a-z][a-z0-9-]{1,39}@[1-9][0-9]{0,3}\Z } }
-\cs_new_protected:Npn \mfw@rt@isreservedname #1
-  { \mfw_match:Nn #1 { \A(?:html|custom)\Z } }
-% The name of a ref (up to the @) into \mfw@rt@n. Not a delimited macro: the
-% @ in the document is not a letter, as it is here.
-\cs_new_protected:Npn \mfw@rt@setname #1
-  {
-    \tl_set_eq:NN \mfw@rt@n #1
-    \regex_replace_once:nnN { @.*\Z } { } \mfw@rt@n
-  }
-\cs_new_protected:Npn \mfw@rt@iskey #1
-  { \mfw_match:Nn #1 { \A[a-z][a-z0-9]{0,23}\Z } }
-\cs_new_protected:Npn \mfw@rt@isreservedkey #1
-  { \mfw_match:Nn #1
-    { \A(?:runtime|poster|height|width|id|alt|sources|primary|inline|plate)\Z } }
-% A role is a plain word and never the reserved primary.
-\cs_new_protected:Npn \mfw@rt@isrole #1
-  {
-    \mfw_match:Nn #1 { \A[a-z][a-z0-9]{0,15}\Z }
-    \ifmfw@ok
-      \mfw_match:Nn #1 { \Aprimary\Z }
-      \ifmfw@ok \mfw@okfalse \else \mfw@oktrue \fi
-    \fi
-  }
-% Recorded options and sources are split on commas by the app, so no value
-% may hold one (\mfw@ok is true when it does not).
-\cs_new_protected:Npn \mfw@rt@nocomma #1
-  {
-    \tl_if_in:NnTF #1 { , }
-      { \bool_set_false:N \l_mfw_ok_bool }
-      { \bool_set_true:N \l_mfw_ok_bool }
-    \mfw_syncok:
-  }
-% Trim the spaces round a key or a value held in a macro.
-\cs_new_protected:Npn \mfw@rt@trim #1 { \tl_trim_spaces:N #1 }
-% Append ,<key>=<value> (macros \mfw@rt@k and \mfw@rt@v, kept verbatim) to #1.
-\cs_new_protected:Npn \mfw@rt@add #1
-  { \tl_put_right:Nx #1 { , \exp_not:V \mfw@rt@k = \exp_not:V \mfw@rt@v } }
-% Drop the leading comma \mfw@rt@add leaves on a list that started empty.
-\cs_new_protected:Npn \mfw@rt@nolead #1
-  { \regex_replace_once:nnN { \A , } { } #1 }
-% Run \mfw@rt@... item handler #1 on every entry of the comma list in macro #2
-% (spaces round an entry are trimmed, empty entries skipped).
-\cs_new_protected:Npn \mfw@rt@map #1 #2
-  { \exp_args:NV \clist_map_inline:nn #2 { #1 {##1} } }
 % A font family's key for the theme's font table: lowercase letters and
 % digits of the NFSS family (lmr) or the fontspec one (LibertinusSerif(0),
 % LibertinusSerif-Regular.otf(0)), without the instance number, the file
@@ -438,20 +317,13 @@
 \cs_new_protected:Npn \mfw@valid@id { \exp_args:NV \mfw_valid:n \mfw@id }
 \cs_new_protected:Npn \mfw@valid@slug { \exp_args:NV \mfw_valid:n \g_mfw_slug_str }
 \cs_new_protected:Npn \mfw@valid@theme #1 { \mfw_valid_theme:n {#1} }
-% A widget's plate is six hex digits; a reader stylesheet a plain .css path.
-\cs_new_protected:Npn \mfw@valid@hex #1 {
-  \regex_match:nnTF { \A[0-9A-Fa-f]{6}\Z } {#1}
-    { \bool_set_true:N \l_mfw_ok_bool }
-    { \bool_set_false:N \l_mfw_ok_bool }
-  \mfw_syncok:
-}
+% A reader stylesheet is a plain .css path.
 \cs_new_protected:Npn \mfw@valid@css #1 {
   \regex_match:nnTF { \A[A-Za-z0-9._/-]+\.[cC][sS][sS]\Z } {#1}
     { \bool_set_true:N \l_mfw_ok_bool }
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
 }
-\cs_new_protected:Npn \mfw@valid@digits { \exp_args:NV \mfw_valid_digits:n \mfw@pdfrows }
 \cs_new_protected:Npn \mfw@check@nobar #1 { \exp_args:NV \mfw_nobar:n #1 }
 
 % The description as plain text: notes and labels dropped, other commands
@@ -592,22 +464,20 @@
     \global\mfw@sidecar@opentrue
   \fi
 }
-% #1 type, #2 runtime, #3 label, #4 figure, #5 poster, #6 sources, #7 options.
+% #1 the folder, #2 the options.
 % Alt rides separately: it is recorded as plain text for the HTML img alt.
-\newcommand{\mfw@record}[7]{%
+\newcommand{\mfw@record}[2]{%
   \mfw@open@sidecar
   \mfw@safe{\mfw@id}{mfw@s@id}%
-  \mfw@safe{#1}{mfw@s@type}%
-  \mfw@safe{#2}{mfw@s@rt}%
-  \mfw@safe{#3}{mfw@s@label}%
-  \mfw@safe{#4}{mfw@s@fig}%
+  \mfw@safe{#1}{mfw@s@folder}%
+  \mfw@safe{\mfw@floatlabel}{mfw@s@label}%
+  \mfw@safe{\mfw@figno}{mfw@s@fig}%
   \mfw@safe{\mfw@theme}{mfw@s@theme}%
-  \mfw@safe{#5}{mfw@s@poster}%
-  \mfw@safe{#6}{mfw@s@src}%
-  \mfw@safe{#7}{mfw@s@opt}%
+  \mfw@safe{\mfw@poster}{mfw@s@poster}%
+  \mfw@safe{#2}{mfw@s@opt}%
   \mfw@text\mfw@s@alt{\mfw@alt}\mfw@nobar{mfw@s@alt}%
-  \immediate\write\mfw@sidecar{widget|\mfw@s@id|\mfw@s@type|\mfw@s@rt|%
-    \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster|\mfw@s@src|\mfw@s@opt|\mfw@s@alt}%
+  \immediate\write\mfw@sidecar{widget|\mfw@s@id|folder|\mfw@s@folder|%
+    \mfw@s@label|\mfw@s@fig|\mfw@s@theme|\mfw@s@poster||\mfw@s@opt|\mfw@s@alt}%
   % The box as typeset and the line it sits in: the reader keeps the box's
   % shape and gives an author's width= as this fraction of its column.
   \immediate\write\mfw@sidecar{size|\mfw@s@id|\the\wd\mfw@box|%
@@ -627,15 +497,6 @@
   \ifmfw@infloat\ifx\mfw@floatlabel\empty
     \xdef\mfw@pending{\mfw@pending,\mfw@s@id}%
   \fi\fi
-  \ifx\mfw@wplate\empty\else
-    \expandafter\mfw@valid@hex\expandafter{\mfw@wplate}%
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {plate=\mfw@wplate\space is not a colour}%
-        {Give six hex digits, like plate=FFFFFF.}%
-    \fi
-    \immediate\write\mfw@sidecar{plate|\mfw@s@id|\mfw@hash\mfw@wplate}%
-  \fi
 }
 
 % -- theme -------------------------------------------------------------------
@@ -912,7 +773,6 @@
     \end{tikzpicture}}%
 }
 
-% -- runtime options ------------------------------------------------------------
 % \mfw@ifin{<key macro>}{<comma list>}{<yes>}{<no>}
 \newcommand{\mfw@ifin}[4]{%
   \def\mfw@found{0}%
@@ -920,248 +780,19 @@
   \if1\mfw@found #3\else #4\fi
 }
 
-% A built-in macro reads its keys with \setkeys*, which leaves every other key
-% in \XKV@rm. \mfw@bi@options{<declared>}{<type>} records each of those that
-% the type's runtime.json declares (its options without a pdf flag, which have
-% keys above) into \mfw@xopts as ,key=value, as
-% \interactiveruntime records an author option; any other key is an error.
-% The app checks and types the values against the runtime.
-\newcommand{\mfw@bi@options}[2]{%
-  \def\mfw@xopts{}\def\mfw@bi@declared{#1}%
-  \mfw@rt@map\mfw@bi@option\XKV@rm
-}
-\newcommand{\mfw@bi@option}[1]{%
-  \mfw@rt@kv{#1}%
-  \mfw@ifin{\mfw@rt@k}{\mfw@bi@declared}{%
-    \ifmfw@rt@eq
-      \mfw@rt@checkcomma{\mfw@rt@k}%
-      \mfw@rt@add\mfw@xopts
-    \else
-      \PackageError{maleficium-interactive}%
-        {option `\mfw@rt@k' needs a value: write \mfw@rt@k=...}%
-        {An option is written key=value; key= alone uses the runtime's default.}%
-    \fi
-  }{%
-    \PackageError{maleficium-interactive}%
-      {\mfw@type\space widgets take no option `\mfw@rt@k'}%
-      {Remove it, or use an option the \mfw@type\space runtime declares.}%
-  }%
-}
-
-% -- the built-in runtimes ---------------------------------------------------
-% \interactiveruntime hands runtime=<name>@<major> to \mfw@kind@<name> when the
-% package has one: a built-in whose keys mean TeX work (table rows, video
-% fallbacks). Every other runtime takes the generic path; the app checks it.
-\newcommand{\mfw@kind@video}[2][]{%
-  \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \def\mfw@type{video}\ifx\mfw@runtime\empty\def\mfw@runtime{video@1}\fi
-  \mfw@bi@options{at,loop,muted}{video}%
-  \mfw@needposter
-  \IfFileExists{#2}{%
-    \def\mfw@vidsrc{#2}%
-    \ifx\mfw@sha\empty\else\fi
-  }{%
-    \ifx\mfw@remote\empty
-      \PackageError{maleficium-interactive}{File `#2' not found}%
-        {Give remote=... with a sha256=... when no local copy exists.}%
-    \else
-      \PackageWarning{maleficium-interactive}%
-        {File `#2' missing; recording the remote URL only}%
-      \def\mfw@vidsrc{}%
-    \fi
-  }%
-  \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig%
-  \def\mfw@opts{\mfw@dims@opt,remote=\mfw@remote,sha256=\mfw@sha\mfw@xopts}%
-  \mfw@posterbox
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{video=\mfw@vidsrc}{\mfw@opts}%
-  \mfw@emit
-}
-
-% The PDF typesets the rows; poster= is the reader's alone.
-\newcommand{\mfw@kind@table}[2][]{%
-  \mfw@resetkeys\def\XKV@rm{}\setkeys*{mfw}{#1}%
-  \def\mfw@type{table}\ifx\mfw@runtime\empty\def\mfw@runtime{table@1}\fi
-  \mfw@bi@options{sort,filter,columns,format,maxrows}{table}%
-  \mfw@needposter\mfw@needfile{#2}%
-  \ifx\mfw@pdfrows\empty
-    \PackageError{maleficium-interactive}%
-      {pdfrows must be a non-negative integer, not empty}%
-      {Pass pdfrows=10 or similar.}%
-  \else
-    \mfw@valid@digits
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {pdfrows must be a non-negative integer, not `\mfw@pdfrows'}%
-        {Pass pdfrows=10 or similar.}%
-    \fi
-  \fi
-  \mfw@resolve@id
-  \mfw@snap@fig%
-  \sbox{\mfw@box}{\pgfplotstabletypeset[
-    col sep=comma, header=true, string type,
-    skip rows between index={\mfw@pdfrows}{1000000},
-    every head row/.style={before row=\hline, after row=\hline},
-    every last row/.style={after row=\hline}]%
-    {#2}}%
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{data=#2}{pdfrows=\mfw@pdfrows\mfw@xopts}%
-  \mfw@emit
-}
-
+% -- the widget ---------------------------------------------------------------
 % \interactive: a folder of the project whose index.html is the widget. The
 % app checks the folder, so a missing one is an error on the widget's line and
 % the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%
-  \mfw@resetkeys\def\mfw@encoded{}%
+  \mfw@resetkeys
   \mfw@interactivekeys{#1}%
   \mfw@needposter
   \mfw@resolve@id\mfw@sizecanon
   \mfw@snap@fig
   \mfw@posterbox
-  \mfw@record{folder}{#2}{\mfw@floatlabel}{\mfw@figno}{\mfw@poster}{}%
+  \mfw@record{#2}%
     {\mfw@dims@opt\ifx\mfw@encoded\empty\else,options=\mfw@encoded\fi}%
-  \mfw@emit
-}
-
-% \interactiveruntime: a widget run by the runtime named by runtime=
-% <name>@<major>. A built-in goes to its \mfw@kind@<name> above; the rest of
-% this section is a custom runtime's path. The package cannot know the runtime's roles or options
-% (it must compile with none installed), so the main argument is recorded
-% under the reserved role primary and every key that is not the macro's own
-% rides to the app as an option, verbatim. xkeyval's \setkeys* leaves such
-% keys untouched in \XKV@rm, braces and = inside values included. What is
-% checked here needs no runtime: shapes, reserved names, files, commas.
-\newif\ifmfw@rt@eq
-% Split an entry at its first top-level =, into \mfw@rt@k and \mfw@rt@v;
-% \ifmfw@rt@eq tells whether there was one.
-\def\mfw@rt@split#1=#2\@nil{\def\mfw@rt@k{#1}\def\mfw@rt@v{#2}}
-\newcommand{\mfw@rt@kv}[1]{%
-  \in@{=}{#1}%
-  \ifin@
-    \mfw@rt@eqtrue\mfw@rt@split#1\@nil
-  \else
-    \mfw@rt@eqfalse\def\mfw@rt@k{#1}\def\mfw@rt@v{}%
-  \fi
-  \mfw@rt@trim\mfw@rt@k\mfw@rt@trim\mfw@rt@v
-}
-\newcommand{\mfw@rt@checkcomma}[1]{%
-  \mfw@rt@nocomma\mfw@rt@v
-  \ifmfw@ok\else
-    \PackageError{maleficium-interactive}%
-      {character `,' is not allowed in #1}%
-      {Recorded values are split on commas; remove it from the value or path.}%
-  \fi
-}
-\newcommand{\mfw@rt@checkref}{%
-  \ifx\mfw@runtime\empty
-    \PackageError{maleficium-interactive}%
-      {\string\interactiveruntime\space needs runtime=<name>@<major>}%
-      {Pass runtime=stl-viewer@1.}%
-  \else
-    \mfw@rt@isref\mfw@runtime
-    \ifmfw@ok
-      \mfw@rt@setname\mfw@runtime
-      \mfw@rt@isreservedname\mfw@rt@n
-      \ifmfw@ok
-        \PackageError{maleficium-interactive}%
-          {runtime name `\mfw@rt@n' is reserved}%
-          {html and custom are taken; name your runtime otherwise.}%
-      \fi
-    \else
-      \PackageError{maleficium-interactive}%
-        {runtime= `\mfw@runtime' must be <name>@<major>: a lowercase letter,
-          1 to 39 letters, digits or dashes, then @ and a major version 1 to 9999}%
-        {Pass runtime=stl-viewer@1.}%
-    \fi
-  \fi
-}
-% One sources= entry: role=path, the role a plain word and not primary, the
-% file there. A role may repeat (chart data=); the app checks that against
-% the runtime.
-\newcommand{\mfw@rt@source}[1]{%
-  \mfw@rt@kv{#1}%
-  \ifmfw@rt@eq\ifx\mfw@rt@v\empty\mfw@rt@eqfalse\fi\fi
-  \ifmfw@rt@eq
-    \mfw@rt@isrole\mfw@rt@k
-    \ifmfw@ok\else
-      \PackageError{maleficium-interactive}%
-        {source role `\mfw@rt@k' must be a lowercase letter then up to 15
-          letters or digits, and not primary}%
-        {Write sources={texture=img/steel.png, labels=data/labels.csv}.}%
-    \fi
-    \mfw@rt@checkcomma{\mfw@rt@k}%
-    \mfw@needfile{\mfw@rt@v}%
-    \mfw@rt@add\mfw@srcs
-  \else
-    \PackageError{maleficium-interactive}%
-      {sources= entry `#1' must be role=path}%
-      {Write sources={texture=img/steel.png, labels=data/labels.csv}.}%
-  \fi
-}
-% One leftover key: an author option. It needs a value (an empty one means
-% the runtime's default), is a plain word and none of the macro's own
-% arguments.
-\newcommand{\mfw@rt@option}[1]{%
-  \mfw@rt@kv{#1}%
-  \ifmfw@rt@eq
-    \mfw@rt@isreservedkey\mfw@rt@k
-    \ifmfw@ok
-      \PackageError{maleficium-interactive}%
-        {option key `\mfw@rt@k' is an argument of \string\interactiveruntime, not a runtime option}%
-        {Rename the runtime's option.}%
-    \else
-      \mfw@rt@iskey\mfw@rt@k
-      \ifmfw@ok\else
-        \PackageError{maleficium-interactive}%
-          {option key `\mfw@rt@k' must be a lowercase letter then up to 23
-            letters or digits}%
-          {Option keys are the runtime's own names, such as color or autorotate.}%
-      \fi
-    \fi
-    \mfw@rt@checkcomma{\mfw@rt@k}%
-    \mfw@rt@add\mfw@opts
-  \else
-    \PackageError{maleficium-interactive}%
-      {option `\mfw@rt@k' needs a value: write \mfw@rt@k=...}%
-      {An option is written key=value; key= alone uses the runtime's default.}%
-  \fi
-}
-\newcommand{\interactiveruntime}[2][]{%
-  \mfw@resetkeys\def\mfw@rt@sources{}\def\XKV@rm{}%
-  \setkeys*{mfwrt}{#1}%
-  \mfw@rt@setname\mfw@runtime
-  \ifcsname mfw@kind@\mfw@rt@n\endcsname
-    \expandafter\@firstoftwo
-  \else
-    \expandafter\@secondoftwo
-  \fi
-  {\csname mfw@kind@\mfw@rt@n\endcsname[#1]{#2}}%
-  {\mfw@rt@custom{#2}}%
-}
-% An empty main argument is a runtime that takes no sources.
-\newcommand{\mfw@rt@custom}[1]{%
-  \def\mfw@type{custom}%
-  \mfw@rt@checkref
-  \mfw@needposter
-  \def\mfw@rt@v{#1}\mfw@rt@trim\mfw@rt@v
-  \ifx\mfw@rt@v\empty
-    \def\mfw@srcs{}%
-  \else
-    \mfw@needfile{#1}%
-    \mfw@rt@checkcomma{primary}%
-    \def\mfw@srcs{primary=#1}%
-  \fi
-  \mfw@resolve@id\mfw@sizecanon
-  \mfw@snap@fig
-  \mfw@rt@map\mfw@rt@source\mfw@rt@sources
-  \mfw@rt@nolead\mfw@srcs
-  \def\mfw@opts{\mfw@dims@opt}%
-  \mfw@rt@map\mfw@rt@option\XKV@rm
-  \mfw@posterbox
-  \mfw@record{\mfw@type}{\mfw@runtime}{\mfw@floatlabel}{\mfw@figno}%
-    {\mfw@poster}{\mfw@srcs}{\mfw@opts}%
   \mfw@emit
 }
 
