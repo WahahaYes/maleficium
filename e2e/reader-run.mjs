@@ -208,6 +208,18 @@ const overRect = (fig) =>
     const b = figure.querySelector('.frame iframe:not(.m-over)').getBoundingClientRect();
     return [a.x - b.x, a.y - b.y, a.width, a.height];
   });
+// Clicks the middle of `spot` with the mouse. The reader scrolls smoothly: the
+// point is taken once the spot is still.
+const clickOn = async (page, spot) => {
+  await spot.scrollIntoViewIfNeeded();
+  let box = null;
+  await until(async () => {
+    const last = box?.y;
+    box = await spot.boundingBox();
+    return box.y === last;
+  });
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+};
 const isRect = (rect, want) => !!rect && rect.every((v, i) => Math.abs(v - want[i]) < 1);
 
 // What a loaded reader looks like, read from its live DOM.
@@ -610,15 +622,7 @@ await fH.ctx.close();
     await page.locator('figure[data-widget="fig-above"] iframe').elementHandle()
   ).contentFrame();
   const mark = sheet.locator('#mark');
-  await mark.scrollIntoViewIfNeeded();
-  // The reader scrolls smoothly: the point is taken once the widget is still.
-  let box = null;
-  await until(async () => {
-    const last = box?.y;
-    box = await mark.boundingBox();
-    return box.y === last;
-  });
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await clickOn(page, mark);
   const clicked = await until(async () => (await mark.textContent()) === 'A clicked', 5000);
   check('a mouse click on a live widget reaches it', !!clicked, await mark.textContent());
   // The colour the widget drew, and its theme's.
@@ -947,18 +951,36 @@ if (foldersDir) {
     await fig.scrollIntoViewIfNeeded();
     const over = fig.locator('iframe.m-over');
     const gone = () => until(async () => (await over.count()) === 0, 5000);
-    // Opens `url` and says the origin its page gave.
-    const originOf = async (url) => {
-      const state = await open(frames.one, url);
-      if (state !== 'open') return state;
-      return until(() => page.evaluate((from) => window.__origins[from], url), 10_000);
-    };
-    const first = await originOf(PLAYER);
+    // The widget asks on a click, as a play button does.
+    await frames.one.evaluate(
+      (m) => addEventListener('click', () => parent.postMessage(m, '*'), { once: true }),
+      { mfw: 1, type: 'embed-open', url: PLAYER, rect: FULL },
+    );
+    await clickOn(page, frames.one.locator('#mark'));
+    const first = await until(
+      () => page.evaluate((from) => window.__origins[from], PLAYER),
+      10_000,
+    );
     const at = await overRect(fig);
     check(
       `folders ${label}: a page opens over the widget where it asked, with its own origin`,
       first === 'https://player.example' && isRect(at, FULL),
       JSON.stringify([first, at]),
+    );
+    const framed = await page.evaluate(() => {
+      const over = document.querySelector('iframe.m-over');
+      return {
+        focused: !!over && document.activeElement === over,
+        sandbox: over?.getAttribute('sandbox'),
+        referrer: over?.getAttribute('referrerpolicy'),
+      };
+    });
+    check(
+      `folders ${label}: a page opened by a click has the keyboard, its sandbox and its referrer policy`,
+      framed.focused &&
+        framed.sandbox === `${SANDBOX} allow-same-origin allow-presentation` &&
+        framed.referrer === 'strict-origin-when-cross-origin',
+      JSON.stringify(framed),
     );
     const move = (rect) =>
       frames.one.evaluate(
