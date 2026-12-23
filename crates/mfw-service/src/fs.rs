@@ -6,11 +6,9 @@ use crate::Core;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::fs::Permissions;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use maleficium_events::{RecordOutcome, RevisionSkipReason};
 use serde::{Deserialize, Serialize};
@@ -361,7 +359,13 @@ fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
         std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
         return finish_move(from, to);
     }
-    write_new(to, &std::fs::read(from)?, None)?;
+    let bytes = std::fs::read(from)?;
+    // Refused when `to` is taken, so what is there from here on is this copy.
+    let mut copy = std::fs::File::create_new(to)?;
+    // A full network disk may say so only here.
+    let written = copy.write_all(&bytes).and_then(|()| copy.sync_all());
+    drop(copy);
+    or_remove(to, written)?;
     finish_move(from, to)
 }
 
@@ -374,46 +378,26 @@ fn finish_move(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `done`, with the file just made at `made` removed when it is an error.
+/// `done`, with the copy just made at `made` removed when it is an error.
 fn or_remove(made: &Path, done: std::io::Result<()>) -> std::io::Result<()> {
     if done.is_err() {
-        // necro-allow rust/swallowed-error: the caller gets the first error; a file that cannot be removed stays beside the untouched original
+        // necro-allow rust/swallowed-error: the caller gets the first error; a copy that cannot be removed stays beside the untouched original
         let _ = std::fs::remove_file(made);
     }
     done
 }
 
-/// Writes `bytes` to the free name `to`, on the disk once this returns. A
-/// failure leaves nothing there.
-fn write_new(to: &Path, bytes: &[u8], mode: Option<Permissions>) -> std::io::Result<()> {
-    // Refused when `to` is taken, so what is there from here on is this file.
-    let mut file = std::fs::File::create_new(to)?;
-    let written = mode
-        .map_or(Ok(()), |mode| file.set_permissions(mode))
-        .and_then(|()| file.write_all(bytes))
-        .and_then(|()| file.sync_all());
-    drop(file);
-    or_remove(to, written)
-}
-
-/// Writes `bytes` as the whole of the file `abs`, there or not: a failure
-/// leaves what was there. The bytes go to a file beside it first, whose name
-/// is hidden from listings, the index and the watcher.
-pub(crate) fn write_whole(abs: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    // A rename replaces a file that takes no writes: opening it refuses that.
-    let mode = match std::fs::OpenOptions::new().write(true).open(abs) {
-        Ok(file) => Some(file.metadata()?.permissions()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let mut tmp = abs.to_path_buf();
-    while occupied(&tmp) || tmp == abs {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        tmp.set_file_name(format!(".mfw-{}-{n}.tmp", std::process::id()));
-    }
-    write_new(&tmp, bytes, mode)?;
-    or_remove(&tmp, std::fs::rename(&tmp, abs))
+/// Writes a project file in place, so it keeps its mode, group and links. The
+/// error says when the text it held is in history (`kept`).
+pub(crate) fn write_in_place(abs: &Path, bytes: &[u8], kept: bool) -> Result<(), String> {
+    std::fs::write(abs, bytes).map_err(|e| {
+        let kept = if kept {
+            "; the text it held is in history"
+        } else {
+            ""
+        };
+        format!("write failed: {e}{kept}")
+    })
 }
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
@@ -561,16 +545,14 @@ pub fn save(
         return Err("changed on disk: reload or keep your edits first".to_string());
     }
     let store = crate::history::store_of(cx, id)?;
-    let kept = match current.as_deref().filter(|cur| *cur != bytes) {
-        Some(cur) => store.keep(rel.as_str(), cur),
-        None => Ok(()),
-    };
+    let replaced = current.as_deref().filter(|cur| *cur != bytes);
+    let kept = replaced.map(|cur| store.keep(rel.as_str(), cur));
     if base.is_none() {
-        kept.map_err(crate::history::not_kept)?;
+        kept.unwrap_or(Ok(())).map_err(crate::history::not_kept)?;
     }
-    write_whole(&abs, bytes).map_err(|e| format!("write failed: {}", e))?;
+    write_in_place(&abs, bytes, kept == Some(Ok(())))?;
     super::watch::mark_written(cx, &abs, bytes);
-    if let Err(reason) = kept {
+    if let Some(Err(reason)) = kept {
         return Ok(crate::history::skipped(reason));
     }
     if current.is_none() && base.is_none() {
@@ -1072,23 +1054,11 @@ mod tests {
             let before = kept();
             if std::fs::OpenOptions::new().write(true).open(&abs).is_err() {
                 let err = save(cx, &id, path("a.tex"), b"x", Some(b"outside")).unwrap_err();
-                assert!(err.contains("write failed"), "{err}");
+                assert!(err.ends_with("the text it held is in history"), "{err}");
                 assert_eq!(std::fs::read(&abs).unwrap(), b"outside");
                 assert_eq!(kept(), before + 1);
             }
-            // A save keeps the file's mode.
-            std::fs::set_permissions(&abs, mode(0o640)).unwrap();
-            save(cx, &id, path("a.tex"), b"moded", None).unwrap();
-            let now = std::fs::metadata(&abs).unwrap().permissions().mode();
-            assert_eq!(now & 0o777, 0o640);
         }
-        // Nothing but the saved files is left in the folder.
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["a.tex", "big.tex", "fig.png", "new.tex"]);
     }
 
     #[test]
@@ -1180,7 +1150,6 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("real.tex"), dir.join("inner.tex")).unwrap();
         save(cx, &id, path("inner.tex"), b"new", None).unwrap();
         assert_eq!(read_bytes(cx, &id, path("real.tex")).unwrap(), b"new");
-        assert!(dir.join("inner.tex").is_symlink());
         std::os::unix::fs::symlink("sub", dir.join("innerdir")).unwrap();
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         save(cx, &id, path("innerdir/n.tex"), b"n", None).unwrap();

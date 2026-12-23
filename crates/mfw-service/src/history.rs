@@ -10,6 +10,7 @@ use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::replace::{ReplaceSkipped, ReplaceUndone};
@@ -190,6 +191,20 @@ pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
     }
 }
 
+/// Writes a file of the store, whose lock is held, whole or not at all: a blob
+/// cut short would be taken for the content its name says.
+fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    written.map_err(|e| {
+        // necro-allow rust/swallowed-error: the caller gets the first error; the next write of this file replaces what is left
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
 /// One project's history home.
 pub struct Store {
     dir: PathBuf,
@@ -247,7 +262,7 @@ impl Store {
 
     fn write_index(&self, index: &Index) -> Result<(), String> {
         let body = serde_json::to_vec(index).map_err(|e| e.to_string())?;
-        crate::fs::write_whole(&self.index_path(), &body).map_err(|e| e.to_string())
+        write_whole(&self.index_path(), &body)
     }
 
     /// Delete blobs among `touched` that no revision references any more.
@@ -278,7 +293,7 @@ impl Store {
         if !deduped {
             let dir = blob.parent().ok_or("blob path has no parent")?;
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            crate::fs::write_whole(&blob, bytes).map_err(|e| e.to_string())?;
+            write_whole(&blob, bytes)?;
         }
         index.seq += 1;
         let rev = index.seq.to_string();
@@ -434,12 +449,12 @@ impl Store {
 /// the restored bytes.
 pub fn restore_to(store: &Store, rel: &str, rev: &str, abs: &Path) -> Result<Vec<u8>, String> {
     let bytes = store.get(rel, rev).ok_or(UNAVAILABLE)?;
-    match std::fs::read(abs) {
-        Ok(current) => store.keep(rel, &current).map_err(not_kept)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+    let kept = match std::fs::read(abs) {
+        Ok(current) => store.keep(rel, &current).map(|()| true).map_err(not_kept)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(format!("cannot read what the restore would replace: {e}")),
-    }
-    crate::fs::write_whole(abs, &bytes).map_err(|e| format!("write failed: {e}"))?;
+    };
+    crate::fs::write_in_place(abs, &bytes, kept)?;
     Ok(bytes)
 }
 

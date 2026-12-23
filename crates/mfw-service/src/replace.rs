@@ -2,13 +2,15 @@
 //! one history batch. Apply refuses the whole plan when any file it covers
 //! has changed since the preview, takes no writes or would grow past what
 //! history keeps.
-//! Before anything is written, every file's
-//! prior content goes into one history batch, so one undo restores them all.
+//! Before anything is written, every file's prior content goes into one
+//! history batch, so one undo restores them all. A write that fails puts the
+//! files already written back.
 
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use maleficium_events::BatchFile;
@@ -162,10 +164,12 @@ pub fn apply(
         })
         .collect();
     let mut written = Vec::new();
-    for (f, abs) in targets {
-        super::fs::write_whole(&abs, f.after.as_bytes())
-            .map_err(|e| format!("write failed: {}: {}", f.file.rel, e))?;
-        super::watch::mark_written(cx, &abs, f.after.as_bytes());
+    for (i, (f, abs)) in targets.iter().enumerate() {
+        if let Err(e) = std::fs::write(abs, &f.after) {
+            let state = put_back(cx, root_id, &targets[..=i]);
+            return Err(format!("write failed: {}: {e}; {state}", f.file.rel));
+        }
+        super::watch::mark_written(cx, abs, f.after.as_bytes());
         written.push(f.file.rel.clone());
     }
     super::index::touch(cx, root_id, &written)?;
@@ -175,6 +179,33 @@ pub fn apply(
         edits,
         replacements: held.replacements,
     })
+}
+
+/// Gives the files a replace wrote, the last one perhaps in part, the text they
+/// held. Returns what came of it, in words.
+fn put_back(cx: &Core, root_id: &str, targets: &[(&Planned, PathBuf)]) -> String {
+    let mut rels = Vec::new();
+    let mut stuck = Vec::new();
+    for (f, abs) in targets {
+        let before = f.before.as_bytes();
+        let held = std::fs::read(abs).is_ok_and(|now| now == before);
+        if held || std::fs::write(abs, before).is_ok() {
+            super::watch::mark_written(cx, abs, before);
+        } else {
+            stuck.push(f.file.rel.as_str());
+        }
+        rels.push(&f.file.rel);
+    }
+    if let Err(e) = super::index::touch(cx, root_id, &rels) {
+        eprintln!("index for {root_id} missed {} changes: {e}", rels.len());
+    }
+    if stuck.is_empty() {
+        return "nothing replaced".to_string();
+    }
+    format!(
+        "could not put back {}, whose text is in history",
+        stuck.join(", ")
+    )
 }
 
 /// Refuses a plan whose files in `stale` do not hold the text it was made from.
@@ -226,7 +257,6 @@ pub fn undo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn project(cx: &Core, name: &str, files: &[(&str, &str)]) -> (String, PathBuf) {
         let dir = crate::test_scratch::dir(&format!("rp-{}", name));
