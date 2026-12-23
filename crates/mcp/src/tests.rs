@@ -21,7 +21,8 @@ impl Default for Maleficium {
 
 /// A latexml-shaped conversion (see core's reflow/article): the fixed
 /// HTML the document cases convert instead of running the engine.
-const CONVERTED: &str = include_str!("../../core/src/reflow/fixtures/interactive-converted.frag");
+const CONVERTED: &str =
+    include_str!("../../mfw-service/src/reflow/fixtures/interactive-converted.frag");
 
 /// A converter that hands back fixed HTML.
 struct FixedHtml(String);

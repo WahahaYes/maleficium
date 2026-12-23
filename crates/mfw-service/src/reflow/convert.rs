@@ -166,7 +166,7 @@ pub(crate) fn dev_dumps() -> Option<PathBuf> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
     dunce::canonicalize(tree.join("resources").join("dumps")).ok()
 }
 
@@ -327,7 +327,7 @@ mod tests {
     fn a_debug_build_gets_the_dev_dumps_wherever_its_engine_sits() {
         // The dev app's engine is the copy beside target/debug, not the one
         // in src-tauri/binaries: the dumps must not depend on where it is.
-        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
         if tree.join("resources").join("dumps").is_dir() {
             let d = dev_dumps().expect("a debug build passes the dev dumps");
             assert!(d.ends_with("resources/dumps") && d.is_dir());

@@ -1,7 +1,7 @@
 // file-history.ts — file-op undo (separate from text undo).
 //
 // 50-entry memory stack of path references only, never file bytes.
-// Trash entry naming lives in core (`trash_name` in src-tauri/core/src/fs.rs),
+// Trash entry naming lives in core (`trash_name` in crates/mfw-service/src/fs.rs),
 // shared with the MCP server; this stack only remembers where entries went.
 
 export interface FileHistoryEntry {

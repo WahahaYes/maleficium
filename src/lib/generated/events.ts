@@ -1,4 +1,4 @@
-// Generated from src-tauri/events (maleficium-events). Do not edit:
+// Generated from crates/events (maleficium-events). Do not edit:
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 

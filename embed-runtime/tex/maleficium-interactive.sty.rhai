@@ -3,7 +3,7 @@
 // maleficium-interactive.sty). It replaces raw loading of the .sty, which
 // needs expl3 and writes PDF specials and a sidecar that mean nothing in HTML.
 //
-// Placeholder contract (the reader joins on it; see core/src/reflow/join.rs):
+// Placeholder contract (the reader joins on it; see crates/mfw-service/src/reflow/join.rs):
 // \interactive emits exactly one empty inline element
 //
 //     <span class="ltx_text m-widget"></span>

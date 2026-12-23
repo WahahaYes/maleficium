@@ -1,4 +1,4 @@
-// Generated from src-tauri/core (maleficium-core). Do not edit:
+// Generated from crates/mfw-service (maleficium-core). Do not edit:
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 

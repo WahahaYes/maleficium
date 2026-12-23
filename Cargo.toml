@@ -4,22 +4,22 @@
 resolver = "3"
 members = [
     "src-tauri",
-    "src-tauri/cli",
-    "src-tauri/core",
-    "src-tauri/mcp",
-    "src-tauri/structure",
-    "src-tauri/events",
-    "src-tauri/index",
+    "crates/mfw-cli",
+    "crates/mfw-service",
+    "crates/mcp",
+    "crates/mfw-structure",
+    "crates/events",
+    "crates/index",
 ]
 # The app (src-tauri) needs Tauri, WebKit and the engine sidecar: build it
 # with -p maleficium or --workspace.
 default-members = [
-    "src-tauri/cli",
-    "src-tauri/core",
-    "src-tauri/mcp",
-    "src-tauri/structure",
-    "src-tauri/events",
-    "src-tauri/index",
+    "crates/mfw-cli",
+    "crates/mfw-service",
+    "crates/mcp",
+    "crates/mfw-structure",
+    "crates/events",
+    "crates/index",
 ]
 
 # The app version; the MCP server reports it too.

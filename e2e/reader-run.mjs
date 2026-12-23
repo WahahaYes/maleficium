@@ -417,7 +417,10 @@ async function reader(label, url, expectCsp, requests = null) {
   return { ctx, page, s };
 }
 
-const fold = readFileSync(new URL('../src-tauri/core/src/bundle/fold.rs', import.meta.url), 'utf8');
+const fold = readFileSync(
+  new URL('../crates/mfw-service/src/bundle/fold.rs', import.meta.url),
+  'utf8',
+);
 const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
 const FOLDER_CSP = constant('FOLDER_READER_POLICY');
 

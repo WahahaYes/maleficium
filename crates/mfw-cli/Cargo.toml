@@ -16,7 +16,7 @@ name = "maleficium-cli"
 path = "src/bin/maleficium-cli.rs"
 
 [dependencies]
-maleficium-core = { path = "../core" }
+maleficium-core = { path = "../mfw-service" }
 maleficium-events = { path = "../events" }
 maleficium-mcp = { path = "../mcp" }
 anyhow = "1.0.104"

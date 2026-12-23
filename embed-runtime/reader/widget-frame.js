@@ -1,6 +1,6 @@
 // The first script of every widget document: the guard, the theme, the
 // height and the blocked address. See WIDGET_FRAME in
-// src-tauri/core/src/bundle/fold.rs for what each is for.
+// crates/mfw-service/src/bundle/fold.rs for what each is for.
 (function () {
   if (self.origin !== 'null') {
     try {

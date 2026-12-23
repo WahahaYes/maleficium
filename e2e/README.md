@@ -10,7 +10,7 @@ Each script's header comment or docstring says what it proves, what it needs, an
 
 Most harnesses drive `maleficium-cli --mcp` over stdio and build it first. Those that compile through the engine need `make fetch-engine` to have run.
 
-`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`src-tauri/core/tests/papers.rs`, bundles in `target/papers-bundles/`), runs `reader-run.mjs` over them, and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's pages (`fixtures/playground/`), then `papers-run.py --brief`. Beside each paper's two exports it writes `article.html`, the page the app's Article tab loads.
+`make test-papers` compiles, checks and exports the papers of `fixtures/interactive/` through the engine (`crates/mfw-service/tests/papers.rs`, bundles in `target/papers-bundles/`), runs `reader-run.mjs` over them, and `article-run.mjs` and `article-frame-run.mjs` over the playground paper's pages (`fixtures/playground/`), then `papers-run.py --brief`. Beside each paper's two exports it writes `article.html`, the page the app's Article tab loads.
 
 ## Display
 
