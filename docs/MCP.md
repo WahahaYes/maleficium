@@ -107,7 +107,7 @@ maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [-
 **Exit codes:**
 
 - `0` — success
-- `1` — compile failure (the log's last 15 lines, notes left out, on stderr)
+- `1` — any other failure, with the reason on stderr: a missing project folder or main file, a failed compile (the log's last 15 lines, notes left out), or a refused export
 - `2` — usage error
 - `3` — `--deny-warnings` set and warnings were produced
 
