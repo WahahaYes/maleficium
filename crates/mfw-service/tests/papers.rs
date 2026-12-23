@@ -97,7 +97,13 @@ fig-wave widgets/wave fig:wave
 fig-pair-a widgets/bridge fig:pair-a
 fig-pair-b widgets/bridge fig:pair-b
 demo-bare widgets/demo -
-demo-inline widgets/demo -";
+demo-inline widgets/demo -
+fig-chart widgets/chart fig:chart
+fig-plotly widgets/plotly fig:plotly
+fig-model widgets/model fig:model
+fig-table widgets/table fig:table
+fig-video widgets/video fig:video
+fig-youtube widgets/youtube fig:youtube";
 
 const MAIN_IDS: &str = "fig-above fig-below fig-no-alt fig-demo";
 const UNFLOATED: &str = "fig-no-alt fig-demo";
@@ -544,12 +550,17 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     }
 }
 
-/// The playground paper (e2e/fixtures/playground): it compiles clean with
+/// The playground paper (e2e/fixtures/playground, with the folders of
+/// examples/widgets beside its own): it compiles clean with
 /// its bibliography, its sidecar, pdf and widget list say what the paper
 /// does, and its single-file export and Article tab page go to `dir` for
 /// article-run.mjs and article-frame-run.mjs.
 fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     walk(&repo().join("e2e/fixtures/playground"), Some(root));
+    walk(
+        &repo().join("examples/widgets"),
+        Some(&root.join("widgets")),
+    );
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
     maleficium_core::grant_root(cx, "pg", &root.to_string_lossy()).unwrap();

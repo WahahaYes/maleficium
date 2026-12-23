@@ -5,6 +5,7 @@ src-tauri/engine/target
 src-tauri/gen
 src-tauri/binaries
 e2e/fixtures/simple/figs
+examples/widgets/*/vendor
 public/*.svg
 src/assets/*.svg
 src/assets/themes/**/*.jsonc

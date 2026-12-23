@@ -77,6 +77,21 @@ The poster fixtures under e2e/fixtures/interactive/figures/ (hand-written
 shapes and a frame of ffmpeg's test pattern, e2e/fixtures/gen-media.py) are
 original to Maleficium and dedicated to the public domain under CC0 1.0.
 
+The widget folders under examples/widgets/ are for authors to copy. Each
+README.md names the source of its files, and each vendor/ folder holds the
+licence of its libraries:
+
+- Vega 6.4.3, Vega-Lite 6.5.0 and Vega-Embed 8.0.0, Copyright (c) University
+  of Washington Interactive Data Lab, under the BSD 3-Clause licence.
+- plotly.js 4.4.0 (basic build), Copyright (c) Plotly Technologies
+  Inc., under the MIT licence.
+- three.js 0.188.0, Copyright (c) 2010-2026 three.js authors, under the MIT
+  licence.
+
+Their data and media are in the public domain, dedicated to it under CC0 1.0,
+or free US government data. The folders' own code is licensed under MIT No
+Attribution (MIT-0); see each folder's LICENSE.
+
 This product bundles pdf.js (pdfjs-dist), Copyright Mozilla Foundation and
 contributors, under the Apache License 2.0.
 

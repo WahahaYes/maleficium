@@ -17,7 +17,8 @@ export function launch(usage, required) {
     console.error(`usage: node ${usage} [--browser chromium|firefox|webkit]`);
     process.exit(2);
   }
-  return engines[engineName].launch();
+  // Firefox refuses WebGL on a display with no graphics card, such as Xvfb.
+  return engines[engineName].launch({ firefoxUserPrefs: { 'webgl.force-enabled': true } });
 }
 
 let failed = 0;

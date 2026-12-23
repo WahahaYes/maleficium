@@ -18,9 +18,9 @@ repos:
         exclude: *verbatim
       - id: check-added-large-files
         args: ['--maxkb=512']
-        # Fetched engine sidecars, vendored fixtures, example figures,
-        # binary media and self-contained html stay out of the size check.
-        exclude: '(?i)^(src-tauri/binaries/|e2e/fixtures/vendored/|examples/[^/]+/figures/)|\.(png|jpe?g|webp|avif|svg|gif|html)$'
+        # Fetched engine sidecars, vendored fixtures and libraries, example
+        # figures, binary media and self-contained html stay out of the size check.
+        exclude: '(?i)^(src-tauri/binaries/|e2e/fixtures/vendored/|examples/[^/]+/figures/|examples/widgets/[^/]+/vendor/)|\.(png|jpe?g|webp|avif|svg|gif|html)$'
       - id: mixed-line-ending
         args: ['--fix=lf']
         exclude: ^src-tauri/binaries/

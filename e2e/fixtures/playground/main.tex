@@ -102,6 +102,84 @@ no label and no figure number either.
   alt={The HTML demo outside any float}]{widgets/demo/}
 \end{center}
 
+\section{Example folders}\label{sec:examples}
+The six widgets of this section are the folders of \texttt{examples/widgets},
+which an author copies into a paper and changes. Each has a README that says
+what to change.
+
+\subsection{A chart}
+Figure~\ref{fig:chart} plots the Palmer penguins~\cite{horst2020penguins} with
+Vega-Lite. A species can be faded, and the vertical axis changed.
+\begin{figure}[ht]
+\centering
+\interactive[poster=figures/chart.png, width=\linewidth, height=0.582\linewidth, id=fig-chart,
+  alt={Scatter plot of penguins: body mass grows with flipper length, and Gentoo
+  penguins are the largest}]{widgets/chart/}
+\caption{Size of 342 penguins of three species. Longer flippers go with a
+heavier body.}
+\label{fig:chart}
+\end{figure}
+
+\subsection{A long series}
+Figure~\ref{fig:plotly} draws carbon dioxide measured at Mauna
+Loa~\cite{noaa2026co2} with Plotly, to zoom into.
+\begin{figure}[ht]
+\centering
+\interactive[poster=figures/plotly.png, width=\linewidth, height=0.582\linewidth, id=fig-plotly,
+  alt={Line chart of carbon dioxide in air from 1958 to 2026: it rises from 315 to
+  430 parts per million, with a yearly cycle}]{widgets/plotly/}
+\caption{Carbon dioxide in air at Mauna Loa, by month since March 1958.
+Measurements from December 2022 to 4 July 2023 are from Maunakea.}
+\label{fig:plotly}
+\end{figure}
+
+\subsection{A 3D model}
+Figure~\ref{fig:model} shows a glTF model with three.js, to turn by hand.
+\begin{figure}[ht]
+\centering
+\interactive[poster=figures/model.png, width=\linewidth, height=0.594\linewidth, id=fig-model,
+  alt={Ball-and-stick model of a caffeine molecule: two joined rings of carbon and
+  nitrogen with three methyl groups}]{widgets/model/}
+\caption{Caffeine, from its computed structure in PubChem.}
+\label{fig:model}
+\end{figure}
+
+\subsection{A table}
+Figure~\ref{fig:table} reads a CSV file into a table that sorts and filters.
+\begin{figure}[ht]
+\centering
+\interactive[poster=figures/table.png, width=\linewidth, height=0.59\linewidth, id=fig-table,
+  alt={Table of the planets and Pluto with their mass, diameter, gravity, day
+  and number of moons}]{widgets/table/}
+\caption{The planets and Pluto, from NASA's Planetary Fact Sheet.}
+\label{fig:table}
+\end{figure}
+
+\subsection{A video file}
+Figure~\ref{fig:video} plays a video of the project, with buttons for its
+moments.
+\begin{figure}[ht]
+\centering
+\interactive[poster=widgets/video/spots.jpg, width=\linewidth, height=0.5625\linewidth, id=fig-video,
+  alt={A simulation in which seven bright spots divide again and again until they
+  fill the plane}]{widgets/video/}
+\caption{Spots of a Gray-Scott reaction grow and divide until they fill the
+plane.}
+\label{fig:video}
+\end{figure}
+
+\subsection{A YouTube video}
+Figure~\ref{fig:youtube} shows a thumbnail, and the player when a reader
+presses play.
+\begin{figure}[ht]
+\centering
+\interactive[poster=widgets/youtube/thumbnail.jpg, width=\linewidth, height=0.5625\linewidth, id=fig-youtube,
+  alt={White streamlines of ocean currents around North America, on a globe}]{widgets/youtube/}
+\caption{\emph{Perpetual Ocean}: surface currents of the ocean, by NASA
+Goddard.}
+\label{fig:youtube}
+\end{figure}
+
 \section{Plain floats}
 Not every figure is interactive. Figure~\ref{fig:plain} has a caption;
 the one after it has none.
