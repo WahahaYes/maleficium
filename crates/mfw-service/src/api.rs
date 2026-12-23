@@ -211,8 +211,8 @@ params! {
     TemplateCreateParams {
         /// A template's id.
         template: String,
-        /// The absolute folder the project goes in; the welcome project has
-        /// its own and takes none.
+        /// The absolute folder the project goes in. Required, except for
+        /// `welcome`, which without one goes in the app's data folder.
         parent: Option<String>,
         /// The project's folder name: the template's id when absent.
         name: Option<String>,

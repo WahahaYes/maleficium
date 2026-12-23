@@ -185,8 +185,10 @@ job: string,
  */
 mainRel: string, joined: boolean, 
 /**
- * The prechecks' findings, which inform and never block; an export has
- * none.
+ * The prechecks' findings, which inform and never block. None does not
+ * mean nothing is missing: packages are checked only once a compile has
+ * cached the package list, and a failed check reports nothing. An export
+ * has none.
  */
 prechecks: Array<Finding>, 
 /**
@@ -493,8 +495,8 @@ export type TemplateCreateParams = {
  */
 template: string, 
 /**
- * The absolute folder the project goes in; the welcome project has
- * its own and takes none.
+ * The absolute folder the project goes in. Required, except for
+ * `welcome`, which without one goes in the app's data folder.
  */
 parent: string | null, 
 /**

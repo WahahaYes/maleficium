@@ -202,8 +202,10 @@ pub struct JobStarted {
     #[ts(as = "String")]
     pub main_rel: Utf8UnixPathBuf,
     pub joined: bool,
-    /// The prechecks' findings, which inform and never block; an export has
-    /// none.
+    /// The prechecks' findings, which inform and never block. None does not
+    /// mean nothing is missing: packages are checked only once a compile has
+    /// cached the package list, and a failed check reports nothing. An export
+    /// has none.
     pub prechecks: Vec<Finding>,
     /// Files whose open buffers differ from the disk the job reads. Buffers
     /// are not compared, so none is named.
