@@ -726,12 +726,6 @@ fn check_destination(root: &Path, dest: &str, profile: BundleProfile) -> Result<
 fn check_replaceable(out: &Path, profile: BundleProfile) -> Result<(), String> {
     match std::fs::symlink_metadata(out) {
         Err(_) => {}
-        Ok(m) if m.file_type().is_symlink() => {
-            return Err(format!(
-                "export destination is a symlink: {}",
-                out.display()
-            ));
-        }
         Ok(m) => match profile {
             BundleProfile::SingleFile => {
                 if m.is_dir() {
