@@ -6,6 +6,7 @@ use crate::Core;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -279,43 +280,31 @@ fn unescape_component(s: &str) -> Option<String> {
 }
 
 /// `<base>__<c1>__<c2>...__<ms>`, every component escaped.
-fn trash_name(rel: &str) -> String {
-    let base = rel.rsplit('/').next().unwrap_or(rel);
-    let stamp = crate::eventlog::now_ms();
-    let flat_rel: Vec<String> = rel.split('/').map(escape_component).collect();
-    format!(
-        "{}__{}__{}",
-        escape_component(base),
-        flat_rel.join("__"),
-        stamp
-    )
+fn trash_name(rel: &str, stamp: u64) -> String {
+    let comps: Vec<String> = rel.split('/').map(escape_component).collect();
+    let base = comps.last().map_or("", String::as_str);
+    format!("{base}__{}__{stamp}", comps.join("__"))
 }
 
-fn split_trash_name(name: &str) -> Option<(String, String)> {
+/// The project-relative path a trash entry's name holds, read by the name
+/// rules of the running OS (`windows`).
+fn split_trash_name(name: &str, windows: bool) -> Option<String> {
     let parts: Vec<&str> = name.split("__").collect();
-    if parts.len() < 3 {
+    let [base, comps @ .., stamp] = parts.as_slice() else {
         return None;
-    }
-    let stamp = parts[parts.len() - 1];
-    if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let base = unescape_component(parts[0])?;
-    let comps = parts[1..parts.len() - 1]
-        .iter()
-        .map(|c| unescape_component(c))
-        .collect::<Option<Vec<String>>>()?;
-    if comps.last() != Some(&base) {
-        return None;
-    }
-    let rel = comps.join("/");
-    if !crate::guard::is_bare_filename(&base)
-        || comps.iter().any(|c| c.is_empty())
-        || rel.contains('\0')
+    };
+    if stamp.is_empty() || !stamp.bytes().all(|b| b.is_ascii_digit()) || comps.last() != Some(base)
     {
         return None;
     }
-    Some((base, rel))
+    let comps: Vec<String> = comps
+        .iter()
+        .map(|c| unescape_component(c))
+        .collect::<Option<_>>()?;
+    let bad =
+        |c: &String| c.is_empty() || c.contains(['/', '\0']) || check_spelling(c, windows).is_err();
+    let named = comps.last().is_some_and(|c| c != "." && c != "..");
+    (named && !comps.iter().any(bad)).then(|| comps.join("/"))
 }
 
 /// Move a project file to the app-local trash home, a link as the link itself.
@@ -339,7 +328,12 @@ pub fn trash_file(
     let root = session_root(cx, id)?;
     let home = trash_home(cx.dirs(), &root);
     std::fs::create_dir_all(&home).map_err(|e| format!("trash home unreachable: {}", e))?;
-    let token = trash_name(rel_to(&root, &abs)?.as_str());
+    let own_rel = rel_to(&root, &abs)?;
+    // The stamp only has to be free: two deletes can share a millisecond.
+    let token = (crate::eventlog::now_ms()..)
+        .map(|stamp| trash_name(own_rel.as_str(), stamp))
+        .find(|token| !occupied(&home.join(token)))
+        .ok_or("no free name in the trash")?;
     move_file(&abs, &home.join(&token), "trash copy")?;
     super::watch::mark_removed(cx, &abs);
     Ok(token)
@@ -348,22 +342,40 @@ pub fn trash_file(
 /// Moves `from` to `to`, by copy and delete when a rename cannot (another
 /// volume), a link always as a link; `what` names the step in an error.
 fn move_file(from: &Path, to: &Path, what: &str) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{what} failed: {e}");
     match std::fs::rename(from, to) {
-        Ok(()) => return Ok(()),
+        Ok(()) => Ok(()),
         // Making a link again takes a privilege on Windows.
-        Err(e) if cfg!(windows) && from.is_symlink() => return Err(fail(e)),
-        Err(_) => {}
+        Err(e) if cfg!(windows) && from.is_symlink() => Err(e),
+        Err(_) => copy_then_remove(from, to),
     }
+    .map_err(|e| format!("{what} failed: {e}"))
+}
+
+/// Copies `from` to the free name `to`, then removes it. A step that fails
+/// leaves `from` alone and nothing at `to`.
+fn copy_then_remove(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     if from.is_symlink() {
-        let target = std::fs::read_link(from).map_err(fail)?;
-        std::os::unix::fs::symlink(target, to).map_err(fail)?;
-        return std::fs::remove_file(from).map_err(fail);
+        std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
+        return finish_move(from, to, Ok(()));
     }
-    let bytes = std::fs::read(from).map_err(fail)?;
-    std::fs::write(to, &bytes).map_err(fail)?;
-    std::fs::remove_file(from).map_err(fail)
+    let bytes = std::fs::read(from)?;
+    // Refused when `to` is taken, so what is there from here on is this copy.
+    let mut copy = std::fs::File::create_new(to)?;
+    let written = copy.write_all(&bytes);
+    drop(copy);
+    finish_move(from, to, written)
+}
+
+/// Removes `from` once its copy at `to` is `written`, or that copy when either
+/// step failed.
+fn finish_move(from: &Path, to: &Path, written: std::io::Result<()>) -> std::io::Result<()> {
+    let moved = written.and_then(|()| std::fs::remove_file(from));
+    if moved.is_err() {
+        // necro-allow rust/swallowed-error: the caller gets the first error; a copy that cannot be removed stays beside the untouched original
+        let _ = std::fs::remove_file(to);
+    }
+    moved
 }
 
 /// Create the missing folders of `rel` under `root`, one at a time, so none
@@ -390,7 +402,7 @@ fn create_dirs_inside(root: &Path, rel: &Path) -> Result<(), String> {
 /// is returned. Refused while something else is there.
 pub fn undo_trash(cx: &Core, id: &str, token: &str) -> Result<String, String> {
     let root = session_root(cx, id)?;
-    let (_base, rel) = split_trash_name(token)
+    let rel = split_trash_name(token, cfg!(windows))
         .filter(|_| Path::new(token).file_name().is_some_and(|n| n == token))
         .ok_or_else(|| format!("not a trash token: {token}"))?;
     let src = trash_home(cx.dirs(), &root).join(token);
@@ -752,6 +764,43 @@ mod tests {
         std::fs::remove_file(dir.join(rel)).unwrap();
         undo_trash(cx, &id, &token).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        // Deletes of one path in quick succession keep every copy.
+        let tokens: Vec<String> = (0..50)
+            .map(|n| {
+                std::fs::write(dir.join(rel), n.to_string()).unwrap();
+                trash_file(cx, &id, path(rel), Some(path(rel))).unwrap()
+            })
+            .collect();
+        for (n, token) in tokens.iter().enumerate() {
+            undo_trash(cx, &id, token).unwrap();
+            let back = std::fs::read_to_string(dir.join(rel)).unwrap();
+            assert_eq!(back, n.to_string());
+            std::fs::remove_file(dir.join(rel)).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            // A `\` is part of a name here, and that name comes back too.
+            for rel in ["a\\b.tex", "a\\", "c\\d/f.tex"] {
+                std::fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(rel), "slash").unwrap();
+                let token = trash_file(cx, &id, path(rel), Some(path(rel))).unwrap();
+                undo_trash(cx, &id, &token).unwrap();
+                assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "slash");
+            }
+            // A file that cannot leave its folder leaves no copy in the trash.
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |m| std::fs::set_permissions(&dir, PermissionsExt::from_mode(m)).unwrap();
+            std::fs::write(dir.join("kept.tex"), "kept").unwrap();
+            mode(0o500);
+            let refused = trash_file(cx, &id, path("kept.tex"), Some(path("kept.tex")));
+            mode(0o700);
+            // Root moves it anyway.
+            if refused.is_err() {
+                assert!(dir.join("kept.tex").exists());
+                let trash = trash_home(cx.dirs(), &dir);
+                assert_eq!(std::fs::read_dir(trash).unwrap().count(), 0);
+            }
+        }
     }
 
     /// A data dir reached through a link (one moved to another disk), and
@@ -802,34 +851,45 @@ mod tests {
             "%5F.tex",
             "sub/a.tex",
         ] {
-            let base = rel.rsplit('/').next().unwrap();
-            let name = trash_name(rel);
-            let (b, r) = split_trash_name(&name).unwrap();
-            assert_eq!((b.as_str(), r.as_str()), (base, rel), "{}", name);
+            let name = trash_name(rel, 1234);
+            assert_eq!(
+                split_trash_name(&name, true).as_deref(),
+                Some(rel),
+                "{name}"
+            );
         }
         // Plain names keep the pre-escaping format, so old entries still decode.
-        let plain = trash_name("sub/a.tex");
-        assert!(plain.starts_with("a.tex__sub__a.tex__"));
+        let plain = trash_name("sub/a.tex", 1234);
+        assert_eq!(plain, "a.tex__sub__a.tex__1234");
         // The escaped literal below pins the wire format core undo reads.
         assert_eq!(
-            split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234"),
-            Some((
-                "my__notes.tex".to_string(),
-                "a__b/my__notes.tex".to_string()
-            ))
+            split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234", true),
+            Some("a__b/my__notes.tex".to_string())
         );
     }
 
     #[test]
     fn split_trash_name_rejects_malformed() {
-        assert!(split_trash_name("a.tex__a.tex__12x").is_none());
-        assert!(split_trash_name("a.tex__a.tex__").is_none());
-        assert!(split_trash_name("a%41.tex__a%41.tex__1").is_none());
-        assert!(split_trash_name("a%.tex__a%.tex__1").is_none());
-        assert!(split_trash_name("a___b.tex__a___b.tex__1").is_none());
-        assert!(split_trash_name("a.tex__b.tex__1").is_none());
-        assert!(split_trash_name("a.tex__1").is_none());
-        assert!(split_trash_name("b.tex__a____b.tex__1").is_none());
+        for bad in [
+            "a.tex__a.tex__12x",
+            "a.tex__a.tex__",
+            "a%41.tex__a%41.tex__1",
+            "a%.tex__a%.tex__1",
+            "a___b.tex__a___b.tex__1",
+            "a.tex__b.tex__1",
+            "a.tex__1",
+            "b.tex__a____b.tex__1",
+            "..__a__..__1",
+        ] {
+            assert!(split_trash_name(bad, false).is_none(), "{bad}");
+            assert!(split_trash_name(bad, true).is_none(), "{bad}");
+        }
+        // A `\\` and a `:` are part of a name, but on Windows lead elsewhere.
+        for name in ["..\\a.tex", "C:a.tex"] {
+            let token = trash_name(name, 1);
+            assert_eq!(split_trash_name(&token, false).as_deref(), Some(name));
+            assert!(split_trash_name(&token, true).is_none(), "{name}");
+        }
     }
 
     #[test]
