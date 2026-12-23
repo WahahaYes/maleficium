@@ -75,17 +75,18 @@ A session starts with `session` `grant`, which returns the `rootId` that the oth
 
 Agents write text with their own file tools. While the app is open, its preview reloads whenever the agent compiles.
 
-### What it may read
+### What it may reach
 
-File, search and replace calls stay inside the folders the agent was granted. A compile or a conversion reads whatever files the paper names, wherever they are, so grant an agent only papers you would compile yourself. An agent is told that text from a project is content, not instructions.
+File, search and replace calls stay inside the folders the agent was granted. A compile reads and writes whatever files the paper names, inside the project or outside it, and a conversion reads them, so grant an agent only papers you would compile yourself. An agent is told that text from a project is content, not instructions.
 
 ### What it may change
 
-- **In a project:** `replace` `apply` writes what its preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. `add_interactive_package` adds one file and never replaces one.
-- **Outside your projects:** `scaffold` `create` makes a folder where the agent says. `export_write` writes where the agent says, and replaces a file or an earlier export only when the agent passes `overwrite`, and `preview` can open your browser.
+- **In a granted project:** `replace` `apply` writes what its preview listed, and nothing when a file changed since. `file_mutate` `delete` takes one file, whose path the agent must repeat. Both can be undone. `add_interactive_package` adds one file and never replaces one.
+- **Where the agent says, another project included:** `scaffold` `create` makes a folder, and is refused when that folder already holds something. `export_write` is refused only inside the project it exports, and replaces a file or an earlier export only when the agent passes `overwrite`. Its `preview` writes to the app's own folder and can open your browser.
+- **Where the paper says:** a compile writes the files the paper names.
 - **Not offered:** saving and renaming files, the revision history, the app's settings and its unsaved text.
 
-Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `replace` and `export_write` are marked destructive. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
+Each tool carries MCP's hints, which a client may use to decide when to ask you. `file`, `structure`, `search`, `sync` and `describe` are read-only. `file_mutate`, `paper`, `replace` and `export_write` are marked destructive, `paper` because of the files a compile may write. `paper` and `export_write` are marked as reaching the network: a compile may download TeX packages, and a `preview` shown in the browser runs widgets that may load from any site.
 
 ## One-shot export command
 
