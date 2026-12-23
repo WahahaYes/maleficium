@@ -226,13 +226,15 @@ fn start_with_mode(cx: &Core, root_id: &str, mode: Mode) -> Result<(), String> {
     };
     // Build on this thread: a construction failure (fd exhaustion for
     // inotify) reports to the caller instead of dying silently inside one.
+    // A link may lead out of the project: only its own changes count.
+    let config = Config::default().with_follow_symlinks(false);
     let mut watcher: Box<dyn notify::Watcher + Send> = match mode {
         Mode::Recommended => Box::new(
-            RecommendedWatcher::new(tx, Config::default())
+            RecommendedWatcher::new(tx, config)
                 .map_err(|e| format!("watch failed for {}: {}", root.display(), e))?,
         ),
         Mode::Poll(interval) => Box::new(
-            PollWatcher::new(tx, Config::default().with_poll_interval(interval))
+            PollWatcher::new(tx, config.with_poll_interval(interval))
                 .map_err(|e| format!("watch failed for {}: {}", root.display(), e))?,
         ),
     };
@@ -530,13 +532,20 @@ mod tests {
     }
 
     #[test]
-    fn watcher_never_queues_hidden_paths() {
+    fn watcher_never_queues_hidden_or_outside_paths() {
         let cx = &Core::default();
         let (id, dir) = grant_tmp(cx, "hidden");
+        #[cfg(unix)]
+        let (_, outside) = grant_tmp(cx, "hidden-outside");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
         start_with_mode(cx, &id, Mode::Recommended).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         std::fs::create_dir_all(dir.join(".cache/sub")).unwrap();
         std::fs::write(dir.join(".cache/sub/a.png"), "png").unwrap();
+        // Nor one behind a link out of the project.
+        #[cfg(unix)]
+        std::fs::write(outside.join("private.tex"), "x").unwrap();
         std::fs::write(dir.join("seen.tex"), "x").unwrap();
         let mut got = Vec::new();
         for _ in 0..25 {
@@ -548,8 +557,8 @@ mod tests {
         }
         assert!(got.iter().any(|e| e.rel == "seen.tex"), "{got:?}");
         assert!(
-            !got.iter().any(|e| e.rel.as_str().starts_with(".cache")),
-            "hidden path queued in {got:?}"
+            got.iter().all(|e| e.rel == "seen.tex"),
+            "hidden or outside path queued in {got:?}"
         );
         stop(cx, &id).unwrap();
     }
@@ -562,16 +571,21 @@ mod tests {
         // Let the watcher thread build its watch before the save lands.
         std::thread::sleep(Duration::from_millis(500));
         super::super::save(cx, &id, Utf8UnixPath::new("b.tex"), b"mine", None).unwrap();
+        super::super::save(
+            cx,
+            &id,
+            Utf8UnixPath::new("b.tex"),
+            b"mine 2",
+            Some(b"mine"),
+        )
+        .unwrap();
         // Drain for longer than the batch window: an echo would arrive here.
         std::thread::sleep(Duration::from_millis(1200));
         let got = poll(cx, &id).unwrap();
-        assert!(
-            !got.iter().any(|e| e.rel == "b.tex"),
-            "own save queued in {got:?}"
-        );
+        assert!(got.is_empty(), "own save queued in {got:?}");
         // ... while the index still learned what the disk now holds.
         super::super::index::with(cx, &id, |l| {
-            assert_eq!(l.index.get("b.tex").unwrap().text, Some("mine"));
+            assert_eq!(l.index.get("b.tex").unwrap().text, Some("mine 2"));
         })
         .unwrap();
         stop(cx, &id).unwrap();

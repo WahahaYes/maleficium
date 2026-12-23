@@ -29,7 +29,7 @@ import type {
   ReplacePreview,
   SearchResult,
 } from '../lib/generated/index';
-import { hitParts, replaceParts, replaceSummary, searchSummary } from '../lib/search.view';
+import { hitParts, replaceSummary, searchSummary } from '../lib/search.view';
 import { typeScale } from '../lib/theme';
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -286,47 +286,41 @@ export default function SearchPanel({
                   {f.replacements}
                 </Typography>
               </Box>
-              {f.hunks.map((h, i) => {
-                const r = replaceParts(h);
-                return (
-                  <Box
-                    key={`${h.line}:${h.col}:${i}`}
-                    sx={{ display: 'flex', gap: 1, pl: 2, pr: 1 }}
-                    title={`${f.rel}:${h.line}`}
+              {f.hunks.map((h, i) => (
+                <Box
+                  key={`${h.line}:${h.col}:${i}`}
+                  sx={{ display: 'flex', gap: 1, pl: 2, pr: 1 }}
+                  title={`${f.rel}:${h.line}`}
+                >
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ minWidth: 28, textAlign: 'right', flexShrink: 0 }}
                   >
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ minWidth: 28, textAlign: 'right', flexShrink: 0 }}
+                    {h.line}
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    noWrap
+                    sx={{ fontFamily: 'monospace', fontSize: typeScale.dense, minWidth: 0 }}
+                  >
+                    {h.pre.trimStart()}
+                    <Box component="del" sx={{ bgcolor: (t) => alpha(t.palette.error.main, 0.25) }}>
+                      {h.old}
+                    </Box>
+                    <Box
+                      component="ins"
+                      sx={{
+                        bgcolor: (t) => alpha(t.palette.success.main, 0.25),
+                        textDecoration: 'none',
+                      }}
                     >
-                      {h.line}
-                    </Typography>
-                    <Typography
-                      variant="body2"
-                      noWrap
-                      sx={{ fontFamily: 'monospace', fontSize: typeScale.dense, minWidth: 0 }}
-                    >
-                      {r.pre.trimStart()}
-                      <Box
-                        component="del"
-                        sx={{ bgcolor: (t) => alpha(t.palette.error.main, 0.25) }}
-                      >
-                        {r.old}
-                      </Box>
-                      <Box
-                        component="ins"
-                        sx={{
-                          bgcolor: (t) => alpha(t.palette.success.main, 0.25),
-                          textDecoration: 'none',
-                        }}
-                      >
-                        {r.new}
-                      </Box>
-                      {r.post}
-                    </Typography>
-                  </Box>
-                );
-              })}
+                      {h.new}
+                    </Box>
+                    {h.post}
+                  </Typography>
+                </Box>
+              ))}
             </Box>
           ))}
         </List>
