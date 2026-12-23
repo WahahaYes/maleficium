@@ -2462,12 +2462,6 @@ fn custom_widgets_mount_in_the_article_and_a_fallback_carries_its_note() {
     );
     // The ref never reaches a sanitized attribute.
     assert!(!main.contains("heatmap@1") && !main.contains("data-runtime"));
-    // The reader keeps no kind list: a widget without a folder needs its
-    // runtime in the manifest's runtimes, and every figure is guarded.
-    let script = &html[html.find("</main>").unwrap()..];
-    assert!(!script.contains("KINDS"));
-    assert!(script.contains("manifest.runtimes || {}"));
-    assert!(script.contains("Interactive version unavailable: this reader does not know runtime "));
 }
 
 // ---- in-app article ---------------------------------------------------------

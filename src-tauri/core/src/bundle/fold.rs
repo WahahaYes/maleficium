@@ -41,7 +41,7 @@ pub(crate) fn policy_of(html: &str) -> &str {
         .map_or("", |(p, _)| p)
 }
 
-/// What every widget document runs first, a built-in's included.
+/// What every widget document runs first.
 ///
 /// The guard: a page opened at its own address has its site's origin, so it
 /// shows itself in a sandboxed frame of the same address instead, and
@@ -56,11 +56,11 @@ pub(crate) fn policy_of(html: &str) -> &str {
 /// which can read the new values from the root as it hears the same message.
 ///
 /// The height reporter: the host owns the frame's width, the widget's
-/// content owns its height. Once the page has loaded and has its theme (or a
-/// runtime's `init`), it posts the document's laid-out height as
+/// content owns its height. Once the page has loaded and has its theme, it
+/// posts the document's laid-out height as
 /// `size {height}`, and again whenever that changes by 2 px or more, at most
 /// every 30 ms. The first height is posted even when it is 0, as in a page of
-/// only fixed content: a host shows a folder widget on it.
+/// only fixed content: a host shows a widget on it.
 /// It wakes on a resize, a DOM change, the load and every message, and on
 /// timers, not animation frames: Chromium
 /// holds animation frames and resize observations in an off-screen

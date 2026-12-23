@@ -501,13 +501,15 @@ mod tests {
     }
 
     #[test]
-    fn figures_go_live_on_painted_not_on_init() {
+    fn a_figure_goes_live_on_its_widgets_first_height() {
+        // The poster covers the frame until the widget reports the height of
+        // its loaded, themed page, so a screenshot never catches a mounted
+        // but blank widget.
         let h = page(false);
-        // The init send only marks loading; the widget's painted report
-        // swaps the poster for the frame, so a screenshot never catches a
-        // mounted-but-blank widget.
-        assert!(h.contains("rec.fig.setAttribute('data-state', 'loading')"));
-        assert!(h.contains("d.state === 'loaded'"));
+        let size = &h[h.find("function size(rec, h)").unwrap()..];
+        let live = &size[..size.find("requestAnimationFrame").unwrap()];
+        assert!(live.contains("rec.fig.setAttribute('data-state', 'ready')"));
+        assert_eq!(h.matches("classList.add('live')").count(), 1);
     }
 
     #[test]
