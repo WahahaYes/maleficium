@@ -652,6 +652,10 @@ pub enum AppEvent {
     #[serde(rename = "mcp.call")]
     McpCall {
         tool: String,
+        /// The tool's action; absent when the call named none it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        tool_action: Option<String>,
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]

@@ -248,19 +248,32 @@ fn describe_gives_the_exact_fields_and_the_guide() {
     assert!(ask(json!({"tool": "paper", "x": 1})).is_err());
 }
 
-/// The log holds a line for each call, as the agent's, with the reason of a
-/// refusal.
+/// The log holds a line for each call, as the agent's, with the action it
+/// named when the tool has it and the reason of a refusal.
 #[test]
 fn a_call_is_logged_as_the_agents() {
-    let ok = logged("search", &Ok(json!({})));
-    assert_eq!((ok.actor, ok.kind), (Actor::Agent, EventKind::Success));
-    let failed = logged("file", &Err("x".repeat(500)));
-    assert_eq!(failed.kind, EventKind::Error);
-    let AppEvent::McpCall { tool, ok, error } = failed.event else {
-        panic!("{:?}", failed.event);
+    let (cx, id, _) = project("mcp-logged", "");
+    let list = json!({"action": "list", "rootId": id});
+    run_in(&cx, "file", list).unwrap();
+    run_in(&cx, "file", json!({"action": "x".repeat(500)})).unwrap_err();
+    let log = std::fs::read_to_string(eventlog::log_path(cx.dirs())).unwrap();
+    let logged = |message: &str, action: Value, error: &str| {
+        log.lines().any(|line| {
+            // Another test may be writing the last line.
+            let line: Value = serde_json::from_str(line).unwrap_or_default();
+            let event = &line["event"];
+            line["actor"] == "agent"
+                && line["message"] == message
+                && event["toolAction"] == action
+                && event["error"].as_str().unwrap_or_default() == error
+        })
     };
-    assert_eq!((tool.as_str(), ok), ("file", false));
-    assert_eq!(error.unwrap().len(), 200);
+    assert!(logged("mcp file list ok", json!("list"), ""), "{log}");
+    let refusal = format!("file has no action {}", "x".repeat(500));
+    assert!(
+        logged("mcp file failed", json!(null), &refusal[..200]),
+        "{log}"
+    );
 }
 
 /// A client on a duplex: what it sends, and the reply to a request id.

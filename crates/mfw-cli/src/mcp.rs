@@ -570,8 +570,9 @@ fn run(cx: &Core, group: &Group, mut args: JsonObject) -> Result<Value, String> 
 }
 
 /// The event a call leaves in the log.
-fn logged(tool: &str, outcome: &Result<Value, String>) -> BusEvent {
+fn logged(tool: &str, action: Option<&str>, outcome: &Result<Value, String>) -> BusEvent {
     let ok = outcome.is_ok();
+    let name = action.map_or_else(|| tool.to_owned(), |action| format!("{tool} {action}"));
     BusEvent {
         at: eventlog::now_ms(),
         scope: EventScope::App,
@@ -581,9 +582,10 @@ fn logged(tool: &str, outcome: &Result<Value, String>) -> BusEvent {
             EventKind::Error
         },
         actor: Actor::Agent,
-        message: format!("mcp {tool} {}", if ok { "ok" } else { "failed" }),
+        message: format!("mcp {name} {}", if ok { "ok" } else { "failed" }),
         event: AppEvent::McpCall {
             tool: tool.to_owned(),
+            tool_action: action.map(str::to_owned),
             ok,
             error: outcome
                 .as_ref()
@@ -595,11 +597,16 @@ fn logged(tool: &str, outcome: &Result<Value, String>) -> BusEvent {
 
 /// Runs a call of `tool` and logs it.
 fn call(cx: &Core, tool: &str, group: Option<&Group>, args: JsonObject) -> Result<Value, String> {
+    let named = args.get("action").and_then(Value::as_str);
+    let action = group
+        .zip(named)
+        .and_then(|(group, name)| group.action(name).ok())
+        .map(|action| action.name);
     let outcome = match group {
         Some(group) => run(cx, group, args),
         None => describe(args),
     };
-    if let Err(e) = eventlog::append(cx, &[logged(tool, &outcome)]) {
+    if let Err(e) = eventlog::append(cx, &[logged(tool, action, &outcome)]) {
         eprintln!("{tool} call not logged: {e}");
     }
     outcome
