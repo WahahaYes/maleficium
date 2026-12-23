@@ -265,13 +265,18 @@ mod tests {
     #[test]
     fn a_widget_frame_has_no_origin_and_may_not_move_the_page() {
         let tokens = "'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals'";
-        // The guard frames a widget opened on its own the same way.
+        // The guard frames a widget opened on its own as an export does.
         let guard = fold::widget_document("");
-        assert!(guard.contains(&format!("sandbox=\"{}\"", tokens.trim_matches('\''))));
+        assert!(guard.contains(&format!(
+            "sandbox=\"{} allow-pointer-lock\" allowfullscreen",
+            tokens.trim_matches('\'')
+        )));
         for folder in [false, true] {
             let h = page(folder);
             assert_eq!(h.matches(tokens).count(), 1);
-            assert!(h.contains("f.setAttribute('sandbox', SANDBOX);"));
+            assert!(h.contains(
+                "f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');"
+            ));
         }
         let h = page(false);
         let (markup, _) = h.split_once("<script>").unwrap();

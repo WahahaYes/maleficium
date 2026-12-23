@@ -174,9 +174,9 @@ A widget with no `poster=`, or one whose file is missing or in another format, s
 
 A widget is code, and it runs without asking, in the app and in the exported page. Its frame has no origin of its own, so it cannot act as the site around it or read that site's storage and logins.
 
-**In the exported page** a widget may load anything from any site, and its links, forms and dialogs work. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
+**In the exported page** a widget may load anything from any site, and its links, forms and dialogs work. On a click it may go fullscreen or lock the pointer. Other sites see requests from the origin `null`, so a `fetch` works only where the server allows every origin. An exported paper can break when a site it loads from goes away: a library or a data file kept in the widget's folder outlives its CDN.
 
-**In the app's Article tab** a widget is offline, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads and forms are blocked there ([Limits](#limits)). Under a widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
+**In the app's Article tab** a widget is offline, because the tab runs the widgets of any project you open. Requests to other sites, links, downloads, forms, fullscreen and pointer lock are blocked there ([Limits](#limits)). Under a widget that asks for something from another site, a line names that site: "Loads from cdn.example.org. It works in the exported page." Check a widget that needs them with **File > Preview in Browser**.
 
 ### What is refused
 
@@ -191,11 +191,11 @@ A widget is code, and it runs without asking, in the app and in the exported pag
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
 | what follows an unclosed `<script>`, `<style>` or `<!--` | an export warning | close it |
 | a page and files of more than 64 MiB | the export stops | make the files smaller, or load them from another site |
-| in the Article tab: requests to other sites, links, downloads, forms and `embed-open` | a line under the figure names the site of a request or an embed | use **File > Preview in Browser** |
+| in the Article tab: requests to other sites, links, downloads, forms, fullscreen, pointer lock and `embed-open` | a line under the figure names the site of a request or an embed | use **File > Preview in Browser** |
 | `fetch` from a site that does not allow every origin | `fetch` fails, with an error in the console | keep a copy of the data in the widget's folder |
 | cookies, `localStorage` and the paper's page | an error in the script that asks for them, or no value | keep the widget's state in its own page |
 | a link with `target="_top"` | the paper stays: nothing opens, or the link opens in a new tab | use `target="_blank"` |
-| fullscreen, pointer lock, the camera, the microphone and the reader's location | the browser's call fails | none: the widget's page in a tab of its own is refused them too. A page shown with `embed-open` may go fullscreen |
+| the camera, the microphone and the reader's location | the browser's call fails | none: the widget's page in a tab of its own is refused them too |
 | `navigator.clipboard.writeText` in Chromium browsers | the call fails | select the text and call `document.execCommand('copy')` in a click |
 | `embed-open` with an address that is not `https://`, or a `rect` with no size | the widget hears `refused`, and the console gives the reason | correct the message |
 | `embed-open` of a page of the paper's own site | the widget hears `refused`, and the console gives the reason | [link to it or use an `<iframe>`](#a-page-of-another-site-such-as-a-video-player) |

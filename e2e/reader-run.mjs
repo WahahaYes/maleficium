@@ -56,9 +56,11 @@ const MIME = {
   '.css': 'text/css',
 };
 
-// The sandbox of every widget's frame.
+// The sandbox of a page framed over a widget, before its own two, and of every
+// widget's frame in an export.
 const SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
+const WIDGET_SANDBOX = `${SANDBOX} allow-pointer-lock`;
 
 // A listener on 127.0.0.1 answering each path with handler(path), a
 // { type, body } or null for a 404, and recording the paths asked for.
@@ -352,7 +354,7 @@ async function reader(label, url, expectCsp, requests = null) {
   );
   check(
     `${label}: every frame has exactly the widget sandbox`,
-    s.frames.every((f) => f.sandbox === SANDBOX) && !s.anyUnsafeFrame,
+    s.frames.every((f) => f.sandbox === WIDGET_SANDBOX) && !s.anyUnsafeFrame,
     JSON.stringify(s.frames.map((f) => f.sandbox)),
   );
   check(
@@ -734,7 +736,7 @@ async function probes(origin, label) {
   );
   check(
     `${label}: green, a frame with the widget sandbox cannot read its parent`,
-    !(await readsParent(SANDBOX)),
+    !(await readsParent(WIDGET_SANDBOX)),
   );
   check(
     `${label}: the real widget frames are opaque to the reader`,
@@ -1318,6 +1320,82 @@ for (const [label, origin] of [
   await ctx.close();
 }
 
+// ---- the whole screen and the pointer ----
+// On a click a widget of an export fills the screen, and its figure has its
+// height back after; a click also gives it the pointer. In the Article tab
+// neither works. What the browser gives no plain page here is left out:
+// WebKit's pointer needs a window with focus.
+{
+  const article = await articleHost(articleFile);
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
+  const page = await ctx.newPage();
+  // Whether a click in `frame` got it; the drawing fills its frame.
+  const ask = async (frame, what) => {
+    await frame.evaluate((what) => {
+      document.body.style.margin = 0;
+      document.body.innerHTML = '<canvas style="display:block;width:100%;height:100vh"></canvas>';
+      const canvas = document.querySelector('canvas');
+      window.got = null;
+      for (const end of ['change', 'error'])
+        document.addEventListener(
+          what + end,
+          () => (window.got ??= !!(document.fullscreenElement ?? document.pointerLockElement)),
+        );
+      canvas.onclick = () =>
+        (what === 'fullscreen'
+          ? document.documentElement.requestFullscreen()
+          : canvas.requestPointerLock()
+        )?.catch(() => (window.got ??= false));
+    }, what);
+    await clickOn(page, frame.locator('canvas'));
+    await until(() => frame.evaluate(() => window.got !== null), 5000);
+    return frame.evaluate(() => window.got);
+  };
+  for (const what of ['fullscreen', 'pointerlock']) {
+    await page.goto('about:blank');
+    if (!(await ask(page, what))) continue;
+    for (const [label, url, want] of [
+      ['single-file', `${single.origin}/`, true],
+      ['folder', `${folder.origin}/`, true],
+      ['Article tab', `${article.origin}/`, false],
+    ]) {
+      await page.goto(url);
+      const reader = await until(() =>
+        frameOf(page, () => !!document.querySelector('figure[data-widget]')),
+      );
+      const fig = reader.locator('figure[data-widget="fig-demo"]');
+      await fig.scrollIntoViewIfNeeded();
+      await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+      const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+      const height = () => fig.locator('.frame').evaluate((f) => f.offsetHeight);
+      const before = await height();
+      await reader.evaluate(() => {
+        window.__tallest = 0;
+        addEventListener('message', (e) => {
+          if (e.data?.type === 'size') window.__tallest = Math.max(window.__tallest, e.data.height);
+        });
+      });
+      const got = await ask(frame, what);
+      let after = before;
+      if (got && what === 'fullscreen') {
+        // The reader has heard how tall the widget is on the whole screen.
+        await until(() => reader.evaluate((h) => window.__tallest > h, before), 5000);
+        await frame.evaluate(() => document.exitFullscreen());
+        await until(() => frame.evaluate(() => !document.fullscreenElement), 5000);
+        await until(async () => (await height()) <= before, 5000);
+        after = await height();
+      }
+      check(
+        `${label}: a widget ${want ? 'gets' : 'does not get'} ${what}`,
+        got === want && after <= before,
+        JSON.stringify([got, before, after]),
+      );
+    }
+  }
+  await ctx.close();
+  article.server.close();
+}
+
 // ---- a widget's page opened at its own address ----
 // A widget may open it on a click, as a page of its own.
 {
@@ -1336,7 +1414,7 @@ for (const [label, origin] of [
   }));
   check(
     'a widget page at its own address runs with origin null, and nothing of it outside its frame',
-    origin === 'null' && outer.text === '' && outer.sandbox === SANDBOX,
+    origin === 'null' && outer.text === '' && outer.sandbox === WIDGET_SANDBOX,
     JSON.stringify([origin, outer]),
   );
   // A host whose policy refuses the first script's write.
