@@ -1,6 +1,6 @@
 # Plotly
 
-A long time series drawn by [Plotly](https://plotly.com/javascript/). Buttons show all of it or its last years, and a drag zooms in. A double click goes back to the button's years.
+A long time series drawn by [Plotly](https://plotly.com/javascript/). Buttons show all of it or its last years, and a drag zooms in. The line above the chart gives the values of the month you point at or tap, and of the latest month at first. A double click goes back to the button's years.
 
 ```latex
 \interactive[poster=figures/plotly.png, width=\linewidth, height=0.582\linewidth, id=fig-plotly,
@@ -10,11 +10,12 @@ A long time series drawn by [Plotly](https://plotly.com/javascript/). Buttons sh
 ## What to change
 
 - **The data:** `co2.csv`, its name in `index.html`, and its columns where `app.js` reads them. The rows go from the oldest to the newest, and their dates read `2026-11` or `2026-11-30`. A blank cell leaves a gap.
-- **The chart:** `draw()` in `app.js` gives Plotly its lines and its layout. `color('--blue')` is a colour of `style.css`.
+- **The lines:** each entry of the key in `index.html` names a column and holds its colour and its text. For another line, add an entry, and read its column in `app.js`.
+- **The chart:** `draw()` in `app.js` gives Plotly its lines and its layout, and `show()` writes the values with their unit.
 - **The buttons:** each has its number of years in `index.html`.
 - **Other kinds of chart:** this build of Plotly draws lines, points, bars and pies. For heatmaps or 3D, replace the file in `vendor/` with another [build](https://github.com/plotly/plotly.js/blob/master/dist/README.md) and its name in `index.html`.
 - **The option `years`** picks the button the figure starts with. Without it, or with a number no button has, all years show.
-- **The poster:** run `python3 -m http.server` in the paper's folder and open `http://localhost:8000/widgets/plotly/#years=20` in Firefox, in light mode and in a window about 700 pixels wide. Right-click below the figure and choose **Take Screenshot**. Point at the figure's left edge, where the dashed frame goes round all of it, click, and choose **Download**. Keep the picture as `figures/plotly.png`. In the line above, `height` is its height over its width.
+- **The poster:** run `python3 -m http.server -b localhost` in the paper's folder and open `http://localhost:8000/widgets/plotly/#years=20` in Firefox, in light mode and in a window about 700 pixels wide. Right-click below the figure and choose **Take Screenshot**. Point at the figure's left edge, where the dashed frame goes round all of it, click, and choose **Download**. Keep the picture as `figures/plotly.png`. In the line above, `height` is its height over its width.
 
 What an exported paper refuses a widget is listed in the guide, under [What is refused](https://github.com/WahahaYes/maleficium/blob/main/docs/INTERACTIVE-PAPERS.md#what-is-refused).
 
