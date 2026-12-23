@@ -3,6 +3,12 @@ drawn or written for the fixture, with no third-party assets, and is dedicated
 to the public domain under CC0 1.0. tools/bridge_poster.py draws
 figures/bridge-poster.png (needs Pillow).
 
+figures/chart.png, plotly.png, model.png and table.png are pictures of the
+widgets in examples/widgets/, whose READMEs name the sources of their data.
+tools/spots_video.py and tools/caffeine_model.py make the media of two of them.
+tools/caffeine.sdf is PubChem's 3D conformer of caffeine (CID 2519), a work of
+the US government in the public domain.
+
 widgets/wave/ adapts the author's own waving-robot page from the website.
 
 Everything else (main.tex, graphics.tex, refs.bib, reader.css, tools/,
