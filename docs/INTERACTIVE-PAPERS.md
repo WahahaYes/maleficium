@@ -10,7 +10,7 @@ Projects made from a template already hold `maleficium-interactive.sty`. It is a
 
 ## A folder widget
 
-`\interactive` shows a folder of the project that holds an `index.html`. The folder is an ordinary web page: it needs nothing from Maleficium, any library can draw in it, and you can work on it in a browser from any local web server.
+`\interactive` shows a folder that holds an `index.html`. The folder is an ordinary web page: it needs nothing from Maleficium, any library can draw in it, and you can work on it in a browser from any local web server.
 
 One thing differs from a page on the web: an export carries the files the page's HTML and CSS name. A file that only a script names, as in `fetch('scores.csv')`, is missed ([Files](#files)).
 
@@ -115,16 +115,18 @@ A library's files are in the folder's `vendor/`, with their licences, so nothing
 
 ### Files
 
-An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../`. An exported page is public, so name no file that holds a key or a token. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../`. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+
+An export copies every file the paper and its widgets' pages name into the page, from outside the project and hidden files too, without a warning. Anyone you give the page to can read them.
 
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. The export cannot see a file that only a script names, so it does not carry it: the widget works from your web server and misses the file in the Article tab and in the exported page.
 - **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works offline, and after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
-- **Links and frames:** a file of the project in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
+- **Links and frames:** a file in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
 - **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab may not save it ([In the Article tab](#in-the-article-tab)).
 - **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
 - **Unclosed tags:** the export reads a `<script>`, a `<style>` or a `<!--` that is not closed to the end of the page, and carries no file named after it. Write `&lt;` for a `<` that is text.
-- **Warnings:** the export lists each path that names no file, each file of the folder that it did not carry, apart from the README, licences and hidden files, and each thing above that it left out.
+- **Warnings:** the export lists each path that names no file, each thing above that it left out, and each file of the folder that the page does not name. That last list leaves out the README, licences and hidden files.
 
 ### Colours and fonts
 
@@ -173,7 +175,7 @@ addEventListener('message', (event) => {
 
 ## Posters
 
-The PDF shows a still picture of each widget, its poster. `poster=` names it: a PDF, PNG or JPEG file of the project, drawn at the widget's size. The exported page shows the same picture until the widget runs, with scripts off, and in print.
+The PDF shows a still picture of each widget, its poster. `poster=` names it: a PDF, PNG or JPEG file, drawn at the widget's size. The exported page shows the same picture until the widget runs, with scripts off, and in print.
 
 The path starts from the main file's folder, and `\graphicspath` does not apply to it. It may be absolute or climb with `../`, out of the project too. The file ends in `.pdf`, `.png`, `.jpg` or `.jpeg`, all lower or all upper case.
 
@@ -198,7 +200,7 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, w
 | Refused | What you see | What to do |
 | --- | --- | --- |
 | another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
-| a widget folder with no `index.html`, the project's own folder, or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
+| a widget folder with no `index.html`, a path that names no folder (`.`, `..` or `/`), or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
 | a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
 | a widget folder outside the project with the name of another widget's folder in the export | the export stops and names both | rename one |
 | a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
@@ -262,11 +264,11 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 }
 ```
 
-It applies after the reader's own rules. Set the `--m-*` variables for both modes. `url()`s may name fonts and images in the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
+It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
 
 The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
 
-A graphic, a TikZ drawing or a poster sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A widget's frame has the page's background, `--m-color-bg`.
+A graphic, a poster or a TikZ drawing that stands alone sits on the paper's own colour in both modes: the one `\pagecolor` sets after the package loads, or white. A stylesheet can set it as `--m-paper`. A drawing in a line of text, a table cell or a caption has no ground, and what its author gave no colour takes the text's. A widget's frame has the page's background, `--m-color-bg`.
 
 ## Limits
 
