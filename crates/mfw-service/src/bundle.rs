@@ -28,7 +28,7 @@ pub use maleficium_events::BundleProfile;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
@@ -256,62 +256,43 @@ fn head(meta: &crate::widgets::Meta, abstract_text: Option<&str>) -> reader::Hea
     }
 }
 
-/// Whether `file`, a path [`crate::fs::resolve_in`] gives, is hidden: its own
-/// name in the project, or a folder's on the way there, starts with a dot.
-/// Hidden files hold keys and history, and an exported page is public.
-fn is_hidden(root: &Path, file: &Path) -> bool {
-    file.strip_prefix(root).is_ok_and(|rel| {
-        rel.iter()
-            .any(|name| name.as_encoded_bytes().starts_with(b"."))
-    })
-}
-
-/// The page of a widget's folder, as a path from the project root: a file of
-/// the project that is not hidden, in a folder of its own.
-fn folder_page(cx: &Core, root_id: &str, folder: &str) -> Result<String, String> {
-    if folder == "." {
-        return Err(
-            "the project's own folder cannot be a widget: give its page a folder of its own"
-                .to_string(),
-        );
-    }
+/// The address in the export of the widget folder `folder`, named from the
+/// project `root` and holding a page: the same path, or the folder's own name
+/// when it is outside the project.
+fn folder_address<'a>(root: &Path, folder: &'a str) -> Result<&'a str, String> {
+    let path = Utf8UnixPath::new(folder);
+    let name = path
+        .file_name()
+        .ok_or("the project's own folder cannot be a widget: give its page a folder of its own")?;
+    let outside = Path::new(folder).has_root() || path.starts_with("..");
+    let address = if outside { name } else { folder };
     // Either one names another place on Windows, where the export writes the
     // page at this path.
-    if folder.contains(['\\', ':']) {
+    if address.contains(['\\', ':']) {
         return Err(format!("{folder} has a \\ or a : in its path: rename it"));
     }
     let page = format!("{folder}/{}", fold::ENTRY);
-    let root = crate::fs::session_root(cx, root_id)?;
-    let outside = match crate::fs::resolve_in(cx, root_id, &page) {
-        Ok(file) if is_hidden(&root, &file) => {
-            return Err(format!(
-                "{page} is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder"
-            ));
-        }
-        Ok(file) if file.is_file() => return Ok(page),
-        Ok(_) => false,
-        Err(_) => Utf8UnixPath::new(folder).starts_with("..") || root.join(&page).exists(),
-    };
-    Err(if outside {
-        format!("{folder} is outside the project")
-    } else {
-        format!("there is no {page} in the project")
-    })
+    if !root.join(&page).is_file() {
+        return Err(format!("there is no {page}"));
+    }
+    Ok(address)
 }
 
 /// What the export would refuse about the widgets of a compiled `paper`, in
-/// its own words ([`folder_page`]): each refusal with its widget's id, in
+/// its own words ([`folder_address`]): each refusal with its widget's id, in
 /// reading order.
 pub fn check_compiled(
     cx: &Core,
     root_id: &str,
     paper: &crate::widgets::Paper,
 ) -> Vec<(String, String)> {
+    let root = crate::fs::session_root(cx, root_id);
     paper
         .widgets
         .iter()
         .filter_map(|w| {
-            let why = folder_page(cx, root_id, &w.folder).err()?;
+            let root = root.as_deref().map_err(String::clone);
+            let why = root.and_then(|r| folder_address(r, &w.folder)).err()?;
             Some((w.id.clone(), format!("widget {}: {why}", w.id)))
         })
         .collect()
@@ -319,25 +300,23 @@ pub fn check_compiled(
 
 // ---- the planner --------------------------------------------------------
 
-struct Plan<'a> {
-    cx: &'a Core,
-    root_id: &'a str,
+struct Plan {
     root: PathBuf,
     warnings: Vec<BundleWarning>,
-    /// Each widget folder's document, by its page's path from the project
-    /// root.
+    /// The widget folders planned so far, by address in the export.
     folders: BTreeMap<String, String>,
+    /// Each one's document, by its page's address.
+    pages: BTreeMap<String, String>,
 }
 
-impl Plan<'_> {
+impl Plan {
     fn warn(&mut self, kind: BundleWarningKind, message: String) {
         self.warnings.push(BundleWarning { kind, message });
     }
 }
 
 /// Warns of what folding `folder`'s page left out: the references that name no
-/// file or a hidden one, the files of its folder that nothing named, and fold
-/// limits.
+/// file, the files of its folder that nothing named, and fold limits.
 fn warn_folded(
     p: &mut Plan,
     folder: &str,
@@ -345,15 +324,10 @@ fn warn_folded(
     files: impl Iterator<Item = String>,
 ) {
     let unnamed: Vec<String> = files.filter(|f| !fold::is_metadata(f)).collect();
-    let listed = |files: &BTreeSet<String>| files.iter().cloned().collect::<Vec<_>>();
     for (what, files) in [
         (
-            "names files that are not in the project, so they do not load",
-            listed(&folded.missing),
-        ),
-        (
-            "names hidden files (a name in the path, or in what it links to, starts with a dot), so they do not load. Rename one only if it may be published",
-            listed(&folded.hidden),
+            "names files that are not there, so they do not load",
+            folded.missing.iter().cloned().collect(),
         ),
         (
             "has files the export did not carry into its page, so a script, link or frame that asks for them will not find them",
@@ -378,35 +352,40 @@ fn warn_folded(
     }
 }
 
-/// Folds the page of a widget's folder, unless a widget before it named the
-/// same folder. A file it names is any file of the project but a hidden one.
-fn plan_folder(p: &mut Plan, folder: &str) -> Result<(), String> {
-    let page = folder_page(p.cx, p.root_id, folder)?;
-    if p.folders.contains_key(&page) {
-        return Ok(());
-    }
-    let (cx, root_id, root) = (p.cx, p.root_id, &p.root);
-    let folded = fold::inline(&page, &|path, most| {
-        let file = crate::fs::resolve_in(cx, root_id, path).map_err(|_| fold::NotRead::Missing)?;
-        if is_hidden(root, &file) {
-            return Err(fold::NotRead::Hidden);
+/// Folds the page of the widget folder `folder`, unless a widget before it named
+/// the same one, and returns its address. The page may name any file.
+fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
+    let address = folder_address(&p.root, folder)?.to_string();
+    match p.folders.get(&address) {
+        Some(planned) if planned == folder => return Ok(address),
+        Some(planned) => {
+            return Err(format!(
+                "{folder} and {planned} would both be {address} in the export: rename one"
+            ));
         }
+        None => {}
+    }
+    let root = &p.root;
+    let folded = fold::inline(&format!("{folder}/{}", fold::ENTRY), &|path, most| {
+        let file = root.join(path);
         // A pipe or a device would hold the export up.
         if !file.is_file() {
-            return Err(fold::NotRead::Missing);
+            return None;
         }
         let mut bytes = Vec::new();
         std::fs::File::open(file)
             .and_then(|file| file.take(most).read_to_end(&mut bytes))
-            .map_err(|_| fold::NotRead::Missing)?;
-        Ok(bytes)
+            .ok()?;
+        Some(bytes)
     })?;
     let unnamed = crate::export::walk_sources(&p.root.join(folder))?
         .into_iter()
         .filter(|f| !folded.named.contains(&format!("{folder}/{f}")));
     warn_folded(p, folder, &folded, unnamed);
-    p.folders.insert(page, fold::widget_document(&folded.html));
-    Ok(())
+    let page = format!("{address}/{}", fold::ENTRY);
+    p.pages.insert(page, fold::widget_document(&folded.html));
+    p.folders.insert(address.clone(), folder.to_string());
+    Ok(address)
 }
 
 // ---- writing ------------------------------------------------------------
@@ -943,16 +922,15 @@ fn export_with(
             .map_err(|_| crate::outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
-    let (list, theme) = (compiled.list(), &compiled.theme);
+    let (mut list, theme) = (compiled.list(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
 
     let mut plan = Plan {
-        cx,
-        root_id,
         root: root.clone(),
         warnings: Vec::new(),
         folders: BTreeMap::new(),
+        pages: BTreeMap::new(),
     };
     // The author's reader stylesheet comes after the theme's tokens and the
     // reader's own rules, so it can restyle both; refused, the page keeps
@@ -971,8 +949,9 @@ fn export_with(
         .unwrap_or(&o.main_file)
         .to_string();
 
-    for w in &list.widgets {
-        plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
+    for w in &mut list.widgets {
+        w.folder =
+            plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
     let single = profile == BundleProfile::SingleFile;
 
@@ -1049,7 +1028,7 @@ fn export_with(
     };
     let written = (|| -> Result<(), String> {
         if single {
-            let html = page(Some(&pdf_bytes), &island("mfw-widgets", &plan.folders));
+            let html = page(Some(&pdf_bytes), &island("mfw-widgets", &plan.pages));
             std::fs::write(&stage, html.as_bytes())
                 .map_err(|e| format!("cannot write {}: {e}", stage.display()))?;
             total = html.len() as u64;
@@ -1057,7 +1036,7 @@ fn export_with(
             std::fs::create_dir_all(&stage)
                 .map_err(|e| format!("cannot create {}: {e}", stage.display()))?;
             put(&stage, "paper.pdf", &pdf_bytes, &mut total)?;
-            for (page, doc) in &plan.folders {
+            for (page, doc) in &plan.pages {
                 put(&stage, page, doc.as_bytes(), &mut total)?;
             }
             // The figures the article references, written by the pipeline

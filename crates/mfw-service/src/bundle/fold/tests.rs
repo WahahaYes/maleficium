@@ -7,7 +7,6 @@ fn fold_at(entry: &str, pairs: &[(&str, &[u8])]) -> Result<Folded, String> {
             .iter()
             .find(|(p, _)| *p == path)
             .map(|(_, bytes)| bytes.to_vec())
-            .ok_or(NotRead::Missing)
     })
 }
 
@@ -101,7 +100,7 @@ fn the_guard_runs_before_anything_the_author_wrote() {
 }
 
 #[test]
-fn a_page_names_files_from_its_own_folder_up_to_the_top() {
+fn a_page_names_files_from_its_own_folder() {
     let f = fold_at(
         "widgets/w/index.html",
         &[
@@ -132,19 +131,17 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
     );
     assert!(f.missing.is_empty(), "{:?}", f.missing);
 
-    let f = fold(&[(
-        "index.html",
-        b"<script src=\"../secret.js\"></script><img src=\"/etc/hostname\"><img src=\"sub/../../x.png\">",
-    )]);
-    assert!(f.html.contains("src=\"../secret.js\""), "left as written");
-    assert!(!f.html.contains("base64,"));
-    assert_eq!(
-        listed(&f.missing),
-        ["../secret.js", "/etc/hostname", "sub/../../x.png"]
-    );
-    assert_eq!(join("", "../x"), None);
+    let f = fold(&[
+        (
+            "index.html",
+            b"<script src=\"../gone.js\"></script><img src=\"/a.png\"><img src=\"sub/../../x.png\">",
+        ),
+        ("../x.png", b"x"),
+    ]);
+    assert!(f.html.contains("src=\"../gone.js\""), "left as written");
+    assert!(f.html.contains("<img src=\"data:image/png;base64,eA==\">"));
+    assert_eq!(listed(&f.missing), ["../gone.js", "/a.png"]);
     assert_eq!(join("a", "../b/./c.js"), Some("b/c.js".into()));
-    assert_eq!(join("", "/etc/hostname"), None);
     assert_eq!(join("", "C:/x"), None);
     let e = fold_at(ENTRY, &[("other.html", b"x")]).unwrap_err();
     assert!(e.contains("no index.html"), "{e}");
@@ -154,8 +151,8 @@ fn a_page_names_files_from_its_own_folder_up_to_the_top() {
     // counts twice.
     for size in [u64::MAX, MAX_BYTES / 2] {
         let e = inline(ENTRY, &|path, most| match path {
-            ENTRY => Ok(b"<img src=a><img src=a>".to_vec()),
-            _ => Ok(vec![0; size.min(most) as usize]),
+            ENTRY => Some(b"<img src=a><img src=a>".to_vec()),
+            _ => Some(vec![0; size.min(most) as usize]),
         })
         .unwrap_err();
         assert!(e.contains("larger than 64 MiB"), "{e}");

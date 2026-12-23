@@ -115,17 +115,16 @@ A library's files are in the folder's `vendor/`, with their licences, so nothing
 
 ### Files
 
-An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../` but not the project. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
+An export makes the page one self-contained document. It carries the files the page names by a relative path: `src` on scripts, images, video and audio, `poster` on a video, `href` on a `<link>`, and `url()` in a stylesheet or a `<style>`. A path may leave the folder with `../`. An exported page is public, so name no file that holds a key or a token. The page and its files come to at most 64 MiB, a file counted each time the page names it; a larger page stops the export. An address on another site stays as written ([What a widget may load](#what-a-widget-may-load)).
 
 - **Data:** name the file with `<link rel="data" id="scores" href="scores.csv">` and `fetch` that element's `href`, as above. The export cannot see a file that only a script names, so it does not carry it: the widget works from your web server and misses the file in the Article tab and in the exported page.
 - **Libraries:** keep a library in the folder and name it with a `<script src>`. It then works offline, and after the site you took it from is gone. Use a build that is one classic script, often named `.min.js` or `.umd.js`.
 - **Links and frames:** a file of the project in an `<a href>` or an `<iframe src>` is not carried either. Name it with a `<link rel="data">` too. A script then gives the link's `href` to the `<a>`, or `fetch`es it and puts the text in the frame's `srcdoc`. The files a framed page names are not carried.
 - **Downloads:** such an `<a>` with a `download` attribute saves the file in an exported page, and so does a link to a `data:` or `blob:` address that a script makes. The Article tab may not save it ([In the Article tab](#in-the-article-tab)).
-- **Hidden files:** a file is hidden when its name, or the name of a folder on its path, starts with a dot, as in `.env` and `.git/config`. A link to a hidden file counts as one too. The page never carries one, because hidden files often hold keys and tokens and an exported page is public. To use such a file, give it another name, and only if it may be published.
 - **Image sizes:** a `srcset` that names files is not carried. The export drops it with a warning, and the image's `src` shows.
 - **Modules:** bundle a `type="module"` script that imports other files, and a stylesheet that uses `@import`, into one file first.
 - **Unclosed tags:** the export reads a `<script>`, a `<style>` or a `<!--` that is not closed to the end of the page, and carries no file named after it. Write `&lt;` for a `<` that is text.
-- **Warnings:** the export lists each path that names no file or a hidden one, each file of the folder that it did not carry, apart from the README, licences and hidden files, and each thing above that it left out.
+- **Warnings:** the export lists each path that names no file, each file of the folder that it did not carry, apart from the README, licences and hidden files, and each thing above that it left out.
 
 ### Colours and fonts
 
@@ -199,10 +198,9 @@ The app's Article tab shows the page that **File > Preview in Browser** opens, w
 | Refused | What you see | What to do |
 | --- | --- | --- |
 | another key, an `id` with a capital letter, a `\|` in `alt`, `poster` or the folder's path, an option with no value or given twice | an error on the widget's line that stops the compile | correct the widget |
-| a widget folder with no `index.html`, one that is hidden or outside the project, the project's own folder, or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
+| a widget folder with no `index.html`, the project's own folder, or a `:` or `\` in the path | an error on the widget's line that stops the export | move or rename the folder |
 | a widget folder at the path of another file of a folder export, such as one named `paper.pdf` or `index.html` | the export stops and names the path | rename the folder |
-| a [hidden file](#files), such as `.env` | the export's warning names it | rename it, only if it may be published |
-| a file outside the project | the export's warning names it | copy it into the project |
+| a widget folder outside the project with the name of another widget's folder in the export | the export stops and names both | rename one |
 | a file that only a script, an `<a>` or an `<iframe>` names | the export's warning names it if it is in the folder, and it does not load | name it with a `<link rel="data">` |
 | a `srcset` that names files, a module script that imports files, `@import` | an export warning | use `src`, or bundle into one file |
 | what follows an unclosed `<script>`, `<style>` or `<!--` | an export warning | close it |

@@ -67,19 +67,13 @@ const PLACEHOLDERS: [(&str, u32, &str); 3] = [
 /// lost-folder.tex's widgets, which compile and cannot run: the line each
 /// one's macro ends on, and what its error says.
 const LOST: [(u32, &str); 4] = [
-    (
-        4,
-        "widget missing: there is no widgets/missing/index.html in the project",
-    ),
-    (
-        5,
-        "widget no-page: there is no figures/index.html in the project",
-    ),
+    (4, "widget missing: there is no widgets/missing/index.html"),
+    (5, "widget no-page: there is no figures/index.html"),
     (
         7,
         "widget root: the project's own folder cannot be a widget: give its page a folder of its own",
     ),
-    (8, "widget outside: ../outside is outside the project"),
+    (8, "widget outside: there is no ../outside/index.html"),
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
