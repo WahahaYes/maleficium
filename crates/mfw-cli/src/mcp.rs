@@ -75,7 +75,7 @@ const REPLACES: Annotations = Annotations {
 const GROUPS: &[Group] = &[
     Group {
         tool: "session",
-        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the granted folders. A compile or a conversion reads whatever files the paper names, and exports and new projects are written where you say.",
+        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the granted folders. A compile reads and writes whatever files the paper names, in the project or not, and a conversion reads them. Exports and new projects are written where you say.",
         actions: &[
             action(
                 "grant",
@@ -154,7 +154,7 @@ const GROUPS: &[Group] = &[
             action(
                 "output",
                 RequestKind::OutputInfo,
-                "reads the last compile without running one: its `diagnostics` (100 at most), `pdfPath`, the pdf's `stamp` and how it ended as `last`, and with `logTail` the end of the log.",
+                "reads the last compile without running one: its `diagnostics` (100 at most), `pdfPath` and the pdf's `stamp`, and with `logTail` the end of the log. `last` is how it ended, and is absent when this session has not compiled the document.",
             ),
         ],
         annotations: Annotations {
