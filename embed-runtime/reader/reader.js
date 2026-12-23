@@ -423,7 +423,9 @@
     }
     fig.removeAttribute('data-state');
     var f = document.createElement('iframe');
-    f.setAttribute('sandbox', SANDBOX);
+    // The pointer is the browser's to give, on a click and until Escape. The
+    // Article tab does not give it.
+    f.setAttribute('sandbox', offline ? SANDBOX : SANDBOX + ' allow-pointer-lock');
     f.setAttribute('title', w.alt || w.id);
     f.setAttribute('referrerpolicy', 'no-referrer');
     f.src = page + (w.fragment ? '#' + w.fragment : '');

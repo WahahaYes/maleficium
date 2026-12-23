@@ -56,9 +56,11 @@ const MIME = {
   '.css': 'text/css',
 };
 
-// The sandbox of every widget's frame.
+// The sandbox of a page framed over a widget, before its own two, and of every
+// widget's frame in an export.
 const SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals';
+const WIDGET_SANDBOX = `${SANDBOX} allow-pointer-lock`;
 
 // A listener on 127.0.0.1 answering each path with handler(path), a
 // { type, body } or null for a 404, and recording the paths asked for.
@@ -352,7 +354,7 @@ async function reader(label, url, expectCsp, requests = null) {
   );
   check(
     `${label}: every frame has exactly the widget sandbox`,
-    s.frames.every((f) => f.sandbox === SANDBOX) && !s.anyUnsafeFrame,
+    s.frames.every((f) => f.sandbox === WIDGET_SANDBOX) && !s.anyUnsafeFrame,
     JSON.stringify(s.frames.map((f) => f.sandbox)),
   );
   check(
@@ -734,7 +736,7 @@ async function probes(origin, label) {
   );
   check(
     `${label}: green, a frame with the widget sandbox cannot read its parent`,
-    !(await readsParent(SANDBOX)),
+    !(await readsParent(WIDGET_SANDBOX)),
   );
   check(
     `${label}: the real widget frames are opaque to the reader`,
@@ -1228,6 +1230,150 @@ if (foldersDir) {
   article.server.close();
 }
 
+// ---- a widget that saves a file ----
+// A click on a link to a data: or a blob: address saves the file, and the
+// widget runs on. No page at such an address has the paper's origin. One that a
+// widget puts in its own frame or in one inside it has none, and neither has a
+// data: page that a page framed over the widget goes to; a blob: page there has
+// its own site's.
+for (const [label, origin] of [
+  ['single-file', single.origin],
+  ['folder', folder.origin],
+]) {
+  const { ctx, page } = await opened('about:blank');
+  await ctx.addInitScript(() => {
+    window.__origins = [];
+    addEventListener('message', (e) => {
+      if (e.data?.says) window.__origins.push(`${e.data.says} ${e.data.origin}`);
+    });
+  });
+  const says = (what) =>
+    `<script>top.postMessage({ says: '${what}', origin: self.origin }, '*')</script>`;
+  const addresses = (what) => ({
+    data: `'data:text/html,' + ${JSON.stringify(encodeURIComponent(says(`${what} data`)))}`,
+    blob: `URL.createObjectURL(new Blob([decodeURIComponent(${JSON.stringify(encodeURIComponent(says(`${what} blob`)))})], { type: 'text/html' }))`,
+  });
+  await ctx.route('https://over.example/*', (route) => {
+    const kind = new URL(route.request().url()).pathname.slice(1);
+    return route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><script>location.href = ${addresses('over')[kind]}</script>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+  const fig = page.locator('figure[data-widget="fig-demo"]');
+  await fig.scrollIntoViewIfNeeded();
+  const live = () => fig.evaluate((f) => f.classList.contains('live'));
+  const widget = async () => {
+    await until(live, 10_000);
+    return (await fig.locator('iframe').first().elementHandle()).contentFrame();
+  };
+  const saved = {};
+  for (const [kind, href] of [
+    ['data', `'data:text/csv,a,b'`],
+    ['blob', `URL.createObjectURL(new Blob(['a,b'], { type: 'text/csv' }))`],
+  ]) {
+    const frame = await widget();
+    await frame.evaluate(
+      `document.body.innerHTML = '<a download="${kind}.csv">save</a>';
+       void (document.querySelector('a').href = ${href})`,
+    );
+    const download = page.waitForEvent('download', { timeout: 5000 }).catch(() => null);
+    await clickOn(page, frame.locator('a'));
+    const path = await (await download)?.path();
+    saved[kind] = [path && readFileSync(path, 'utf8'), await live()];
+  }
+  check(
+    `${label}: a data: and a blob: download each save their file, and the widget runs on`,
+    JSON.stringify(saved) === JSON.stringify({ data: ['a,b', true], blob: ['a,b', true] }),
+    JSON.stringify(saved),
+  );
+  const seen = [];
+  for (const kind of ['data', 'blob']) {
+    await page.goto(`${origin}/`);
+    await fig.scrollIntoViewIfNeeded();
+    const frame = await widget();
+    const steps = {
+      over: `parent.postMessage({ mfw: 1, type: 'embed-open', url: 'https://over.example/${kind}', rect: [0, 0, 200, 100] }, '*')`,
+      inside: `document.body.append(document.createElement('iframe'));
+        document.querySelector('iframe').src = ${addresses('inside')[kind]}`,
+      // Last: the widget goes with it.
+      own: `setTimeout(() => { location.href = ${addresses('own')[kind]} }, 50)`,
+    };
+    for (const [what, step] of Object.entries(steps)) {
+      await frame.evaluate(`{ ${step} }; 0`);
+      const origins = () => page.evaluate(() => window.__origins);
+      await until(async () => (await origins()).some((o) => o.startsWith(what)), 5000);
+    }
+    seen.push(...(await page.evaluate(() => window.__origins)));
+  }
+  check(
+    `${label}: no data: or blob: page has the site's origin`,
+    seen.join() ===
+      ['data', 'blob']
+        .flatMap((kind) => [
+          `over ${kind} ${kind === 'data' ? 'null' : 'https://over.example'}`,
+          `inside ${kind} null`,
+          `own ${kind} null`,
+        ])
+        .join(),
+    seen.join(),
+  );
+  await ctx.close();
+}
+
+// ---- the pointer ----
+// A click gives a widget of an export the pointer. In the Article tab it does
+// not. What the browser gives no plain page here is left out: WebKit's pointer
+// needs a window with focus.
+{
+  const article = await articleHost(articleFile);
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 700 } });
+  const page = await ctx.newPage();
+  // Whether a click in `frame` got it.
+  const locks = async (frame) => {
+    await frame.evaluate(() => {
+      document.body.innerHTML = '<canvas></canvas>';
+      const canvas = document.querySelector('canvas');
+      window.got = null;
+      for (const end of ['pointerlockchange', 'pointerlockerror'])
+        document.addEventListener(end, () => (window.got ??= !!document.pointerLockElement));
+      canvas.onclick = () => canvas.requestPointerLock()?.catch(() => (window.got ??= false));
+    });
+    await clickOn(page, frame.locator('canvas'));
+    await until(() => frame.evaluate(() => window.got !== null), 5000);
+    return frame.evaluate(() => window.got);
+  };
+  const plain = await locks(page);
+  if (!plain)
+    console.log(
+      `SKIPPED: ${browser.browserType().name()}: the pointer checks: a plain page does not get it (${plain})`,
+    );
+  else
+    for (const [label, url, want] of [
+      ['single-file', `${single.origin}/`, true],
+      ['folder', `${folder.origin}/`, true],
+      ['Article tab', `${article.origin}/`, false],
+    ]) {
+      await page.goto(url);
+      const reader = await until(() =>
+        frameOf(page, () => !!document.querySelector('figure[data-widget]')),
+      );
+      const fig = reader.locator('figure[data-widget="fig-demo"]');
+      await fig.scrollIntoViewIfNeeded();
+      await until(async () => (await fig.getAttribute('data-state')) === 'ready');
+      const frame = await (await fig.locator('iframe').elementHandle()).contentFrame();
+      const got = await locks(frame);
+      check(
+        `${label}: a widget ${want ? 'gets' : 'does not get'} the pointer`,
+        got === want,
+        String(got),
+      );
+    }
+  await ctx.close();
+  article.server.close();
+}
+
 // ---- a widget's page opened at its own address ----
 // A widget may open it on a click, as a page of its own.
 {
@@ -1246,7 +1392,7 @@ if (foldersDir) {
   }));
   check(
     'a widget page at its own address runs with origin null, and nothing of it outside its frame',
-    origin === 'null' && outer.text === '' && outer.sandbox === SANDBOX,
+    origin === 'null' && outer.text === '' && outer.sandbox === WIDGET_SANDBOX,
     JSON.stringify([origin, outer]),
   );
   // A host whose policy refuses the first script's write.
