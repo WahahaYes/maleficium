@@ -1,173 +1,168 @@
 //! `export`: a headless one-shot compile, then a paper bundle. Never opens a window.
 
-pub(crate) fn export_cli(
-    mut args: std::iter::Peekable<std::slice::Iter<'_, std::ffi::OsString>>,
-    config: maleficium_core::CoreConfig,
-) -> anyhow::Result<()> {
-    use maleficium_core::Core;
-    use maleficium_core::bundle::{BundleDest, BundleProfile};
-    use maleficium_core::compile::{self, COMPILE_TIMEOUT_SECS, JobStatus, MAX_POLL_WAIT_MS};
-    use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::Path;
+use std::process::ExitCode;
 
-    let project_dir = args
-        .next()
-        .ok_or_else(|| usage_error("missing <project-dir>"))?;
-    let project_dir = PathBuf::from(project_dir);
+use anyhow::{anyhow, bail};
+use maleficium_core::api::{
+    self, CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request,
+    Response,
+};
+use maleficium_core::compile::JobOutcome;
+use maleficium_core::{Core, CoreConfig, JobStatus};
+use maleficium_events::{Actor, BundleProfile};
 
+/// How many of a failed compile's last lines are printed.
+const FAILURE_LINES: usize = 15;
+
+/// Runs `export` with the arguments after its name.
+pub(crate) fn export_cli<'a>(
+    mut args: impl Iterator<Item = &'a OsString>,
+    config: CoreConfig,
+) -> anyhow::Result<ExitCode> {
+    let Some(project_dir) = args.next() else {
+        return usage_error("missing <project-dir>");
+    };
     let mut main_rel = None;
-    let mut out_dir = None;
-    let mut single_file = false;
+    let mut out = None;
+    let mut profile = BundleProfile::Folder;
     let mut deny_warnings = false;
-
     while let Some(arg) = args.next() {
-        let s = arg.to_string_lossy();
-        match s.as_ref() {
-            "--main" => {
-                main_rel = Some(
-                    args.next()
-                        .ok_or_else(|| usage_error("--main requires a value"))?,
-                );
-            }
-            "--out" => {
-                out_dir = Some(
-                    args.next()
-                        .ok_or_else(|| usage_error("--out requires a value"))?,
-                );
-            }
+        let arg = arg.to_string_lossy();
+        let slot = match arg.as_ref() {
+            "--main" => &mut main_rel,
+            "--out" => &mut out,
             "--single-file" => {
-                single_file = true;
+                profile = BundleProfile::SingleFile;
+                continue;
             }
             "--deny-warnings" => {
                 deny_warnings = true;
+                continue;
             }
-            other => {
-                return Err(usage_error(&format!("unknown argument: {}", other)));
-            }
-        }
-    }
-
-    let main_rel = main_rel.ok_or_else(|| usage_error("--main is required"))?;
-    let out_dir = out_dir.ok_or_else(|| usage_error("--out is required"))?;
-
-    // Validate paths
-    if !project_dir.is_dir() {
-        return Err(anyhow::anyhow!(
-            "project directory does not exist: {}",
-            project_dir.display()
-        ));
-    }
-    let project_dir = std::path::absolute(&project_dir)?;
-    let out_dir = std::path::absolute(out_dir)?.into_os_string();
-    let out_dir = &out_dir;
-
-    let cx = Core::new(config);
-    let root_id = "cli-export";
-
-    // Grant the project root
-    maleficium_core::fs::grant_root(&cx, root_id, &project_dir.to_string_lossy())
-        .map_err(|e| anyhow::anyhow!("failed to grant project root: {}", e))?;
-
-    // Resolve main file if not provided (but we require --main per design)
-    let main_rel = maleficium_core::fs::project_path(
-        main_rel
-            .to_str()
-            .ok_or_else(|| usage_error("--main is not a UTF-8 path"))?,
-    )
-    .map_err(|e| usage_error(&e))?;
-
-    // Compile the document
-    eprintln!("compiling {}", main_rel);
-    let job = compile::start(
-        &cx,
-        root_id,
-        &main_rel,
-        COMPILE_TIMEOUT_SECS,
-        maleficium_events::Actor::Agent,
-    )
-    .map_err(|e| anyhow::anyhow!("compile start failed: {}", e))?
-    .job;
-
-    loop {
-        let record = compile::poll(&cx, &job, MAX_POLL_WAIT_MS, 50)
-            .map_err(|e| anyhow::anyhow!("compile poll failed: {}", e))?;
-        let Some(outcome) = &record.outcome else {
-            continue;
+            other => return usage_error(&format!("unknown argument: {other}")),
         };
-        match outcome.status() {
-            JobStatus::Success => {
-                eprintln!("compile succeeded");
-                break;
-            }
-            JobStatus::Failed | JobStatus::TimedOut => {
-                let tail: Vec<&String> = record
-                    .lines
-                    .iter()
-                    .filter(|l| !l.starts_with("note:"))
-                    .rev()
-                    .take(15)
-                    .collect();
-                for line in tail.into_iter().rev() {
-                    eprintln!("{line}");
-                }
-                std::process::exit(1);
-            }
-            JobStatus::Cancelled | JobStatus::Running => {
-                std::process::exit(1);
-            }
+        *slot = args.next();
+        if slot.is_none() {
+            return usage_error(&format!("{arg} requires a value"));
         }
     }
-
-    // Export the bundle
-    let profile = if single_file {
-        BundleProfile::SingleFile
-    } else {
-        BundleProfile::Folder
+    let Some(main_rel) = main_rel else {
+        return usage_error("--main is required");
+    };
+    let Some(out) = out else {
+        return usage_error("--out is required");
     };
 
-    eprintln!("exporting bundle to {}", out_dir.to_string_lossy());
-    let result = maleficium_core::bundle::export_bundle(
-        &cx,
-        root_id,
-        &main_rel,
-        &BundleDest {
-            path: out_dir.to_string_lossy().into_owned(),
-            profile,
-            overwrite: true,
-        },
-        &maleficium_core::proc::CancelToken::default(),
-    );
+    let project_dir = Path::new(project_dir);
+    if !project_dir.is_dir() {
+        bail!(
+            "project directory does not exist: {}",
+            project_dir.display()
+        );
+    }
+    let path = std::path::absolute(project_dir)?;
+    let dest = std::path::absolute(out)?.to_string_lossy().into_owned();
 
-    match result {
-        Ok(bundle) => {
-            // Print warnings to stderr
-            for warning in &bundle.warnings {
-                let kind = serde_json::to_value(warning.kind)?;
-                eprintln!(
-                    "{}: {}",
-                    kind.as_str().unwrap_or("warning"),
-                    warning.message
-                );
-            }
-            if deny_warnings && !bundle.warnings.is_empty() {
-                std::process::exit(3);
-            }
-            eprintln!(
-                "export succeeded: {} ({} bytes, {} widgets)",
-                bundle.path, bundle.bytes, bundle.widgets
-            );
-            Ok(())
+    let cx = &Core::new(config);
+    let open = Request::ProjectOpen(ProjectOpenParams {
+        path: path.to_string_lossy().into_owned(),
+    });
+    let project = match api::dispatch(cx, Actor::Agent, open) {
+        Ok(Response::ProjectOpen(project)) => project,
+        Ok(other) => bail!("failed to grant project root: {other:?}"),
+        Err(e) => bail!("failed to grant project root: {e}"),
+    };
+
+    let Some(main_rel) = main_rel.to_str() else {
+        return usage_error("--main is not a UTF-8 path");
+    };
+    let bundle = ExportBundleParams {
+        root_id: project.root_id,
+        main_rel: match serde_json::from_value(main_rel.into()) {
+            Ok(rel) => rel,
+            Err(e) => return usage_error(&e.to_string()),
+        },
+        dest,
+        profile,
+        overwrite: true,
+    };
+
+    eprintln!("compiling {}", bundle.main_rel.as_str());
+    let compile = Request::CompileStart(CompileStartParams {
+        root_id: bundle.root_id.clone(),
+        main_rel: Some(bundle.main_rel.clone()),
+    });
+    let (lines, compiled) =
+        run_job(cx, compile).map_err(|e| anyhow!("compile start failed: {e}"))?;
+    if compiled.status() != JobStatus::Success {
+        let log: Vec<_> = lines.iter().filter(|l| !l.starts_with("note:")).collect();
+        for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
+            eprintln!("{line}");
         }
+        return Ok(ExitCode::FAILURE);
+    }
+    eprintln!("compile succeeded");
+
+    eprintln!("exporting bundle to {}", bundle.dest);
+    let exported =
+        run_job(cx, Request::ExportBundle(bundle)).and_then(|(_, outcome)| match outcome {
+            JobOutcome::Export(o) => o.exported.ok_or(o.message),
+            JobOutcome::Compile(o) => Err(o.message),
+        });
+    let bundle = match exported {
+        Ok(bundle) => bundle,
         Err(e) => {
-            eprintln!("export failed: {}", e);
-            Err(anyhow::anyhow!("export failed: {}", e))
+            eprintln!("export failed: {e}");
+            bail!("export failed: {e}");
+        }
+    };
+    for warning in &bundle.warnings {
+        let kind = serde_json::to_value(warning.kind)?;
+        eprintln!(
+            "{}: {}",
+            kind.as_str().unwrap_or("warning"),
+            warning.message
+        );
+    }
+    if deny_warnings && !bundle.warnings.is_empty() {
+        return Ok(ExitCode::from(3));
+    }
+    eprintln!(
+        "export succeeded: {} ({} bytes, {} widgets)",
+        bundle.path, bundle.bytes, bundle.widgets
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Starts the job `start` asks for and waits for it to finish: every line it
+/// printed, and its outcome.
+fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
+    let (Response::CompileStart(started) | Response::ExportBundle(started)) =
+        api::dispatch(cx, Actor::Agent, start)?
+    else {
+        return Err("the request starts no job".to_owned());
+    };
+    loop {
+        let poll = Request::JobPoll(JobPollParams {
+            job: started.job.clone(),
+            wait_ms: Some(60_000),
+            tail: None,
+        });
+        if let Response::JobPoll(record) = api::dispatch(cx, Actor::Agent, poll)?
+            && let Some(outcome) = record.outcome
+        {
+            return Ok((record.lines, outcome));
         }
     }
 }
 
-fn usage_error(msg: &str) -> anyhow::Error {
+/// Prints the usage and `msg`; the exit code of a usage error.
+fn usage_error(msg: &str) -> anyhow::Result<ExitCode> {
     eprintln!(
         "usage: maleficium export <project-dir> --main <rel-tex> --out <dest> [--single-file] [--deny-warnings]"
     );
-    eprintln!("error: {}", msg);
-    std::process::exit(2);
+    eprintln!("error: {msg}");
+    Ok(ExitCode::from(2))
 }

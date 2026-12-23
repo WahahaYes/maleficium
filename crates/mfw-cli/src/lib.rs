@@ -152,7 +152,7 @@ fn dispatch(
     }
     match mode.as_ref() {
         "--mcp" => mcp::serve_stdio(Core::new(options.config()))?,
-        "export" => export::export_cli(args, options.config())?,
+        "export" => return export::export_cli(args, options.config()),
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,
         other => {
