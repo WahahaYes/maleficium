@@ -556,8 +556,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(200));
         }
         assert!(got.iter().any(|e| e.rel == "seen.tex"), "{got:?}");
+        // The link itself is the project's own; macOS may report it late.
         assert!(
-            got.iter().all(|e| e.rel == "seen.tex"),
+            got.iter().all(|e| e.rel == "seen.tex" || e.rel == "link"),
             "hidden or outside path queued in {got:?}"
         );
         stop(cx, &id).unwrap();
