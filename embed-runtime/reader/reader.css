@@ -986,11 +986,12 @@ body.m-reader {
    with what a host centres around the paper, and the list hangs in the
    margin to its left. That takes room for a list on both sides, from 74rem
    of main; below it the list stays in the text. The reader's own width for
-   main grows to make that room; a host's rule on main still wins. */
+   main grows to make that room, whatever the measure and the font; a host's
+   rule on main still wins. */
 :where(.m-reader.m-contents-margin) main {
   max-width: min(
     100%,
-    calc(var(--m-measure) + 2 * (15rem + var(--m-space-5)) + 2 * var(--m-space-3))
+    max(74rem, var(--m-measure) + 2 * (15rem + var(--m-space-5))) + 2 * var(--m-space-3)
   );
 }
 @container m-main (width >= 74rem) {
