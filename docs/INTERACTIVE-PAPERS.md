@@ -165,7 +165,7 @@ addEventListener('message', (event) => {
 - `embed-move` with a new `rect` places the page again, and `embed-close` removes it. A widget has one such page at a time.
 - The address starts with `https://`. It may be a page of the paper's own site, which runs there as itself, with the reader's cookies.
 - The browser's console gives the reason for a refusal.
-- In the app's Article tab the page has no origin either, so YouTube and Vimeo do not play there. Check them with **File > Preview in Browser**.
+- A video may not play in the app's Article tab ([In the Article tab](#in-the-article-tab)).
 - The widget hears `open` when the reader adds the frame, before the page loads. A site that forbids framing gives `open` too, and the browser shows an empty box or an error there.
 - The `rect` is in the widget's own pixels. The page covers what your widget draws there, and is cut off at the widget's edges.
 - Open it on a click, as here, so that nothing loads from the other site before a reader asks. From then on that site sees the reader's IP address and browser.
@@ -188,12 +188,11 @@ A widget may load anything from any site, and its links, forms and dialogs work.
 
 ### In the Article tab
 
-The app's Article tab shows the page that **File > Preview in Browser** opens, and a widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
+The app's Article tab shows the page that **File > Preview in Browser** opens, without its "Download PDF" link: the PDF is in the tab beside it. A widget there has the network too. The app's window is not a browser, so a few things differ. Check them in the browser:
 
-- A link to another site does not open.
+- A link that opens a new tab does nothing.
 - A page shown with `embed-open` has no origin, so YouTube and Vimeo do not play.
-- A widget's download is saved on Linux and not on macOS. Windows is not tested.
-- The page has no "Download PDF" link. The PDF is in the tab beside it.
+- A widget's download is saved on Linux, but a second one of the same name fails. macOS and Windows are not tested.
 
 ### What is refused
 
@@ -275,4 +274,3 @@ A graphic or a poster sits on the paper's own colour in both modes: the one `\pa
 ## Limits
 
 - Interactive papers are tested on Linux.
-- The Article tab and Preview in Browser run a paper's widgets with the network, whoever wrote them.
