@@ -36,7 +36,8 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
       const t = watchTarget(doc, mainRef.current);
       if (busy || document.hidden || !t) return;
       // Asking about a closed project would open it again.
-      if (t.source.rootId !== workspace.get().project?.rootId) return;
+      const left = () => t.source.rootId !== workspace.get().project?.rootId;
+      if (left()) return;
       if (t.key !== watched) {
         watched = t.key;
         state = INITIAL_REFRESH;
@@ -45,7 +46,7 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
       busy = true;
       outputInfo(t.source.rootId, t.source.mainRel)
         .then(({ stamp: now }) => {
-          if (doc !== shown || watched !== t.key) return;
+          if (doc !== shown || watched !== t.key || left()) return;
           const r = onPoll(state, now);
           state = r.state;
           if (!r.reload || !now) return;

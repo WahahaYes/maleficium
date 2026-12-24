@@ -183,6 +183,8 @@ export function useCompile(deps: UseCompileDeps) {
     // root fails here, never reaching the engine.
     const src = sourceFor(target, project ? [project] : []);
     let r: CompileOutcome;
+    // The window can go to another project while the engine works.
+    const left = () => src !== null && src.rootId !== workspace.get().project?.rootId;
     if (!src) r = refusedOutcome('compile target is outside the project: ' + target);
     else {
       try {
@@ -191,6 +193,7 @@ export function useCompile(deps: UseCompileDeps) {
           // compile itself stops at the first. They inform, never block.
           started: ({ job, prechecks }) => {
             jobRef.current = job;
+            if (left()) return;
             for (const f of prechecks) {
               emit({
                 scope: 'compile',
@@ -215,6 +218,12 @@ export function useCompile(deps: UseCompileDeps) {
       }
     }
     jobRef.current = null;
+    if (left()) {
+      stopProbe();
+      finish('idle');
+      setCompileStart(null);
+      return true;
+    }
     const logText = compileLogText(r, src?.mainRel);
     workspace.setStatus(logText);
     const ok = compiledOk(r);
