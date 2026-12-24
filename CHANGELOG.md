@@ -80,7 +80,7 @@
 - **The version-of-record line is gone.** The exported page no longer opens with "paper.pdf is the version of record." and its download link, and `\maleficiumreaderpdfnote` is gone: a paper that still writes it fails to compile. `paper.pdf` still ships in the bundle.
 - **A reader stylesheet's `--m-*` variables take any CSS value.** `oklch()`, `clamp()` and non-ASCII font names work, and no value is left out with a warning.
 - **The Log panel is gone, and the status bar says what the app did.** Saves that fail, exports, changes to files, SyncTeX misses, the preview's zoom and a command that cannot run are each named there. A compile's outcome is in the status bar too.
-- **The event log holds only agents' web page exports.** The app writes nothing to `events.jsonl`, and the MCP server writes a line for each web page an agent makes of a paper, not for each tool call.
+- **The event log holds only agents' web page exports.** The app writes nothing to `events.jsonl`, and the MCP server writes a line for each web page an agent makes or tries to make of a paper, not for each tool call.
 - **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable, though the old folders stay in the app's data folder.
 
 ### Fixes
