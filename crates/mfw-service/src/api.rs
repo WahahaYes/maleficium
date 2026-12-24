@@ -7,9 +7,8 @@
 //! Raw bytes answer through `BlobRequest` and [`Attached::blob`] instead: the same
 //! op/params call, its result the bytes themselves rather than JSON.
 
-use crate::{Attached, Service};
+use crate::{Actor, Attached, Service};
 
-use maleficium_events::Actor;
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
 use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
@@ -806,6 +805,11 @@ pub fn typescript() -> String {
         FileStat::decl(&cfg),
         Trashed::decl(&cfg),
         FileRevisions::decl(&cfg),
+        history::Revision::decl(&cfg),
+        history::RetentionInfo::decl(&cfg),
+        history::RevisionSkipReason::decl(&cfg),
+        RecordOutcome::decl(&cfg),
+        history::BatchFile::decl(&cfg),
         ReplaceUndone::decl(&cfg),
         history::ReplaceSkipped::decl(&cfg),
         TemplateInfo::decl(&cfg),
@@ -842,11 +846,15 @@ pub fn typescript() -> String {
         crate::session::Origin::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
+        Actor::decl(&cfg),
+        crate::compile::CompileFailure::decl(&cfg),
+        BundleProfile::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
         bundle::ArticleAnchor::decl(&cfg),
         ArticleView::decl(&cfg),
+        mfw_project::watch::WatchChange::decl(&cfg),
         WatchEvent::decl(&cfg),
     ];
     decls.extend(params_decls(&cfg));
@@ -859,10 +867,8 @@ pub fn typescript() -> String {
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { Actor, BatchFile, BundleProfile, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n\n\
-         export type { BundleProfile, RetentionInfo, Revision } from './events';\n",
+         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\

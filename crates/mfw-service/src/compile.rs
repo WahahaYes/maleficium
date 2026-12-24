@@ -6,7 +6,7 @@
 //! compile start joins the running job only when nothing changed since it
 //! began; jobs are polled or cancelled by id.
 
-use crate::Service;
+use crate::{Actor, Service};
 use serde::Serialize;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -20,8 +20,6 @@ use mfw_structure::{
     CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
     MissingDependency, Severity,
 };
-
-use maleficium_events::{Actor, CompileFailure};
 
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
@@ -47,6 +45,18 @@ pub enum JobStatus {
     Success,
     Failed,
     TimedOut,
+    Cancelled,
+}
+
+/// Why a finished compile produced no output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum CompileFailure {
+    SpawnFailed,
+    EngineError,
+    /// The engine could not get a dependency; the outcome's `missing` says which.
+    MissingDependency,
+    /// The run was cancelled or superseded before it finished.
     Cancelled,
 }
 
@@ -832,7 +842,12 @@ fn run_task(
                 Ok(b)
             });
             if *actor == Actor::Agent {
-                let event = crate::eventlog::exported(main, export.profile(), &r, *actor);
+                let event = crate::eventlog::exported(
+                    main,
+                    export.profile(),
+                    &r,
+                    maleficium_events::Actor::Agent,
+                );
                 if let Err(e) = crate::eventlog::append(cx, std::slice::from_ref(&event)) {
                     eprintln!("export not logged: {e}");
                 }

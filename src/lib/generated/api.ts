@@ -2,11 +2,8 @@
 // change the Rust types, then run
 //   MALEFICIUM_WRITE_TS=1 cargo test
 
-import type { Actor, BatchFile, BundleProfile, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';
 import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';
 import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';
-
-export type { BundleProfile, RetentionInfo, Revision } from './events';
 
 /** How the refusal of an export that `overwrite` would let through ends. */
 export const PASS_OVERWRITE = "pass overwrite: true to replace it";
@@ -105,6 +102,32 @@ export type Trashed = {
 token: string, };
 
 export type FileRevisions = { revisions: Array<Revision>, retention: RetentionInfo, };
+
+export type Revision = { rev: string, 
+/**
+ * Milliseconds since the Unix epoch.
+ */
+at: number, bytes: number, 
+/**
+ * The replace batch this revision was taken for.
+ */
+batch?: string, };
+
+export type RetentionInfo = { maxRevisionsPerFile: number, maxHistoryBytesPerProject: number, minRevisionsKeptPerFile: number, snapshotMaxFileBytes: number, 
+/**
+ * Revisions currently held across the project.
+ */
+revisions: number, 
+/**
+ * Summed distinct blob bytes currently held.
+ */
+bytes: number, };
+
+export type RevisionSkipReason = "not-text" | "too-large" | "unchanged" | "new-file" | "unavailable" | "index-unreadable";
+
+export type RecordOutcome = { stored: boolean, rev?: string, deduped?: boolean, reason?: RevisionSkipReason, };
+
+export type BatchFile = { rel: string, rev: string, };
 
 export type ReplaceUndone = { 
 /**
@@ -306,6 +329,12 @@ export type JobKind = "compile" | "bundle" | "preview";
 
 export type JobUpdate = { "type": "line" } & CompileLine | { "type": "done" } & JobOutcome;
 
+export type Actor = "user" | "agent" | "app";
+
+export type CompileFailure = "spawn-failed" | "engine-error" | "missing-dependency" | "cancelled";
+
+export type BundleProfile = "folder" | "single-file";
+
 export type BundleWarningKind = "earlier-compile" | "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
@@ -323,6 +352,8 @@ bytes: number, widgets: number, warnings: Array<BundleWarning>, };
 export type ArticleAnchor = { id: string, text: string, };
 
 export type ArticleView = { html: string, anchors: Array<ArticleAnchor>, };
+
+export type WatchChange = "create" | "modify" | "delete";
 
 export type WatchEvent = { rel: string, change: WatchChange, };
 

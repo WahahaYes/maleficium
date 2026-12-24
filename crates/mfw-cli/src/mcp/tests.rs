@@ -1,5 +1,4 @@
-use maleficium_events::Actor;
-use mfw_service::ServiceConfig;
+use mfw_service::{Actor, ServiceConfig};
 
 use super::*;
 

@@ -49,6 +49,15 @@ pub enum ClientKind {
     Cli,
 }
 
+/// Who did something: a person, an agent, or the app itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Actor {
+    User,
+    Agent,
+    App,
+}
+
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
 /// kind stands for.
 /// Clones are the same client, whose overlays and project refs go with the last
@@ -218,7 +227,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;
 use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;

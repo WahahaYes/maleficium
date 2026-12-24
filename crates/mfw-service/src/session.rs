@@ -3,8 +3,7 @@
 
 use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
-use crate::{ClientKind, Service};
-use maleficium_events::Actor;
+use crate::{Actor, ClientKind, Service};
 use mfw_project::fs::read_bytes;
 use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
