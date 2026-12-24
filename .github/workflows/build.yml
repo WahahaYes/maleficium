@@ -16,7 +16,7 @@
 #   app      sh scripts/package.sh --out out, then
 #            python e2e/package-smoke.py out (install, compile through the
 #            installed engine, check the first launch); Linux also clippies
-#            the app crate
+#            and tests the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:
 # the bundled Tectonic needs glibc 2.39), for the widest glibc baseline.
@@ -395,7 +395,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo clippy -p maleficium --all-targets -- -D warnings
       - name: Test (app crate)
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && !inputs.skip_tests }}
         run: cargo test -p maleficium
       - name: Upload smoke logs
         if: ${{ failure() }}
