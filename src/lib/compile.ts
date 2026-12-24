@@ -1,4 +1,4 @@
-import { blob, request, subscribe } from './core-request.tauri';
+import { blob, request, subscribe } from './service.tauri';
 import type { EventKind } from './generated/events';
 import type { CompileLine, Finding, MissingDependency } from './generated/structure';
 import type {

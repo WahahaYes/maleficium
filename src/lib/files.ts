@@ -2,7 +2,7 @@ import { dialog, fs, lookupProjectRoot } from './fs-provider';
 import { baseName, dirName, joinPath, safeName } from './paths';
 import { TEXT_EXTENSIONS } from './generated/structure';
 import { writesHeld } from './externalChange';
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { RecordOutcome } from './history';
 
 export type TreeEntry = {

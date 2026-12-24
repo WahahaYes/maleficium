@@ -4,7 +4,7 @@
 // (shared with the MCP server); this module keeps the app-local undo stack
 // of trash tokens.
 
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { FileHistory } from './file-history';
 import { relUnder } from './paths';
 

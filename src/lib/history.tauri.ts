@@ -1,7 +1,7 @@
 // history.tauri.ts — desktop implementation of the history seam: the Rust
 // store over the operation contract, with raw revision bytes as blobs.
 
-import { blob, request } from './core-request.tauri';
+import { blob, request } from './service.tauri';
 import type { HistoryStore } from './history';
 
 export const desktopHistory: HistoryStore = {

@@ -8,7 +8,7 @@
 
 import { lookupProjectRoot } from './fs-provider';
 import { joinPath } from './paths';
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { WatchBackend } from './watch-backend';
 
 /** Drained often enough to feel live, seldom enough to stay cheap. */

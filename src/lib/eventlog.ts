@@ -19,7 +19,7 @@
 //   grep '"action":"compile.finish"' "$L"      # one fact
 //   tail -f "$L"                               # live
 
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import { emit } from './events';
 import { transport } from './event-transport';
 import type { AppEvent, BusEvent, LogLine } from './generated/events';

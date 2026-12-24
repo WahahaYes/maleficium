@@ -1,5 +1,5 @@
 import { bindProjectRoot } from './fs-provider';
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 
 /**
  * Open a project.

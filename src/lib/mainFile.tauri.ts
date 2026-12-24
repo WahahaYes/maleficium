@@ -2,7 +2,7 @@
 // contract. Resolution order, the association store, and `..`
 // canonicalization live in core; this layer only shapes paths.
 
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { MainSource } from './generated/api';
 import { relUnder } from './paths';
 
