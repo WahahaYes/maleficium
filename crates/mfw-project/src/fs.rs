@@ -940,6 +940,19 @@ mod tests {
         assert!(app_dir.join(&token).is_file());
         let stamp = token.strip_prefix("a.tex__sub__a.tex__").unwrap();
         assert!(!stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()));
+        // Nothing the app keeps of a project goes into its folder.
+        let main = path("main.tex");
+        save(p, own, main, b"old", None).unwrap();
+        save(p, own, main, b"new", Some(b"old")).unwrap();
+        crate::mainfile::set_association(p, main).unwrap();
+        let outdir = crate::outputs::outputs_of(p, main).unwrap().outdir;
+        for kept in [p.dirs.data(), p.dirs.cache(), &app_dir, &outdir] {
+            assert!(!kept.starts_with(dir), "{}", kept.display());
+        }
+        let left = std::fs::read_dir(dir).unwrap();
+        let mut left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["main.tex", "sub"]);
     }
 
     #[test]
