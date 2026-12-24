@@ -77,11 +77,8 @@ mod tests {
     /// main file, and never over a file of that name already there.
     #[test]
     fn a_project_without_the_interactive_package_gets_it_beside_its_main_file() {
-        let dir = tmp("added");
-        std::fs::create_dir_all(dir.join("paper")).unwrap();
-        let (dirs, roots) = (Dirs::scratch(), mfw_project::Roots::default());
-        let (canon, id) = roots.grant_project(&dir.to_string_lossy()).unwrap();
-        let p = &roots.project(&id, &dirs).unwrap();
+        let (p, canon) =
+            &mfw_project::test_scratch::project("package-added", &[("paper/main.tex", "")]);
         let own = &OwnWrites::default();
 
         assert_eq!(

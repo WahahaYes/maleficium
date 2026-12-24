@@ -103,11 +103,7 @@ pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// A project in a new folder `name` holding `files`, and that folder.
-#[cfg(test)]
-pub(crate) fn project(
-    name: &'static str,
-    files: &[(&str, &str)],
-) -> (crate::Project<'static>, PathBuf) {
+pub fn project(name: &'static str, files: &[(&str, &str)]) -> (crate::Project<'static>, PathBuf) {
     static DIRS: std::sync::LazyLock<crate::Dirs> = std::sync::LazyLock::new(crate::Dirs::scratch);
     let dir = dir(name);
     let _ = std::fs::remove_dir_all(&dir);

@@ -192,10 +192,7 @@ mod tests {
         let out = paper.join("work");
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
-        let engine = EngineCfg {
-            exe: Some(crate::testing::fake_engine()),
-            ..Default::default()
-        };
+        let engine = crate::testing::fake_engine_cfg();
         let (main, cache) = (paper.join("main.tex"), paper.join("cache"));
         let spec = ConvertSpec {
             cache: &cache,

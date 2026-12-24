@@ -44,10 +44,7 @@ impl Core {
     pub(crate) fn on_fake_engine(dirs: Dirs) -> Self {
         Self::new(CoreConfig {
             dirs,
-            engine: EngineCfg {
-                exe: Some(mfw_project::testing::fake_engine()),
-                ..Default::default()
-            },
+            engine: mfw_project::testing::fake_engine_cfg(),
             mode: session::SessionMode::Private,
         })
     }
