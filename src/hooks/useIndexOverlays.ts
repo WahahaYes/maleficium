@@ -31,10 +31,13 @@ export function useIndexOverlays(
       const rel = relInProject(path);
       if (rel && b.dirty) dirty.set(rel, b.value);
     }
-    const sends = overlayDelta(sent.current, dirty).map(([rel, text]) => {
+    const delta = overlayDelta(sent.current, dirty);
+    for (const [rel, text] of delta) {
       if (text === null) sent.current.delete(rel);
       else sent.current.set(rel, text);
-      return projectIndex()
+    }
+    const send = ([rel, text]: (typeof delta)[number]) =>
+      projectIndex()
         .overlay(projectId, rel, text)
         .catch((e: unknown) =>
           emitFailure(
@@ -46,8 +49,8 @@ export function useIndexOverlays(
             'warn',
           ),
         );
-    });
-    pending.current = Promise.all([pending.current, ...sends]);
+    // One after the other, so an older text never lands last.
+    pending.current = pending.current.then(() => Promise.all(delta.map(send)));
     await pending.current;
   }, [projectId, relInProject]);
 

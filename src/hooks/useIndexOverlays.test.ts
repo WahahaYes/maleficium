@@ -9,7 +9,8 @@ it('gives the index the unsaved text before it resolves, however many ask at onc
   const laid = new Map<string, string | null>();
   const index: Partial<ProjectIndexProvider> = {
     overlay: async (_root, rel, text) => {
-      await new Promise((done) => setTimeout(done, 5));
+      // The older text takes longer than the newer one.
+      await new Promise((done) => setTimeout(done, text === 'older' ? 20 : 1));
       laid.set(rel, text);
     },
   };
@@ -25,8 +26,9 @@ it('gives the index the unsaved text before it resolves, however many ask at onc
 
   await sync();
   expect(laid.size).toBe(0);
-  workspace.setText('/p/main.tex', 'new');
+  workspace.setText('/p/main.tex', 'older');
   void sync();
+  workspace.setText('/p/main.tex', 'new');
   await sync();
   expect(laid.get('main.tex')).toBe('new');
   workspace.reload('/p/main.tex', 'saved');
