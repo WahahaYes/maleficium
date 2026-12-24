@@ -1,6 +1,7 @@
 import { blob, request, subscribe } from './service.tauri';
 import type { CompileLine, MissingDependency } from './generated/structure';
 import type {
+  BundleProfile,
   CompileOutcome,
   ExportOutcome,
   Exported,
@@ -8,7 +9,6 @@ import type {
   JobStarted,
   SessionEvent,
 } from './generated/api';
-import type { BundleProfile } from './generated/events';
 
 /** A compile that never ran: refused at its start, or with nothing to start. */
 export function refusedOutcome(message: string): CompileOutcome {

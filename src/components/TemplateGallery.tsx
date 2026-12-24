@@ -1,6 +1,6 @@
 // TemplateGallery.tsx — New Project from Template.
 //
-// Every outcome is reported on the bus; a new project opens through the
+// A failure is said in the status bar; a new project opens through the
 // caller's open path with its main file associated.
 
 import { useEffect, useState } from 'react';
@@ -13,7 +13,6 @@ import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { errorText } from '../lib/errorText';
-import { emit } from '../lib/events';
 import { dialog } from '../lib/fs-provider';
 import { homeDirectory } from '../lib/fs-provider.tauri';
 import { joinPath } from '../lib/paths';
@@ -23,6 +22,7 @@ import {
   listTemplates,
   type TemplateInfo,
 } from '../lib/templates';
+import { workspace } from '../lib/workspace';
 import { FormDialog } from './SimpleDialogs';
 
 export default function TemplateGallery({
@@ -60,14 +60,7 @@ export default function TemplateGallery({
       );
       listTemplates().then(
         (l) => setTemplates(l.templates),
-        (e: unknown) =>
-          emit({
-            scope: 'app',
-            kind: 'error',
-            actor: 'system',
-            message: 'templates unavailable: ' + errorText(e),
-            event: { action: 'template.list-failed', error: errorText(e) },
-          }),
+        (e: unknown) => workspace.setStatus('templates unavailable: ' + errorText(e)),
       );
     }
   }, [open]);
@@ -85,27 +78,10 @@ export default function TemplateGallery({
     setBusy(true);
     try {
       const c = await instantiateTemplate(picked.id, location, folder.trim() || picked.id);
-      emit({
-        scope: 'app',
-        kind: 'success',
-        actor: 'user',
-        message: `new project from ${picked.name}: ${c.root}`,
-        event: { action: 'template.create', template: picked.id, root: c.root },
-      });
       onClose();
       await openRoot(c.root, c.main);
     } catch (e) {
-      emit({
-        scope: 'app',
-        kind: 'error',
-        actor: 'user',
-        message: `could not create from ${picked.name}: ` + errorText(e),
-        event: {
-          action: 'template.create-failed',
-          template: picked.id,
-          error: errorText(e),
-        },
-      });
+      workspace.setStatus(`could not create from ${picked.name}: ` + errorText(e));
     } finally {
       setBusy(false);
     }

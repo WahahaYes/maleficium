@@ -1,13 +1,11 @@
 // actionGroups.ts — what the command table's rows run against: the app's
 // actions in groups. Each group is a slice App already holds (mostly a hook's
 // return value, passed whole), so a command reaches its group, not a flat deps
-// list. Also the dialog names and the `blocked` event for refused commands.
+// list. Also the dialog names.
 
 import type { ViewPreset } from './commands';
 import type { Density } from './theme';
 import type { ZoomAction } from './zoom';
-import { emit } from './events';
-import type { CommandBlockedReason } from './generated/events';
 
 /** Modal dialogs the menus open; one shows at a time. */
 export type AppDialog = 'shortcuts' | 'settings' | 'about' | 'goToLine' | 'rename';
@@ -86,14 +84,4 @@ export interface ActionGroups {
     palette: (prefix: '' | '>') => void;
     template: (open: boolean) => void;
   };
-}
-
-export function blocked(command: string, message: string, reason: CommandBlockedReason) {
-  emit({
-    scope: 'fs',
-    kind: 'warn',
-    actor: 'user',
-    message,
-    event: { action: 'command.blocked', command, reason },
-  });
 }

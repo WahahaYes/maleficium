@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./events', () => ({ emit: vi.fn(), emitFailure: vi.fn() }));
 vi.mock('./recentProjects', () => ({ pruneRecentProjects: vi.fn() }));
 
 import { fakeGroups } from './actionGroups.fake';
 import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
-import { emit, emitFailure } from './events';
 import {
   chordCommand,
   chordLabel,
@@ -16,6 +14,7 @@ import {
   shortcutRows,
 } from './keymap';
 import { pruneRecentProjects } from './recentProjects';
+import { workspace } from './workspace';
 
 const ctx: MenuContext = {
   hasProject: true,
@@ -198,17 +197,13 @@ describe('command table', () => {
   it('blocks New File without a project', () => {
     const { g } = run('file.new-file', fakeGroups({ root: null, inProject: false }));
     expect(g.files.handleCreate).not.toHaveBeenCalled();
-    expect(vi.mocked(emit).mock.calls.map(([e]) => e.event)).toEqual([
-      { action: 'command.blocked', command: 'newFile', reason: 'no-project' },
-    ]);
+    expect(workspace.get().status).toBe('New File needs an open project');
   });
 
   it('blocks Rename outside the project', () => {
     const { g } = run('edit.rename', fakeGroups({ root: null, inProject: false }));
     expect(g.dialogs.show).not.toHaveBeenCalled();
-    expect(vi.mocked(emit).mock.calls.map(([e]) => e.event)).toEqual([
-      { action: 'command.blocked', command: 'renameActive', reason: 'not-a-project-file' },
-    ]);
+    expect(workspace.get().status).toBe('Rename needs a project file (open one first)');
   });
 
   it('Selection commands no-op before the editor mounts', () => {
@@ -220,18 +215,10 @@ describe('command table', () => {
   });
 
   it('reports a Cancel Compile that fails', async () => {
-    const failure = new Error('gone');
     const fake = fakeGroups();
-    vi.mocked(fake.g.compile.cancel).mockRejectedValueOnce(failure);
+    vi.mocked(fake.g.compile.cancel).mockRejectedValueOnce('gone');
     run('tools.cancel', fake);
-    await vi.waitFor(() => expect(emitFailure).toHaveBeenCalledOnce());
-    expect(vi.mocked(emitFailure).mock.calls[0]).toEqual([
-      'compile',
-      'user',
-      'cancel failed',
-      failure,
-      { action: 'compile.cancel-failed' },
-    ]);
+    await vi.waitFor(() => expect(workspace.get().status).toBe('cancel failed: gone'));
   });
 
   it('hides Reload and Keep Mine until a file changed on disk', () => {
