@@ -831,7 +831,6 @@ fn run_task(
                 }
                 Ok(b)
             });
-            // A window logs its own exports.
             if *actor == Actor::Agent {
                 let event = crate::eventlog::exported(main, export.profile(), &r, *actor);
                 if let Err(e) = crate::eventlog::append(cx, std::slice::from_ref(&event)) {

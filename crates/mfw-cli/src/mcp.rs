@@ -7,8 +7,7 @@
 
 use std::sync::Arc;
 
-use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope};
-use mfw_service::api::{EventAppendParams, Request, RequestKind};
+use mfw_service::api::{Request, RequestKind};
 use mfw_service::{Attached, ClientKind, Service};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
@@ -570,53 +569,12 @@ fn run(client: &Attached, group: &Group, mut args: JsonObject) -> Result<Value, 
     })
 }
 
-/// The event a call leaves in the log.
-fn logged(tool: &str, action: Option<&str>, outcome: &Result<Value, String>) -> BusEvent {
-    let ok = outcome.is_ok();
-    let name = action.map_or_else(|| tool.to_owned(), |action| format!("{tool} {action}"));
-    BusEvent {
-        at: mfw_project::now_ms(),
-        scope: EventScope::App,
-        kind: if ok {
-            EventKind::Success
-        } else {
-            EventKind::Error
-        },
-        actor: Actor::Agent,
-        message: format!("mcp {name} {}", if ok { "ok" } else { "failed" }),
-        event: AppEvent::McpCall {
-            tool: tool.to_owned(),
-            tool_action: action.map(str::to_owned),
-            ok,
-            error: outcome
-                .as_ref()
-                .err()
-                .map(|e| e.chars().take(200).collect()),
-        },
-    }
-}
-
-/// Runs a call of `tool` and logs it.
-fn call(
-    client: &Attached,
-    tool: &str,
-    group: Option<&Group>,
-    args: JsonObject,
-) -> Result<Value, String> {
-    let named = args.get("action").and_then(Value::as_str);
-    let action = group
-        .zip(named)
-        .and_then(|(group, name)| group.action(name).ok())
-        .map(|action| action.name);
-    let outcome = match group {
+/// Runs a call of `tool`.
+fn call(client: &Attached, group: Option<&Group>, args: JsonObject) -> Result<Value, String> {
+    match group {
         Some(group) => run(client, group, args),
         None => describe(args),
-    };
-    let events = vec![logged(tool, action, &outcome)];
-    if let Err(e) = client.call(Request::EventAppend(EventAppendParams { events })) {
-        eprintln!("{tool} call not logged: {e}");
     }
-    outcome
 }
 
 /// The tools over one service, for one client.
@@ -651,7 +609,7 @@ impl ServerHandler for Server {
         let args = request.arguments.unwrap_or_default();
         let client = self.client.clone();
         // A call blocks: a poll waits for its job.
-        let outcome = tokio::task::spawn_blocking(move || call(&client, &name, group, args))
+        let outcome = tokio::task::spawn_blocking(move || call(&client, group, args))
             .await
             .unwrap_or_else(|e| Err(format!("the call did not finish: {e}")));
         Ok(match outcome {

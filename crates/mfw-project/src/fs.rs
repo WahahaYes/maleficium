@@ -559,7 +559,7 @@ pub fn read_bytes(p: &Project, rel: &Utf8UnixPath) -> Result<Vec<u8>, String> {
 /// `base`, what the buffer last synced, or the new bytes; with no `base` it
 /// only creates, and a new file gets no revision. A missing file writes fresh.
 /// A file that is there but cannot be read is left alone. Returns the revision
-/// outcome for the caller's event log.
+/// outcome.
 pub fn save(
     p: &Project,
     own: &OwnWrites,
