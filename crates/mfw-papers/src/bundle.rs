@@ -709,7 +709,7 @@ fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> 
         BundleProfile::Folder => None,
     };
     let out = export::destination(root, &dest.path, ext)?;
-    if root.starts_with(&out) {
+    if guard::within(root, &out)? {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
         );
@@ -765,14 +765,15 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
 /// Refuses, whatever `overwrite` says, a destination `out` that is one of
 /// `files`, which the export read, or a folder that holds one.
 fn check_sources(out: &Path, files: &[PathBuf]) -> Result<(), String> {
-    let out = guard::resolved(out);
-    match files.iter().find(|file| file.starts_with(&out)) {
-        Some(file) => Err(format!(
-            "the paper uses {}, which the export would replace: choose another destination",
-            file.display()
-        )),
-        None => Ok(()),
+    for file in files {
+        if guard::within(file, out)? {
+            return Err(format!(
+                "the paper uses {}, which the export would replace: choose another destination",
+                file.display()
+            ));
+        }
     }
+    Ok(())
 }
 
 /// Puts the finished bundle at `stage` in the place of what is at `out`,
@@ -864,7 +865,7 @@ fn scratch_export(
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
     let (root, dir) = (p.root(), scratch_dir(p, kind));
-    if dir.starts_with(root) || root.starts_with(&dir) {
+    if guard::within(&dir, root)? || guard::within(root, &dir)? {
         return Err(format!(
             "the preview folder {} overlaps the project: refusing to write there",
             dir.display()

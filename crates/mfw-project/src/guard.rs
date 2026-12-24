@@ -1,6 +1,7 @@
 //! Input validation shared by every adapter. Callers never trust their
 //! input; there is no client-side mirror of these checks.
 
+use same_file::Handle;
 use std::path::{Component, Path, PathBuf};
 
 /// Reject empty strings and anything containing a NUL byte. Every check
@@ -67,6 +68,21 @@ pub fn resolved(p: &Path) -> PathBuf {
     }
 }
 
+/// Whether `path`, which need not exist, is `dir` or in it. Folders are compared
+/// by what they are on disk: one folder may have several paths, as in another
+/// letter case or through a network share of this computer.
+pub fn within(path: &Path, dir: &Path) -> Result<bool, String> {
+    let dir = match Handle::from_path(dir) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot open {}: {e}", dir.display())),
+    };
+    // What cannot be opened is not `dir`, which was.
+    Ok(resolved(path)
+        .ancestors()
+        .any(|at| Handle::from_path(at).is_ok_and(|at| at == dir)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +116,34 @@ mod tests {
         let missing = crate::test_scratch::dir("guard-missing");
         let _ = fs::remove_dir_all(&missing);
         assert!(canonical_root(&missing.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn within_goes_by_the_folder_not_its_path() {
+        let base = scratch("within");
+        let dir = base.join("Paper");
+        fs::create_dir_all(dir.join("ch")).unwrap();
+        fs::create_dir_all(base.join("Paper 2")).unwrap();
+        fs::write(dir.join("a.tex"), "x").unwrap();
+        // A second name of the file, as a second path of a folder would be.
+        fs::hard_link(dir.join("a.tex"), base.join("b.tex")).unwrap();
+        let mut cases = vec![
+            ("Paper", "Paper", true),
+            ("Paper/ch/new/x.pdf", "Paper", true),
+            ("Paper/ch/../x.pdf", "Paper", true),
+            ("Paper/a.tex", "b.tex", true),
+            ("Paper 2/x.pdf", "Paper", false),
+            ("Paper/../x.pdf", "Paper", false),
+            ("Paper", "Paper/ch", false),
+            ("Paper", "missing", false),
+        ];
+        if cfg!(any(windows, target_os = "macos")) {
+            cases.extend([("PAPER/x.pdf", "Paper", true), ("Paper/ch", "PAPER", true)]);
+        }
+        for (path, dir, want) in cases {
+            let got = within(&base.join(path), &base.join(dir));
+            assert_eq!(got, Ok(want), "{path} in {dir}");
+        }
     }
 
     #[test]

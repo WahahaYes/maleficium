@@ -10,6 +10,40 @@ fn over(path: &str, profile: BundleProfile) -> BundleDest {
 }
 
 #[test]
+fn an_export_never_replaces_the_project_or_a_file_it_uses() {
+    let dir = mfw_project::test_scratch::dir("bundle-spelled");
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("Site/Paper");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = dunce::canonicalize(root).unwrap();
+    // An earlier export in both, so nothing else keeps them.
+    let earlier = "<meta name=generator content=\"Maleficium 1.0.0 (folder)\">";
+    for at in ["Site", "Site/Paper"] {
+        std::fs::write(dir.join(at).join("index.html"), earlier).unwrap();
+    }
+    let mut spelled = vec![("Site/Paper", "inside"), ("Site", "contains")];
+    if cfg!(any(windows, target_os = "macos")) {
+        spelled.extend([("Site/PAPER", "inside"), ("SITE", "contains")]);
+    }
+    for (at, why) in spelled {
+        let to = dir.join(at);
+        let e = check_destination(&root, &over(&to.to_string_lossy(), BundleProfile::Folder));
+        assert!(e.is_err_and(|e| e.contains(why)), "{at}");
+    }
+
+    // A figure outside the project, under a second name of the same file.
+    let [figure, second] = ["figure.svg", "second.html"].map(|f| dir.join(f));
+    std::fs::write(&figure, "<svg/>").unwrap();
+    std::fs::hard_link(&figure, &second).unwrap();
+    let used = [dunce::canonicalize(&figure).unwrap()];
+    for out in [&figure, &second, &dir] {
+        let e = check_sources(out, &used);
+        assert!(e.is_err_and(|e| e.contains("the paper uses")), "{out:?}");
+    }
+    assert_eq!(check_sources(&dir.join("new.html"), &used), Ok(()));
+}
+
+#[test]
 fn a_folder_that_changed_during_the_export_is_not_replaced() {
     let dir = mfw_project::test_scratch::dir("bundle-changed");
     let _ = std::fs::remove_dir_all(&dir);
