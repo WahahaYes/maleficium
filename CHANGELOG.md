@@ -89,6 +89,7 @@
 - **Deleting or renaming a link acts on the link.** A delete trashed the file the link led to, and could not be undone. A broken link can be renamed and deleted.
 - **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.
 - **A project path has one spelling.** Operations take a path relative to the project, with no `..`; an absolute path is refused, `export --main` included. On Windows a name that holds a `:`, or ends in a dot or a space, is refused, a new project's folder name included.
+- **A project on a Windows network share syncs from the editor to the PDF.** Double-click in the editor found no page in a project opened by `\\server\share` or a mapped drive. Such a project's paths now read `\\server\share\…`, without `\\?\UNC\`.
 - **A save is refused when the file on disk cannot be read.** It was written without checking for outside changes.
 - **What a save replaces is in history before the write.** A save that failed on a full disk left a cut-off file and no copy of its old text. The file now gets its old text back, and the error says so, or that the text is in history, or that it is gone.
 - **A new file never replaces one.** A second New File… emptied the first `untitled.tex`, and Ctrl+S on a figure's preview could empty the figure. The first is refused with "already exists", and the second does nothing.

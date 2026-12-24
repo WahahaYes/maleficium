@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::live::{self, Indexes};
-use crate::{Project, RootId};
+use crate::{Project, RootId, guard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
@@ -162,7 +162,7 @@ impl OwnWrites {
     fn is_echo(&self, abs: &Path) -> bool {
         self.holds(abs)
             || (!abs.is_symlink()
-                && dunce::canonicalize(abs).is_ok_and(|own| own != abs && self.holds(&own)))
+                && guard::canonicalize(abs).is_ok_and(|own| own != abs && self.holds(&own)))
     }
 
     /// True while `abs` holds what we last left under that very name; drops

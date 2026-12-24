@@ -41,7 +41,7 @@ pub fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf
     let dir = d
         .parent()
         .ok_or_else(|| format!("export destination has no directory: {dest}"))?;
-    let parent = dunce::canonicalize(dir).map_err(|e| {
+    let parent = guard::canonicalize(dir).map_err(|e| {
         format!(
             "export destination's folder {} cannot be reached ({e}): the export writes {} inside a folder that already exists",
             dir.display(),

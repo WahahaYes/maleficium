@@ -25,6 +25,25 @@ fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The canonical path of `path`, spelled as people and the engine read it:
+/// `C:\...` or `\\server\share\...`, and `\\?\...` only when a name in it has no
+/// other spelling.
+pub(crate) fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
+    dunce::canonicalize(path).map(plain_share)
+}
+
+/// `path` without the `\\?\UNC\` of a network share, which `dunce` keeps.
+fn plain_share(path: PathBuf) -> PathBuf {
+    let plain = |name: &str| {
+        let on_a_disk = PathBuf::from(format!(r"\\?\C:\{name}"));
+        dunce::simplified(&on_a_disk) != on_a_disk
+    };
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\UNC\")) {
+        Some(share) if share.split('\\').all(plain) => PathBuf::from(format!(r"\\{share}")),
+        _ => path,
+    }
+}
+
 /// Validate a candidate project root: non-empty, no NUL, absolute,
 /// canonicalizable (fails closed on missing paths — symlinks resolved), and
 /// a directory. Returns the canonical path.
@@ -32,8 +51,8 @@ pub fn canonical_root(raw: &str) -> Result<PathBuf, String> {
     reject_empty_nul(raw)?;
     let path = Path::new(raw);
     require_absolute(path, raw)?;
-    let canon = dunce::canonicalize(path)
-        .map_err(|e| format!("forbidden path (unresolvable): {}: {}", raw, e))?;
+    let canon =
+        canonicalize(path).map_err(|e| format!("forbidden path (unresolvable): {}: {}", raw, e))?;
     if !canon.is_dir() {
         return Err(format!("forbidden path (not a directory): {}", raw));
     }
@@ -46,7 +65,7 @@ pub fn resolved(p: &Path) -> PathBuf {
     let mut rest = Vec::new();
     let mut cur = p;
     loop {
-        if let Ok(c) = dunce::canonicalize(cur) {
+        if let Ok(c) = canonicalize(cur) {
             return rest.iter().rev().fold(c, |mut acc, part| {
                 match part {
                     Component::ParentDir => {
@@ -149,6 +168,25 @@ mod tests {
             let got = within(&base.join(path), &base.join(dir));
             assert_eq!(got, Ok(want), "{path} in {dir}");
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_share_is_spelled_as_people_write_it() {
+        for (canonical, want) in [
+            (r"\\?\UNC\srv\papers", r"\\srv\papers"),
+            (r"\\?\UNC\srv\c$\a b\main.tex", r"\\srv\c$\a b\main.tex"),
+            (r"\\?\UNC\srv\papers\aux", r"\\?\UNC\srv\papers\aux"),
+            (r"\\?\UNC\srv\papers\end.", r"\\?\UNC\srv\papers\end."),
+            (r"C:\papers", r"C:\papers"),
+        ] {
+            assert_eq!(plain_share(canonical.into()), Path::new(want));
+        }
+        let main = crate::fs::rel_to(
+            &plain_share(r"\\?\UNC\srv\papers".into()),
+            &plain_share(r"\\?\UNC\srv\papers\main.tex".into()),
+        );
+        assert_eq!(main.unwrap(), "main.tex");
     }
 
     #[test]
