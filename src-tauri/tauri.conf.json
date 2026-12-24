@@ -15,7 +15,8 @@
         "title": "Maleficium",
         "width": 800,
         "height": 600,
-        "maximized": true
+        "maximized": true,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

@@ -1,5 +1,7 @@
 use mfw_service::session::SessionMode;
 use mfw_service::{ClientKind, Service, ServiceConfig};
+use std::sync::OnceLock;
+use tauri::webview::PageLoadEvent;
 
 mod article;
 mod commands;
@@ -16,6 +18,7 @@ pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(no_reload())
         .manage(service.attach(ClientKind::Window))
         .manage(article::Shelf::default())
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
@@ -32,4 +35,18 @@ pub fn run() -> tauri::Result<()> {
             }
         });
     Ok(())
+}
+
+/// Refuses to load the window's page a second time, since a reload drops
+/// unsaved text. `tauri dev` reloads it to show a change.
+fn no_reload<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    static PAGE: OnceLock<tauri::Url> = OnceLock::new();
+    tauri::plugin::Builder::new("no-reload")
+        .on_page_load(|_, load| {
+            if load.event() == PageLoadEvent::Finished {
+                PAGE.get_or_init(|| load.url().clone());
+            }
+        })
+        .on_navigation(|_, url| tauri::is_dev() || PAGE.get() != Some(url))
+        .build()
 }
