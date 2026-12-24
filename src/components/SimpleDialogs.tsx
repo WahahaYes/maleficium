@@ -1,111 +1,97 @@
-import { useState } from 'react';
+import { useState, type SyntheticEvent } from 'react';
+import { flushSync } from 'react-dom';
 import Button from '@mui/material/Button';
-import Dialog from '@mui/material/Dialog';
+import Dialog, { type DialogProps } from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
-// The draft resets to `initial` each time the dialog opens.
-function useDraft(open: boolean, initial: string) {
-  const [draft, setDraft] = useState(initial);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) setDraft(initial);
-  }
-  return [draft, setDraft] as const;
-}
-
-export function RenameDialog({
-  open,
-  title,
-  initial,
-  onClose,
-  onRename,
-}: {
-  open: boolean;
-  title: string;
-  initial: string;
-  onClose: () => void;
-  onRename: (name: string) => void;
-}) {
-  const [draft, setDraft] = useDraft(open, initial);
-  const name = draft.trim();
-  const submit = () => {
-    onClose();
-    if (name) onRename(name);
-  };
+/** A dialog that is one form: Enter in any of its fields does what its submit button does. */
+export function FormDialog({
+  onSubmit,
+  ...props
+}: Omit<DialogProps, 'onSubmit' | 'slotProps'> & { onSubmit: () => void }) {
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>Rename {title}</DialogTitle>
-      <DialogContent>
-        <TextField
-          autoFocus
-          fullWidth
-          size="small"
-          variant="outlined"
-          aria-label="New file name"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && name) submit();
-          }}
-        />
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={!name} onClick={submit}>
-          Rename
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <Dialog
+      {...props}
+      slotProps={{
+        paper: {
+          component: 'form',
+          onSubmit: (e: SyntheticEvent) => {
+            e.preventDefault();
+            onSubmit();
+          },
+        },
+      }}
+    />
   );
 }
 
-export function GoToLineDialog({
+/** A dialog that asks for one line of text. */
+export function FieldDialog({
   open,
+  title,
+  label,
+  placeholder,
   initial,
+  action,
   onClose,
-  onGo,
+  onSubmit,
 }: {
   open: boolean;
-  initial: string;
+  title: string;
+  /** The field's accessible name. */
+  label: string;
+  placeholder?: string;
+  /** The text the field holds, selected, each time the dialog opens. */
+  initial: () => string;
+  /** The submit button's text. */
+  action: string;
   onClose: () => void;
-  onGo: (line: number) => void;
+  /** Gets the trimmed text, which is never empty, once the dialog has closed. */
+  onSubmit: (text: string) => void;
 }) {
-  const [draft, setDraft] = useDraft(open, initial);
-  const submit = () => {
-    const n = parseInt(draft, 10);
-    if (Number.isFinite(n)) onGo(n);
-    onClose();
-  };
+  const [draft, setDraft] = useState('');
+  const [wasOpen, setWasOpen] = useState(false);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setDraft(initial());
+  }
+  const text = draft.trim();
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs">
-      <DialogTitle>Go to Line</DialogTitle>
+    <FormDialog
+      open={open}
+      onClose={onClose}
+      maxWidth="xs"
+      fullWidth
+      onSubmit={() => {
+        // An open dialog takes back any focus that `onSubmit` gives away.
+        flushSync(onClose);
+        onSubmit(text);
+      }}
+    >
+      <DialogTitle>{title}</DialogTitle>
       <DialogContent>
         <TextField
           autoFocus
           fullWidth
           size="small"
-          variant="outlined"
-          aria-label="Line number"
+          placeholder={placeholder}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit();
-          }}
-          slotProps={{ htmlInput: { inputMode: 'numeric' } }}
+          onFocus={(e) => e.target.select()}
+          slotProps={{ htmlInput: { 'aria-label': label } }}
         />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={submit}>
-          Go
+        <Button type="submit" variant="contained" disabled={!text}>
+          {action}
         </Button>
       </DialogActions>
-    </Dialog>
+    </FormDialog>
   );
 }
 

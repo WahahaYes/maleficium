@@ -530,7 +530,7 @@ export default function App({
         file={{
           path: fileName,
           rel: relInProject(fileName),
-          line: currentLine,
+          caretLine: () => viewportRef.current?.caretLine() ?? 1,
           rename: (name) => {
             if (fileName) void handleRename(fileName, name);
           },

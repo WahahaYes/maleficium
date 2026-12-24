@@ -13,7 +13,7 @@ import PaletteDialog from './PaletteDialog';
 import PrecheckPanel from './PrecheckPanel';
 import SettingsDialog from './SettingsDialog';
 import ShortcutsDialog from './ShortcutsDialog';
-import { AboutDialog, GoToLineDialog, RenameDialog } from './SimpleDialogs';
+import { AboutDialog, FieldDialog } from './SimpleDialogs';
 import TemplateGallery from './TemplateGallery';
 
 type PaletteProps = ComponentProps<typeof PaletteDialog>;
@@ -37,7 +37,7 @@ export default function AppDialogs({
     /** Null when no document is open. */
     path: string | null;
     rel: string | null;
-    line: number;
+    caretLine: () => number;
     rename: (name: string) => void;
     goToLine: (n: number) => void;
   };
@@ -63,6 +63,7 @@ export default function AppDialogs({
   };
 }) {
   const { current, close } = dialogs;
+  const name = file.path ? baseName(file.path) : '';
   return (
     <>
       <ShortcutsDialog open={current === 'shortcuts'} onClose={close} />
@@ -74,18 +75,26 @@ export default function AppDialogs({
         precheckPopup={settings.precheckPopup}
         onPrecheckPopup={settings.onPrecheckPopup}
       />
-      <RenameDialog
+      <FieldDialog
         open={current === 'rename'}
-        title={file.path ? baseName(file.path) || file.path : ''}
-        initial={file.path ? baseName(file.path) : ''}
+        title={`Rename ${name}`}
+        label="New file name"
+        initial={() => name}
+        action="Rename"
         onClose={close}
-        onRename={file.rename}
+        onSubmit={file.rename}
       />
-      <GoToLineDialog
+      <FieldDialog
         open={current === 'goToLine'}
-        initial={String(file.line)}
+        title="Go to Line"
+        label="Line number"
+        initial={() => String(file.caretLine())}
+        action="Go"
         onClose={close}
-        onGo={file.goToLine}
+        onSubmit={(text) => {
+          const line = parseInt(text, 10);
+          if (Number.isFinite(line)) file.goToLine(line);
+        }}
       />
       <AboutDialog open={current === 'about'} onClose={close} />
       <PaletteDialog
