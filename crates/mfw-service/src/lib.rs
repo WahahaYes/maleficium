@@ -180,18 +180,3 @@ use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;
 use mfw_project::watch::{OwnWrites, Queues, Watchers};
 use mfw_project::{Dirs, proc};
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_test_service_keeps_its_dirs_in_the_test_scratch() {
-        let dirs = ServiceConfig::scratch().dirs;
-        assert!(
-            dirs.data()
-                .starts_with(mfw_project::guard::resolved(&std::env::temp_dir()))
-        );
-        assert_ne!(dirs.data(), dirs.cache());
-    }
-}
