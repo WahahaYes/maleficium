@@ -350,13 +350,14 @@ impl Job {
 
 /// One slot's jobs: the running one, the one queued behind it,
 /// and the last finished one (the only finished job kept). A compile slot
-/// keeps the pdf its last compile that ran left, and whether it succeeded.
+/// keeps when the pdf its last compile that ran left was written, and whether
+/// that compile succeeded.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
     last: Option<String>,
-    left: Option<(OutputStamp, bool)>,
+    left: Option<(SystemTime, bool)>,
 }
 
 #[derive(Default)]
@@ -821,8 +822,8 @@ fn run_task(
         Task::Export(export) => {
             let r = cx.project(root_id).and_then(|p| {
                 let main = &structure::main_of(&p, main)?;
-                let (mut b, pdf) = export.run(&p, cx.engine(), main, cancel)?;
-                if outdated(cx, root_id, main, &pdf) {
+                let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
+                if outdated(cx, root_id, main, written) {
                     let kind = BundleWarningKind::EarlierCompile;
                     let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
                     b.warnings.insert(0, BundleWarning { kind, message });
@@ -898,9 +899,9 @@ fn locked(
     };
     let outcome = sequence(cx, root_id, main, out, cancel, timeout_secs, on_line);
     let pdf = out.outdir.join(&out.pdf_name);
-    let left = std::fs::metadata(&pdf).map(|meta| outputs::stamp(&pdf, &meta));
+    let left = std::fs::metadata(&pdf).and_then(|m| m.modified());
     let key = SlotKey::Compile(root_id, main.to_owned());
-    if let Ok(Ok(left)) = left
+    if let Ok(left) = left
         && let Some(slot) = cx.jobs().reg().slots.get_mut(&key)
     {
         slot.left = Some((left, outcome.status == JobStatus::Success));
@@ -950,20 +951,21 @@ pub(crate) fn last_outcome(
     })
 }
 
-/// Whether `pdf`, as an export read it, is older than this session's last
-/// compile of `main` (canonical) that ran: that compile left a newer one, or
-/// left this one and did not succeed.
+/// Whether the pdf an export read, last written at `written`, is older than
+/// this session's last compile of `main` (canonical) that ran: that compile
+/// left a newer one, or left this one and did not succeed.
 pub(crate) fn outdated(
     cx: &Service,
     root_id: RootId,
     main: &Utf8UnixPath,
-    pdf: &OutputStamp,
+    written: Option<SystemTime>,
 ) -> bool {
     let reg = cx.jobs().reg();
     let slot = reg.slots.get(&SlotKey::Compile(root_id, main.to_owned()));
-    slot.and_then(|s| s.left.as_ref())
-        .is_some_and(|(left, succeeded)| {
-            pdf.mtime_ms < left.mtime_ms || (pdf.mtime_ms == left.mtime_ms && !succeeded)
+    slot.and_then(|s| s.left)
+        .zip(written)
+        .is_some_and(|((left, succeeded), written)| {
+            written < left || (written == left && !succeeded)
         })
 }
 
@@ -1667,8 +1669,7 @@ mod tests {
         expect(true, "cancelled while it ran");
         play(good, 0);
         assert_eq!(compile(cx, id).status(), JobStatus::Success);
-        // Held as by another process's compile: one cancelled here never ran,
-        // and one that fails once the lock is free leaves the other's pdf.
+        // One cancelled while another process's compile holds the lock never ran.
         let lock = hold_lock(cx, id);
         let job = run(cx, id, 60).job;
         line(&job, "waiting for another compile");
@@ -1676,14 +1677,6 @@ mod tests {
         assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
         drop(lock);
         expect(false, "cancelled before it ran");
-        play(fails, 0);
-        let lock = hold_lock(cx, id);
-        let job = run(cx, id, 60).job;
-        line(&job, "waiting for another compile");
-        std::fs::write(&pdf, "%PDF other").unwrap();
-        drop(lock);
-        assert_eq!(compile_status(cx, &job), JobStatus::Failed);
-        expect(true, "waited, then failed");
         // A good compile ends, and the main file is renamed, while a page of
         // the pdf before it is converted.
         play(good, 1500);

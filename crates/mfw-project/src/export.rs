@@ -2,11 +2,11 @@
 //! compiled pdf as a copy, the sources as a zip. Nothing is written inside
 //! the project.
 
-use crate::outputs::{self, OutputStamp};
-use crate::{Project, fs, guard};
+use crate::{Project, fs, guard, outputs};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -102,13 +102,14 @@ fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`. Returns the stamp of the pdf copied too.
+/// `overwrite`. Returns when the pdf copied was written too, where
+/// the platform tells.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
-) -> Result<(Exported, OutputStamp), String> {
+) -> Result<(Exported, Option<SystemTime>), String> {
     let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
@@ -124,7 +125,7 @@ pub fn pdf(
     check_overwrite(&out, overwrite)?;
     let failed = |e: std::io::Error| format!("export failed: {e}");
     let mut file = std::fs::File::open(&pdf).map_err(failed)?;
-    let stamp = outputs::stamp(&pdf, &file.metadata().map_err(failed)?)?;
+    let written = file.metadata().and_then(|m| m.modified()).ok();
     let bytes = std::io::copy(&mut file, &mut create(&out, overwrite)?).map_err(failed)?;
     let exported = Exported {
         path: out.to_string_lossy().to_string(),
@@ -132,7 +133,7 @@ pub fn pdf(
         files: Vec::new(),
         warning: None,
     };
-    Ok((exported, stamp))
+    Ok((exported, written))
 }
 
 /// Every file under `root` but hidden names and their folders.
