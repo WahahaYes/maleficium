@@ -31,6 +31,14 @@ function placeAt(doc: Text, pos: number): EditorPlace {
   return { line: line.number, col: pos - line.from, text: doc.toString() };
 }
 
+/** Moves the keyboard to the editor, with its selection. */
+function focusEditor(view: EditorView) {
+  // WebKit drops the page's selection as focus goes to a menu's button, and says
+  // so only later. A view that has not heard takes its selection to be in place.
+  document.dispatchEvent(new Event('selectionchange'));
+  view.focus();
+}
+
 export interface EditorViewportProps {
   value: string;
   onChange: (v: string) => void;
@@ -268,7 +276,7 @@ function EditorViewport({
       const from = Math.min(ln.from + select.col, ln.to);
       const to = Math.min(from + select.len, view.state.doc.length);
       view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
-      view.focus();
+      focusEditor(view);
     } catch {
       /* the document changed under the hit — ignore */
     }
@@ -282,7 +290,7 @@ function EditorViewport({
     try {
       const ln = view.state.doc.line(Math.min(line, view.state.doc.lines));
       view.dispatch({ selection: { anchor: ln.from }, scrollIntoView: true });
-      view.focus();
+      focusEditor(view);
     } catch {
       /* line out of range — ignore */
     }
@@ -326,7 +334,7 @@ function EditorViewport({
         selection: EditorSelection.range(sel.anchor, dir > 0 ? target.to : target.from),
         scrollIntoView: true,
       });
-      view.focus();
+      focusEditor(view);
     };
     viewportRef.current = {
       selectAll: () => {
@@ -336,7 +344,7 @@ function EditorViewport({
           selection: { anchor: 0, head: view.state.doc.length },
           scrollIntoView: true,
         });
-        view.focus();
+        focusEditor(view);
       },
       expandSelection: () => stepOut(1),
       shrinkSelection: () => stepOut(-1),
@@ -350,7 +358,7 @@ function EditorViewport({
             selection: { anchor: ln.from },
             effects: EditorView.scrollIntoView(ln.from, { y: 'center' }),
           });
-          view.focus();
+          focusEditor(view);
         } catch {
           /* out of range — ignore */
         }
