@@ -386,42 +386,6 @@
   }
 })();
 
-// An embedding app (the in-app Article tab) hears where each figure
-// settled: its widget runs or keeps its poster. Each state is
-// told once per figure; a page that is not framed tells nothing.
-(function () {
-  'use strict';
-  if (window.parent === window) return;
-  var SETTLED = ['ready', 'poster-only'];
-  /** @type {Record<string, string>} */
-  var told = {};
-  /** @param {Node} fig */
-  function tell(fig) {
-    if (!(fig instanceof Element)) return;
-    var id = fig.getAttribute('data-widget');
-    var state = fig.getAttribute('data-state');
-    if (!id || !state || SETTLED.indexOf(state) < 0) return;
-    if (told[id] === state) return;
-    told[id] = state;
-    try {
-      parent.postMessage({ mfw: 1, type: 'article-widget', widgetId: id, state: state }, '*');
-    } catch (_) {
-      /* no app listening */
-    }
-  }
-  var figs = document.querySelectorAll('figure[data-widget]');
-  Array.prototype.forEach.call(figs, tell);
-  if (typeof MutationObserver !== 'function') return;
-  var watch = new MutationObserver(function (records) {
-    records.forEach(function (r) {
-      tell(r.target);
-    });
-  });
-  Array.prototype.forEach.call(figs, function (fig) {
-    watch.observe(fig, { attributes: true, attributeFilter: ['data-state'] });
-  });
-})();
-
 // The article's own niceties. Everything here is optional: with scripts off
 // the article still reads, so nothing below is needed to read it.
 (function () {
