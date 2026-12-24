@@ -55,6 +55,8 @@ export interface ArticlePaneProps {
 }
 
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
+  /** Each project starts with a fresh PDF view. */
+  projectId: string | null;
   /** True while a compile runs (article reload stays off). */
   compiling?: boolean;
   article: ArticlePaneProps;
@@ -63,6 +65,7 @@ export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, '
 }
 
 export default function PreviewPane({
+  projectId,
   compiling = false,
   article,
   onHide,
@@ -178,6 +181,7 @@ export default function PreviewPane({
       </Box>
       {tab === 'pdf' ? (
         <Preview
+          key={projectId}
           {...pdf}
           onZoom={(mode, percent) =>
             emit({

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emitPdf, onPdf, sourceFor, type PreviewDoc } from './preview-bus';
+import { emitPdf, onPdf, shownIn, sourceFor, type PreviewDoc } from './preview-bus';
 
 const roots = [
   { rootId: 'proj', path: '/home/u/paper' },
@@ -44,5 +44,11 @@ describe('emitPdf', () => {
     off();
     expect(seen.map((d) => d.docKey)).toEqual(['proj:main.tex', null]);
     expect(seen[1].stamp).toBeGreaterThan(seen[0].stamp);
+    expect(['proj', 'other', null].map((id) => shownIn(seen[0], id))).toEqual([
+      seen[0],
+      null,
+      null,
+    ]);
+    expect(shownIn(seen[1], 'proj')).toBeNull();
   });
 });

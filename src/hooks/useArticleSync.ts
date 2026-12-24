@@ -33,7 +33,7 @@ export function useArticleSync({
     [mainFile, root, projectId],
   );
   // The Article tab's bytes: loaded on demand, reloaded by hand.
-  const article = useArticle();
+  const article = useArticle(projectId);
   const { src, stamp, load, anchors } = article;
   // Auto-refresh: when the article shows bytes older than the preview,
   // reload it. Never loads on its own: the first visit stays manual (see
