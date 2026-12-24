@@ -9,11 +9,9 @@ import { emit, errorText } from '../lib/events';
 import { saveTex } from '../lib/files';
 import { workspace } from '../lib/workspace';
 
-/** Save `path` when it is the showing file and has unsaved edits; false when the save failed. */
-async function persistActive(path: string): Promise<boolean> {
-  const { active, buffers } = workspace.get();
-  if (path !== active?.path) return true;
-  const cur: BufferState | undefined = buffers.get(path);
+/** Save `path` when it has unsaved edits; false when the save failed. */
+async function persist(path: string): Promise<boolean> {
+  const cur: BufferState | undefined = workspace.get().buffers.get(path);
   if (!cur?.dirty) return true;
   try {
     await saveTex(path, cur.value, cur.disk);
@@ -45,7 +43,7 @@ export function useBufferManager() {
 
   // Close without emitting (batch callers emit once for the batch).
   async function closeBufferQuiet(path: string): Promise<boolean> {
-    if (!(await persistActive(path))) return false;
+    if (!(await persist(path))) return false;
     workspace.drop(path);
     return true;
   }
