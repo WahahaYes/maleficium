@@ -862,18 +862,11 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     assert_eq!(again.path, r.path, "same folder per project");
     assert!(!dir.join("stale.txt").exists(), "only the latest is kept");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
-}
 
-#[test]
-fn previews_of_different_projects_do_not_share_a_folder() {
-    let a = project("preview-a", &recorded());
-    let b = project_on("preview-b", &recorded(), a.dirs.clone());
-    let base = a.dirs.data().join("bundle-previews");
-    let ra = a.preview();
-    let rb = b.preview();
-    assert!(PathBuf::from(&rb.path).starts_with(&base));
-    assert_ne!(ra.path, rb.path);
-    assert!(PathBuf::from(&ra.path).is_file(), "b did not clear a");
+    // Another project's preview has a folder of its own.
+    let other = project_on("preview-other", &recorded(), p.dirs.clone()).preview();
+    assert!(Path::new(&other.path).starts_with(&base) && other.path != r.path);
+    assert!(html.is_file());
 }
 
 #[test]
@@ -1050,11 +1043,16 @@ fn reader_flags_shape_the_page() {
 #[test]
 fn conversion_problems_are_reported_and_never_block_the_article() {
     let p = project("problems", &recorded());
+    let span = "<span class=\"ltx_ERROR undefined\">\\undefinedmacro</span>";
+    let eolang = span.replace("undefinedmacro", "eolang");
+    let html = CONVERTED.replacen(span, &format!("{span} {eolang} {eolang} {eolang}"), 1);
+    assert_ne!(html, CONVERTED, "the fixture span changed");
     converts_to(
         &p,
-        CONVERTED,
+        &html,
         "Error:undefined:\\undefinedmacro The token \\undefinedmacro is not defined\n\
-         Error:a:2\nError:a:3\nError:a:4\nError:a:5\nError:a:6\n",
+         Error:a:2\nError:a:3\nError:a:4\nError:a:5\nError:a:6\n\
+         Conversion complete: 3 warnings; 6 errors; 1 undefined macro[\\eolang]\n",
     );
     let d = dest(&p, "one.html");
     let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
@@ -1063,7 +1061,7 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
         ks.iter()
             .filter(|k| **k == BundleWarningKind::Conversion)
             .count(),
-        2,
+        3,
         "{:?}",
         r.warnings
     );
@@ -1080,19 +1078,18 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
         "{}",
         log.message
     );
-    let undef = r
-        .warnings
-        .iter()
-        .find(|w| w.message.contains("\\undefinedmacro"))
-        .unwrap();
-    assert!(
-        undef
-            .message
-            .contains("1 spot in the article shows raw TeX")
-            && undef.message.contains("add it to your project folder"),
-        "{}",
-        undef.message
-    );
+    // One warning per macro, with its spots.
+    for (name, spots) in [
+        ("\\undefinedmacro", "1 spot in the article shows raw TeX"),
+        ("\\eolang", "3 spots in the article show raw TeX"),
+    ] {
+        let of = |w: &&BundleWarning| w.message.contains(name);
+        let m = &r.warnings.iter().find(of).unwrap().message;
+        assert!(
+            m.contains(spots) && m.contains("add it to your project folder"),
+            "{m}"
+        );
+    }
     let fig = r
         .warnings
         .iter()
@@ -1101,46 +1098,6 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
     assert!(fig.message.contains("figures/absent.png") && fig.message.contains("not found"));
     let html = reader_html(&d, BundleProfile::SingleFile);
     assert!(html.contains("ltx_missing_figure") && html.contains("\\undefinedmacro"));
-}
-
-#[test]
-fn undefined_macros_export_grouped_with_the_package_hint() {
-    // The origin paper's shape (e2e/fixtures/vendored/
-    // on-the-origin-of-objects): its conversion names one undefined macro
-    // and its article shows that macro's raw TeX throughout.
-    let p = project("grouped", &recorded());
-    let span = "<span class=\"ltx_ERROR undefined\">\\undefinedmacro</span>";
-    let html = CONVERTED.replacen(
-        span,
-        "<span class=\"ltx_ERROR undefined\">\\eolang</span> \
-         <span class=\"ltx_ERROR undefined\">\\eolang</span> \
-         <span class=\"ltx_ERROR undefined\">\\eolang</span>",
-        1,
-    );
-    assert_ne!(html, CONVERTED, "the fixture span changed");
-    converts_to(
-        &p,
-        &html,
-        "3 warnings; 1 error; 1 undefined macro[\\eolang]\nConversion complete: 3 warnings; 1 error; 1 undefined macro[\\eolang]\n",
-    );
-    let d = dest(&p, "grouped.html");
-    let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
-    let undef: Vec<&BundleWarning> = r
-        .warnings
-        .iter()
-        .filter(|w| w.message.contains("\\eolang"))
-        .collect();
-    assert_eq!(undef.len(), 1, "{:?}", r.warnings);
-    assert!(
-        undef[0]
-            .message
-            .contains("3 spots in the article show raw TeX")
-            && undef[0].message.contains("add it to your project folder"),
-        "{}",
-        undef[0].message
-    );
-    let html = reader_html(&d, BundleProfile::SingleFile);
-    assert!(html.contains("\\eolang"), "the article is still produced");
 }
 
 #[test]

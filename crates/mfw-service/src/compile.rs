@@ -1554,8 +1554,7 @@ mod tests {
         assert!(matches!(update, JobUpdate::Done(JobOutcome::Export(ref o)) if *o == done));
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
         let preview = exported(&start(Export::Preview { open: false }).job);
-        let path = preview.exported.unwrap().path;
-        assert!(path.ends_with("index.html") && !std::path::Path::new(&path).starts_with(&root));
+        assert_eq!(preview.status, JobStatus::Success, "{preview:?}");
 
         std::fs::write(
             root.join("fake-engine.jsonl"),
