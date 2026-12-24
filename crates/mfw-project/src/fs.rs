@@ -952,7 +952,7 @@ mod tests {
         // Plain names keep the pre-escaping format, so old entries still decode.
         let plain = trash_name("sub/a.tex", 1234);
         assert_eq!(plain, "a.tex__sub__a.tex__1234");
-        // The escaped literal below pins the wire format core undo reads.
+        // The escaped literal below pins the format undo reads.
         assert_eq!(
             split_trash_name("my%5F%5Fnotes.tex__a%5F%5Fb__my%5F%5Fnotes.tex__1234", true),
             Some("a__b/my__notes.tex".to_string())

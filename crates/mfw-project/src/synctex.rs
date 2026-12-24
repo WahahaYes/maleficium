@@ -1,7 +1,6 @@
-//! SyncTeX queries against explicit session roots. The one implementation:
-//! the Tauri command and the MCP tool are thin adapters over it. Callers name
-//! a main file and a source file by root-relative path; the pdf and outdir
-//! are derived here, and results cross back as root-relative paths.
+//! SyncTeX queries on a project's compiled pdf. Callers name a main file and
+//! a source file by root-relative path; the pdf and outdir are derived here,
+//! and results are root-relative paths too.
 
 use crate::Project;
 use crate::engine::EngineCfg;

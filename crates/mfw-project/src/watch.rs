@@ -1,16 +1,13 @@
-//! Core-owned file watcher: one `notify` thread per project feeding
-//! the index and queuing external-change events for attached adapters.
+//! The file watcher: one `notify` thread per project, which feeds the index
+//! and queues external changes for whoever polls.
 //!
 //! The thread resolves every batch against the project's root, re-reads the
-//! index entries (`live::touch`), then drops echoes of core's own writes —
-//! every core mutating op marks what it left on disk — and queues the rest.
-//! Adapters drain the queue: the desktop frontend polls `watch_poll` on a
-//! timer, the future HTTP adapter the same way. Each thread also records
-//! when it last saw a shown path change, and `flush` processes its pending
-//! batch on demand, so a compile start can tell whether a running job is
-//! still current (`compile::start`). Processes without a watcher
-//! (MCP calls) never go stale either: index reads stat-walk the root unless
-//! a watcher keeps it current, so the MCP index stays fresh without the app.
+//! index entries (`live::touch`), then drops the echoes of our own
+//! writes ([`OwnWrites`]: every change made here marks what it left on disk)
+//! and queues the rest for [`poll`]. Each thread also records when it last saw
+//! a shown path change, and [`flush`] processes its pending batch on demand,
+//! so a caller can tell whether anything changed since a given time. Without a
+//! watcher the index does not go stale either: its reads stat-walk the root.
 //!
 //! Docker bind mounts (xp.2 risk): inotify does not cross Docker Desktop's
 //! file-sharing boundary, so a watcher inside the container misses host

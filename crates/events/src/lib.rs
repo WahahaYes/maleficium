@@ -2,8 +2,7 @@
 //!
 //! The frontend's TypeScript types are generated from these (see
 //! `typescript()`), so the desktop bus, the JSONL event log and the MCP
-//! tools read one schema. Pure by contract: no
-//! fs, no process, no Tauri.
+//! tools read one schema.
 
 use mfw_project::history::{BatchFile, RecordOutcome, RetentionInfo, Revision, RevisionSkipReason};
 use mfw_project::watch::WatchChange;
@@ -512,8 +511,6 @@ pub enum AppEvent {
         rev: String,
         chars: u64,
     },
-    /// A replace across the project was applied: files it changed (written
-    /// or edited in open buffers), replacements, and the batch undo restores.
     /// Go to definition ran: what was looked up and how many definitions
     /// it has (0: undefined; 2+: a duplicate).
     #[serde(rename = "nav.definition")]
@@ -522,6 +519,8 @@ pub enum AppEvent {
         key: String,
         found: u32,
     },
+    /// A replace across the project was applied: files it changed (written
+    /// or edited in open buffers), replacements, and the batch undo restores.
     #[serde(rename = "replace.apply")]
     ReplaceApply {
         files: u32,

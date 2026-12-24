@@ -1,5 +1,5 @@
-//! Engine outputs of one main file, addressed by session root and
-//! root-relative path. The outdir is derived here and never crosses the seam.
+//! Engine outputs of one main file of a project, named by its root-relative
+//! path. They live in the app's cache, never in the project.
 
 use crate::Project;
 use crate::dirs::hash_root;
