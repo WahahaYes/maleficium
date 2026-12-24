@@ -286,7 +286,8 @@ jobs:
 
   # What can differ by OS without the app or the engine: mfw-project's process
   # and file code, core's paths, and the TS path layer. The steps are make
-  # test-native's (Windows runners have no make). Only the app's Rust toolchain and npm.
+  # test-native's (Windows runners have no make). Only the app's Rust toolchain
+  # and npm.
   native:
     needs: [changes]
     if: ${{ !inputs.skip_tests }}
