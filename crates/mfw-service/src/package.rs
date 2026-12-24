@@ -3,7 +3,6 @@
 
 use crate::Core;
 use mfw_project::templates::{self, Created};
-use std::path::Path;
 use typed_path::Utf8UnixPath;
 
 const PACKAGE: &str = "maleficium-interactive.sty";
@@ -17,13 +16,7 @@ pub fn create_project(
     parent: Option<&str>,
     name: Option<&str>,
 ) -> Result<Created, String> {
-    let (made, new) = templates::create(cx.dirs(), template, parent, name)?;
-    if new {
-        let main = Path::new(&made.root).join(made.main.as_str());
-        std::fs::write(main.with_file_name(PACKAGE), STY)
-            .map_err(|e| format!("cannot write {PACKAGE}: {e}"))?;
-    }
-    Ok(made)
+    templates::create(cx.dirs(), template, parent, name, &[(PACKAGE, STY)])
 }
 
 /// Writes the package beside `main_rel` in project `root_id` and returns its
@@ -51,7 +44,7 @@ pub fn add(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn tmp(name: &str) -> PathBuf {
         let d = mfw_project::test_scratch::dir(&format!("package-{name}"));
