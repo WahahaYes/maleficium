@@ -50,18 +50,32 @@ pub enum ClientKind {
 
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
 /// kind stands for, except that `EventAppend` keeps the actor its events name.
-/// Clones are the same client.
+/// Clones are the same client, whose overlays go with the last of them.
 #[derive(Clone)]
-pub struct Attached {
+pub struct Attached(Arc<Client>);
+
+struct Client {
     service: Service,
     kind: ClientKind,
-    /// The key of its events' channel.
+    /// The key of its events' channel and its overlays.
     id: u64,
 }
 
+impl Drop for Client {
+    fn drop(&mut self) {
+        session::release(&self.service, self.id, None);
+    }
+}
+
 impl Attached {
+    pub(crate) fn service(&self) -> &Service {
+        &self.0.service
+    }
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
+    }
     pub(crate) fn actor(&self) -> Actor {
-        match self.kind {
+        match self.0.kind {
             ClientKind::Window | ClientKind::Cli => Actor::User,
             ClientKind::Agent => Actor::Agent,
         }
@@ -70,7 +84,7 @@ impl Attached {
     /// Every later [`session::SessionEvent`], until the receiver is dropped or
     /// this client subscribes again.
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.service.0.bus.subscribe(self.id)
+        self.service().bus().subscribe(self.id())
     }
 }
 
@@ -80,6 +94,7 @@ struct State {
     jobs: compile::Jobs,
     bus: session::Bus,
     indexes: Indexes,
+    overlays: Mutex<Vec<session::Overlay>>,
     plans: Plans,
     watchers: Watchers,
     queues: Queues,
@@ -108,6 +123,7 @@ impl Service {
             jobs: Default::default(),
             bus: Default::default(),
             indexes: Default::default(),
+            overlays: Default::default(),
             plans: Default::default(),
             watchers: Default::default(),
             queues: Default::default(),
@@ -118,11 +134,11 @@ impl Service {
     }
     /// A new client of the session.
     pub fn attach(&self, kind: ClientKind) -> Attached {
-        Attached {
+        Attached(Arc::new(Client {
             service: self.clone(),
             kind,
             id: self.0.clients.fetch_add(1, Ordering::Relaxed),
-        }
+        }))
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
@@ -155,6 +171,12 @@ impl Service {
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
     }
+    /// The clients' unsaved texts, one per client and file, in the order they
+    /// were laid. Locked before an index, never under one.
+    pub(crate) fn overlays(&self) -> MutexGuard<'_, Vec<session::Overlay>> {
+        let lock = self.0.overlays.lock();
+        lock.unwrap_or_else(PoisonError::into_inner)
+    }
     pub(crate) fn plans(&self) -> &Plans {
         &self.0.plans
     }
@@ -171,8 +193,8 @@ impl Service {
 }
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;

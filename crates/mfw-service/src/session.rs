@@ -2,16 +2,19 @@
 //! service pushes to its subscribers as they happen.
 
 use crate::Service;
+use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
-use mfw_project::RootId;
+use mfw_project::fs::read_bytes;
+use mfw_project::live;
+use mfw_project::{Project, RootId};
 use mfw_structure::CompileLine;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// Who can reach a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -113,7 +116,7 @@ pub enum JobUpdate {
 pub(crate) struct Bus(Mutex<HashMap<u64, Sender<SessionEvent>>>);
 
 impl Bus {
-    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
+    fn senders(&self) -> MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -129,13 +132,71 @@ impl Bus {
     }
 }
 
+/// A client's unsaved text of a file. The index shows a file's last one.
+#[derive(Clone)]
+pub(crate) struct Overlay {
+    client: u64,
+    root: RootId,
+    rel: Utf8UnixPathBuf,
+    text: String,
+}
+
+fn newest(all: &[Overlay], root: RootId, rel: &Utf8UnixPath) -> Option<String> {
+    let last = all.iter().rfind(|o| o.root == root && o.rel == rel);
+    last.map(|o| o.text.clone())
+}
+
+/// Lay `client`'s text over a file, or lift it (no text), which shows the
+/// text laid before it again.
+pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
+    let (root, rel) = (p.root_id, p.rel.into());
+    let mut all = cx.overlays();
+    all.retain(|o| (o.client, o.root, &o.rel) != (client, root, &rel));
+    let shown = p.text.clone().or_else(|| newest(&all, root, &rel));
+    live::overlay(cx.indexes(), root, &rel, shown)?;
+    all.extend(p.text.map(|text| Overlay {
+        client,
+        root,
+        rel,
+        text,
+    }));
+    Ok(())
+}
+
+/// Lift every text of `client`, or those in `root` alone.
+pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
+    let mut all = cx.overlays();
+    let theirs = |o: &mut Overlay| o.client == client && root.is_none_or(|r| r == o.root);
+    let lifted: Vec<_> = all.extract_if(.., theirs).collect();
+    for Overlay { root, rel, .. } in lifted {
+        if let Err(e) = live::overlay(cx.indexes(), root, &rel, newest(&all, root, &rel)) {
+            eprintln!("an unsaved text was not lifted: {e}");
+        }
+    }
+}
+
+/// The files of `p` with a text that is not, byte for byte, what the disk
+/// holds. One that cannot be read counts.
+pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
+    let here = |o: &&Overlay| o.root == p.id();
+    let mut texts: Vec<_> = cx.overlays().iter().filter(here).cloned().collect();
+    texts.retain(|o| read_bytes(p, &o.rel).ok().as_deref() != Some(o.text.as_bytes()));
+    let rels: BTreeSet<_> = texts.into_iter().map(|o| o.rel).collect();
+    rels.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ClientKind, ServiceConfig};
+    use crate::api::{Request, Response};
+    use crate::{Attached, ClientKind, ServiceConfig};
 
+    /// A session lists its open projects with their main files. The index
+    /// shows the unsaved text laid last by any client, until that client lifts
+    /// it, opens the project again or goes. A text is unsaved while it is not
+    /// what the disk holds, whether or not the index shows it.
     #[test]
-    fn the_session_lists_its_open_projects_with_their_main_files() {
+    fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir("session-info");
         let _ = std::fs::remove_dir_all(&dir);
@@ -150,7 +211,69 @@ mod tests {
         let i = info(cx).unwrap();
         assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
-        assert_eq!(i.projects, [empty, paper]);
+        assert_eq!(i.projects, [empty, paper.clone()]);
+
+        let id = paper.root_id;
+        let p = &cx.project(id).unwrap();
+        let call = |by: &Attached, op: &str, rest: serde_json::Value| {
+            let mut params = serde_json::json!({"rootId": id});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            let req = serde_json::json!({"op": op, "params": params});
+            by.call(serde_json::from_value::<Request>(req).unwrap())
+                .unwrap()
+        };
+        let lay = |by: &Attached, rel: &str, text: Option<&str>| {
+            let answer = call(
+                by,
+                "bufferSync",
+                serde_json::json!({"rel": rel, "text": text}),
+            );
+            assert!(matches!(answer, Response::BufferSync(())));
+        };
+        let open_index = |by: &Attached| call(by, "indexOpen", serde_json::json!({}));
+        let shown = || {
+            let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
+            live::with(p, cx.indexes(), text).unwrap().unwrap()
+        };
+        let unsaved = || super::unsaved(cx, p);
+        let disk = "\\documentclass{article}";
+        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
+
+        lay(&a, "main.tex", Some("a"));
+        lay(&b, "main.tex", Some("b"));
+        assert_eq!(shown(), "b", "the newest");
+        lay(&a, "main.tex", Some("a again"));
+        assert_eq!(shown(), "a again", "the newest, whoever attached last");
+        lay(&a, "main.tex", None);
+        assert_eq!(shown(), "b", "lifting one text leaves the other client's");
+        lay(&a, "main.tex", Some("a"));
+        open_index(&b);
+        assert_eq!(shown(), "a", "opening the index lifts the caller's alone");
+        lay(&b, "main.tex", Some("b"));
+        drop(b.clone());
+        assert_eq!(shown(), "b", "a clone is the same client, still here");
+        drop(b);
+        assert_eq!(shown(), "a", "a client's texts go with it");
+        open_index(&a);
+        assert_eq!(shown(), disk);
+        assert!(unsaved().is_empty());
+
+        lay(&a, "main.tex", Some(disk));
+        assert!(unsaved().is_empty(), "the same as the disk");
+        lay(&a, "new.tex", Some(""));
+        lay(&a, "main.tex", Some("a"));
+        let c = cx.attach(ClientKind::Window);
+        lay(&c, "main.tex", Some(disk));
+        assert_eq!(unsaved(), ["main.tex", "new.tex"], "a's, under c's");
+        std::fs::write(dir.join("paper/main.tex"), "a\r\n").unwrap();
+        lay(&c, "main.tex", None);
+        lay(&a, "main.tex", Some("a\n"));
+        assert_eq!(unsaved(), ["main.tex", "new.tex"], "other line endings");
+        lay(&a, "main.tex", Some("a\r\n"));
+        assert_eq!(unsaved(), ["new.tex"]);
     }
 
     #[test]

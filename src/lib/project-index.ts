@@ -31,14 +31,14 @@ export type {
 export type EditorPlace = Pick<DefinitionAtParams, 'line' | 'col'> & { text: string };
 
 export interface ProjectIndexProvider {
-  /** Build the index now (dropping overlays); resolves to the files listed. */
+  /** Build the index now (dropping this window's overlays); resolves to the files listed. */
   open(rootId: string): Promise<number>;
   /** A watcher now reports this root's changes (or stopped). */
   watched(rootId: string, watched: boolean): Promise<void>;
   /** One watcher batch of absolute paths. */
   touch(rootId: string, paths: string[]): Promise<void>;
   /** Lay unsaved text over a root-relative file; null lifts it. */
-  overlay(rootId: string, rel: string, text: string | null): Promise<void>;
+  bufferSync(rootId: string, rel: string, text: string | null): Promise<void>;
   /** Search every text file; files of `mainRel`'s document rank first. */
   search(rootId: string, query: Query, mainRel: string | null): Promise<SearchResult>;
   /** Files matching a fuzzy name, best first. */

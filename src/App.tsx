@@ -49,7 +49,7 @@ import { useOutline } from './hooks/useOutline';
 import { useProjectTree } from './hooks/useProjectTree';
 import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
-import { useIndexOverlays } from './hooks/useIndexOverlays';
+import { useBufferSync } from './hooks/useBufferSync';
 import { useSynctex } from './hooks/useSynctex';
 
 const wholeWorkspace = (s: WorkspaceState) => s;
@@ -97,7 +97,7 @@ export default function App({
   // Revision history: app-local, keyed by the backend-minted project id.
   const history = useRevisionHistory();
 
-  const syncOverlays = useIndexOverlays(projectId, buffers, relInProject);
+  const syncOverlays = useBufferSync(projectId, buffers, relInProject);
 
   // The bus is recorded to an app-local JSONL file for the length of the run.
   useEffect(() => {

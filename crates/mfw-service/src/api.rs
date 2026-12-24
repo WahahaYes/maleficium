@@ -254,10 +254,15 @@ params! {
         open: bool,
     },
     ArticleBuildParams { root_id: RootId, main_rel: Rel },
+    BufferSyncParams {
+        root_id: RootId,
+        rel: Rel,
+        /// The caller's unsaved text of `rel`; without it, the caller holds none.
+        text: Option<String>,
+    },
     IndexOpenParams { root_id: RootId },
     IndexWatchedParams { root_id: RootId, watched: bool },
     IndexTouchParams { root_id: RootId, paths: Vec<String> },
-    IndexOverlayParams { root_id: RootId, rel: Rel, text: Option<String> },
     WatchStartParams { root_id: RootId },
     WatchPollParams { root_id: RootId },
     WatchStopParams { root_id: RootId },
@@ -265,16 +270,20 @@ params! {
     EventRotateParams {},
 }
 
-/// The caller, for a handler that `operations!` lists with `actor`.
+/// What a handler that `operations!` lists with `actor` or `client` takes of
+/// the caller: the actor it stands for, or its id.
 macro_rules! caller {
-    (actor, $caller:expr) => {
-        $caller
+    (actor, $attached:expr) => {
+        $attached.actor()
+    };
+    (client, $attached:expr) => {
+        $attached.id()
     };
 }
 
 macro_rules! operations {
     (
-        json { $($op:ident via $handler:ident($params:ty $(, $actor:ident)?) -> $result:ty),* $(,)? }
+        json { $($op:ident via $handler:ident($params:ty $(, $caller:ident)?) -> $result:ty),* $(,)? }
         blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
@@ -339,7 +348,7 @@ macro_rules! operations {
             pub fn call(&self, req: Request) -> Result<Response, String> {
                 match req {
                     $(Request::$op(p) => {
-                        $handler(&self.service, p $(, caller!($actor, self.actor()))?)
+                        $handler(self.service(), p $(, caller!($caller, self))?)
                             .map(Response::$op)
                     })*
                 }
@@ -349,7 +358,7 @@ macro_rules! operations {
             /// before it answers with the file's bytes; the others only read.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
                 match req {
-                    $(BlobRequest::$blob(p) => $reader(&self.service, p)),*
+                    $(BlobRequest::$blob(p) => $reader(self.service(), p)),*
                 }
             }
         }
@@ -399,10 +408,10 @@ operations! {
         ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
-        IndexOpen via index_open(IndexOpenParams) -> usize,
+        BufferSync via buffer_sync(BufferSyncParams, client) -> (),
+        IndexOpen via index_open(IndexOpenParams, client) -> usize,
         IndexWatched via index_watched(IndexWatchedParams) -> (),
         IndexTouch via index_touch(IndexTouchParams) -> (),
-        IndexOverlay via index_overlay(IndexOverlayParams) -> (),
         WatchStart via watch_start(WatchStartParams) -> (),
         WatchPoll via watch_poll(WatchPollParams) -> Vec<WatchEvent>,
         WatchStop via watch_stop(WatchStopParams) -> (),
@@ -656,8 +665,15 @@ fn history_restore(cx: &Service, p: HistoryRestoreParams) -> Result<Vec<u8>, Str
     history::restore(&cx.project(p.root_id)?, cx.owns(), &p.rel, &p.rev)
 }
 
-fn index_open(cx: &Service, p: IndexOpenParams) -> Result<usize, String> {
-    live::open(&cx.project(p.root_id)?, cx.indexes())
+fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
+    crate::session::sync_buffer(cx, p, client)
+}
+
+/// The caller starts with no overlays in a project it opens.
+fn index_open(cx: &Service, p: IndexOpenParams, client: u64) -> Result<usize, String> {
+    let project = &cx.project(p.root_id)?;
+    crate::session::release(cx, client, Some(p.root_id));
+    live::open(project, cx.indexes())
 }
 
 fn index_watched(cx: &Service, p: IndexWatchedParams) -> Result<(), String> {
@@ -666,10 +682,6 @@ fn index_watched(cx: &Service, p: IndexWatchedParams) -> Result<(), String> {
 
 fn index_touch(cx: &Service, p: IndexTouchParams) -> Result<(), String> {
     live::touch(&cx.project(p.root_id)?, cx.indexes(), &p.paths)
-}
-
-fn index_overlay(cx: &Service, p: IndexOverlayParams) -> Result<(), String> {
-    live::overlay(cx.indexes(), p.root_id, &p.rel, p.text)
 }
 
 fn watch_start(cx: &Service, p: WatchStartParams) -> Result<(), String> {
@@ -879,11 +891,11 @@ mod tests {
     fn the_contract_is_exactly_these_operations() {
         let mut have: Vec<String> = RequestKind::ALL.iter().map(|k| format!("{k:?}")).collect();
         have.sort();
-        let want = "ArticleBuild Citations CompileStart DefinitionAt DocumentStructure \
+        let want = "ArticleBuild BufferSync Citations CompileStart DefinitionAt DocumentStructure \
             EventAppend EventRotate ExportBundle ExportPdf ExportPreview ExportZip \
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
-            HistoryRestore IndexOpen IndexOverlay IndexTouch IndexWatched JobCancel \
+            HistoryRestore IndexOpen IndexTouch IndexWatched JobCancel \
             JobPoll LabelsRefs Macros MainResolve MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \

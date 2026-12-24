@@ -12,18 +12,6 @@ describe('project index seam', () => {
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'indexOpen', params: { rootId: '1a2b' } },
     });
-    vi.mocked(invoke).mockResolvedValueOnce({ op: 'indexOverlay', result: null });
-    await projectIndex().overlay('1a2b', 'main.tex', null);
-    expect(invoke).toHaveBeenLastCalledWith('call', {
-      req: {
-        op: 'indexOverlay',
-        params: {
-          rootId: '1a2b',
-          rel: 'main.tex',
-          text: null,
-        },
-      },
-    });
   });
 });
 

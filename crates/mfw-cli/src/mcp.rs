@@ -139,7 +139,7 @@ const GROUPS: &[Group] = &[
             action(
                 "start",
                 RequestKind::CompileStart,
-                "starts a compile and returns its `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. `joined` is true when the job was already running.",
+                "starts a compile and returns its `job` id and `prechecks`, warnings that do not stop it. An empty list does not mean nothing is missing: packages are checked only once a first compile has cached the package list. `joined` is true when the job was already running. `unsaved` lists the files whose text in the user's editor is not saved, so the compile does not read it.",
             ),
             action(
                 "poll",
@@ -290,7 +290,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         tool: "export_write",
-        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. `bundle` and `preview` return a `job` to follow with `paper` `poll`.",
+        blurb: "Write a copy of a paper outside the project. `dest` is refused inside the project, and where something already is unless `overwrite` is true. `bundle` and `preview` return a `job` to follow with `paper` `poll`, and `unsaved` as `paper` `start` does.",
         actions: &[
             action(
                 "pdf",

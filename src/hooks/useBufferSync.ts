@@ -1,9 +1,10 @@
-// useIndexOverlays.ts — keep the project index in line with unsaved buffers.
+// useBufferSync.ts — keep the project index in line with unsaved buffers.
 //
 // Each dirty buffer inside the project is laid over its file in the index
 // (debounced while typing); a buffer that is saved, reverted or closed lifts
-// its overlay. A new project starts from none: opening the index drops them.
-// The returned function does it at once and resolves when the index has them.
+// its overlay. A new project starts from none: opening the index drops this
+// window's. The returned function does it at once and resolves when the index
+// has them.
 
 import { useCallback, useEffect, useRef } from 'react';
 import { emitFailure } from '../lib/events';
@@ -13,7 +14,7 @@ import { workspace } from '../lib/workspace';
 
 const OVERLAY_DEBOUNCE_MS = 300;
 
-export function useIndexOverlays(
+export function useBufferSync(
   projectId: string | null,
   buffers: ReadonlyMap<string, BufferState>,
   relInProject: (abs: string) => string | null,
@@ -38,7 +39,7 @@ export function useIndexOverlays(
     }
     const send = ([rel, text]: (typeof delta)[number]) =>
       projectIndex()
-        .overlay(projectId, rel, text)
+        .bufferSync(projectId, rel, text)
         .catch((e: unknown) =>
           emitFailure(
             'fs',
