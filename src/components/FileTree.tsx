@@ -214,9 +214,6 @@ function FileNode({
       <ListItemButton
         data-path={node.path}
         onClick={() => void toggle()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') void toggle();
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -358,8 +355,6 @@ export default function FileTree({
           const n = Math.max(focusIdx - 1, 0);
           setFocusIdx(n);
           document.querySelector<HTMLElement>(`[data-path="${CSS.escape(navPaths[n])}"]`)?.focus();
-        } else if (e.key === 'Enter' && navPaths[focusIdx]) {
-          onSelect(navPaths[focusIdx]);
         }
       }}
     >
@@ -372,6 +367,11 @@ export default function FileTree({
           aria-label="Filter files"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !query.trim() || navPaths.length === 0) return;
+            e.preventDefault();
+            onSelect(navPaths[0]);
+          }}
         />
         {rootCreate ? (
           <Button
