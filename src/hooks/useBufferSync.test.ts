@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { useIndexOverlays } from './useIndexOverlays';
+import { useBufferSync } from './useBufferSync';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { relInProject, workspace } from '../lib/workspace';
 
@@ -19,7 +19,7 @@ it('gives the index the unsaved text before it resolves, however many ask at onc
   workspace.openBuffer('/p/main.tex', 'old');
   let sync = async () => {};
   const Host = () => {
-    sync = useIndexOverlays('p1', workspace.get().buffers, (p) => relInProject(workspace.get(), p));
+    sync = useBufferSync('p1', workspace.get().buffers, (p) => relInProject(workspace.get(), p));
     return null;
   };
   renderToString(createElement(Host));
