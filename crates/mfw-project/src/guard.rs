@@ -68,17 +68,21 @@ pub fn resolved(p: &Path) -> PathBuf {
     }
 }
 
-/// Whether `path`, which need not exist, is `dir` or in it. Folders are compared
-/// by what they are on disk: one folder may have several paths, as in another
-/// letter case or through a network share of this computer.
+/// Whether `path`, which need not exist, is `dir` or in it: by their canonical
+/// paths, or by what the folders are on disk, as one folder may have several
+/// paths (another letter case, a network share of this computer).
 pub fn within(path: &Path, dir: &Path) -> Result<bool, String> {
+    let path = resolved(path);
+    if path.starts_with(resolved(dir)) {
+        return Ok(true);
+    }
     let dir = match Handle::from_path(dir) {
         Ok(dir) => dir,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("cannot open {}: {e}", dir.display())),
     };
     // What cannot be opened is not `dir`, which was.
-    Ok(resolved(path)
+    Ok(path
         .ancestors()
         .any(|at| Handle::from_path(at).is_ok_and(|at| at == dir)))
 }
@@ -136,6 +140,7 @@ mod tests {
             ("Paper/../x.pdf", "Paper", false),
             ("Paper", "Paper/ch", false),
             ("Paper", "missing", false),
+            ("missing/x.pdf", "missing", true),
         ];
         if cfg!(any(windows, target_os = "macos")) {
             cases.extend([("PAPER/x.pdf", "Paper", true), ("Paper/ch", "PAPER", true)]);
