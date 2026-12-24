@@ -9,10 +9,9 @@
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::dirs::hash_root;
+use crate::dirs::{self, hash_root, write_whole};
 use crate::fs::Project;
 use crate::watch::OwnWrites;
 use mfw_structure::replace::BufferEdit;
@@ -278,28 +277,9 @@ pub(crate) fn skipped(reason: RevisionSkipReason) -> RecordOutcome {
     }
 }
 
-/// Writes a file of the store, whose lock is held, whole or not at all: a blob
-/// cut short would be taken for the content its name says.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    let written = std::fs::File::create(&tmp)
-        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    written.map_err(|e| {
-        // necro-allow rust/swallowed-error: the caller gets the first error; the next write of this file replaces what is left
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
-}
-
 /// One project's history home.
 pub(crate) struct Store {
     dir: PathBuf,
-}
-
-/// Holds the project's history lock until dropped.
-struct Locked {
-    _file: std::fs::File,
 }
 
 impl Store {
@@ -325,18 +305,9 @@ impl Store {
         self.dir.join("blobs").join(&hash[..2]).join(hash)
     }
 
-    fn lock(&self) -> Result<Locked, String> {
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|e| format!("history dir unavailable at {}: {}", self.dir.display(), e))?;
-        let f = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.dir.join("lock"))
-            .map_err(|e| format!("history lock unavailable: {}", e))?;
-        f.lock()
-            .map_err(|e| format!("history lock unavailable: {}", e))?;
-        Ok(Locked { _file: f })
+    fn lock(&self) -> Result<std::fs::File, String> {
+        dirs::lock(&self.dir.join("lock"))
+            .map_err(|e| format!("history unavailable at {}: {e}", self.dir.display()))
     }
 
     /// Missing means no history yet; anything unreadable is an error.

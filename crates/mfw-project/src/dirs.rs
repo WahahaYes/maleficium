@@ -1,5 +1,7 @@
 //! Where the app keeps its state and its rebuildable outputs.
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::guard;
@@ -56,6 +58,35 @@ pub fn env_path(key: &str) -> Option<PathBuf> {
 pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
     let path = path.into();
     std::path::absolute(&path).unwrap_or(path)
+}
+
+/// Waits for the advisory lock on the file at `path`, making it and its folder
+/// first. It is held until the file is dropped, against other processes too.
+pub(crate) fn lock(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Writes one of the app's own files, whose lock is held, whole or not at all:
+/// a history blob cut short would be taken for the content its name says.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let written = File::create(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    written.map_err(|e| {
+        // necro-allow rust/swallowed-error: the caller gets the first error; the next write of this file replaces what is left
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 /// djb2 hex (8 chars) for per-project dir sharding.
