@@ -34,6 +34,6 @@ export async function openProjectRoot(root: string): Promise<OpenResult> {
 /** Take back one open of a project, and this window's unsaved text in it. */
 export async function closeProjectRoot(rootId: string): Promise<void> {
   await request('projectClose', { rootId }).catch(() => {
-    /* the project is gone from disk: nothing holds it */
+    /* left open, the project costs its watcher until the app exits */
   });
 }

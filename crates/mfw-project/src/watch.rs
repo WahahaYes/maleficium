@@ -8,15 +8,21 @@
 //! change, and [`Watching::flush`] processes its pending batch on demand, so a
 //! caller can tell whether anything changed since a given time. Without a
 //! watcher the index does not go stale either: its reads stat-walk the root.
+//!
+//! When the system says it dropped events, the index is read again and the
+//! change is reported with no paths: any file may have changed. The same
+//! report ends the thread once the folder it watches is no longer the one at
+//! the project's path.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use typed_path::Utf8UnixPathBuf;
 
 use notify::event::{ModifyKind, RenameMode};
-use notify::{Config, Event, EventKind, RecommendedWatcher, Watcher};
+use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
@@ -60,7 +66,7 @@ pub struct OwnWrites {
     client: u64,
 }
 
-/// A project's running watcher thread, which stops when this is dropped.
+/// A project's watcher thread, which stops when this is dropped.
 pub struct Watching(mpsc::Sender<Msg>);
 
 /// What a watcher thread receives: a raw event, a flush to answer, once its
@@ -72,7 +78,7 @@ enum Msg {
     Stop,
 }
 
-/// Batches settle this long after the last raw event before processing.
+/// A batch collects for this long from its first raw event.
 const DEBOUNCE_MS: u64 = 250;
 
 /// Map key for an absolute path: rebuilt from its components, so a rename
@@ -175,7 +181,8 @@ impl OwnWrites {
 
 /// Watch the project: a thread feeds the index and calls `on_change` with
 /// each batch's changes, once for each client that wrote some of them and once
-/// for those from outside (`None`).
+/// for those from outside (`None`). No changes at all from outside means that
+/// some were missed.
 pub fn start(
     p: &Project,
     own: &OwnWrites,
@@ -184,6 +191,7 @@ pub fn start(
 ) -> Result<Watching, String> {
     let (root_id, root) = (p.id, &p.root);
     let failed = |e: &dyn std::fmt::Display| format!("watch failed for {}: {e}", root.display());
+    live::set_watched(indexes, root_id, false);
     if !root.is_dir() {
         return Err(format!("project root not a directory: {}", root.display()));
     }
@@ -196,7 +204,12 @@ pub fn start(
     // Build on this thread: a construction failure (fd exhaustion for
     // inotify) reports to the caller instead of dying silently inside one.
     // A link may lead out of the project: only its own changes count.
-    let config = Config::default().with_follow_symlinks(false);
+    // Reading changes nothing, and the watcher itself reads.
+    let config = Config::default()
+        .with_follow_symlinks(false)
+        .with_event_kinds(EventKindMask::CORE);
+    let folder_at = |root: &Path| same_file::Handle::from_path(root).ok();
+    let folder = folder_at(root);
     let mut watcher = RecommendedWatcher::new(tx, config).map_err(|e| failed(&e))?;
     watcher
         .watch(root, notify::RecursiveMode::Recursive)
@@ -212,21 +225,27 @@ pub fn start(
                 root: thread_root,
                 dirs: &dirs,
             };
-            let batch = |events| process_batch(&p, &own, &thread_indexes, &on_change, events);
+            // The watcher keeps the index current from here on, so reads skip
+            // the stat walk.
+            live::set_watched(&thread_indexes, p.id, true);
+            let batch = |events| {
+                if folder_at(&p.root) == folder {
+                    let changed = process_batch(&p, &own, &thread_indexes, &on_change, events);
+                    return ControlFlow::Continue(changed);
+                }
+                live::set_watched(&thread_indexes, p.id, false);
+                on_change(None, Vec::new());
+                ControlFlow::Break(())
+            };
             run_loop(batch, started, rx, watcher)
         })
         .map_err(|e| failed(&e))?;
-    // The watcher keeps the index current from here on, so reads skip the
-    // stat walk.
-    if let Err(e) = live::set_watched(indexes, root_id) {
-        eprintln!("index for {root_id} not marked watched, reads keep walking: {e}");
-    }
     Ok(Watching(inbox))
 }
 
 impl Watching {
     /// Process the pending batch now and return when the watcher last saw a
-    /// shown path change; `None` when it did not answer.
+    /// shown path change; `None` when it has ended or did not answer.
     pub fn flush(&self) -> Option<SystemTime> {
         let (ack, acked) = mpsc::channel();
         self.0.send(Msg::Flush(ack)).ok()?;
@@ -241,38 +260,44 @@ impl Drop for Watching {
     }
 }
 
-/// Collects events until they settle, then gives them to `batch`, which says
-/// whether a shown path changed.
+/// Collects events for [`DEBOUNCE_MS`], then gives them to `batch`, which says
+/// whether a shown path changed, or that the watch is over.
 fn run_loop(
-    batch: impl Fn(Vec<Event>) -> bool,
+    batch: impl Fn(Vec<Result<Event, notify::Error>>) -> ControlFlow<(), bool>,
     started: SystemTime,
     rx: mpsc::Receiver<Msg>,
     _watcher: RecommendedWatcher,
 ) {
-    let mut pending: Vec<Event> = Vec::new();
-    let mut last = std::time::Instant::now();
+    let mut pending = Vec::new();
+    let mut since = Instant::now();
     let mut last_change = started;
-    let mut process = |pending: &mut Vec<Event>| {
-        if batch(std::mem::take(pending)) {
+    let mut process = |pending: &mut Vec<_>| {
+        if batch(std::mem::take(pending))? {
             last_change = SystemTime::now();
         }
-        last_change
+        ControlFlow::Continue(last_change)
     };
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Msg::Event(Ok(ev))) => {
+            Ok(Msg::Event(ev)) => {
+                if pending.is_empty() {
+                    since = Instant::now();
+                }
                 pending.push(ev);
-                last = std::time::Instant::now();
             }
-            Ok(Msg::Event(Err(_))) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(Msg::Flush(ack)) => {
+                let ControlFlow::Continue(changed) = process(&mut pending) else {
+                    break;
+                };
                 // necro-allow rust/swallowed-error: a flush that gave up waiting has no one to tell
-                let _ = ack.send(process(&mut pending));
+                let _ = ack.send(changed);
             }
             Ok(Msg::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
-        if !pending.is_empty() && last.elapsed() >= Duration::from_millis(DEBOUNCE_MS) {
-            process(&mut pending);
+        let due = !pending.is_empty() && since.elapsed() >= Duration::from_millis(DEBOUNCE_MS);
+        if due && process(&mut pending).is_break() {
+            break;
         }
     }
 }
@@ -287,15 +312,21 @@ fn change_of(kind: &EventKind) -> Option<WatchChange> {
     }
 }
 
-/// Apply one batch; true when it changed a shown path.
+/// Apply one batch; true when it changed a shown path, or may have.
 fn process_batch(
     p: &Project,
     own: &OwnWrites,
     indexes: &Indexes,
     on_change: &impl Fn(Option<u64>, Vec<WatchEvent>),
-    events: Vec<Event>,
+    events: Vec<Result<Event, notify::Error>>,
 ) -> bool {
     let (root_id, root) = (p.id, &p.root);
+    let missed = |e: &Result<Event, _>| e.as_ref().map_or(true, Event::need_rescan);
+    let missed = events.iter().any(missed);
+    if missed {
+        live::walk_again(indexes, root_id);
+        on_change(None, Vec::new());
+    }
     // Collapse the burst to the latest change per path (order: first seen).
     let mut order: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, WatchChange> = HashMap::new();
@@ -305,7 +336,7 @@ fn process_batch(
         }
         kinds.insert(rel, change);
     };
-    for ev in &events {
+    for ev in events.iter().flatten() {
         // A rename names both sides: the source left, the target arrived.
         // `touch` below is content-driven, so the kinds only tune the UI.
         if matches!(
@@ -340,7 +371,7 @@ fn process_batch(
         }
     }
     if order.is_empty() {
-        return false;
+        return missed;
     }
     // Every change, hidden ones included, is what the disk now holds.
     let abs: Vec<String> = order
@@ -357,7 +388,13 @@ fn process_batch(
     let mut by_writer: BTreeMap<Option<u64>, Vec<WatchEvent>> = BTreeMap::new();
     for rel in order {
         if let Some(change) = kinds.remove(&rel) {
-            let changes = by_writer.entry(own.writer(&root.join(&rel))).or_default();
+            let abs = root.join(&rel);
+            // The events of a file removed and made again can come in any order.
+            let change = match change {
+                WatchChange::Delete if abs.symlink_metadata().is_ok() => WatchChange::Modify,
+                other => other,
+            };
+            let changes = by_writer.entry(own.writer(&abs)).or_default();
             let rel = Utf8UnixPathBuf::from(rel);
             changes.push(WatchEvent { rel, change });
         }
@@ -365,7 +402,7 @@ fn process_batch(
     for (writer, changes) in by_writer {
         on_change(writer, changes);
     }
-    shown
+    shown || missed
 }
 
 #[cfg(test)]
@@ -376,6 +413,17 @@ mod tests {
 
     /// Who changed which file.
     type Heard = Vec<(Option<u64>, String)>;
+
+    /// Notes what a watcher reports; missed changes as one of no file.
+    fn hear_in(heard: Arc<Mutex<Heard>>) -> impl Fn(Option<u64>, Vec<WatchEvent>) {
+        move |by, changes| {
+            let mut heard = heard.lock().unwrap();
+            if changes.is_empty() {
+                heard.push((by, String::new()));
+            }
+            heard.extend(changes.into_iter().map(|c| (by, c.rel.to_string())));
+        }
+    }
 
     /// The registries of one session, and what its watcher reported.
     #[derive(Default)]
@@ -388,11 +436,7 @@ mod tests {
     impl Session {
         fn start(&self, p: &Project) -> Watching {
             let heard = self.heard.clone();
-            let on_change = move |by, changes: Vec<WatchEvent>| {
-                let changes = changes.into_iter().map(|c| (by, c.rel.to_string()));
-                heard.lock().unwrap().extend(changes);
-            };
-            start(p, &self.own, &self.indexes, on_change).unwrap()
+            start(p, &self.own, &self.indexes, hear_in(heard)).unwrap()
         }
 
         /// Everything heard, once `want` is among it or the budget runs out
@@ -473,12 +517,13 @@ mod tests {
     }
 
     /// Each change is reported as its writer's while the disk holds what that
-    /// client left, else as from outside, and the index learns them all.
+    /// client left, else as from outside, and the index learns them all, those
+    /// the system missed too.
     #[test]
     fn a_watcher_reports_each_change_with_its_writer_and_feeds_the_index() {
         let s = &Session::default();
         let (p, dir) = &project("watch-live", &[]);
-        let _watching = s.start(p);
+        let watching = s.start(p);
         s.save(p, 7, "a.tex", b"mine", None);
         s.save(p, 7, "a.tex", b"mine 2", Some(b"mine"));
         let mut heard = s.hear("a.tex");
@@ -495,6 +540,32 @@ mod tests {
         let want = [(None, "a.tex".to_owned()), (Some(8), "b.tex".to_owned())];
         assert_eq!(heard, want);
         s.assert_indexed(p, "a.tex", "theirs");
+        drop(watching);
+        let batch = |events| {
+            s.heard.lock().unwrap().clear();
+            let changed = process_batch(p, &s.own, &s.indexes, &hear_in(s.heard.clone()), events);
+            assert!(changed);
+            s.heard.lock().unwrap().clone()
+        };
+        let dropped = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        for (notice, text) in [
+            (Ok(dropped), "not reported"),
+            (Err(notify::Error::generic("lost")), "nor this one"),
+        ] {
+            std::fs::write(dir.join("a.tex"), text).unwrap();
+            assert_eq!(batch(vec![notice]), [(None, String::new())]);
+            s.assert_indexed(p, "a.tex", text);
+        }
+        // A file made again is there, whichever event of it came last.
+        let removed = Event::new(EventKind::Remove(notify::event::RemoveKind::File));
+        let last = Mutex::new(Vec::new());
+        let on_change = |_, changes| last.lock().unwrap().extend::<Vec<WatchEvent>>(changes);
+        for want in [WatchChange::Modify, WatchChange::Delete] {
+            let events = vec![Ok(removed.clone().add_path(p.root.join("a.tex")))];
+            process_batch(p, &s.own, &s.indexes, &on_change, events);
+            assert_eq!(last.lock().unwrap().pop().unwrap().change, want);
+            let _ = std::fs::remove_file(dir.join("a.tex"));
+        }
     }
 
     #[test]
@@ -512,7 +583,19 @@ mod tests {
         #[cfg(unix)]
         std::fs::write(outside.join("private.tex"), "x").unwrap();
         std::fs::write(dir.join("seen.tex"), "x").unwrap();
-        let heard = s.hear("seen.tex");
+        // One that never rests does not hold the others back.
+        let heard = std::thread::scope(|on| {
+            on.spawn(|| {
+                let log = dir.join(".cache/log");
+                while s.heard.lock().unwrap().is_empty() {
+                    std::fs::write(&log, "x").unwrap();
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            let heard = s.hear("seen.tex");
+            s.heard.lock().unwrap().push((None, "seen.tex".to_owned()));
+            heard
+        });
         assert!(heard.iter().any(|(_, rel)| rel == "seen.tex"), "{heard:?}");
         // The link itself is the project's own; macOS may report it late.
         assert!(

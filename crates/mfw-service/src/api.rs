@@ -378,7 +378,9 @@ macro_rules! operations {
 
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
-                self.hold(req.root())?;
+                if req.kind() != RequestKind::ProjectClose {
+                    self.hold(req.root())?;
+                }
                 match req {
                     $(Request::$op(p) => {
                         $handler(self.service(), p $(, caller!($caller, self))?)
@@ -462,7 +464,7 @@ fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<Proje
 }
 
 fn project_close(cx: &Service, p: ProjectCloseParams, client: u64) -> Result<(), String> {
-    crate::session::close_project(cx, p.root_id, client);
+    crate::session::close_project(cx, cx.project(p.root_id)?.id(), client);
     Ok(())
 }
 

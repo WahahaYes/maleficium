@@ -249,21 +249,19 @@ pub(crate) fn indexed_text<'a>(
     Ok((text, f))
 }
 
-/// Build (or rebuild) the root's index now. Returns the files listed.
-pub fn open(p: &Project, indexes: &Indexes) -> Result<usize, String> {
-    let live = live_of(indexes, p.id);
-    let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
-    l.walk(&p.root);
-    Ok(l.index.len())
+/// Whether a watcher reports this root's changes from now on. The next read
+/// walks the root either way: what was read before may be out of date.
+pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) {
+    let live = live_of(indexes, root_id);
+    let mut l = live.lock().unwrap_or_else(PoisonError::into_inner);
+    l.watched = watched;
+    l.built = false;
 }
 
-/// A watcher now reports this root's changes.
-pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId) -> Result<(), String> {
+/// Have the next read walk the root: changes to it were missed.
+pub(crate) fn walk_again(indexes: &Indexes, root_id: RootId) {
     let live = live_of(indexes, root_id);
-    live.lock()
-        .map_err(|_| "index lock poisoned".to_string())?
-        .watched = true;
-    Ok(())
+    live.lock().unwrap_or_else(PoisonError::into_inner).built = false;
 }
 
 /// Drop the root's index. A later read builds it again.
@@ -378,8 +376,12 @@ mod tests {
     fn watched_roots_apply_change_batches() {
         let indexes = &Indexes::default();
         let (p, dir) = &project("ix-watch", &[("a.tex", "one"), ("d/x.tex", "x")]);
-        open(p, indexes).unwrap();
-        set_watched(indexes, p.id).unwrap();
+        assert_eq!(rels(p, indexes), ["a.tex", "d/x.tex"]);
+        std::fs::remove_file(dir.join("d/x.tex")).unwrap();
+        std::fs::write(dir.join("d/y.tex"), "y").unwrap();
+        // What was read before the watch is not trusted.
+        set_watched(indexes, p.id, true);
+        assert_eq!(rels(p, indexes), ["a.tex", "d/y.tex"]);
         std::fs::write(dir.join("a.tex"), "changed!").unwrap();
         // No batch yet: a watched index is not re-walked.
         with(p, indexes, |l| {
@@ -493,7 +495,7 @@ mod tests {
             }
         }
         let t = Instant::now();
-        let n = open(p, indexes).unwrap();
+        let n = with(p, indexes, |l| l.index.len()).unwrap();
         let cold = t.elapsed().as_millis();
         let t = Instant::now();
         with(p, indexes, |l| l.index.maps().labels.len()).unwrap();
@@ -511,7 +513,7 @@ mod tests {
             let (id, dirs) = (RootId::of(&root), p.dirs);
             let p = &Project { id, root, dirs };
             let t = Instant::now();
-            let n = open(p, indexes).unwrap();
+            let n = with(p, indexes, |l| l.index.len()).unwrap();
             let ms = t.elapsed().as_millis();
             println!("index budget: TVCG ref {n} files cold {ms} ms");
             assert!(ms < 10_000, "TVCG cold build {ms} ms over the 10 s cap");
