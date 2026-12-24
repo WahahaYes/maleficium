@@ -84,6 +84,7 @@
 - **Undo stays in its file.** Ctrl+Z after a switch to another file put the first file's text into it, and autosave wrote it. Each open file has its own undo history, which is there when you switch back.
 - **Reloading the window no longer drops unsaved text.** Refresh or Reload in the right-click menu does nothing. On Windows, F5 and the browser's other shortcuts do nothing either, and Ctrl+R with the cursor in the Article tab no longer reloads the window.
 - **Enter in a dialog does what its button does.** Enter in Go to Line put an empty line in the file. In the file tree, Enter in Rename and in the two New File dialogs opened another file and left the dialog up, and in New Project from Template it did nothing. Enter on a file, a folder or the + button in the tree could open another file as well. A key held down stays with the dialog or menu it was pressed in: Enter held in Go to Line added empty lines to the file, and in New File it opened the dialog again.
+- **Select All in the right-click menu selects the whole file.** It selected only the lines near the visible ones, so the next key replaced part of a long file and left the rest.
 - **Go to Line opens with the caret's line, selected.** It showed the line of the last jump, and typing added to it. The rename dialogs select the name too.
 - **Search results follow a replace and its undo.** They still showed the old text of files open in the editor.
 - **The editor's line numbers follow the theme.** Their column was white in a dark theme.

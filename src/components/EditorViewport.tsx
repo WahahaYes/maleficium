@@ -21,6 +21,7 @@ import { DEFAULT_PREFS } from '../lib/appearance';
 import type { AppearancePrefs } from '../lib/appearance';
 import { editorTheme } from '../lib/editorTheme';
 import { mathPreview } from '../lib/mathPreview';
+import { nativeSelectAll } from '../lib/nativeSelectAll';
 import type { DefinitionBridge } from '../hooks/useNavigation';
 import type { EditorPlace } from '../lib/project-index';
 import FindBar from './FindBar';
@@ -155,6 +156,7 @@ function EditorViewport({
         macros: () => definitionRef.current?.macros() ?? Promise.resolve([]),
         errorColor: () => muiThemeRef.current.palette.error.main,
       }),
+      nativeSelectAll(),
       themeCompartment.of(editorTheme(prefsRef.current, muiTheme)),
       EditorView.updateListener.of((u) => {
         if (hasUserEdit(u.transactions)) {
