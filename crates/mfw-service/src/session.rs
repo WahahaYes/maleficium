@@ -2,17 +2,19 @@
 //! service pushes to its subscribers as they happen.
 
 use crate::Service;
+use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
-use mfw_project::live::{self, Indexes};
+use mfw_project::fs::read_bytes;
+use mfw_project::live;
 use mfw_project::{Project, RootId};
 use mfw_structure::CompileLine;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use ts_rs::TS;
-use typed_path::Utf8UnixPathBuf;
+use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 /// Who can reach a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -130,74 +132,57 @@ impl Bus {
     }
 }
 
-/// The clients' unsaved texts by file, each file's in the order they were
-/// laid: the index shows the last. Its lock is taken before an index's, never
-/// under one.
-#[derive(Default)]
-pub(crate) struct Overlays(Mutex<HashMap<FileKey, Vec<(u64, String)>>>);
+/// A client's unsaved text of a file. The index shows a file's last one.
+#[derive(Clone)]
+pub(crate) struct Overlay {
+    client: u64,
+    root: RootId,
+    rel: Utf8UnixPathBuf,
+    text: String,
+}
 
-type FileKey = (RootId, Utf8UnixPathBuf);
+fn newest(all: &[Overlay], root: RootId, rel: &Utf8UnixPath) -> Option<String> {
+    let last = all.iter().rfind(|o| o.root == root && o.rel == rel);
+    last.map(|o| o.text.clone())
+}
 
-impl Overlays {
-    fn files(&self) -> MutexGuard<'_, HashMap<FileKey, Vec<(u64, String)>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// Lay `client`'s text over a file, or lift it (no text), which shows the
+/// text laid before it again.
+pub(crate) fn sync_buffer(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
+    let (root, rel) = (p.root_id, p.rel.into());
+    let mut all = cx.overlays();
+    all.retain(|o| (o.client, o.root, &o.rel) != (client, root, &rel));
+    let shown = p.text.clone().or_else(|| newest(&all, root, &rel));
+    live::overlay(cx.indexes(), root, &rel, shown)?;
+    all.extend(p.text.map(|text| Overlay {
+        client,
+        root,
+        rel,
+        text,
+    }));
+    Ok(())
+}
 
-    /// Lay `client`'s text over `file`, or lift it (`None`), which shows the
-    /// text laid before it again.
-    pub(crate) fn set(
-        &self,
-        indexes: &Indexes,
-        client: u64,
-        file: FileKey,
-        text: Option<String>,
-    ) -> Result<(), String> {
-        let mut files = self.files();
-        let mut held = files.remove(&file).unwrap_or_default();
-        held.retain(|(c, _)| *c != client);
-        held.extend(text.map(|t| (client, t)));
-        let newest = held.last().map(|(_, t)| t.clone());
-        live::overlay(indexes, file.0, &file.1, newest)?;
-        if !held.is_empty() {
-            files.insert(file, held);
-        }
-        Ok(())
-    }
-
-    /// Lift every text of `client`, or those in `root` alone.
-    pub(crate) fn release(&self, indexes: &Indexes, client: u64, root: Option<RootId>) {
-        let theirs: Vec<FileKey> = self
-            .files()
-            .iter()
-            .filter(|((r, _), _)| root.is_none_or(|root| root == *r))
-            .filter(|(_, held)| held.iter().any(|(c, _)| *c == client))
-            .map(|(file, _)| file.clone())
-            .collect();
-        for file in theirs {
-            if let Err(e) = self.set(indexes, client, file, None) {
-                eprintln!("an unsaved text was not lifted: {e}");
-            }
+/// Lift every text of `client`, or those in `root` alone.
+pub(crate) fn release(cx: &Service, client: u64, root: Option<RootId>) {
+    let mut all = cx.overlays();
+    let theirs = |o: &mut Overlay| o.client == client && root.is_none_or(|r| r == o.root);
+    let lifted: Vec<_> = all.extract_if(.., theirs).collect();
+    for Overlay { root, rel, .. } in lifted {
+        if let Err(e) = live::overlay(cx.indexes(), root, &rel, newest(&all, root, &rel)) {
+            eprintln!("an unsaved text was not lifted: {e}");
         }
     }
+}
 
-    /// The files of `p` with a text that is not, byte for byte, what the disk
-    /// holds. One that cannot be read counts.
-    pub(crate) fn unsaved(&self, p: &Project) -> Vec<Utf8UnixPathBuf> {
-        let mut rels: Vec<_> = self
-            .files()
-            .iter()
-            .filter(|((root, rel), held)| {
-                *root == p.id() && {
-                    let disk = mfw_project::fs::read_bytes(p, rel).ok();
-                    held.iter()
-                        .any(|(_, t)| disk.as_deref() != Some(t.as_bytes()))
-                }
-            })
-            .map(|((_, rel), _)| rel.clone())
-            .collect();
-        rels.sort();
-        rels
-    }
+/// The files of `p` with a text that is not, byte for byte, what the disk
+/// holds. One that cannot be read counts.
+pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
+    let here = |o: &&Overlay| o.root == p.id();
+    let mut texts: Vec<_> = cx.overlays().iter().filter(here).cloned().collect();
+    texts.retain(|o| read_bytes(p, &o.rel).ok().as_deref() != Some(o.text.as_bytes()));
+    let rels: BTreeSet<_> = texts.into_iter().map(|o| o.rel).collect();
+    rels.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -253,7 +238,7 @@ mod tests {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
             live::with(p, cx.indexes(), text).unwrap().unwrap()
         };
-        let unsaved = || cx.overlays().unsaved(p);
+        let unsaved = || super::unsaved(cx, p);
         let disk = "\\documentclass{article}";
         let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
 

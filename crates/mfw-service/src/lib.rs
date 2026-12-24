@@ -63,8 +63,7 @@ struct Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let cx = &self.service;
-        cx.overlays().release(cx.indexes(), self.id, None);
+        session::release(&self.service, self.id, None);
     }
 }
 
@@ -95,7 +94,7 @@ struct State {
     jobs: compile::Jobs,
     bus: session::Bus,
     indexes: Indexes,
-    overlays: session::Overlays,
+    overlays: Mutex<Vec<session::Overlay>>,
     plans: Plans,
     watchers: Watchers,
     queues: Queues,
@@ -172,8 +171,11 @@ impl Service {
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
     }
-    pub(crate) fn overlays(&self) -> &session::Overlays {
-        &self.0.overlays
+    /// The clients' unsaved texts, one per client and file, in the order they
+    /// were laid. Locked before an index, never under one.
+    pub(crate) fn overlays(&self) -> MutexGuard<'_, Vec<session::Overlay>> {
+        let lock = self.0.overlays.lock();
+        lock.unwrap_or_else(PoisonError::into_inner)
     }
     pub(crate) fn plans(&self) -> &Plans {
         &self.0.plans
@@ -191,8 +193,8 @@ impl Service {
 }
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;

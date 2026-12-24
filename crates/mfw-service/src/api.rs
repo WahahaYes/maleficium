@@ -666,14 +666,13 @@ fn history_restore(cx: &Service, p: HistoryRestoreParams) -> Result<Vec<u8>, Str
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
-    cx.overlays()
-        .set(cx.indexes(), client, (p.root_id, p.rel.into()), p.text)
+    crate::session::sync_buffer(cx, p, client)
 }
 
 /// The caller starts with no overlays in a project it opens.
 fn index_open(cx: &Service, p: IndexOpenParams, client: u64) -> Result<usize, String> {
     let project = &cx.project(p.root_id)?;
-    cx.overlays().release(cx.indexes(), client, Some(p.root_id));
+    crate::session::release(cx, client, Some(p.root_id));
     live::open(project, cx.indexes())
 }
 

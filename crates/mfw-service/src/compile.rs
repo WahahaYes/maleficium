@@ -720,7 +720,7 @@ pub(crate) fn start(
         main_rel: main,
         joined,
         prechecks,
-        unsaved: cx.overlays().unsaved(p),
+        unsaved: crate::session::unsaved(cx, p),
     })
 }
 
@@ -744,7 +744,7 @@ pub(crate) fn start_export(
         main_rel: main_rel.to_owned(),
         joined,
         prechecks: Vec::new(),
-        unsaved: cx.overlays().unsaved(p),
+        unsaved: crate::session::unsaved(cx, p),
     })
 }
 
