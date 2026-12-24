@@ -376,8 +376,7 @@ mod tests {
         // not reported yet is kept, and so is a saved text under an unsaved
         // buffer the caller did not say it holds.
         std::fs::write(s.dir.join("b.tex"), "x").unwrap();
-        live::open(&s.p, &s.indexes).unwrap();
-        live::set_watched(&s.indexes, s.p.id, true).unwrap();
+        live::set_watched(&s.indexes, s.p.id, true);
         let refused = |change: &dyn Fn(), kept: &str| {
             let p = s.preview(&q("x"), "y");
             assert_eq!(p.files.len(), 2);

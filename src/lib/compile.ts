@@ -29,6 +29,8 @@ export function compiledOk(o: CompileOutcome): boolean {
   return o.status === 'success' && o.pdfPath !== null;
 }
 
+type JobEvent = Extract<SessionEvent, { event: 'job' }>;
+
 /** What a job's follower hears before its outcome. */
 export type JobFollow = {
   /** The start's answer: the job and, for a compile, its prechecks. */
@@ -45,17 +47,18 @@ export type JobFollow = {
  */
 async function followJob(start: () => Promise<JobStarted>, on: JobFollow): Promise<JobOutcome> {
   let job: string | null = null;
-  const early: SessionEvent[] = [];
+  const early: JobEvent[] = [];
   let settle: (o: JobOutcome) => void = () => {};
   const done = new Promise<JobOutcome>((resolve) => {
     settle = resolve;
   });
-  const take = ({ update }: SessionEvent) => {
+  const take = ({ update }: JobEvent) => {
     if (update.type === 'line') on.line(update);
     else settle(update);
   };
   // Subscribed before the start: a short job can end before it answers.
   const off = await subscribe((e) => {
+    if (e.event !== 'job') return;
     if (job === null) early.push(e);
     else if (e.job === job) take(e);
   });

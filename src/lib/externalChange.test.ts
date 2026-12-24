@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { acknowledgeDisk, getOrCreateBuffer, markSaved, updateBuffer } from './buffers';
-import { decideExternal, holdWrites, writesHeld } from './externalChange';
+import {
+  decideExternal,
+  holdWrites,
+  onSaveRefused,
+  restamped,
+  touched,
+  writesHeld,
+} from './externalChange';
 import { saveTex } from './files';
 import { bindProjectRoot, clearProjectRoots } from './fs-provider';
 
@@ -40,6 +47,31 @@ describe('decideExternal', () => {
     const b = updateBuffer(loaded('a'), '/p/a.tex', 'same').get('/p/a.tex')!;
     expect(decideExternal(b, 'same')).toBe('sync');
   });
+});
+
+it('names the files whose stat changed since the last look', async () => {
+  const stat = (mtimeMs: number) => ({
+    op: 'fileStat',
+    result: { size: 1, mtimeMs, isFile: true, isDir: false },
+  });
+  const stamps = new Map<string, string>();
+  const look = () => restamped(['/p/a.tex', '/elsewhere/b.tex'], stamps);
+  vi.mocked(invoke).mockResolvedValue(stat(1));
+  expect(await look()).toEqual(['/p/a.tex']);
+  expect(await look()).toEqual([]);
+  vi.mocked(invoke).mockResolvedValue(stat(2));
+  expect(await look()).toEqual(['/p/a.tex']);
+  vi.mocked(invoke).mockResolvedValue({ op: 'fileStat', result: null });
+  expect(await look()).toEqual(['/p/a.tex']);
+  expect(await look()).toEqual([]);
+});
+
+it.each([
+  [['/p/ch', '/p/ch.old'], ['/p/ch/a.tex', '/p/chapter.tex'], ['/p/ch/a.tex']],
+  [['/p/a.tex'], ['/p/a.tex', '/p/a.tex.bak'], ['/p/a.tex']],
+  [['C:\\p\\ch'], ['C:\\p\\Ch\\a.tex', 'C:\\p\\ch2\\a.tex'], ['C:\\p\\Ch\\a.tex']],
+])('a change of %s touches the open files it names or holds', (changed, open, want) => {
+  expect(touched(open, changed)).toEqual(want);
 });
 
 describe('disk tracking', () => {
@@ -82,9 +114,13 @@ describe('saving through the service', () => {
     expect(outcome).toMatchObject({ stored: true, rev: 'r1' });
   });
 
-  it('surfaces a conflict refusal', async () => {
+  it('surfaces a conflict refusal, and has the file looked at', async () => {
+    const look = vi.fn();
+    const end = onSaveRefused(look);
     vi.mocked(invoke).mockRejectedValueOnce('changed on disk: reload or keep your edits first');
     await expect(saveTex('/p/c.tex', 'mine', 'synced')).rejects.toThrow(/changed on disk/);
+    expect(look).toHaveBeenCalledExactlyOnceWith('/p/c.tex');
+    end();
   });
 
   it('refuses a path outside every open project', async () => {

@@ -16,14 +16,11 @@ import { setHistoryStore } from './lib/history';
 import { desktopHistory } from './lib/history.tauri';
 import { setProjectIndex } from './lib/project-index';
 import { desktopProjectIndex } from './lib/project-index.tauri';
-import { setWatchBackend } from './lib/watch-backend';
-import { desktopWatch } from './lib/watch-backend.tauri';
 import './App.css';
 
 setAppStore(localAppStore);
 setProviders({ fs: desktopFs, dialog: desktopDialog });
 setStructure(desktopStructure);
-setWatchBackend(desktopWatch);
 setHistoryStore(desktopHistory);
 setProjectIndex(desktopProjectIndex);
 

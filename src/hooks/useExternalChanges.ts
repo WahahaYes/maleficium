@@ -1,16 +1,20 @@
 // useExternalChanges.ts — keep every open buffer honest about its file.
 //
-// Checked on each watch batch and whenever the window regains focus: a clean
-// buffer takes the disk content quietly, a dirty one raises a conflict the
-// user resolves (reload, or keep their edits). Writes to a conflicted path
-// are held until then.
+// Checked when the session says the file changed, when a save of it is refused,
+// or by polling its stat in a project the session cannot watch: a clean buffer
+// takes the disk content quietly, a dirty one raises a conflict the user
+// resolves (reload, or keep their edits). Writes to a conflicted path are held
+// until then. That the showing file is gone is said.
 
 import { useCallback, useEffect, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
-import { decideExternal, holdWrites } from '../lib/externalChange';
+import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
+import { fs } from '../lib/fs-provider';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
+
+const STAT_POLL_MS = 2000;
 
 export function useExternalChanges() {
   const buffers = useWorkspace((s) => s.buffers);
@@ -24,7 +28,23 @@ export function useExternalChanges() {
       try {
         onDisk = await loadTex(path);
       } catch {
-        continue; // gone or unreadable: the delete path reports it
+        const shows = path === workspace.get().active?.path;
+        if (
+          shows &&
+          (await fs()
+            .stat(path)
+            .catch(() => undefined)) === null
+        ) {
+          workspace.setStatus('deleted on disk: ' + path);
+          emit({
+            scope: 'fs',
+            kind: 'warn',
+            actor: 'system',
+            message: 'deleted on disk: ' + path,
+            event: { action: 'fs.external-delete', path },
+          });
+        }
+        continue;
       }
       const now = workspace.get().buffers.get(path);
       if (!now) continue;
@@ -55,12 +75,24 @@ export function useExternalChanges() {
     }
   }, []);
 
-  // Missed or unavailable watch events: re-check everything open on focus.
+  useEffect(() => onSaveRefused((path) => void check([path])), [check]);
+
+  const unwatched = useWorkspace((s) => s.project?.watched === false);
   useEffect(() => {
-    const onFocus = () => void check([...workspace.get().buffers.keys()]);
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [check]);
+    if (!unwatched) return;
+    const stamps = new Map<string, string>();
+    let busy = false;
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void restamped([...workspace.get().buffers.keys()], stamps)
+        .then(check)
+        .finally(() => {
+          busy = false;
+        });
+    }, STAT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [unwatched, check]);
 
   // A conflict whose buffer closed or no longer differs has nothing to decide.
   const live = conflicts.filter((p) => buffers.get(p)?.dirty);

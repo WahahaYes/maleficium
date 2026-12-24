@@ -1,18 +1,19 @@
 //! The session: what it is, the projects it has open, and the events the
 //! service pushes to its subscribers as they happen.
 
-use crate::Service;
 use crate::api::BufferSyncParams;
 use crate::compile::JobOutcome;
+use crate::{ClientKind, Service};
 use maleficium_events::Actor;
 use mfw_project::fs::read_bytes;
-use mfw_project::live;
-use mfw_project::{Project, RootId};
+use mfw_project::watch::{self, WatchEvent, Watching};
+use mfw_project::{Project, RootId, live};
 use mfw_structure::CompileLine;
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
@@ -35,6 +36,36 @@ pub struct ProjectInfo {
     pub path: String,
     #[ts(as = "Option<String>")]
     pub main: Option<Utf8UnixPathBuf>,
+    pub watch: Watch,
+}
+
+/// Whether the session hears of changes to a project's files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Watch {
+    Watching,
+    /// No [`SessionEvent::FilesChanged`] comes, and no compile is joined.
+    Unavailable {
+        reason: String,
+    },
+}
+
+/// A project of the session, and the clients that hold it open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionProject {
+    #[serde(flatten)]
+    pub project: ProjectInfo,
+    /// Their ids.
+    pub clients: Vec<u64>,
+}
+
+/// An attached client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientInfo {
+    pub id: u64,
+    pub kind: ClientKind,
 }
 
 /// The session as a client sees it.
@@ -45,36 +76,194 @@ pub struct SessionInfo {
     pub mode: SessionMode,
     pub version: String,
     pub data_dir: String,
-    pub projects: Vec<ProjectInfo>,
+    pub projects: Vec<SessionProject>,
+    pub clients: Vec<ClientInfo>,
 }
 
-fn project(cx: &Service, root_id: RootId) -> Result<ProjectInfo, String> {
-    let p = cx.project(root_id)?;
-    Ok(ProjectInfo {
-        root_id,
+/// How long a project stays open once no client holds it.
+const UNREFERENCED_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// An open project of the session. Its index is in [`Service::indexes`].
+#[derive(Default)]
+pub(crate) struct Open {
+    /// Each client that holds it: its opens less its closes.
+    refs: BTreeMap<u64, u32>,
+    /// The watcher, or why there is none, once a holder started it.
+    watching: Option<Result<Arc<Watching>, String>>,
+    /// Held by the one who starts the watcher.
+    starting: Arc<Mutex<()>>,
+    /// When the last ref went.
+    unreferenced_since: Option<Instant>,
+}
+
+impl Open {
+    fn note_unreferenced(&mut self) {
+        if self.refs.is_empty() {
+            self.unreferenced_since.get_or_insert_with(Instant::now);
+        }
+    }
+}
+
+fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
+    let reason = match watching {
+        Some(Ok(w)) if !w.ended() => return Watch::Watching,
+        Some(Ok(_)) => "the project folder was moved or replaced",
+        Some(Err(reason)) => reason,
+        None => "the watcher is starting",
+    };
+    let reason = reason.to_owned();
+    Watch::Unavailable { reason }
+}
+
+/// Start the project's watcher when it has none, or the one it has ended.
+fn watch(cx: &Service, p: &Project, starting: &Mutex<()>) -> Watch {
+    let _one = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = p.id();
+    let had = cx.projects().get(&root).and_then(|o| o.watching.clone());
+    if had
+        .as_ref()
+        .is_some_and(|w| w.as_ref().is_ok_and(|w| w.flush().is_some()))
+    {
+        return Watch::Watching;
+    }
+    let bus = cx.bus().clone();
+    let started = watch::start(p, cx.owns(), cx.indexes(), move |by, changes| {
+        let origin = by.map_or(Origin::External, Origin::Client);
+        bus.publish(&SessionEvent::FilesChanged {
+            root,
+            changes,
+            origin,
+        });
+    });
+    let started = Some(started.map(Arc::new));
+    let watch = watch_of(started.as_ref());
+    if let Some(open) = cx.projects().get_mut(&root) {
+        open.watching = started;
+    }
+    watch
+}
+
+fn project(p: &Project, watch: Watch) -> ProjectInfo {
+    ProjectInfo {
+        root_id: p.id(),
         path: p.root().to_string_lossy().into_owned(),
-        main: mfw_project::mainfile::main_rel(&p),
-    })
+        main: mfw_project::mainfile::main_rel(p),
+        watch,
+    }
 }
 
-/// Open the folder at `path` in the session.
-pub(crate) fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
-    project(cx, cx.roots().open(path)?)
+/// Take a ref of `client` to the project: one more when it `opens` it, else
+/// only its first. The project opens with the first ref of all. An open also
+/// starts a watcher again that ended or could not start.
+pub(crate) fn hold(cx: &Service, p: &Project, client: u64, opens: bool) -> Watch {
+    let starting = {
+        let mut projects = cx.projects();
+        let open = projects.entry(p.id()).or_insert_with(|| {
+            cx.bus().publish(&SessionEvent::ProjectOpened {
+                root: p.id(),
+                path: p.root().to_string_lossy().into_owned(),
+            });
+            Open::default()
+        });
+        let refs = open.refs.entry(client).or_default();
+        if opens || *refs == 0 {
+            *refs += 1;
+        }
+        open.unreferenced_since = None;
+        if !opens && open.watching.is_some() {
+            return watch_of(open.watching.as_ref());
+        }
+        open.starting.clone()
+    };
+    watch(cx, p, &starting)
 }
 
-/// This session, and every project open in it.
+/// Open the folder at `path` for `client`, which starts with no unsaved text
+/// in it.
+pub(crate) fn open_project(cx: &Service, path: &str, client: u64) -> Result<ProjectInfo, String> {
+    let p = &cx.project(cx.roots().open(path)?)?;
+    release(cx, client, Some(p.id()));
+    let watch = hold(cx, p, client, true);
+    sweep(cx, Instant::now());
+    Ok(project(p, watch))
+}
+
+/// Drop one ref of `client` to `root`, and its unsaved texts there.
+pub(crate) fn close_project(cx: &Service, root: RootId, client: u64) {
+    if let Some(open) = cx.projects().get_mut(&root) {
+        if let Some(refs) = open.refs.get_mut(&client) {
+            *refs -= 1;
+        }
+        open.refs.retain(|_, refs| *refs > 0);
+        open.note_unreferenced();
+    }
+    release(cx, client, Some(root));
+}
+
+/// Drop everything `client` holds.
+pub(crate) fn detach(cx: &Service, client: u64) {
+    cx.clients().remove(&client);
+    for open in cx.projects().values_mut() {
+        open.refs.remove(&client);
+        open.note_unreferenced();
+    }
+    release(cx, client, None);
+}
+
+/// Close every project no client has held for [`UNREFERENCED_FOR`] at `now`:
+/// its watcher stops and its index goes. A job still running there goes on,
+/// reading the disk, and the next op that names the project opens it again.
+pub(crate) fn sweep(cx: &Service, now: Instant) {
+    cx.projects().retain(|root, open| {
+        let since = open.unreferenced_since;
+        let stays = since.is_none_or(|t| now.saturating_duration_since(t) < UNREFERENCED_FOR);
+        if !stays {
+            live::close(cx.indexes(), *root);
+            cx.bus()
+                .publish(&SessionEvent::ProjectClosed { root: *root });
+        }
+        stays
+    });
+}
+
+/// When the project's watcher, flushed, last saw a change; `None` without one.
+pub(crate) fn last_change(cx: &Service, root: RootId) -> Option<SystemTime> {
+    let watching = cx.projects().get(&root)?.watching.clone()?.ok()?;
+    watching.flush()
+}
+
+/// This session, its clients, and every project open in it, by path.
 pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
+    let open: Vec<_> = cx
+        .projects()
+        .iter()
+        .map(|(id, o)| {
+            let clients = o.refs.keys().copied().collect();
+            (*id, clients, watch_of(o.watching.as_ref()))
+        })
+        .collect();
+    let mut projects = open
+        .into_iter()
+        .map(|(id, clients, watch)| {
+            let p = &cx.project(id)?;
+            Ok(SessionProject {
+                project: project(p, watch),
+                clients,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    projects.sort_by(|a, b| a.project.path.cmp(&b.project.path));
+    let clients = cx.clients();
     Ok(SessionInfo {
         pid: std::process::id(),
         mode: cx.mode(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         data_dir: cx.dirs().data().to_string_lossy().into_owned(),
-        projects: cx
-            .roots()
-            .all()?
-            .into_iter()
-            .map(|id| project(cx, id))
-            .collect::<Result<_, _>>()?,
+        projects,
+        clients: clients
+            .iter()
+            .map(|(&id, &kind)| ClientInfo { id, kind })
+            .collect(),
     })
 }
 
@@ -82,6 +271,27 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum SessionEvent {
+    ProjectOpened {
+        root: RootId,
+        path: String,
+    },
+    /// The session let go of a project that no client held any more.
+    ProjectClosed {
+        root: RootId,
+    },
+    /// The user chose the project's main file.
+    MainChanged {
+        root: RootId,
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
+    },
+    /// Files the project shows changed on disk. The client that wrote them
+    /// does not hear of it. No changes: some were missed, so any file may have.
+    FilesChanged {
+        root: RootId,
+        changes: Vec<WatchEvent>,
+        origin: Origin,
+    },
     /// A job of `main` in `root` moved on.
     Job {
         job: String,
@@ -91,6 +301,16 @@ pub enum SessionEvent {
         actor: Actor,
         update: JobUpdate,
     },
+}
+
+/// Who changed files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    /// Anything outside the session.
+    External,
+    /// The client of this id.
+    Client(u64),
 }
 
 /// What a job does.
@@ -111,9 +331,9 @@ pub enum JobUpdate {
 }
 
 /// The subscribed clients' channels by client; one whose receiver is gone is
-/// dropped at the next publish.
-#[derive(Default)]
-pub(crate) struct Bus(Mutex<HashMap<u64, Sender<SessionEvent>>>);
+/// dropped at the next publish. Clones share them.
+#[derive(Clone, Default)]
+pub(crate) struct Bus(Arc<Mutex<HashMap<u64, Sender<SessionEvent>>>>);
 
 impl Bus {
     fn senders(&self) -> MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
@@ -121,7 +341,15 @@ impl Bus {
     }
 
     pub(crate) fn publish(&self, event: &SessionEvent) {
-        self.senders().retain(|_, s| s.send(event.clone()).is_ok());
+        let writer = match event {
+            SessionEvent::FilesChanged {
+                origin: Origin::Client(id),
+                ..
+            } => Some(*id),
+            _ => None,
+        };
+        self.senders()
+            .retain(|id, s| writer == Some(*id) || s.send(event.clone()).is_ok());
     }
 
     /// A channel for `client`; its earlier channel, if any, ends.
@@ -189,11 +417,25 @@ pub(crate) fn unsaved(cx: &Service, p: &Project) -> Vec<Utf8UnixPathBuf> {
 mod tests {
     use super::*;
     use crate::api::{Request, Response};
-    use crate::{Attached, ClientKind, ServiceConfig};
+    use crate::{Attached, ServiceConfig};
+    use serde_json::json;
+
+    fn call(by: &Attached, op: &str, params: serde_json::Value) -> Response {
+        let req = json!({"op": op, "params": params});
+        let req = serde_json::from_value::<Request>(req).unwrap();
+        by.call(req).unwrap_or_else(|e| panic!("{op}: {e}"))
+    }
+
+    fn open(by: &Attached, dir: &std::path::Path) -> ProjectInfo {
+        match call(by, "projectOpen", json!({"path": dir})) {
+            Response::ProjectOpen(p) => p,
+            other => panic!("{other:?}"),
+        }
+    }
 
     /// A session lists its open projects with their main files. The index
     /// shows the unsaved text laid last by any client, until that client lifts
-    /// it, opens the project again or goes. A text is unsaved while it is not
+    /// it, opens the project again, closes it or goes. A text is unsaved while it is not
     /// what the disk holds, whether or not the index shows it.
     #[test]
     fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
@@ -204,43 +446,36 @@ mod tests {
             std::fs::create_dir_all(dir.join(name)).unwrap();
         }
         std::fs::write(dir.join("paper/main.tex"), "\\documentclass{article}").unwrap();
-        let open = |name: &str| open_project(cx, &dir.join(name).to_string_lossy()).unwrap();
-        let (paper, empty) = (open("paper"), open("empty"));
+        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let (paper, empty) = (open(&a, &dir.join("paper")), open(&b, &dir.join("empty")));
         assert_eq!(paper.main, Some("main.tex".into()));
         assert_eq!(empty.main, None);
         let i = info(cx).unwrap();
         assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
-        assert_eq!(i.projects, [empty, paper.clone()]);
+        let held = |project, by: &Attached| SessionProject {
+            project,
+            clients: vec![by.id()],
+        };
+        assert_eq!(i.projects, [held(empty, &b), held(paper.clone(), &a)]);
+        let kinds: Vec<_> = i.clients.iter().map(|c| (c.id, c.kind)).collect();
+        assert_eq!(
+            kinds,
+            [(a.id(), ClientKind::Window), (b.id(), ClientKind::Agent)]
+        );
 
         let id = paper.root_id;
         let p = &cx.project(id).unwrap();
-        let call = |by: &Attached, op: &str, rest: serde_json::Value| {
-            let mut params = serde_json::json!({"rootId": id});
-            params
-                .as_object_mut()
-                .unwrap()
-                .extend(rest.as_object().unwrap().clone());
-            let req = serde_json::json!({"op": op, "params": params});
-            by.call(serde_json::from_value::<Request>(req).unwrap())
-                .unwrap()
-        };
         let lay = |by: &Attached, rel: &str, text: Option<&str>| {
-            let answer = call(
-                by,
-                "bufferSync",
-                serde_json::json!({"rel": rel, "text": text}),
-            );
-            assert!(matches!(answer, Response::BufferSync(())));
+            let params = json!({"rootId": id, "rel": rel, "text": text});
+            call(by, "bufferSync", params);
         };
-        let open_index = |by: &Attached| call(by, "indexOpen", serde_json::json!({}));
         let shown = || {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
             live::with(p, cx.indexes(), text).unwrap().unwrap()
         };
         let unsaved = || super::unsaved(cx, p);
         let disk = "\\documentclass{article}";
-        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
 
         lay(&a, "main.tex", Some("a"));
         lay(&b, "main.tex", Some("b"));
@@ -250,15 +485,15 @@ mod tests {
         lay(&a, "main.tex", None);
         assert_eq!(shown(), "b", "lifting one text leaves the other client's");
         lay(&a, "main.tex", Some("a"));
-        open_index(&b);
-        assert_eq!(shown(), "a", "opening the index lifts the caller's alone");
+        open(&b, &dir.join("paper"));
+        assert_eq!(shown(), "a", "opening the project lifts the caller's alone");
         lay(&b, "main.tex", Some("b"));
         drop(b.clone());
         assert_eq!(shown(), "b", "a clone is the same client, still here");
         drop(b);
         assert_eq!(shown(), "a", "a client's texts go with it");
-        open_index(&a);
-        assert_eq!(shown(), disk);
+        call(&a, "projectClose", json!({"rootId": id}));
+        assert_eq!(shown(), disk, "closing the project lifts the caller's");
         assert!(unsaved().is_empty());
 
         lay(&a, "main.tex", Some(disk));
@@ -274,6 +509,107 @@ mod tests {
         assert_eq!(unsaved(), ["main.tex", "new.tex"], "other line endings");
         lay(&a, "main.tex", Some("a\r\n"));
         assert_eq!(unsaved(), ["new.tex"]);
+    }
+
+    /// A project stays open while a client holds it: each close takes back one
+    /// open, a client that goes lets go of all of its own, and an op that names
+    /// a project holds it. One nobody has held for ten minutes closes. Clients
+    /// hear of changes to its files, except of their own.
+    #[test]
+    fn a_project_is_open_while_held_and_its_clients_hear_of_its_files() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &mfw_project::test_scratch::dir("session-held");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let (to_a, to_b) = (a.subscribe(), b.subscribe());
+        let id = open(&a, dir).root_id;
+        open(&a, dir);
+        assert_eq!(open(&b, dir).watch, Watch::Watching);
+
+        // What a client hears up to the change of `rel`: who changed which file.
+        let changes = |heard: &Receiver<SessionEvent>, rel: &str| {
+            let mut all = Vec::new();
+            while !all.iter().any(|(_, r)| r == rel) {
+                let event = heard.recv_timeout(Duration::from_secs(20));
+                if let SessionEvent::FilesChanged {
+                    root,
+                    changes,
+                    origin,
+                } = event.unwrap()
+                {
+                    assert_eq!(root, id);
+                    all.extend(changes.into_iter().map(|c| (origin, c.rel.to_string())));
+                }
+            }
+            all.dedup();
+            all
+        };
+        let save = json!({"rootId": id, "rel": "saved.tex", "text": "a's", "base": null});
+        call(&a, "fileSave", save);
+        let saved = (Origin::Client(a.id()), "saved.tex".to_owned());
+        assert_eq!(changes(&to_b, "saved.tex"), [saved]);
+        std::fs::write(dir.join("outside.tex"), "x").unwrap();
+        let outside = [(Origin::External, "outside.tex".to_owned())];
+        assert_eq!(changes(&to_a, "outside.tex"), outside, "not a's own save");
+        assert_eq!(changes(&to_b, "outside.tex"), outside);
+        call(&b, "mainSet", json!({"rootId": id, "rel": "main.tex"}));
+        let heard = to_a.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(
+            matches!(heard, SessionEvent::MainChanged { root, main } if root == id && main == "main.tex")
+        );
+
+        // Another folder took the project's place: the next open watches that one.
+        let moved = &dir.with_extension("moved");
+        let _ = std::fs::remove_dir_all(moved);
+        std::fs::rename(dir, moved).unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let watch = || info(cx).unwrap().projects.pop().unwrap().project.watch;
+        assert_eq!(last_change(cx, id), None, "it notices");
+        assert!(matches!(watch(), Watch::Unavailable { .. }));
+        assert_eq!(open(&b, dir).watch, Watch::Watching);
+        std::fs::write(dir.join("again.tex"), "x").unwrap();
+        let heard = changes(&to_a, "again.tex");
+        assert!(
+            heard.iter().all(|(by, _)| *by == Origin::External),
+            "{heard:?}"
+        );
+
+        let holders = || -> Option<Vec<u64>> {
+            let mut projects = info(cx).unwrap().projects;
+            projects.pop().map(|p| p.clients)
+        };
+        let close = |by: &Attached| call(by, "projectClose", json!({"rootId": id}));
+        let in_minutes = |n: u64| Instant::now() + Duration::from_secs(n * 60);
+        close(&a);
+        assert_eq!(holders(), Some(vec![a.id(), b.id()]), "opened twice");
+        close(&a);
+        assert_eq!(holders(), Some(vec![b.id()]));
+        sweep(cx, in_minutes(11));
+        assert_eq!(holders(), Some(vec![b.id()]), "held");
+        drop(b);
+        sweep(cx, in_minutes(9));
+        assert_eq!(holders(), Some(vec![]));
+        sweep(cx, in_minutes(11));
+        assert_eq!(holders(), None);
+        let heard = to_a.try_iter().last();
+        assert!(matches!(heard, Some(SessionEvent::ProjectClosed { root }) if root == id));
+        close(&a);
+        assert_eq!(holders(), None, "a close opens nothing");
+        call(&a, "fileStat", json!({"rootId": id, "rel": "main.tex"}));
+        assert_eq!(holders(), Some(vec![a.id()]), "named again");
+
+        // A watcher that could not start is tried again on the next open.
+        close(&a);
+        sweep(cx, in_minutes(11));
+        std::fs::remove_dir_all(dir).unwrap();
+        hold(cx, &cx.project(id).unwrap(), a.id(), false);
+        assert!(matches!(watch(), Watch::Unavailable { .. }));
+        std::fs::create_dir_all(dir).unwrap();
+        open(&a, dir);
+        assert_eq!(watch(), Watch::Watching);
     }
 
     #[test]

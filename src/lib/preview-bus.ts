@@ -39,6 +39,11 @@ export interface PreviewDoc {
   revision: string | null;
 }
 
+/** `doc` when it is of the project `rootId`: no project shows another's. */
+export function shownIn(doc: PreviewDoc | null, rootId: string | null): PreviewDoc | null {
+  return doc?.source && doc.source.rootId === rootId ? doc : null;
+}
+
 type Cb = (doc: PreviewDoc) => void;
 const set = new Set<Cb>();
 let stamp = 0;

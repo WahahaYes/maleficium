@@ -25,7 +25,7 @@ import {
 } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
-import { onPdf, requestZoom, type PreviewDoc } from './lib/preview-bus';
+import { onPdf, requestZoom, shownIn, type PreviewDoc } from './lib/preview-bus';
 import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
@@ -86,7 +86,8 @@ export default function App({
   const [tree, setTree] = useState<TreeEntry[]>([]);
   const [trash] = useState(() => new FileHistory());
 
-  const [previewDoc, setPreviewDoc] = useState<PreviewDoc | null>(null);
+  const [pdf, setPdf] = useState<PreviewDoc | null>(null);
+  const previewDoc = shownIn(pdf, projectId);
   const pdfUrl = previewDoc?.url ?? null;
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
@@ -105,7 +106,7 @@ export default function App({
     return () => log.stop();
   }, []);
 
-  useEffect(() => onPdf(setPreviewDoc), []);
+  useEffect(() => onPdf(setPdf), []);
 
   const {
     mainFile,
@@ -192,6 +193,7 @@ export default function App({
       handleSelect,
       warmCompile,
       closeAll: handleCloseAll,
+      syncOverlays,
     });
   const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
 
@@ -478,6 +480,7 @@ export default function App({
         }
         preview={
           <PreviewPane
+            projectId={projectId}
             pdfUrl={pdfUrl}
             source={previewDoc?.source ?? null}
             stamp={previewDoc?.stamp ?? 0}

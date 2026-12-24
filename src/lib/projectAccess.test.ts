@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { openProjectRoot } from './projectAccess';
+import { openProjectRoot, projectWatch } from './projectAccess';
 import { clearProjectRoots, lookupProjectRoot } from './fs-provider';
 
 beforeEach(() => {
@@ -14,17 +14,33 @@ describe('openProjectRoot', () => {
   it('carries the backend root id with the canonical path', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'projectOpen',
-      result: { path: '/home/u/paper', rootId: '1a2b3c4d', main: null },
+      result: {
+        path: '/home/u/paper',
+        rootId: '1a2b3c4d',
+        main: null,
+        watch: { state: 'watching' },
+      },
     });
     expect(await openProjectRoot('/home/u/paper/')).toEqual({
       ok: true,
       path: '/home/u/paper',
       rootId: '1a2b3c4d',
+      watch: { state: 'watching' },
       error: null,
     });
     expect(invoke).toHaveBeenCalledWith('call', {
       req: { op: 'projectOpen', params: { path: '/home/u/paper/' } },
     });
+  });
+
+  it('says whether the project is watched now', async () => {
+    const watch = { state: 'unavailable', reason: 'moved' };
+    const result = { projects: [{ rootId: '1a2b3c4d', watch }] };
+    vi.mocked(invoke).mockResolvedValue({ op: 'sessionInfo', result });
+    expect(await projectWatch('1a2b3c4d')).toEqual(watch);
+    expect(await projectWatch('other')).toBeNull();
+    vi.mocked(invoke).mockRejectedValueOnce('gone');
+    expect(await projectWatch('1a2b3c4d')).toBeNull();
   });
 
   it('maps a refusal to ok:false without throwing', async () => {
@@ -33,6 +49,7 @@ describe('openProjectRoot', () => {
       ok: false,
       path: null,
       rootId: null,
+      watch: null,
       error: 'forbidden path (not absolute): x',
     });
     expect(lookupProjectRoot('/home/u/paper/main.tex')).toBeNull();
@@ -41,7 +58,12 @@ describe('openProjectRoot', () => {
   it('binds the opened root for the desktop file seam', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'projectOpen',
-      result: { path: '/home/u/paper', rootId: '1a2b3c4d', main: null },
+      result: {
+        path: '/home/u/paper',
+        rootId: '1a2b3c4d',
+        main: null,
+        watch: { state: 'watching' },
+      },
     });
     await openProjectRoot('/home/u/paper/');
     expect(lookupProjectRoot('/home/u/paper/main.tex')).toEqual({

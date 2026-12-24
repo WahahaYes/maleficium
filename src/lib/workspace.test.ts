@@ -126,7 +126,7 @@ describe('workspace', () => {
   it('names a file relative to the open project', () => {
     const ws = createWorkspace();
     expect(relInProject(ws.get(), A)).toBeNull();
-    ws.setProject({ root: '/p', rootId: 'r1' });
+    ws.setProject({ root: '/p', rootId: 'r1', watched: true });
     expect(relInProject(ws.get(), A)).toBe('a.tex');
     expect(relInProject(ws.get(), '/elsewhere/x.tex')).toBeNull();
   });

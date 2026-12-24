@@ -22,8 +22,7 @@ use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
-    RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
-    watch,
+    RootId, export, fs, history, mainfile, outputs, replace, search, structure, synctex,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -36,7 +35,7 @@ use typed_path::Utf8UnixPathBuf;
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
-use crate::session::{ProjectInfo, SessionInfo};
+use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -46,12 +45,28 @@ pub struct Trashed {
     pub token: String,
 }
 
+/// The project a params struct names: its first field, when that is `root_id`.
+macro_rules! root_of {
+    ($p:ident, root_id $($rest:ident)*) => {
+        Some($p.root_id)
+    };
+    ($p:ident, $($other:ident)*) => {
+        None
+    };
+}
+
 macro_rules! params {
     ($($name:ident { $($(#[$attr:meta])* $field:ident: $ty:ty),* $(,)? }),* $(,)?) => {
         $(#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, TS)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
         pub struct $name {
             $($(#[$attr])* pub $field: $ty),*
+        }
+
+        impl $name {
+            fn root(&self) -> Option<RootId> {
+                root_of!(self, $($field)*)
+            }
         })*
 
         /// The TypeScript declaration of every params struct.
@@ -66,6 +81,7 @@ params! {
         /// The absolute path of the project folder.
         path: String,
     },
+    ProjectCloseParams { root_id: RootId },
     SessionInfoParams {},
     MainResolveParams { root_id: RootId, opened_abs: Option<String> },
     MainSetParams { root_id: RootId, rel: Rel },
@@ -260,12 +276,6 @@ params! {
         /// The caller's unsaved text of `rel`; without it, the caller holds none.
         text: Option<String>,
     },
-    IndexOpenParams { root_id: RootId },
-    IndexWatchedParams { root_id: RootId, watched: bool },
-    IndexTouchParams { root_id: RootId, paths: Vec<String> },
-    WatchStartParams { root_id: RootId },
-    WatchPollParams { root_id: RootId },
-    WatchStopParams { root_id: RootId },
     EventAppendParams { events: Vec<BusEvent> },
     EventRotateParams {},
 }
@@ -284,7 +294,7 @@ macro_rules! caller {
 macro_rules! operations {
     (
         json { $($op:ident via $handler:ident($params:ty $(, $caller:ident)?) -> $result:ty),* $(,)? }
-        blob { $($blob:ident via $reader:ident($bparams:ty)),* $(,)? }
+        blob { $($blob:ident via $reader:ident($bparams:ty $(, $bcaller:ident)?)),* $(,)? }
     ) => {
         /// One operation call: which operation plus its params.
         #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -341,11 +351,36 @@ macro_rules! operations {
                     $(Request::$op(_) => RequestKind::$op),*
                 }
             }
+            fn root(&self) -> Option<RootId> {
+                match self {
+                    $(Request::$op(p) => p.root()),*
+                }
+            }
+        }
+
+        impl BlobRequest {
+            fn root(&self) -> Option<RootId> {
+                match self {
+                    $(BlobRequest::$blob(p) => p.root()),*
+                }
+            }
         }
 
         impl Attached {
+            /// Hold the project an operation names, unless this client does.
+            fn hold(&self, root: Option<RootId>) -> Result<(), String> {
+                if let Some(root) = root {
+                    let cx = self.service();
+                    crate::session::hold(cx, &cx.project(root)?, self.id(), false);
+                }
+                Ok(())
+            }
+
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
+                if req.kind() != RequestKind::ProjectClose {
+                    self.hold(req.root())?;
+                }
                 match req {
                     $(Request::$op(p) => {
                         $handler(self.service(), p $(, caller!($caller, self))?)
@@ -357,8 +392,11 @@ macro_rules! operations {
             /// Run one raw-bytes operation. `HistoryRestore` writes the file
             /// before it answers with the file's bytes; the others only read.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
+                self.hold(req.root())?;
                 match req {
-                    $(BlobRequest::$blob(p) => $reader(self.service(), p)),*
+                    $(BlobRequest::$blob(p) => {
+                        $reader(self.service(), p $(, caller!($bcaller, self))?)
+                    })*
                 }
             }
         }
@@ -367,18 +405,19 @@ macro_rules! operations {
 
 operations! {
     json {
-        ProjectOpen via project_open(ProjectOpenParams) -> ProjectInfo,
+        ProjectOpen via project_open(ProjectOpenParams, client) -> ProjectInfo,
+        ProjectClose via project_close(ProjectCloseParams, client) -> (),
         SessionInfo via session_info(SessionInfoParams) -> SessionInfo,
         MainResolve via main_resolve(MainResolveParams) -> MainResolution,
         MainSet via main_set(MainSetParams) -> (),
         FileRead via file_read(FileReadParams) -> String,
         FileList via file_list(FileListParams) -> Vec<fs::FileEntry>,
         FileStat via file_stat(FileStatParams) -> Option<FileStat>,
-        FileSave via file_save(FileSaveParams) -> RecordOutcome,
-        FileRename via file_rename(FileRenameParams) -> (),
-        FileMkdir via file_mkdir(FileMkdirParams) -> (),
-        FileTrash via file_trash(FileTrashParams) -> Trashed,
-        FileUndoTrash via file_undo_trash(FileUndoTrashParams) -> String,
+        FileSave via file_save(FileSaveParams, client) -> RecordOutcome,
+        FileRename via file_rename(FileRenameParams, client) -> (),
+        FileMkdir via file_mkdir(FileMkdirParams, client) -> (),
+        FileTrash via file_trash(FileTrashParams, client) -> Trashed,
+        FileUndoTrash via file_undo_trash(FileUndoTrashParams, client) -> String,
         CompileStart via compile_start(CompileStartParams, actor) -> JobStarted,
         JobPoll via job_poll(JobPollParams) -> JobRecord,
         JobCancel via job_cancel(JobCancelParams) -> (),
@@ -397,24 +436,18 @@ operations! {
         SearchFiles via search_files(SearchFilesParams) -> Vec<FileMatch>,
         FuzzyRank via fuzzy_rank(FuzzyRankParams) -> Vec<Ranked>,
         ReplacePreview via replace_preview(ReplacePreviewParams) -> ReplacePreview,
-        ReplaceApply via replace_apply(ReplaceApplyParams) -> ReplaceApplied,
-        ReplaceUndo via replace_undo(ReplaceUndoParams) -> ReplaceUndone,
+        ReplaceApply via replace_apply(ReplaceApplyParams, client) -> ReplaceApplied,
+        ReplaceUndo via replace_undo(ReplaceUndoParams, client) -> ReplaceUndone,
         HistoryList via history_list(HistoryListParams) -> FileRevisions,
         TemplateList via template_list(TemplateListParams) -> TemplateList,
         TemplateCreate via template_create(TemplateCreateParams) -> Created,
-        PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams) -> String,
+        PackageAddInteractive via package_add_interactive(PackageAddInteractiveParams, client) -> String,
         ExportPdf via export_pdf(ExportPdfParams) -> Exported,
         ExportZip via export_zip(ExportZipParams) -> Exported,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
-        IndexOpen via index_open(IndexOpenParams, client) -> usize,
-        IndexWatched via index_watched(IndexWatchedParams) -> (),
-        IndexTouch via index_touch(IndexTouchParams) -> (),
-        WatchStart via watch_start(WatchStartParams) -> (),
-        WatchPoll via watch_poll(WatchPollParams) -> Vec<WatchEvent>,
-        WatchStop via watch_stop(WatchStopParams) -> (),
         EventAppend via event_append(EventAppendParams) -> (),
         EventRotate via event_rotate(EventRotateParams) -> RotateReport,
     }
@@ -422,12 +455,17 @@ operations! {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
         OutputPdfBytes via output_pdf_bytes(OutputPdfBytesParams),
         HistoryGet via history_get(HistoryGetParams),
-        HistoryRestore via history_restore(HistoryRestoreParams),
+        HistoryRestore via history_restore(HistoryRestoreParams, client),
     }
 }
 
-fn project_open(cx: &Service, p: ProjectOpenParams) -> Result<ProjectInfo, String> {
-    crate::session::open_project(cx, &p.path)
+fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<ProjectInfo, String> {
+    crate::session::open_project(cx, &p.path, client)
+}
+
+fn project_close(cx: &Service, p: ProjectCloseParams, client: u64) -> Result<(), String> {
+    crate::session::close_project(cx, cx.project(p.root_id)?.id(), client);
+    Ok(())
 }
 
 fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, String> {
@@ -493,8 +531,12 @@ fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, Str
     )
 }
 
-fn package_add_interactive(cx: &Service, p: PackageAddInteractiveParams) -> Result<String, String> {
-    mfw_papers::package::add(&cx.project(p.root_id)?, cx.owns(), &p.main_rel)
+fn package_add_interactive(
+    cx: &Service,
+    p: PackageAddInteractiveParams,
+    client: u64,
+) -> Result<String, String> {
+    mfw_papers::package::add(&cx.project(p.root_id)?, &cx.owns().by(client), &p.main_rel)
 }
 
 fn export_bundle(cx: &Service, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
@@ -628,22 +670,26 @@ fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
     rels.into_iter().map(Into::into).collect()
 }
 
-fn replace_apply(cx: &Service, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
+fn replace_apply(
+    cx: &Service,
+    p: ReplaceApplyParams,
+    client: u64,
+) -> Result<ReplaceApplied, String> {
     replace::apply(
         &cx.project(p.root_id)?,
         cx.indexes(),
-        cx.owns(),
+        &cx.owns().by(client),
         cx.plans(),
         &p.token,
         &paths(p.keep_open),
     )
 }
 
-fn replace_undo(cx: &Service, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
+fn replace_undo(cx: &Service, p: ReplaceUndoParams, client: u64) -> Result<ReplaceUndone, String> {
     replace::undo(
         &cx.project(p.root_id)?,
         cx.indexes(),
-        cx.owns(),
+        &cx.owns().by(client),
         &p.batch,
         &paths(p.keep_open),
     )
@@ -661,45 +707,17 @@ fn history_get(cx: &Service, p: HistoryGetParams) -> Result<Vec<u8>, String> {
     history::get(&cx.project(p.root_id)?, &p.rel, &p.rev)
 }
 
-fn history_restore(cx: &Service, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
-    history::restore(&cx.project(p.root_id)?, cx.owns(), &p.rel, &p.rev)
+fn history_restore(cx: &Service, p: HistoryRestoreParams, client: u64) -> Result<Vec<u8>, String> {
+    history::restore(
+        &cx.project(p.root_id)?,
+        &cx.owns().by(client),
+        &p.rel,
+        &p.rev,
+    )
 }
 
 fn buffer_sync(cx: &Service, p: BufferSyncParams, client: u64) -> Result<(), String> {
     crate::session::sync_buffer(cx, p, client)
-}
-
-/// The caller starts with no overlays in a project it opens.
-fn index_open(cx: &Service, p: IndexOpenParams, client: u64) -> Result<usize, String> {
-    let project = &cx.project(p.root_id)?;
-    crate::session::release(cx, client, Some(p.root_id));
-    live::open(project, cx.indexes())
-}
-
-fn index_watched(cx: &Service, p: IndexWatchedParams) -> Result<(), String> {
-    live::set_watched(cx.indexes(), p.root_id, p.watched)
-}
-
-fn index_touch(cx: &Service, p: IndexTouchParams) -> Result<(), String> {
-    live::touch(&cx.project(p.root_id)?, cx.indexes(), &p.paths)
-}
-
-fn watch_start(cx: &Service, p: WatchStartParams) -> Result<(), String> {
-    watch::start(
-        &cx.project(p.root_id)?,
-        cx.watchers(),
-        cx.queues(),
-        cx.owns(),
-        cx.indexes(),
-    )
-}
-
-fn watch_poll(cx: &Service, p: WatchPollParams) -> Result<Vec<WatchEvent>, String> {
-    watch::poll(&cx.project(p.root_id)?, cx.queues())
-}
-
-fn watch_stop(cx: &Service, p: WatchStopParams) -> Result<(), String> {
-    watch::stop(cx.watchers(), cx.indexes(), p.root_id)
 }
 
 fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, String> {
@@ -708,7 +726,12 @@ fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, St
 }
 
 fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
-    mainfile::set_association(&cx.project(p.root_id)?, &p.rel)
+    mainfile::set_association(&cx.project(p.root_id)?, &p.rel)?;
+    cx.bus().publish(&SessionEvent::MainChanged {
+        root: p.root_id,
+        main: p.rel.into(),
+    });
+    Ok(())
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
@@ -719,10 +742,10 @@ fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, Stri
     fs::read_bytes(&cx.project(p.root_id)?, &p.rel)
 }
 
-fn file_save(cx: &Service, p: FileSaveParams) -> Result<RecordOutcome, String> {
+fn file_save(cx: &Service, p: FileSaveParams, client: u64) -> Result<RecordOutcome, String> {
     fs::save(
         &cx.project(p.root_id)?,
-        cx.owns(),
+        &cx.owns().by(client),
         &p.rel,
         p.text.as_bytes(),
         p.base.as_deref().map(str::as_bytes),
@@ -733,30 +756,35 @@ fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, Stri
     fs::list_dir(&cx.project(p.root_id)?, &p.rel)
 }
 
-fn file_rename(cx: &Service, p: FileRenameParams) -> Result<(), String> {
-    fs::rename_path(&cx.project(p.root_id)?, cx.owns(), &p.old_rel, &p.new_rel)
+fn file_rename(cx: &Service, p: FileRenameParams, client: u64) -> Result<(), String> {
+    fs::rename_path(
+        &cx.project(p.root_id)?,
+        &cx.owns().by(client),
+        &p.old_rel,
+        &p.new_rel,
+    )
 }
 
-fn file_mkdir(cx: &Service, p: FileMkdirParams) -> Result<(), String> {
-    fs::make_dir(&cx.project(p.root_id)?, cx.owns(), &p.rel)
+fn file_mkdir(cx: &Service, p: FileMkdirParams, client: u64) -> Result<(), String> {
+    fs::make_dir(&cx.project(p.root_id)?, &cx.owns().by(client), &p.rel)
 }
 
 fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
     fs::stat_path(&cx.project(p.root_id)?, &p.rel)
 }
 
-fn file_trash(cx: &Service, p: FileTrashParams) -> Result<Trashed, String> {
+fn file_trash(cx: &Service, p: FileTrashParams, client: u64) -> Result<Trashed, String> {
     let token = fs::trash_file(
         &cx.project(p.root_id)?,
-        cx.owns(),
+        &cx.owns().by(client),
         &p.rel,
         p.confirm.as_deref(),
     )?;
     Ok(Trashed { token })
 }
 
-fn file_undo_trash(cx: &Service, p: FileUndoTrashParams) -> Result<String, String> {
-    fs::undo_trash(&cx.project(p.root_id)?, cx.owns(), &p.token)
+fn file_undo_trash(cx: &Service, p: FileUndoTrashParams, client: u64) -> Result<String, String> {
+    fs::undo_trash(&cx.project(p.root_id)?, &cx.owns().by(client), &p.token)
 }
 
 fn event_append(cx: &Service, p: EventAppendParams) -> Result<(), String> {
@@ -776,7 +804,11 @@ pub fn typescript() -> String {
         fs::Rel::decl(&cfg),
         RootId::decl(&cfg),
         crate::session::SessionMode::decl(&cfg),
+        crate::session::Watch::decl(&cfg),
         ProjectInfo::decl(&cfg),
+        crate::session::SessionProject::decl(&cfg),
+        crate::ClientKind::decl(&cfg),
+        crate::session::ClientInfo::decl(&cfg),
         SessionInfo::decl(&cfg),
         Exported::decl(&cfg),
         OutputStamp::decl(&cfg),
@@ -818,7 +850,8 @@ pub fn typescript() -> String {
         crate::compile::ExportOutcome::decl(&cfg),
         crate::compile::JobOutcome::decl(&cfg),
         JobRecord::decl(&cfg),
-        crate::session::SessionEvent::decl(&cfg),
+        SessionEvent::decl(&cfg),
+        crate::session::Origin::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
         bundle::BundleWarningKind::decl(&cfg),
@@ -895,11 +928,11 @@ mod tests {
             EventAppend EventRotate ExportBundle ExportPdf ExportPreview ExportZip \
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
-            HistoryRestore IndexOpen IndexTouch IndexWatched JobCancel \
+            HistoryRestore JobCancel \
             JobPoll LabelsRefs Macros MainResolve MainSet Outline OutputInfo \
-            OutputPdfBytes OutputsClean PackageAddInteractive ProjectOpen ReplaceApply \
+            OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
-            SyncInverse TemplateCreate TemplateList WatchPoll WatchStart WatchStop";
+            SyncInverse TemplateCreate TemplateList";
         assert_eq!(have, want.split_whitespace().collect::<Vec<_>>());
     }
 
@@ -981,7 +1014,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
         let id = "0".repeat(32);
         for (op, params) in [
-            ("indexOpen", serde_json::json!({"rootId": id})),
+            ("projectClose", serde_json::json!({"rootId": id})),
             (
                 "articleBuild",
                 serde_json::json!({"rootId": id, "mainRel": "main.tex"}),

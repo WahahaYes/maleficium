@@ -1,29 +1,29 @@
 // useProjectTree.ts — the open project: its file tree, watcher, and recents.
 //
 // Opening is grant-first: the backend validates and registers the root
-// before the tree is touched, so an unreachable root fails first. Reads go
-// through the service, whose watcher tracks the tree while it
-// is open, feeding the index and queueing external changes this effect
-// drains.
+// before the tree is touched, so an unreachable root fails first. The service
+// watches the files while the project is open, and its session events say
+// what others changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emit, emitFailure, errorText } from '../lib/events';
+import { emit, errorText } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
-import { openProjectRoot } from '../lib/projectAccess';
+import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
   getRecentProjects,
   launchTarget,
   pruneRecentProjects,
   touchRecentProject,
 } from '../lib/recentProjects';
-import { watchBackend, type WatchChangeEvent } from '../lib/watch-backend';
-import { projectIndex } from '../lib/project-index';
-import { fs } from '../lib/fs-provider';
 import type { FileHistory } from '../lib/file-history';
 import type { SessionRoot } from '../lib/preview-bus';
 import { welcomeProject } from '../lib/templates';
 import { setMainFile } from '../lib/mainFile.tauri';
+import { joinPath } from '../lib/paths';
+import { touched } from '../lib/externalChange';
+import type { Watch } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
+import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
@@ -37,6 +37,22 @@ export interface UseProjectTreeDeps {
   warmCompile: (mainAbsPath: string, project: SessionRoot, cold?: boolean) => Promise<void>;
   /** Close every open file (saving the dirty one); false when one stays open. */
   closeAll: () => Promise<boolean>;
+  /** Give the index the unsaved text; `afresh` when it has none of this window's. */
+  syncOverlays: (afresh?: boolean) => Promise<void>;
+}
+
+/** Whether this window hears of changes to the files in `root`; logs why the session does not. */
+function isWatched(root: string, watch: Watch | null): boolean {
+  if (watch?.state === 'unavailable') {
+    emit({
+      scope: 'fs',
+      kind: 'warn',
+      actor: 'system',
+      message: 'live file tracking unavailable: only open files are checked for outside changes',
+      event: { action: 'fs.watch-unavailable', root, error: watch.reason },
+    });
+  }
+  return watch?.state === 'watching' && hearsSession();
 }
 
 export function useProjectTree(deps: UseProjectTreeDeps) {
@@ -49,6 +65,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     handleSelect,
     warmCompile,
     closeAll,
+    syncOverlays,
   } = deps;
   const root = useWorkspace((s) => s.project?.root ?? null);
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
@@ -83,68 +100,40 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     [setTree],
   );
 
-  // Watcher: the service's thread feeds the index and filters our own writes,
-  // so each poll batch is someone else's change. The tree refreshes, open
-  // buffers re-check their files, and on-disk deletes mark the buffer.
-  // Stopping ends the poll and the service's watch alongside it.
+  // What others changed on disk (the window's own writes are left out): the
+  // tree refreshes and the open buffers it touches re-check their files. When
+  // changes were missed, all of them do, and the watch may be over.
+  const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
+  const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
   useEffect(() => {
-    if (!root || !projectId) return;
-    let unwatch: (() => void) | null = null;
-    let cancelled = false;
-    const flush = (batch: WatchChangeEvent[]) => {
-      if (cancelled || batch.length === 0) return;
-      void reloadTree(root);
-      void checkExternal(batch.filter((ev) => ev.kind !== 'delete').map((ev) => ev.path));
-      for (const ev of batch) {
-        if (cancelled) return;
-        if (ev.path === workspace.get().active?.path && ev.kind === 'delete') {
-          workspace.setStatus('deleted on disk: ' + ev.path);
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'system',
-            message: 'deleted on disk: ' + ev.path,
-            event: { action: 'fs.external-delete', path: ev.path },
-          });
-        }
-        emit({
-          scope: 'fs',
-          kind: 'info',
-          actor: 'system',
-          message: `external ${ev.kind} ${ev.path}`,
-          event: { action: 'fs.external', change: ev.kind, path: ev.path },
-        });
-      }
-    };
-    watchBackend()
-      .watch(root, (changes) => {
-        flush(changes);
-      })
-      .then(
-        (u) => {
-          if (!cancelled) unwatch = u;
-          else u();
-        },
-        (e: unknown) => {
-          // The tree still refreshes on reload; say so rather than silently
-          // losing external changes.
-          if (cancelled) return;
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'system',
-            message:
-              'live file tracking unavailable: external changes need File > Reload from Disk',
-            event: { action: 'fs.watch-unavailable', root, error: errorText(e) },
-          });
-        },
-      );
-    return () => {
-      cancelled = true;
-      if (unwatch) unwatch();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, projectId]);
+    if (!root || !projectId || !(changed?.size || missed)) return;
+    changesSeen(projectId);
+    const batch = [...(changed ?? [])].map(([rel, change]) => ({
+      path: joinPath(root, rel),
+      change,
+    }));
+    const open = [...workspace.get().buffers.keys()];
+    void reloadTree(root);
+    const paths = batch.map((c) => c.path);
+    void checkExternal(missed ? open : touched(open, paths));
+    if (missed) {
+      void projectWatch(projectId).then((watch) => {
+        const { project } = workspace.get();
+        if (project?.rootId !== projectId) return;
+        const watched = isWatched(root, watch);
+        if (watched !== project.watched) workspace.setProject({ ...project, watched });
+      });
+    }
+    for (const { path, change } of batch) {
+      emit({
+        scope: 'fs',
+        kind: 'info',
+        actor: 'system',
+        message: `external ${change} ${path}`,
+        event: { action: 'fs.external', change, path },
+      });
+    }
+  }, [root, projectId, changed, missed, reloadTree, checkExternal]);
 
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
@@ -182,10 +171,22 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         message: msg,
         event: { action: 'project.open-cancelled' },
       });
+      // Opening it dropped this window's unsaved text there, and it may be
+      // the project that stays open.
+      await closeProjectRoot(grant.rootId);
+      await syncOverlays(true);
       return;
     }
     const canon = grant.path;
-    workspace.setProject({ root: canon, rootId: grant.rootId });
+    const previous = workspace.get().project;
+    workspace.setProject({
+      root: canon,
+      rootId: grant.rootId,
+      watched: isWatched(canon, grant.watch),
+    });
+    // The previous project closes once no unsaved text is on its way there:
+    // one that landed later would open it again.
+    if (previous) void syncOverlays().then(() => closeProjectRoot(previous.rootId));
     // Drop the previous root's main file now: resolveMain below is async,
     // and a compile fired mid-switch must never see the old root's target.
     clearMainFile();
@@ -193,28 +194,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // backend's root id before resolving.
     if (opts?.main) void setMainFile(grant.rootId, grant.path, opts.main);
     setRecentProjects(touchRecentProject(canon));
-    const t0 = performance.now();
-    projectIndex()
-      .open(grant.rootId)
-      .then(
-        (files) =>
-          emit({
-            scope: 'fs',
-            kind: 'info',
-            actor: 'system',
-            message: `project index: ${files} files in ${Math.round(performance.now() - t0)}ms`,
-            event: { action: 'index.open', files, ms: Math.round(performance.now() - t0) },
-          }),
-        (e: unknown) =>
-          emitFailure(
-            'fs',
-            'system',
-            'project index unavailable',
-            e,
-            { action: 'index.failed', root: canon },
-            'warn',
-          ),
-      );
     await reloadTree(canon, false);
     workspace.setStatus('opened ' + canon);
     emit({
@@ -300,16 +279,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     void (async () => {
       const recents = getRecentProjects();
       const target = await launchTarget(recents, async (r) => {
-        // Grant first: the validation stat resolves through the service
-        // once the grant binds the root. Moved, deleted, or no
-        // longer grantable roots are stale.
+        // Moved, deleted, or no longer grantable roots are stale.
         const grant = await openProjectRoot(r);
-        if (!grant.ok || !grant.path) return null;
-        try {
-          return (await fs().stat(grant.path)) === null ? null : grant.path;
-        } catch {
-          return null;
-        }
+        if (grant.rootId) await closeProjectRoot(grant.rootId);
+        return grant.path;
       });
       // A project the user opened while the recents were checked wins.
       if (workspace.get().project) return;
