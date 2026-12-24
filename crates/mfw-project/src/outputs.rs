@@ -196,7 +196,8 @@ pub fn lock(
 }
 
 /// Remove the build artifacts of this main file's outdir, those of the other
-/// main files in its folder included; sources are never there. Returns how many files went. A missing outdir is already clean.
+/// main files in its folder included; sources are never there. Returns how
+/// many files went. A missing outdir is already clean.
 pub fn clean_outputs(p: &Project, main_rel: &Utf8UnixPath) -> Result<usize, String> {
     let o = outputs_of(p, main_rel)?;
     let entries = match std::fs::read_dir(&o.outdir) {
