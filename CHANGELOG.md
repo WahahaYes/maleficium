@@ -79,12 +79,14 @@
 - **`--mcp` and `export` take a data dir and an engine.** `--data-dir <dir>` (or `MFW_DATA_DIR`) keeps their state in `<dir>` and their cache in `<dir>/cache`, and `MFW_CACHE_DIR` moves the cache alone. `--engine <path>` (or `MFW_ENGINE`) names the engine binary, which is otherwise the one installed beside the app, and `--dumps <dir>` (or `MFW_DUMPS`) the engine's format dumps. The editor window takes none of the options: `maleficium --data-dir <dir>` with no mode exits with code 2. A compile with no engine says so and names `MFW_ENGINE`.
 - **The version-of-record line is gone.** The exported page no longer opens with "paper.pdf is the version of record." and its download link, and `\maleficiumreaderpdfnote` is gone: a paper that still writes it fails to compile. `paper.pdf` still ships in the bundle.
 - **A reader stylesheet's `--m-*` variables take any CSS value.** `oklch()`, `clamp()` and non-ASCII font names work, and no value is left out with a warning.
+- **The Log panel is gone, and the status bar says what the app did.** Saves that fail, exports, changes to files, SyncTeX misses, the preview's zoom and a command that cannot run are each named there. A compile's outcome is in the status bar too.
+- **The event log holds only agents' web page exports.** The app writes nothing to `events.jsonl`, and the MCP server writes a line for each web page an agent makes of a paper, not for each tool call.
 - **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable, though the old folders stay in the app's data folder.
 
 ### Fixes
 
 - **The Windows installer removes the old agent server and long cached paths.** Installing over 0.5.0 closes and removes `maleficium-mcp.exe`, which an agent set up with it would keep running. An uninstall with "Delete the application data" also removes cached files with very long paths.
-- **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the log for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
+- **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the status bar for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
 - **The preview empties when its PDF is cleaned.** It kept showing the deleted PDF, which could no longer be exported.
 - **Closing a file saves it, showing or not.** A file open in another tab lost its unsaved text when it was closed, by its tab, Close Others, Close All or a switch of project. A replace in open files leaves such text.
 - **Undo stays in its file.** Ctrl+Z after a switch to another file put the first file's text into it, and autosave wrote it. Each open file has its own undo history, which is there when you switch back.
@@ -114,7 +116,7 @@
 - **An exported page shows figures from the whole project.** A path with `..`, such as `\includegraphics{../figures/plot}` in a paper with a folder of its own, showed a placeholder; now only a path that leaves the project does.
 - **A compile still running at a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile, which was not compiled. The new project now compiles once that run ends, and until then shows no PDF or article of another project.
 - **A save refused because the file changed on disk asks what to keep.** It could fail with only a line in the log.
-- **A cancelled compile is logged as cancelled.** Its `compile.finish` event gave the reason `engine-error`; it now gives `cancelled`, and a cancelled or superseded run's outcome names `cancelled` as its failure.
+- **A cancelled compile is reported as cancelled.** A cancelled or superseded run's outcome names `cancelled` as its failure.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
 
 ## 0.5.0 - 2026-12-04
