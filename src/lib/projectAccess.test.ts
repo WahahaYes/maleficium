@@ -14,12 +14,18 @@ describe('openProjectRoot', () => {
   it('carries the backend root id with the canonical path', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'projectOpen',
-      result: { path: '/home/u/paper', rootId: '1a2b3c4d', main: null },
+      result: {
+        path: '/home/u/paper',
+        rootId: '1a2b3c4d',
+        main: null,
+        watch: { state: 'watching' },
+      },
     });
     expect(await openProjectRoot('/home/u/paper/')).toEqual({
       ok: true,
       path: '/home/u/paper',
       rootId: '1a2b3c4d',
+      watch: { state: 'watching' },
       error: null,
     });
     expect(invoke).toHaveBeenCalledWith('call', {
@@ -33,6 +39,7 @@ describe('openProjectRoot', () => {
       ok: false,
       path: null,
       rootId: null,
+      watch: null,
       error: 'forbidden path (not absolute): x',
     });
     expect(lookupProjectRoot('/home/u/paper/main.tex')).toBeNull();
@@ -41,7 +48,12 @@ describe('openProjectRoot', () => {
   it('binds the opened root for the desktop file seam', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'projectOpen',
-      result: { path: '/home/u/paper', rootId: '1a2b3c4d', main: null },
+      result: {
+        path: '/home/u/paper',
+        rootId: '1a2b3c4d',
+        main: null,
+        watch: { state: 'watching' },
+      },
     });
     await openProjectRoot('/home/u/paper/');
     expect(lookupProjectRoot('/home/u/paper/main.tex')).toEqual({

@@ -5,7 +5,7 @@ import { useBufferSync } from './useBufferSync';
 import { setProjectIndex, type ProjectIndexProvider } from '../lib/project-index';
 import { relInProject, workspace } from '../lib/workspace';
 
-it('gives the index the unsaved text before it resolves, however many ask at once', async () => {
+it('gives the index the unsaved text of the open project before it resolves', async () => {
   const laid = new Map<string, string | null>();
   const index: Partial<ProjectIndexProvider> = {
     bufferSync: async (_root, rel, text) => {
@@ -15,9 +15,9 @@ it('gives the index the unsaved text before it resolves, however many ask at onc
     },
   };
   setProjectIndex(index as ProjectIndexProvider);
-  workspace.setProject({ root: '/p', rootId: 'p1' });
+  workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   workspace.openBuffer('/p/main.tex', 'old');
-  let sync = async () => {};
+  let sync: ReturnType<typeof useBufferSync> = async () => {};
   const Host = () => {
     sync = useBufferSync('p1', workspace.get().buffers, (p) => relInProject(workspace.get(), p));
     return null;
@@ -34,4 +34,19 @@ it('gives the index the unsaved text before it resolves, however many ask at onc
   workspace.reload('/p/main.tex', 'saved');
   await sync();
   expect(laid.get('main.tex')).toBeNull();
+
+  workspace.setText('/p/main.tex', 'late');
+  await sync();
+  laid.clear();
+  await sync();
+  expect(laid.size).toBe(0);
+  await sync(true);
+  expect(laid.get('main.tex')).toBe('late');
+  // A switch waits for the text on its way, and no more goes to the old project.
+  workspace.setText('/p/main.tex', 'older');
+  void sync();
+  workspace.setProject({ root: '/q', rootId: 'q1', watched: true });
+  workspace.setText('/p/main.tex', 'after');
+  await sync();
+  expect(laid.get('main.tex')).toBe('older');
 });

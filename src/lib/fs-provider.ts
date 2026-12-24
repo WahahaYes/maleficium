@@ -2,8 +2,8 @@
 //
 // Primitives only: higher-level helpers (tree walks, mime sniffing, trash
 // naming) build on these in their own modules. Absolute path strings are the
-// interface currency. No `watch` member — live tracking crosses
-// EventTransport, not this seam.
+// interface currency. No `watch` member: changes on disk come as session
+// events (`useSession`).
 
 import { isWindowsPath, relUnder } from './paths';
 

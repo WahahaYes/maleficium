@@ -62,7 +62,7 @@ const noDialog = {
 /** An open project with main.tex showing, over the app workspace. */
 function harness(over: Partial<UseFileOpsDeps> = {}) {
   for (const path of [...workspace.get().buffers.keys()]) workspace.drop(path);
-  workspace.setProject({ root: '/p', rootId: 'p1' });
+  workspace.setProject({ root: '/p', rootId: 'p1', watched: true });
   workspace.openBuffer('/p/main.tex', 'main');
   const state = { selected: [] as string[], reloads: 0 };
   const trash = new FileHistory();

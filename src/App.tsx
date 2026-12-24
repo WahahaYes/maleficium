@@ -192,6 +192,7 @@ export default function App({
       handleSelect,
       warmCompile,
       closeAll: handleCloseAll,
+      syncOverlays,
     });
   const addPackage = useAddInteractivePackage({ compile: () => compile(), reloadTree });
 

@@ -5,9 +5,6 @@ import { request } from './service.tauri';
 import type { ProjectIndexProvider } from './project-index';
 
 export const desktopProjectIndex: ProjectIndexProvider = {
-  open: (rootId) => request('indexOpen', { rootId }),
-  watched: (rootId, watched) => request('indexWatched', { rootId, watched }).then(() => undefined),
-  touch: (rootId, paths) => request('indexTouch', { rootId, paths }).then(() => undefined),
   bufferSync: (rootId, rel, text) =>
     request('bufferSync', { rootId, rel, text }).then(() => undefined),
   search: (rootId, query, mainRel) => request('searchText', { rootId, query, mainRel, max: 1000 }),

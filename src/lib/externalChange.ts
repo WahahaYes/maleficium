@@ -6,6 +6,8 @@
 // over the disk change before the user chooses.
 
 import type { BufferState } from './buffers';
+import { lookupProjectRoot } from './fs-provider';
+import { request } from './service.tauri';
 
 /**
  * - `none`: the disk still holds what the buffer last synced.
@@ -35,4 +37,22 @@ export function holdWrites(path: string, on: boolean): void {
 
 export function writesHeld(path: string): boolean {
   return held.has(path);
+}
+
+/** The project files of `paths` whose stat differs from the one in `stamps`, which takes the new ones. */
+export async function restamped(
+  paths: readonly string[],
+  stamps: Map<string, string>,
+): Promise<string[]> {
+  const changed: string[] = [];
+  for (const path of paths) {
+    const at = lookupProjectRoot(path);
+    // A file that cannot be read now is looked at again on the next call.
+    const stat = at && (await request('fileStat', at).catch(() => null));
+    const stamp = stat && `${stat.mtimeMs}:${stat.size}`;
+    if (!stamp || stamps.get(path) === stamp) continue;
+    stamps.set(path, stamp);
+    changed.push(path);
+  }
+  return changed;
 }

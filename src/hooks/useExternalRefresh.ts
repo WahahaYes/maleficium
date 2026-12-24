@@ -13,6 +13,7 @@ import { emit, errorText } from '../lib/events';
 import { transport } from '../lib/event-transport';
 import { INITIAL_REFRESH, onAppEvent, onPoll, watchTarget } from '../lib/externalRefresh';
 import { emitPdf, onPdf, type PreviewDoc, type PreviewSource } from '../lib/preview-bus';
+import { workspace } from '../lib/workspace';
 
 export const REFRESH_POLL_MS = 1500;
 
@@ -34,6 +35,8 @@ export function useExternalRefresh(main: PreviewSource | null = null) {
     const timer = setInterval(() => {
       const t = watchTarget(doc, mainRef.current);
       if (busy || document.hidden || !t) return;
+      // Asking about a closed project would open it again.
+      if (t.source.rootId !== workspace.get().project?.rootId) return;
       if (t.key !== watched) {
         watched = t.key;
         state = INITIAL_REFRESH;

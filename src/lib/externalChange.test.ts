@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { acknowledgeDisk, getOrCreateBuffer, markSaved, updateBuffer } from './buffers';
-import { decideExternal, holdWrites, writesHeld } from './externalChange';
+import { decideExternal, holdWrites, restamped, writesHeld } from './externalChange';
 import { saveTex } from './files';
 import { bindProjectRoot, clearProjectRoots } from './fs-provider';
 
@@ -40,6 +40,20 @@ describe('decideExternal', () => {
     const b = updateBuffer(loaded('a'), '/p/a.tex', 'same').get('/p/a.tex')!;
     expect(decideExternal(b, 'same')).toBe('sync');
   });
+});
+
+it('names the files whose stat changed since the last look', async () => {
+  const stat = (mtimeMs: number) => ({
+    op: 'fileStat',
+    result: { size: 1, mtimeMs, isFile: true, isDir: false },
+  });
+  const stamps = new Map<string, string>();
+  const look = () => restamped(['/p/a.tex', '/elsewhere/b.tex'], stamps);
+  vi.mocked(invoke).mockResolvedValue(stat(1));
+  expect(await look()).toEqual(['/p/a.tex']);
+  expect(await look()).toEqual([]);
+  vi.mocked(invoke).mockResolvedValue(stat(2));
+  expect(await look()).toEqual(['/p/a.tex']);
 });
 
 describe('disk tracking', () => {
