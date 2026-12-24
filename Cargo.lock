@@ -2138,7 +2138,6 @@ dependencies = [
  "dom_query",
  "dunce",
  "hayro",
- "libc",
  "maleficium-events",
  "mfw-project",
  "mfw-structure",

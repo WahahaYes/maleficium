@@ -17,7 +17,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::watch::WatchEvent;
-use mfw_project::{fs, history, live, mainfile, outputs, search, synctex, watch};
+use mfw_project::{fs, history, live, mainfile, outputs, replace, search, synctex, watch};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -582,9 +582,10 @@ fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
 }
 
 fn replace_preview(cx: &Core, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
-    crate::replace::preview(
-        cx,
-        &p.root_id,
+    replace::preview(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.plans(),
         &p.query,
         &p.replacement,
         p.main_rel.as_deref(),
@@ -596,11 +597,24 @@ fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
 }
 
 fn replace_apply(cx: &Core, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
-    crate::replace::apply(cx, &p.root_id, &p.token, &paths(p.keep_open))
+    replace::apply(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.owns(),
+        cx.plans(),
+        &p.token,
+        &paths(p.keep_open),
+    )
 }
 
 fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
-    crate::replace::undo(cx, &p.root_id, &p.batch, &paths(p.keep_open))
+    replace::undo(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.owns(),
+        &p.batch,
+        &paths(p.keep_open),
+    )
 }
 
 fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String> {

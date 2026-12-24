@@ -37,4 +37,3 @@ typed-path = "0.13.0"
 
 [dev-dependencies]
 mfw-project = { path = "../mfw-project", features = ["test-support"] }
-libc = "0.2.189"

@@ -12,6 +12,7 @@ pub mod live;
 pub mod mainfile;
 pub mod outputs;
 pub mod proc;
+pub mod replace;
 pub mod search;
 pub mod synctex;
 #[cfg(any(test, feature = "test-support"))]
