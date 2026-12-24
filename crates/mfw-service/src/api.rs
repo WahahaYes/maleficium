@@ -469,11 +469,11 @@ fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, Str
 }
 
 fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {
-    crate::templates::create(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
+    crate::package::create_project(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
-    crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
+    crate::package::add(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {

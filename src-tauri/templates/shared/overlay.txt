@@ -10,6 +10,3 @@ maleficium-doc.sty: article assignment book letter report welcome
 maleficium-cv.sty: cv resume
 maleficium-slides.sty: beamer
 maleficium-links.sty: journal
-# The interactive-widget package: one canonical file outside the template
-# tree, so a new project already holds it.
-../../../embed-runtime/tex/maleficium-interactive.sty: *

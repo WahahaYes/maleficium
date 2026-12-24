@@ -8,6 +8,7 @@ pub mod bundle;
 pub mod compile;
 pub mod document;
 pub mod eventlog;
+pub mod package;
 pub mod papers;
 pub mod raster;
 pub mod reader_style;
