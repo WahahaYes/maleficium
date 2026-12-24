@@ -6,7 +6,7 @@ use crate::compile::JobOutcome;
 use crate::{ClientKind, Service};
 use maleficium_events::Actor;
 use mfw_project::fs::read_bytes;
-use mfw_project::outputs::{OutputStamp, output_stamp};
+use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, live};
@@ -274,11 +274,12 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     })
 }
 
-/// Tell the clients which pdf `main` (canonical) has now.
-pub(crate) fn output_changed(cx: &Service, p: &Project, main: &Utf8UnixPath) {
-    match output_stamp(p, main) {
+/// Tell the clients which pdf `main` (canonical) of `root`, compiled into
+/// `out`, has now.
+pub(crate) fn output_changed(cx: &Service, root: RootId, main: &Utf8UnixPath, out: &MainOutputs) {
+    match output_stamp(out) {
         Ok(stamp) => cx.bus().publish(&SessionEvent::OutputChanged {
-            root: p.id(),
+            root,
             main: main.to_owned(),
             stamp,
         }),
@@ -677,32 +678,40 @@ mod tests {
         assert_eq!(watch(), Watch::Watching);
     }
 
-    /// Every compile that ran, and every clean, tells the clients once which
-    /// pdf the main file has, before the job's outcome. A failed compile
-    /// leaves the earlier pdf.
+    /// Every compile that ran tells the clients once which pdf its main file
+    /// has, before the job's outcome. A failed compile leaves the earlier pdf.
+    /// A clean tells of each main file whose pdf went with it.
     #[test]
     fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = &mfw_project::test_scratch::dir("session-output");
         let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::write(dir.join("main.tex"), "x").unwrap();
-        let writes = r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
+        std::fs::create_dir_all(dir.join("ch")).unwrap();
+        let writes = |pdf: &str| json!({"compile": [{"write": {"path": format!("{{outdir}}/{pdf}"), "text": "%PDF"}}]});
         let fails = r#"{"compile": [{"exit": 1}]}"#;
-        let script = format!("{writes}\n{fails}");
+        let script = format!("{}\n{fails}\n{}", writes("main.pdf"), writes("other.pdf"));
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        let script = writes("deep.pdf").to_string();
+        std::fs::write(dir.join("ch/fake-engine.jsonl"), script).unwrap();
+        for main in ["main.tex", "other.tex", "ch/deep.tex"] {
+            std::fs::write(dir.join(main), "x").unwrap();
+        }
         let (window, agent) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
         let id = open(&window, dir).root_id;
         let events = window.subscribe();
         // The pdfs heard of up to the end of the agent's compile.
-        let compile = || {
-            call(&agent, "compileStart", json!({"rootId": id}));
+        let compile = |main: &str| {
+            call(
+                &agent,
+                "compileStart",
+                json!({"rootId": id, "mainRel": main}),
+            );
             let mut heard = Vec::new();
             loop {
                 match events.recv_timeout(Duration::from_secs(30)).unwrap() {
                     SessionEvent::OutputChanged { root, main, stamp } => {
-                        assert_eq!((root, main.as_str()), (id, "main.tex"));
-                        heard.push(stamp);
+                        assert_eq!(root, id);
+                        heard.push((main.to_string(), stamp));
                     }
                     SessionEvent::Job {
                         update: JobUpdate::Done(_),
@@ -712,22 +721,36 @@ mod tests {
                 }
             }
         };
-        let left =
-            || output_stamp(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex")).unwrap();
-        let first = compile();
-        assert!(left().is_some());
-        assert_eq!(first, [left()]);
-        assert_eq!(compile(), first, "a failed compile");
+        let left = |main: &str| {
+            let p = &cx.project(id).unwrap();
+            let out = mfw_project::outputs::outputs_of(p, Utf8UnixPath::new(main)).unwrap();
+            output_stamp(&out).unwrap()
+        };
+        let first = compile("main.tex");
+        assert!(left("main.tex").is_some());
+        assert_eq!(first, [("main.tex".to_owned(), left("main.tex"))]);
+        assert_eq!(compile("main.tex"), first, "a failed compile");
+        for main in ["other.tex", "ch/deep.tex"] {
+            assert!(left(main).is_none());
+            let heard = compile(main);
+            assert!(left(main).is_some());
+            assert_eq!(heard, [(main.to_owned(), left(main))]);
+        }
+
+        // One whose source is gone too had its pdf there.
+        std::fs::remove_file(dir.join("other.tex")).unwrap();
         let clean = json!({"rootId": id, "mainRel": "main.tex"});
         call(&window, "outputsClean", clean);
         let heard: Vec<_> = events
             .try_iter()
             .filter_map(|event| match event {
-                SessionEvent::OutputChanged { stamp, .. } => Some(stamp),
+                SessionEvent::OutputChanged { main, stamp, .. } => Some((main.to_string(), stamp)),
                 _ => None,
             })
             .collect();
-        assert_eq!(heard, [None], "cleaned");
+        let gone = ["main.tex", "other.tex"].map(|main| (main.to_owned(), None));
+        assert_eq!(heard, gone, "cleaned");
+        assert!(left("ch/deep.tex").is_some());
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it

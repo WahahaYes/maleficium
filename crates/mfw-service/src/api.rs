@@ -502,11 +502,7 @@ fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, St
 }
 
 fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
-    let project = &cx.project(p.root_id)?;
-    let main = structure::main_of(project, &p.main_rel)?;
-    let removed = outputs::clean_outputs(project, &main)?;
-    crate::session::output_changed(cx, project, &main);
-    Ok(removed)
+    crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {

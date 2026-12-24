@@ -115,8 +115,7 @@ pub struct OutputStamp {
 }
 
 /// The pdf's stamp, or `None` when no compile has left one.
-pub fn output_stamp(p: &Project, main_rel: &Utf8UnixPath) -> Result<Option<OutputStamp>, String> {
-    let o = outputs_of(p, main_rel)?;
+pub fn output_stamp(o: &MainOutputs) -> Result<Option<OutputStamp>, String> {
     let pdf = o.outdir.join(&o.pdf_name);
     let Ok(meta) = std::fs::metadata(&pdf) else {
         return Ok(None);
@@ -196,8 +195,8 @@ pub fn lock(
     }
 }
 
-/// Remove the build artifacts of this main file's outdir; sources are never
-/// there. Returns how many files went. A missing outdir is already clean.
+/// Remove the build artifacts of this main file's outdir, those of the other
+/// main files in its folder included; sources are never there. Returns how many files went. A missing outdir is already clean.
 pub fn clean_outputs(p: &Project, main_rel: &Utf8UnixPath) -> Result<usize, String> {
     let o = outputs_of(p, main_rel)?;
     let entries = match std::fs::read_dir(&o.outdir) {
@@ -263,22 +262,21 @@ mod tests {
     #[test]
     fn the_pdf_and_its_stamp_appear_with_the_first_compile_and_track_it() {
         let (p, _dir) = &project("outputs-stamp", FILES);
-        assert_eq!(output_stamp(p, main_tex()).unwrap(), None);
+        let o = outputs_of(p, main_tex()).unwrap();
+        assert_eq!(output_stamp(&o).unwrap(), None);
         assert_eq!(
             output_pdf_bytes(p, main_tex()).unwrap_err(),
             "main.tex has no compiled pdf: compile it first"
         );
-        let o = outputs_of(p, main_tex()).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
         assert_eq!(output_pdf_bytes(p, main_tex()).unwrap(), b"%PDF-1");
-        let a = output_stamp(p, main_tex()).unwrap().unwrap();
+        let a = output_stamp(&o).unwrap().unwrap();
         assert_eq!(a.bytes, 6);
         let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
         assert_eq!(a.path, want);
         std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
-        assert_ne!(output_stamp(p, main_tex()).unwrap().unwrap(), a);
-        assert!(output_stamp(p, path("../escape.tex")).is_err());
+        assert_ne!(output_stamp(&o).unwrap().unwrap(), a);
         assert!(output_pdf_bytes(p, path("../escape.tex")).is_err());
         let _ = std::fs::remove_dir_all(&o.outdir);
     }
