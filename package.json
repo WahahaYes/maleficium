@@ -52,6 +52,7 @@
     "temml": "0.14.0"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.0",
     "@eslint/js": "^10.0.1",
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^26.6.11",

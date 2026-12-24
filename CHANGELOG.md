@@ -81,6 +81,7 @@
 
 ### Fixes
 
+- **Undo stays in its file.** Ctrl+Z after a switch to another file put the first file's text into it, and autosave wrote it. Each open file has its own undo history and caret, which are there when you switch back.
 - **Enter in a dialog does what its button does.** Enter in Go to Line put an empty line in the file. In the file tree, Enter in Rename and in the two New File dialogs opened another file and left the dialog up, and in New Project from Template it did nothing. Enter on a file, a folder or the + button in the tree could open another file as well. A key held down stays with the dialog or menu it was pressed in: Enter held in Go to Line added empty lines to the file, and in New File it opened the dialog again.
 - **Go to Line opens with the caret's line, selected.** It showed the line of the last jump, and typing added to it. The rename dialogs select the name too.
 - **Search results follow a replace and its undo.** They still showed the old text of files open in the editor.
