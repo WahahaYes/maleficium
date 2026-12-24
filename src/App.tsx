@@ -17,6 +17,7 @@ import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
 import { listDir1Level, loadTex, TreeEntry } from './lib/files';
 import {
+  activeBuffer,
   activeText,
   relInProject as relInWorkspace,
   workspace,
@@ -469,6 +470,7 @@ export default function App({
               viewportRef,
               onDoubleClick: forwardSyncLine,
               filePath: fileName ?? undefined,
+              buffer: activeBuffer(ws),
               prefs,
               definition: nav.definition,
             }}
