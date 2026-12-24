@@ -237,6 +237,7 @@ fn every_action_answers() {
             {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
             {"write": {"path": "{outdir}/fake-engine.jsonl", "text": synctex.to_string()}},
         ]}),
+        json!({"compile": [{"exit": 1}]}),
         json!({"convert": [{"write": {"path": "{out}", "text": converted}}]}),
     ]
     .map(|line| line.to_string())
@@ -325,6 +326,14 @@ fn every_action_answers() {
         let wrote = wrote.unwrap_or_else(|| panic!("{done}"));
         assert!(std::path::Path::new(wrote).exists(), "{wrote}");
     }
+
+    // After a failed compile a pdf export says it is older.
+    let job = ask("paper", "start", json!({}))["job"].clone();
+    let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
+    assert_eq!(done["outcome"]["status"], "failed");
+    let pdf = ask("export_write", "pdf", json!({"dest": out.join("b.pdf")}));
+    let says = pdf["warning"].as_str().unwrap();
+    assert!(says.contains("older than the last compile"), "{says}");
 
     let missed: Vec<_> = GROUPS
         .iter()

@@ -295,7 +295,7 @@ const GROUPS: &[Group] = &[
             action(
                 "pdf",
                 RequestKind::ExportPdf,
-                "copies the compiled pdf to `dest`, a name that ends in `.pdf`.",
+                "copies the compiled pdf to `dest`, a name that ends in `.pdf`. `warning` is there when it is older than the last compile.",
             ),
             action(
                 "zip",

@@ -19,6 +19,8 @@ import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generate
 let taken: Set<string>;
 /** Each export the service took: its destination. */
 let written: string[];
+/** What the service warns of in the pdf it exports. */
+let warning: string | undefined;
 /** The questions the app asked. */
 let asked: string[];
 
@@ -35,7 +37,7 @@ function service(channel: { current?: Channel<SessionEvent> }) {
     // Tauri rejects with the service's error as a plain string.
     if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
     written.push(dest);
-    if (op !== 'exportBundle') return { op, result: { path: dest, bytes: 1, files: [] } };
+    if (op !== 'exportBundle') return { op, result: { path: dest, bytes: 1, files: [], warning } };
     const exported = { path: dest, profile: params.profile, bytes: 1, widgets: 0, warnings: [] };
     channel.current?.onmessage({
       event: 'job',
@@ -81,16 +83,18 @@ const actions = () =>
   transport()
     .snapshot()
     .map((e) => e.event.action);
+const lastEvent = () => transport().snapshot().slice(-1)[0];
 
 beforeEach(() => {
   transport().clear();
   taken = new Set();
   written = [];
+  warning = undefined;
   asked = [];
   service(channel);
 });
 
-it('asks once before it replaces what the save dialog did not ask about', async () => {
+it('asks once before it replaces what the save dialog did not ask about, and logs what it wrote', async () => {
   // The app completes the name, or picks the folder's: it asks, and Cancel writes nothing.
   for (const [picked, dest, run] of [
     ['/out/paper', '/out/paper.pdf', (e) => e.exportPdfAs()],
@@ -109,4 +113,12 @@ it('asks once before it replaces what the save dialog did not ask about', async 
   taken.add('/out/paper.PDF');
   await exporter('/out/paper.PDF', false).exportPdfAs();
   expect([asked, written]).toEqual([[], ['/out/paper.PDF']]);
+  expect(lastEvent().kind).toBe('success');
+  // A pdf older than the last compile is written, and the log says so.
+  warning = 'this PDF is older';
+  await exporter('/out/paper.PDF', false).exportPdfAs();
+  expect(lastEvent()).toMatchObject({
+    kind: 'warn',
+    message: expect.stringMatching(/exported pdf to .*: this PDF is older$/),
+  });
 });
