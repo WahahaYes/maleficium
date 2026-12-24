@@ -108,16 +108,8 @@ export default function App({
 
   useEffect(() => onPdf(setPdf), []);
 
-  const {
-    mainFile,
-    mainSource,
-    mainCandidates,
-    clearMain,
-    resolveMain,
-    setMainToOpenFile,
-    setMainToPath,
-    pickMain,
-  } = useMainFile();
+  const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
+    useMainFile();
   const handleSelect = useFileSelection({
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
@@ -125,7 +117,7 @@ export default function App({
   // Tree-driven main association (double-click / context menu on a .tex row).
   const selectAndSetMain = async (path: string) => {
     await handleSelect(path);
-    await setMainToPath(path);
+    await chooseMain(path);
   };
 
   // Repo-relative for display (absolute kept in tooltips); plain language.
@@ -320,7 +312,7 @@ export default function App({
       handleUndo,
       closeBuffer: handleCloseBuffer,
       save,
-      setMain: setMainToOpenFile,
+      setMain: chooseMain,
       resolveExternal,
       openHistory: history.openHistory,
     },
@@ -443,7 +435,7 @@ export default function App({
             mainTip={mainFileTip(mainFile, mainSource)}
             mainFile={mainFile}
             mainCandidates={mainCandidates}
-            onPickMain={(c) => void pickMain(c)}
+            onPickMain={(c) => void chooseMain(c)}
             labelOf={(c) => relOf(c) ?? c}
             tabs={{
               buffers,
