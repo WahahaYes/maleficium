@@ -11,9 +11,11 @@ export const PASS_OVERWRITE = "pass overwrite: true to replace it";
 
 export type Rel = string;
 
+export type RootId = string;
+
 export type SessionMode = "window" | "private";
 
-export type ProjectInfo = { rootId: string, path: string, main: string | null, };
+export type ProjectInfo = { rootId: RootId, path: string, main: string | null, };
 
 export type SessionInfo = { pid: number, mode: SessionMode, version: string, dataDir: string, projects: Array<ProjectInfo>, };
 
@@ -305,46 +307,46 @@ path: string, };
 
 export type SessionInfoParams = Record<symbol, never>;
 
-export type MainResolveParams = { rootId: string, openedAbs: string | null, };
+export type MainResolveParams = { rootId: RootId, openedAbs: string | null, };
 
-export type MainSetParams = { rootId: string, rel: Rel, };
+export type MainSetParams = { rootId: RootId, rel: Rel, };
 
-export type FileReadParams = { rootId: string, rel: Rel, };
+export type FileReadParams = { rootId: RootId, rel: Rel, };
 
-export type FileReadBytesParams = { rootId: string, rel: Rel, };
+export type FileReadBytesParams = { rootId: RootId, rel: Rel, };
 
-export type FileListParams = { rootId: string, 
+export type FileListParams = { rootId: RootId, 
 /**
  * The project's own folder when absent.
  */
 rel: Rel, };
 
-export type FileStatParams = { rootId: string, rel: Rel, };
+export type FileStatParams = { rootId: RootId, rel: Rel, };
 
-export type FileSaveParams = { rootId: string, rel: Rel, text: string, 
+export type FileSaveParams = { rootId: RootId, rel: Rel, text: string, 
 /**
  * The text the caller last read: the save is refused when the disk
  * holds something else. Without it the save only creates a file.
  */
 base: string | null, };
 
-export type FileRenameParams = { rootId: string, oldRel: Rel, newRel: Rel, };
+export type FileRenameParams = { rootId: RootId, oldRel: Rel, newRel: Rel, };
 
-export type FileMkdirParams = { rootId: string, rel: Rel, };
+export type FileMkdirParams = { rootId: RootId, rel: Rel, };
 
-export type FileTrashParams = { rootId: string, rel: Rel, 
+export type FileTrashParams = { rootId: RootId, rel: Rel, 
 /**
  * `rel` again: without it the call is refused.
  */
 confirm: Rel | null, };
 
-export type FileUndoTrashParams = { rootId: string, 
+export type FileUndoTrashParams = { rootId: RootId, 
 /**
  * What the delete returned.
  */
 token: string, };
 
-export type CompileStartParams = { rootId: string, 
+export type CompileStartParams = { rootId: RootId, 
 /**
  * The project's main file when absent.
  */
@@ -364,23 +366,23 @@ tail: number | null, };
 
 export type JobCancelParams = { job: string, };
 
-export type OutputInfoParams = { rootId: string, mainRel: Rel, 
+export type OutputInfoParams = { rootId: RootId, mainRel: Rel, 
 /**
  * How many of the engine log's last lines to return.
  */
 logTail: number | null, };
 
-export type OutputPdfBytesParams = { rootId: string, mainRel: Rel, };
+export type OutputPdfBytesParams = { rootId: RootId, mainRel: Rel, };
 
-export type OutputsCleanParams = { rootId: string, mainRel: Rel, };
+export type OutputsCleanParams = { rootId: RootId, mainRel: Rel, };
 
-export type SyncForwardParams = { rootId: string, mainRel: Rel, texRel: Rel, 
+export type SyncForwardParams = { rootId: RootId, mainRel: Rel, texRel: Rel, 
 /**
  * 1-based.
  */
 line: number, };
 
-export type SyncInverseParams = { rootId: string, mainRel: Rel, 
+export type SyncInverseParams = { rootId: RootId, mainRel: Rel, 
 /**
  * 1-based.
  */
@@ -394,22 +396,22 @@ x: number,
  */
 y: number, };
 
-export type OutlineParams = { rootId: string, rel: Rel, 
+export type OutlineParams = { rootId: RootId, rel: Rel, 
 /**
  * The file's text as the caller holds it, read in place of the
  * indexed one.
  */
 text: string | null, };
 
-export type FileGraphParams = { rootId: string, mainRel: Rel, };
+export type FileGraphParams = { rootId: RootId, mainRel: Rel, };
 
-export type LabelsRefsParams = { rootId: string, mainRel: Rel, };
+export type LabelsRefsParams = { rootId: RootId, mainRel: Rel, };
 
-export type CitationsParams = { rootId: string, mainRel: Rel, };
+export type CitationsParams = { rootId: RootId, mainRel: Rel, };
 
-export type DocumentStructureParams = { rootId: string, mainRel: Rel, };
+export type DocumentStructureParams = { rootId: RootId, mainRel: Rel, };
 
-export type DefinitionAtParams = { rootId: string, rel: Rel, 
+export type DefinitionAtParams = { rootId: RootId, rel: Rel, 
 /**
  * 1-based.
  */
@@ -428,9 +430,9 @@ text: string | null,
  */
 mainRel: Rel | null, };
 
-export type MacrosParams = { rootId: string, };
+export type MacrosParams = { rootId: RootId, };
 
-export type SearchTextParams = { rootId: string, query: Query, 
+export type SearchTextParams = { rootId: RootId, query: Query, 
 /**
  * Files of this document rank first.
  */
@@ -440,7 +442,7 @@ mainRel: Rel | null,
  */
 max: number | null, };
 
-export type SearchFilesParams = { rootId: string, 
+export type SearchFilesParams = { rootId: RootId, 
 /**
  * A fuzzy file name.
  */
@@ -452,7 +454,7 @@ max: number | null, };
 
 export type FuzzyRankParams = { query: string, items: Array<string>, max: number | null, };
 
-export type ReplacePreviewParams = { rootId: string, query: Query, 
+export type ReplacePreviewParams = { rootId: RootId, query: Query, 
 /**
  * With a regular expression, `$1` or `${name}` is a group's text.
  */
@@ -462,7 +464,7 @@ replacement: string,
  */
 mainRel: Rel | null, };
 
-export type ReplaceApplyParams = { rootId: string, 
+export type ReplaceApplyParams = { rootId: RootId, 
 /**
  * What the preview returned.
  */
@@ -473,7 +475,7 @@ token: string,
  */
 keepOpen: Array<Rel>, };
 
-export type ReplaceUndoParams = { rootId: string, 
+export type ReplaceUndoParams = { rootId: RootId, 
 /**
  * What the apply returned.
  */
@@ -484,11 +486,11 @@ batch: string,
  */
 keepOpen: Array<Rel>, };
 
-export type HistoryListParams = { rootId: string, rel: Rel, };
+export type HistoryListParams = { rootId: RootId, rel: Rel, };
 
-export type HistoryGetParams = { rootId: string, rel: Rel, rev: string, };
+export type HistoryGetParams = { rootId: RootId, rel: Rel, rev: string, };
 
-export type HistoryRestoreParams = { rootId: string, rel: Rel, rev: string, };
+export type HistoryRestoreParams = { rootId: RootId, rel: Rel, rev: string, };
 
 export type TemplateListParams = Record<symbol, never>;
 
@@ -507,9 +509,9 @@ parent: string | null,
  */
 name: string | null, };
 
-export type PackageAddInteractiveParams = { rootId: string, mainRel: Rel, };
+export type PackageAddInteractiveParams = { rootId: RootId, mainRel: Rel, };
 
-export type ExportPdfParams = { rootId: string, mainRel: Rel, 
+export type ExportPdfParams = { rootId: RootId, mainRel: Rel, 
 /**
  * An absolute path outside the project, in a folder that exists.
  */
@@ -519,7 +521,7 @@ dest: string,
  */
 overwrite: boolean, };
 
-export type ExportZipParams = { rootId: string, 
+export type ExportZipParams = { rootId: RootId, 
 /**
  * An absolute path outside the project, in a folder that exists.
  */
@@ -529,7 +531,7 @@ dest: string,
  */
 overwrite: boolean, };
 
-export type ExportBundleParams = { rootId: string, mainRel: Rel, 
+export type ExportBundleParams = { rootId: RootId, mainRel: Rel, 
 /**
  * An absolute path outside the project, in a folder that exists.
  */
@@ -539,27 +541,27 @@ dest: string, profile: BundleProfile,
  */
 overwrite: boolean, };
 
-export type ExportPreviewParams = { rootId: string, mainRel: Rel, 
+export type ExportPreviewParams = { rootId: RootId, mainRel: Rel, 
 /**
  * Open the page in the default browser once it is written.
  */
 open: boolean, };
 
-export type ArticleBuildParams = { rootId: string, mainRel: Rel, };
+export type ArticleBuildParams = { rootId: RootId, mainRel: Rel, };
 
-export type IndexOpenParams = { rootId: string, };
+export type IndexOpenParams = { rootId: RootId, };
 
-export type IndexWatchedParams = { rootId: string, watched: boolean, };
+export type IndexWatchedParams = { rootId: RootId, watched: boolean, };
 
-export type IndexTouchParams = { rootId: string, paths: Array<string>, };
+export type IndexTouchParams = { rootId: RootId, paths: Array<string>, };
 
-export type IndexOverlayParams = { rootId: string, rel: Rel, text: string | null, };
+export type IndexOverlayParams = { rootId: RootId, rel: Rel, text: string | null, };
 
-export type WatchStartParams = { rootId: string, };
+export type WatchStartParams = { rootId: RootId, };
 
-export type WatchPollParams = { rootId: string, };
+export type WatchPollParams = { rootId: RootId, };
 
-export type WatchStopParams = { rootId: string, };
+export type WatchStopParams = { rootId: RootId, };
 
 export type EventAppendParams = { events: Array<BusEvent>, };
 

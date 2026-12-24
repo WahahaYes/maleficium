@@ -4,6 +4,7 @@
 use crate::Service;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
+use mfw_project::RootId;
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -27,7 +28,7 @@ pub enum SessionMode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {
-    pub root_id: String,
+    pub root_id: RootId,
     pub path: String,
     #[ts(as = "Option<String>")]
     pub main: Option<Utf8UnixPathBuf>,
@@ -44,18 +45,18 @@ pub struct SessionInfo {
     pub projects: Vec<ProjectInfo>,
 }
 
-fn project(cx: &Service, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
+fn project(cx: &Service, root_id: RootId) -> Result<ProjectInfo, String> {
+    let p = cx.project(root_id)?;
     Ok(ProjectInfo {
-        path: path.to_string_lossy().into_owned(),
-        main: mfw_project::mainfile::main_rel(&cx.project(&root_id)?),
         root_id,
+        path: p.root().to_string_lossy().into_owned(),
+        main: mfw_project::mainfile::main_rel(&p),
     })
 }
 
-/// Register the folder at `path` as a session root.
+/// Open the folder at `path` in the session.
 pub(crate) fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
-    let (canon, root_id) = cx.roots().grant_project(path)?;
-    project(cx, root_id, &canon)
+    project(cx, cx.roots().open(path)?)
 }
 
 /// This session, and every project open in it.
@@ -69,7 +70,7 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
             .roots()
             .all()?
             .into_iter()
-            .map(|(id, path)| project(cx, id, &path))
+            .map(|id| project(cx, id))
             .collect::<Result<_, _>>()?,
     })
 }

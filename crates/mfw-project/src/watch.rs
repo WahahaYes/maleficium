@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
-use crate::fs::Project;
 use crate::live::{self, Indexes};
+use crate::{Project, RootId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
@@ -66,7 +66,7 @@ pub struct OwnWrites(Arc<Mutex<HashMap<String, Sig>>>);
 
 /// The live watcher threads, by project id.
 #[derive(Default)]
-pub struct Watchers(Mutex<HashMap<String, Live>>);
+pub struct Watchers(Mutex<HashMap<RootId, Live>>);
 
 /// One root's watcher thread: its stop flag and its inbox.
 struct Live {
@@ -85,7 +85,7 @@ enum Msg {
 /// Queued external changes by project id, drained by `poll`. Clones share
 /// them.
 #[derive(Clone, Default)]
-pub struct Queues(Arc<Mutex<HashMap<String, VecDeque<WatchEvent>>>>);
+pub struct Queues(Arc<Mutex<HashMap<RootId, VecDeque<WatchEvent>>>>);
 
 /// Batches settle this long after the last raw event before processing.
 const DEBOUNCE_MS: u64 = 250;
@@ -225,11 +225,11 @@ fn start_with_mode(
             .0
             .lock()
             .map_err(|_| "watcher registry poisoned".to_string())?;
-        if live.contains_key(root_id) {
+        if live.contains_key(&root_id) {
             return Ok(());
         }
         live.insert(
-            root_id.to_string(),
+            root_id,
             Live {
                 stop: stop.clone(),
                 inbox: tx.clone(),
@@ -255,23 +255,23 @@ fn start_with_mode(
         ),
     };
     if let Err(e) = watcher.watch(root, notify::RecursiveMode::Recursive) {
-        watchers.0.lock().ok().map(|mut l| l.remove(root_id));
+        watchers.0.lock().ok().map(|mut l| l.remove(&root_id));
         return Err(format!("watch failed for {}: {}", root.display(), e));
     }
-    let (id, thread_root, dirs) = (root_id.to_string(), root.clone(), p.dirs.clone());
+    let (thread_root, dirs) = (root.clone(), p.dirs.clone());
     let (queues, own, thread_indexes) = (queues.clone(), own.clone(), indexes.clone());
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{root_id}"))
         .spawn(move || {
             let p = Project {
-                id: &id,
+                id: root_id,
                 root: thread_root,
                 dirs: &dirs,
             };
             run_loop(&p, &queues, &own, &thread_indexes, &stop, rx, watcher)
         })
         .map_err(|e| {
-            watchers.0.lock().ok().map(|mut l| l.remove(root_id));
+            watchers.0.lock().ok().map(|mut l| l.remove(&root_id));
             format!("watch failed for {}: {}", root.display(), e)
         })?;
     // The watcher keeps the index current from here on, so reads skip the
@@ -288,7 +288,7 @@ pub fn poll(p: &Project, queues: &Queues) -> Result<Vec<WatchEvent>, String> {
         .0
         .lock()
         .map_err(|_| "watch queue poisoned".to_string())?
-        .remove(p.id)
+        .remove(&p.id)
         .unwrap_or_default()
         .into())
 }
@@ -296,19 +296,19 @@ pub fn poll(p: &Project, queues: &Queues) -> Result<Vec<WatchEvent>, String> {
 /// Process `root_id`'s pending batch now and return when its watcher last
 /// saw a shown path change; `None` when no watcher runs for it (or it did
 /// not answer).
-pub fn flush(watchers: &Watchers, root_id: &str) -> Option<SystemTime> {
-    let inbox = watchers.0.lock().ok()?.get(root_id)?.inbox.clone();
+pub fn flush(watchers: &Watchers, root_id: RootId) -> Option<SystemTime> {
+    let inbox = watchers.0.lock().ok()?.get(&root_id)?.inbox.clone();
     let (ack, acked) = mpsc::channel();
     inbox.send(Msg::Flush(ack)).ok()?;
     acked.recv_timeout(Duration::from_secs(2)).ok()
 }
 
 /// Stop tracking `root_id`. Idempotent: an untracked root reports success.
-pub fn stop(watchers: &Watchers, indexes: &Indexes, root_id: &str) -> Result<(), String> {
+pub fn stop(watchers: &Watchers, indexes: &Indexes, root_id: RootId) -> Result<(), String> {
     if let Ok(mut live) = watchers.0.lock() {
         // The flag outlives the registry entry: the thread exits on its
         // next tick even though no new batch will ever queue for this root.
-        if let Some(w) = live.remove(root_id) {
+        if let Some(w) = live.remove(&root_id) {
             w.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -434,7 +434,7 @@ fn process_batch(
     let Ok(mut queued) = queues.0.lock() else {
         return shown;
     };
-    let queue = queued.entry(root_id.to_string()).or_default();
+    let queue = queued.entry(root_id).or_default();
     for rel in order {
         let Some(change) = kinds.remove(&rel) else {
             continue;

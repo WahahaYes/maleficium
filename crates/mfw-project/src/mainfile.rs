@@ -161,7 +161,7 @@ pub fn set_association(p: &Project, rel: &Utf8UnixPath) -> Result<(), String> {
 /// path of the currently opened file (may be non-main), for the magic
 /// comment step; one outside the root is not read.
 pub fn resolve(p: &Project, opened_abs: Option<&str>) -> MainResolution {
-    let assoc = load_assocs(&assoc_path(p.dirs)).remove(p.id);
+    let assoc = load_assocs(&assoc_path(p.dirs)).remove(&p.id.to_string());
     resolve_with(&p.root, assoc.as_deref(), opened_abs)
 }
 

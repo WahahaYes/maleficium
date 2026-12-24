@@ -30,10 +30,10 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full-disk");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
-    let (roots, dirs) = (Roots::default(), Dirs::under(&dir.join("data")));
+    let roots = Roots::new(Dirs::under(&dir.join("data")));
     let root = dir.join("proj");
-    let (_, id) = roots.grant_project(&root.to_string_lossy()).unwrap();
-    let (p, own) = (&roots.project(&id, &dirs).unwrap(), &OwnWrites::default());
+    let id = roots.open(&root.to_string_lossy()).unwrap();
+    let (p, own) = (&roots.project(id).unwrap(), &OwnWrites::default());
     let (indexes, plans) = (&Indexes::default(), &Plans::default());
     let rel = Utf8UnixPath::new;
     let read = |name: &str| std::fs::read(root.join(name)).unwrap();

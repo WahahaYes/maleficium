@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use crate::history::ReplaceUndone;
 use crate::live::Indexes;
 use crate::watch::OwnWrites;
-use crate::{Project, fs, history, live};
+use crate::{Project, RootId, fs, history, live};
 use mfw_structure::replace::{self, BufferEdit, Planned, ReplaceApplied, ReplacePreview};
 use mfw_structure::search::Query;
 
@@ -21,7 +21,7 @@ use mfw_structure::search::Query;
 const MAX_PLANS: usize = 8;
 
 struct Held {
-    root_id: String,
+    root_id: RootId,
     files: Vec<Planned>,
     replacements: u32,
 }
@@ -76,7 +76,7 @@ pub fn preview(
     held.push((
         token,
         Held {
-            root_id: p.id.to_string(),
+            root_id: p.id,
             files,
             replacements,
         },
@@ -399,7 +399,7 @@ mod tests {
         #[cfg(unix)]
         let outside = test_scratch::dir("rp-stale-outside.tex");
         let history = s.p.dirs.data().join("maleficium-history");
-        let lock = history.join(crate::dirs::hash_root(&s.dir.to_string_lossy()));
+        let lock = history.join(s.p.id.to_string());
         std::fs::create_dir_all(&lock).unwrap();
         let lock = std::fs::File::create(lock.join("lock")).unwrap();
         let meanwhile = |change: &dyn Fn(), kept: &str| {

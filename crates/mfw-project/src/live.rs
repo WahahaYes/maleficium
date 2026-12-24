@@ -3,7 +3,8 @@
 //! before each read (processes without a watcher), with unsaved buffers
 //! laid over it by the app. Lives in memory; nothing is written anywhere.
 
-use crate::fs::{Project, is_hidden_name};
+use crate::fs::is_hidden_name;
+use crate::{Project, RootId};
 use typed_path::Utf8UnixPath;
 
 use std::collections::{HashMap, HashSet};
@@ -38,11 +39,11 @@ pub struct Live {
 
 /// Each project's live index, by its id. Clones share them.
 #[derive(Clone, Default)]
-pub struct Indexes(Arc<Mutex<HashMap<String, Arc<Mutex<Live>>>>>);
+pub struct Indexes(Arc<Mutex<HashMap<RootId, Arc<Mutex<Live>>>>>);
 
-fn live_of(indexes: &Indexes, root_id: &str) -> Arc<Mutex<Live>> {
+fn live_of(indexes: &Indexes, root_id: RootId) -> Arc<Mutex<Live>> {
     let mut reg = indexes.0.lock().unwrap_or_else(PoisonError::into_inner);
-    reg.entry(root_id.to_string())
+    reg.entry(root_id)
         .or_insert_with(|| {
             Arc::new(Mutex::new(Live {
                 index: ProjectIndex::new(),
@@ -262,7 +263,7 @@ pub fn open(p: &Project, indexes: &Indexes) -> Result<usize, String> {
 }
 
 /// A watcher now reports this root's changes (`true`), or stopped (`false`).
-pub fn set_watched(indexes: &Indexes, root_id: &str, watched: bool) -> Result<(), String> {
+pub fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) -> Result<(), String> {
     let live = live_of(indexes, root_id);
     live.lock()
         .map_err(|_| "index lock poisoned".to_string())?
@@ -296,7 +297,7 @@ pub fn touch<S: AsRef<str>>(p: &Project, indexes: &Indexes, paths: &[S]) -> Resu
 /// Lay an unsaved buffer over `rel`, or lift it (`None`).
 pub fn overlay(
     indexes: &Indexes,
-    root_id: &str,
+    root_id: RootId,
     rel: &Utf8UnixPath,
     text: Option<String>,
 ) -> Result<(), String> {
@@ -493,7 +494,7 @@ mod tests {
 
         let tvcg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../refs/TVCG_Paper_Ref");
         if let Ok(root) = dunce::canonicalize(&tvcg) {
-            let (id, dirs) = ("ix-tvcg", p.dirs);
+            let (id, dirs) = (RootId::of(&root), p.dirs);
             let p = &Project { id, root, dirs };
             let t = Instant::now();
             let n = open(p, indexes).unwrap();

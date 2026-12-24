@@ -22,7 +22,8 @@ use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
-    export, fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
+    RootId, export, fs, history, live, mainfile, outputs, replace, search, structure, synctex,
+    watch,
 };
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
@@ -66,40 +67,40 @@ params! {
         path: String,
     },
     SessionInfoParams {},
-    MainResolveParams { root_id: String, opened_abs: Option<String> },
-    MainSetParams { root_id: String, rel: Rel },
-    FileReadParams { root_id: String, rel: Rel },
-    FileReadBytesParams { root_id: String, rel: Rel },
+    MainResolveParams { root_id: RootId, opened_abs: Option<String> },
+    MainSetParams { root_id: RootId, rel: Rel },
+    FileReadParams { root_id: RootId, rel: Rel },
+    FileReadBytesParams { root_id: RootId, rel: Rel },
     FileListParams {
-        root_id: String,
+        root_id: RootId,
         /// The project's own folder when absent.
         #[serde(default)]
         rel: Rel,
     },
-    FileStatParams { root_id: String, rel: Rel },
+    FileStatParams { root_id: RootId, rel: Rel },
     FileSaveParams {
-        root_id: String,
+        root_id: RootId,
         rel: Rel,
         text: String,
         /// The text the caller last read: the save is refused when the disk
         /// holds something else. Without it the save only creates a file.
         base: Option<String>,
     },
-    FileRenameParams { root_id: String, old_rel: Rel, new_rel: Rel },
-    FileMkdirParams { root_id: String, rel: Rel },
+    FileRenameParams { root_id: RootId, old_rel: Rel, new_rel: Rel },
+    FileMkdirParams { root_id: RootId, rel: Rel },
     FileTrashParams {
-        root_id: String,
+        root_id: RootId,
         rel: Rel,
         /// `rel` again: without it the call is refused.
         confirm: Option<Rel>,
     },
     FileUndoTrashParams {
-        root_id: String,
+        root_id: RootId,
         /// What the delete returned.
         token: String,
     },
     CompileStartParams {
-        root_id: String,
+        root_id: RootId,
         /// The project's main file when absent.
         main_rel: Option<Rel>,
     },
@@ -114,22 +115,22 @@ params! {
     },
     JobCancelParams { job: String },
     OutputInfoParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         /// How many of the engine log's last lines to return.
         log_tail: Option<usize>,
     },
-    OutputPdfBytesParams { root_id: String, main_rel: Rel },
-    OutputsCleanParams { root_id: String, main_rel: Rel },
+    OutputPdfBytesParams { root_id: RootId, main_rel: Rel },
+    OutputsCleanParams { root_id: RootId, main_rel: Rel },
     SyncForwardParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         tex_rel: Rel,
         /// 1-based.
         line: u32,
     },
     SyncInverseParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         /// 1-based.
         page: u32,
@@ -139,18 +140,18 @@ params! {
         y: f32,
     },
     OutlineParams {
-        root_id: String,
+        root_id: RootId,
         rel: Rel,
         /// The file's text as the caller holds it, read in place of the
         /// indexed one.
         text: Option<String>,
     },
-    FileGraphParams { root_id: String, main_rel: Rel },
-    LabelsRefsParams { root_id: String, main_rel: Rel },
-    CitationsParams { root_id: String, main_rel: Rel },
-    DocumentStructureParams { root_id: String, main_rel: Rel },
+    FileGraphParams { root_id: RootId, main_rel: Rel },
+    LabelsRefsParams { root_id: RootId, main_rel: Rel },
+    CitationsParams { root_id: RootId, main_rel: Rel },
+    DocumentStructureParams { root_id: RootId, main_rel: Rel },
     DefinitionAtParams {
-        root_id: String,
+        root_id: RootId,
         rel: Rel,
         /// 1-based.
         line: u32,
@@ -162,9 +163,9 @@ params! {
         /// Inputs resolve from its folder, else from the root.
         main_rel: Option<Rel>,
     },
-    MacrosParams { root_id: String },
+    MacrosParams { root_id: RootId },
     SearchTextParams {
-        root_id: String,
+        root_id: RootId,
         query: Query,
         /// Files of this document rank first.
         main_rel: Option<Rel>,
@@ -172,7 +173,7 @@ params! {
         max: Option<usize>,
     },
     SearchFilesParams {
-        root_id: String,
+        root_id: RootId,
         /// A fuzzy file name.
         name: String,
         /// How many files to return: 50 when absent.
@@ -180,7 +181,7 @@ params! {
     },
     FuzzyRankParams { query: String, items: Vec<String>, max: Option<usize> },
     ReplacePreviewParams {
-        root_id: String,
+        root_id: RootId,
         query: Query,
         /// With a regular expression, `$1` or `${name}` is a group's text.
         replacement: String,
@@ -188,7 +189,7 @@ params! {
         main_rel: Option<Rel>,
     },
     ReplaceApplyParams {
-        root_id: String,
+        root_id: RootId,
         /// What the preview returned.
         token: String,
         /// Files open in the caller's buffers: their new text comes back
@@ -197,7 +198,7 @@ params! {
         keep_open: Vec<Rel>,
     },
     ReplaceUndoParams {
-        root_id: String,
+        root_id: RootId,
         /// What the apply returned.
         batch: String,
         /// Files open in the caller's buffers: their prior text comes
@@ -205,9 +206,9 @@ params! {
         #[serde(default)]
         keep_open: Vec<Rel>,
     },
-    HistoryListParams { root_id: String, rel: Rel },
-    HistoryGetParams { root_id: String, rel: Rel, rev: String },
-    HistoryRestoreParams { root_id: String, rel: Rel, rev: String },
+    HistoryListParams { root_id: RootId, rel: Rel },
+    HistoryGetParams { root_id: RootId, rel: Rel, rev: String },
+    HistoryRestoreParams { root_id: RootId, rel: Rel, rev: String },
     TemplateListParams {},
     TemplateCreateParams {
         /// A template's id.
@@ -218,9 +219,9 @@ params! {
         /// The project's folder name: the template's id when absent.
         name: Option<String>,
     },
-    PackageAddInteractiveParams { root_id: String, main_rel: Rel },
+    PackageAddInteractiveParams { root_id: RootId, main_rel: Rel },
     ExportPdfParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
@@ -229,7 +230,7 @@ params! {
         overwrite: bool,
     },
     ExportZipParams {
-        root_id: String,
+        root_id: RootId,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
         /// Replace what is at `dest`: without it the export is refused there.
@@ -237,7 +238,7 @@ params! {
         overwrite: bool,
     },
     ExportBundleParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         /// An absolute path outside the project, in a folder that exists.
         dest: String,
@@ -247,19 +248,19 @@ params! {
         overwrite: bool,
     },
     ExportPreviewParams {
-        root_id: String,
+        root_id: RootId,
         main_rel: Rel,
         /// Open the page in the default browser once it is written.
         open: bool,
     },
-    ArticleBuildParams { root_id: String, main_rel: Rel },
-    IndexOpenParams { root_id: String },
-    IndexWatchedParams { root_id: String, watched: bool },
-    IndexTouchParams { root_id: String, paths: Vec<String> },
-    IndexOverlayParams { root_id: String, rel: Rel, text: Option<String> },
-    WatchStartParams { root_id: String },
-    WatchPollParams { root_id: String },
-    WatchStopParams { root_id: String },
+    ArticleBuildParams { root_id: RootId, main_rel: Rel },
+    IndexOpenParams { root_id: RootId },
+    IndexWatchedParams { root_id: RootId, watched: bool },
+    IndexTouchParams { root_id: RootId, paths: Vec<String> },
+    IndexOverlayParams { root_id: RootId, rel: Rel, text: Option<String> },
+    WatchStartParams { root_id: RootId },
+    WatchPollParams { root_id: RootId },
+    WatchStopParams { root_id: RootId },
     EventAppendParams { events: Vec<BusEvent> },
     EventRotateParams {},
 }
@@ -425,10 +426,10 @@ fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, Stri
 }
 
 fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
-    let main = mainfile::given_or_resolved(&cx.project(&p.root_id)?, p.main_rel.map(Into::into))?;
+    let main = mainfile::given_or_resolved(&cx.project(p.root_id)?, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
-        &p.root_id,
+        p.root_id,
         &main,
         crate::compile::COMPILE_TIMEOUT_SECS,
         actor,
@@ -446,23 +447,23 @@ fn job_cancel(cx: &Service, p: JobCancelParams) -> Result<(), String> {
 }
 
 fn output_info(cx: &Service, p: OutputInfoParams) -> Result<OutputInfo, String> {
-    crate::compile::output_info(cx, &p.root_id, &p.main_rel, p.log_tail)
+    crate::compile::output_info(cx, p.root_id, &p.main_rel, p.log_tail)
 }
 
 fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
-    outputs::output_pdf_bytes(&cx.project(&p.root_id)?, &p.main_rel)
+    outputs::output_pdf_bytes(&cx.project(p.root_id)?, &p.main_rel)
 }
 
 fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
-    outputs::clean_outputs(&cx.project(&p.root_id)?, &p.main_rel)
+    outputs::clean_outputs(&cx.project(p.root_id)?, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
-    export::pdf(&cx.project(&p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
+    export::pdf(&cx.project(p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<Exported, String> {
-    export::zip(&cx.project(&p.root_id)?, &p.dest, p.overwrite)
+    export::zip(&cx.project(p.root_id)?, &p.dest, p.overwrite)
 }
 
 fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
@@ -479,7 +480,7 @@ fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, Str
 }
 
 fn package_add_interactive(cx: &Service, p: PackageAddInteractiveParams) -> Result<String, String> {
-    mfw_papers::package::add(&cx.project(&p.root_id)?, cx.owns(), &p.main_rel)
+    mfw_papers::package::add(&cx.project(p.root_id)?, cx.owns(), &p.main_rel)
 }
 
 fn export_bundle(cx: &Service, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
@@ -488,7 +489,7 @@ fn export_bundle(cx: &Service, p: ExportBundleParams, actor: Actor) -> Result<Jo
         profile: p.profile,
         overwrite: p.overwrite,
     });
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
+    crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor)
 }
 
 fn export_preview(
@@ -497,17 +498,17 @@ fn export_preview(
     actor: Actor,
 ) -> Result<JobStarted, String> {
     let export = Export::Preview { open: p.open };
-    crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
+    crate::compile::start_export(cx, p.root_id, &p.main_rel, export, actor)
 }
 
 fn article_build(cx: &Service, p: ArticleBuildParams) -> Result<ArticleView, String> {
-    let project = &cx.project(&p.root_id)?;
+    let project = &cx.project(p.root_id)?;
     bundle::article_page(project, cx.engine(), &p.main_rel, cx.exit_token())
 }
 
 fn sync_forward(cx: &Service, p: SyncForwardParams) -> Result<ForwardHit, String> {
     synctex::forward(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.engine(),
         &p.main_rel,
         &p.tex_rel,
@@ -517,7 +518,7 @@ fn sync_forward(cx: &Service, p: SyncForwardParams) -> Result<ForwardHit, String
 
 fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String> {
     synctex::inverse(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.engine(),
         &p.main_rel,
         p.page,
@@ -529,27 +530,27 @@ fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String
 fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
     match &p.text {
         Some(text) => Ok(structure::outline_text(&p.rel, text)),
-        None => structure::outline_of(&cx.project(&p.root_id)?, cx.indexes(), &p.rel),
+        None => structure::outline_of(&cx.project(p.root_id)?, cx.indexes(), &p.rel),
     }
 }
 
 fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
-    structure::file_graph(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::file_graph(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn labels_refs(cx: &Service, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
-    structure::labels_refs(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::labels_refs(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
-    structure::citations(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
+    structure::citations(&cx.project(p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn document_structure(
     cx: &Service,
     p: DocumentStructureParams,
 ) -> Result<DocumentStructure, String> {
-    crate::document::document_structure(cx, &p.root_id, &p.main_rel)
+    crate::document::document_structure(cx, p.root_id, &p.main_rel)
 }
 
 fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
@@ -560,7 +561,7 @@ fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, 
         text: p.text,
     };
     search::definition(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         &at,
         p.main_rel.as_deref(),
@@ -568,12 +569,12 @@ fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, 
 }
 
 fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    search::macros(&cx.project(&p.root_id)?, cx.indexes())
+    search::macros(&cx.project(p.root_id)?, cx.indexes())
 }
 
 fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String> {
     search::search(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         &p.query,
         p.main_rel.as_deref(),
@@ -583,7 +584,7 @@ fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String
 
 fn search_files(cx: &Service, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
     search::find_files(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         &p.name,
         p.max.unwrap_or(search::MAX_FILE_MATCHES),
@@ -600,7 +601,7 @@ fn fuzzy_rank(_cx: &Service, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> 
 
 fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
     replace::preview(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         cx.plans(),
         &p.query,
@@ -615,7 +616,7 @@ fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
 
 fn replace_apply(cx: &Service, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
     replace::apply(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         cx.owns(),
         cx.plans(),
@@ -626,7 +627,7 @@ fn replace_apply(cx: &Service, p: ReplaceApplyParams) -> Result<ReplaceApplied, 
 
 fn replace_undo(cx: &Service, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
     replace::undo(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.indexes(),
         cx.owns(),
         &p.batch,
@@ -635,7 +636,7 @@ fn replace_undo(cx: &Service, p: ReplaceUndoParams) -> Result<ReplaceUndone, Str
 }
 
 fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, String> {
-    let project = &cx.project(&p.root_id)?;
+    let project = &cx.project(p.root_id)?;
     Ok(FileRevisions {
         revisions: history::list(project, &p.rel),
         retention: history::retention(project),
@@ -643,32 +644,32 @@ fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, Str
 }
 
 fn history_get(cx: &Service, p: HistoryGetParams) -> Result<Vec<u8>, String> {
-    history::get(&cx.project(&p.root_id)?, &p.rel, &p.rev)
+    history::get(&cx.project(p.root_id)?, &p.rel, &p.rev)
 }
 
 fn history_restore(cx: &Service, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
-    history::restore(&cx.project(&p.root_id)?, cx.owns(), &p.rel, &p.rev)
+    history::restore(&cx.project(p.root_id)?, cx.owns(), &p.rel, &p.rev)
 }
 
 fn index_open(cx: &Service, p: IndexOpenParams) -> Result<usize, String> {
-    live::open(&cx.project(&p.root_id)?, cx.indexes())
+    live::open(&cx.project(p.root_id)?, cx.indexes())
 }
 
 fn index_watched(cx: &Service, p: IndexWatchedParams) -> Result<(), String> {
-    live::set_watched(cx.indexes(), &p.root_id, p.watched)
+    live::set_watched(cx.indexes(), p.root_id, p.watched)
 }
 
 fn index_touch(cx: &Service, p: IndexTouchParams) -> Result<(), String> {
-    live::touch(&cx.project(&p.root_id)?, cx.indexes(), &p.paths)
+    live::touch(&cx.project(p.root_id)?, cx.indexes(), &p.paths)
 }
 
 fn index_overlay(cx: &Service, p: IndexOverlayParams) -> Result<(), String> {
-    live::overlay(cx.indexes(), &p.root_id, &p.rel, p.text)
+    live::overlay(cx.indexes(), p.root_id, &p.rel, p.text)
 }
 
 fn watch_start(cx: &Service, p: WatchStartParams) -> Result<(), String> {
     watch::start(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.watchers(),
         cx.queues(),
         cx.owns(),
@@ -677,33 +678,33 @@ fn watch_start(cx: &Service, p: WatchStartParams) -> Result<(), String> {
 }
 
 fn watch_poll(cx: &Service, p: WatchPollParams) -> Result<Vec<WatchEvent>, String> {
-    watch::poll(&cx.project(&p.root_id)?, cx.queues())
+    watch::poll(&cx.project(p.root_id)?, cx.queues())
 }
 
 fn watch_stop(cx: &Service, p: WatchStopParams) -> Result<(), String> {
-    watch::stop(cx.watchers(), cx.indexes(), &p.root_id)
+    watch::stop(cx.watchers(), cx.indexes(), p.root_id)
 }
 
 fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, String> {
-    let project = &cx.project(&p.root_id)?;
+    let project = &cx.project(p.root_id)?;
     Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
 }
 
 fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
-    mainfile::set_association(&cx.project(&p.root_id)?, &p.rel)
+    mainfile::set_association(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
-    fs::read_text(&cx.project(&p.root_id)?, &p.rel)
+    fs::read_text(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
-    fs::read_bytes(&cx.project(&p.root_id)?, &p.rel)
+    fs::read_bytes(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_save(cx: &Service, p: FileSaveParams) -> Result<RecordOutcome, String> {
     fs::save(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.owns(),
         &p.rel,
         p.text.as_bytes(),
@@ -712,24 +713,24 @@ fn file_save(cx: &Service, p: FileSaveParams) -> Result<RecordOutcome, String> {
 }
 
 fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, String> {
-    fs::list_dir(&cx.project(&p.root_id)?, &p.rel)
+    fs::list_dir(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_rename(cx: &Service, p: FileRenameParams) -> Result<(), String> {
-    fs::rename_path(&cx.project(&p.root_id)?, cx.owns(), &p.old_rel, &p.new_rel)
+    fs::rename_path(&cx.project(p.root_id)?, cx.owns(), &p.old_rel, &p.new_rel)
 }
 
 fn file_mkdir(cx: &Service, p: FileMkdirParams) -> Result<(), String> {
-    fs::make_dir(&cx.project(&p.root_id)?, cx.owns(), &p.rel)
+    fs::make_dir(&cx.project(p.root_id)?, cx.owns(), &p.rel)
 }
 
 fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
-    fs::stat_path(&cx.project(&p.root_id)?, &p.rel)
+    fs::stat_path(&cx.project(p.root_id)?, &p.rel)
 }
 
 fn file_trash(cx: &Service, p: FileTrashParams) -> Result<Trashed, String> {
     let token = fs::trash_file(
-        &cx.project(&p.root_id)?,
+        &cx.project(p.root_id)?,
         cx.owns(),
         &p.rel,
         p.confirm.as_deref(),
@@ -738,7 +739,7 @@ fn file_trash(cx: &Service, p: FileTrashParams) -> Result<Trashed, String> {
 }
 
 fn file_undo_trash(cx: &Service, p: FileUndoTrashParams) -> Result<String, String> {
-    fs::undo_trash(&cx.project(&p.root_id)?, cx.owns(), &p.token)
+    fs::undo_trash(&cx.project(p.root_id)?, cx.owns(), &p.token)
 }
 
 fn event_append(cx: &Service, p: EventAppendParams) -> Result<(), String> {
@@ -756,6 +757,7 @@ pub fn typescript() -> String {
     let cfg = ts_rs::Config::new().with_large_int("number");
     let mut decls = vec![
         fs::Rel::decl(&cfg),
+        RootId::decl(&cfg),
         crate::session::SessionMode::decl(&cfg),
         ProjectInfo::decl(&cfg),
         SessionInfo::decl(&cfg),
@@ -902,17 +904,18 @@ mod tests {
     /// left out, and their schema says both.
     #[test]
     fn params_refuse_unknown_fields_and_describe_themselves() {
+        let id = "0".repeat(32);
         let start = |v| serde_json::from_value::<CompileStartParams>(v);
         assert!(
-            start(serde_json::json!({"rootId": "r"}))
+            start(serde_json::json!({"rootId": id}))
                 .unwrap()
                 .main_rel
                 .is_none()
         );
-        let e = start(serde_json::json!({"rootId": "r", "main": "a.tex"})).unwrap_err();
+        let e = start(serde_json::json!({"rootId": id, "main": "a.tex"})).unwrap_err();
         assert!(e.to_string().contains("mainRel"), "{e}");
         let query = serde_json::json!({"pattern": "a", "wholeWrod": true});
-        let search = serde_json::json!({"rootId": "r", "query": query});
+        let search = serde_json::json!({"rootId": id, "query": query});
         let e = serde_json::from_value::<SearchTextParams>(search).unwrap_err();
         assert!(e.to_string().contains("wholeWord"), "{e}");
         let schema = RequestKind::FileRename.params_schema();
@@ -933,14 +936,12 @@ mod tests {
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
-        cx.roots()
-            .grant_root("api", &dir.to_string_lossy())
-            .unwrap();
+        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
         let ask = |op: RequestKind, params: serde_json::Value| {
             let req = serde_json::json!({"op": op, "params": params});
             agent.call(serde_json::from_value(req).unwrap()).unwrap()
         };
-        let list = ask(RequestKind::FileList, serde_json::json!({"rootId": "api"}));
+        let list = ask(RequestKind::FileList, serde_json::json!({"rootId": id}));
         let Response::FileList(entries) = list else {
             panic!("{list:?}");
         };
@@ -948,7 +949,7 @@ mod tests {
         for (max, hits) in [(None, DEFAULT_HITS), (Some(400_000), MAX_HITS)] {
             let found = ask(
                 RequestKind::SearchText,
-                serde_json::json!({"rootId": "api", "query": {"pattern": "x"}, "max": max}),
+                serde_json::json!({"rootId": id, "query": {"pattern": "x"}, "max": max}),
             );
             let Response::SearchText(found) = found else {
                 panic!("{found:?}");
@@ -961,11 +962,12 @@ mod tests {
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
         let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
+        let id = "0".repeat(32);
         for (op, params) in [
-            ("indexOpen", serde_json::json!({"rootId": "nope"})),
+            ("indexOpen", serde_json::json!({"rootId": id})),
             (
                 "articleBuild",
-                serde_json::json!({"rootId": "nope", "mainRel": "main.tex"}),
+                serde_json::json!({"rootId": id, "mainRel": "main.tex"}),
             ),
         ] {
             let req = serde_json::json!({"op": op, "params": params});

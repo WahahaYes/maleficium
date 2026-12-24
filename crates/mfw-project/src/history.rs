@@ -11,7 +11,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-use crate::dirs::{self, hash_root, write_whole};
+use crate::dirs::{self, write_whole};
 use crate::fs::Project;
 use crate::watch::OwnWrites;
 use mfw_structure::replace::BufferEdit;
@@ -289,7 +289,7 @@ impl Store {
             p.dirs
                 .data()
                 .join("maleficium-history")
-                .join(hash_root(&p.root.to_string_lossy())),
+                .join(p.id.to_string()),
         )
     }
 
