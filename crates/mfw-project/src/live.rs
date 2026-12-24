@@ -399,6 +399,16 @@ mod tests {
         std::fs::write(dir.join("e/f/g.tex"), "g").unwrap();
         touch(p, indexes, &["e".to_string()]).unwrap();
         assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
+        // A rename that only changes letter case leaves one entry, under the
+        // new name, though the old one may still open the file.
+        for (from, to) in [("a.tex", "A.tex"), ("A.tex", "a.tex"), ("e", "E")] {
+            std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+            touch(p, indexes, &[from, to]).unwrap();
+        }
+        assert_eq!(rels(p, indexes), ["E/f/g.tex", "a.tex"]);
+        std::fs::rename(dir.join("E"), dir.join("e")).unwrap();
+        touch(p, indexes, &["e", "E"]).unwrap();
+        assert_eq!(rels(p, indexes), ["a.tex", "e/f/g.tex"]);
 
         // A link that leaves the project is never read, whether it was there
         // from the start or took the place of a folder. One that stays inside
