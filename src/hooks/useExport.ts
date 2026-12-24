@@ -13,7 +13,12 @@ import {
 } from '../lib/compile';
 import { emit, errorText } from '../lib/events';
 import type { BundleProfile, ExportKind } from '../lib/generated/events';
-import { PASS_OVERWRITE, type ExportOutcome, type JobStarted } from '../lib/generated/api';
+import {
+  PASS_OVERWRITE,
+  type Exported,
+  type ExportOutcome,
+  type JobStarted,
+} from '../lib/generated/api';
 import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
@@ -114,14 +119,16 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       setRun(null);
     }
   }
-  const report = (kind: ExportKind, r: Promise<{ path: string; bytes: number }>) =>
+  const report = (kind: ExportKind, r: Promise<Exported>) =>
     r.then(
       (e) =>
         emit({
           scope: 'app',
-          kind: 'success',
+          kind: e.warning ? 'warn' : 'success',
           actor: 'user',
-          message: `exported ${kind} to ${e.path} (${e.bytes} bytes)`,
+          message:
+            `exported ${kind} to ${e.path} (${e.bytes} bytes)` +
+            (e.warning ? `: ${e.warning}` : ''),
           event: { action: 'export.done', kind, path: e.path, bytes: e.bytes },
         }),
       (err: unknown) => {

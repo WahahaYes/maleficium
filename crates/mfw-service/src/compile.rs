@@ -24,7 +24,7 @@ use mfw_structure::{
 use maleficium_events::{Actor, CompileFailure};
 
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
-use mfw_papers::bundle::{BundleExported, Export};
+use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
@@ -349,12 +349,15 @@ impl Job {
 }
 
 /// One slot's jobs: the running one, the one queued behind it,
-/// and the last finished one (the only finished job kept).
+/// and the last finished one (the only finished job kept). A compile slot
+/// keeps when the pdf its last compile that ran left was written, and whether
+/// that compile succeeded.
 #[derive(Default)]
 struct Slot {
     running: Option<String>,
     queued: Option<String>,
     last: Option<String>,
+    left: Option<(SystemTime, bool)>,
 }
 
 #[derive(Default)]
@@ -817,9 +820,16 @@ fn run_task(
             on_line,
         )),
         Task::Export(export) => {
-            let r = cx
-                .project(root_id)
-                .and_then(|p| export.run(&p, cx.engine(), main, cancel));
+            let r = cx.project(root_id).and_then(|p| {
+                let main = &structure::main_of(&p, main)?;
+                let (mut b, written) = export.run(&p, cx.engine(), main, cancel)?;
+                if outdated(cx, root_id, main, written) {
+                    let kind = BundleWarningKind::EarlierCompile;
+                    let message = format!("the compiled PDF behind this page is older than the last compile of {main}: the text is from the source as it is now, and the rest may not match it");
+                    b.warnings.insert(0, BundleWarning { kind, message });
+                }
+                Ok(b)
+            });
             // A window logs its own exports.
             if *actor == Actor::Agent {
                 let event = crate::eventlog::exported(main, export.profile(), &r, *actor);
@@ -887,7 +897,16 @@ fn locked(
         Ok(None) => return CompileOutcome::cancelled(),
         Err(e) => return CompileOutcome::failed(CompileFailure::SpawnFailed, e),
     };
-    sequence(cx, root_id, main, out, cancel, timeout_secs, on_line)
+    let outcome = sequence(cx, root_id, main, out, cancel, timeout_secs, on_line);
+    let pdf = out.outdir.join(&out.pdf_name);
+    let left = std::fs::metadata(&pdf).and_then(|m| m.modified());
+    let key = SlotKey::Compile(root_id, main.to_owned());
+    if let Ok(left) = left
+        && let Some(slot) = cx.jobs().reg().slots.get_mut(&key)
+    {
+        slot.left = Some((left, outcome.status == JobStatus::Success));
+    }
+    outcome
 }
 
 /// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
@@ -930,6 +949,24 @@ pub(crate) fn last_outcome(
         Some(JobOutcome::Compile(o)) => Some(o.clone()),
         _ => None,
     })
+}
+
+/// Whether the pdf an export read, last written at `written`, is older than
+/// this session's last compile of `main` (canonical) that ran: that compile
+/// left a newer one, or left this one and did not succeed.
+pub(crate) fn outdated(
+    cx: &Service,
+    root_id: RootId,
+    main: &Utf8UnixPath,
+    written: Option<SystemTime>,
+) -> bool {
+    let reg = cx.jobs().reg();
+    let slot = reg.slots.get(&SlotKey::Compile(root_id, main.to_owned()));
+    slot.and_then(|s| s.left)
+        .zip(written)
+        .is_some_and(|((left, succeeded), written)| {
+            written < left || (written == left && !succeeded)
+        })
 }
 
 /// Cancel a job, for every caller polling it: the worker kills the
@@ -1016,6 +1053,7 @@ pub(crate) fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{ExportPdfParams, Request, Response};
     use crate::{ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
@@ -1515,7 +1553,8 @@ mod tests {
     /// queued one, and a cancel stops a queued job at once and a running one
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
-    /// converts without it.
+    /// converts without it. An export of a pdf older than the last
+    /// compile says so.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1558,6 +1597,100 @@ mod tests {
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
         let preview = exported(&start(Export::Preview { open: false }).job);
         assert_eq!(preview.status, JobStatus::Success, "{preview:?}");
+
+        let play = |compile: &str, convert_ms: u64| {
+            let convert = serde_json::json!({"convert": [
+                {"sleep_ms": convert_ms},
+                {"write": {"path": "{out}", "text": page}},
+            ]});
+            let script = format!("{compile}\n{convert}");
+            std::fs::write(root.join("fake-engine.jsonl"), script).unwrap();
+        };
+        let warned = |job: &str| {
+            let done = exported(job);
+            let wrote = done.exported.unwrap_or_else(|| panic!("{}", done.message));
+            let mut of_compile = wrote
+                .warnings
+                .into_iter()
+                .filter(|w| w.kind == BundleWarningKind::EarlierCompile);
+            of_compile.next().map(|w| w.message)
+        };
+        // Each kind of export of the pdf there is says it is old, or none does.
+        let expect = |old: bool, when: &str| {
+            let pdf = Request::ExportPdf(ExportPdfParams {
+                root_id: id,
+                main_rel: serde_json::from_value("main.tex".into()).unwrap(),
+                dest: out.join("job.pdf").to_string_lossy().into_owned(),
+                overwrite: true,
+            });
+            let Ok(Response::ExportPdf(pdf)) = cx.attach(ClientKind::Window).call(pdf) else {
+                panic!("{when}: no pdf exported");
+            };
+            let folder = Export::Bundle(BundleDest {
+                path: out.join("job").to_string_lossy().into_owned(),
+                profile: BundleProfile::Folder,
+                overwrite: true,
+            });
+            let mut said = vec![pdf.warning];
+            for page in [folder, bundle(), Export::Preview { open: false }] {
+                said.push(warned(&start(page).job));
+            }
+            let older = |s: &Option<String>| {
+                s.as_ref()
+                    .is_some_and(|s| s.contains("is older than the last compile of main.tex"))
+            };
+            assert!(
+                said.iter().all(|s| s.is_some() == old && older(s) == old),
+                "{when}: {said:?}"
+            );
+        };
+        let pdf = o.outdir.join("main.pdf");
+        let good =
+            r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF good"}}]}"#;
+        let fails = r#"{"compile": [{"exit": 1}]}"#;
+        let line = |job: &str, start: &str| {
+            let rec = poll_until(cx, job, |r| r.lines.iter().any(|l| l.starts_with(start)));
+            assert_eq!(rec.status(), JobStatus::Running, "{start}: {rec:?}");
+        };
+        expect(false, "no compile yet");
+        play(good, 0);
+        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        expect(false, "succeeded");
+        play(fails, 0);
+        assert_eq!(compile(cx, id).status(), JobStatus::Failed);
+        expect(true, "failed");
+        std::fs::write(&pdf, "%PDF other").unwrap();
+        expect(false, "another process compiled after the failure");
+        play(HANG, 0);
+        let job = run(cx, id, 60).job;
+        line(&job, "started");
+        cancel(cx, &job).unwrap();
+        assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
+        expect(true, "cancelled while it ran");
+        play(good, 0);
+        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        // One cancelled while another process's compile holds the lock never ran.
+        let lock = hold_lock(cx, id);
+        let job = run(cx, id, 60).job;
+        line(&job, "waiting for another compile");
+        cancel(cx, &job).unwrap();
+        assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
+        drop(lock);
+        expect(false, "cancelled before it ran");
+        // A good compile ends, and the main file is renamed, while a page of
+        // the pdf before it is converted.
+        play(good, 1500);
+        let before = runs(&root, "convert");
+        let slow = start(bundle()).job;
+        let t0 = Instant::now();
+        while runs(&root, "convert") == before && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        std::fs::rename(root.join("main.tex"), root.join("renamed.tex")).unwrap();
+        assert_eq!(poll(cx, &slow, 0, 0).unwrap().status(), JobStatus::Running);
+        assert!(warned(&slow).is_some(), "compiled during the conversion");
+        std::fs::rename(root.join("renamed.tex"), root.join("main.tex")).unwrap();
 
         std::fs::write(
             root.join("fake-engine.jsonl"),

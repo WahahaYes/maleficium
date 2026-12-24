@@ -6,6 +6,7 @@ use crate::{Project, fs, guard, outputs};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use ts_rs::TS;
@@ -21,6 +22,11 @@ pub struct Exported {
     /// Root-relative paths packed (zip only; empty for a pdf).
     #[ts(as = "Vec<String>")]
     pub files: Vec<Utf8UnixPathBuf>,
+    /// What to know about the file, in a sentence (pdf only): it is older
+    /// than the last compile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warning: Option<String>,
 }
 
 /// How the refusal of an export that `overwrite` would let through ends.
@@ -96,13 +102,14 @@ fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
 }
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
-/// `overwrite`.
+/// `overwrite`. Returns when the pdf copied was written too, where
+/// the platform tells.
 pub fn pdf(
     p: &Project,
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
-) -> Result<Exported, String> {
+) -> Result<(Exported, Option<SystemTime>), String> {
     let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
@@ -116,14 +123,17 @@ pub fn pdf(
         ));
     }
     check_overwrite(&out, overwrite)?;
-    let mut pdf = std::fs::File::open(&pdf).map_err(|e| format!("export failed: {e}"))?;
-    let bytes = std::io::copy(&mut pdf, &mut create(&out, overwrite)?)
-        .map_err(|e| format!("export failed: {e}"))?;
-    Ok(Exported {
+    let failed = |e: std::io::Error| format!("export failed: {e}");
+    let mut file = std::fs::File::open(&pdf).map_err(failed)?;
+    let written = file.metadata().and_then(|m| m.modified()).ok();
+    let bytes = std::io::copy(&mut file, &mut create(&out, overwrite)?).map_err(failed)?;
+    let exported = Exported {
         path: out.to_string_lossy().to_string(),
         bytes,
         files: Vec::new(),
-    })
+        warning: None,
+    };
+    Ok((exported, written))
 }
 
 /// Every file under `root` but hidden names and their folders.
@@ -173,6 +183,7 @@ pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String>
         path: out.to_string_lossy().to_string(),
         bytes: zip.len() as u64,
         files: files.into_iter().map(Utf8UnixPathBuf::from).collect(),
+        warning: None,
     })
 }
 
@@ -330,12 +341,12 @@ mod tests {
         let o = outputs::outputs_of(p, main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
-        assert_eq!(pdf(false).unwrap().bytes, 13);
+        assert_eq!(pdf(false).unwrap().0.bytes, 13);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-2").unwrap();
         assert!(pdf(false).unwrap_err().contains("already exists"));
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-1.7 test");
-        assert_eq!(pdf(true).unwrap().bytes, 6);
+        assert_eq!(pdf(true).unwrap().0.bytes, 6);
         assert_eq!(std::fs::read(&out).unwrap(), b"%PDF-2");
         // Only a name of its type is taken, in any letter case.
         let named = |name| {

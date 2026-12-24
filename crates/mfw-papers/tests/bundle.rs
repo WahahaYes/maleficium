@@ -79,7 +79,9 @@ impl Given {
 
     fn run(&self, main: &str, export: Export) -> Result<BundleExported, String> {
         let main = Utf8UnixPath::new(main);
-        export.run(&self.open(), &self.engine, main, &CancelToken::new())
+        export
+            .run(&self.open(), &self.engine, main, &CancelToken::new())
+            .map(|(exported, _)| exported)
     }
 
     fn preview(&self) -> BundleExported {

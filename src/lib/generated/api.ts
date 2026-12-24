@@ -27,7 +27,12 @@ path: string, bytes: number,
 /**
  * Root-relative paths packed (zip only; empty for a pdf).
  */
-files: Array<string>, };
+files: Array<string>, 
+/**
+ * What to know about the file, in a sentence (pdf only): it is older
+ * than the last compile.
+ */
+warning?: string, };
 
 export type OutputStamp = { path: string, mtimeMs: number, bytes: number, };
 
@@ -277,7 +282,7 @@ export type JobKind = "compile" | "bundle" | "preview";
 
 export type JobUpdate = { "type": "line" } & CompileLine | { "type": "done" } & JobOutcome;
 
-export type BundleWarningKind = "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
+export type BundleWarningKind = "earlier-compile" | "unfolded-files" | "fold-limit" | "metadata" | "conversion" | "widget-join" | "figure" | "reader-style" | "placeholder-poster" | "leftover-folder";
 
 export type BundleWarning = { kind: BundleWarningKind, message: string, };
 
