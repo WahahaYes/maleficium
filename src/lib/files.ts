@@ -1,7 +1,7 @@
 import { dialog, fs, lookupProjectRoot } from './fs-provider';
 import { baseName, dirName, joinPath, safeName } from './paths';
 import { TEXT_EXTENSIONS } from './generated/structure';
-import { writesHeld } from './externalChange';
+import { saveRefused, writesHeld } from './externalChange';
 import { request } from './service.tauri';
 import type { RecordOutcome } from './history';
 
@@ -162,7 +162,8 @@ export async function loadTex(path: string): Promise<string> {
  * Save a buffer through the service: conflict check + write +
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
- * seen, and without it the save only creates a file. Returns the revision
+ * seen, and without it the save only creates a file. A refused file is looked
+ * at again, so its conflict reaches the user. Returns the revision
  * outcome for the caller's event log. Paths outside any open project are
  * refused.
  */
@@ -179,5 +180,8 @@ export async function saveTex(
     rel: proj.rel,
     text: content,
     base: expected ?? null,
+  }).catch((e: unknown) => {
+    saveRefused(path);
+    throw e;
   });
 }

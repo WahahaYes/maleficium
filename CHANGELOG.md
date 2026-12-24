@@ -110,6 +110,8 @@
 - **A paper's date no longer runs into its first paragraph.** In the exported page, a paper with no abstract now leaves the same space after its date as one with an abstract.
 - **A paper that drops its widgets and the package has none.** The widget list and the exports refused such a paper, asking for a recompile that did not help. A compile that fails keeps the widgets of the last good one.
 - **An exported page shows figures from the whole project.** A path with `..`, such as `\includegraphics{../figures/plot}` in a paper with a folder of its own, showed a placeholder; now only a path that leaves the project does.
+- **A compile that ends after a project switch leaves the new project alone.** Its PDF, message and warnings showed in the project opened meanwhile.
+- **A save refused because the file changed on disk asks what to keep.** It could fail with only a line in the log.
 - **A cancelled compile is logged as cancelled.** Its `compile.finish` event gave the reason `engine-error`; it now gives `cancelled`, and a cancelled or superseded run's outcome names `cancelled` as its failure.
 - **`maleficium --version` and `--help` print and exit.** They opened the editor window. `--version` prints the version, `--help` lists every mode, and any other unknown argument prints the usage to stderr and exits with code 2, without opening a window.
 

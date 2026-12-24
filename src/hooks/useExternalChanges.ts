@@ -1,13 +1,14 @@
 // useExternalChanges.ts — keep every open buffer honest about its file.
 //
-// Checked when the session says the file changed, or by polling its stat in a
-// project the session cannot watch: a clean buffer takes the disk content
-// quietly, a dirty one raises a conflict the user resolves (reload, or keep
-// their edits). Writes to a conflicted path are held until then.
+// Checked when the session says the file changed, when a save of it is refused,
+// or by polling its stat in a project the session cannot watch: a clean buffer
+// takes the disk content quietly, a dirty one raises a conflict the user
+// resolves (reload, or keep their edits). Writes to a conflicted path are held
+// until then.
 
 import { useCallback, useEffect, useState } from 'react';
 import { emit, emitFailure } from '../lib/events';
-import { decideExternal, holdWrites, restamped } from '../lib/externalChange';
+import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -56,6 +57,8 @@ export function useExternalChanges() {
       }
     }
   }, []);
+
+  useEffect(() => onSaveRefused((path) => void check([path])), [check]);
 
   const unwatched = useWorkspace((s) => s.project?.watched === false);
   useEffect(() => {

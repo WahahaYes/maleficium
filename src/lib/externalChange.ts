@@ -39,6 +39,20 @@ export function writesHeld(path: string): boolean {
   return held.has(path);
 }
 
+let look: (path: string) => void = () => {};
+
+/** Have `cb` look at each file whose save is refused; returns the end of that. */
+export function onSaveRefused(cb: (path: string) => void): () => void {
+  look = cb;
+  return () => {
+    look = () => {};
+  };
+}
+
+export function saveRefused(path: string): void {
+  look(path);
+}
+
 /** The project files of `paths` whose stat differs from the one in `stamps`, which takes the new ones. */
 export async function restamped(
   paths: readonly string[],

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { acknowledgeDisk, getOrCreateBuffer, markSaved, updateBuffer } from './buffers';
-import { decideExternal, holdWrites, restamped, writesHeld } from './externalChange';
+import { decideExternal, holdWrites, onSaveRefused, restamped, writesHeld } from './externalChange';
 import { saveTex } from './files';
 import { bindProjectRoot, clearProjectRoots } from './fs-provider';
 
@@ -96,9 +96,13 @@ describe('saving through the service', () => {
     expect(outcome).toMatchObject({ stored: true, rev: 'r1' });
   });
 
-  it('surfaces a conflict refusal', async () => {
+  it('surfaces a conflict refusal, and has the file looked at', async () => {
+    const look = vi.fn();
+    const end = onSaveRefused(look);
     vi.mocked(invoke).mockRejectedValueOnce('changed on disk: reload or keep your edits first');
     await expect(saveTex('/p/c.tex', 'mine', 'synced')).rejects.toThrow(/changed on disk/);
+    expect(look).toHaveBeenCalledExactlyOnceWith('/p/c.tex');
+    end();
   });
 
   it('refuses a path outside every open project', async () => {
