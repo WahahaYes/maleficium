@@ -1,7 +1,6 @@
 import { useCallback, useState, type RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import { hoverText } from '../lib/definition.view';
-import { emit } from '../lib/events';
 import type { Hit } from '../lib/generated/index';
 import { joinPath } from '../lib/paths';
 import { projectIndex, type EditorPlace, type ProjectMacro } from '../lib/project-index';
@@ -69,20 +68,6 @@ export function useNavigation({
         return;
       }
       const found = l.definitions.length;
-      // A macro with no project definition is built in, not an error.
-      const builtin = found === 0 && l.ref.kind === 'macro';
-      emit({
-        scope: 'app',
-        kind: found > 0 || builtin ? 'info' : 'warn',
-        actor: 'user',
-        message:
-          found > 0
-            ? `definition of ${l.ref.key}`
-            : builtin
-              ? `${l.ref.key} is built in or from a package`
-              : `no definition for ${l.ref.key}`,
-        event: { action: 'nav.definition', kind: l.ref.kind, key: l.ref.key, found },
-      });
       const d = l.definitions[0];
       if (!d) {
         workspace.setStatus(hoverText(l) ?? `${l.ref.key} is built in or from a package`);

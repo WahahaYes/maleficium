@@ -37,7 +37,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import BrightnessAutoIcon from '@mui/icons-material/BrightnessAuto';
 import LightModeIcon from '@mui/icons-material/LightMode';
 import DarkModeIcon from '@mui/icons-material/DarkMode';
-import { emit } from '../lib/events';
+import { workspace } from '../lib/workspace';
 
 type PreviewTab = 'pdf' | 'article';
 
@@ -50,8 +50,6 @@ export interface ArticlePaneProps {
   onLoad: () => void;
   /** The caret section's anchor, scrolled to inside the article frame. */
   anchor: string | null;
-  /** Fires when the caret section is posted into the article frame. */
-  onSync: (anchorId: string) => void;
 }
 
 export interface PreviewPaneProps extends Omit<ComponentProps<typeof Preview>, 'onZoom'> {
@@ -184,13 +182,9 @@ export default function PreviewPane({
           key={projectId}
           {...pdf}
           onZoom={(mode, percent) =>
-            emit({
-              scope: 'preview',
-              kind: 'info',
-              actor: 'user',
-              message: `preview zoom ${mode.kind === 'percent' ? '' : mode.kind + ' '}${Math.round(percent)}%`,
-              event: { action: 'preview.zoom', mode: mode.kind, percent: Math.round(percent) },
-            })
+            workspace.setStatus(
+              `preview zoom ${mode.kind === 'percent' ? '' : mode.kind + ' '}${Math.round(percent)}%`,
+            )
           }
         />
       ) : (
@@ -203,7 +197,6 @@ export default function PreviewPane({
           zoomPercent={articleZoom}
           onLoad={article.onLoad}
           anchorId={article.anchor}
-          onSync={article.onSync}
           mode={resolveArticleMode(articleMode, appDark)}
         />
       )}

@@ -485,7 +485,6 @@ export default function App({
               canLoad: mainDoc != null && pdfUrl != null,
               onLoad: articleSync.loadNow,
               anchor: articleSync.anchor,
-              onSync: articleSync.onSync,
             }}
           />
         }

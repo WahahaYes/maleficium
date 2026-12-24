@@ -9,7 +9,7 @@ import { useLatest } from './useLatest';
 import type { RefObject } from 'react';
 import type { EditorViewportHandle } from '../components/EditorViewport';
 import type { CompilePhase } from './useCompile';
-import { emit } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { loadTex } from '../lib/files';
 import type { PreviewSource } from '../lib/preview-bus';
 import {
@@ -40,42 +40,20 @@ export function useSynctex(deps: UseSynctexDeps) {
   const [pageNumber, setPageNumber] = useState(1);
   const pageNumberRef = useLatest(pageNumber);
 
-  /** Forward query for `file`: the target page, or null after reporting why. */
+  /** Forward query for `file`: the target page, or null after saying why. */
   async function forwardPage(file: string, line: number): Promise<number | null> {
     const texRel = source ? relTo(source.rootPath, file) : null;
     if (!source || !texRel) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: source is outside the project',
-        event: { action: 'synctex.outside', direction: 'forward' },
-      });
+      workspace.setStatus('SyncTeX: source is outside the project');
       return null;
     }
     const result = await forward_sync(source.rootId, source.mainRel, texRel, line);
     if (!result.ok) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: `SyncTeX query failed (${(result.error ?? '').slice(0, 200)})`,
-        event: {
-          action: 'synctex.failed',
-          direction: 'forward',
-          error: (result.error ?? '').slice(0, 200),
-        },
-      });
+      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
       return null;
     }
     if (result.page == null) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'synctex_no_match',
-        event: { action: 'synctex.no-match', direction: 'forward', compiling: false },
-      });
+      workspace.setStatus('SyncTeX: no match for this line');
     }
     return result.page;
   }
@@ -83,13 +61,7 @@ export function useSynctex(deps: UseSynctexDeps) {
   async function handleForwardSync() {
     if (!pdfUrl) return;
     if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX unavailable while compiling (synctex_no_match)',
-        event: { action: 'synctex.no-match', direction: 'forward', compiling: true },
-      });
+      workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
     // The caret may have moved since the last jump: read the live line from
@@ -103,50 +75,21 @@ export function useSynctex(deps: UseSynctexDeps) {
     // arriving without moving is noise, not navigation — stay silent.
     if (!shouldTurnPage(target, pageNumberRef.current)) return;
     setPageNumber(target);
-    emit({
-      scope: 'preview',
-      kind: 'info',
-      actor: 'user',
-      message: `forward SyncTeX → page ${target}`,
-      event: { action: 'synctex.forward', page: target },
-    });
   }
 
   async function handleInverseSync(page: number, x: number, y: number) {
     if (!pdfUrl) return;
     if (!syncAvailable(pdfUrl, compilePhase === 'compiling')) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'synctex_no_match: disabled during compile',
-        event: { action: 'synctex.no-match', direction: 'inverse', compiling: true },
-      });
+      workspace.setStatus('SyncTeX is unavailable while compiling');
       return;
     }
     if (!source) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: output is outside the project',
-        event: { action: 'synctex.outside', direction: 'inverse' },
-      });
+      workspace.setStatus('SyncTeX: output is outside the project');
       return;
     }
     const result = await inverse_sync(source.rootId, source.mainRel, page, x, y);
     if (!result.ok) {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: `SyncTeX query failed (${(result.error ?? '').slice(0, 200)})`,
-        event: {
-          action: 'synctex.failed',
-          direction: 'inverse',
-          error: (result.error ?? '').slice(0, 200),
-        },
-      });
+      workspace.setStatus(`SyncTeX query failed (${errorText(result.error)})`);
       return;
     }
     const { line } = result;
@@ -166,21 +109,8 @@ export function useSynctex(deps: UseSynctexDeps) {
       }
       setCurrentLine(line);
       setSynctexFlash((f) => f + 1);
-      emit({
-        scope: 'preview',
-        kind: 'success',
-        actor: 'user',
-        message: `synctex inverse → ${path}:${line}`,
-        event: { action: 'synctex.inverse', path, line },
-      });
     } else {
-      emit({
-        scope: 'preview',
-        kind: 'warn',
-        actor: 'user',
-        message: 'SyncTeX: no match at this position (synctex_no_match)',
-        event: { action: 'synctex.no-match', direction: 'inverse', compiling: false },
-      });
+      workspace.setStatus('SyncTeX: no match at this position');
     }
   }
 
@@ -191,13 +121,6 @@ export function useSynctex(deps: UseSynctexDeps) {
     void forwardPage(file, line).then((target) => {
       if (!shouldTurnPage(target, pageNumberRef.current)) return;
       setPageNumber(target);
-      emit({
-        scope: 'preview',
-        kind: 'info',
-        actor: 'user',
-        message: `forward SyncTeX → page ${target}`,
-        event: { action: 'synctex.forward', page: target },
-      });
     });
   };
 

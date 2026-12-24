@@ -11,7 +11,6 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { getPdfJs, openPdfSource } from '../lib/pdfjs';
 import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/pdf';
-import { emit } from '../lib/events';
 import type { PreviewSource } from '../lib/preview-bus';
 import { clampPage } from '../lib/previewNav';
 import { JUMP_LOCK_MS } from './useSyncLock';
@@ -183,19 +182,10 @@ export function usePdfDocument({
           pdf = docRef.current.pdf;
         } else {
           setPhase('reading...');
-          const t0 = Date.now();
           await yieldUi();
           setPhase('loading...');
           pdf = await openPdfSource(pdfUrl, source);
           if (cancelled) return;
-          const ms = Date.now() - t0;
-          emit({
-            scope: 'preview',
-            kind: 'progress',
-            actor: 'system',
-            message: `pdf loaded ${pdf.numPages} pages in ${ms}ms`,
-            event: { action: 'preview.pdf-load', pages: pdf.numPages, ms },
-          });
           docRef.current = { key, pdf };
         }
         if (cancelled) return;

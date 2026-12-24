@@ -6,7 +6,6 @@
 
 import { useCallback, useState } from 'react';
 import { openArticle } from '../lib/article.tauri';
-import { emit } from '../lib/events';
 import type { ArticleAnchor } from '../lib/generated/api';
 import { workspace } from '../lib/workspace';
 
@@ -38,24 +37,10 @@ export function useArticle(projectId: string | null) {
       if (left()) return;
       setSrc(view.src);
       setAnchors(view.anchors);
-      emit({
-        scope: 'preview',
-        kind: 'success',
-        actor: 'user',
-        message: `article loaded (${view.anchors.length} sections)`,
-        event: { action: 'article.load', anchors: view.anchors.length },
-      });
     } catch (e) {
       if (left()) return;
       const failure = String(e);
       setError(failure);
-      emit({
-        scope: 'preview',
-        kind: 'error',
-        actor: 'user',
-        message: `article failed to load (${failure.slice(0, 120)})`,
-        event: { action: 'article.load-failed', error: failure.slice(0, 200) },
-      });
     } finally {
       setLoading(false);
     }

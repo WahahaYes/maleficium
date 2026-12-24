@@ -5,7 +5,6 @@
 // Where a document's bytes come from (a URL vs a compiled main file) lives here.
 import 'pdfjs-dist/web/pdf_viewer.css';
 import { outputPdfBytes } from './compile';
-import { emit } from './events';
 import type { PreviewSource } from './preview-bus';
 import type {
   PDFDocumentProxy,
@@ -29,7 +28,7 @@ let inflight: Promise<PdfJsHandle> | null = null;
 
 // A module-worker load failure arrives as a bare 'error' Event with no
 // 'ready' ever following, so an open would hang: arm a per-worker
-// rejection every open races, reported once on the bus.
+// rejection every open races.
 async function loadPdfJs(): Promise<PdfJsHandle> {
   const pdfJs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJsModule;
   const worker = new Worker(new URL('pdfjs-dist/legacy/build/pdf.worker.mjs', import.meta.url), {
@@ -50,13 +49,6 @@ async function loadPdfJs(): Promise<PdfJsHandle> {
       const detail = typeof message === 'string' && message ? message : 'pdf worker failed to load';
       if (cached?.workerFailed === workerFailed) cached = null;
       worker.terminate();
-      emit({
-        scope: 'preview',
-        kind: 'error',
-        actor: 'system',
-        message: `pdf worker failed to load: ${detail}`.slice(0, 200),
-        event: { action: 'preview.load-failed', error: detail.slice(0, 200) },
-      });
       failWorker(new Error(`pdf worker failed to load: ${detail}`));
     },
     { once: true },

@@ -6,7 +6,6 @@ import {
   articleAvailable,
   articleModeMessage,
   articleScrollMessage,
-  articleWidgetState,
   articleZoomLabel,
   clampArticleZoom,
   resolveArticleMode,
@@ -19,39 +18,6 @@ import {
 describe('article sandbox', () => {
   it('gives the article no origin and no way to move the window', () => {
     expect(ARTICLE_SANDBOX).not.toMatch(/allow-(same-origin|top-navigation)/);
-  });
-});
-
-describe('figure state gate', () => {
-  const frame = { __frame: true };
-  const good = (state: unknown = 'ready') => ({
-    mfw: 1,
-    type: 'article-widget',
-    widgetId: 'fig-mesh',
-    state,
-  });
-  it.each(['ready', 'poster-only'])('reads the %s state from the frame at origin null', (state) => {
-    expect(articleWidgetState(good(state), 'null', frame, frame)).toEqual({
-      widgetId: 'fig-mesh',
-      state,
-    });
-  });
-  it.each([
-    ['foreign source', [good(), 'null', { __other: true }, frame]],
-    ['no source', [good(), 'null', null, frame]],
-    ['non-null origin', [good(), 'https://x.example', frame, frame]],
-    ['empty origin', [good(), '', frame, frame]],
-    ['wrong marker', [{ ...good(), mfw: 2 }, 'null', frame, frame]],
-    ['wrong type', [{ ...good(), type: 'ready' }, 'null', frame, frame]],
-    ['unknown state', [good('loading'), 'null', frame, frame]],
-    ['non-string state', [good(1), 'null', frame, frame]],
-    ['empty widget', [{ ...good(), widgetId: '' }, 'null', frame, frame]],
-    ['long widget', [{ ...good(), widgetId: 'w'.repeat(64) }, 'null', frame, frame]],
-    ['null body', [null, 'null', frame, frame]],
-    ['string body', ['article-widget', 'null', frame, frame]],
-  ])('drops the hostile message: %s', (_label, args) => {
-    const [data, origin, source, expected] = args as [unknown, string, unknown, unknown];
-    expect(articleWidgetState(data, origin, source, expected)).toBeNull();
   });
 });
 

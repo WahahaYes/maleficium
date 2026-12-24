@@ -14,8 +14,6 @@
 // frame only reports where each figure settled, which the app logs; every
 // other frame message is dropped.
 
-import type { ArticleWidgetState } from './generated/events';
-
 /** One editor section that can own the caret, with its buffer line. */
 export interface SectionLine {
   line: number;
@@ -102,31 +100,6 @@ export function shouldRefreshArticle(
  */
 export const ARTICLE_SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-forms allow-modals allow-pointer-lock';
-
-const WIDGET_STATES: readonly ArticleWidgetState[] = ['ready', 'poster-only'];
-
-/**
- * A figure state the article frame reports, `{ mfw: 1, type:
- * 'article-widget', widgetId, state }`, from the frame itself (it is
- * opaque-origin, so its messages arrive with origin "null"); null for
- * anything else. The app only logs it.
- */
-export function articleWidgetState(
-  data: unknown,
-  origin: string,
-  source: unknown,
-  frame: unknown,
-): { widgetId: string; state: ArticleWidgetState } | null {
-  if (source == null || source !== frame || origin !== 'null') return null;
-  if (typeof data !== 'object' || data === null) return null;
-  const d = data as Record<string, unknown>;
-  const id = d['widgetId'];
-  const state = d['state'];
-  if (d['mfw'] !== 1 || d['type'] !== 'article-widget') return null;
-  if (typeof id !== 'string' || id.length === 0 || id.length > 63) return null;
-  if (!WIDGET_STATES.includes(state as ArticleWidgetState)) return null;
-  return { widgetId: id, state: state as ArticleWidgetState };
-}
 
 /**
  * Whether the Article tab can show anything: bytes loaded, and no compile

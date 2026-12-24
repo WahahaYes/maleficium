@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { anchorForLine, shouldRefreshArticle } from '../lib/article';
-import { emit } from '../lib/events';
 import type { PreviewSource } from '../lib/preview-bus';
 import { useArticle } from './useArticle';
 
@@ -47,15 +46,5 @@ export function useArticleSync({
     () => anchorForLine(currentLine, sections, anchors),
     [currentLine, sections, anchors],
   );
-  const onSync = useCallback((anchor: string) => {
-    emit({
-      scope: 'preview',
-      kind: 'info',
-      actor: 'user',
-      message: `article sync → ${anchor}`,
-      event: { action: 'article.sync', anchor },
-    });
-  }, []);
-
-  return { article, loadNow, anchor, onSync };
+  return { article, loadNow, anchor };
 }
