@@ -89,6 +89,22 @@ fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     Ok(inside(&p.root, parent)?.join(name))
 }
 
+/// [`resolve_entry`], with the name the entry has on disk: `candidate` may spell
+/// it in another letter case or as a Windows short name. A name the folder lists
+/// stays as it is, and so does a link's: canonicalizing would follow it.
+fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
+    let entry = resolve_entry(p, candidate)?;
+    let (folder, name) = (entry.parent(), entry.file_name());
+    let listed = folder
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .is_some_and(|mut names| names.any(|e| e.is_ok_and(|e| Some(&*e.file_name()) == name)));
+    if listed || entry.is_symlink() {
+        return Ok(entry);
+    }
+    let own = dunce::canonicalize(&entry).ok();
+    Ok(own.filter(|own| own.parent() == folder).unwrap_or(entry))
+}
+
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
 pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
@@ -280,7 +296,7 @@ pub fn trash_file(
     rel: &Utf8UnixPath,
     confirm: Option<&Utf8UnixPath>,
 ) -> Result<String, String> {
-    let abs = resolve_entry(p, rel.as_str())?;
+    let abs = resolve_own_entry(p, rel.as_str())?;
     if confirm != Some(rel) {
         return Err(format!(
             "confirm needed: call again with confirm set to {rel}"
@@ -603,7 +619,7 @@ pub fn rename_path(
     old_rel: &Utf8UnixPath,
     new_rel: &Utf8UnixPath,
 ) -> Result<(), String> {
-    let from = resolve_entry(p, old_rel.as_str())?;
+    let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
@@ -753,11 +769,18 @@ mod tests {
         assert_eq!(PathBuf::from(back), dir.join(rel));
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(p, own, &token).is_err(), "restored once");
-        // Another spelling of the path is the same file.
-        let spelled = path("./a__b//my__notes.tex");
-        let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
-        undo_trash(p, own, &token).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        // Another spelling of the path is the same file, which comes back under
+        // its own name.
+        let mut spelled = vec!["./a__b//my__notes.tex"];
+        if cfg!(any(windows, target_os = "macos")) {
+            spelled.push("a__b/MY__Notes.TEX");
+        }
+        for spelled in spelled.into_iter().map(path) {
+            let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
+            let back = undo_trash(p, own, &token).unwrap();
+            assert_eq!(PathBuf::from(back), dir.join(rel));
+            assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        }
         // A file made there since the delete is not replaced, and the deleted
         // one stays in the trash until its place is free.
         let token = trash_file(p, own, path(rel), Some(path(rel))).unwrap();

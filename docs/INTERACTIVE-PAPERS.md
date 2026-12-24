@@ -264,7 +264,7 @@ The reader has light and dark modes. To restyle it, name a stylesheet in your so
 }
 ```
 
-It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. `@import`, remote URLs and `</` are refused with a warning.
+It applies after the reader's own rules. Set the `--m-*` variables for both modes. The stylesheet, and the fonts and images its `url()`s name, may be outside the project; they are inlined so the page works offline. The path may hold spaces and accents, but no quotes and none of `|`, `\`, `{`, `}`, `#`, `$`, `%`, `&`, `^` and `~`. `@import`, remote URLs and `</` are refused with a warning.
 
 The colours, fonts, `--m-size-base` and `--m-radius` also reach every widget. A widget gets [the page's colours and fonts](#colours-and-fonts) with the values they have when it loads and when the mode changes, those from `@media` included. Nothing reports a misspelt variable name or a value CSS cannot use. Other rules style the page only. The PDF does not change.
 
