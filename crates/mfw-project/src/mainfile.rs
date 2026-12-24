@@ -5,9 +5,9 @@
 //! file"; only an unknown root is an error.
 //!
 //! An association is the main file the author chose, kept with the project in
-//! `roots.json` and never as an in-project file. Joined paths are cleaned
-//! lexically, so `sub/../main.tex` resolves to `main.tex` instead of travelling
-//! with its `..`.
+//! `roots.json` and never as an in-project file. A main file that is there has
+//! its canonical path, the one its compiles are named by: a link's target, in
+//! the letter case the disk has.
 
 use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -66,6 +66,14 @@ fn clean(path: &Path) -> PathBuf {
     } else {
         out
     }
+}
+
+/// The path of the main file named by `path`: canonical when it is there in
+/// `root`, else cleaned lexically.
+fn own_path(root: &Path, path: &Path) -> String {
+    let path = clean(path);
+    let own = crate::fs::inside(root, &path).unwrap_or(path);
+    own.to_string_lossy().into_owned()
 }
 
 fn parse_magic_comment(content: &str) -> Option<String> {
@@ -150,9 +158,8 @@ pub fn given_or_resolved(
 fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) -> MainResolution {
     // 1) explicit association
     if let Some(rel) = assoc_rel.filter(|r| !r.trim().is_empty()) {
-        let joined = clean(&root.join(rel));
         return MainResolution {
-            main: Some(joined.to_string_lossy().to_string()),
+            main: Some(own_path(root, &root.join(rel))),
             source: MainSource::Config,
             candidates: Vec::new(),
         };
@@ -169,13 +176,8 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| root.to_path_buf());
-        let resolved = if Path::new(&magic).is_absolute() {
-            clean(Path::new(&magic))
-        } else {
-            clean(&base.join(&magic))
-        };
         return MainResolution {
-            main: Some(resolved.to_string_lossy().to_string()),
+            main: Some(own_path(root, &base.join(&magic))),
             source: MainSource::Magic,
             candidates: Vec::new(),
         };
@@ -384,5 +386,13 @@ mod tests {
         assert!(set_association(p, Utf8UnixPath::new("  ")).is_err());
         set_association(p, Utf8UnixPath::new("ch/set.tex")).unwrap();
         assert_eq!(main_rel(p).unwrap(), "ch/set.tex");
+        // One that is a link is the file it leads to.
+        #[cfg(unix)]
+        {
+            std::fs::write(root.join("paper/real.tex"), MAIN).unwrap();
+            std::os::unix::fs::symlink("paper/real.tex", root.join("link.tex")).unwrap();
+            set_association(p, Utf8UnixPath::new("link.tex")).unwrap();
+            assert_eq!(main_rel(p).unwrap(), "paper/real.tex");
+        }
     }
 }

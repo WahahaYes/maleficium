@@ -730,10 +730,11 @@ fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, St
 }
 
 fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
-    mainfile::set_association(&cx.project(p.root_id)?, &p.rel)?;
+    let project = &cx.project(p.root_id)?;
+    mainfile::set_association(project, &p.rel)?;
     cx.bus().publish(&SessionEvent::MainChanged {
         root: p.root_id,
-        main: p.rel.into(),
+        main: mainfile::main_rel(project).unwrap_or_else(|| p.rel.into()),
     });
     Ok(())
 }
