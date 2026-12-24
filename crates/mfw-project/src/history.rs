@@ -410,6 +410,17 @@ impl Store {
         }
     }
 
+    /// Makes sure history holds each file's `current`, as [`Store::keep`] does,
+    /// in one write of the index.
+    fn keep_all<'a>(&self, files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let mut index = self.read_index()?;
+        for (rel, current) in files {
+            self.add(&mut index, rel, current, None)?;
+        }
+        self.commit(index)
+    }
+
     /// Snapshot the prior content of every file a replace will change, as one
     /// batch. Refuses the whole batch when any file cannot be snapshotted.
     fn record_batch(&self, files: &[(String, Vec<u8>)]) -> Result<String, String> {
@@ -524,6 +535,18 @@ pub fn get(p: &Project, rel: &Utf8UnixPath, rev: &str) -> Result<Vec<u8>, String
     bytes.ok_or_else(|| UNAVAILABLE.to_string())
 }
 
+/// What the file `rel` holds, for a restore to replace: refused when history
+/// could not keep it.
+fn replaceable(p: &Project, rel: &Utf8UnixPath) -> Result<Option<Vec<u8>>, String> {
+    let abs = crate::fs::resolve_write(p, rel.as_str())?;
+    let current = crate::fs::read_there(&abs)
+        .map_err(|e| format!("cannot read what the restore would replace: {e}"))?;
+    if let Some(current) = &current {
+        check_keepable(rel.as_str(), current.len())?;
+    }
+    Ok(current)
+}
+
 /// Write a revision back to its file, snapshotting what is on disk first so the
 /// restore is itself undoable: refused when history cannot keep that. Returns
 /// the restored bytes.
@@ -534,10 +557,8 @@ pub fn restore(
     rev: &str,
 ) -> Result<Vec<u8>, String> {
     let store = Store::of(p);
-    let abs = crate::fs::resolve_write(p, rel.as_str())?;
     let bytes = store.get(rel.as_str(), rev).ok_or(UNAVAILABLE)?;
-    let current = crate::fs::read_there(&abs)
-        .map_err(|e| format!("cannot read what the restore would replace: {e}"))?;
+    let current = replaceable(p, rel)?;
     if let Some(current) = &current {
         store.keep(rel.as_str(), current).map_err(not_kept)?;
     }
@@ -547,14 +568,16 @@ pub fn restore(
 
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
-/// file that cannot be put back is left as it is and named in `skipped`.
+/// file that cannot be put back is left as it is and named in `skipped`. History
+/// holds what every file has before the first is written.
 pub(crate) fn restore_batch(
     p: &Project,
     own: &OwnWrites,
     batch: &str,
     keep_open: &[Utf8UnixPathBuf],
 ) -> Result<ReplaceUndone, String> {
-    let files = Store::of(p).batch_files(batch);
+    let store = Store::of(p);
+    let files = store.batch_files(batch);
     if files.is_empty() {
         return Err(format!("unknown replace batch: {}", batch));
     }
@@ -563,20 +586,28 @@ pub(crate) fn restore_batch(
         edits: Vec::new(),
         skipped: Vec::new(),
     };
+    let mut back = Vec::new();
     for f in files {
         let open = keep_open.contains(&f.rel);
-        let prior = if open {
-            get(p, &f.rel, &f.rev)
-        } else {
-            restore(p, own, &f.rel, &f.rev)
-        };
-        match prior {
+        let read = get(p, &f.rel, &f.rev).and_then(|prior| {
+            let current = if open { None } else { replaceable(p, &f.rel)? };
+            Ok((prior, current))
+        });
+        match read {
             Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
-            Ok(bytes) if open => done.edits.push(BufferEdit {
-                text: String::from_utf8_lossy(&bytes).into_owned(),
+            Ok((prior, _)) if open => done.edits.push(BufferEdit {
+                text: String::from_utf8_lossy(&prior).into_owned(),
                 rel: f.rel,
             }),
-            Ok(_) => done.restored.push(f),
+            Ok((prior, current)) => back.push((f, prior, current)),
+        }
+    }
+    let replaced = back.iter();
+    store.keep_all(replaced.filter_map(|(f, _, now)| Some((f.rel.as_str(), now.as_deref()?))))?;
+    for (f, prior, current) in back {
+        match crate::fs::write_over(p, own, f.rel.as_str(), current.as_deref(), &prior, true) {
+            Err(reason) => done.skipped.push(ReplaceSkipped { rel: f.rel, reason }),
+            Ok(()) => done.restored.push(f),
         }
     }
     Ok(done)
