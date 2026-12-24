@@ -170,7 +170,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       });
       return;
     }
-    // The previous project's files close first (the dirty one is saved);
+    // The previous project's files close first (unsaved text is saved);
     // one that cannot be saved stays open and the switch is called off.
     if (!(await closeAll())) {
       const msg = 'open cancelled: an open file could not be saved';
