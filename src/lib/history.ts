@@ -5,9 +5,6 @@
 // reaches it over IPC. The project dir never holds history.
 
 import type { FileRevisions } from './generated/api';
-import type { RecordOutcome, RetentionInfo, Revision } from './generated/events';
-
-export type { RecordOutcome, RetentionInfo, Revision };
 
 export interface HistoryStore {
   /** A file's revisions, newest first (none when history is unreadable), and

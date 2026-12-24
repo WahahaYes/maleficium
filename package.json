@@ -25,7 +25,7 @@
     "tauri": "tauri",
     "test": "vitest run",
     "check": "tsc --noEmit --skipLibCheck && eslint . && prettier --check . && vitest run && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --no-fail-fast",
-    "test:paths": "vitest run src/lib/paths src/lib/fs-provider src/lib/recentProjects src/lib/preview-bus src/lib/eventlog src/lib/compile src/lib/structure",
+    "test:paths": "vitest run src/lib/paths src/lib/fs-provider src/lib/recentProjects src/lib/preview-bus src/lib/compile src/lib/structure",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

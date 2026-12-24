@@ -2,7 +2,7 @@
 // row formatting. Pure functions, no fs and no React, so the surface's
 // wording and its honesty about caps are pinned headlessly.
 
-import type { Revision, RetentionInfo } from './history';
+import type { Revision, RetentionInfo } from './generated/api';
 
 /** Shown verbatim whenever revisions cannot be listed. Never an error. */
 export const HISTORY_UNAVAILABLE = 'History unavailable';
