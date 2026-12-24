@@ -156,6 +156,7 @@ export default function App({
     progress,
     autoCompile,
     setAutoCompile,
+    compileAfterSave,
     warmCompile,
     handleCompileFile,
     precheck,
@@ -165,7 +166,7 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, setLogCollapsed });
-  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision });
+  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision, compileAfterSave });
   const previewDoc = usePreviewDoc(projectId, built, mainDoc);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =

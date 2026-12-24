@@ -11,8 +11,11 @@ import { useWorkspace } from './useWorkspace';
 // Returns the manual save.
 export function useSaveFile({
   noteSavedRevision,
+  compileAfterSave,
 }: {
   noteSavedRevision: (path: string, outcome: RecordOutcome) => Promise<void>;
+  /** Told of each save that changed the file: one that wrote what was on disk has nothing to build. */
+  compileAfterSave: (path: string) => void;
 }) {
   const fileName = useWorkspace((s) => s.active?.path ?? null);
   const buffers = useWorkspace((s) => s.buffers);
@@ -43,19 +46,7 @@ export function useSaveFile({
       workspace.markSaved(fileName);
       await noteSavedRevision(fileName, outcome);
       workspace.setStatus('saved ' + fileName);
-      emit({
-        scope: 'fs',
-        kind: 'success',
-        actor: 'user',
-        message: 'saved ' + fileName,
-        event: {
-          action: 'file.save',
-          path: fileName,
-          chars: text.length,
-          mode: 'manual',
-          changed: changesDisk(cur, text),
-        },
-      });
+      if (changesDisk(cur, text)) compileAfterSave(fileName);
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:
       // the buffer stays dirty, and the user is told instead of nothing happening.
@@ -73,7 +64,7 @@ export function useSaveFile({
         },
       });
     }
-  }, [noteSavedRevision]);
+  }, [noteSavedRevision, compileAfterSave]);
 
   useEffect(() => {
     if (!fileName) return;
@@ -84,19 +75,7 @@ export function useSaveFile({
           .then(async (outcome) => {
             workspace.markSaved(fileName);
             await noteSavedRevision(fileName, outcome);
-            emit({
-              scope: 'fs',
-              kind: 'info',
-              actor: 'system',
-              message: 'autosaved ' + fileName,
-              event: {
-                action: 'file.save',
-                path: fileName,
-                chars: cur.value.length,
-                mode: 'auto',
-                changed: changesDisk(cur, cur.value),
-              },
-            });
+            if (changesDisk(cur, cur.value)) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
           .catch((e) => {
@@ -117,7 +96,7 @@ export function useSaveFile({
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [tex, fileName, buffers, noteSavedRevision]);
+  }, [tex, fileName, buffers, noteSavedRevision, compileAfterSave]);
 
   return save;
 }

@@ -8,14 +8,17 @@ vi.mock('@tauri-apps/api/core', () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
+vi.mock('../lib/autoCompile', async (load) => {
+  const real = await load<typeof import('../lib/autoCompile')>();
+  return { ...real, stepAuto: vi.fn(real.stepAuto) };
+});
 vi.mock('./useWorkspace', () => ({
   useWorkspace: (select: (s: WorkspaceState) => unknown) => select(workspace.get()),
 }));
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useCompile } from './useCompile';
-import { INITIAL_AUTO, stepAuto } from '../lib/autoCompile';
-import { transport } from '../lib/event-transport';
+import { stepAuto } from '../lib/autoCompile';
 import type { Request, SessionEvent } from '../lib/generated/api';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
@@ -34,6 +37,9 @@ vi.mocked(invoke).mockImplementation(async (command, args) => {
   const job = `j${started.length}`;
   return { op, result: { job, mainRel: 'main.tex', joined: false, prechecks: [], unsaved: [] } };
 });
+
+/** The hook's auto-compile scheduler as its last input left it. */
+const auto = () => vi.mocked(stepAuto).mock.results.slice(-1)[0].value.state;
 
 const settle = () => new Promise((done) => setTimeout(done, 5));
 
@@ -69,11 +75,6 @@ it.each([
 ])('%s', async (_, opens, compiled) => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   started = [];
-  let auto = INITIAL_AUTO;
-  const offBus = transport().subscribe(({ event: { action } }) => {
-    if (action === 'compile.start') auto = stepAuto(auto, { kind: 'start' }).state;
-    if (action === 'compile.finish') auto = stepAuto(auto, { kind: 'finish', at: 0 }).state;
-  });
   let hook!: ReturnType<typeof useCompile>;
   const Host = () => {
     hook = useCompile({ mainFile: null, setLogCollapsed: () => {} });
@@ -90,11 +91,10 @@ it.each([
   void hook.warmCompile(`/a/main.tex`, { rootId: 'a', path: '/a' }, true);
   await settle();
   // A save while the engine runs waits for its end, and for one compile only.
-  auto = stepAuto(auto, { kind: 'save', at: 0 }).state;
-  expect(auto).toMatchObject({ running: true, queued: true });
+  hook.compileAfterSave('/a/main.tex');
+  expect(auto()).toMatchObject({ running: true, queued: true });
   for (let n = 1; n <= compiled.length; n++) await end();
   expect(started).toEqual(compiled);
-  expect(auto.running).toBe(false);
-  expect(auto.dueAt !== null).toBe(compiled.length === 1);
-  offBus();
+  expect(auto().running).toBe(false);
+  expect(auto().dueAt !== null).toBe(compiled.length === 1);
 });
