@@ -132,7 +132,7 @@ check("diagnostics after a clean compile", out["ok"] and out["diagnostics"]["com
 time.sleep(1.1)
 drv.compile("main.tex")
 st2 = drv.call("paper", "output", mainRel="main.tex").get("stamp")
-check("an MCP recompile moves the output stamp (what the app polls)", bool(st2) and st2 != st1, f"{st1} -> {st2}")
+check("an MCP recompile moves the output stamp", bool(st2) and st2 != st1, f"{st1} -> {st2}")
 pdf = sc.get("pdfPath") or ""
 check("pdf outside project", pdf and not pdf.startswith(ROOT), pdf)
 check("pdf exists", bool(pdf) and os.path.exists(pdf), pdf)
