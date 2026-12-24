@@ -4,7 +4,7 @@
 #            messages, hardcoded versions
 #   rust     fmt, clippy, the fake engine, cargo test (default members: no
 #            app, no engine), clippy for Windows
-#   native   cargo test -p mfw-project -p mfw-papers -p maleficium-core and
+#   native   cargo test -p mfw-project -p mfw-papers -p mfw-service and
 #            the path vitest files on Windows and macOS; no system
 #            libraries, no engine
 #   web      vitest
@@ -81,7 +81,7 @@ jobs:
               - '.github/actions/**'
             # What can differ by platform in the packages: the app and engine
             # builds, packaging, the install smoke and the toolchain pins (the
-            # native job covers core and the TS path layer on every PR).
+            # native job covers mfw-service and the TS path layer on every PR).
             platform:
               - 'crates/**'
               - 'src-tauri/**'
@@ -286,7 +286,7 @@ jobs:
         run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
   # What can differ by OS without the app or the engine: mfw-project's process
-  # and file code, the paths of mfw-papers and core, and the TS path layer. The
+  # and file code, the paths of mfw-papers and mfw-service, and the TS path layer. The
   # steps are make test-native's (Windows runners have no make). Only the app's
   # Rust toolchain and npm.
   native:
@@ -314,7 +314,7 @@ jobs:
       - name: Fake engine
         run: cargo build -p mfw-project --bin fake-engine
       - name: Rust tests
-        run: cargo test -p mfw-project -p mfw-papers -p maleficium-core
+        run: cargo test -p mfw-project -p mfw-papers -p mfw-service
       - name: Path tests (vitest)
         if: ${{ !cancelled() }}
         run: npm run test:paths
@@ -412,7 +412,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Core and the CLI link no system libraries.
+      # The service and the CLI link no system libraries.
       - uses: ./.github/actions/setup
         with:
           with-system-deps: 'false'
@@ -472,7 +472,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Core and the CLI link no system libraries. The engine is fetched after
+      # The service and the CLI link no system libraries. The engine is fetched after
       # setup; ci-e2e.sh passes it to the suites as MFW_ENGINE.
       - uses: ./.github/actions/setup
         with:
