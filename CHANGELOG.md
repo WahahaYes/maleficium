@@ -33,6 +33,7 @@
 - **A folder export that cannot replace an earlier one leaves it whole.** A file open in it is one reason. Once the new export is in place, a warning names what is left of the earlier one when that cannot be deleted.
 - **A deleted or renamed file keeps its own name.** Deleting one by another letter case or a Windows short name, then undoing, brings it back under the name it had.
 - **Undoing a large replace is fast.** The history keeps what the undo replaces in one step, before it writes any file.
+- **An error in a file whose name has spaces points at that file.** It was reported for the last word of the name.
 - **`mailto:` links work in the exported page.**
 - **`\graphicspath` works from any file.** An exported paper's figures resolve through the `\graphicspath` in force at the end of the document, an included file's as much as the main file's.
 - **An exported article without a title shows no heading.** It no longer gets the main file's name as a heading; the name is still the page's title, with a warning.
