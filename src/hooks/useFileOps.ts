@@ -1,7 +1,7 @@
 // useFileOps.ts — create, rename, reload, delete, clean, and undo-delete.
 //
 // Deletes go to the app-local trash and stay undoable; nothing is removed
-// in place. Core marks every mutation as an own write, so the project
+// in place. The service marks every mutation as an own write, so the project
 // watcher never echoes one back as an external change.
 
 import { emit, emitFailure } from '../lib/events';

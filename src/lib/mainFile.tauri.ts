@@ -1,6 +1,6 @@
-// mainFile.tauri.ts — desktop main-file resolution over the core operation
+// mainFile.tauri.ts — desktop main-file resolution over the operation
 // contract. Resolution order, the association store, and `..`
-// canonicalization live in core; this layer only shapes paths.
+// canonicalization live in the service; this layer only shapes paths.
 
 import { request } from './service.tauri';
 import type { MainSource } from './generated/api';
@@ -28,7 +28,7 @@ export async function resolveMainFileTauri(
 }
 
 /**
- * Persist explicit user association to the core store, keyed by the grant's
+ * Persist explicit user association to the service's store, keyed by the grant's
  * `rootId`. Takes the project root + the file's path (absolute or rel);
  * stores rel.
  */

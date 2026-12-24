@@ -1,5 +1,5 @@
 // project-index.ts — the project index seam: every file of the open project,
-// its text, and its symbols, held by the Rust core.
+// its text, and its symbols, held by the service.
 //
 // The app builds it on open, reports watcher batches, and lays unsaved
 // buffers over it, so search and navigation read what the user sees.

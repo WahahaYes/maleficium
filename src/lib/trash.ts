@@ -1,6 +1,6 @@
-// trash.ts — project file deletes to the core trash + undo.
+// trash.ts — project file deletes to the service's trash + undo.
 //
-// The trash home, entry naming, and the copy fallback all live in core
+// The trash home, entry naming, and the copy fallback all live in the service
 // (shared with the MCP server); this module keeps the app-local undo stack
 // of trash tokens.
 

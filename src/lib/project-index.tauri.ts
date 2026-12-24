@@ -1,5 +1,5 @@
 // project-index.tauri.ts — desktop implementation of the project index seam:
-// the Rust core over the operation contract.
+// the service over the operation contract.
 
 import { request } from './service.tauri';
 import type { ProjectIndexProvider } from './project-index';

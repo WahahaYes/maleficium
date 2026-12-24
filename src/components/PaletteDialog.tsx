@@ -1,7 +1,7 @@
 // PaletteDialog.tsx — the file finder and command palette, one box.
 //
 // Typing finds project files by fuzzy name; a leading `>` lists commands
-// from the menus instead. Both rank with the core's fuzzy scorer. Arrow
+// from the menus instead. Both rank with the service's fuzzy scorer. Arrow
 // keys move, Enter runs, Escape closes.
 
 import { useEffect, useRef, useState } from 'react';

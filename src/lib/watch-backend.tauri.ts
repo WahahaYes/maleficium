@@ -1,7 +1,7 @@
 // watch-backend.tauri.ts — desktop implementation of the watch seam: the
-// core watcher over the operation contract.
+// service's watcher over the operation contract.
 //
-// Core owns the watcher thread (it feeds the index and filters our own
+// The service owns the watcher thread (it feeds the index and filters our own
 // writes there); this backend only drains its event queue on a timer and
 // reports root-relative paths as absolute ones. Polling keeps the adapter
 // stateless: no listener to leak when effects re-run under StrictMode.

@@ -1,6 +1,6 @@
 // fs-provider.tauri.ts — desktop implementation of the filesystem seam.
 //
-// Project files go to the core file service (one confinement implementation
+// Project files go to the service (one confinement implementation
 // for every adapter); only paths outside any granted root (app data, temp,
 // dialog destinations) reach plugin-fs.
 

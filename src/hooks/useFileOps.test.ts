@@ -100,7 +100,7 @@ beforeEach(() => {
 });
 
 describe('useFileOps delete → undo', () => {
-  it('deletes through core, then restores it', async () => {
+  it('deletes through the service, then restores it', async () => {
     vi.mocked(invoke)
       .mockResolvedValueOnce({ op: 'fileTrash', result: { token: 'fig.tex__fig.tex__7' } })
       .mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/p/fig.tex' });

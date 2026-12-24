@@ -1,7 +1,7 @@
 // history.ts — the revision-history seam: app-local snapshots of project files.
 //
 // Revisions are keyed by (projectId, relPath) and addressed by opaque ids.
-// The store is the Rust core (shared with the MCP server); the desktop impl
+// The store is the service (shared with the MCP server); the desktop impl
 // reaches it over IPC. The project dir never holds history.
 
 import type { FileRevisions } from './generated/api';

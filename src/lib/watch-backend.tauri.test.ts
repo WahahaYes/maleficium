@@ -19,8 +19,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('core watch backend', () => {
-  it('starts the core watch and polls it on a timer', async () => {
+describe('watch backend', () => {
+  it('starts the watch and polls it on a timer', async () => {
     respond('watchStart', null);
     const seen: unknown[] = [];
     const unwatch = await desktopWatch.watch('/p', (c) => seen.push(c));

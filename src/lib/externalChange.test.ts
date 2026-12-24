@@ -55,8 +55,8 @@ describe('disk tracking', () => {
   });
 });
 
-describe('core save', () => {
-  it('refuses to save over an unresolved disk change without calling core', async () => {
+describe('saving through the service', () => {
+  it('refuses to save over an unresolved disk change without calling the service', async () => {
     holdWrites('/p/a.tex', true);
     expect(writesHeld('/p/a.tex')).toBe(true);
     await expect(saveTex('/p/a.tex', 'mine')).rejects.toThrow(/changed on disk/);
@@ -82,7 +82,7 @@ describe('core save', () => {
     expect(outcome).toMatchObject({ stored: true, rev: 'r1' });
   });
 
-  it('surfaces a core conflict refusal', async () => {
+  it('surfaces a conflict refusal', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('changed on disk: reload or keep your edits first');
     await expect(saveTex('/p/c.tex', 'mine', 'synced')).rejects.toThrow(/changed on disk/);
   });

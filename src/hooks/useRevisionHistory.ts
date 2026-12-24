@@ -50,7 +50,7 @@ export function useRevisionHistory() {
     },
     [history, projectId],
   );
-  /** Note a core-recorded save: refresh the count and log the revision event. */
+  /** Note a service-recorded save: refresh the count and log the revision event. */
   const noteSavedRevision = useCallback(
     async (path: string, outcome: RecordOutcome) => {
       const rel = relInProject(path);

@@ -11,7 +11,7 @@ beforeEach(() => {
 });
 
 describe('moveToTrash', () => {
-  it('trashes through core and records its token for undo', async () => {
+  it('trashes through the service and records its token for undo', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'fileTrash',
       result: { token: 'a.tex__sub__a.tex__123' },
@@ -32,7 +32,7 @@ describe('moveToTrash', () => {
     ]);
   });
 
-  it('refuses a path outside the project root without calling core', async () => {
+  it('refuses a path outside the project root without calling the service', async () => {
     const history = new FileHistory();
     const result = await moveToTrash(history, '1a2b3c4d', '/root', '/other/a.tex');
 
@@ -41,7 +41,7 @@ describe('moveToTrash', () => {
     expect(history.size).toBe(0);
   });
 
-  it('reports a core refusal without throwing', async () => {
+  it('reports a refusal without throwing', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('not a file: missing.tex');
 
     const history = new FileHistory();
@@ -59,7 +59,7 @@ describe('undoTrash', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('restores through core and drops the entry', async () => {
+  it('restores through the service and drops the entry', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'fileUndoTrash', result: '/root/main.tex' });
 
     const history = new FileHistory();
@@ -76,7 +76,7 @@ describe('undoTrash', () => {
     expect(history.size).toBe(0);
   });
 
-  it('re-records the entry when core refuses', async () => {
+  it('re-records the entry when the service refuses', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (not a trash entry)');
 
     const history = new FileHistory();

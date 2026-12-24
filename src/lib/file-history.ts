@@ -5,7 +5,7 @@
 export interface FileHistoryEntry {
   /** Original absolute path before the op. */
   originalPath: string;
-  /** What core takes to restore the file from its trash. */
+  /** What the service takes to restore the file from its trash. */
   token: string;
   at: number;
 }

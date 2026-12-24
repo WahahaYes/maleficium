@@ -159,7 +159,7 @@ export async function loadTex(path: string): Promise<string> {
 }
 
 /**
- * Save a buffer through the core file service: conflict check + write +
+ * Save a buffer through the service: conflict check + write +
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
  * seen, and without it the save only creates a file. Returns the revision

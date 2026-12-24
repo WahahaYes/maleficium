@@ -11,7 +11,7 @@ import { compileJob, exportBundle, exportJob, exportPreview, refusedOutcome } fr
 import type { JobKind, JobUpdate, SessionEvent } from './generated/api';
 
 describe('main-file adapter', () => {
-  it('resolves through the core contract', async () => {
+  it('resolves through the operation contract', async () => {
     vi.mocked(invoke).mockResolvedValueOnce({
       op: 'mainResolve',
       result: { main: '/r/main.tex', source: 'scan', candidates: [] },
@@ -63,7 +63,7 @@ describe('paper bundle export adapter', () => {
       },
     });
     expect(r).toEqual(started);
-    // Red control: the core, not the adapter, refuses a destination inside
+    // Red control: the service, not the adapter, refuses a destination inside
     // the project, so a refusal comes back as a rejected call.
     vi.mocked(invoke).mockRejectedValueOnce('export destination is inside the project');
     await expect(exportBundle('1a2b3c4d', 'main.tex', '/r/x', 'single-file', true)).rejects.toMatch(
@@ -73,7 +73,7 @@ describe('paper bundle export adapter', () => {
 });
 
 describe('preview in browser', () => {
-  it('starts a preview job for a project and main file only, opened by the core', async () => {
+  it('starts a preview job for a project and main file only, opened by the service', async () => {
     const started = {
       job: 'job-2',
       mainRel: 'main.tex',

@@ -23,12 +23,12 @@ import type { BusEvent, LogLine } from './generated/events';
 const APP_DATA = '/app/data';
 const APP_LOG = eventLogPath(APP_DATA);
 
-/** Batches the recorder sent to the core writer, in order. */
+/** Batches the recorder sent to the service's writer, in order. */
 const appended: BusEvent[][] = [];
 /** Ops the recorder ran, in order. */
 const ops: string[] = [];
 
-/** The core writer behind a mock backend: rotate opens, appends are kept. */
+/** The service's writer behind a mock backend: rotate opens, appends are kept. */
 function mockWriter() {
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd !== 'call') throw new Error('unexpected transport ' + String(cmd));
@@ -131,7 +131,7 @@ describe('event log recording', () => {
     transport().clear();
   });
 
-  it('opens with a rotate and appends the stream through core', async () => {
+  it('opens with a rotate and appends the stream through the service', async () => {
     const log = startEventLog();
     try {
       events.emit({
