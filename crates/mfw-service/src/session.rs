@@ -106,7 +106,8 @@ impl Open {
 
 fn watch_of(watching: Option<&Result<Arc<Watching>, String>>) -> Watch {
     let reason = match watching {
-        Some(Ok(_)) => return Watch::Watching,
+        Some(Ok(w)) if !w.ended() => return Watch::Watching,
+        Some(Ok(_)) => "the project folder was moved or replaced",
         Some(Err(reason)) => reason,
         None => "the watcher is starting",
     };
@@ -565,6 +566,9 @@ mod tests {
         std::fs::rename(dir, moved).unwrap();
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let watch = || info(cx).unwrap().projects.pop().unwrap().project.watch;
+        assert_eq!(last_change(cx, id), None, "it notices");
+        assert!(matches!(watch(), Watch::Unavailable { .. }));
         assert_eq!(open(&b, dir).watch, Watch::Watching);
         std::fs::write(dir.join("again.tex"), "x").unwrap();
         let heard = changes(&to_a, "again.tex");
@@ -601,8 +605,7 @@ mod tests {
         close(&a);
         sweep(cx, in_minutes(11));
         std::fs::remove_dir_all(dir).unwrap();
-        crate::session::hold(cx, &cx.project(id).unwrap(), a.id(), false);
-        let watch = || info(cx).unwrap().projects.pop().unwrap().project.watch;
+        hold(cx, &cx.project(id).unwrap(), a.id(), false);
         assert!(matches!(watch(), Watch::Unavailable { .. }));
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);

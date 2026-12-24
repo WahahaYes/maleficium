@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use typed_path::Utf8UnixPathBuf;
@@ -67,7 +68,10 @@ pub struct OwnWrites {
 }
 
 /// A project's watcher thread, which stops when this is dropped.
-pub struct Watching(mpsc::Sender<Msg>);
+pub struct Watching {
+    inbox: mpsc::Sender<Msg>,
+    ended: Arc<AtomicBool>,
+}
 
 /// What a watcher thread receives: a raw event, a flush to answer, once its
 /// pending batch is processed, with when it last saw a shown path change (its
@@ -217,6 +221,8 @@ pub fn start(
     let started = SystemTime::now();
     let (thread_root, dirs) = (root.clone(), p.dirs.clone());
     let (own, thread_indexes) = (own.clone(), indexes.clone());
+    let ended = Arc::new(AtomicBool::new(false));
+    let over = ended.clone();
     std::thread::Builder::new()
         .name(format!("maleficium-watch-{root_id}"))
         .spawn(move || {
@@ -234,21 +240,27 @@ pub fn start(
                     return ControlFlow::Continue(changed);
                 }
                 live::set_watched(&thread_indexes, p.id, false);
+                over.store(true, Ordering::Release);
                 on_change(None, Vec::new());
                 ControlFlow::Break(())
             };
             run_loop(batch, started, rx, watcher)
         })
         .map_err(|e| failed(&e))?;
-    Ok(Watching(inbox))
+    Ok(Watching { inbox, ended })
 }
 
 impl Watching {
+    /// Whether the folder it watched went away, so that it hears nothing more.
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
     /// Process the pending batch now and return when the watcher last saw a
     /// shown path change; `None` when it has ended or did not answer.
     pub fn flush(&self) -> Option<SystemTime> {
         let (ack, acked) = mpsc::channel();
-        self.0.send(Msg::Flush(ack)).ok()?;
+        self.inbox.send(Msg::Flush(ack)).ok()?;
         acked.recv_timeout(Duration::from_secs(2)).ok()
     }
 }
@@ -256,7 +268,7 @@ impl Watching {
 impl Drop for Watching {
     fn drop(&mut self) {
         // necro-allow rust/swallowed-error: a thread that already left needs no stop
-        let _ = self.0.send(Msg::Stop);
+        let _ = self.inbox.send(Msg::Stop);
     }
 }
 

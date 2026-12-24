@@ -31,6 +31,12 @@ export async function openProjectRoot(root: string): Promise<OpenResult> {
   }
 }
 
+/** Whether the session hears of changes to an open project's files now; null when it cannot say. */
+export async function projectWatch(rootId: string): Promise<Watch | null> {
+  const info = await request('sessionInfo', {}).catch(() => null);
+  return info?.projects.find((p) => p.rootId === rootId)?.watch ?? null;
+}
+
 /** Take back one open of a project, and this window's unsaved text in it. */
 export async function closeProjectRoot(rootId: string): Promise<void> {
   await request('projectClose', { rootId }).catch(() => {

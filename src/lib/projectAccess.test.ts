@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { openProjectRoot } from './projectAccess';
+import { openProjectRoot, projectWatch } from './projectAccess';
 import { clearProjectRoots, lookupProjectRoot } from './fs-provider';
 
 beforeEach(() => {
@@ -31,6 +31,16 @@ describe('openProjectRoot', () => {
     expect(invoke).toHaveBeenCalledWith('call', {
       req: { op: 'projectOpen', params: { path: '/home/u/paper/' } },
     });
+  });
+
+  it('says whether the project is watched now', async () => {
+    const watch = { state: 'unavailable', reason: 'moved' };
+    const result = { projects: [{ rootId: '1a2b3c4d', watch }] };
+    vi.mocked(invoke).mockResolvedValue({ op: 'sessionInfo', result });
+    expect(await projectWatch('1a2b3c4d')).toEqual(watch);
+    expect(await projectWatch('other')).toBeNull();
+    vi.mocked(invoke).mockRejectedValueOnce('gone');
+    expect(await projectWatch('1a2b3c4d')).toBeNull();
   });
 
   it('maps a refusal to ok:false without throwing', async () => {
