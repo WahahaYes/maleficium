@@ -9,7 +9,8 @@ for name in ["fontspec", "setmainfont", "setromanfont", "setsansfont", "setmonof
     DefMacro("\\" + name + " []{}[]", |before, font, after| "");
 }
 for name in ["newfontfamily", "newfontface", "renewfontfamily", "renewfontface", "setfontfamily", "setfontface", "providefontfamily", "providefontface"] {
-    DefMacro("\\" + name + " DefToken []{}[]", |command, before, font, after| "\\def" + command + "{}");
+    let def = if name.starts_with("provide") { "\\providecommand" } else { "\\def" };
+    DefMacro("\\" + name + " DefToken []{}[]", |command, before, font, after| def + command + "{}");
 }
 DefMacro("\\defaultfontfeatures OptionalMatch:+ []{}", |plus, fonts, features| "");
 for name in ["addfontfeature", "addfontfeatures"] {
