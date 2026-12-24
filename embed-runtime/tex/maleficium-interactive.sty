@@ -297,9 +297,11 @@
 \cs_new_protected:Npn \mfw@slugify { \mfw_slugify: }
 \cs_new_protected:Npn \mfw@valid@id { \exp_args:NV \mfw_valid:n \mfw@id }
 \cs_new_protected:Npn \mfw@valid@slug { \exp_args:NV \mfw_valid:n \g_mfw_slug_str }
-% A reader stylesheet is a plain .css path.
-\cs_new_protected:Npn \mfw@valid@css #1 {
-  \regex_match:nnTF { \A[A-Za-z0-9._/-]+\.[cC][sS][sS]\Z } {#1}
+% Whether \mfw@css is the path of a .css file: no quote, no |, which parts the
+% sidecar's fields, and no character TeX reads as more than itself.
+\cs_new_protected:Npn \mfw@valid@css {
+  \exp_args:NnV \regex_match:nnTF
+    { \A [^\"\'\`\|\\\{\}\#\$\%\&\^\~]+ \.[cC][sS][sS] \Z } \mfw@css
     { \bool_set_true:N \l_mfw_ok_bool }
     { \bool_set_false:N \l_mfw_ok_bool }
   \mfw_syncok:
@@ -594,14 +596,16 @@
 % may hold; the exporter checks it.
 \def\mfw@r@style{}
 \newcommand{\maleficiumreaderstyle}[1]{%
-  \mfw@valid@css{#1}%
-  \ifmfw@ok\else
+  \edef\mfw@css{\detokenize{#1}}%
+  \mfw@valid@css
+  \ifmfw@ok
+    \expandafter\mfw@needfile\expandafter{\mfw@css}%
+    \global\let\mfw@r@style\mfw@css
+  \else
     \PackageError{maleficium-interactive}%
-      {\protect\maleficiumreaderstyle{#1}: not a plain .css path}%
-      {Name a .css file: letters, digits, . _ - and /.}%
-  \fi
-  \mfw@needfile{#1}%
-  \gdef\mfw@r@style{#1}}
+      {Reader style `\mfw@css' is not the path of a .css file}%
+      {Write folders with /, and no quotes, | or characters special to TeX.}%
+  \fi}
 \newcommand{\mfw@write@paper}{%
   \mfw@open@sidecar
   \immediate\write\mfw@sidecar{reader|contents|\mfw@contents}%

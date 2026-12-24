@@ -39,7 +39,8 @@ bad-interactive-bar.tex: character `|' is not allowed
 bad-interactive-repeat.tex: options= gives `sheet' twice
 bad-interactive-novalue.tex: option `wide' needs a value: write wide=...
 bad-contents.tex: Contents flag `sideways' must be left, margin, top, inline or off
-bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full";
+bad-measure.tex: Measure flag `huge' must be narrow, default, wide or full
+bad-style.tex: Reader style `my|style.css' is not the path of a .css file";
 
 /// The papers that export, by stem.
 const EXPORTS: &str = "main plain reader-flags missing-poster folders";
@@ -264,10 +265,12 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
-    // plain.tex shows a figure from beside the project.
+    // plain.tex shows a figure from beside the project, and reader-flags.tex
+    // names a stylesheet there.
     let shared = root.with_file_name("shared");
     std::fs::create_dir_all(&shared).unwrap();
     std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
+    std::fs::write(shared.join("thème sombre.css"), "main{--from-style:1}").unwrap();
     let before = walk(root, None);
     let id = cx.roots().open(&root.to_string_lossy()).unwrap();
     let same = std::fs::read(root.join("maleficium-interactive.sty")).unwrap()
@@ -478,6 +481,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Service, id: RootId, folder: &Path) {
     let body =
         page.contains("<body class=\"m-reader\" data-contents=\"off\" data-measure=\"wide\">");
     check! {c, "reader-flags: the bundle carries the flags and the head", body && head && link, page.get(..600)}
+    check! {c, "reader-flags: the bundle carries the stylesheet", page.contains("--from-style:1"), ""}
 }
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
