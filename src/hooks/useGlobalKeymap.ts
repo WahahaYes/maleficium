@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { chordCommand, inModal } from '../lib/keymap';
+import { chordCommand, containHeldKey, inModal } from '../lib/keymap';
 import { workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
 
@@ -37,7 +37,12 @@ export function useGlobalKeymap(actions: KeymapActions) {
         }
       }
     };
+    const contain = containHeldKey();
+    window.addEventListener('keydown', contain, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', contain, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [act]);
 }
