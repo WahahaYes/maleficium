@@ -494,6 +494,15 @@ mod tests {
         );
         assert_eq!(s.read("a.tex"), "x on disk");
         assert!(s.undo("b999", &[]).is_err());
+        // With every file open nothing on disk is replaced, so a history that
+        // cannot be written does not matter.
+        let history = s.p.dirs.data().join("maleficium-history");
+        let lock = history.join(s.p.id.to_string()).join("lock");
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        let open = ["a.tex", "b.tex"].map(|f| fs::project_path(f).unwrap());
+        assert_eq!(s.undo(&a.batch, &open).unwrap().edits.len(), 2);
+        assert!(s.undo(&a.batch, &[]).is_err());
     }
 
     #[test]
