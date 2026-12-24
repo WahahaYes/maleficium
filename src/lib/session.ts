@@ -29,6 +29,7 @@ const HEARD_NOTHING: SessionProject = {
 };
 
 export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): SessionState {
+  if (e.event === 'updated') return s;
   const project = s.get(e.root) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
   switch (e.event) {

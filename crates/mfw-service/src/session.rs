@@ -6,13 +6,15 @@ use crate::compile::JobOutcome;
 use crate::{ClientKind, Service};
 use maleficium_events::Actor;
 use mfw_project::fs::read_bytes;
+use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, live};
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -78,6 +80,8 @@ pub struct SessionInfo {
     pub data_dir: String,
     pub projects: Vec<SessionProject>,
     pub clients: Vec<ClientInfo>,
+    /// Maleficium or its engine was replaced since the session began.
+    pub updated: bool,
 }
 
 /// How long a project stays open once no client holds it.
@@ -234,6 +238,7 @@ pub(crate) fn last_change(cx: &Service, root: RootId) -> Option<SystemTime> {
 
 /// This session, its clients, and every project open in it, by path.
 pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
+    let updated = cx.stale().is_some();
     let open: Vec<_> = cx
         .projects()
         .iter()
@@ -264,7 +269,41 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
             .iter()
             .map(|(&id, &kind)| ClientInfo { id, kind })
             .collect(),
+        updated,
     })
+}
+
+/// Whether the files the session runs from are still those it began with.
+pub(crate) struct Updates {
+    identity: Identity,
+    /// The first file found replaced.
+    found: OnceLock<PathBuf>,
+    bus: Bus,
+}
+
+impl Updates {
+    pub(crate) fn new(identity: Identity, bus: Bus) -> Self {
+        Self {
+            identity,
+            found: OnceLock::new(),
+            bus,
+        }
+    }
+
+    /// A file that is replaced now. The clients hear of the first one found.
+    pub(crate) fn check(&self) -> Option<PathBuf> {
+        let changed = self.identity.changed()?;
+        if self.found.set(changed.clone()).is_ok() {
+            let path = changed.to_string_lossy().into_owned();
+            self.bus.publish(&SessionEvent::Updated { path });
+        }
+        Some(changed)
+    }
+
+    /// The first file found replaced, now or before.
+    pub(crate) fn stale(&self) -> Option<PathBuf> {
+        self.found.get().cloned().or_else(|| self.check())
+    }
 }
 
 /// One thing that happened in the session.
@@ -291,6 +330,11 @@ pub enum SessionEvent {
         root: RootId,
         changes: Vec<WatchEvent>,
         origin: Origin,
+    },
+    /// The file at `path`, Maleficium or its engine, was replaced: nothing
+    /// runs until a restart. Comes once.
+    Updated {
+        path: String,
     },
     /// A job of `main` in `root` moved on.
     Job {
@@ -610,6 +654,55 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);
         assert_eq!(watch(), Watch::Watching);
+    }
+
+    /// Once the engine is replaced no compile runs. The clients hear of it
+    /// once, and one that comes later is told.
+    #[test]
+    fn a_replaced_engine_makes_the_session_stale() {
+        let dir = &mfw_project::test_scratch::dir("session-updated");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let mut config = ServiceConfig::scratch();
+        let fake = config.engine.exe.take().unwrap();
+        let engine = dir.join("engine");
+        std::fs::copy(&fake, &engine).unwrap();
+        config.engine.exe = Some(engine.clone());
+        let cx = &Service::new(config);
+        let window = cx.attach(ClientKind::Window);
+        let events = window.subscribe();
+        let id = open(&window, dir).root_id;
+        assert_eq!(cx.stale(), None);
+        assert!(!info(cx).unwrap().updated);
+
+        let new = dir.join("engine.new");
+        std::fs::copy(&fake, &new).unwrap();
+        std::fs::rename(&new, &engine).unwrap();
+        for _ in 0..2 {
+            let started = call(&window, "compileStart", json!({"rootId": id}));
+            let Response::CompileStart(started) = started else {
+                panic!("{started:?}");
+            };
+            let poll = json!({"job": started.job, "waitMs": 30_000});
+            let Response::JobPoll(ended) = call(&window, "jobPoll", poll) else {
+                panic!("no record");
+            };
+            let Some(JobOutcome::Compile(ended)) = ended.outcome else {
+                panic!("{ended:?}");
+            };
+            assert!(ended.message.contains("was updated"), "{ended:?}");
+        }
+        assert_eq!(cx.stale(), Some(engine.clone()));
+        assert!(info(cx).unwrap().updated);
+        let heard: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Updated { path } => Some(PathBuf::from(path)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, [engine]);
     }
 
     #[test]

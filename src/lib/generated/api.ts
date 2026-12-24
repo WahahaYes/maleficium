@@ -29,7 +29,11 @@ export type ClientKind = "window" | "agent" | "cli";
 
 export type ClientInfo = { id: number, kind: ClientKind, };
 
-export type SessionInfo = { pid: number, mode: SessionMode, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, };
+export type SessionInfo = { pid: number, mode: SessionMode, version: string, dataDir: string, projects: Array<SessionProject>, clients: Array<ClientInfo>, 
+/**
+ * Maleficium or its engine was replaced since the session began.
+ */
+updated: boolean, };
 
 export type Exported = { 
 /**
@@ -292,7 +296,7 @@ export type JobRecord = {
  */
 lines: Array<string>, progress: Progress, outcome: JobOutcome | null, };
 
-export type SessionEvent = { "event": "projectOpened", root: RootId, path: string, } | { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, };
+export type SessionEvent = { "event": "projectOpened", root: RootId, path: string, } | { "event": "projectClosed", root: RootId, } | { "event": "mainChanged", root: RootId, main: string, } | { "event": "filesChanged", root: RootId, changes: Array<WatchEvent>, origin: Origin, } | { "event": "updated", path: string, } | { "event": "job", job: string, kind: JobKind, root: string, main: string, actor: Actor, update: JobUpdate, };
 
 export type Origin = "external" | { "client": number };
 

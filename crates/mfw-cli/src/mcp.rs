@@ -85,7 +85,7 @@ const GROUPS: &[Group] = &[
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects open in this session with the `clients` that hold each, those clients, the version and the data folder.",
+                "lists the projects open in this session with the `clients` that hold each, those clients, the version, the data folder, and as `updated` whether Maleficium was replaced since and needs a restart.",
             ),
         ],
         annotations: Annotations {
