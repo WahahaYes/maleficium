@@ -209,6 +209,18 @@ Figure~\ref{fig:drawing} is drawn in the source with TikZ, and so is the mark~\s
 \caption{A drawing as wide as the text, and mark~\step{2}.}
 \label{fig:drawing}
 \end{figure}
+\begin{figure}[ht]
+\centering
+\resizebox{0.5\textwidth}{!}{\tikz\draw[fill=yellow] (0,0) rectangle (4,1);}
+\caption{A filled drawing scaled by its box.}
+\end{figure}
+
+\step{3}: this mark starts its paragraph.
+\begin{center}
+\tikz\draw[->] (0,0) -- (3,1);
+
+A label under a drawing.
+\end{center}
 
 \subsection{Subfloats}
 Figure~\ref{fig:subs} uses the standard \texttt{subcaption} package, with

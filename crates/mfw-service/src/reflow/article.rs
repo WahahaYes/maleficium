@@ -475,32 +475,43 @@ fn place_drawing(drawing: &dom_query::NodeRef) {
                 part.set_attr(paint, "currentColor");
             }
         }
-        if !part.has_name("path") && !part.has_name("foreignObject") {
+        // The page shows a label in the ink, whatever its colour.
+        has_ink |= part.has_name("foreignObject");
+        if !part.has_name("path") {
             continue;
         }
-        let Some(group) = part
-            .ancestors(None)
-            .into_iter()
-            .find(|g| PAINTS.iter().any(|paint| g.has_attr(paint)))
-        else {
-            continue;
-        };
-        let inked = |paint| group.attr(paint).is_some_and(|c| &*c == "currentColor");
-        has_ink |= inked("fill") || inked("stroke");
-        let hollow = part.attr("style").is_some_and(|s| s.contains("fill:none"));
-        has_fill |= part.has_name("path") && !hollow && group.has_attr("fill") && !inked("fill");
+        let style = part.attr("style").unwrap_or_default();
+        for paint in PAINTS {
+            let colour = part.ancestors(None).iter().find_map(|g| g.attr(paint));
+            if let Some(colour) = colour
+                && !style.contains(&format!("{paint}:none"))
+            {
+                let inked = &*colour == "currentColor";
+                has_ink |= inked;
+                has_fill |= !inked && paint == "fill";
+            }
+        }
     }
     drawing.remove_attr("color");
 
     let holder = drawing.parent().filter(|p| p.has_class("ltx_inline-block"));
-    let mut alone = holder.and_then(|h| h.parent()).is_some_and(|block| {
-        block.has_name("figure") || block.has_class("ltx_para") || block.has_class("ltx_flex_cell")
-    });
+    let around = drawing.ancestors(None);
+    let in_figure = around
+        .iter()
+        .find(|a| a.has_name("figure") || a.has_name("figcaption"))
+        .is_some_and(|a| a.has_class("ltx_figure"));
+    let mut alone = in_figure
+        || holder.and_then(|h| h.parent()).is_some_and(|block| {
+            block.has_name("figure")
+                || block.has_class("ltx_para")
+                || block.has_class("ltx_flex_cell")
+        });
     let text = holder
         .and_then(|h| h.next_element_sibling())
         .filter(|p| p.has_class("ltx_p"));
     if let (Some(holder), Some(text)) = (holder, text)
         && alone
+        && !in_figure
         && !drawing.has_class("ltx_centering")
     {
         alone = false;

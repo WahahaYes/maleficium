@@ -218,8 +218,8 @@ const proofsOf = (page) =>
 
 // ---- a drawing ----
 // A TikZ drawing shows with its text, on the paper's colour in dark mode too,
-// and shrinks to a narrow page. One in a line of text or a caption keeps its
-// place there, in the text's colour.
+// and shrinks to a narrow page, in a box of its figure as well. One in a line
+// of text or a caption keeps its place there, in the text's colour.
 {
   const { ctx, page } = await open('', {
     colorScheme: 'dark',
@@ -233,7 +233,12 @@ const proofsOf = (page) =>
       width: box?.width,
       height: box?.height,
       right: box?.right,
-      ground: svg && getComputedStyle(svg).backgroundColor,
+      grounds: [...document.querySelectorAll('figure svg.ltx_picture')]
+        .filter((e) => !e.closest('figcaption'))
+        .map((e) => getComputedStyle(e).backgroundColor),
+      label: [...document.querySelectorAll('.ltx_p')]
+        .filter((p) => p.textContent.startsWith('A label under'))
+        .map((p) => getComputedStyle(p).textAlign.replace('-webkit-', '')),
       page: document.documentElement.scrollWidth,
     };
   });
@@ -244,13 +249,16 @@ const proofsOf = (page) =>
       d.height > 40 &&
       d.right <= 400 &&
       d.page <= 400 &&
-      d.ground === 'rgb(255, 255, 255)',
+      d.grounds.length === 2 &&
+      d.grounds.every((ground) => ground === 'rgb(255, 255, 255)') &&
+      d.label.join() === 'center',
     JSON.stringify(d),
   );
   const marks = await page.evaluate(() =>
     [...document.querySelectorAll('.ltx_p svg.ltx_picture, figcaption svg.ltx_picture')].map(
       (svg) => {
-        const text = svg.closest('.ltx_inline-block').previousSibling;
+        const mark = svg.closest('.ltx_inline-block');
+        const text = mark.previousSibling ?? mark.nextSibling;
         const range = document.createRange();
         range.selectNodeContents(text);
         const line = [...range.getClientRects()].at(-1);
@@ -261,13 +269,14 @@ const proofsOf = (page) =>
           off: Math.abs((box.top + box.bottom - line.top - line.bottom) / 2),
           plain: style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)',
           ink: ink === getComputedStyle(text.parentElement).color,
+          joined: !!mark.previousSibling || text.data.startsWith(': this'),
         };
       },
     ),
   );
   check(
     'a drawing in a line of text or a caption is part of the line',
-    marks.length === 2 && marks.every((m) => m.off < 4 && m.plain && m.ink),
+    marks.length === 3 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
     JSON.stringify(marks),
   );
   await ctx.close();
