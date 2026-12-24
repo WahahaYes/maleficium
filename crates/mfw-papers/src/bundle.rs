@@ -112,6 +112,9 @@ impl Export {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
+    /// The last compile did not succeed, so what the export takes from the
+    /// compiled paper is from an earlier one.
+    EarlierCompile,
     /// A widget's page names a file that is not there, or its folder holds
     /// one nothing names: neither is in the document.
     UnfoldedFiles,

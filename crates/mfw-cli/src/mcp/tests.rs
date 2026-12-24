@@ -237,6 +237,7 @@ fn every_action_answers() {
             {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
             {"write": {"path": "{outdir}/fake-engine.jsonl", "text": synctex.to_string()}},
         ]}),
+        json!({"compile": [{"exit": 1}]}),
         json!({"convert": [{"write": {"path": "{out}", "text": converted}}]}),
     ]
     .map(|line| line.to_string())
@@ -325,6 +326,18 @@ fn every_action_answers() {
         let wrote = wrote.unwrap_or_else(|| panic!("{done}"));
         assert!(std::path::Path::new(wrote).exists(), "{wrote}");
     }
+
+    // After a failed compile the exports say what they hold.
+    let job = ask("paper", "start", json!({}))["job"].clone();
+    let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
+    assert_eq!(done["outcome"]["status"], "failed");
+    let pdf = ask("export_write", "pdf", json!({"dest": out.join("b.pdf")}));
+    let says = pdf["warning"].as_str().unwrap();
+    assert!(says.contains("from an earlier"), "{says}");
+    let job = ask("export_write", "preview", json!({"open": false}))["job"].clone();
+    let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
+    let warning = &done["outcome"]["exported"]["warnings"][0];
+    assert_eq!(warning["kind"], "earlier-compile", "{done}");
 
     let missed: Vec<_> = GROUPS
         .iter()

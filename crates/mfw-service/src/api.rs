@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::compile::{JobRecord, JobStarted, OutputInfo};
+use crate::compile::{JobRecord, JobStarted, OutputInfo, PDF_KEPT, earlier_compile};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::session::{ProjectInfo, SessionInfo};
@@ -459,7 +459,12 @@ fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
-    export::pdf(&cx.project(p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
+    let warning = earlier_compile(cx, p.root_id, &p.main_rel, PDF_KEPT)?;
+    let exported = export::pdf(&cx.project(p.root_id)?, &p.main_rel, &p.dest, p.overwrite)?;
+    Ok(Exported {
+        warning,
+        ..exported
+    })
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<Exported, String> {

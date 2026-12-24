@@ -24,7 +24,7 @@ use mfw_structure::{
 use maleficium_events::{Actor, CompileFailure};
 
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
-use mfw_papers::bundle::{BundleExported, Export};
+use mfw_papers::bundle::{BundleExported, BundleWarning, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Paper};
 use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
@@ -817,9 +817,15 @@ fn run_task(
             on_line,
         )),
         Task::Export(export) => {
-            let r = cx
-                .project(root_id)
-                .and_then(|p| export.run(&p, cx.engine(), main, cancel));
+            let r = cx.project(root_id).and_then(|p| {
+                let mut b = export.run(&p, cx.engine(), main, cancel)?;
+                // Asked after the run, which waits for a running compile.
+                if let Some(message) = earlier_compile(cx, root_id, main, PAGE_KEPT)? {
+                    let kind = BundleWarningKind::EarlierCompile;
+                    b.warnings.insert(0, BundleWarning { kind, message });
+                }
+                Ok(b)
+            });
             // A window logs its own exports.
             if *actor == Actor::Agent {
                 let event = crate::eventlog::exported(main, export.profile(), &r, *actor);
@@ -932,6 +938,28 @@ pub(crate) fn last_outcome(
     })
 }
 
+/// What an export of `main_rel` warns of when this session's last compile of
+/// it did not succeed; `kept` says what the export has from an earlier one.
+pub(crate) fn earlier_compile(
+    cx: &Service,
+    root_id: RootId,
+    main_rel: &Utf8UnixPath,
+    kept: &str,
+) -> Result<Option<String>, String> {
+    let last = last_outcome(cx, root_id, main_rel)?;
+    Ok(last
+        .filter(|o| o.status != JobStatus::Success)
+        .map(|_| format!("the last compile of {main_rel} did not succeed: {kept}")))
+}
+
+/// What a PDF export has from an earlier compile when the last one did not
+/// succeed.
+pub(crate) const PDF_KEPT: &str = "this PDF is from an earlier one";
+
+/// What a web page export has from it: the paper's record and PDF outlive it, and the text is
+/// converted anew.
+const PAGE_KEPT: &str = "the page's text is from the source as it is now, but its settings, its widget list and any PDF with it are from an earlier one";
+
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
@@ -1016,6 +1044,7 @@ pub(crate) fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{ExportPdfParams, Request, Response};
     use crate::{ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
@@ -1515,7 +1544,8 @@ mod tests {
     /// queued one, and a cancel stops a queued job at once and a running one
     /// through its conversion. An export reads the compiled outputs under the
     /// outputs flock, waiting (cancellably) for a compile holding it, and
-    /// converts without it.
+    /// converts without it. Every export says when the last compile did not
+    /// succeed.
     #[test]
     fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -1524,8 +1554,14 @@ mod tests {
         let id = scripted(
             cx,
             "exports",
-            &serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
-                .to_string(),
+            &[
+                serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
+                    .to_string(),
+                String::from(r#"{"compile": [{"exit": 1}]}"#),
+                String::from(HANG),
+                String::from(r#"{"compile": [{"exit": 0}]}"#),
+            ]
+            .join("\n"),
         );
         let root = cx.roots().get(id).unwrap();
         let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
@@ -1558,6 +1594,48 @@ mod tests {
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
         let preview = exported(&start(Export::Preview { open: false }).job);
         assert_eq!(preview.status, JobStatus::Success, "{preview:?}");
+
+        // Every export says so while the last compile did not succeed.
+        let warned = || {
+            let pdf = Request::ExportPdf(ExportPdfParams {
+                root_id: id,
+                main_rel: serde_json::from_value("main.tex".into()).unwrap(),
+                dest: out.join("job.pdf").to_string_lossy().into_owned(),
+                overwrite: true,
+            });
+            let Ok(Response::ExportPdf(pdf)) = cx.attach(ClientKind::Window).call(pdf) else {
+                panic!("no pdf exported");
+            };
+            let folder = Export::Bundle(BundleDest {
+                path: out.join("job").to_string_lossy().into_owned(),
+                profile: BundleProfile::Folder,
+                overwrite: true,
+            });
+            let pages = [folder, bundle(), Export::Preview { open: false }].map(|e| {
+                let warnings = exported(&start(e).job).exported.unwrap().warnings;
+                let mut of_compile = warnings
+                    .into_iter()
+                    .filter(|w| w.kind == BundleWarningKind::EarlierCompile);
+                of_compile.next().map(|w| w.message)
+            });
+            (pdf.warning, pages)
+        };
+        let told = |kept| {
+            Some(format!(
+                "the last compile of main.tex did not succeed: {kept}"
+            ))
+        };
+        let earlier = (told(PDF_KEPT), [(); 3].map(|()| told(PAGE_KEPT)));
+        assert_eq!(warned(), (None, [None, None, None]), "no compile yet");
+        assert_eq!(compile(cx, id).status(), JobStatus::Failed);
+        assert_eq!(warned(), earlier, "failed");
+        let job = run(cx, id, 60).job;
+        poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
+        cancel(cx, &job).unwrap();
+        assert_eq!(compile_status(cx, &job), JobStatus::Cancelled);
+        assert_eq!(warned(), earlier, "cancelled");
+        assert_eq!(compile(cx, id).status(), JobStatus::Success);
+        assert_eq!(warned(), (None, [None, None, None]), "succeeded");
 
         std::fs::write(
             root.join("fake-engine.jsonl"),

@@ -21,6 +21,11 @@ pub struct Exported {
     /// Root-relative paths packed (zip only; empty for a pdf).
     #[ts(as = "Vec<String>")]
     pub files: Vec<Utf8UnixPathBuf>,
+    /// What to know about the file, in a sentence (pdf only): it is from an
+    /// earlier compile than the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warning: Option<String>,
 }
 
 /// How the refusal of an export that `overwrite` would let through ends.
@@ -123,6 +128,7 @@ pub fn pdf(
         path: out.to_string_lossy().to_string(),
         bytes,
         files: Vec::new(),
+        warning: None,
     })
 }
 
@@ -173,6 +179,7 @@ pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String>
         path: out.to_string_lossy().to_string(),
         bytes: zip.len() as u64,
         files: files.into_iter().map(Utf8UnixPathBuf::from).collect(),
+        warning: None,
     })
 }
 
