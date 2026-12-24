@@ -90,29 +90,19 @@ fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
 }
 
 /// [`resolve_entry`], with the name the entry has on disk: `candidate` may spell
-/// it in another letter case or as a Windows short name.
+/// it in another letter case or as a Windows short name. A name the folder lists
+/// stays as it is, and so does a link's: canonicalizing would follow it.
 fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     let entry = resolve_entry(p, candidate)?;
-    let own = if entry.is_symlink() {
-        // Canonicalizing would follow it. An exact name wins over another case.
-        let (dir, name) = (entry.parent(), entry.file_name().unwrap_or_default());
-        dir.and_then(|dir| std::fs::read_dir(dir).ok())
-            .and_then(|entries| {
-                let names = entries.flatten().map(|e| e.file_name());
-                names
-                    .filter(|n| fold(n) == fold(name))
-                    .max_by_key(|n| n == name)
-            })
-    } else {
-        let canon = dunce::canonicalize(&entry).ok();
-        canon.and_then(|c| c.file_name().map(OsStr::to_owned))
-    };
-    Ok(own.map_or(entry.clone(), |name| entry.with_file_name(name)))
-}
-
-/// A file name for a comparison that ignores letter case.
-fn fold(name: &OsStr) -> String {
-    name.to_string_lossy().to_lowercase()
+    let (folder, name) = (entry.parent(), entry.file_name());
+    let listed = folder
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .is_some_and(|mut names| names.any(|e| e.is_ok_and(|e| Some(&*e.file_name()) == name)));
+    if listed || entry.is_symlink() {
+        return Ok(entry);
+    }
+    let own = dunce::canonicalize(&entry).ok();
+    Ok(own.filter(|own| own.parent() == folder).unwrap_or(entry))
 }
 
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
@@ -599,6 +589,7 @@ pub fn save(
 /// Whether `to` is `from` in another letter case, the only entry of the folder
 /// with that name: a disk that ignores case then finds `from` at `to`.
 fn respells(from: &Path, to: &Path) -> bool {
+    let fold = |name: &OsStr| name.to_string_lossy().to_lowercase();
     let only_entry = |dir: &Path, name: &OsStr| -> std::io::Result<bool> {
         let mut found = false;
         for entry in std::fs::read_dir(dir)? {
