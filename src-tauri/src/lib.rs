@@ -1,3 +1,4 @@
+use mfw_service::log::{self, LogSink};
 use mfw_service::session::SessionMode;
 use mfw_service::{ClientKind, Service, ServiceConfig};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -10,16 +11,21 @@ mod commands;
 pub fn run() -> tauri::Result<()> {
     // The window keeps Tauri's app dirs: its plugin-fs reads are scoped to
     // them.
+    let dirs = mfw_cli::dirs::app();
+    let path = log::file(&dirs);
+    log::install_panic_hook(path.clone());
     let service = Service::new(ServiceConfig {
-        dirs: mfw_cli::dirs::app(),
+        dirs,
         engine: mfw_project::engine::EngineCfg::from_env(),
         mode: SessionMode::Window,
+        hosted: false,
+        log: LogSink::File { path },
     });
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(no_reload())
-        .manage(service.attach(ClientKind::Window))
+        .manage(service.attach(ClientKind::Window, "window"))
         .manage(article::Shelf::default())
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
         .invoke_handler(tauri::generate_handler![

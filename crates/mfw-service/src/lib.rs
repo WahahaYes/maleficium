@@ -5,7 +5,7 @@
 pub mod api;
 pub mod compile;
 mod document;
-mod eventlog;
+pub mod log;
 pub mod session;
 
 pub use compile::{CompileOutcome, JobStatus};
@@ -16,6 +16,10 @@ pub struct ServiceConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
     pub mode: session::SessionMode,
+    /// Whether this is the one session that other processes join. It alone
+    /// starts a new log file when the old one is full.
+    pub hosted: bool,
+    pub log: log::LogSink,
 }
 
 /// The state of one session: open projects with their live indexes and
@@ -33,6 +37,8 @@ impl ServiceConfig {
             dirs: Dirs::scratch(),
             engine: mfw_project::testing::fake_engine_cfg(),
             mode: session::SessionMode::Private,
+            hosted: false,
+            log: log::LogSink::Memory,
         }
     }
 }
@@ -103,14 +109,14 @@ struct State {
     config: ServiceConfig,
     roots: Roots,
     jobs: compile::Jobs,
-    bus: session::Bus,
+    log: Arc<log::Log>,
     projects: Mutex<HashMap<RootId, session::Open>>,
     indexes: Indexes,
     overlays: Mutex<Vec<session::Overlay>>,
     plans: Plans,
     owns: OwnWrites,
     exit: proc::CancelToken,
-    clients: Mutex<BTreeMap<u64, ClientKind>>,
+    clients: Mutex<BTreeMap<u64, session::ClientInfo>>,
     /// How many clients attached.
     attached: AtomicU64,
     updates: Arc<session::Updates>,
@@ -128,15 +134,23 @@ impl Service {
             .chain(config.engine.exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
-        let bus = session::Bus::default();
-        let updates = Arc::new(session::Updates::new(identity, bus.clone()));
+        let log = Arc::new(log::Log::new(config.log.clone(), config.hosted));
+        log.add(log::Draft::session(
+            None,
+            log::SessionWhat::Started {
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                pid: std::process::id(),
+                data_dir: config.dirs.data().to_string_lossy().into_owned(),
+            },
+        ));
+        let updates = Arc::new(session::Updates::new(identity, log.clone()));
         let check = updates.clone();
         config.engine.precheck = Some(Arc::new(move || check.check()));
         Self(Arc::new(State {
             roots: Roots::new(config.dirs.clone()),
             config,
             jobs: Default::default(),
-            bus,
+            log,
             projects: Default::default(),
             indexes: Default::default(),
             overlays: Default::default(),
@@ -148,11 +162,17 @@ impl Service {
             updates,
         }))
     }
-    /// A new client of the session.
-    pub fn attach(&self, kind: ClientKind) -> Attached {
+    /// A new client of the session, called `name` wherever it is told of.
+    pub fn attach(&self, kind: ClientKind, name: &str) -> Attached {
         let id = self.0.attached.fetch_add(1, Ordering::Relaxed);
-        self.clients().insert(id, kind);
+        let name = name.to_owned();
+        let who = session::ClientInfo { id, kind, name };
+        self.clients().insert(id, who.clone());
         session::sweep(self, Instant::now());
+        if kind == ClientKind::Agent {
+            let what = log::SessionWhat::AgentConnected { name: who.name };
+            self.log().add(log::Draft::session(None, what));
+        }
         Attached(Arc::new(Client {
             service: self.clone(),
             kind,
@@ -189,17 +209,20 @@ impl Service {
     pub(crate) fn exit_token(&self) -> &proc::CancelToken {
         &self.0.exit
     }
+    pub(crate) fn log(&self) -> &log::Log {
+        &self.0.log
+    }
     pub(crate) fn bus(&self) -> &session::Bus {
-        &self.0.bus
+        &self.log().bus
     }
     /// The open projects. Locked before the index registry and the bus, and
-    /// never together with the overlays.
+    /// never together with the overlays or for an entry of the log.
     pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {
         let lock = self.0.projects.lock();
         lock.unwrap_or_else(PoisonError::into_inner)
     }
     /// The attached clients.
-    pub(crate) fn clients(&self) -> MutexGuard<'_, BTreeMap<u64, ClientKind>> {
+    pub(crate) fn clients(&self) -> MutexGuard<'_, BTreeMap<u64, session::ClientInfo>> {
         let lock = self.0.clients.lock();
         lock.unwrap_or_else(PoisonError::into_inner)
     }

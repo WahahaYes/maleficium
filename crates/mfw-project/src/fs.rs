@@ -287,6 +287,11 @@ fn split_trash_name(name: &str, windows: bool) -> Option<String> {
     (named && !comps.iter().any(bad)).then(|| comps.join("/"))
 }
 
+/// The project file a [`trash_file`] token names.
+pub fn trashed_rel(token: &str) -> Option<Utf8UnixPathBuf> {
+    split_trash_name(token, cfg!(windows)).map(Into::into)
+}
+
 /// Move a project file to the app-local trash home, a link as the link itself.
 /// `confirm` repeats `rel`; a call without it is refused, naming the value to
 /// pass. Returns the token [`undo_trash`] takes.

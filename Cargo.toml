@@ -9,7 +9,6 @@ members = [
     "crates/mfw-project",
     "crates/mfw-service",
     "crates/mfw-structure",
-    "crates/events",
 ]
 # The app (src-tauri) needs Tauri, WebKit and the engine sidecar: build it
 # with -p maleficium or --workspace.
@@ -19,7 +18,6 @@ default-members = [
     "crates/mfw-project",
     "crates/mfw-service",
     "crates/mfw-structure",
-    "crates/events",
 ]
 
 # The app version; the MCP server reports it too.

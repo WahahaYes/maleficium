@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use mfw_project::engine::EngineCfg;
+use mfw_service::log::{self, LogSink};
 use mfw_service::session::SessionMode;
 use mfw_service::{Service, ServiceConfig};
 
@@ -66,14 +67,18 @@ impl Options {
     /// The environment's config with these options over it.
     fn config(self) -> ServiceConfig {
         let env = EngineCfg::from_env();
+        let dirs = dirs::resolve(self.data_dir.as_deref());
+        let path = log::file(&dirs);
         ServiceConfig {
-            dirs: dirs::resolve(self.data_dir.as_deref()),
+            dirs,
             engine: EngineCfg {
                 exe: self.engine.or(env.exe),
                 dumps: self.dumps.or(env.dumps),
                 precheck: None,
             },
             mode: SessionMode::Private,
+            hosted: false,
+            log: LogSink::File { path },
         }
     }
 }
@@ -152,9 +157,14 @@ fn dispatch(
         write!(err, "{}", usage(entry))?;
         return Ok(ExitCode::from(2));
     }
+    let session = || {
+        let config = options.config();
+        log::install_panic_hook(log::file(&config.dirs));
+        config
+    };
     match mode.as_ref() {
-        "--mcp" => mcp::serve_stdio(&Service::new(options.config()))?,
-        "export" => return export::export_cli(args, options.config()),
+        "--mcp" => mcp::serve_stdio(&Service::new(session()))?,
+        "export" => return export::export_cli(args, session()),
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,
         other => {

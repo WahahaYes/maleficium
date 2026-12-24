@@ -20,7 +20,6 @@ typed-path = { version = "0.13.0", features = ["serde"] }
 mfw-papers = { path = "../mfw-papers" }
 mfw-project = { path = "../mfw-project" }
 mfw-structure = { path = "../mfw-structure" }
-maleficium-events = { path = "../events" }
 # The document structure is read from the article's HTML through this DOM.
 dom_query = { version = "0.30", default-features = false }
 

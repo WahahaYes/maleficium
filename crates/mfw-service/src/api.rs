@@ -33,6 +33,7 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
+use crate::log::{Draft, FileOp, KindName, Level, LogEntry, LogKind, answered, planned};
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -274,6 +275,18 @@ params! {
         /// The caller's unsaved text of `rel`; without it, the caller holds none.
         text: Option<String>,
     },
+    LogTailParams {
+        /// Only entries with a higher `seq`.
+        since: Option<u64>,
+        kinds: Option<Vec<KindName>>,
+        /// Leaves out the entries below it.
+        min_level: Option<Level>,
+        /// Only entries about this project.
+        root_id: Option<RootId>,
+        /// How many entries to return, the newest: 100 when absent. The
+        /// session holds 1000.
+        max: Option<usize>,
+    },
 }
 
 /// What a handler that `operations!` lists with `actor` or `client` takes of
@@ -374,26 +387,45 @@ macro_rules! operations {
 
             /// Run one operation for this client. Errors are plain strings.
             pub fn call(&self, req: Request) -> Result<Response, String> {
-                if req.kind() != RequestKind::ProjectClose {
-                    self.hold(req.root())?;
-                }
-                match req {
+                let (root, plan) = (req.root(), planned(&req));
+                let holds = req.kind() != RequestKind::ProjectClose;
+                let held = if holds { self.hold(root) } else { Ok(()) };
+                let done = held.and_then(|()| match req {
                     $(Request::$op(p) => {
                         $handler(self.service(), p $(, caller!($caller, self))?)
                             .map(Response::$op)
                     })*
+                });
+                if let Some(plan) = plan {
+                    self.log(root, plan, done.as_ref());
                 }
+                done
             }
 
             /// Run one raw-bytes operation. `HistoryRestore` writes the file
             /// before it answers with the file's bytes; the others only read.
             pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
-                self.hold(req.root())?;
-                match req {
+                let root = req.root();
+                let plan = match &req {
+                    BlobRequest::HistoryRestore(p) => {
+                        let op = FileOp::Restored { rev: p.rev.clone() };
+                        Some(LogKind::file(op, vec![p.rel.clone().into()]))
+                    }
+                    _ => None,
+                };
+                let done = self.hold(root).and_then(|()| match req {
                     $(BlobRequest::$blob(p) => {
                         $reader(self.service(), p $(, caller!($bcaller, self))?)
                     })*
+                });
+                if let Some(plan) = plan {
+                    let draft = match &done {
+                        Ok(_) => Draft::new(self.actor(), root, plan),
+                        Err(e) => Draft::failed(self.actor(), root, plan, e.clone()),
+                    };
+                    self.service().log().add(draft);
                 }
+                done
             }
         }
     };
@@ -444,6 +476,7 @@ operations! {
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
+        LogTail via log_tail(LogTailParams) -> Vec<LogEntry>,
     }
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
@@ -451,6 +484,24 @@ operations! {
         HistoryGet via history_get(HistoryGetParams),
         HistoryRestore via history_restore(HistoryRestoreParams, client),
     }
+}
+
+impl Attached {
+    /// Log how the operation that planned `plan` ended.
+    fn log(&self, root: Option<RootId>, plan: LogKind, done: Result<&Response, &String>) {
+        let actor = self.actor();
+        let draft = match done {
+            Ok(response) => answered(actor, root, plan, response),
+            Err(e) => Some(Draft::failed(actor, root, plan, e.clone())),
+        };
+        if let Some(draft) = draft {
+            self.service().log().add(draft);
+        }
+    }
+}
+
+fn log_tail(cx: &Service, p: LogTailParams) -> Result<Vec<LogEntry>, String> {
+    Ok(cx.log().tail(&p))
 }
 
 fn project_open(cx: &Service, p: ProjectOpenParams, client: u64) -> Result<ProjectInfo, String> {
@@ -846,6 +897,14 @@ pub fn typescript() -> String {
         crate::session::Origin::decl(&cfg),
         crate::session::JobKind::decl(&cfg),
         crate::session::JobUpdate::decl(&cfg),
+        LogEntry::decl(&cfg),
+        Level::decl(&cfg),
+        LogKind::decl(&cfg),
+        KindName::decl(&cfg),
+        crate::log::SessionWhat::decl(&cfg),
+        crate::log::CompileWhat::decl(&cfg),
+        FileOp::decl(&cfg),
+        crate::log::ExportWhat::decl(&cfg),
         Actor::decl(&cfg),
         crate::compile::CompileFailure::decl(&cfg),
         BundleProfile::decl(&cfg),
@@ -923,7 +982,7 @@ mod tests {
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
             HistoryRestore JobCancel \
-            JobPoll LabelsRefs Macros MainResolve MainSet Outline OutputInfo \
+            JobPoll LabelsRefs LogTail Macros MainResolve MainSet Outline OutputInfo \
             OutputPdfBytes OutputsClean PackageAddInteractive ProjectClose ProjectOpen ReplaceApply \
             ReplacePreview ReplaceUndo SearchFiles SearchText SessionInfo SyncForward \
             SyncInverse TemplateCreate TemplateList";
@@ -932,7 +991,7 @@ mod tests {
 
     #[test]
     fn a_call_round_trips_through_json() {
-        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
+        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
         let req = Request::TemplateList(TemplateListParams {});
         assert_eq!(req.kind(), RequestKind::TemplateList);
         let json = serde_json::to_value(&req).unwrap();
@@ -976,7 +1035,7 @@ mod tests {
     #[test]
     fn a_list_defaults_to_the_root_and_a_search_is_capped() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let agent = cx.attach(ClientKind::Agent);
+        let agent = cx.attach(ClientKind::Agent, "agent");
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
@@ -1005,7 +1064,7 @@ mod tests {
 
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
-        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
+        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window, "window");
         let id = "0".repeat(32);
         for (op, params) in [
             ("projectClose", serde_json::json!({"rootId": id})),

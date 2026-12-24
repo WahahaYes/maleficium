@@ -35,7 +35,7 @@ const FORMAT: u32 = 2;
 const UNAVAILABLE: &str = "the revision is not in history";
 
 /// Why a save produced no revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum RevisionSkipReason {
     NotText,
@@ -49,21 +49,32 @@ pub enum RevisionSkipReason {
     IndexUnreadable,
 }
 
+impl RevisionSkipReason {
+    /// Why history could not keep what it should have, as the end of a
+    /// sentence about the file; none when there was nothing for it to keep.
+    pub fn lost(self) -> Option<String> {
+        match self {
+            Self::NotText | Self::Unchanged | Self::NewFile => None,
+            Self::TooLarge | Self::Unavailable | Self::IndexUnreadable => Some(in_words(self)),
+        }
+    }
+}
+
 /// One stored revision as it crosses the seam: opaque id, no hash, no path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct Revision {
     pub rev: String,
     /// Milliseconds since the Unix epoch.
     pub at: u64,
     pub bytes: u64,
     /// The replace batch this revision was taken for.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub batch: Option<String>,
 }
 
 /// History caps and what one project currently holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RetentionInfo {
     pub max_revisions_per_file: u32,
@@ -78,16 +89,16 @@ pub struct RetentionInfo {
 
 /// What recording one revision did: stored (possibly reusing a blob), or
 /// why nothing was stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct RecordOutcome {
     pub stored: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rev: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub deduped: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<RevisionSkipReason>,
 }
