@@ -7,7 +7,14 @@ import { fakeGroups } from './actionGroups.fake';
 import { allRows, ROWS, type TableCommandId } from './commandTable';
 import { buildMenus, runCommand, type MenuCommand, type MenuContext } from './commands';
 import { emit, emitFailure } from './events';
-import { chordCommand, chordLabel, currentPlatform, gestures, shortcutRows } from './keymap';
+import {
+  chordCommand,
+  chordLabel,
+  containHeldKey,
+  currentPlatform,
+  gestures,
+  shortcutRows,
+} from './keymap';
 import { pruneRecentProjects } from './recentProjects';
 
 const ctx: MenuContext = {
@@ -406,6 +413,27 @@ describe('chords from the table', () => {
       ['tools.forward-sync', 'Ctrl+Alt+J'],
       ['help.shortcuts', '?'],
     ]);
+  });
+});
+
+describe('containHeldKey', () => {
+  it('drops the repeats of a key that a dialog opened or closed under', () => {
+    const contain = containHeldKey();
+    const modal = {};
+    const reaches = (inside: unknown, repeat: boolean) => {
+      const stop = vi.fn();
+      const target = { closest: () => inside };
+      contain({ target, repeat, preventDefault: stop, stopPropagation: stop } as never);
+      return stop.mock.calls.length === 0;
+    };
+    expect(reaches(modal, false)).toBe(true);
+    expect(reaches(modal, true)).toBe(true);
+    expect(reaches(null, true)).toBe(false);
+    expect(reaches({}, true)).toBe(false);
+    // A new press counts at once, whether or not the last one's release arrived.
+    expect(reaches(null, false)).toBe(true);
+    expect(reaches(null, true)).toBe(true);
+    expect(reaches(modal, true)).toBe(false);
   });
 });
 
