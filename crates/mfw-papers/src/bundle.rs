@@ -776,28 +776,43 @@ fn check_sources(out: &Path, files: &[PathBuf]) -> Result<(), String> {
 }
 
 /// Puts the finished bundle at `stage` in the place of what is at `out`,
-/// which may have changed since the export began: it is checked again right
-/// before it is removed.
+/// which may have changed since the export began: it is checked again first. A
+/// folder there is moved aside and deleted once the bundle is in, or moved back
+/// when that fails.
 fn place(stage: &Path, out: &Path, dest: &BundleDest) -> Result<(), String> {
     check_replaceable(out, dest)?;
-    if let Ok(m) = std::fs::symlink_metadata(out) {
-        let removed = if m.is_dir() {
-            std::fs::remove_dir_all(out)
-        } else {
-            std::fs::remove_file(out)
-        };
-        removed.map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
+    let not_placed = |e| format!("cannot place the bundle at {}: {e}", out.display());
+    if !out.is_dir() {
+        return std::fs::rename(stage, out).map_err(not_placed);
     }
-    std::fs::rename(stage, out)
-        .map_err(|e| format!("cannot place the bundle at {}: {e}", out.display()))
+    let aside = hidden_beside(out, "old");
+    std::fs::rename(out, &aside).map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
+    if let Err(e) = std::fs::rename(stage, out) {
+        return Err(match std::fs::rename(&aside, out) {
+            Ok(()) => not_placed(e),
+            Err(_) => format!(
+                "{}. What was there is at {}",
+                not_placed(e),
+                aside.display()
+            ),
+        });
+    }
+    std::fs::remove_dir_all(&aside).map_err(|e| {
+        format!(
+            "the bundle is at {}, but the folder it replaced could not be deleted from {}: {e}",
+            out.display(),
+            aside.display()
+        )
+    })
 }
 
-fn staging_name(out: &Path) -> PathBuf {
+/// A hidden name of this process beside `out`, for what becomes or was `out`.
+fn hidden_beside(out: &Path, what: &str) -> PathBuf {
     let name = out
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
-    out.with_file_name(format!(".{name}.mfw-partial-{}", std::process::id()))
+    out.with_file_name(format!(".{name}.mfw-{what}-{}", std::process::id()))
 }
 
 /// Removes whatever sits at `stage`, folder or file; nothing there is fine.
@@ -1008,7 +1023,7 @@ fn export_with(
     check_sources(&out, &plan.files)?;
 
     // Writing starts only now: every read, hash and check above has passed.
-    let stage = staging_name(&out);
+    let stage = hidden_beside(&out, "partial");
     clear_stage(&stage)?;
     let mut total = 0u64;
 

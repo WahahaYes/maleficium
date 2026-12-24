@@ -48,6 +48,10 @@ fn a_folder_that_changed_during_the_export_is_not_replaced() {
     let e = place(&stage, &out, &new_only).unwrap_err();
     assert!(e.contains("already exists"), "{e}");
     assert_eq!(names(), before);
+    // One that cannot take the folder's place leaves it whole.
+    let e = place(&dir.join("missing"), &out, &over(&d, BundleProfile::Folder)).unwrap_err();
+    assert!(e.contains("cannot place the bundle"), "{e}");
+    assert_eq!(names(), before);
     std::fs::write(&page, "<title>Mine</title>").unwrap();
     let e = place(&stage, &out, &over(&d, BundleProfile::Folder)).unwrap_err();
     assert!(e.contains("not the page of a folder export"), "{e}");
