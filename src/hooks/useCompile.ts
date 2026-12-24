@@ -80,16 +80,6 @@ export function useCompile(deps: UseCompileDeps) {
     if (jobRef.current) await cancelJob(jobRef.current);
     else if (phaseRef.current === 'compiling') cancelAskedRef.current = true;
   };
-  useEffect(() => {
-    const h = () => {
-      if (jobRef.current)
-        cancelJob(jobRef.current).catch(() => {
-          /* exiting — nothing to report */
-        });
-    };
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, []);
   /**
    * The run's problems onto the bus, root-relative to its root: the service's
    * diagnostics (engine errors plus TeX's warnings, as agents see them over
