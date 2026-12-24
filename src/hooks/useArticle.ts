@@ -15,8 +15,8 @@ export function useArticle(projectId: string | null) {
   const [anchors, setAnchors] = useState<ArticleAnchor[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** The preview stamp the shown page was exported from (0: never loaded). */
-  const [stamp, setStamp] = useState(0);
+  /** The preview's stamp when the page was last loaded. */
+  const [stamp, setStamp] = useState<string | null>(null);
 
   // Another project starts with no page.
   const [ofProject, setOfProject] = useState(projectId);
@@ -25,10 +25,10 @@ export function useArticle(projectId: string | null) {
     setSrc(null);
     setAnchors([]);
     setError(null);
-    setStamp(0);
+    setStamp(null);
   }
 
-  const load = useCallback(async (rootId: string, mainRel: string, atStamp = 0) => {
+  const load = useCallback(async (rootId: string, mainRel: string, atStamp: string | null) => {
     setStamp(atStamp);
     setLoading(true);
     setError(null);

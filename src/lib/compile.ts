@@ -7,7 +7,6 @@ import type {
   Exported,
   JobOutcome,
   JobStarted,
-  OutputInfo,
   SessionEvent,
 } from './generated/api';
 import type { BundleProfile } from './generated/events';
@@ -195,11 +194,6 @@ export function compileLogTitle(log: string, out: CompiledOutput | null): string
   return out && log === out.text ? out.pdfUrl : undefined;
 }
 
-/** What the last compile of mainRel left: its pdf's stamp, or null before any. */
-export async function outputInfo(rootId: string, mainRel: string): Promise<OutputInfo> {
-  return await request('outputInfo', { rootId, mainRel, logTail: null });
-}
-
 /** main_rel's compiled pdf; rejects before any compile left one. */
 export async function outputPdfBytes(rootId: string, mainRel: string): Promise<Uint8Array> {
   return await blob('outputPdfBytes', { rootId, mainRel });
@@ -253,7 +247,7 @@ export async function exportPreview(rootId: string, mainRel: string): Promise<Jo
 /** Whether a previous compile left a pdf. Never throws. */
 export async function outputsFresh(rootId: string, mainRel: string): Promise<boolean> {
   try {
-    return (await outputInfo(rootId, mainRel)).fresh;
+    return (await request('outputInfo', { rootId, mainRel, logTail: null })).fresh;
   } catch {
     // Main file no longer resolvable: nothing to warm, the next Compile reports why.
     return false;

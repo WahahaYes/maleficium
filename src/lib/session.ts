@@ -1,14 +1,14 @@
 // session.ts — what this window has heard of the session's projects, folded
 // from its events by a pure reducer. The store over it is `useSession`.
 
-import type { JobKind, SessionEvent } from './generated/api';
+import type { OutputStamp, SessionEvent } from './generated/api';
 import type { WatchChange } from './generated/events';
 
 export interface SessionProject {
-  /** The main file the user last chose while this window listened (root-relative). */
+  /** The main file last chosen while this window listened (root-relative). */
   main: string | null;
-  /** The running job, or the last one to end. */
-  job: { id: string; kind: JobKind; main: string; running: boolean } | null;
+  /** The pdf of each main file, as its last compile or clean left it; null without one. */
+  outputs: ReadonlyMap<string, OutputStamp | null>;
   /** Files changed on disk that the window has not looked at, each with its latest change. */
   changed: ReadonlyMap<string, WatchChange>;
   /** Changes were missed: any file may have changed since the window last looked. */
@@ -23,12 +23,13 @@ type ChangesSeen = { event: 'changesSeen'; root: string };
 
 const HEARD_NOTHING: SessionProject = {
   main: null,
-  job: null,
+  outputs: new Map(),
   changed: new Map(),
   missed: false,
 };
 
 export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): SessionState {
+  if (e.event === 'job' || e.event === 'updated') return s;
   const project = s.get(e.root) ?? HEARD_NOTHING;
   const becomes = (now: Partial<SessionProject>) => new Map(s).set(e.root, { ...project, ...now });
   switch (e.event) {
@@ -41,14 +42,8 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
     }
     case 'mainChanged':
       return becomes({ main: e.main });
-    case 'job': {
-      const { job } = project;
-      const running = e.update.type !== 'done';
-      if (job?.id === e.job && job.running === running) return s;
-      // A queued job can end while another runs.
-      if (!running && job?.running && job.id !== e.job) return s;
-      return becomes({ job: { id: e.job, kind: e.kind, main: e.main, running } });
-    }
+    case 'outputChanged':
+      return becomes({ outputs: new Map(project.outputs).set(e.main, e.stamp) });
     case 'filesChanged': {
       const changed = new Map(project.changed);
       for (const c of e.changes) changed.set(c.rel, c.change);

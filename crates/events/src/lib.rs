@@ -371,17 +371,8 @@ pub enum AppEvent {
     #[serde(rename = "compile.clean-failed")]
     CompileCleanFailed { target: String, error: String },
 
-    #[serde(rename = "preview.update")]
-    PreviewUpdate { pdf_url: String },
     #[serde(rename = "preview.pdf-load")]
     PreviewPdfLoad { pages: u32, ms: u64 },
-    /// The pdf changed on disk without this app compiling it (an agent's
-    /// compile, say); the preview reloaded it.
-    #[serde(rename = "preview.external-update")]
-    PreviewExternalUpdate { pdf_url: String },
-    /// The pdf's stamp could not be read: outside rewrites go unnoticed.
-    #[serde(rename = "preview.stamp-failed")]
-    PreviewStampFailed { error: String },
     /// The pdf could not be opened in the preview: its worker failed to load.
     #[serde(rename = "preview.load-failed")]
     PreviewLoadFailed { error: String },

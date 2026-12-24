@@ -31,7 +31,6 @@ import { clampPage } from '../lib/previewNav';
 import { usePdfDocument } from '../hooks/usePdfDocument';
 import type { DocLike, TextLayerCtor } from '../hooks/usePdfDocument';
 import { useBitmapWindow } from '../hooks/useBitmapWindow';
-import { useExternalRefresh } from '../hooks/useExternalRefresh';
 import { onZoomRequest, type PreviewSource } from '../lib/preview-bus';
 import { useSyncLock } from '../hooks/useSyncLock';
 
@@ -39,7 +38,8 @@ export interface PreviewProps {
   pdfUrl: string | null;
   /** The compiled main file whose pdf this is; null when pdf.js fetches `pdfUrl` itself. */
   source: PreviewSource | null;
-  stamp: number;
+  /** Which writing of the pdf it is: another one opens it again. */
+  stamp: string;
   pageNumber?: number;
   onPage?: (p: number) => void;
   onSync?: () => void;
@@ -48,8 +48,6 @@ export interface PreviewProps {
   syncDisabled?: boolean;
   /** The zoom changed: the mode and the percent a page now shows at. */
   onZoom?: (mode: ZoomMode, percent: number) => void;
-  /** The open project's main file: watched for an outside compile while no pdf is shown. */
-  mainSource?: PreviewSource | null;
 }
 
 /** Page size (PDF points) assumed before a page is probed: A4. */
@@ -74,7 +72,6 @@ export default function Preview({
   onInverse,
   syncDisabled,
   onZoom,
-  mainSource = null,
 }: PreviewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const shellsRef = useRef(new Map<number, HTMLDivElement>());
@@ -113,7 +110,6 @@ export default function Preview({
 
   const bumpDims = useCallback(() => setDims(new Map(dimsRef.current)), []);
   const pageFilterCss = useTheme().preview.pageFilter;
-  useExternalRefresh(mainSource);
 
   // Zoom: the mode is a device pref; the pane size drives the fit modes.
   const [zoom, setZoom] = useState<ZoomMode>(loadZoom);

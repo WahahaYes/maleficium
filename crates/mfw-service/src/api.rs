@@ -502,7 +502,7 @@ fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, St
 }
 
 fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
-    outputs::clean_outputs(&cx.project(p.root_id)?, &p.main_rel)
+    crate::compile::clean(cx, p.root_id, &p.main_rel)
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
@@ -726,10 +726,11 @@ fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, St
 }
 
 fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
-    mainfile::set_association(&cx.project(p.root_id)?, &p.rel)?;
+    let project = &cx.project(p.root_id)?;
+    mainfile::set_association(project, &p.rel)?;
     cx.bus().publish(&SessionEvent::MainChanged {
         root: p.root_id,
-        main: p.rel.into(),
+        main: mainfile::main_rel(project).unwrap_or_else(|| p.rel.into()),
     });
     Ok(())
 }

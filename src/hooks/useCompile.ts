@@ -29,7 +29,7 @@ import type { CompileOutcome } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
 import { saveTex } from '../lib/files';
-import { emitPdf, sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
+import { sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-bus';
 import { relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
@@ -59,6 +59,8 @@ export function useCompile(deps: UseCompileDeps) {
   const [compileStart, setCompileStart] = useState<number | null>(null);
   /** The latest successful run's line and pdf, for the status tooltip. */
   const [compiled, setCompiled] = useState<CompiledOutput | null>(null);
+  /** The main file of the latest successful run, as the session names it. */
+  const [built, setBuilt] = useState<PreviewSource | null>(null);
   const [progress, setProgress] = useState(IDLE_PROGRESS);
   const [precheck, setPrecheck] = useState<PrecheckFindings | null>(null);
   const [precheckOpen, setPrecheckOpen] = useState(false);
@@ -184,6 +186,8 @@ export function useCompile(deps: UseCompileDeps) {
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
     const src = sourceFor(target, project ? [project] : []);
+    // The session names a link by its target; the tree can compile the link.
+    let mainRel = src?.mainRel;
     let r: CompileOutcome;
     // The window can go to another project while the engine works.
     const left = () => src !== null && src.rootId !== workspace.get().project?.rootId;
@@ -193,8 +197,9 @@ export function useCompile(deps: UseCompileDeps) {
         r = await compileJob(src.rootId, src.mainRel, {
           // Pre-compile checks list every dependency problem at once; the
           // compile itself stops at the first. They inform, never block.
-          started: ({ job, prechecks }) => {
+          started: ({ job, mainRel: named, prechecks }) => {
             jobRef.current = job;
+            mainRel = named;
             if (left()) return;
             for (const f of prechecks) {
               emit({
@@ -229,6 +234,7 @@ export function useCompile(deps: UseCompileDeps) {
       const spawnFailed = r.failure === 'spawn-failed';
       workspace.setStatus(spawnFailed ? r.message + ' (engine sidecar failed to start)' : logText);
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
+      if (pdf && src && mainRel) setBuilt({ ...src, mainRel });
       setLogCollapsed(false);
       const line = missingLine(r.missing, pdf !== null);
       if (r.missing && line) {
@@ -260,16 +266,6 @@ export function useCompile(deps: UseCompileDeps) {
         ...(pdf ? { ok: true, pdfUrl: pdf } : { ok: false, reason: r.failure ?? 'engine-error' }),
       },
     });
-    if (here && pdf) {
-      emitPdf({ url: pdf, source: src, revision: null });
-      emit({
-        scope: 'preview',
-        kind: 'success',
-        actor,
-        message: 'preview ' + pdf,
-        event: { action: 'preview.update', pdfUrl: pdf },
-      });
-    }
     if (here) publishProblems(src, r, actor);
     const maxGap = stopProbe();
     emit({
@@ -496,6 +492,7 @@ export function useCompile(deps: UseCompileDeps) {
     compilePhase,
     compileTimer,
     compiled,
+    built,
     progress: progressLabel(progress),
     autoCompile,
     setAutoCompile,

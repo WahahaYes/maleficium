@@ -1,7 +1,10 @@
 import { useCallback, useState } from 'react';
 import { emit } from '../lib/events';
 import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
+import { joinPath } from '../lib/paths';
 import { workspace } from '../lib/workspace';
+import { useSession } from './useSession';
+import { useWorkspace } from './useWorkspace';
 
 // The open project's main file: what resolved it, the tie-break candidates,
 // and the commands that change it.
@@ -27,46 +30,17 @@ export function useMainFile() {
     return res.mainFile;
   }, []);
 
-  /** Make the open file the main file. */
-  async function setMainToOpenFile(fileName: string) {
-    const { project } = workspace.get();
-    if (!project) return;
-    await setMainFile(project.rootId, project.root, fileName);
-    const m = await resolveMain(project.root, project.rootId, fileName);
-    workspace.setStatus('main file: ' + (m ?? '(none)'));
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + (m ?? '(none)'),
-      event: { action: 'main.set', mainFile: m },
-    });
-  }
+  // The main file someone chose, in this window or not: it wins over any resolved.
+  const root = useWorkspace((w) => w.project?.root);
+  const projectId = useWorkspace((w) => w.project?.rootId);
+  const chosen = useSession((s) => (projectId ? s.get(projectId)?.main : null));
 
-  /** Make `path` the main file (tree double-click or context menu). */
-  async function setMainToPath(path: string) {
+  /** Choose `path` as the project's main file. */
+  async function chooseMain(path: string) {
     const { project } = workspace.get();
     if (!project) return;
     await setMainFile(project.rootId, project.root, path);
-    const m = await resolveMain(project.root, project.rootId, path);
-    workspace.setStatus('main file: ' + (m ?? '(none)'));
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + (m ?? '(none)'),
-      event: { action: 'main.set', mainFile: m },
-    });
-  }
-
-  // Main-file tie-break: the scan found >1 `\documentclass` and picked the
-  // first. Choosing here writes the explicit association, so the tie never
-  // reappears for this project.
-  async function pickMain(path: string) {
-    const { project } = workspace.get();
-    if (!project) return;
-    await setMainFile(project.rootId, project.root, path);
-    await resolveMain(project.root, project.rootId, path);
+    workspace.setStatus('main file: ' + path);
     emit({
       scope: 'fs',
       kind: 'success',
@@ -76,15 +50,9 @@ export function useMainFile() {
     });
   }
 
-  return {
-    mainFile,
-    mainSource,
-    mainCandidates,
-    setMainFileState,
-    clearMain,
-    resolveMain,
-    setMainToOpenFile,
-    setMainToPath,
-    pickMain,
-  };
+  const shown =
+    root && chosen
+      ? { mainFile: joinPath(root, chosen), mainSource: 'config', mainCandidates: [] }
+      : { mainFile, mainSource, mainCandidates };
+  return { ...shown, clearMain, resolveMain, chooseMain };
 }

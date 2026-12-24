@@ -104,12 +104,13 @@ struct State {
     clients: Mutex<BTreeMap<u64, ClientKind>>,
     /// How many clients attached.
     attached: AtomicU64,
+    updates: Arc<session::Updates>,
 }
 
 impl Service {
     /// A session over `config`. Records the [`proc::Identity`] of this
     /// executable and the engine, and puts its check into the engine config,
-    /// which every child spawn runs first.
+    /// which every child spawn runs first ([`Service::stale`]).
     pub fn new(mut config: ServiceConfig) -> Self {
         let exe = std::env::current_exe().ok();
         let files: Vec<&Path> = exe
@@ -118,12 +119,15 @@ impl Service {
             .chain(config.engine.exe.as_deref())
             .collect();
         let identity = proc::Identity::record(&files);
-        config.engine.precheck = Some(Arc::new(move || identity.changed()));
+        let bus = session::Bus::default();
+        let updates = Arc::new(session::Updates::new(identity, bus.clone()));
+        let check = updates.clone();
+        config.engine.precheck = Some(Arc::new(move || check.check()));
         Self(Arc::new(State {
             roots: Roots::new(config.dirs.clone()),
             config,
             jobs: Default::default(),
-            bus: Default::default(),
+            bus,
             projects: Default::default(),
             indexes: Default::default(),
             overlays: Default::default(),
@@ -132,6 +136,7 @@ impl Service {
             exit: Default::default(),
             clients: Default::default(),
             attached: Default::default(),
+            updates,
         }))
     }
     /// A new client of the session.
@@ -144,6 +149,11 @@ impl Service {
             kind,
             id,
         }))
+    }
+    /// This executable or the engine, once it was found replaced since the
+    /// session began. Looks when none was yet.
+    pub fn stale(&self) -> Option<PathBuf> {
+        self.0.updates.stale()
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
@@ -203,7 +213,7 @@ impl Service {
 }
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;

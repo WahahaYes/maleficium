@@ -6,13 +6,16 @@ use crate::compile::JobOutcome;
 use crate::{ClientKind, Service};
 use maleficium_events::Actor;
 use mfw_project::fs::read_bytes;
+use mfw_project::outputs::{MainOutputs, OutputStamp, output_stamp};
+use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, live};
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
@@ -78,6 +81,8 @@ pub struct SessionInfo {
     pub data_dir: String,
     pub projects: Vec<SessionProject>,
     pub clients: Vec<ClientInfo>,
+    /// Maleficium or its engine was replaced since the session began.
+    pub updated: bool,
 }
 
 /// How long a project stays open once no client holds it.
@@ -234,6 +239,7 @@ pub(crate) fn last_change(cx: &Service, root: RootId) -> Option<SystemTime> {
 
 /// This session, its clients, and every project open in it, by path.
 pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
+    let updated = cx.stale().is_some();
     let open: Vec<_> = cx
         .projects()
         .iter()
@@ -264,7 +270,54 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
             .iter()
             .map(|(&id, &kind)| ClientInfo { id, kind })
             .collect(),
+        updated,
     })
+}
+
+/// Tell the clients which pdf `main` (canonical) of `root`, compiled into
+/// `out`, has now.
+pub(crate) fn output_changed(cx: &Service, root: RootId, main: &Utf8UnixPath, out: &MainOutputs) {
+    match output_stamp(out) {
+        Ok(stamp) => cx.bus().publish(&SessionEvent::OutputChanged {
+            root,
+            main: main.to_owned(),
+            stamp,
+        }),
+        Err(e) => eprintln!("the outputs of {main} were not looked at: {e}"),
+    }
+}
+
+/// Whether the files the session runs from are still those it began with.
+pub(crate) struct Updates {
+    identity: Identity,
+    /// The first file found replaced.
+    found: OnceLock<PathBuf>,
+    bus: Bus,
+}
+
+impl Updates {
+    pub(crate) fn new(identity: Identity, bus: Bus) -> Self {
+        Self {
+            identity,
+            found: OnceLock::new(),
+            bus,
+        }
+    }
+
+    /// A file that is replaced now. The clients hear of the first one found.
+    pub(crate) fn check(&self) -> Option<PathBuf> {
+        let changed = self.identity.changed()?;
+        if self.found.set(changed.clone()).is_ok() {
+            let path = changed.to_string_lossy().into_owned();
+            self.bus.publish(&SessionEvent::Updated { path });
+        }
+        Some(changed)
+    }
+
+    /// The first file found replaced, now or before.
+    pub(crate) fn stale(&self) -> Option<PathBuf> {
+        self.found.get().cloned().or_else(|| self.check())
+    }
 }
 
 /// One thing that happened in the session.
@@ -291,6 +344,19 @@ pub enum SessionEvent {
         root: RootId,
         changes: Vec<WatchEvent>,
         origin: Origin,
+    },
+    /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
+    /// now, which a failed compile leaves as it was. `None` without one.
+    OutputChanged {
+        root: RootId,
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
+        stamp: Option<OutputStamp>,
+    },
+    /// The file at `path`, Maleficium or its engine, was replaced: nothing
+    /// runs until a restart. Comes once.
+    Updated {
+        path: String,
     },
     /// A job of `main` in `root` moved on.
     Job {
@@ -610,6 +676,130 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);
         assert_eq!(watch(), Watch::Watching);
+    }
+
+    /// Every compile that ran tells the clients once which pdf its main file
+    /// has, before the job's outcome. A failed compile leaves the earlier pdf.
+    /// A clean tells of each main file whose pdf went with it.
+    #[test]
+    fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &mfw_project::test_scratch::dir("session-output");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir.join("ch")).unwrap();
+        let writes = |pdf: &str| json!({"compile": [{"write": {"path": format!("{{outdir}}/{pdf}"), "text": "%PDF"}}]});
+        let fails = r#"{"compile": [{"exit": 1}]}"#;
+        let script = format!("{}\n{fails}\n{}", writes("main.pdf"), writes("other.pdf"));
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        let script = writes("deep.pdf").to_string();
+        std::fs::write(dir.join("ch/fake-engine.jsonl"), script).unwrap();
+        for main in ["main.tex", "other.tex", "ch/deep.tex"] {
+            std::fs::write(dir.join(main), "x").unwrap();
+        }
+        let (window, agent) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let id = open(&window, dir).root_id;
+        let events = window.subscribe();
+        // The pdfs heard of up to the end of the agent's compile.
+        let compile = |main: &str| {
+            call(
+                &agent,
+                "compileStart",
+                json!({"rootId": id, "mainRel": main}),
+            );
+            let mut heard = Vec::new();
+            loop {
+                match events.recv_timeout(Duration::from_secs(30)).unwrap() {
+                    SessionEvent::OutputChanged { root, main, stamp } => {
+                        assert_eq!(root, id);
+                        heard.push((main.to_string(), stamp));
+                    }
+                    SessionEvent::Job {
+                        update: JobUpdate::Done(_),
+                        ..
+                    } => return heard,
+                    _ => {}
+                }
+            }
+        };
+        let left = |main: &str| {
+            let p = &cx.project(id).unwrap();
+            let out = mfw_project::outputs::outputs_of(p, Utf8UnixPath::new(main)).unwrap();
+            output_stamp(&out).unwrap()
+        };
+        let first = compile("main.tex");
+        assert!(left("main.tex").is_some());
+        assert_eq!(first, [("main.tex".to_owned(), left("main.tex"))]);
+        assert_eq!(compile("main.tex"), first, "a failed compile");
+        for main in ["other.tex", "ch/deep.tex"] {
+            assert!(left(main).is_none());
+            let heard = compile(main);
+            assert!(left(main).is_some());
+            assert_eq!(heard, [(main.to_owned(), left(main))]);
+        }
+
+        // One whose source is gone too had its pdf there.
+        std::fs::remove_file(dir.join("other.tex")).unwrap();
+        let clean = json!({"rootId": id, "mainRel": "main.tex"});
+        call(&window, "outputsClean", clean);
+        let heard: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                SessionEvent::OutputChanged { main, stamp, .. } => Some((main.to_string(), stamp)),
+                _ => None,
+            })
+            .collect();
+        let gone = ["main.tex", "other.tex"].map(|main| (main.to_owned(), None));
+        assert_eq!(heard, gone, "cleaned");
+        assert!(left("ch/deep.tex").is_some());
+    }
+
+    /// Once the engine is replaced no compile runs. The clients hear of it
+    /// once, and one that comes later is told.
+    #[test]
+    fn a_replaced_engine_makes_the_session_stale() {
+        let dir = &mfw_project::test_scratch::dir("session-updated");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let mut config = ServiceConfig::scratch();
+        let fake = config.engine.exe.take().unwrap();
+        let engine = dir.join("engine");
+        std::fs::copy(&fake, &engine).unwrap();
+        config.engine.exe = Some(engine.clone());
+        let cx = &Service::new(config);
+        let window = cx.attach(ClientKind::Window);
+        let events = window.subscribe();
+        let id = open(&window, dir).root_id;
+        assert_eq!(cx.stale(), None);
+        assert!(!info(cx).unwrap().updated);
+
+        let new = dir.join("engine.new");
+        std::fs::copy(&fake, &new).unwrap();
+        std::fs::rename(&new, &engine).unwrap();
+        for _ in 0..2 {
+            let started = call(&window, "compileStart", json!({"rootId": id}));
+            let Response::CompileStart(started) = started else {
+                panic!("{started:?}");
+            };
+            let poll = json!({"job": started.job, "waitMs": 30_000});
+            let Response::JobPoll(ended) = call(&window, "jobPoll", poll) else {
+                panic!("no record");
+            };
+            let Some(JobOutcome::Compile(ended)) = ended.outcome else {
+                panic!("{ended:?}");
+            };
+            assert!(ended.message.contains("was updated"), "{ended:?}");
+        }
+        assert_eq!(cx.stale(), Some(engine.clone()));
+        assert!(info(cx).unwrap().updated);
+        let heard: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                SessionEvent::Updated { path } => Some(PathBuf::from(path)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, [engine]);
     }
 
     #[test]

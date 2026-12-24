@@ -11,7 +11,7 @@ use serde::Serialize;
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -907,7 +907,39 @@ fn locked(
     {
         slot.left = Some((left, outcome.status == JobStatus::Success));
     }
+    crate::session::output_changed(cx, root_id, main, out);
     outcome
+}
+
+/// Remove the outputs of `main_rel`, which go with those of every main file in
+/// its folder, and tell the clients of each one compiled here. How many files went.
+pub(crate) fn clean(
+    cx: &Service,
+    root_id: RootId,
+    main_rel: &Utf8UnixPath,
+) -> Result<usize, String> {
+    let p = &cx.project(root_id)?;
+    let main = structure::main_of(p, main_rel)?;
+    let dir = outputs::outputs_of(p, &main)?.dir;
+    let removed = outputs::clean_outputs(p, &main)?;
+    let mut mains: BTreeSet<_> = cx
+        .jobs()
+        .reg()
+        .slots
+        .keys()
+        .filter_map(|key| match key {
+            SlotKey::Compile(root, m) if *root == root_id => Some(m.clone()),
+            _ => None,
+        })
+        .filter(|m| m.parent() == main.parent())
+        .collect();
+    mains.insert(main);
+    for main in mains {
+        let file = dir.join(main.file_name().unwrap_or_default());
+        let out = outputs::main_outputs(cx.dirs().cache(), &file)?;
+        crate::session::output_changed(cx, root_id, &main, &out);
+    }
+    Ok(removed)
 }
 
 /// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
@@ -1029,7 +1061,7 @@ pub(crate) fn output_info(
 ) -> Result<OutputInfo, String> {
     let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
-    let stamp = outputs::output_stamp(p, main_rel)?;
+    let stamp = outputs::output_stamp(&o)?;
     let pdf = o.outdir.join(&o.pdf_name);
     Ok(OutputInfo {
         fresh: stamp.is_some(),
@@ -1341,6 +1373,7 @@ mod tests {
         assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
+            .filter(|event| !matches!(event, SessionEvent::OutputChanged { .. }))
             .map(|event| {
                 let SessionEvent::Job {
                     job: j,
