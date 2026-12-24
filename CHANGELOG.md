@@ -81,6 +81,7 @@
 
 ### Fixes
 
+- **The Windows installer removes the old agent server and long cached paths.** Installing over 0.5.0 closes and removes `maleficium-mcp.exe`, which an agent set up with it would keep running. An uninstall with "Delete the application data" also removes cached files with very long paths.
 - **An export of a PDF older than the last compile says so.** After a failed or cancelled compile, an export still uses the last good PDF, and it reported plain success. A warning now says that the PDF, or the one behind a web page, is older than the last compile: in the log for a PDF, in the export report for a web page, and for agents in `warning` or `warnings`. The app and each agent's server know only of the compiles they ran themselves since they started.
 - **Undo stays in its file.** Ctrl+Z after a switch to another file put the first file's text into it, and autosave wrote it. Each open file has its own undo history, which is there when you switch back.
 - **Reloading the window no longer drops unsaved text.** Refresh or Reload in the right-click menu does nothing. On Windows, F5 and the browser's other shortcuts do nothing either, and Ctrl+R with the cursor in the Article tab no longer reloads the window.
