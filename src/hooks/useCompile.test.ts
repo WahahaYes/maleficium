@@ -17,7 +17,6 @@ import { useCompile } from './useCompile';
 import { INITIAL_AUTO, stepAuto } from '../lib/autoCompile';
 import { transport } from '../lib/event-transport';
 import type { Request, SessionEvent } from '../lib/generated/api';
-import { onPdf } from '../lib/preview-bus';
 import { workspace, type WorkspaceState } from '../lib/workspace';
 
 /** The compiles the service was asked for, by project. */
@@ -63,21 +62,14 @@ async function end() {
 }
 
 it.each([
-  ['the project opened meanwhile compiles next', ['c', 'a'], ['c', 'a'], ['a']],
-  ['of several, the one still open', ['c', 'b', 'a'], ['c', 'a'], ['a']],
-  [
-    'one left and opened again shows its run, then compiles',
-    ['a', 'b', 'a'],
-    ['a', 'a'],
-    ['a', 'a'],
-  ],
-  ['a run of the open project answers its open', ['a'], ['a'], ['a']],
-])('%s', async (_, opens, compiled, shown) => {
+  ['the project opened meanwhile compiles next', ['c', 'a'], ['c', 'a']],
+  ['of several, the one still open', ['c', 'b', 'a'], ['c', 'a']],
+  ['one left and opened again compiles again', ['a', 'b', 'a'], ['a', 'a']],
+  ['a run of the open project answers its open', ['a'], ['a']],
+])('%s', async (_, opens, compiled) => {
   vi.stubGlobal('requestAnimationFrame', () => 0);
   started = [];
-  const pdfs: string[] = [];
   let auto = INITIAL_AUTO;
-  const offPdf = onPdf((d) => pdfs.push(d.source!.rootId));
   const offBus = transport().subscribe(({ event: { action } }) => {
     if (action === 'compile.start') auto = stepAuto(auto, { kind: 'start' }).state;
     if (action === 'compile.finish') auto = stepAuto(auto, { kind: 'finish', at: 0 }).state;
@@ -102,9 +94,7 @@ it.each([
   expect(auto).toMatchObject({ running: true, queued: true });
   for (let n = 1; n <= compiled.length; n++) await end();
   expect(started).toEqual(compiled);
-  expect(pdfs).toEqual(shown);
   expect(auto.running).toBe(false);
   expect(auto.dueAt !== null).toBe(compiled.length === 1);
-  offPdf();
   offBus();
 });

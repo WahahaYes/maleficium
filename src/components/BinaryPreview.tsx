@@ -53,7 +53,7 @@ export default function BinaryPreview({ path }: { path: string }) {
 
   if (kind === 'pdf') {
     // Source PDFs render through the same scroller as compiled output.
-    return <Preview pdfUrl={url} source={null} stamp={0} />;
+    return <Preview pdfUrl={url} source={null} stamp="" />;
   }
 
   if (kind === 'image') {

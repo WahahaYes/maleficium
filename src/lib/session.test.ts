@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
-import type { JobUpdate, SessionEvent } from './generated/api';
+import type { OutputStamp, SessionEvent } from './generated/api';
 import { decideExternal } from './externalChange';
+import { previewOf } from './preview-bus';
 import { reduceSession, type SessionState } from './session';
 
 const root = 'r1';
@@ -12,22 +13,11 @@ const changed = (rel: string, change: 'create' | 'modify' | 'delete'): SessionEv
   changes: [{ rel, change }],
   origin: 'external',
 });
-const line: JobUpdate = { type: 'line', stream: 'stdout', text: 'x' };
-const done: JobUpdate = {
-  type: 'done',
-  kind: 'export',
-  status: 'success',
-  message: '',
-  exported: null,
-};
-const job = (id: string, update: JobUpdate): SessionEvent => ({
-  event: 'job',
-  job: id,
-  kind: 'bundle',
-  root,
-  main: 'main.tex',
-  actor: 'user',
-  update,
+const output = (main: string, stamp: OutputStamp | null, of = root): SessionEvent => ({
+  event: 'outputChanged',
+  root: of,
+  main,
+  stamp,
 });
 
 it.each([
@@ -59,17 +49,30 @@ it('keeps each changed file, as it last changed, until the window has looked', (
   expect(after(missed, { event: 'changesSeen', root }).get(root)!.missed).toBe(false);
 });
 
-it('holds the projects with their main file and job', () => {
-  const opened: SessionEvent = { event: 'projectOpened', root, path: '/p' };
-  const main: SessionEvent = { event: 'mainChanged', root, main: 'main.tex' };
-  const running = after(opened, main, job('job-1', line));
-  expect(running.get(root)).toMatchObject({
-    main: 'main.tex',
-    job: { id: 'job-1', running: true },
-  });
-  expect(reduceSession(running, job('job-1', line))).toBe(running);
-  expect(reduceSession(running, job('job-2', done))).toBe(running);
-  const ended = reduceSession(running, job('job-1', done));
-  expect(ended.get(root)!.job).toMatchObject({ id: 'job-1', running: false });
-  expect(reduceSession(ended, { event: 'projectClosed', root }).size).toBe(0);
+it('holds the projects with the main file chosen', () => {
+  const chosen = after(
+    { event: 'projectOpened', root, path: '/p' },
+    { event: 'mainChanged', root, main: 'main.tex' },
+  );
+  expect(chosen.get(root)!.main).toBe('main.tex');
+  expect(reduceSession(chosen, { event: 'projectClosed', root }).size).toBe(0);
+});
+
+const first: OutputStamp = { path: '/out/main.pdf', mtimeMs: 1, bytes: 10 };
+const second: OutputStamp = { ...first, mtimeMs: 2 };
+
+it.each<[string, SessionEvent, 'stays' | 'reloads' | 'empties']>([
+  ['a new pdf of its main file', output('main.tex', second), 'reloads'],
+  ['a compile that left its pdf as it was', output('main.tex', { ...first }), 'stays'],
+  ['its outputs cleaned', output('main.tex', null), 'empties'],
+  ['a pdf of another main file', output('other.tex', second), 'stays'],
+  ['a pdf of another project', output('main.tex', second, 'r2'), 'stays'],
+])('the preview hears of %s', (_, event, then) => {
+  const source = { rootId: root, rootPath: '/p', mainRel: 'main.tex' };
+  const before = after(output('main.tex', first));
+  const shown = previewOf(before, source);
+  expect(shown).toMatchObject({ source, pdfUrl: '/out/main.pdf' });
+  const now = previewOf(reduceSession(before, event), source);
+  if (then === 'reloads') expect(now!.stamp).not.toBe(shown!.stamp);
+  else expect(now).toEqual(then === 'stays' ? shown : null);
 });

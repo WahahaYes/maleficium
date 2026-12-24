@@ -80,24 +80,18 @@ export function articleScrollMessage(id: string): { mfw: 1; type: 'article-scrol
 }
 
 /**
- * Whether a new compile stamp should reload the article: a page shown, a
- * newer output stamp, no compile running, and something to load from.
+ * Whether the article should reload: a page shown, another pdf in the
+ * preview than when it loaded, and no compile running.
  * Never loads on its own: with no page shown the first visit stays manual.
  */
 export function shouldRefreshArticle(
   shown: string | null,
-  loadedStamp: number,
-  docStamp: number | null,
+  loadedStamp: string | null,
+  docStamp: string | null,
   compiling: boolean,
-  canLoad: boolean,
 ): boolean {
   return (
-    shown != null &&
-    shown !== '' &&
-    canLoad &&
-    !compiling &&
-    docStamp != null &&
-    docStamp > loadedStamp
+    shown != null && shown !== '' && !compiling && docStamp != null && docStamp !== loadedStamp
   );
 }
 

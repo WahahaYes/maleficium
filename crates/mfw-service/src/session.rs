@@ -6,6 +6,7 @@ use crate::compile::JobOutcome;
 use crate::{ClientKind, Service};
 use maleficium_events::Actor;
 use mfw_project::fs::read_bytes;
+use mfw_project::outputs::{OutputStamp, output_stamp};
 use mfw_project::proc::Identity;
 use mfw_project::watch::{self, WatchEvent, Watching};
 use mfw_project::{Project, RootId, live};
@@ -273,6 +274,18 @@ pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     })
 }
 
+/// Tell the clients which pdf `main` (canonical) has now.
+pub(crate) fn output_changed(cx: &Service, p: &Project, main: &Utf8UnixPath) {
+    match output_stamp(p, main) {
+        Ok(stamp) => cx.bus().publish(&SessionEvent::OutputChanged {
+            root: p.id(),
+            main: main.to_owned(),
+            stamp,
+        }),
+        Err(e) => eprintln!("the outputs of {main} were not looked at: {e}"),
+    }
+}
+
 /// Whether the files the session runs from are still those it began with.
 pub(crate) struct Updates {
     identity: Identity,
@@ -330,6 +343,14 @@ pub enum SessionEvent {
         root: RootId,
         changes: Vec<WatchEvent>,
         origin: Origin,
+    },
+    /// A compile of `main` ended, or its outputs were cleaned: the pdf it has
+    /// now, which a failed compile leaves as it was. `None` without one.
+    OutputChanged {
+        root: RootId,
+        #[ts(as = "String")]
+        main: Utf8UnixPathBuf,
+        stamp: Option<OutputStamp>,
     },
     /// The file at `path`, Maleficium or its engine, was replaced: nothing
     /// runs until a restart. Comes once.
@@ -654,6 +675,59 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         open(&a, dir);
         assert_eq!(watch(), Watch::Watching);
+    }
+
+    /// Every compile that ran, and every clean, tells the clients once which
+    /// pdf the main file has, before the job's outcome. A failed compile
+    /// leaves the earlier pdf.
+    #[test]
+    fn clients_hear_which_pdf_a_compile_or_a_clean_left() {
+        let cx = &Service::new(ServiceConfig::scratch());
+        let dir = &mfw_project::test_scratch::dir("session-output");
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let writes = r#"{"compile": [{"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
+        let fails = r#"{"compile": [{"exit": 1}]}"#;
+        let script = format!("{writes}\n{fails}");
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+        let (window, agent) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Agent));
+        let id = open(&window, dir).root_id;
+        let events = window.subscribe();
+        // The pdfs heard of up to the end of the agent's compile.
+        let compile = || {
+            call(&agent, "compileStart", json!({"rootId": id}));
+            let mut heard = Vec::new();
+            loop {
+                match events.recv_timeout(Duration::from_secs(30)).unwrap() {
+                    SessionEvent::OutputChanged { root, main, stamp } => {
+                        assert_eq!((root, main.as_str()), (id, "main.tex"));
+                        heard.push(stamp);
+                    }
+                    SessionEvent::Job {
+                        update: JobUpdate::Done(_),
+                        ..
+                    } => return heard,
+                    _ => {}
+                }
+            }
+        };
+        let left =
+            || output_stamp(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex")).unwrap();
+        let first = compile();
+        assert!(left().is_some());
+        assert_eq!(first, [left()]);
+        assert_eq!(compile(), first, "a failed compile");
+        let clean = json!({"rootId": id, "mainRel": "main.tex"});
+        call(&window, "outputsClean", clean);
+        let heard: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                SessionEvent::OutputChanged { stamp, .. } => Some(stamp),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, [None], "cleaned");
     }
 
     /// Once the engine is replaced no compile runs. The clients hear of it

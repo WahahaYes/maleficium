@@ -115,26 +115,17 @@ describe('article availability', () => {
 });
 
 describe('article auto-refresh', () => {
-  it('reloads shown bytes when a newer compile stamp lands', () => {
-    expect(shouldRefreshArticle('<html></html>', 1, 2, false, true)).toBe(true);
+  it('reloads shown bytes when the preview has another pdf', () => {
+    expect(shouldRefreshArticle('<html></html>', 'a', 'b', false)).toBe(true);
   });
-  it.each([
-    ['never loaded', [null, 0, 1, false, true]],
-    ['empty bytes', ['', 0, 1, false, true]],
-    ['same stamp', ['<html></html>', 2, 2, false, true]],
-    ['older stamp', ['<html></html>', 3, 2, false, true]],
-    ['no stamp yet', ['<html></html>', 0, null, false, true]],
-    ['compiling', ['<html></html>', 1, 2, true, true]],
-    ['nothing to load from', ['<html></html>', 1, 2, false, false]],
+  it.each<[string, Parameters<typeof shouldRefreshArticle>]>([
+    ['never loaded', [null, null, 'a', false]],
+    ['empty bytes', ['', null, 'a', false]],
+    ['of the same pdf', ['<html></html>', 'a', 'a', false]],
+    ['no pdf is there', ['<html></html>', 'a', null, false]],
+    ['compiling', ['<html></html>', 'a', 'b', true]],
   ])('stays put while %s', (_label, args) => {
-    const [html, loaded, stamp, compiling, canLoad] = args as [
-      string | null,
-      number,
-      number | null,
-      boolean,
-      boolean,
-    ];
-    expect(shouldRefreshArticle(html, loaded, stamp, compiling, canLoad)).toBe(false);
+    expect(shouldRefreshArticle(...args)).toBe(false);
   });
 });
 

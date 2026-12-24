@@ -45,7 +45,7 @@ export type TextLayerCtor = PdfJsApi['TextLayer'];
 export interface PdfDocumentParams {
   pdfUrl: string | null;
   source: PreviewSource | null;
-  stamp: number;
+  stamp: string;
   scrollRef: RefObject<HTMLDivElement | null>;
   shellsRef: RefObject<Map<number, HTMLDivElement>>;
   docRef: RefObject<{ key: string; pdf: DocLike } | null>;

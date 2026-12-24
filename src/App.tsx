@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
@@ -25,7 +25,7 @@ import {
 } from './lib/workspace';
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
-import { onPdf, requestZoom, shownIn, type PreviewDoc } from './lib/preview-bus';
+import { requestZoom, sourceFor } from './lib/preview-bus';
 import { emit, errorText } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
@@ -46,6 +46,7 @@ import { useArticleSync } from './hooks/useArticleSync';
 import { useDialogs } from './hooks/useDialogs';
 import { useNavigation } from './hooks/useNavigation';
 import { useOutline } from './hooks/useOutline';
+import { usePreviewDoc } from './hooks/usePreviewDoc';
 import { useProjectTree } from './hooks/useProjectTree';
 import { useFileOps } from './hooks/useFileOps';
 import { useRevisionHistory } from './hooks/useRevisionHistory';
@@ -86,9 +87,6 @@ export default function App({
   const [tree, setTree] = useState<TreeEntry[]>([]);
   const [trash] = useState(() => new FileHistory());
 
-  const [pdf, setPdf] = useState<PreviewDoc | null>(null);
-  const previewDoc = shownIn(pdf, projectId);
-  const pdfUrl = previewDoc?.url ?? null;
   // Viewport bridge assigned via viewportRef prop. Without it
   // selectAll/expand/shrink/goToLine no-op.
   const viewportRef = useRef<EditorViewportHandle | null>(null);
@@ -106,10 +104,15 @@ export default function App({
     return () => log.stop();
   }, []);
 
-  useEffect(() => onPdf(setPdf), []);
-
   const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
     useMainFile();
+  const mainDoc = useMemo(
+    () =>
+      mainFile && root && projectId
+        ? sourceFor(mainFile, [{ rootId: projectId, path: root }])
+        : null,
+    [mainFile, root, projectId],
+  );
   const handleSelect = useFileSelection({
     noteSavedRevision: history.noteSavedRevision,
     resolveMain,
@@ -163,6 +166,7 @@ export default function App({
     compilePhase,
     compileTimer,
     compiled,
+    built,
     progress,
     autoCompile,
     setAutoCompile,
@@ -175,6 +179,8 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, setLogCollapsed });
+  const previewDoc = usePreviewDoc(projectId, built, mainDoc);
+  const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
     useProjectTree({
       setTree,
@@ -353,15 +359,14 @@ export default function App({
   useGlobalKeymap({ menuAction: runMenuCommand, select: (path) => void handleSelect(path) });
 
   const articleSync = useArticleSync({
-    mainFile,
-    root,
+    mainDoc,
     projectId,
     previewStamp: previewDoc?.stamp ?? null,
     compiling: compilePhase === 'compiling',
     currentLine,
     sections: outline.sections,
   });
-  const { article, mainDoc } = articleSync;
+  const { article } = articleSync;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh' }}>
@@ -475,8 +480,7 @@ export default function App({
             projectId={projectId}
             pdfUrl={pdfUrl}
             source={previewDoc?.source ?? null}
-            stamp={previewDoc?.stamp ?? 0}
-            mainSource={mainDoc}
+            stamp={previewDoc?.stamp ?? ''}
             pageNumber={pageNumber}
             onPage={setPageNumber}
             onSync={handleForwardSync}

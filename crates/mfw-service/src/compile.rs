@@ -907,6 +907,9 @@ fn locked(
     {
         slot.left = Some((left, outcome.status == JobStatus::Success));
     }
+    if let Ok(p) = &cx.project(root_id) {
+        crate::session::output_changed(cx, p, main);
+    }
     outcome
 }
 
@@ -1341,6 +1344,7 @@ mod tests {
         assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
+            .filter(|event| !matches!(event, SessionEvent::OutputChanged { .. }))
             .map(|event| {
                 let SessionEvent::Job {
                     job: j,
