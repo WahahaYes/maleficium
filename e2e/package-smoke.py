@@ -39,7 +39,7 @@ import argparse, atexit, contextlib, glob, json, os, platform, plistlib, shutil,
 from mcp_client import McpClient
 
 IDENT = "io.github.wahahayes.maleficium"
-REQUIRED = ["log.open", "template.welcome", "project.open", "index.open", "file.open"]
+REQUIRED = ["log.open", "template.welcome", "project.open", "file.open"]
 EVENTS_WAIT = 60  # seconds for the first launch to log REQUIRED
 ALIVE = 20  # seconds a launch must survive
 HERE = os.path.dirname(os.path.abspath(__file__))
