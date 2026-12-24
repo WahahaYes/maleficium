@@ -1,5 +1,5 @@
 //! Document structure of a project, addressed by session root and
-//! root-relative paths, read from the project index (`core::index`): the
+//! root-relative paths, read from the project index ([`mfw_project::live`]): the
 //! file graph from a main file, labels and references, citations, and
 //! pre-compile checks across it.
 //!

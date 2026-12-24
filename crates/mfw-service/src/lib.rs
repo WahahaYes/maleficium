@@ -1,7 +1,6 @@
-//! Shared core behind every adapter (desktop commands, MCP server): session
-//! roots and fs ops, compile and engine outputs, SyncTeX, the project index,
-//! search and replace, structure, history, templates, and export. No Tauri
-//! dependency.
+//! Shared core behind every adapter (desktop commands, MCP server): sessions
+//! over [`mfw_project`], compile jobs, search and replace, structure,
+//! templates, interactive papers and export. No Tauri dependency.
 
 pub mod api;
 pub mod article_shelf;
