@@ -16,10 +16,8 @@ use typed_path::Utf8UnixPathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionMode {
-    /// The app's, with its window open.
+    /// The app's.
     Window,
-    /// The app's, with no window.
-    Background,
     /// One process's own: nothing else can join it.
     Private,
 }

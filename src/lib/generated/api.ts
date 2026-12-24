@@ -11,7 +11,7 @@ export const PASS_OVERWRITE = "pass overwrite: true to replace it";
 
 export type Rel = string;
 
-export type SessionMode = "window" | "background" | "private";
+export type SessionMode = "window" | "private";
 
 export type ProjectInfo = { rootId: string, path: string, main: string | null, };
 
