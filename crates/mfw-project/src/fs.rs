@@ -44,6 +44,9 @@ pub struct Project<'a> {
 }
 
 impl Project<'_> {
+    pub fn id(&self) -> RootId {
+        self.id
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }

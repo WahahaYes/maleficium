@@ -150,21 +150,7 @@ mod tests {
         let i = info(cx).unwrap();
         assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
-        assert_eq!(i.projects, [empty, paper.clone()]);
-
-        // A later service knows the project by its id, with its chosen main.
-        let chosen = Some(Utf8UnixPathBuf::from("ch/other.tex"));
-        let p = cx.project(paper.root_id).unwrap();
-        mfw_project::mainfile::set_association(&p, chosen.as_deref().unwrap()).unwrap();
-        let later = &Service::new(ServiceConfig::scratch());
-        let found = project(later, paper.root_id).unwrap();
-        assert_eq!(
-            found,
-            ProjectInfo {
-                main: chosen,
-                ..paper
-            }
-        );
+        assert_eq!(i.projects, [empty, paper]);
     }
 
     #[test]

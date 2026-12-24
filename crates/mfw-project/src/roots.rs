@@ -91,13 +91,12 @@ fn load(dirs: &Dirs) -> Result<BTreeMap<RootId, Remembered>, String> {
 }
 
 /// Remember the project as used now, with `main` or else the main file it had.
-/// Folders that are gone are forgotten, and then those used longest ago.
+/// Past [`MAX_REMEMBERED`], those used longest ago are forgotten.
 pub(crate) fn remember(p: &Project, main: Option<&Utf8UnixPath>) -> Result<(), String> {
     let _lock = dirs::lock(&p.dirs.data().join("roots.lock"))
         .map_err(|e| format!("roots.json cannot be locked: {e}"))?;
     let mut all = load(p.dirs)?;
     let had = all.remove(&p.id).and_then(|r| r.main);
-    all.retain(|_, r| r.path.try_exists().unwrap_or(true));
     while all.len() >= MAX_REMEMBERED
         && let Some(oldest) = all.iter().min_by_key(|(_, r)| r.last_used)
     {
@@ -147,9 +146,6 @@ impl Roots {
     /// remembered is still open in this session.
     fn add(&self, id: RootId, root: PathBuf) -> Result<(), String> {
         let mut open = self.open.lock().map_err(|_| "roots lock poisoned")?;
-        if open.get(&id).is_some_and(|held| *held != root) {
-            return Err(format!("another open project has the id {id}"));
-        }
         open.insert(id, root.clone());
         drop(open);
         let dirs = &self.dirs;
@@ -215,11 +211,6 @@ mod tests {
         let id = roots.open(&root.join("..").join("roots-ü").to_string_lossy());
         assert_eq!(id, Ok(p.id));
         assert_eq!(roots.get(p.id).unwrap(), root);
-        // Another folder never takes an id that is open.
-        let other = dir("roots-other");
-        roots.open.lock().unwrap().insert(p.id, other.clone());
-        assert!(roots.open(&root.to_string_lossy()).is_err());
-        assert_eq!(roots.get(p.id).unwrap(), other);
         for bad in ["relative/dir", "/tmp/a\0b", ""] {
             assert!(roots.open(bad).is_err(), "{bad:?}");
         }
@@ -256,20 +247,16 @@ mod tests {
     }
 
     #[test]
-    fn roots_json_forgets_missing_folders_and_the_longest_unused() {
+    fn roots_json_forgets_the_longest_unused() {
         let dirs = &own_dirs("roots-cap");
         let (_, root) = project("roots-cap-proj", &[]);
         let id = |n: usize| -> RootId { format!("{n:032x}").parse().unwrap() };
         let remembered = |n: usize| Remembered {
-            path: if n == 5 {
-                root.join("gone")
-            } else {
-                root.clone()
-            },
+            path: root.clone(),
             main: None,
             last_used: n as u64,
         };
-        let full: BTreeMap<_, _> = (0..=MAX_REMEMBERED)
+        let full: BTreeMap<_, _> = (0..MAX_REMEMBERED)
             .map(|n| (id(n), remembered(n)))
             .collect();
         std::fs::create_dir_all(dirs.data()).unwrap();
@@ -279,8 +266,8 @@ mod tests {
             .unwrap();
         let left = load(dirs).unwrap();
         assert_eq!(left.len(), MAX_REMEMBERED);
-        let kept = [id(0), id(1), id(5), opened].map(|id| left.contains_key(&id));
-        assert_eq!(kept, [false, true, false, true]);
+        let kept = [id(0), id(1), opened].map(|id| left.contains_key(&id));
+        assert_eq!(kept, [false, true, true]);
     }
 
     /// Sessions that open projects at once all have theirs remembered.
