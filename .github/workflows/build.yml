@@ -4,8 +4,8 @@
 #            messages, hardcoded versions
 #   rust     fmt, clippy, the fake engine, cargo test (default members: no
 #            app, no engine), clippy for Windows
-#   native   cargo test -p maleficium-core and the path vitest files on
-#            Windows and macOS; no system libraries, no engine
+#   native   cargo test -p mfw-project -p maleficium-core and the path vitest
+#            files on Windows and macOS; no system libraries, no engine
 #   web      vitest
 #   engine   engine.yml: the engine and format dumps from the engine release,
 #            or built in this run; lint, app, papers and e2e fetch them
@@ -284,9 +284,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --target x86_64-pc-windows-gnu -- -D warnings
 
-  # What can differ by OS without the app or the engine: core's process and
-  # path code, and the TS path layer. The steps are make test-native's
-  # (Windows runners have no make). Only the app's Rust toolchain and npm.
+  # What can differ by OS without the app or the engine: mfw-project's process
+  # and file code, core's paths, and the TS path layer. The steps are make
+  # test-native's (Windows runners have no make). Only the app's Rust toolchain and npm.
   native:
     needs: [changes]
     if: ${{ !inputs.skip_tests }}
@@ -310,9 +310,9 @@ jobs:
           save: ${{ needs.changes.outputs.save }}
           rust-save: ${{ needs.changes.outputs.save }}
       - name: Fake engine
-        run: cargo build -p maleficium-core --bin fake-engine
-      - name: Core tests
-        run: cargo test -p maleficium-core
+        run: cargo build -p mfw-project --bin fake-engine
+      - name: Rust tests
+        run: cargo test -p mfw-project -p maleficium-core
       - name: Path tests (vitest)
         if: ${{ !cancelled() }}
         run: npm run test:paths
