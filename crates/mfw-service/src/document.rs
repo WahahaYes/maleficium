@@ -19,7 +19,7 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use crate::structure::cap;
+use mfw_project::structure::{cap, main_of};
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -379,8 +379,9 @@ pub fn document_structure(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
-    let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
-    let abs = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
+    let project = &cx.project(root_id)?;
+    let rel = main_of(project, main_rel)?.into_string();
+    let abs = mfw_project::fs::resolve_in(project, main_rel.as_str())?;
     let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
     let conversion =
         super::reflow::convert::article(cx, &abs, &scratch.0.join("convert"), cx.exit_token());

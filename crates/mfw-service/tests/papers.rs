@@ -593,7 +593,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
     check! {c, "playground: the widget list says the same", says(&wl), wl}
-    let d = maleficium_core::structure::diagnostics(cx, "pg", path("main.tex"), 500)
+    let d = maleficium_core::compile::diagnostics(cx, "pg", path("main.tex"), 500)
         .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}

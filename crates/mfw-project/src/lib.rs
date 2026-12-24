@@ -14,6 +14,7 @@ pub mod outputs;
 pub mod proc;
 pub mod replace;
 pub mod search;
+pub mod structure;
 pub mod synctex;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;

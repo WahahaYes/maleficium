@@ -14,7 +14,6 @@ pub mod raster;
 pub mod reader_style;
 pub mod reflow;
 pub mod session;
-pub mod structure;
 pub mod templates;
 pub mod theme;
 pub mod widgets;

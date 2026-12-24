@@ -15,9 +15,12 @@ use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
 use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
+use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::watch::WatchEvent;
-use mfw_project::{fs, history, live, mainfile, outputs, replace, search, synctex, watch};
+use mfw_project::{
+    fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
+};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -33,7 +36,6 @@ use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
 use crate::session::{ProjectInfo, SessionInfo};
-use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 
 /// A file moved to the trash.
@@ -516,19 +518,22 @@ fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
 }
 
 fn outline(cx: &Core, p: OutlineParams) -> Result<OutlineDoc, String> {
-    crate::structure::outline_of(cx, &p.root_id, &p.rel, p.text.as_deref())
+    match &p.text {
+        Some(text) => Ok(structure::outline_text(&p.rel, text)),
+        None => structure::outline_of(&cx.project(&p.root_id)?, cx.indexes(), &p.rel),
+    }
 }
 
 fn file_graph(cx: &Core, p: FileGraphParams) -> Result<FileGraph, String> {
-    crate::structure::file_graph(cx, &p.root_id, &p.main_rel)
+    structure::file_graph(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn labels_refs(cx: &Core, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
-    crate::structure::labels_refs(cx, &p.root_id, &p.main_rel)
+    structure::labels_refs(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn citations(cx: &Core, p: CitationsParams) -> Result<Citations, String> {
-    crate::structure::citations(cx, &p.root_id, &p.main_rel)
+    structure::citations(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentStructure, String> {
@@ -760,14 +765,14 @@ pub fn typescript() -> String {
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         OutlineDoc::decl(&cfg),
-        crate::structure::GraphFile::decl(&cfg),
+        structure::GraphFile::decl(&cfg),
         FileGraph::decl(&cfg),
-        crate::structure::LabelDef::decl(&cfg),
-        crate::structure::KeyUse::decl(&cfg),
+        structure::LabelDef::decl(&cfg),
+        structure::KeyUse::decl(&cfg),
         LabelsRefs::decl(&cfg),
-        crate::structure::BibFile::decl(&cfg),
+        structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
-        crate::structure::Diagnostics::decl(&cfg),
+        structure::Diagnostics::decl(&cfg),
         crate::document::Section::decl(&cfg),
         crate::document::Theorem::decl(&cfg),
         crate::document::Equation::decl(&cfg),
