@@ -41,6 +41,7 @@ struct Args {
     out: PathBuf,
     log: Option<PathBuf>,
     dumps: Option<PathBuf>,
+    bindings: PathBuf,
     session: Options,
 }
 
@@ -72,14 +73,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             _ => return Err(String::from("exactly one input file")),
         }
     }
-    if session.bindings.is_none() {
-        return Err(String::from("no --binding-dir"));
-    }
     Ok(Args {
         input: input.ok_or("no input file")?,
         out: out.ok_or("no --out file")?,
         log,
         dumps,
+        bindings: session.bindings.clone().ok_or("no --binding-dir")?,
         session,
     })
 }
@@ -116,8 +115,8 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         .map(std::path::absolute)
         .transpose()
         .map_err(|e| format!("bad --log: {e}"))?;
-    let bindings = std::path::absolute(a.session.bindings.as_deref().unwrap_or(Path::new(".")))
-        .map_err(|e| format!("bad --binding-dir: {e}"))?;
+    let bindings =
+        std::path::absolute(&a.bindings).map_err(|e| format!("bad --binding-dir: {e}"))?;
     let dumps = session::dump_dir(a.dumps.clone())?;
     let source_dir = std::path::absolute(&a.input)
         .ok()
