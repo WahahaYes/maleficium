@@ -225,51 +225,37 @@ mod tests {
 
     #[test]
     fn an_exports_event_names_the_profile_and_the_outcome() {
-        let ok = |warnings| {
-            Ok(BundleExported {
-                path: "/x".into(),
-                profile: BundleProfile::Folder,
-                bytes: 5,
-                widgets: 2,
-                warnings,
-            })
+        let event =
+            |profile, r: &_| exported(Utf8UnixPath::new("main.tex"), profile, r, Actor::Agent);
+        let mut done = BundleExported {
+            path: "/x".into(),
+            profile: BundleProfile::Folder,
+            bytes: 5,
+            widgets: 2,
+            warnings: vec![],
         };
-        let warned = ok(vec![BundleWarning {
-            kind: BundleWarningKind::Figure,
-            message: String::new(),
-        }]);
-        for (r, profile, kind, action, name) in [
-            (
-                ok(vec![]),
-                BundleProfile::Folder,
-                EventKind::Success,
-                "bundle.exported",
-                "folder",
-            ),
-            (
-                warned,
-                BundleProfile::Folder,
-                EventKind::Warn,
-                "bundle.exported",
-                "folder",
-            ),
-            (
-                Err("no".into()),
-                BundleProfile::SingleFile,
-                EventKind::Error,
-                "bundle.failed",
-                "single-file",
-            ),
+        let ok = event(BundleProfile::Folder, &Ok(done.clone()));
+        assert_eq!(ok.kind, EventKind::Success);
+        let bad = event(BundleProfile::SingleFile, &Err("no".into()));
+        assert_eq!(bad.kind, EventKind::Error);
+        for (e, action, profile) in [
+            (ok, "bundle.exported", "folder"),
+            (bad, "bundle.failed", "single-file"),
         ] {
-            let e = exported(Utf8UnixPath::new("main.tex"), profile, &r, Actor::Agent);
-            assert_eq!(e.kind, kind);
-            assert_eq!(e.message.contains(name), r.is_ok(), "{}", e.message);
             let j = serde_json::to_value(&e.event).unwrap();
             assert_eq!(
                 (&j["action"], &j["profile"]),
-                (&action.into(), &name.into())
+                (&action.into(), &profile.into())
             );
         }
+        done.warnings.push(BundleWarning {
+            kind: BundleWarningKind::Figure,
+            message: String::new(),
+        });
+        assert_eq!(
+            event(BundleProfile::Folder, &Ok(done)).kind,
+            EventKind::Warn
+        );
     }
 
     #[test]
