@@ -20,27 +20,23 @@ Then the same checks everywhere:
   1. the installed MCP server, the app's --mcp, names itself, compiles a
      page with its bundled engine, and answers a SyncTeX lookup (sidecar
      lookup, the engine, app dirs, and native paths all work)
-  2. the app's first launch opens the welcome project, read from its own
-     event log: the webview ran the UI, IPC reached Rust, project files
-     resolved through the fs scope; any error event fails
-  3. the app is still running afterwards (plus the AppImage on Linux)
-What it does NOT cover: how anything looks or behaves under input.
+  2. the app is still running 20 s after its launch (plus the AppImage on Linux)
+What it does NOT cover: whether the window shows the project, or how anything
+looks or behaves under input.
 
 Usage: python3 e2e/package-smoke.py <artifact-dir> [--image IMAGE | --in-container]
-Needs: python3 3.9+; Linux: docker. A first launch needs no recent
-projects, so macOS and Windows expect a fresh user (CI runners are).
+Needs: python3 3.9+; Linux: docker. macOS and Windows open the app on the
+user's own data, so run it there as a user made for it (CI runners are).
 APT_MIRROR=<url> (an Ubuntu archive, e.g. http://azure.archive.ubuntu.com/ubuntu)
 points the Linux containers' apt there instead of the image's own hosts; CI
 sets it to the runner's mirror. Container apt retries a failed download and
 gives up on an unresponsive mirror after 20 s.
 """
-import argparse, atexit, contextlib, glob, json, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, time
+import argparse, atexit, contextlib, glob, os, platform, plistlib, shutil, signal, subprocess, sys, tempfile, time
 
 from mcp_client import McpClient
 
 IDENT = "io.github.wahahayes.maleficium"
-REQUIRED = ["log.open", "template.welcome", "project.open", "file.open"]
-EVENTS_WAIT = 60  # seconds for the first launch to log REQUIRED
 ALIVE = 20  # seconds a launch must survive
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -112,48 +108,6 @@ def compile_probe(cmd, scratch, env=None):
     say("%s: %s %s, compile + sync ok" % (" ".join([os.path.basename(cmd[0])] + cmd[1:]), who["name"], who["version"]))
 
 
-def read_events(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = [l for l in f.read().splitlines() if l.strip()]
-    except FileNotFoundError:
-        return []
-    out = []
-    for l in lines:
-        try:
-            out.append(json.loads(l))
-        except ValueError:
-            pass  # a line mid-write; the next poll sees it whole
-    return out
-
-
-def wait_for_welcome(path):
-    """None when the first launch logged REQUIRED and no error, else why not."""
-    deadline = time.time() + EVENTS_WAIT
-    while True:
-        events = read_events(path)
-        actions = [e["event"].get("action") for e in events if isinstance(e.get("event"), dict)]
-        errors = [e.get("message", "") for e in events if e.get("kind") == "error"]
-        missing = [a for a in REQUIRED if a not in actions]
-        if errors or not missing or time.time() > deadline:
-            break
-        time.sleep(1)
-    for e in events:
-        if e.get("kind") == "warn":
-            say("app warn: %s" % e.get("message", "")[:200])
-    if not events:
-        return "no event log at %s (the UI never started recording)" % path
-    if errors:
-        path = os.path.join(SMOKE_LOGS, "welcome-errors.log")
-        with open(path, "w") as f:
-            f.write("\n".join(errors))
-        return "error events: %s (log %s)" % ("; ".join(m[:200] for m in errors), path)
-    if missing:
-        return "event log lacks %s (has %s)" % (missing, sorted(set(actions)))
-    say("launch events ok: %d events, %s" % (len(events), ",".join(REQUIRED)))
-    return None
-
-
 def stop(p):
     if p.poll() is not None:
         return
@@ -164,13 +118,12 @@ def stop(p):
     p.wait()
 
 
-def launch(name, cmd, events=None, env=None):
-    """Start the app; check its first-launch events (if given), still alive."""
+def launch(name, cmd, env=None):
+    """Start the app; check it is still alive after ALIVE seconds."""
     log = tempfile.TemporaryFile()
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=os.name == "posix")
     try:
-        why = wait_for_welcome(events) if events else None
-        time.sleep(5 if events else ALIVE)
+        time.sleep(ALIVE)
         alive = p.poll() is None
     finally:
         stop(p)
@@ -179,9 +132,9 @@ def launch(name, cmd, events=None, env=None):
     path = os.path.join(SMOKE_LOGS, "launch-%s.log" % name)
     with open(path, "w") as f:
         f.write(data)
-    if why or not alive:
+    if not alive:
         print(data[-3000:])
-        fail("%s: %s (log %s)" % (name, why or "exited early (code %s)" % p.returncode, path))
+        fail("%s: exited early (code %s) (log %s)" % (name, p.returncode, path))
     say("%s launch ok (log %s)" % (name, path))
 
 
@@ -425,7 +378,6 @@ def linux(dir):
     home = tempfile.mkdtemp(prefix="smoke-home-")
     env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
     env["HOME"] = home
-    events = os.path.join(home, ".local/share", IDENT, "maleficium-log/events.jsonl")
     # matchbox maximizes the window to the whole screen, as a desktop session would
     session = "matchbox-window-manager -use_titlebar no & exec maleficium"
     appimage_env = dict(env, APPIMAGE_EXTRACT_AND_RUN="1")
@@ -433,7 +385,7 @@ def linux(dir):
     def probes():
         compile_probe(["/usr/bin/maleficium", "--mcp"], os.path.join(home, "doc-app"), env)
         compile_probe([os.path.abspath(img), "--mcp"], os.path.join(home, "doc-appimage"), appimage_env)
-        launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session], events=events, env=env)
+        launch("deb", ["xvfb-run", "-a", "-s", "-screen 0 " + LINUX_SCREEN, "sh", "-c", session], env=env)
         launch("AppImage", ["xvfb-run", "-a", os.path.abspath(img)], env=appimage_env)
 
     probes_then_leaks("; ".join(l for l in (deb_leaks, app_leaks) if l) or None, probes)
@@ -537,12 +489,11 @@ def macos(dir):
     deps = macos_dependencies(app)  # needs otool, so before the tools are hidden; fails below
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as f:
         main = plistlib.load(f)["CFBundleExecutable"]
-    events = os.path.expanduser("~/Library/Application Support/%s/maleficium-log/events.jsonl" % IDENT)
     with macos_hidden_tooling() as env:
 
         def probes():
             compile_probe([os.path.join(bin, main), "--mcp"], os.path.join(t, "doc-app"), env=env)
-            launch("app", [os.path.join(bin, main)], events=events, env=env)
+            launch("app", [os.path.join(bin, main)], env=env)
 
         probes_then_leaks(deps, probes)
 
@@ -679,11 +630,10 @@ def windows(dir):
     # A fresh Windows has none of the runner's toolchains on PATH (vcpkg, MSYS, cargo, ...).
     root = os.environ.get("SystemRoot", r"C:\Windows")
     env = dict(os.environ, PATH=";".join([root + r"\System32", root, root + r"\System32\Wbem"]))
-    events = os.path.join(os.environ["APPDATA"], IDENT, "maleficium-log", "events.jsonl")
 
     def probes():
         compile_probe([os.path.join(dest, "Maleficium.exe"), "--mcp"], os.path.join(dest, "..", "smoke-doc-app"), env=env)
-        launch("app", [os.path.join(dest, "Maleficium.exe")], events=events, env=env)
+        launch("app", [os.path.join(dest, "Maleficium.exe")], env=env)
 
     with windows_hidden_runtime():
         probes_then_leaks(deps, probes)

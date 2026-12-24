@@ -22,18 +22,6 @@ The browser suites run headless, but headless Firefox has no WebGL without a dis
 
 The `e2e` job in `.github/workflows/build.yml` runs `scripts/ci-e2e.sh` on Linux. That script lists its suites, and its header says what they need and how to run one locally. It works the same way locally once `make fetch-engine` has run. Other jobs in `build.yml` run further harnesses; read it for which.
 
-## Reading the app's event log
-
-The app records every event as JSONL, one object per line, truncated at each launch:
-
-```sh
-L="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.wahahayes.maleficium/maleficium-log/events.jsonl"
-cat "$L"                                  # the whole run
-grep '"action":"compile.finish"' "$L"     # one kind of event
-```
-
-Match on `event.action` rather than the message text. Harnesses that launch the app give it a scratch `HOME`, so read the log under that `HOME` instead.
-
 ## Conventions
 
 - Harnesses find the repo root from their own path. No hardcoded absolute paths.
