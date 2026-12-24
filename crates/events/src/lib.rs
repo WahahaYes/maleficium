@@ -668,8 +668,7 @@ mod tests {
             message: "m".into(),
             event: AppEvent::CompileProblem {
                 root_id: Some("r".into()),
-                diagnostic: mfw_structure::diagnostics("error: a.tex:3: x", "/p", "/p", |_| false)
-                    .remove(0),
+                diagnostic: mfw_structure::diagnostics("error: a.tex:3: x", "/p", "/p").remove(0),
             },
         };
         let json = serde_json::to_value(&e).unwrap();

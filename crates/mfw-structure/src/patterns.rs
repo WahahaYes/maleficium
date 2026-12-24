@@ -90,9 +90,10 @@ patterns! {
 
     // Engine logs.
 
-    /// A `file.tex:line: message` log line: (1) the path, (2) the line,
-    /// (3) the message.
-    LOG_FILE_LINE = r"(?:^|\s)((?:[A-Za-z]:)?[\w\-./\\]+\.tex):(\d+):?\s*(.*)";
+    /// A `file.tex:line: message` log line, after the engine's `error:` or
+    /// `warning:`: (1) the path, which holds a `:` only after a drive letter,
+    /// (2) the line, (3) the message.
+    LOG_FILE_LINE = r"^(?:(?:error|warning):\s+)?((?:[A-Za-z]:)?[^\s:][^:]*\.tex):(\d+):?\s*(.*)";
     /// XeTeX font tracing's request line (`\XeTeXtracingfonts=1`, set by
     /// libertine.sty under XeTeX).
     FONT_TRACE_REQUEST = r#"^Requested font ".+" at [0-9.]+pt$"#;

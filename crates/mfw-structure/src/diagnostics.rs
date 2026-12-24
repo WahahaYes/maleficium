@@ -62,26 +62,7 @@ fn is_font_trace(message: &str) -> bool {
     patterns::FONT_TRACE_REQUEST.is_match(message) || patterns::FONT_TRACE_TARGET.is_match(message)
 }
 
-/// The file a log line names in `text`, whose last word is `word`. A name may
-/// hold spaces and nothing marks its start, so it is the longest end of `text`
-/// that is a file, or else `word`.
-fn file_name<'a>(text: &'a str, word: &'a str, is_file: impl Fn(&str) -> bool) -> &'a str {
-    let words = text.match_indices(char::is_whitespace);
-    std::iter::once(0)
-        .chain(words.map(|(at, space)| at + space.len()))
-        .map(|at| &text[at..])
-        .find(|name| is_file(name))
-        .unwrap_or(word)
-}
-
-/// The errors and warnings of an engine log. `is_file` tells whether a path,
-/// absolute or relative to `base`, is a file.
-pub fn diagnostics(
-    log: &str,
-    root: &str,
-    base: &str,
-    is_file: impl Fn(&str) -> bool,
-) -> Vec<Diagnostic> {
+pub fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
     let root = Utf8TypedPath::derive(root).normalize();
     let base = Utf8TypedPath::derive(base).normalize();
     let mut all: Vec<Diagnostic> = Vec::new();
@@ -92,9 +73,7 @@ pub fn diagnostics(
                 if is_font_trace(&message) {
                     continue;
                 }
-                let word = m.get(1).map_or(0..0, |word| word.range());
-                let file = file_name(&line[..word.end], &line[word], &is_file);
-                let path = root_relative(file, &root, &base);
+                let path = root_relative(&m[1], &root, &base);
                 let severity = if line.trim_start().starts_with("warning:") {
                     Severity::Warning
                 } else {
@@ -193,10 +172,6 @@ pub fn tex_warnings(log: &str) -> Vec<TexWarning> {
 mod tests {
     use super::*;
     use typed_path::Utf8UnixPath;
-
-    fn diagnostics(log: &str, root: &str, base: &str) -> Vec<Diagnostic> {
-        super::diagnostics(log, root, base, |_| false)
-    }
 
     #[test]
     fn tex_warnings_name_the_key_and_line() {

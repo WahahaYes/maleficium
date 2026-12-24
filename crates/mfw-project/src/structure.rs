@@ -462,7 +462,7 @@ pub fn diagnostics(
     let last = engine::last_attempt(&log);
     let tex = outputs::tex_log(p, main_rel)?;
     let (root, dir) = (p.root.to_string_lossy(), o.dir.to_string_lossy());
-    let mut diagnostics = ms::diagnostics(last, &root, &dir, |file| o.dir.join(file).is_file());
+    let mut diagnostics = ms::diagnostics(last, &root, &dir);
     diagnostics.extend(tex_log_warnings(p, indexes, main_rel, &tex)?);
     Ok(Diagnostics {
         source: "disk".into(),
@@ -773,14 +773,14 @@ mod tests {
     #[test]
     fn diagnostics_rebase_the_engine_log() {
         let (p, root) = &sample("st-diag");
-        std::fs::write(root.join("paper/a long name.tex"), "x").unwrap();
         let log = format!(
-            "error: main.tex:3: Undefined control sequence\n{}/paper/chapters/a.tex:1: x\nerror: a long name.tex:4: z\n/usr/share/x.tex:2: y\n",
+            "error: main.tex:3: Undefined control sequence\n{}/paper/chapters/a.tex:1: x\nerror: a long name.tex:4: z\nwarning: {}/paper/part (2).tex:5: w\n/usr/share/x.tex:2: y\n",
+            root.to_string_lossy(),
             root.to_string_lossy()
         );
         let d = diagnosed(p, &[&log]);
-        assert_eq!(d.diagnostics.len(), 4);
-        let got: Vec<(Option<&str>, u32, bool)> = d.diagnostics[..3]
+        assert_eq!(d.diagnostics.len(), 5);
+        let got: Vec<(Option<&str>, u32, bool)> = d.diagnostics[..4]
             .iter()
             .map(|x| {
                 (
@@ -795,7 +795,8 @@ mod tests {
             vec![
                 (Some("paper/main.tex"), 3, false),
                 (Some("paper/chapters/a.tex"), 1, false),
-                (Some("paper/a long name.tex"), 4, false)
+                (Some("paper/a long name.tex"), 4, false),
+                (Some("paper/part (2).tex"), 5, false)
             ]
         );
         assert!(d.compiled);
