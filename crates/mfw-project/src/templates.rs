@@ -1,7 +1,7 @@
 //! Project templates: the bundled set embedded in the binary.
 //! Instantiating writes one new project folder.
 
-use mfw_project::Dirs;
+use crate::Dirs;
 use typed_path::Utf8UnixPathBuf;
 
 use std::path::{Path, PathBuf};
@@ -106,7 +106,7 @@ fn valid_folder(name: &str) -> Result<(), String> {
         || name.len() > 120
         || name.starts_with('.')
         || name.contains(['/', '\\', '\0'])
-        || mfw_project::fs::check_spelling(name, cfg!(windows)).is_err();
+        || crate::fs::check_spelling(name, cfg!(windows)).is_err();
     (!bad)
         .then_some(())
         .ok_or_else(|| format!("not a usable folder name: {name:?}"))
@@ -203,7 +203,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = mfw_project::test_scratch::dir(&format!("tpl-{name}"));
+        let d = crate::test_scratch::dir(&format!("tpl-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         dunce::canonicalize(&d).unwrap()
@@ -285,8 +285,7 @@ mod tests {
     /// itself never embeds as a template.
     #[test]
     fn embedded_style_files_match_the_shared_source() {
-        let shared =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/templates/shared");
+        let shared = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/shared");
         assert!(shared.is_dir(), "templates/shared missing");
         for (id, files) in TEMPLATES {
             assert_ne!(*id, "shared", "shared/ must not embed as a template");

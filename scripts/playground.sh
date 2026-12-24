@@ -50,7 +50,7 @@ for p in "$ROOT"/e2e/fixtures/vendored/*/; do
 done
 # Templates as the app instantiates them: the folder plus the shared styles
 # templates/shared/overlay.txt names for it.
-for t in "$ROOT"/src-tauri/templates/*/; do
+for t in "$ROOT"/crates/mfw-project/templates/*/; do
     [ -f "$t/template.json" ] || continue
     name=$(basename "$t")
     if [ -e "$DEST/$name" ]; then

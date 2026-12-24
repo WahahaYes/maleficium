@@ -32,8 +32,5 @@ dom_query = { version = "0.30", default-features = false }
 # A browser preview opens in the OS default handler.
 open = "5.4.4"
 
-[build-dependencies]
-typed-path = "0.13.0"
-
 [dev-dependencies]
 mfw-project = { path = "../mfw-project", features = ["test-support"] }

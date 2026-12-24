@@ -1,6 +1,6 @@
 # Which shared files each template embeds. The single source for both
-# crates/mfw-service/build.rs (the app's embedded templates) and e2e/templates.py (scripts
-# that build a template project outside the app).
+# crates/mfw-project/build.rs (the app's embedded templates) and
+# e2e/templates.py (scripts that build a template project outside the app).
 #
 # <path relative to this folder>: <template ids> | *
 # A file lands at the project root under its own name.

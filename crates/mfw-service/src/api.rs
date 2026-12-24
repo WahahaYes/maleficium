@@ -18,6 +18,7 @@ use mfw_project::outputs::OutputStamp;
 use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
+use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
 use mfw_project::{
     export, fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
@@ -36,7 +37,6 @@ use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::session::{ProjectInfo, SessionInfo};
-use crate::templates::{Created, TemplateInfo, TemplateList};
 
 /// A file moved to the trash.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -465,7 +465,7 @@ fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
 }
 
 fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
-    Ok(crate::templates::list())
+    Ok(templates::list())
 }
 
 fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {

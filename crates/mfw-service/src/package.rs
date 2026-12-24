@@ -2,7 +2,7 @@
 //! made from a template holds it, and any other can be given it.
 
 use crate::Core;
-use crate::templates::{self, Created};
+use mfw_project::templates::{self, Created};
 use std::path::Path;
 use typed_path::Utf8UnixPath;
 
