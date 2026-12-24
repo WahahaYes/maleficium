@@ -16,7 +16,7 @@ name = "maleficium-cli"
 path = "src/bin/maleficium-cli.rs"
 
 [dependencies]
-maleficium-core = { path = "../mfw-service" }
+mfw-service = { path = "../mfw-service" }
 mfw-papers = { path = "../mfw-papers" }
 mfw-project = { path = "../mfw-project" }
 maleficium-events = { path = "../events" }
@@ -27,6 +27,6 @@ rmcp = { version = "3.12.1", default-features = false, features = ["server"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "io-std", "io-util"] }
 
 [dev-dependencies]
-maleficium-core = { path = "../mfw-service", features = ["test-support"] }
+mfw-service = { path = "../mfw-service", features = ["test-support"] }
 mfw-project = { path = "../mfw-project", features = ["test-support"] }
 tokio = { version = "1.53.1", features = ["macros"] }

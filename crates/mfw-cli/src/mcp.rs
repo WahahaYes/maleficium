@@ -7,9 +7,9 @@
 
 use std::sync::Arc;
 
-use maleficium_core::api::{self, Request, RequestKind};
-use maleficium_core::{Core, eventlog};
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope};
+use mfw_service::api::{self, Request, RequestKind};
+use mfw_service::{Core, eventlog};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -672,6 +672,6 @@ pub fn serve_stdio(cx: Core) -> anyhow::Result<()> {
         .build()?;
     let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
     let served = runtime.block_on(serve(stdio, cx.clone()));
-    maleficium_core::compile::shutdown(&cx);
+    mfw_service::compile::shutdown(&cx);
     served
 }

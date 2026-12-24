@@ -24,10 +24,10 @@ tauri-plugin-dialog = "2.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
 anyhow = "1.0.104"
 typed-path = { version = "0.13.0", features = ["serde"] }
-maleficium-core = { path = "../crates/mfw-service" }
+mfw-service = { path = "../crates/mfw-service" }
 mfw-cli = { path = "../crates/mfw-cli" }
 mfw-project = { path = "../crates/mfw-project" }
 maleficium-events = { path = "../crates/events" }
 
 [dev-dependencies]
-maleficium-core = { path = "../crates/mfw-service", features = ["test-support"] }
+mfw-service = { path = "../crates/mfw-service", features = ["test-support"] }

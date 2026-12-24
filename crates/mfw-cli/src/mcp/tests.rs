@@ -63,10 +63,10 @@ fn run_in(cx: &Core, tool: &str, value: Value) -> Result<Value, String> {
 /// A core on the fake engine, and a granted project of one main file whose
 /// engine runs play `script`.
 fn project(name: &str, script: &str) -> (Core, String, std::path::PathBuf) {
-    let cx = Core::new(maleficium_core::CoreConfig {
+    let cx = Core::new(mfw_service::CoreConfig {
         dirs: mfw_project::Dirs::scratch(),
         engine: mfw_project::testing::fake_engine_cfg(),
-        mode: maleficium_core::session::SessionMode::Private,
+        mode: mfw_service::session::SessionMode::Private,
     });
     let dir = mfw_project::test_scratch::dir(name);
     std::fs::create_dir_all(&dir).unwrap();
@@ -425,7 +425,7 @@ impl Client {
 /// compiles as the agent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_shakes_hands_in_one_write_and_compiles() {
-    use maleficium_core::session::SessionEvent;
+    use mfw_service::session::SessionEvent;
     use tokio::io::AsyncBufReadExt;
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;

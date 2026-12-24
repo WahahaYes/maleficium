@@ -23,9 +23,9 @@ test-rust: crate-graph ## Check the crate graph, build the fake engine, then car
 	cargo test
 
 .PHONY: test-native
-test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers and core, and the path vitest files
+test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers and mfw-service, and the path vitest files
 	cargo build -p mfw-project --bin fake-engine
-	cargo test -p mfw-project -p mfw-papers -p maleficium-core
+	cargo test -p mfw-project -p mfw-papers -p mfw-service
 	npm run test:paths
 
 # The TeX bundle cache the papers share; point it at a warm one to skip downloads.
@@ -38,7 +38,7 @@ READER := --single $(BUNDLES)/main/single.html --folder $(BUNDLES)/main/folder \
 .PHONY: test-papers
 test-papers: fetch-engine ## Compile, check and export the fixture papers with the engine, read the bundles and articles, score the real papers
 	SOURCE_DATE_EPOCH=1764000000 MFW_ENGINE=$$(sh scripts/engine-path.sh) MFW_CACHE_DIR=$(PAPERS_CACHE)/io.github.wahahayes.maleficium \
-		cargo test -p maleficium-core --test papers -- --ignored
+		cargo test -p mfw-service --test papers -- --ignored
 	for b in chromium firefox webkit; do \
 		timeout 600 node e2e/reader-run.mjs $(READER) --browser $$b || exit 1; \
 		timeout 300 node e2e/article-run.mjs --single $(BUNDLES)/playground/single.html --browser $$b || exit 1; \

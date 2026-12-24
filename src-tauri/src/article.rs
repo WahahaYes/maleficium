@@ -1,10 +1,10 @@
 //! The `maleficium-article` scheme: serves the in-app article page the core
-//! shelved (`maleficium_core::article_shelf`) at `/<token>`, so the Article
+//! shelved (`mfw_service::article_shelf`) at `/<token>`, so the Article
 //! tab's frame loads it from its own URL instead of inheriting the window's
 //! policy, as a `srcdoc` would. The frame's sandbox gives it an opaque origin
 //! (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
-use maleficium_core::Core;
+use mfw_service::Core;
 use tauri::http::{Request, Response};
 use tauri::{Manager, Runtime, UriSchemeContext};
 
@@ -33,7 +33,7 @@ pub fn protocol<R: Runtime>(
     }
     let token = req.uri().path().trim_start_matches('/');
     let cx = ctx.app_handle().state::<Core>();
-    match maleficium_core::article_shelf::page(&cx, token) {
+    match mfw_service::article_shelf::page(&cx, token) {
         Some(html) => reply(200, "text/html; charset=utf-8", html.as_bytes().to_vec()),
         None => reply(404, "text/plain", b"no such article".to_vec()),
     }

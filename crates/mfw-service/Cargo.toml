@@ -1,13 +1,13 @@
 [package]
-name = "maleficium-core"
+name = "mfw-service"
 version.workspace = true
 license = "AGPL-3.0-only"
 edition = "2024"
 rust-version.workspace = true
-description = "Application core shared by the desktop app and the MCP server: no Tauri"
+description = "The session every client attaches to: projects, compile and export jobs, the operation contract; no Tauri"
 
 [features]
-# A core on scratch dirs for tests in dependent crates.
+# A service on scratch dirs for tests in dependent crates.
 test-support = ["mfw-project/test-support"]
 
 [dependencies]

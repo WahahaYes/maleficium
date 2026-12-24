@@ -5,14 +5,14 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
-use maleficium_core::api::{
+use maleficium_events::Actor;
+use mfw_papers::bundle::BundleProfile;
+use mfw_service::api::{
     self, CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request,
     Response,
 };
-use maleficium_core::compile::JobOutcome;
-use maleficium_core::{Core, CoreConfig, JobStatus};
-use maleficium_events::Actor;
-use mfw_papers::bundle::BundleProfile;
+use mfw_service::compile::JobOutcome;
+use mfw_service::{Core, CoreConfig, JobStatus};
 
 /// How many of a failed compile's last lines are printed.
 const FAILURE_LINES: usize = 15;

@@ -5,7 +5,6 @@
 //! placeholder joined to its record.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
 use mfw_papers::bundle::{BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
 use mfw_project::Dirs;
@@ -13,6 +12,7 @@ use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
+use mfw_service::{CompileOutcome, Core, CoreConfig, compile};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -240,7 +240,7 @@ fn fixture_papers() {
     let cx = Core::new(CoreConfig {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
-        mode: maleficium_core::session::SessionMode::Private,
+        mode: mfw_service::session::SessionMode::Private,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {
@@ -592,7 +592,7 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
     check! {c, "playground: the widget list says the same", says(&wl), wl}
-    let d = maleficium_core::compile::diagnostics(cx, "pg", path("main.tex"), 500)
+    let d = mfw_service::compile::diagnostics(cx, "pg", path("main.tex"), 500)
         .map(|d| json!(d.diagnostics));
     check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}

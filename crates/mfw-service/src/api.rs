@@ -810,7 +810,7 @@ pub fn typescript() -> String {
         BlobRequest::decl(&cfg),
     ]);
     let mut out = String::from(
-        "// Generated from crates/mfw-service (maleficium-core). Do not edit:\n\
+        "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
          import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\

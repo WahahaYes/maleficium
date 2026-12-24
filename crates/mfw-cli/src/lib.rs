@@ -7,9 +7,9 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use maleficium_core::session::SessionMode;
-use maleficium_core::{Core, CoreConfig};
 use mfw_project::engine::EngineCfg;
+use mfw_service::session::SessionMode;
+use mfw_service::{Core, CoreConfig};
 
 pub mod dirs;
 mod export;
