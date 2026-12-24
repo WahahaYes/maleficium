@@ -1081,24 +1081,6 @@ mod tests {
         poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
     }
 
-    /// A core whose engine is the fake: each project's `fake-engine.jsonl`
-    /// scripts it.
-    fn fake_core() -> Core {
-        fake_core_on(mfw_project::Dirs::scratch())
-    }
-
-    /// [`fake_core`] on `dirs`.
-    fn fake_core_on(dirs: mfw_project::Dirs) -> Core {
-        Core::new(crate::CoreConfig {
-            dirs,
-            engine: crate::EngineCfg {
-                exe: Some(mfw_project::testing::fake_engine()),
-                ..Default::default()
-            },
-            mode: crate::session::SessionMode::Private,
-        })
-    }
-
     /// A project of one main file whose engine runs play `script`.
     fn scripted(cx: &Core, name: &str, script: &str) -> String {
         let dir = mfw_project::test_scratch::dir(&format!("scripted-{name}"));
@@ -1118,7 +1100,7 @@ mod tests {
     /// outlives a failed run, and a good run without the package empties it.
     #[test]
     fn a_paper_that_does_not_read_is_one_error_until_the_next_run() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let leaves = |record: &str| {
             serde_json::json!({"compile": [
                 {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
@@ -1165,7 +1147,7 @@ mod tests {
 
     #[test]
     fn output_info_tells_what_the_last_compile_left() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let main = Utf8UnixPath::new("main.tex");
         let id = scripted(
             cx,
@@ -1189,7 +1171,7 @@ mod tests {
 
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let events = cx.subscribe("test");
         let id = scripted(
             cx,
@@ -1241,7 +1223,7 @@ mod tests {
 
     #[test]
     fn a_failed_engine_reports_its_stderr_or_its_silence() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(
             cx,
             "failed",
@@ -1265,7 +1247,7 @@ mod tests {
     /// output open still times out.
     #[test]
     fn an_engine_hanging_with_its_output_open_times_out() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, 1).job;
@@ -1280,7 +1262,7 @@ mod tests {
 
     #[test]
     fn a_cancel_mid_run_kills_the_engine() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
         let job = run(cx, &id, 60).job;
@@ -1341,7 +1323,7 @@ mod tests {
     /// always queues. Two cores on one root take turns on the outputs flock.
     #[test]
     fn starts_join_or_queue_and_cores_take_turns() {
-        let cx = &fake_core();
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
         let (id, root) = watched(cx, "join");
         let lock = hold_lock(cx, &id);
         let a = run(cx, &id, 60);
@@ -1377,7 +1359,7 @@ mod tests {
         drop(lock);
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
 
-        let other = &fake_core_on(cx.dirs().clone());
+        let other = &Core::on_fake_engine(cx.dirs().clone());
         let id = scripted(
             cx,
             "turns",

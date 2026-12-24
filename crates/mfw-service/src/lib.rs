@@ -51,13 +51,17 @@ impl Default for Core {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl Core {
-    /// A test's core on its own `dirs`, the engine from the environment.
-    pub fn with_dirs(dirs: Dirs) -> Self {
+    /// A test's core on its own `dirs`, whose engine is the fake: the
+    /// `fake-engine.jsonl` beside a main file scripts its runs.
+    pub(crate) fn on_fake_engine(dirs: Dirs) -> Self {
         Self::new(CoreConfig {
             dirs,
-            engine: EngineCfg::from_env(),
+            engine: EngineCfg {
+                exe: Some(mfw_project::testing::fake_engine()),
+                ..Default::default()
+            },
             mode: session::SessionMode::Private,
         })
     }
@@ -74,7 +78,6 @@ struct State {
     watchers: Watchers,
     queues: Queues,
     owns: OwnWrites,
-    converter: std::sync::Mutex<Option<Arc<dyn reflow::convert::Converter>>>,
     exit: proc::CancelToken,
 }
 
@@ -102,7 +105,6 @@ impl Core {
             watchers: Default::default(),
             queues: Default::default(),
             owns: Default::default(),
-            converter: Default::default(),
             exit: Default::default(),
         }))
     }
@@ -161,19 +163,6 @@ impl Core {
     /// What the session itself wrote, for its watchers to leave out.
     pub fn owns(&self) -> &OwnWrites {
         &self.0.owns
-    }
-    /// The converter exports use instead of the bundled engine: tests
-    /// install one that needs no engine.
-    #[cfg(test)]
-    pub(crate) fn set_converter(&self, c: Arc<dyn reflow::convert::Converter>) {
-        *self.0.converter.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-    }
-    pub(crate) fn converter(&self) -> Option<Arc<dyn reflow::convert::Converter>> {
-        self.0
-            .converter
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
     }
 }
 

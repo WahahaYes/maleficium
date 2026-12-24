@@ -34,37 +34,24 @@ fn clean_conversion() -> String {
     html
 }
 
-/// A converter that hands back fixed HTML, log errors and the log, or fails.
-struct Fixed {
-    html: Result<String, String>,
-    errors: Vec<String>,
-    log: String,
+/// Scripts the fake engine's conversions of `main.tex` in the folder `dir`,
+/// with the file that counts its runs.
+fn converts(dir: &Path, steps: &Value) {
+    let script = serde_json::json!({ "convert": steps }).to_string();
+    std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
+    std::fs::write(dir.join("fake-engine.count-convert"), "0").unwrap();
 }
 
-impl reflow::convert::Converter for Fixed {
-    fn convert(
-        &self,
-        _cx: &Core,
-        main: &Path,
-        work: &Path,
-        _cancel: &CancelToken,
-    ) -> reflow::convert::Conversion {
-        assert!(main.is_absolute() && main.is_file(), "{}", main.display());
-        assert!(work.is_dir(), "an empty scratch folder");
-        reflow::convert::Conversion {
-            html: self.html.clone(),
-            errors: self.errors.clone(),
-            log: self.log.clone(),
-        }
-    }
+/// Conversions of the project's paper to `html`, logging `log`.
+fn converts_to(p: &Project, html: &str, log: &str) {
+    converts(&p.root, &writes(html, log));
 }
 
-fn converts_to(p: &Project, html: Result<String, String>, errors: &[&str]) {
-    p.cx.set_converter(std::sync::Arc::new(Fixed {
-        html,
-        errors: errors.iter().map(|e| e.to_string()).collect(),
-        log: String::new(),
-    }));
+fn writes(html: &str, log: &str) -> Value {
+    serde_json::json!([
+        {"write": {"path": "{out}", "text": html}},
+        {"write": {"path": "{log}", "text": log}},
+    ])
 }
 
 struct Project {
@@ -85,7 +72,7 @@ fn project(name: &str, sidecar: &str) -> Project {
 
 /// [`project`] on the given dirs.
 fn project_on(name: &str, sidecar: &str, dirs: mfw_project::Dirs) -> Project {
-    let cx = Core::with_dirs(dirs);
+    let cx = Core::on_fake_engine(dirs);
     let dir = mfw_project::test_scratch::dir(&format!("bundle-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let root_dir = dir.join("proj");
@@ -107,7 +94,7 @@ fn project_on(name: &str, sidecar: &str, dirs: mfw_project::Dirs) -> Project {
     })
     .unwrap();
     let p = Project { cx, id, root, out };
-    converts_to(&p, Ok(clean_conversion()), &[]);
+    converts_to(&p, &clean_conversion(), "");
     p
 }
 
@@ -263,7 +250,7 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join("main.pdf"), REAL_PDF).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), up(&recorded())).unwrap();
-    converts_to(&p, Ok(up(&clean_conversion())), &[]);
+    converts(&p.root.join("paper"), &writes(&up(&clean_conversion()), ""));
     let d = dest(&p, "folder");
     let r = export_bundle(
         &p.cx,
@@ -302,8 +289,8 @@ fn folders(name: &str, widgets: &[(&str, &str, &str)]) -> Project {
     let end = article.find("</article>").unwrap();
     converts_to(
         &p,
-        Ok(format!("{}{html}{}", &article[..start], &article[end..])),
-        &[],
+        &format!("{}{html}{}", &article[..start], &article[end..]),
+        "",
     );
     p
 }
@@ -986,35 +973,6 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
-/// A converter that runs until its cancel fires, as the engine's child
-/// does; `started` once it runs.
-#[derive(Default)]
-struct UntilCancelled {
-    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl reflow::convert::Converter for UntilCancelled {
-    fn convert(
-        &self,
-        _cx: &Core,
-        _main: &Path,
-        _work: &Path,
-        cancel: &CancelToken,
-    ) -> reflow::convert::Conversion {
-        self.started
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let t0 = std::time::Instant::now();
-        while !cancel.is_cancelled() && t0.elapsed() < std::time::Duration::from_secs(30) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        reflow::convert::Conversion {
-            html: Err(String::from("the conversion was cancelled")),
-            errors: Vec::new(),
-            log: String::new(),
-        }
-    }
-}
-
 /// The export's outcome once its job finished.
 fn exported(p: &Project, job: &str) -> crate::compile::ExportOutcome {
     match crate::compile::poll(&p.cx, job, 30_000, 0).unwrap().outcome {
@@ -1057,9 +1015,7 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     let path = preview.exported.unwrap().path;
     assert!(path.ends_with("index.html") && !Path::new(&path).starts_with(&p.root));
 
-    let converter = UntilCancelled::default();
-    let started = converter.started.clone();
-    p.cx.set_converter(std::sync::Arc::new(converter));
+    converts(&p.root, &serde_json::json!([{"hang": "pipes-open"}]));
     let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
     let lock = mfw_project::outputs::lock(&o, &Default::default(), &mut || {});
     let lock = lock.unwrap().unwrap();
@@ -1068,7 +1024,8 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     assert_eq!(exported(&p, &waiting.job).status, JobStatus::Cancelled);
     let held = start(bundle());
     std::thread::sleep(std::time::Duration::from_millis(300));
-    let is_started = || started.load(std::sync::atomic::Ordering::SeqCst);
+    let count = p.root.join("fake-engine.count-convert");
+    let is_started = || std::fs::read_to_string(&count).unwrap() != "0";
     assert!(!is_started(), "the read waits for the compile");
     lock.unlock().unwrap();
     let t0 = std::time::Instant::now();
@@ -1263,7 +1220,7 @@ fn reader_flags_shape_the_page() {
         r#"<p class="m-pdf-link"><a id="pdf-link" href="([^"]+)" download="paper.pdf">Download PDF</a></p></article><footer class="m-colophon">"#,
     )
     .unwrap();
-    converts_to(&p, Ok(clean_conversion()), &[]);
+    converts_to(&p, &clean_conversion(), "");
     for (name, profile) in [
         ("one.html", BundleProfile::SingleFile),
         ("folder", BundleProfile::Folder),
@@ -1307,15 +1264,9 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
     let p = project("problems", &recorded());
     converts_to(
         &p,
-        Ok(CONVERTED.to_string()),
-        &[
-            "Error:undefined:\\undefinedmacro The token \\undefinedmacro is not defined",
-            "Error:a:2",
-            "Error:a:3",
-            "Error:a:4",
-            "Error:a:5",
-            "Error:a:6",
-        ],
+        CONVERTED,
+        "Error:undefined:\\undefinedmacro The token \\undefinedmacro is not defined\n\
+         Error:a:2\nError:a:3\nError:a:4\nError:a:5\nError:a:6\n",
     );
     let d = dest(&p, "one.html");
     let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
@@ -1401,13 +1352,11 @@ fn undefined_macros_export_grouped_with_the_package_hint() {
         1,
     );
     assert_ne!(html, CONVERTED, "the fixture span changed");
-    p.cx.set_converter(std::sync::Arc::new(Fixed {
-        html: Ok(html),
-        errors: Vec::new(),
-        log: String::from(
-            "3 warnings; 1 error; 1 undefined macro[\\eolang]\nConversion complete: 3 warnings; 1 error; 1 undefined macro[\\eolang]\n",
-        ),
-    }));
+    converts_to(
+        &p,
+        &html,
+        "3 warnings; 1 error; 1 undefined macro[\\eolang]\nConversion complete: 3 warnings; 1 error; 1 undefined macro[\\eolang]\n",
+    );
     let d = dest(&p, "grouped.html");
     let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
     let undef: Vec<&BundleWarning> = r
@@ -1464,7 +1413,7 @@ fn missing_bundle_files_and_shell_escape_report_by_name() {
 fn a_join_error_is_reported_and_the_widgets_still_mount() {
     let p = project("join", &recorded());
     let three = clean_conversion().replacen("<span class=\"ltx_text m-widget\"></span>", "", 1);
-    converts_to(&p, Ok(three), &[]);
+    converts_to(&p, &three, "");
     let d = dest(&p, "one.html");
     let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
     let join = r
@@ -1486,11 +1435,8 @@ fn a_join_error_is_reported_and_the_widgets_still_mount() {
 #[test]
 fn a_conversion_with_no_html_refuses_the_export_and_writes_nothing() {
     let p = project("noconvert", &recorded());
-    converts_to(
-        &p,
-        Err("the converter did not start: no such file".into()),
-        &[],
-    );
+    let fails = serde_json::json!([{"err": "error: no such file"}, {"exit": 1}]);
+    converts(&p.root, &fails);
     for (name, profile) in [
         ("one.html", BundleProfile::SingleFile),
         ("folder", BundleProfile::Folder),

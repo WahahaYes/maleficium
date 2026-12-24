@@ -2,6 +2,7 @@
 //! files, and the child processes that compile it. It knows nothing of
 //! interactive papers, sessions or Tauri.
 
+pub mod convert;
 pub mod dirs;
 pub mod engine;
 pub mod fs;

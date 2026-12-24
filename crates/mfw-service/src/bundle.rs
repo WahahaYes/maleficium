@@ -987,8 +987,7 @@ fn export_with(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion =
-        reflow::convert::converter(cx).convert(cx, &main_canon, &scratch.0.join("convert"), cancel);
+    let conversion = reflow::convert::article(cx, &main_canon, &scratch.0.join("convert"), cancel);
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
@@ -1026,7 +1025,7 @@ fn export_with(
     })?;
     plan.warnings.extend(article_warnings(
         &conversion.log,
-        &conversion.errors,
+        &reflow::convert::log_errors(&conversion.log),
         &article.issues,
     ));
 

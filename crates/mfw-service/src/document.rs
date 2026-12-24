@@ -382,12 +382,8 @@ pub fn document_structure(
     let rel = super::structure::main_of(cx, root_id, main_rel)?.into_string();
     let abs = mfw_project::fs::resolve_in(&cx.project(root_id)?, main_rel.as_str())?;
     let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
-    let conversion = super::reflow::convert::converter(cx).convert(
-        cx,
-        &abs,
-        &scratch.0.join("convert"),
-        cx.exit_token(),
-    );
+    let conversion =
+        super::reflow::convert::article(cx, &abs, &scratch.0.join("convert"), cx.exit_token());
     let html = conversion
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;
@@ -426,7 +422,6 @@ pub fn document_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     /// A latexml-shaped conversion of e2e/fixtures/interactive (see
     /// reflow/article): two sections, four figures, one citation, one
@@ -532,47 +527,30 @@ mod tests {
         assert_eq!(got, vec![("bib.a", 0), ("bib.b", 1)]);
     }
 
-    /// A converter that hands back fixed HTML for the orchestration tests.
-    struct Fixed {
-        html: Result<String, String>,
+    fn converts() -> serde_json::Value {
+        serde_json::json!([{"write": {"path": "{out}", "text": CONVERTED}}])
     }
 
-    impl super::super::reflow::convert::Converter for Fixed {
-        fn convert(
-            &self,
-            _cx: &Core,
-            main: &Path,
-            work: &Path,
-            _cancel: &mfw_project::proc::CancelToken,
-        ) -> super::super::reflow::convert::Conversion {
-            assert!(main.is_absolute() && main.is_file(), "{}", main.display());
-            assert!(work.is_dir(), "an empty scratch folder");
-            super::super::reflow::convert::Conversion {
-                html: self.html.clone(),
-                errors: Vec::new(),
-                log: String::new(),
-            }
-        }
-    }
-
-    fn project(name: &str, html: Result<String, String>) -> (Core, String) {
-        let cx = Core::default();
+    /// A project whose conversions play the fake engine's `steps`.
+    fn project(name: &str, steps: serde_json::Value) -> (Core, String) {
+        let cx = Core::on_fake_engine(mfw_project::Dirs::scratch());
         let dir = mfw_project::test_scratch::dir(&format!("doc-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
+        let script = serde_json::json!({ "convert": steps }).to_string();
+        std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
         let canon = dunce::canonicalize(&dir).unwrap();
         let id = format!("doc-{name}");
         cx.roots()
             .grant_root(&id, &canon.to_string_lossy())
             .unwrap();
-        cx.set_converter(std::sync::Arc::new(Fixed { html }));
         (cx, id)
     }
 
     #[test]
     fn the_call_converts_then_parses() {
-        let (cx, id) = project("ok", Ok(CONVERTED.to_string()));
+        let (cx, id) = project("ok", converts());
         let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         assert_eq!(d.source, "disk");
         assert_eq!(d.main, "main.tex");
@@ -623,11 +601,11 @@ mod tests {
 
     #[test]
     fn roots_paths_and_a_failed_conversion_are_refused() {
-        let (cx, id) = project("confined", Ok(CONVERTED.to_string()));
+        let (cx, id) = project("confined", converts());
         assert!(document_structure(&cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
         assert!(document_structure(&cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
         assert!(document_structure(&cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
-        let (cx, id) = project("fail", Err("the converter failed".to_string()));
+        let (cx, id) = project("fail", serde_json::json!([{"exit": 1}]));
         let err = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(err.contains("could not be converted"), "{err}");
     }

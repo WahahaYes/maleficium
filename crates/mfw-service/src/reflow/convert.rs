@@ -1,183 +1,40 @@
-//! `maleficium-engine convert`: latexml turns the main file into one HTML5
-//! document, run as a killable child with the compile's discipline.
-//!
-//! The child runs under a timeout and dies when the caller's cancel token
-//! fires (an export job's cancel), and a crash or hang costs the export its
-//! article, never the editor. The engine
-//! resolves every TeX file from the pinned bundle in the app-owned cache, the
-//! one the compile filled. An export never fetches, so the child always runs
-//! cached-only (`-C` and `MALEFICIUM_CACHED_ONLY=1`). Its stderr is noisy and
-//! is only kept for the failure message; the conversion log is `--log`.
-//! The binding for `maleficium-interactive` ([`binding_bytes`]) is written
-//! into the work dir and passed as `--binding-dir`.
-//!
-//! Format dumps: the packaged engine finds `resources/dumps` in the app's
-//! resource directory itself (`engine/src/session.rs`, `resource_dir`;
-//! verified on Linux, where it is `<exe dir>/../lib/Maleficium/`). A debug
-//! build has no resource directory (its engine is the copy beside
-//! `target/debug/` or the one in `src-tauri/binaries/`), so it passes the dev
-//! tree's `src-tauri/resources/dumps` as `--dumps`. A release build never does.
+//! The conversion of a main file to HTML ([`mfw_project::convert`]) with the
+//! binding of `maleficium-interactive`, and what its log says. The log's
+//! summary names undefined macros and missing files (`N undefined
+//! macros[\a, \b]`, `N missing files[x.sty]`) the detail lines may not carry.
 
 use crate::Core;
-use crate::compile::JobStatus;
-use mfw_project::engine::{self, EngineCfg};
-use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
+use mfw_project::convert::{self, Conversion, ConvertSpec};
+use mfw_project::engine;
+use mfw_project::proc::CancelToken;
 
-use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
-
-/// How long one conversion may run before it is killed.
-pub const CONVERT_TIMEOUT_SECS: u64 = 300;
-
-/// What one conversion produced.
-#[derive(Debug, Clone)]
-pub struct Conversion {
-    /// The HTML document, or why there is none.
-    pub html: Result<String, String>,
-    /// The `Error:` and `Fatal:` lines of the conversion log, in order.
-    pub errors: Vec<String>,
-    /// The whole conversion log: its summary names undefined macros and
-    /// missing files (`N undefined macros[\a, \b]`, `N missing files[x.sty]`)
-    /// the detail lines above may not carry.
-    pub log: String,
-}
-
-/// Turns a main file into HTML. The product path is [`Engine`]; a test
-/// installs its own with `Core::set_converter`.
-pub trait Converter: Send + Sync {
-    /// Convert `main` (a canonical `.tex` path), writing anything the
-    /// converter needs under `work`, an empty app-owned scratch directory;
-    /// `cancel` stops it.
-    fn convert(&self, cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion;
-}
-
-/// The bundled `maleficium-engine`.
-pub struct Engine;
-
-/// The converter exports use: the one a test installed, else [`Engine`].
-pub fn converter(cx: &Core) -> Arc<dyn Converter> {
-    cx.converter().unwrap_or_else(|| Arc::new(Engine))
-}
-
-const OUT: &str = "article.html";
-const LOG: &str = "convert.log";
-/// The work dir's subdirectory passed as `--binding-dir`.
-const BINDINGS: &str = "bindings";
-const BINDING: &str = "maleficium-interactive.sty.rhai";
 
 /// The latexml binding of `maleficium-interactive.sty`.
-fn binding_bytes() -> &'static [u8] {
-    include_bytes!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai")
-}
+const BINDING: &[u8] =
+    include_bytes!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai");
 
-impl Converter for Engine {
-    fn convert(&self, cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
-        let deadline = Duration::from_secs(CONVERT_TIMEOUT_SECS);
-        convert_within(cx, main, work, deadline, cancel)
-    }
-}
-
-/// Run the engine's conversion of `main` into `work`, killed after
-/// `deadline` or when `cancel` fires.
-fn convert_within(
-    cx: &Core,
-    main: &Path,
-    work: &Path,
-    deadline: Duration,
-    cancel: &CancelToken,
-) -> Conversion {
-    let failed = |why: String| Conversion {
-        html: Err(why),
-        errors: Vec::new(),
-        log: String::new(),
-    };
-    let cfg = cx.engine();
-    let engine = match cfg.require_exe() {
-        Ok(p) => p,
-        Err(e) => return failed(e),
-    };
-    let cache = engine::cache_dir(cx.dirs());
-    if let Err(e) = std::fs::create_dir_all(&cache) {
-        return failed(format!("engine cache unreachable: {e}"));
-    }
-    let bindings = work.join(BINDINGS);
+/// Convert `main` (a canonical `.tex` path) under `work`, an empty app-owned
+/// scratch directory; `cancel` stops it.
+pub fn article(cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
+    let bindings = work.join("bindings");
     if let Err(e) = std::fs::create_dir_all(&bindings)
-        .and_then(|()| std::fs::write(bindings.join(BINDING), binding_bytes()))
+        .and_then(|()| std::fs::write(bindings.join("maleficium-interactive.sty.rhai"), BINDING))
     {
-        return failed(format!("cannot write the converter binding: {e}"));
+        return Conversion {
+            html: Err(format!("cannot write the converter binding: {e}")),
+            log: String::new(),
+        };
     }
-    let mut reason = None;
-    let ended = proc::run(
-        &spec(engine, main, work, &cache, cfg),
-        deadline,
-        cancel,
-        &mut |stream, line| {
-            if stream == Stream::Stderr
-                && let Some(why) = line.strip_prefix("error:")
-            {
-                reason = Some(why.trim().to_string());
-            }
-        },
-    );
-    let status = match ended {
-        Ended::Exited(s) if s.success() => JobStatus::Success,
-        Ended::Exited(_) => JobStatus::Failed,
-        Ended::TimedOut => JobStatus::TimedOut,
-        Ended::Cancelled => JobStatus::Cancelled,
-        Ended::SpawnFailed(e) => return failed(e),
-        Ended::Updated(_) => return failed(String::from(proc::UPDATED)),
+    let spec = ConvertSpec {
+        engine: cx.engine(),
+        cache: &engine::cache_dir(cx.dirs()),
+        bundle_url: engine::BUNDLE_URL,
+        binding_dir: &bindings,
+        input: main,
+        out: work,
     };
-    finish(status, reason, work)
-}
-
-/// The engine's run for one conversion.
-fn spec(engine: &Path, main: &Path, work: &Path, cache: &Path, cfg: &EngineCfg) -> ChildSpec {
-    let mut spec = ChildSpec::new(engine, main.parent().unwrap_or(Path::new(".")));
-    spec.args = vec![
-        "convert".into(),
-        main.into(),
-        "--out".into(),
-        work.join(OUT).into(),
-        "--log".into(),
-        work.join(LOG).into(),
-        "--binding-dir".into(),
-        work.join(BINDINGS).into(),
-        "-b".into(),
-        engine::BUNDLE_URL.into(),
-        "--cache".into(),
-        cache.into(),
-        "-C".into(),
-    ];
-    if let Some(d) = &cfg.dumps {
-        spec.args.extend([OsString::from("--dumps"), d.into()]);
-    }
-    spec.env = vec![
-        ("TECTONIC_CACHE_DIR".into(), cache.into()),
-        ("MALEFICIUM_CACHED_ONLY".into(), "1".into()),
-    ];
-    spec.precheck = cfg.precheck.clone();
-    spec
-}
-
-/// Read what a finished run left in `work`; `reason` is the engine's last
-/// `error:` line.
-fn finish(status: JobStatus, reason: Option<String>, work: &Path) -> Conversion {
-    let log = std::fs::read_to_string(work.join(LOG)).unwrap_or_default();
-    let errors = log_errors(&log);
-    let html = match status {
-        JobStatus::Success => std::fs::read_to_string(work.join(OUT))
-            .map_err(|e| format!("the converter wrote no article: {e}")),
-        JobStatus::TimedOut => Err(format!(
-            "the conversion took longer than {CONVERT_TIMEOUT_SECS}s and was stopped"
-        )),
-        JobStatus::Cancelled | JobStatus::Running => {
-            Err(String::from("the conversion was cancelled"))
-        }
-        JobStatus::Failed => Err(reason.unwrap_or_else(|| String::from("the converter failed"))),
-    };
-    Conversion { html, errors, log }
+    convert::run(&spec, cancel)
 }
 
 /// The error lines of a conversion log: latexml writes one `Error:` or
@@ -266,54 +123,6 @@ fn summary_list(log: &str, singular: &str, plural: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::time::Instant;
-
-    #[test]
-    fn the_run_is_cached_only_with_its_own_log_and_the_pinned_bundle() {
-        let exe = Path::new("/e/maleficium-engine");
-        let main = Path::new("/p/paper/main.tex");
-        let cfg = EngineCfg {
-            dumps: Some(PathBuf::from("/d")),
-            ..Default::default()
-        };
-        let spec = spec(exe, main, Path::new("/w"), Path::new("/c"), &cfg);
-        assert_eq!(spec.program, exe);
-        assert_eq!(spec.args[..2], ["convert", "/p/paper/main.tex"]);
-        let after = |flag: &str| &spec.args[spec.args.iter().position(|a| a == flag).unwrap() + 1];
-        assert_eq!(
-            after("--out"),
-            Path::new("/w").join("article.html").as_os_str()
-        );
-        assert_eq!(
-            after("--log"),
-            Path::new("/w").join("convert.log").as_os_str()
-        );
-        assert_eq!(
-            after("--binding-dir"),
-            Path::new("/w").join("bindings").as_os_str()
-        );
-        assert_eq!(after("-b"), engine::BUNDLE_URL);
-        assert_eq!(after("--cache"), "/c");
-        assert_eq!(after("--dumps"), "/d");
-        assert!(spec.args.iter().any(|a| a == "-C"));
-        assert_eq!(
-            spec.env,
-            [
-                ("TECTONIC_CACHE_DIR".into(), "/c".into()),
-                ("MALEFICIUM_CACHED_ONLY".into(), "1".into())
-            ]
-        );
-        assert_eq!(spec.cwd, Path::new("/p/paper"));
-        let bare = super::spec(
-            exe,
-            main,
-            Path::new("/w"),
-            Path::new("/c"),
-            &EngineCfg::default(),
-        );
-        assert!(!bare.args.iter().any(|a| a == "--dumps"));
-    }
 
     #[test]
     fn log_errors_keep_errors_and_fatals_only() {
@@ -379,90 +188,14 @@ mod tests {
         assert!(missing_from_log("No obvious problems\n").is_empty());
     }
 
-    fn work(name: &str) -> PathBuf {
-        let d = mfw_project::test_scratch::dir(&format!("convert-{name}"));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    /// A core whose engine is the fake, and a paper folder (with its main
-    /// file and work dir) whose conversions play `script`.
-    fn scripted(name: &str, script: &str) -> (Core, PathBuf, PathBuf) {
-        let cx = Core::new(crate::CoreConfig {
-            dirs: mfw_project::Dirs::scratch(),
-            engine: EngineCfg {
-                exe: Some(mfw_project::testing::fake_engine()),
-                ..Default::default()
-            },
-            mode: crate::session::SessionMode::Private,
-        });
-        let paper = work(name);
-        std::fs::write(paper.join("fake-engine.jsonl"), script).unwrap();
-        let w = paper.join("work");
-        std::fs::create_dir_all(&w).unwrap();
-        (cx, paper.join("main.tex"), w)
-    }
-
-    const HANG: &str = r#"{"convert": [{"hang": "pipes-open"}]}"#;
-
     #[test]
-    fn a_hung_conversion_is_killed_at_the_deadline() {
-        let (cx, main, w) = scripted("hang", HANG);
-        let t = Instant::now();
-        let c = convert_within(&cx, &main, &w, Duration::from_secs(1), &CancelToken::new());
-        assert!(c.html.unwrap_err().contains("was stopped"));
-        assert!(t.elapsed().as_secs() < 10);
-    }
-
-    #[test]
-    fn a_crash_is_an_error_with_the_engines_reason_and_the_log_errors() {
-        let (cx, main, w) = scripted(
-            "crash",
-            concat!(
-                r#"{"convert": [{"write": {"path": "{log}", "text": "Status:conversion:3\nFatal:boom it broke\n"}}, {"err": "noise"}, {"err": "error: conversion failed (Status:conversion:3)"}, {"exit": 1}]}"#,
-                "\n",
-                r#"{"convert": [{"abort": true}]}"#,
-            ),
-        );
-        let c = Engine.convert(&cx, &main, &w, &CancelToken::new());
-        assert_eq!(
-            c.html.unwrap_err(),
-            "conversion failed (Status:conversion:3)"
-        );
-        assert_eq!(c.errors, ["Fatal:boom it broke"]);
-        let binding = std::fs::read(w.join("bindings").join(BINDING)).unwrap();
-        assert_eq!(binding, binding_bytes());
-        assert!(
-            Engine
-                .convert(&cx, &main, &w, &CancelToken::new())
-                .html
-                .is_err(),
-            "a crash is a failure, not a hang"
-        );
-    }
-
-    #[test]
-    fn a_success_reads_the_article_and_a_missing_one_is_an_error() {
-        let w = work("ok");
-        std::fs::write(w.join(OUT), "<!doctype html><p>x</p>").unwrap();
-        std::fs::write(w.join(LOG), "Status:conversion:1\nWarning:a\n").unwrap();
-        let c = finish(JobStatus::Success, None, &w);
-        assert_eq!(c.html.unwrap(), "<!doctype html><p>x</p>");
-        assert!(c.errors.is_empty());
-        std::fs::remove_file(w.join(OUT)).unwrap();
-        assert!(finish(JobStatus::Success, None, &w).html.is_err());
-        assert!(
-            finish(JobStatus::TimedOut, None, &w)
-                .html
-                .unwrap_err()
-                .contains("300s")
-        );
-        assert!(
-            finish(JobStatus::Cancelled, None, &w)
-                .html
-                .unwrap_err()
-                .contains("cancelled")
-        );
+    fn the_engine_gets_the_binding_of_the_package() {
+        let cx = Core::on_fake_engine(mfw_project::Dirs::scratch());
+        let work = mfw_project::test_scratch::dir("convert-binding");
+        std::fs::create_dir_all(&work).unwrap();
+        let script = r#"{"convert": [{"write": {"path": "{out}", "copy": "bindings/maleficium-interactive.sty.rhai"}}]}"#;
+        std::fs::write(work.join("fake-engine.jsonl"), script).unwrap();
+        let c = article(&cx, &work.join("main.tex"), &work, &CancelToken::new());
+        assert_eq!(c.html.unwrap().as_bytes(), BINDING);
     }
 }
