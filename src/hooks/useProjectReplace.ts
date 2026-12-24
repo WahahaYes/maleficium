@@ -13,16 +13,24 @@ const openRels = () =>
   [...workspace.get().buffers.keys()].map(relInProject).filter((r): r is string => r != null);
 
 // Project-wide search and replace, plus the one-step undo of the last replace.
-export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
+export function useProjectReplace({
+  mainFile,
+  syncOverlays,
+}: {
+  mainFile: string | null;
+  /** Gives the index the unsaved buffers as they are now. */
+  syncOverlays: () => Promise<void>;
+}) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
   const root = useWorkspace((s) => s.project?.root ?? null);
   const runSearch = useCallback(
-    (q: Query) => {
-      if (!projectId) return Promise.reject(new Error('no project open'));
+    async (q: Query) => {
+      if (!projectId) throw new Error('no project open');
+      await syncOverlays();
       const main = mainFile ? relInProject(mainFile) : null;
       return projectIndex().search(projectId, q, main);
     },
-    [projectId, mainFile],
+    [projectId, mainFile, syncOverlays],
   );
   // The last replace, undoable in one step while it stands.
   const [lastReplace, setLastReplace] = useState<{
@@ -31,12 +39,13 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
     files: number;
   } | null>(null);
   const runPreview = useCallback(
-    (q: Query, replacement: string) => {
-      if (!projectId) return Promise.reject(new Error('no project open'));
+    async (q: Query, replacement: string) => {
+      if (!projectId) throw new Error('no project open');
+      await syncOverlays();
       const main = mainFile ? relInProject(mainFile) : null;
       return projectIndex().replacePreview(projectId, q, replacement, main);
     },
-    [projectId, mainFile],
+    [projectId, mainFile, syncOverlays],
   );
   // Open buffers take their new text in place (undoable in the editor too);
   // closed files are written by the service. One history batch covers both.

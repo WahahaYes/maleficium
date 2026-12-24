@@ -57,7 +57,7 @@
 - **An exported file is named for what it is.** The app adds a missing `.pdf`, `.zip` or `.html` to the name you type. `export_write`, and `export` with `--single-file`, refuse a name with another ending.
 - **The PDF is not exported onto itself.** Choosing the compiled PDF as the destination emptied it and reported success. That is refused.
 - **A search returns 1000 matches at most.** An agent that names no `max` gets 100, a larger one counts as 1000, and `truncated` tells how many more there are.
-- **The privacy policy says what compiling a paper allows.** A paper can read and write files with your permissions while it compiles, so compile only papers you trust.
+- **The privacy policy says what compiling a paper allows.** A paper can read and write files with your permissions while it compiles, so compile only papers you trust. An agent may open any folder your account can read, and its compiles are not confined either.
 - **Agents confirm a delete with the path they delete.** `file_mutate` `delete` takes `confirm` equal to `rel`, not the file's absolute path. It returns a `token` that `undo` takes back, not a place on disk.
 - **Compiles fetch what they lack on their own.** The first compile fetches what a document needs, and later ones work offline; when a document starts using a package the cache lacks, the next compile fetches it once. The offline badge in the status bar and **Tools › Make Available Offline** are gone, and so are the `paper` tool's `readiness` action and `start`'s `networked` parameter. A changed TeX bundle still shows in the compile message.
 - **A paper can keep its contents list in the text.** `\maleficiumcontents` now takes `left`, `margin`, `top`, `inline` or `off`. `left`, the default, is the old layout: beside the text when there is room, in the text after the abstract otherwise. `margin` keeps the text centered and hangs the list in the margin to its left when there is room, so a host page's own centered content lines up with the paper's text. `top` sets the list in the text under the title, before the abstract; `inline` after the abstract. In the text the list is always open: the collapsed toggle is gone. `on` is gone: a paper that writes `\maleficiumcontents{on}` now fails to compile with a message naming the new values; delete the line or write `left`.
@@ -75,6 +75,10 @@
 
 ### Fixes
 
+- **Enter in a dialog does what its button does.** Enter in Go to Line put an empty line in the file. In the file tree, Enter in Rename and in the two New File dialogs opened another file and left the dialog up, and in New Project from Template it did nothing. Enter on a file, a folder or the + button in the tree could open another file as well.
+- **Go to Line opens with the caret's line, selected.** It showed the line of the last jump, and typing added to it. The rename dialogs select the name too.
+- **Search results follow a replace and its undo.** They still showed the old text of files open in the editor.
+- **The editor's line numbers follow the theme.** Their column was white in a dark theme.
 - **Undo and rename never replace a file.** Undo Delete and a rename are refused when a file is already at the destination. Undoing a replace, or restoring a revision, leaves a file alone when history cannot keep what it holds now, and the window says why, for each file an undo left. A replace that would grow a file past the 2 MB history keeps is refused before anything is written.
 - **Deleting or renaming a link acts on the link.** A delete trashed the file the link led to, and could not be undone. A broken link can be renamed and deleted.
 - **A link that leaves the project is not followed.** Its folder is not listed, search does not find text in it, and changes in it are not reported.

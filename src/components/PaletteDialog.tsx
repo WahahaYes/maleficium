@@ -5,8 +5,8 @@
 // keys move, Enter runs, Escape closes.
 
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Box from '@mui/material/Box';
-import Dialog from '@mui/material/Dialog';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import TextField from '@mui/material/TextField';
@@ -15,6 +15,7 @@ import { alpha } from '@mui/material/styles';
 import type { FileMatch, Ranked } from '../lib/generated/index';
 import { highlightRuns, parsePaletteInput, type PaletteCommand } from '../lib/palette';
 import { typeScale } from '../lib/theme';
+import { FormDialog } from './SimpleDialogs';
 
 const ROWS = 50;
 
@@ -134,18 +135,20 @@ export default function PaletteDialog({
 
   const runRow = (r: Row | undefined) => {
     if (!r) return;
-    onClose();
+    // An open dialog takes back any focus that the row gives away.
+    flushSync(onClose);
     r.run();
   };
 
   const mode = parsePaletteInput(text).mode;
   return (
-    <Dialog
+    <FormDialog
       open={open}
       onClose={onClose}
+      onSubmit={() => runRow(rows[active])}
       fullWidth
       maxWidth="sm"
-      slotProps={{ paper: { sx: { alignSelf: 'flex-start', mt: 8 } } }}
+      sx={{ '& .MuiDialog-paper': { alignSelf: 'flex-start', mt: 8 } }}
     >
       <Box sx={{ p: 1 }}>
         <TextField
@@ -162,9 +165,6 @@ export default function PaletteDialog({
             } else if (e.key === 'ArrowUp') {
               e.preventDefault();
               setActive((a) => Math.max(a - 1, 0));
-            } else if (e.key === 'Enter') {
-              e.preventDefault();
-              runRow(rows[active]);
             }
           }}
           slotProps={{
@@ -207,6 +207,6 @@ export default function PaletteDialog({
           ))}
         </List>
       </Box>
-    </Dialog>
+    </FormDialog>
   );
 }

@@ -96,7 +96,7 @@ export default function App({
   // Revision history: app-local, keyed by the backend-minted project id.
   const history = useRevisionHistory();
 
-  useIndexOverlays(projectId, buffers, relInProject);
+  const syncOverlays = useIndexOverlays(projectId, buffers, relInProject);
 
   // The bus is recorded to an app-local JSONL file for the length of the run.
   useEffect(() => {
@@ -211,6 +211,7 @@ export default function App({
   });
   const { lastReplace, runSearch, runPreview, runApply, undoReplace } = useProjectReplace({
     mainFile,
+    syncOverlays,
   });
   const {
     currentLine,
@@ -529,7 +530,7 @@ export default function App({
         file={{
           path: fileName,
           rel: relInProject(fileName),
-          line: currentLine,
+          caretLine: () => viewportRef.current?.caretLine() ?? 1,
           rename: (name) => {
             if (fileName) void handleRename(fileName, name);
           },

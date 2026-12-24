@@ -136,7 +136,6 @@ export default function SearchPanel({
         () => {
           setPlan(null);
           setError(null);
-          setRefreshKey((k) => k + 1);
         },
         (e: unknown) => {
           setPlan(null);
@@ -164,7 +163,8 @@ export default function SearchPanel({
       );
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [pattern, regex, caseSensitive, wholeWord, runSearch, refreshKey]);
+    // A replace and its undo change `lastReplace`, and with it what a search finds.
+  }, [pattern, regex, caseSensitive, wholeWord, runSearch, refreshKey, lastReplace]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
