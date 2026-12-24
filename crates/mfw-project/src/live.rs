@@ -249,15 +249,10 @@ pub(crate) fn indexed_text<'a>(
     Ok((text, f))
 }
 
-/// Build (or rebuild) the root's index now, with no overlays: the opener
-/// lays its buffers over it afresh. Returns the files listed.
+/// Build (or rebuild) the root's index now. Returns the files listed.
 pub fn open(p: &Project, indexes: &Indexes) -> Result<usize, String> {
     let live = live_of(indexes, p.id);
     let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
-    let overlays: Vec<String> = l.index.overlays().map(str::to_string).collect();
-    for rel in overlays {
-        l.index.set_overlay(&rel, None);
-    }
     l.walk(&p.root);
     Ok(l.index.len())
 }

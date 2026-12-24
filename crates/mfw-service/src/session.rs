@@ -5,11 +5,12 @@ use crate::Service;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
 use mfw_project::RootId;
+use mfw_project::live::{self, Indexes};
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
@@ -113,7 +114,7 @@ pub enum JobUpdate {
 pub(crate) struct Bus(Mutex<HashMap<u64, Sender<SessionEvent>>>);
 
 impl Bus {
-    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
+    fn senders(&self) -> MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -129,13 +130,68 @@ impl Bus {
     }
 }
 
+/// The clients' unsaved texts by file, each file's in the order they were
+/// laid: the index shows the last. Its lock is taken before an index's, never
+/// under one.
+#[derive(Default)]
+pub(crate) struct Overlays(Mutex<HashMap<FileKey, Vec<(u64, String)>>>);
+
+type FileKey = (RootId, Utf8UnixPathBuf);
+
+impl Overlays {
+    fn files(&self) -> MutexGuard<'_, HashMap<FileKey, Vec<(u64, String)>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lay `client`'s text over `file`, or lift it (`None`), which shows the
+    /// text laid before it again.
+    pub(crate) fn set(
+        &self,
+        indexes: &Indexes,
+        client: u64,
+        file: FileKey,
+        text: Option<String>,
+    ) -> Result<(), String> {
+        let mut files = self.files();
+        let mut held = files.remove(&file).unwrap_or_default();
+        held.retain(|(c, _)| *c != client);
+        held.extend(text.map(|t| (client, t)));
+        let newest = held.last().map(|(_, t)| t.clone());
+        live::overlay(indexes, file.0, &file.1, newest)?;
+        if !held.is_empty() {
+            files.insert(file, held);
+        }
+        Ok(())
+    }
+
+    /// Lift every text of `client`, or those in `root` alone.
+    pub(crate) fn release(&self, indexes: &Indexes, client: u64, root: Option<RootId>) {
+        let theirs: Vec<FileKey> = self
+            .files()
+            .iter()
+            .filter(|((r, _), _)| root.is_none_or(|root| root == *r))
+            .filter(|(_, held)| held.iter().any(|(c, _)| *c == client))
+            .map(|(file, _)| file.clone())
+            .collect();
+        for file in theirs {
+            if let Err(e) = self.set(indexes, client, file, None) {
+                eprintln!("an unsaved text was not lifted: {e}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ClientKind, ServiceConfig};
+    use crate::api::{Request, Response};
+    use crate::{Attached, ClientKind, ServiceConfig};
 
+    /// A session lists its open projects with their main files. The index
+    /// shows the unsaved text laid last by any client, until that client lifts
+    /// it, opens the project again or goes.
     #[test]
-    fn the_session_lists_its_open_projects_with_their_main_files() {
+    fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
         let cx = &Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir("session-info");
         let _ = std::fs::remove_dir_all(&dir);
@@ -150,7 +206,53 @@ mod tests {
         let i = info(cx).unwrap();
         assert_eq!((i.pid, i.mode), (std::process::id(), SessionMode::Private));
         assert_eq!(i.data_dir, cx.dirs().data().to_string_lossy());
-        assert_eq!(i.projects, [empty, paper]);
+        assert_eq!(i.projects, [empty, paper.clone()]);
+
+        let id = paper.root_id;
+        let p = &cx.project(id).unwrap();
+        let call = |by: &Attached, op: &str, rest: serde_json::Value| {
+            let mut params = serde_json::json!({"rootId": id});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(rest.as_object().unwrap().clone());
+            let req = serde_json::json!({"op": op, "params": params});
+            by.call(serde_json::from_value::<Request>(req).unwrap())
+                .unwrap()
+        };
+        let lay = |by: &Attached, rel: &str, text: Option<&str>| {
+            let answer = call(
+                by,
+                "bufferSync",
+                serde_json::json!({"rel": rel, "text": text}),
+            );
+            assert!(matches!(answer, Response::BufferSync(())));
+        };
+        let open_index = |by: &Attached| call(by, "indexOpen", serde_json::json!({}));
+        let shown = || {
+            let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
+            live::with(p, cx.indexes(), text).unwrap().unwrap()
+        };
+        let disk = "\\documentclass{article}";
+        let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
+
+        lay(&a, "main.tex", Some("a"));
+        lay(&b, "main.tex", Some("b"));
+        assert_eq!(shown(), "b", "the newest");
+        lay(&a, "main.tex", Some("a again"));
+        assert_eq!(shown(), "a again", "the newest, whoever attached last");
+        lay(&a, "main.tex", None);
+        assert_eq!(shown(), "b", "lifting one text leaves the other client's");
+        lay(&a, "main.tex", Some("a"));
+        open_index(&b);
+        assert_eq!(shown(), "a", "opening the index lifts the caller's alone");
+        lay(&b, "main.tex", Some("b"));
+        drop(b.clone());
+        assert_eq!(shown(), "b", "a clone is the same client, still here");
+        drop(b);
+        assert_eq!(shown(), "a", "a client's texts go with it");
+        open_index(&a);
+        assert_eq!(shown(), disk);
     }
 
     #[test]

@@ -8,7 +8,7 @@ import { relInProject, workspace } from '../lib/workspace';
 it('gives the index the unsaved text before it resolves, however many ask at once', async () => {
   const laid = new Map<string, string | null>();
   const index: Partial<ProjectIndexProvider> = {
-    overlay: async (_root, rel, text) => {
+    bufferSync: async (_root, rel, text) => {
       // The older text takes longer than the newer one.
       await new Promise((done) => setTimeout(done, text === 'older' ? 20 : 1));
       laid.set(rel, text);

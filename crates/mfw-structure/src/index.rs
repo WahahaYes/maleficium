@@ -252,14 +252,6 @@ impl ProjectIndex {
         self.changed(rel);
     }
 
-    /// Paths that carry an overlay.
-    pub fn overlays(&self) -> impl Iterator<Item = &str> {
-        self.files
-            .iter()
-            .filter(|(_, r)| r.overlay.is_some())
-            .map(|(k, _)| k.as_str())
-    }
-
     fn view<'a>(&'a self, rel: &'a str, r: &'a Record) -> FileView<'a> {
         let text = r.text();
         let (unindexed, disk_bytes) = match &r.disk {
