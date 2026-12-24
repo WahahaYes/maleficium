@@ -2,7 +2,7 @@
 //
 // One file, under the app-data dir, shared by every writer: the app and
 // every agent acting through the automation surface append typed events
-// with an actor, and readers tell them apart by it. The core owns the
+// with an actor, and readers tell them apart by it. The service owns the
 // writer (whole-line appends, rotation keeping the newest MAX_LOG_EVENTS
 // lines); the log is never truncated on start, so a run's segment starts
 // at its own `log.open`. Every line is one JSON object
@@ -19,13 +19,13 @@
 //   grep '"action":"compile.finish"' "$L"      # one fact
 //   tail -f "$L"                               # live
 
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import { emit } from './events';
 import { transport } from './event-transport';
 import type { AppEvent, BusEvent, LogLine } from './generated/events';
 import type { RecordOutcome } from './history';
 
-/** Newest events kept on disk; older lines are dropped by core rotation. */
+/** Newest events kept on disk; older lines are dropped by the service's rotation. */
 export const MAX_LOG_EVENTS = 2000;
 /** Ceiling on one serialized line, newline included. */
 export const MAX_LINE_BYTES = 2048;
@@ -43,7 +43,7 @@ function byteLength(s: string): number {
 /**
  * One JSONL line. A payload that would break the line ceiling is dropped
  * down to its action, so every line stays parseable. Byte-identical in
- * shape to the core writer's `serialize`, which owns the file.
+ * shape to `serialize` in the service's writer, which owns the file.
  */
 export function serializeEvent(e: BusEvent): string {
   const head = {
@@ -102,7 +102,7 @@ export interface EventLog {
 }
 
 /**
- * Record the bus to the shared JSONL file through the core writer. Events
+ * Record the bus to the shared JSONL file through the service's writer. Events
  * already in the in-memory buffer are included. Opening rotates instead of
  * truncating, so earlier runs' tails survive; an unreachable store simply
  * stops the recording.

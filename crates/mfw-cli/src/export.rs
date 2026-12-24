@@ -5,14 +5,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{anyhow, bail};
-use maleficium_core::api::{
-    self, CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request,
-    Response,
-};
-use maleficium_core::compile::JobOutcome;
-use maleficium_core::{Core, CoreConfig, JobStatus};
-use maleficium_events::Actor;
 use mfw_papers::bundle::BundleProfile;
+use mfw_service::api::{
+    CompileStartParams, ExportBundleParams, JobPollParams, ProjectOpenParams, Request, Response,
+};
+use mfw_service::compile::JobOutcome;
+use mfw_service::{Attached, ClientKind, JobStatus, Service, ServiceConfig};
 
 /// How many of a failed compile's last lines are printed.
 const FAILURE_LINES: usize = 15;
@@ -20,7 +18,7 @@ const FAILURE_LINES: usize = 15;
 /// Runs `export` with the arguments after its name.
 pub(crate) fn export_cli<'a>(
     mut args: impl Iterator<Item = &'a OsString>,
-    config: CoreConfig,
+    config: ServiceConfig,
 ) -> anyhow::Result<ExitCode> {
     let Some(project_dir) = args.next() else {
         return usage_error("missing <project-dir>");
@@ -66,11 +64,11 @@ pub(crate) fn export_cli<'a>(
     let path = std::path::absolute(project_dir)?;
     let dest = std::path::absolute(out)?.to_string_lossy().into_owned();
 
-    let cx = &Core::new(config);
+    let client = &Service::new(config).attach(ClientKind::Cli);
     let open = Request::ProjectOpen(ProjectOpenParams {
         path: path.to_string_lossy().into_owned(),
     });
-    let project = match api::dispatch(cx, Actor::User, open) {
+    let project = match client.call(open) {
         Ok(Response::ProjectOpen(project)) => project,
         Ok(other) => bail!("failed to grant project root: {other:?}"),
         Err(e) => bail!("failed to grant project root: {e}"),
@@ -96,7 +94,7 @@ pub(crate) fn export_cli<'a>(
         main_rel: Some(bundle.main_rel.clone()),
     });
     let (lines, compiled) =
-        run_job(cx, compile).map_err(|e| anyhow!("compile start failed: {e}"))?;
+        run_job(client, compile).map_err(|e| anyhow!("compile start failed: {e}"))?;
     if compiled.status() != JobStatus::Success {
         let log: Vec<_> = lines.iter().filter(|l| !l.starts_with("note:")).collect();
         for line in &log[log.len().saturating_sub(FAILURE_LINES)..] {
@@ -112,7 +110,7 @@ pub(crate) fn export_cli<'a>(
     eprintln!("compile succeeded");
 
     eprintln!("exporting bundle to {}", bundle.dest);
-    let bundle = run_job(cx, Request::ExportBundle(bundle))
+    let bundle = run_job(client, Request::ExportBundle(bundle))
         .and_then(|(_, outcome)| match outcome {
             JobOutcome::Export(o) => o.exported.ok_or(o.message),
             JobOutcome::Compile(o) => Err(o.message),
@@ -138,9 +136,8 @@ pub(crate) fn export_cli<'a>(
 
 /// Starts the job `start` asks for and waits for it to finish: every line it
 /// printed, and its outcome.
-fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
-    let (Response::CompileStart(started) | Response::ExportBundle(started)) =
-        api::dispatch(cx, Actor::User, start)?
+fn run_job(client: &Attached, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
+    let (Response::CompileStart(started) | Response::ExportBundle(started)) = client.call(start)?
     else {
         return Err("the request starts no job".to_owned());
     };
@@ -150,7 +147,7 @@ fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), Strin
             wait_ms: Some(60_000),
             tail: None,
         });
-        if let Response::JobPoll(record) = api::dispatch(cx, Actor::User, poll)?
+        if let Response::JobPoll(record) = client.call(poll)?
             && let Some(outcome) = record.outcome
         {
             return Ok((record.lines, outcome));

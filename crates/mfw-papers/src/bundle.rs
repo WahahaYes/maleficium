@@ -166,23 +166,11 @@ pub struct ArticleAnchor {
 
 /// The in-app article: the reader page's bytes and the heading anchors the
 /// editor-to-article sync scrolls to.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct ArticleView {
     pub html: String,
     pub anchors: Vec<ArticleAnchor>,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
-/// The sha256 of `bytes`, in lowercase hex.
-pub fn sha_of(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
 }
 
 fn option<'a>(w: &'a Widget, key: &str) -> Option<&'a str> {

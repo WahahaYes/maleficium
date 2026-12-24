@@ -78,7 +78,7 @@ export function dialog(): DialogProvider {
 }
 
 // Bound project roots: canonical root path → grant root id. The desktop
-// implementation routes paths under a bound root to the core file service;
+// implementation routes paths under a bound root to the service;
 // everything else (app data, temp, dialog destinations) stays on the
 // platform filesystem. Bound at grant time (`projectAccess`); grants live
 // for the session, so roots are never unbound.

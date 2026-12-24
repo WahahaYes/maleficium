@@ -1,12 +1,11 @@
 // useArticle.ts — the Article tab's page.
 //
 // Loads the reader bundle for the open main file on demand, as the URL of
-// the page the core shelved (a fresh one per load). A finished compile
+// the page the app shelved (a fresh one per load). A finished compile
 // auto-refreshes through the preview stamp.
 
 import { useCallback, useState } from 'react';
-import { articleSrc } from '../lib/article.tauri';
-import { request } from '../lib/core-request.tauri';
+import { openArticle } from '../lib/article.tauri';
 import { emit } from '../lib/events';
 import type { ArticleAnchor } from '../lib/generated/api';
 
@@ -23,8 +22,8 @@ export function useArticle() {
     setLoading(true);
     setError(null);
     try {
-      const view = await request('articleBuild', { rootId, mainRel });
-      setSrc(articleSrc(view.token));
+      const view = await openArticle({ rootId, mainRel });
+      setSrc(view.src);
       setAnchors(view.anchors);
       emit({
         scope: 'preview',

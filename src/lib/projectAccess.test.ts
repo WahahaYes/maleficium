@@ -22,7 +22,7 @@ describe('openProjectRoot', () => {
       rootId: '1a2b3c4d',
       error: null,
     });
-    expect(invoke).toHaveBeenCalledWith('core_request', {
+    expect(invoke).toHaveBeenCalledWith('call', {
       req: { op: 'projectOpen', params: { path: '/home/u/paper/' } },
     });
   });

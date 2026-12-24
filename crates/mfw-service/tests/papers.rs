@@ -5,7 +5,6 @@
 //! placeholder joined to its record.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
 use mfw_papers::bundle::{BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
 use mfw_project::Dirs;
@@ -13,6 +12,9 @@ use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
+use mfw_service::api::Response;
+use mfw_service::compile::{JobOutcome, JobRecord};
+use mfw_service::{ClientKind, CompileOutcome, Service, ServiceConfig};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -111,7 +113,7 @@ fn path(rel: &str) -> &Utf8UnixPath {
 }
 
 /// `rel`'s compile outputs, extension left off: `<outdir>/<stem>`.
-fn out(cx: &Core, id: &str, rel: &str) -> PathBuf {
+fn out(cx: &Service, id: &str, rel: &str) -> PathBuf {
     let o = outputs_of(&cx.project(id).unwrap(), path(rel)).unwrap();
     o.outdir.join(o.main_file.trim_end_matches(".tex"))
 }
@@ -121,23 +123,26 @@ fn read(p: &Path, ext: &str) -> String {
 }
 
 /// Compile `rel`: the outcome, and every line the compile printed.
-fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
-    let job = compile::start(
-        cx,
-        id,
-        path(rel),
-        compile::COMPILE_TIMEOUT_SECS,
-        maleficium_events::Actor::User,
-    )
-    .unwrap_or_else(|e| panic!("{rel}: {e}"))
-    .job;
+fn compile(cx: &Service, id: &str, rel: &str) -> (CompileOutcome, String) {
+    let client = cx.attach(ClientKind::Cli);
+    let call = |req| {
+        let req = serde_json::from_value(req).unwrap();
+        client.call(req).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    };
+    let start = json!({"op": "compileStart", "params": {"rootId": id, "mainRel": rel}});
+    let Response::CompileStart(started) = call(start) else {
+        panic!("{rel}: no job started")
+    };
+    let poll = json!({"op": "jobPoll", "params": {"job": started.job, "waitMs": 60_000}});
     let (r, lines) = loop {
-        let rec = compile::poll(cx, &job, compile::MAX_POLL_WAIT_MS, 1)
-            .unwrap_or_else(|e| panic!("{rel}: {e}"));
-        match rec.outcome {
-            Some(compile::JobOutcome::Compile(outcome)) => break (outcome, rec.lines),
-            Some(other) => panic!("{rel}: not a compile: {other:?}"),
-            None => {}
+        match call(poll.clone()) {
+            Response::JobPoll(JobRecord {
+                outcome: Some(JobOutcome::Compile(outcome)),
+                lines,
+                ..
+            }) => break (outcome, lines),
+            Response::JobPoll(JobRecord { outcome: None, .. }) => {}
+            other => panic!("{rel}: not a compile: {other:?}"),
         }
     };
     let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -145,7 +150,7 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
     (r, text)
 }
 
-fn list(cx: &Core, rel: &str) -> Result<Vec<Widget>, String> {
+fn list(cx: &Service, rel: &str) -> Result<Vec<Widget>, String> {
     widgets::read(&cx.project(IP)?, path(rel)).map(|p| p.widgets)
 }
 
@@ -237,10 +242,10 @@ fn fixture_papers() {
     });
     let data = scratch.join("data");
     let cache = env_path("MFW_CACHE_DIR").unwrap_or_else(|| data.join("cache"));
-    let cx = Core::new(CoreConfig {
+    let cx = Service::new(ServiceConfig {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
-        mode: maleficium_core::session::SessionMode::Private,
+        mode: mfw_service::session::SessionMode::Private,
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {
@@ -256,7 +261,7 @@ fn fixture_papers() {
 }
 
 /// The fixture papers compiled, listed and checked, then exported.
-fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
+fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     let fixture = repo().join("e2e/fixtures/interactive");
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
@@ -381,7 +386,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
 /// Export `rel` to `dest` in `profile`.
 fn export_to(
-    cx: &Core,
+    cx: &Service,
     rel: &str,
     dest: &Path,
     profile: BundleProfile,
@@ -405,7 +410,7 @@ fn bundle_dest(path: &Path, profile: BundleProfile) -> BundleDest {
 }
 
 /// main.tex: its sidecar, its pdf text and its widget list.
-fn main_paper(c: &mut Vec<String>, cx: &Core) {
+fn main_paper(c: &mut Vec<String>, cx: &Service) {
     let out = out(cx, IP, "main.tex");
     let text = read(&out, "mfw");
     let paper = Paper::parse(&text);
@@ -452,7 +457,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
 
 /// reader-flags.tex: the paper records the last value of each flag and the
 /// head as written, and its bundle carries them.
-fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
+fn reader_flags(c: &mut Vec<String>, cx: &Service, folder: &Path) {
     let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"));
     let want = (
         ReaderFlags {
@@ -479,7 +484,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
 /// placeholder must join a widget record.
-fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
+fn export(c: &mut Vec<String>, cx: &Service, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel).map(|l| l.len()).unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
@@ -550,7 +555,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
 /// its bibliography, its sidecar, pdf and widget list say what the paper
 /// does, and its single-file export goes to `dir` for
 /// article-run.mjs and article-frame-run.mjs.
-fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
+fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     walk(&repo().join("e2e/fixtures/playground"), Some(root));
     walk(
         &repo().join("examples/widgets"),
@@ -592,9 +597,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
     check! {c, "playground: the widget list says the same", says(&wl), wl}
-    let d = maleficium_core::compile::diagnostics(cx, "pg", path("main.tex"), 500)
-        .map(|d| json!(d.diagnostics));
-    check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
+    let d = json!(r.diagnostics);
+    check! {c, "playground: diagnostics report nothing the export would refuse", !d.to_string().contains(r#""severity":"error""#), d}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wave = wl.iter().find(|w| w.id == "fig-wave");
     check! {c, "playground: a widget's own width is recorded", wave.is_some_and(|w| w.options.iter().any(|o| o.key == "width") && w.width < w.line_width), wave}

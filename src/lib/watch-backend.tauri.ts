@@ -1,14 +1,14 @@
 // watch-backend.tauri.ts — desktop implementation of the watch seam: the
-// core watcher over the operation contract.
+// service's watcher over the operation contract.
 //
-// Core owns the watcher thread (it feeds the index and filters our own
+// The service owns the watcher thread (it feeds the index and filters our own
 // writes there); this backend only drains its event queue on a timer and
 // reports root-relative paths as absolute ones. Polling keeps the adapter
 // stateless: no listener to leak when effects re-run under StrictMode.
 
 import { lookupProjectRoot } from './fs-provider';
 import { joinPath } from './paths';
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { WatchBackend } from './watch-backend';
 
 /** Drained often enough to feel live, seldom enough to stay cheap. */

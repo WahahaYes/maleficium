@@ -2118,35 +2118,15 @@ name = "maleficium"
 version = "0.5.0"
 dependencies = [
  "anyhow",
- "maleficium-core",
- "maleficium-events",
  "mfw-cli",
+ "mfw-papers",
  "mfw-project",
+ "mfw-service",
  "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-fs",
- "typed-path",
-]
-
-[[package]]
-name = "maleficium-core"
-version = "0.5.0"
-dependencies = [
- "dom_query",
- "dunce",
- "hayro",
- "maleficium-events",
- "mfw-papers",
- "mfw-project",
- "mfw-structure",
- "regex",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "ts-rs",
- "typed-path",
 ]
 
 [[package]]
@@ -2195,10 +2175,10 @@ version = "0.5.0"
 dependencies = [
  "anyhow",
  "dirs",
- "maleficium-core",
  "maleficium-events",
  "mfw-papers",
  "mfw-project",
+ "mfw-service",
  "rmcp",
  "serde_json",
  "tokio",
@@ -2239,6 +2219,25 @@ dependencies = [
  "ts-rs",
  "typed-path",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "mfw-service"
+version = "0.5.0"
+dependencies = [
+ "dom_query",
+ "dunce",
+ "hayro",
+ "maleficium-events",
+ "mfw-papers",
+ "mfw-project",
+ "mfw-structure",
+ "regex",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "typed-path",
 ]
 
 [[package]]

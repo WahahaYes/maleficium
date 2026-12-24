@@ -1,7 +1,7 @@
 // templates.ts — project templates over the operation contract, and the
 // gallery's groups.
 
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import type { Created, TemplateInfo, TemplateList } from './generated/api';
 
 export type { Created, TemplateInfo, TemplateList };

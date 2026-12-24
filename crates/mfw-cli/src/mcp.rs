@@ -7,9 +7,9 @@
 
 use std::sync::Arc;
 
-use maleficium_core::api::{self, Request, RequestKind};
-use maleficium_core::{Core, eventlog};
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope};
+use mfw_service::api::{EventAppendParams, Request, RequestKind};
+use mfw_service::{Attached, ClientKind, Service};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -549,7 +549,7 @@ fn describe(mut args: JsonObject) -> Result<Value, String> {
 }
 
 /// Runs one action: its operation with `args`, less `action`, as the params.
-fn run(cx: &Core, group: &Group, mut args: JsonObject) -> Result<Value, String> {
+fn run(client: &Attached, group: &Group, mut args: JsonObject) -> Result<Value, String> {
     let name = take(&mut args, "action")?.ok_or_else(|| {
         format!(
             "{} needs `action`, one of {}",
@@ -560,7 +560,7 @@ fn run(cx: &Core, group: &Group, mut args: JsonObject) -> Result<Value, String> 
     let action = group.action(&name)?;
     let request: Request = serde_json::from_value(json!({"op": action.op, "params": args}))
         .map_err(|e| format!("{e}; call {} as {}", group.tool, action.signature()))?;
-    let response = api::dispatch(cx, Actor::Agent, request)?;
+    let response = client.call(request)?;
     let mut response =
         serde_json::to_value(response).map_err(|e| format!("the result is not JSON: {e}"))?;
     // MCP's structured content is an object.
@@ -597,25 +597,31 @@ fn logged(tool: &str, action: Option<&str>, outcome: &Result<Value, String>) -> 
 }
 
 /// Runs a call of `tool` and logs it.
-fn call(cx: &Core, tool: &str, group: Option<&Group>, args: JsonObject) -> Result<Value, String> {
+fn call(
+    client: &Attached,
+    tool: &str,
+    group: Option<&Group>,
+    args: JsonObject,
+) -> Result<Value, String> {
     let named = args.get("action").and_then(Value::as_str);
     let action = group
         .zip(named)
         .and_then(|(group, name)| group.action(name).ok())
         .map(|action| action.name);
     let outcome = match group {
-        Some(group) => run(cx, group, args),
+        Some(group) => run(client, group, args),
         None => describe(args),
     };
-    if let Err(e) = eventlog::append(cx, &[logged(tool, action, &outcome)]) {
+    let events = vec![logged(tool, action, &outcome)];
+    if let Err(e) = client.call(Request::EventAppend(EventAppendParams { events })) {
         eprintln!("{tool} call not logged: {e}");
     }
     outcome
 }
 
-/// The tools over one core, for one client.
+/// The tools over one service, for one client.
 struct Server {
-    cx: Core,
+    client: Attached,
 }
 
 impl ServerHandler for Server {
@@ -643,9 +649,9 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(format!("no tool {name}"), None));
         }
         let args = request.arguments.unwrap_or_default();
-        let cx = self.cx.clone();
+        let client = self.client.clone();
         // A call blocks: a poll waits for its job.
-        let outcome = tokio::task::spawn_blocking(move || call(&cx, &name, group, args))
+        let outcome = tokio::task::spawn_blocking(move || call(&client, &name, group, args))
             .await
             .unwrap_or_else(|e| Err(format!("the call did not finish: {e}")));
         Ok(match outcome {
@@ -656,22 +662,23 @@ impl ServerHandler for Server {
     }
 }
 
-/// Serves `cx` to the client at the other end of `stream` until it hangs up.
-pub async fn serve<S>(stream: S, cx: Core) -> anyhow::Result<()>
+/// Serves `service` to the agent at the other end of `stream` until it hangs up.
+pub async fn serve<S>(stream: S, service: &Service) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    Server { cx }.serve(stream).await?.waiting().await?;
+    let client = service.attach(ClientKind::Agent);
+    Server { client }.serve(stream).await?.waiting().await?;
     Ok(())
 }
 
-/// Serves `cx` over the process's stdin and stdout, then stops its jobs.
-pub fn serve_stdio(cx: Core) -> anyhow::Result<()> {
+/// Serves `service` over the process's stdin and stdout, then stops its jobs.
+pub fn serve_stdio(service: &Service) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     let stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
-    let served = runtime.block_on(serve(stdio, cx.clone()));
-    maleficium_core::compile::shutdown(&cx);
+    let served = runtime.block_on(serve(stdio, service));
+    service.shutdown();
     served
 }

@@ -85,9 +85,9 @@ python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 
 - Every run: `lint` (every prek hook), `rust` (fmt, clippy, `make test-rust`, clippy for Windows), `native` (`make test-native`'s steps on Windows and macOS) and `web` (vitest). None but `lint` needs WebKit or the engine; `make test-rust` and `make test-native` run the same tests locally. `make test-rust` starts with `make crate-graph`: `scripts/crate-graph.sh` holds a row per crate with what it may depend on, and a new crate needs one.
 - `engine` (`engine.yml`) finds the engine key's binaries and dumps on the `engine` release, or builds them on every OS; `lint`, the app legs, e2e and the papers job fetch them with `scripts/fetch-engine.sh` and never build the engine. A run that builds it packages on every OS and runs e2e and the papers job.
-- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
+- Each release target builds on its own OS: `package.sh`, then `package-smoke.py`; the Linux leg also clippies the app crate and runs its tests (`cargo test -p maleficium`), which `make test-rust` leaves out. Only toolchain setup differs between them. Each uploads its packages and a screenshot of the smoke launch.
 - An e2e job runs `scripts/ci-e2e.sh` on Linux: the export command, end to end.
-- The papers job runs `make test-papers` when `embed-runtime/`, mfw-papers, core, the CLI, the fixtures, the examples or the papers' drivers change.
+- The papers job runs `make test-papers` when `embed-runtime/`, mfw-papers, mfw-service, the CLI, the fixtures, the examples or the papers' drivers change.
 - A final `ci` job passes only if every job the change needed passed.
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a `vX.Y.Z` tag is pushed. It checks that the tag is on `main` and that the manifests and `CHANGELOG.md` are at X.Y.Z, runs `build.yml` on the tagged commit, and publishes the GitHub release with every package attached and the CHANGELOG section as its notes. A failed run can be rerun from the Actions tab.

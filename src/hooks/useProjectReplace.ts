@@ -39,7 +39,7 @@ export function useProjectReplace({ mainFile }: { mainFile: string | null }) {
     [projectId, mainFile],
   );
   // Open buffers take their new text in place (undoable in the editor too);
-  // closed files are written by the core. One history batch covers both.
+  // closed files are written by the service. One history batch covers both.
   const runApply = useCallback(
     async (token: string) => {
       if (!projectId || !root) throw new Error('no project open');

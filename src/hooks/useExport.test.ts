@@ -15,15 +15,15 @@ import { transport } from '../lib/event-transport';
 import { setProviders, type FsProvider } from '../lib/fs-provider';
 import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generated/api';
 
-/** What is on the disk the core writes to. */
+/** What is on the disk the service writes to. */
 let taken: Set<string>;
-/** Each export the core took: its destination. */
+/** Each export the service took: its destination. */
 let written: string[];
 /** The questions the app asked. */
 let asked: string[];
 
-/** The core: refuses a taken destination unless told to overwrite. */
-function core(channel: { current?: Channel<SessionEvent> }) {
+/** The service: refuses a taken destination unless told to overwrite. */
+function service(channel: { current?: Channel<SessionEvent> }) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === 'subscribe') {
       channel.current = (args as { channel: Channel<SessionEvent> }).channel;
@@ -32,7 +32,7 @@ function core(channel: { current?: Channel<SessionEvent> }) {
     const { op, params } = (args as { req: Request }).req;
     if (op !== 'exportPdf' && op !== 'exportBundle') throw new Error(op);
     const { dest, overwrite } = params;
-    // Tauri rejects with the core's error as a plain string.
+    // Tauri rejects with the service's error as a plain string.
     if (taken.has(dest) && !overwrite) throw `${dest} already exists: ${PASS_OVERWRITE}`;
     written.push(dest);
     if (op !== 'exportBundle') return { op, result: { path: dest, bytes: 1, files: [] } };
@@ -87,7 +87,7 @@ beforeEach(() => {
   taken = new Set();
   written = [];
   asked = [];
-  core(channel);
+  service(channel);
 });
 
 it('asks once before it replaces what the save dialog did not ask about', async () => {

@@ -2,8 +2,8 @@
 //
 // One run at a time: `phaseRef` gates reentrancy and leads `compilePhase` by
 // a tick, so a second trigger is rejected before React re-renders. Dirty
-// buffers are persisted before the engine reads the tree. Each run is a core
-// compile job, followed on the session's events and cancelled by id.
+// buffers are persisted before the engine reads the tree. Each run is a
+// compile job of the service, followed on the session's events and cancelled by id.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -91,7 +91,7 @@ export function useCompile(deps: UseCompileDeps) {
     return () => window.removeEventListener('beforeunload', h);
   }, []);
   /**
-   * The run's problems onto the bus, root-relative to its root: the core's
+   * The run's problems onto the bus, root-relative to its root: the service's
    * diagnostics (engine errors plus TeX's warnings, as agents see them over
    * MCP).
    */

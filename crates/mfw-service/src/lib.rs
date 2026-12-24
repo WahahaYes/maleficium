@@ -1,59 +1,82 @@
-//! Shared core behind every adapter (desktop commands, MCP server): sessions
-//! over [`mfw_project`] and [`mfw_papers`], and compile and export jobs. No
-//! Tauri dependency.
+//! The service behind every client (the window, MCP, the command line): a
+//! session over [`mfw_project`] and [`mfw_papers`], and its compile and export
+//! jobs. No Tauri dependency.
 
 pub mod api;
-pub mod article_shelf;
 pub mod compile;
-pub mod document;
-pub mod eventlog;
+mod document;
+mod eventlog;
 pub mod session;
 
 pub use compile::{CompileOutcome, JobStatus};
 
-/// What a [`Core`] is built from.
+/// What a [`Service`] is built from.
 #[derive(Debug, Clone)]
-pub struct CoreConfig {
+pub struct ServiceConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
     pub mode: session::SessionMode,
 }
 
-/// Session state one adapter owns: granted roots, compile jobs, live
+/// The state of one session: granted roots, compile jobs, live
 /// indexes, and held replace plans. Clones share the same state, so a
 /// worker thread can carry one. Each test builds its own.
 #[derive(Clone)]
-pub struct Core(Arc<State>);
+pub struct Service(Arc<State>);
 
-/// Tests' core: scratch dirs, the engine from the environment.
 #[cfg(any(test, feature = "test-support"))]
-impl Default for Core {
-    fn default() -> Self {
-        Self::new(CoreConfig {
+impl ServiceConfig {
+    /// A test's: scratch dirs, and the fake engine, whose runs the
+    /// `fake-engine.jsonl` beside a main file scripts.
+    pub fn scratch() -> Self {
+        Self {
             dirs: Dirs::scratch(),
-            engine: EngineCfg::from_env(),
+            engine: mfw_project::testing::fake_engine_cfg(),
             mode: session::SessionMode::Private,
-        })
+        }
     }
 }
 
-#[cfg(test)]
-impl Core {
-    /// A test's core on its own `dirs`, whose engine is the fake: the
-    /// `fake-engine.jsonl` beside a main file scripts its runs.
-    pub(crate) fn on_fake_engine(dirs: Dirs) -> Self {
-        Self::new(CoreConfig {
-            dirs,
-            engine: mfw_project::testing::fake_engine_cfg(),
-            mode: session::SessionMode::Private,
-        })
+/// What a client is.
+#[derive(Debug, Clone, Copy)]
+pub enum ClientKind {
+    /// The app's window.
+    Window,
+    /// An agent over MCP.
+    Agent,
+    /// The command line.
+    Cli,
+}
+
+/// One client of a [`Service`]: it calls the operations as the [`Actor`] its
+/// kind stands for, except that `EventAppend` keeps the actor its events name.
+/// Clones are the same client.
+#[derive(Clone)]
+pub struct Attached {
+    service: Service,
+    kind: ClientKind,
+    /// The key of its events' channel.
+    id: u64,
+}
+
+impl Attached {
+    pub(crate) fn actor(&self) -> Actor {
+        match self.kind {
+            ClientKind::Window | ClientKind::Cli => Actor::User,
+            ClientKind::Agent => Actor::Agent,
+        }
+    }
+
+    /// Every later [`session::SessionEvent`], until the receiver is dropped or
+    /// this client subscribes again.
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
+        self.service.0.bus.subscribe(self.id)
     }
 }
 
 struct State {
-    config: CoreConfig,
+    config: ServiceConfig,
     roots: Roots,
-    articles: article_shelf::Shelf,
     jobs: compile::Jobs,
     bus: session::Bus,
     indexes: Indexes,
@@ -62,13 +85,15 @@ struct State {
     queues: Queues,
     owns: OwnWrites,
     exit: proc::CancelToken,
+    /// How many clients attached.
+    clients: AtomicU64,
 }
 
-impl Core {
+impl Service {
     /// A session over `config`. Records the [`proc::Identity`] of this
     /// executable and the engine, and puts its check into the engine config,
     /// which every child spawn runs first.
-    pub fn new(mut config: CoreConfig) -> Self {
+    pub fn new(mut config: ServiceConfig) -> Self {
         let exe = std::env::current_exe().ok();
         let files: Vec<&Path> = exe
             .as_deref()
@@ -80,7 +105,6 @@ impl Core {
         Self(Arc::new(State {
             config,
             roots: Default::default(),
-            articles: Default::default(),
             jobs: Default::default(),
             bus: Default::default(),
             indexes: Default::default(),
@@ -89,7 +113,16 @@ impl Core {
             queues: Default::default(),
             owns: Default::default(),
             exit: Default::default(),
+            clients: Default::default(),
         }))
+    }
+    /// A new client of the session.
+    pub fn attach(&self, kind: ClientKind) -> Attached {
+        Attached {
+            service: self.clone(),
+            kind,
+            id: self.0.clients.fetch_add(1, Ordering::Relaxed),
+        }
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
@@ -108,24 +141,16 @@ impl Core {
     pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
         self.roots().project(id, self.dirs())
     }
-    pub(crate) fn articles(&self) -> &article_shelf::Shelf {
-        &self.0.articles
-    }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
     }
-    /// Fired once on exit ([`compile::shutdown`]): stops the children of
+    /// Fired once on exit ([`Service::shutdown`]): stops the children of
     /// work outside jobs (the in-app article, the document structure).
     pub(crate) fn exit_token(&self) -> &proc::CancelToken {
         &self.0.exit
     }
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.0.bus
-    }
-    /// Every later [`session::SessionEvent`] for subscriber `key`, until the
-    /// receiver is dropped or `key` subscribes again.
-    pub fn subscribe(&self, key: &str) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.0.bus.subscribe(key)
     }
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
@@ -140,33 +165,19 @@ impl Core {
         &self.0.queues
     }
     /// What the session itself wrote, for its watchers to leave out.
-    pub fn owns(&self) -> &OwnWrites {
+    pub(crate) fn owns(&self) -> &OwnWrites {
         &self.0.owns
     }
 }
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;
 use mfw_project::fs::{Project, Roots};
 use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;
 use mfw_project::watch::{OwnWrites, Queues, Watchers};
 use mfw_project::{Dirs, proc};
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_test_core_keeps_its_dirs_in_the_test_scratch() {
-        let dirs = Core::default().dirs().clone();
-        assert_eq!(dirs, Dirs::scratch());
-        assert!(
-            dirs.data()
-                .starts_with(mfw_project::guard::resolved(&std::env::temp_dir()))
-        );
-        assert_ne!(dirs.data(), dirs.cache());
-    }
-}

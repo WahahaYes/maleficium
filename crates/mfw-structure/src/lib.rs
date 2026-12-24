@@ -5,9 +5,8 @@
 //! index of every file's text and symbols, with search, replace,
 //! go-to-definition and the input graph over it.
 //!
-//! The one implementation behind every surface: the desktop app calls it
-//! over a Tauri command, the MCP tools call it through `core::structure`,
-//! and a web client compiles it to wasm32. Pure by contract: text in,
+//! The one implementation behind every surface: the window and the MCP tools
+//! call it through the service, and a web client compiles it to wasm32. Pure by contract: text in,
 //! records out. No fs, no process, no Tauri: reading a project's files
 //! lives with the caller.
 

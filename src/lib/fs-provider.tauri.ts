@@ -1,6 +1,6 @@
 // fs-provider.tauri.ts — desktop implementation of the filesystem seam.
 //
-// Project files go to the core file service (one confinement implementation
+// Project files go to the service (one confinement implementation
 // for every adapter); only paths outside any granted root (app data, temp,
 // dialog destinations) reach plugin-fs.
 
@@ -17,10 +17,10 @@ import {
 } from '@tauri-apps/plugin-fs';
 import { lookupProjectRoot } from './fs-provider';
 import type { DialogProvider, DirEntry, FileStat, FsProvider } from './fs-provider';
-import { blob, request } from './core-request.tauri';
+import { blob, request } from './service.tauri';
 import { dialogStart } from './paths';
 
-function fromCoreStat(s: { size: number; isFile: boolean; isDir: boolean }): FileStat {
+function fromServiceStat(s: { size: number; isFile: boolean; isDir: boolean }): FileStat {
   return { size: s.size, isDirectory: s.isDir, isFile: s.isFile };
 }
 
@@ -95,7 +95,7 @@ export const desktopFs: FsProvider = {
       }
     }
     const s = await request('fileStat', { rootId: p.rootId, rel: p.rel });
-    return s ? fromCoreStat(s) : null;
+    return s ? fromServiceStat(s) : null;
   },
 };
 

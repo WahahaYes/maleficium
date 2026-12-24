@@ -2,7 +2,7 @@
 //!
 //! `FAKE_ENGINE_SCRIPT` names a file of JSON lines, each one entry
 //! `{"<subcommand>": [step, …]}`; unset, it is `fake-engine.jsonl` in the
-//! working directory if present, for runs the core spawns in a project.
+//! working directory if present, for runs the service spawns in a project.
 //! The n-th run of a subcommand plays its n-th entry (the last one
 //! repeats); a count per subcommand is kept beside the script.
 //! Each run first appends `{argv, cwd, env}` (the `MALEFICIUM_*` and

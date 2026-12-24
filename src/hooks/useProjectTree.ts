@@ -2,7 +2,7 @@
 //
 // Opening is grant-first: the backend validates and registers the root
 // before the tree is touched, so an unreachable root fails first. Reads go
-// through the core file service; the core watcher tracks the tree while it
+// through the service, whose watcher tracks the tree while it
 // is open, feeding the index and queueing external changes this effect
 // drains.
 
@@ -83,10 +83,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     [setTree],
   );
 
-  // Watcher: the core thread feeds the index and filters our own writes,
+  // Watcher: the service's thread feeds the index and filters our own writes,
   // so each poll batch is someone else's change. The tree refreshes, open
   // buffers re-check their files, and on-disk deletes mark the buffer.
-  // Stopping ends the poll and the core watch alongside it.
+  // Stopping ends the poll and the service's watch alongside it.
   useEffect(() => {
     if (!root || !projectId) return;
     let unwatch: (() => void) | null = null;
@@ -154,7 +154,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   async function openRoot(r: string, opts?: { compile?: boolean; main?: string }) {
     // The backend grant comes first: validation fails closed on invalid
     // roots (empty/NUL/relative/missing/non-dir), and the grant binds the
-    // root for the core file service. A failed grant leaves the current
+    // root for the service. A failed grant leaves the current
     // project untouched.
     const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
@@ -300,8 +300,8 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     void (async () => {
       const recents = getRecentProjects();
       const target = await launchTarget(recents, async (r) => {
-        // Grant first: the validation stat resolves through the core file
-        // service once the grant binds the root. Moved, deleted, or no
+        // Grant first: the validation stat resolves through the service
+        // once the grant binds the root. Moved, deleted, or no
         // longer grantable roots are stale.
         const grant = await openProjectRoot(r);
         if (!grant.ok || !grant.path) return null;

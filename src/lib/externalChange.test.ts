@@ -55,15 +55,15 @@ describe('disk tracking', () => {
   });
 });
 
-describe('core save', () => {
-  it('refuses to save over an unresolved disk change without calling core', async () => {
+describe('saving through the service', () => {
+  it('refuses to save over an unresolved disk change without calling the service', async () => {
     holdWrites('/p/a.tex', true);
     expect(writesHeld('/p/a.tex')).toBe(true);
     await expect(saveTex('/p/a.tex', 'mine')).rejects.toThrow(/changed on disk/);
     expect(invoke).not.toHaveBeenCalled();
     holdWrites('/p/a.tex', false);
     await saveTex('/p/a.tex', 'mine');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileSave',
         params: { rootId: 'proj1', rel: 'a.tex', text: 'mine', base: null },
@@ -73,7 +73,7 @@ describe('core save', () => {
 
   it('carries the synced base for the conflict check and returns the outcome', async () => {
     const outcome = await saveTex('/p/b.tex', 'mine', 'synced');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileSave',
         params: { rootId: 'proj1', rel: 'b.tex', text: 'mine', base: 'synced' },
@@ -82,7 +82,7 @@ describe('core save', () => {
     expect(outcome).toMatchObject({ stored: true, rev: 'r1' });
   });
 
-  it('surfaces a core conflict refusal', async () => {
+  it('surfaces a conflict refusal', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('changed on disk: reload or keep your edits first');
     await expect(saveTex('/p/c.tex', 'mine', 'synced')).rejects.toThrow(/changed on disk/);
   });

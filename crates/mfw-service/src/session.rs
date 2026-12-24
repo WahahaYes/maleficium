@@ -1,7 +1,7 @@
 //! The session: what it is, the projects it has open, and the events the
-//! core pushes to its subscribers as they happen.
+//! service pushes to its subscribers as they happen.
 
-use crate::Core;
+use crate::Service;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
 use mfw_structure::CompileLine;
@@ -16,10 +16,8 @@ use typed_path::Utf8UnixPathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionMode {
-    /// The app's, with its window open.
+    /// The app's.
     Window,
-    /// The app's, with no window.
-    Background,
     /// One process's own: nothing else can join it.
     Private,
 }
@@ -46,7 +44,7 @@ pub struct SessionInfo {
     pub projects: Vec<ProjectInfo>,
 }
 
-fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
+fn project(cx: &Service, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
     Ok(ProjectInfo {
         path: path.to_string_lossy().into_owned(),
         main: mfw_project::mainfile::main_rel(&cx.project(&root_id)?),
@@ -55,13 +53,13 @@ fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<Project
 }
 
 /// Register the folder at `path` as a session root.
-pub fn open_project(cx: &Core, path: &str) -> Result<ProjectInfo, String> {
+pub(crate) fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
     let (canon, root_id) = cx.roots().grant_project(path)?;
     project(cx, root_id, &canon)
 }
 
 /// This session, and every project open in it.
-pub fn info(cx: &Core) -> Result<SessionInfo, String> {
+pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     Ok(SessionInfo {
         pid: std::process::id(),
         mode: cx.mode(),
@@ -108,13 +106,13 @@ pub enum JobUpdate {
     Done(JobOutcome),
 }
 
-/// The subscribers' channels by subscriber; one whose receiver is gone is
+/// The subscribed clients' channels by client; one whose receiver is gone is
 /// dropped at the next publish.
 #[derive(Default)]
-pub(crate) struct Bus(Mutex<HashMap<String, Sender<SessionEvent>>>);
+pub(crate) struct Bus(Mutex<HashMap<u64, Sender<SessionEvent>>>);
 
 impl Bus {
-    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<String, Sender<SessionEvent>>> {
+    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -122,10 +120,10 @@ impl Bus {
         self.senders().retain(|_, s| s.send(event.clone()).is_ok());
     }
 
-    /// A channel for subscriber `key`; its earlier channel, if any, ends.
-    pub(crate) fn subscribe(&self, key: &str) -> Receiver<SessionEvent> {
+    /// A channel for `client`; its earlier channel, if any, ends.
+    pub(crate) fn subscribe(&self, client: u64) -> Receiver<SessionEvent> {
         let (tx, rx) = channel();
-        self.senders().insert(key.to_string(), tx);
+        self.senders().insert(client, tx);
         rx
     }
 }
@@ -133,10 +131,11 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ClientKind, ServiceConfig};
 
     #[test]
     fn the_session_lists_its_open_projects_with_their_main_files() {
-        let cx = &Core::default();
+        let cx = &Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir("session-info");
         let _ = std::fs::remove_dir_all(&dir);
         for name in ["empty", "paper"] {
@@ -155,12 +154,11 @@ mod tests {
 
     #[test]
     fn a_subscriber_that_subscribes_again_ends_its_earlier_channel() {
-        let bus = Bus::default();
-        let old = bus.subscribe("main");
-        let other = bus.subscribe("other");
-        let new = bus.subscribe("main");
+        let cx = Service::new(ServiceConfig::scratch());
+        let (window, other) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
+        let (old, _others) = (window.subscribe(), other.subscribe());
+        let _new = window.subscribe();
         assert!(old.recv().is_err(), "the old channel ends");
-        drop((new, other));
-        assert_eq!(bus.senders().len(), 2);
+        assert_eq!(cx.bus().senders().len(), 2);
     }
 }

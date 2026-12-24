@@ -60,7 +60,7 @@ class Kept extends Error {}
 
 /**
  * Export to `dest`. What is there is replaced once the user has said so: in
- * the save dialog (`asked`), or here when the core finds it there. Rejects
+ * the save dialog (`asked`), or here when the service finds it there. Rejects
  * with `Kept` when they do not.
  */
 async function writeTo<T>(

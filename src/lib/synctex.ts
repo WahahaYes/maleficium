@@ -1,4 +1,4 @@
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 import { relUnder } from './paths';
 
 /**

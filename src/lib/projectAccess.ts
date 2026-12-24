@@ -1,13 +1,13 @@
 import { bindProjectRoot } from './fs-provider';
-import { request } from './core-request.tauri';
+import { request } from './service.tauri';
 
 /**
  * Open a project.
  *
  * Asks the backend to validate `root` (absolute, resolvable, a directory)
  * and register it as a session root, then binds it for the desktop file
- * seam so project paths resolve to the core file service. No Tauri fs-scope
- * grant is minted: core owns every project path, including the watcher.
+ * seam so project paths resolve to the service. No Tauri fs-scope
+ * grant is minted: the service owns every project path, including the watcher.
  *
  * Failure contract: `{ok:false}` with a message, never a throw.
  */
