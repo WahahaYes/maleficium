@@ -3,7 +3,6 @@
 //! Tauri dependency.
 
 pub mod api;
-pub mod article_shelf;
 pub mod compile;
 pub mod document;
 pub mod eventlog;
@@ -53,7 +52,6 @@ impl Core {
 struct State {
     config: CoreConfig,
     roots: Roots,
-    articles: article_shelf::Shelf,
     jobs: compile::Jobs,
     bus: session::Bus,
     indexes: Indexes,
@@ -80,7 +78,6 @@ impl Core {
         Self(Arc::new(State {
             config,
             roots: Default::default(),
-            articles: Default::default(),
             jobs: Default::default(),
             bus: Default::default(),
             indexes: Default::default(),
@@ -107,9 +104,6 @@ impl Core {
     /// The open project `id`.
     pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
         self.roots().project(id, self.dirs())
-    }
-    pub(crate) fn articles(&self) -> &article_shelf::Shelf {
-        &self.0.articles
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs

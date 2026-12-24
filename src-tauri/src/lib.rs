@@ -15,11 +15,13 @@ pub fn run() -> tauri::Result<()> {
             engine: mfw_project::engine::EngineCfg::from_env(),
             mode: mfw_service::session::SessionMode::Window,
         }))
+        .manage(article::Shelf::default())
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)
         .invoke_handler(tauri::generate_handler![
             commands::api::core_request,
             commands::api::blob,
-            commands::api::subscribe
+            commands::api::subscribe,
+            article::article_open
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

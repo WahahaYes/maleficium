@@ -10,7 +10,7 @@
 use crate::Core;
 
 use maleficium_events::{Actor, BusEvent};
-use mfw_papers::bundle::{self, BundleDest, BundleProfile, Export};
+use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
 use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
@@ -32,7 +32,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::article_shelf::ArticleServed;
 use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
@@ -396,7 +395,7 @@ operations! {
         ExportZip via export_zip(ExportZipParams) -> Exported,
         ExportBundle via export_bundle(ExportBundleParams, actor) -> JobStarted,
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
-        ArticleBuild via article_build(ArticleBuildParams) -> ArticleServed,
+        ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
         IndexOpen via index_open(IndexOpenParams) -> usize,
         IndexWatched via index_watched(IndexWatchedParams) -> (),
         IndexTouch via index_touch(IndexTouchParams) -> (),
@@ -495,10 +494,9 @@ fn export_preview(cx: &Core, p: ExportPreviewParams, actor: Actor) -> Result<Job
     crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
-/// The in-app article, shelved for the app's frame: its token and heading
-/// anchors. Nothing returned carries a path.
-fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, String> {
-    crate::article_shelf::serve(cx, &p.root_id, &p.main_rel)
+fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleView, String> {
+    let project = &cx.project(&p.root_id)?;
+    bundle::article_page(project, cx.engine(), &p.main_rel, cx.exit_token())
 }
 
 fn sync_forward(cx: &Core, p: SyncForwardParams) -> Result<ForwardHit, String> {
@@ -799,7 +797,7 @@ pub fn typescript() -> String {
         bundle::BundleWarning::decl(&cfg),
         bundle::BundleExported::decl(&cfg),
         bundle::ArticleAnchor::decl(&cfg),
-        ArticleServed::decl(&cfg),
+        ArticleView::decl(&cfg),
         WatchEvent::decl(&cfg),
         RotateReport::decl(&cfg),
     ];
@@ -950,16 +948,18 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_rejects_unknown_roots_like_the_commands_did() {
+    fn an_unknown_root_is_refused_without_naming_a_path() {
         let cx = &Core::default();
-        let err = dispatch(
-            cx,
-            Actor::User,
-            Request::IndexOpen(IndexOpenParams {
-                root_id: "nope".into(),
-            }),
-        )
-        .unwrap_err();
-        assert!(!err.is_empty());
+        for (op, params) in [
+            ("indexOpen", serde_json::json!({"rootId": "nope"})),
+            (
+                "articleBuild",
+                serde_json::json!({"rootId": "nope", "mainRel": "main.tex"}),
+            ),
+        ] {
+            let req = serde_json::json!({"op": op, "params": params});
+            let e = dispatch(cx, Actor::User, serde_json::from_value(req).unwrap()).unwrap_err();
+            assert!(!e.is_empty() && !e.contains('/'), "{op}: {e}");
+        }
     }
 }
