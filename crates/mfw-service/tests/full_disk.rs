@@ -2,7 +2,8 @@
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
-use maleficium_core::{Core, CoreConfig, EngineCfg, replace};
+use maleficium_core::{Core, CoreConfig, replace};
+use mfw_project::engine::EngineCfg;
 use mfw_project::{Dirs, fs, history};
 use mfw_structure::search::Query;
 use std::path::Path;

@@ -31,7 +31,7 @@ pub use diagnostics::{
 };
 pub use engine::{
     CompileLine, CompilePhase, CompileStream, FetchOutcome, LineSignal, MissingDependency,
-    MissingReason, line_signal, missing_dependency, offline_reading,
+    MissingReason, line_signal, missing_dependency, missing_package_text, offline_reading,
 };
 pub use files::{TEXT_EXTENSIONS, is_text_path};
 pub use index::{

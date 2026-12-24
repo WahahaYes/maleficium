@@ -12,7 +12,7 @@ pub fn run() -> tauri::Result<()> {
         // to them.
         .manage(maleficium_core::Core::new(maleficium_core::CoreConfig {
             dirs: mfw_cli::dirs::app(),
-            engine: maleficium_core::EngineCfg::from_env(),
+            engine: mfw_project::engine::EngineCfg::from_env(),
             mode: maleficium_core::session::SessionMode::Window,
         }))
         .register_uri_scheme_protocol(article::SCHEME, article::protocol)

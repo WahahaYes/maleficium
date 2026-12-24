@@ -3,6 +3,7 @@
 //! the project.
 
 use crate::Core;
+use mfw_project::outputs;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -104,10 +105,10 @@ pub fn export_pdf(
     overwrite: bool,
 ) -> Result<Exported, String> {
     let root = cx.roots().get(root_id)?;
-    let o = super::outputs_of(cx, root_id, main_rel)?;
+    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
-        return Err(super::outputs::no_pdf(main_rel));
+        return Err(outputs::no_pdf(main_rel));
     }
     let out = destination(&root, dest, Some(".pdf"))?;
     let pdf = dunce::canonicalize(&pdf).map_err(|e| format!("export failed: {e}"))?;
@@ -344,7 +345,7 @@ mod tests {
         let main = Utf8UnixPath::new("main.tex");
         let pdf = |overwrite| export_pdf(cx, &id, main, &out.to_string_lossy(), overwrite);
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
-        let o = super::super::outputs_of(cx, &id, main).unwrap();
+        let o = outputs::outputs_of(&cx.project(&id).unwrap(), main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
         assert_eq!(pdf(false).unwrap().bytes, 13);

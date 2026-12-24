@@ -18,12 +18,13 @@
 //! `target/debug/` or the one in `src-tauri/binaries/`), so it passes the dev
 //! tree's `src-tauri/resources/dumps` as `--dumps`. A release build never does.
 
+use crate::Core;
 use crate::compile::JobStatus;
-use crate::{Core, EngineCfg};
+use mfw_project::engine::{self, EngineCfg};
 use mfw_project::proc::{self, CancelToken, ChildSpec, Ended, Stream};
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -97,7 +98,7 @@ fn convert_within(
         Ok(p) => p,
         Err(e) => return failed(e),
     };
-    let cache = crate::engine::cache_dir(cx.dirs());
+    let cache = engine::cache_dir(cx.dirs());
     if let Err(e) = std::fs::create_dir_all(&cache) {
         return failed(format!("engine cache unreachable: {e}"));
     }
@@ -144,7 +145,7 @@ fn spec(engine: &Path, main: &Path, work: &Path, cache: &Path, cfg: &EngineCfg) 
         "--binding-dir".into(),
         work.join(BINDINGS).into(),
         "-b".into(),
-        crate::engine::BUNDLE_URL.into(),
+        engine::BUNDLE_URL.into(),
         "--cache".into(),
         cache.into(),
         "-C".into(),
@@ -158,16 +159,6 @@ fn spec(engine: &Path, main: &Path, work: &Path, cache: &Path, cfg: &EngineCfg) 
     ];
     spec.precheck = cfg.precheck.clone();
     spec
-}
-
-/// The dev tree's dumps in a debug build, where the engine has no resource
-/// directory to find them in; `None` in a release build.
-pub(crate) fn dev_dumps() -> Option<PathBuf> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
-    dunce::canonicalize(tree.join("resources").join("dumps")).ok()
 }
 
 /// Read what a finished run left in `work`; `reason` is the engine's last
@@ -275,6 +266,7 @@ fn summary_list(log: &str, singular: &str, plural: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::time::Instant;
 
     #[test]
@@ -301,7 +293,7 @@ mod tests {
             after("--binding-dir"),
             Path::new("/w").join("bindings").as_os_str()
         );
-        assert_eq!(after("-b"), crate::engine::BUNDLE_URL);
+        assert_eq!(after("-b"), engine::BUNDLE_URL);
         assert_eq!(after("--cache"), "/c");
         assert_eq!(after("--dumps"), "/d");
         assert!(spec.args.iter().any(|a| a == "-C"));
@@ -321,18 +313,6 @@ mod tests {
             &EngineCfg::default(),
         );
         assert!(!bare.args.iter().any(|a| a == "--dumps"));
-    }
-
-    #[test]
-    fn a_debug_build_gets_the_dev_dumps_wherever_its_engine_sits() {
-        // The dev app's engine is the copy beside target/debug, not the one
-        // in src-tauri/binaries: the dumps must not depend on where it is.
-        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
-        if tree.join("resources").join("dumps").is_dir() {
-            let d = dev_dumps().expect("a debug build passes the dev dumps");
-            assert!(d.ends_with("resources/dumps") && d.is_dir());
-        }
-        assert_eq!(dev_dumps().is_none(), !cfg!(debug_assertions));
     }
 
     #[test]

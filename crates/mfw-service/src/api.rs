@@ -12,8 +12,10 @@ use crate::Core;
 use maleficium_events::{Actor, BundleProfile, BusEvent};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
+use mfw_project::outputs::OutputStamp;
+use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::watch::WatchEvent;
-use mfw_project::{fs, history, live, watch};
+use mfw_project::{fs, history, live, outputs, synctex, watch};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -24,16 +26,14 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::article_shelf::ArticleServed;
 use crate::bundle::{BundleDest, Export};
-use crate::compile::{JobRecord, JobStarted};
+use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
 use crate::mainfile::{MainResolution, MainSource};
-use crate::outputs::{OutputInfo, OutputStamp};
 use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
-use crate::synctex::{ForwardHit, InverseHit};
 use crate::templates::{Created, TemplateInfo, TemplateList};
 
 /// A file moved to the trash.
@@ -443,15 +443,15 @@ fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<(), String> {
 }
 
 fn output_info(cx: &Core, p: OutputInfoParams) -> Result<OutputInfo, String> {
-    crate::output_info(cx, &p.root_id, &p.main_rel, p.log_tail)
+    crate::compile::output_info(cx, &p.root_id, &p.main_rel, p.log_tail)
 }
 
 fn output_pdf_bytes(cx: &Core, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
-    crate::output_pdf_bytes(cx, &p.root_id, &p.main_rel)
+    outputs::output_pdf_bytes(&cx.project(&p.root_id)?, &p.main_rel)
 }
 
 fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
-    crate::clean_outputs(cx, &p.root_id, &p.main_rel)
+    outputs::clean_outputs(&cx.project(&p.root_id)?, &p.main_rel)
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
@@ -495,11 +495,24 @@ fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleServed, Stri
 }
 
 fn sync_forward(cx: &Core, p: SyncForwardParams) -> Result<ForwardHit, String> {
-    crate::forward(cx, &p.root_id, &p.main_rel, &p.tex_rel, p.line)
+    synctex::forward(
+        &cx.project(&p.root_id)?,
+        cx.engine(),
+        &p.main_rel,
+        &p.tex_rel,
+        p.line,
+    )
 }
 
 fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
-    crate::inverse(cx, &p.root_id, &p.main_rel, p.page, p.x, p.y)
+    synctex::inverse(
+        &cx.project(&p.root_id)?,
+        cx.engine(),
+        &p.main_rel,
+        p.page,
+        p.x,
+        p.y,
+    )
 }
 
 fn outline(cx: &Core, p: OutlineParams) -> Result<OutlineDoc, String> {
@@ -712,7 +725,7 @@ pub fn typescript() -> String {
         Exported::decl(&cfg),
         OutputStamp::decl(&cfg),
         OutputInfo::decl(&cfg),
-        crate::outputs::LastCompile::decl(&cfg),
+        crate::compile::LastCompile::decl(&cfg),
         fs::FileEntry::decl(&cfg),
         FileStat::decl(&cfg),
         Trashed::decl(&cfg),

@@ -21,7 +21,8 @@ fn compiled(
     let root = dunce::canonicalize(&dir).unwrap();
     let id = format!("widgets-{name}");
     cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(cx, &id, Utf8UnixPath::new(main)).unwrap();
+    let o = mfw_project::outputs::outputs_of(&cx.project(&id).unwrap(), Utf8UnixPath::new(main))
+        .unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     let stem = o.main_file.strip_suffix(".tex").unwrap();

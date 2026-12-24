@@ -65,7 +65,7 @@ fn run_in(cx: &Core, tool: &str, value: Value) -> Result<Value, String> {
 fn project(name: &str, script: &str) -> (Core, String, std::path::PathBuf) {
     let cx = Core::new(maleficium_core::CoreConfig {
         dirs: mfw_project::Dirs::scratch(),
-        engine: maleficium_core::EngineCfg {
+        engine: mfw_project::engine::EngineCfg {
             exe: Some(mfw_project::testing::fake_engine()),
             ..Default::default()
         },

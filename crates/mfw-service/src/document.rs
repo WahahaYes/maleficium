@@ -595,7 +595,11 @@ mod tests {
                 .iter()
                 .all(|w| w.id.is_none() && w.folder.is_none())
         );
-        let o = crate::outputs::outputs_of(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let o = mfw_project::outputs::outputs_of(
+            &cx.project(&id).unwrap(),
+            Utf8UnixPath::new("main.tex"),
+        )
+        .unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF").unwrap();
         let sidecar = include_str!("../testdata/interactive/main.mfw");

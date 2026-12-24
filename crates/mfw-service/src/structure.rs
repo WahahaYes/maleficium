@@ -14,7 +14,7 @@ use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use mfw_project::{fs, live};
+use mfw_project::{engine, fs, live, outputs};
 use mfw_structure::graph::GraphEdge;
 use mfw_structure::graph::{Document, join_rel};
 use mfw_structure::{self as ms, ProjectIndex, Source};
@@ -403,7 +403,7 @@ pub fn precompile_checks(
     main_rel: &Utf8UnixPath,
 ) -> Result<Vec<ms::Finding>, String> {
     let main = main_of(cx, root_id, main_rel)?;
-    let bundle = super::engine::bundle_files(&super::engine::cache_dir(cx.dirs()));
+    let bundle = engine::bundle_files(&engine::cache_dir(cx.dirs()));
     live::with(&cx.project(root_id)?, cx.indexes(), |l| {
         let ix = &l.index;
         let doc = Document::walk(ix, main.as_str());
@@ -448,10 +448,11 @@ pub fn diagnostics(
     main_rel: &Utf8UnixPath,
     max: usize,
 ) -> Result<Diagnostics, String> {
-    let root = cx.roots().get(root_id)?;
-    let o = super::outputs_of(cx, root_id, main_rel)?;
-    let main = fs::rel_to(&root, &o.dir.join(&o.main_file))?;
-    if !super::log_file(&o.outdir, &o.main_file).is_file() {
+    let project = &cx.project(root_id)?;
+    let root = &project.root;
+    let o = outputs::outputs_of(project, main_rel)?;
+    let main = fs::rel_to(root, &o.dir.join(&o.main_file))?;
+    if !outputs::log_file(&o.outdir, &o.main_file).is_file() {
         return Ok(Diagnostics {
             source: "disk".into(),
             revision: String::new(),
@@ -462,14 +463,14 @@ pub fn diagnostics(
             compiled: false,
         });
     }
-    let log = super::engine_log(cx, root_id, main_rel)?;
-    let last = super::engine::last_attempt(&log);
-    let tex = super::tex_log(cx, root_id, main_rel)?;
+    let log = outputs::engine_log(project, main_rel)?;
+    let last = engine::last_attempt(&log);
+    let tex = outputs::tex_log(project, main_rel)?;
     let mut diagnostics = ms::diagnostics(last, &root.to_string_lossy(), &o.dir.to_string_lossy());
     diagnostics.extend(tex_log_warnings(cx, root_id, main_rel, &tex)?);
     if o.outdir.join(&o.pdf_name).is_file() {
         match crate::widgets::read(cx, root_id, main_rel) {
-            Ok(p) => diagnostics.extend(of_widgets(cx, root_id, &p, &root, &o, &main)),
+            Ok(p) => diagnostics.extend(of_widgets(cx, root_id, &p, root, &o, &main)),
             Err(message) => diagnostics.push(ms::Diagnostic {
                 path: Some(main.clone()),
                 line: 1,
@@ -500,7 +501,7 @@ fn of_widgets(
     root_id: &str,
     paper: &crate::widgets::Paper,
     root: &std::path::Path,
-    o: &super::MainOutputs,
+    o: &outputs::MainOutputs,
     main: &Utf8UnixPathBuf,
 ) -> Vec<ms::Diagnostic> {
     let at = |id: &str| {
@@ -584,7 +585,7 @@ fn tex_log_warnings(
 /// else from the cache (an empty log with nothing cached means the compile
 /// stopped before spawning; a drifted digest distrusts a clean run).
 fn missing_of(cx: &Core, log: &str) -> Option<ms::MissingDependency> {
-    use super::engine::{self, DigestCheck};
+    use mfw_project::engine::DigestCheck;
     let cache = engine::cache_dir(cx.dirs());
     let lines: Vec<&str> = log.lines().collect();
     let failed = lines.iter().any(|l| l.starts_with("error:"));
@@ -631,12 +632,12 @@ mod tests {
     /// The diagnostics of `paper/main.tex` after a compile that left
     /// `logs` (the engine's, then TeX's), or before any compile.
     fn diagnosed(cx: &Core, id: &str, logs: &[&str], max: usize) -> Diagnostics {
-        let o = super::super::outputs_of(cx, id, paper_main()).unwrap();
+        let o = outputs::outputs_of(&cx.project(id).unwrap(), paper_main()).unwrap();
         let _ = std::fs::remove_dir_all(&o.outdir);
         if !logs.is_empty() {
             std::fs::create_dir_all(&o.outdir).unwrap();
         }
-        let files = [super::super::log_file, super::super::tex_log_file];
+        let files = [outputs::log_file, outputs::tex_log_file];
         for (log, file) in logs.iter().zip(files) {
             std::fs::write(file(&o.outdir, &o.main_file), log).unwrap();
         }

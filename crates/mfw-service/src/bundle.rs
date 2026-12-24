@@ -22,6 +22,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
+use mfw_project::outputs;
 use mfw_project::proc::CancelToken;
 
 pub use maleficium_events::BundleProfile;
@@ -585,7 +586,7 @@ fn article_warnings(
         } else {
             out.push(BundleWarning {
                 kind: BundleWarningKind::Conversion,
-                message: super::compile::missing_package_text(&file),
+                message: mfw_structure::missing_package_text(&file),
             });
         }
     }
@@ -935,13 +936,13 @@ fn export_with(
     // The compiled paper and its pdf; reading them fails when the main file
     // was never compiled. Both are read under the outputs flock, so a compile
     // of the same main cannot write them mid-read.
-    let o = crate::outputs::outputs_of(cx, root_id, main_rel)?;
+    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
     let (compiled, pdf_bytes) = {
-        let _lock = crate::compile::lock_outputs(&o, cancel, &mut || {})?
+        let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(cx, root_id, main_rel)?;
-        let pdf_bytes = std::fs::read(o.outdir.join(&o.pdf_name))
-            .map_err(|_| crate::outputs::no_pdf(main_rel))?;
+        let pdf_bytes =
+            std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
     let (list, theme) = (compiled.list(), &compiled.theme);

@@ -3,11 +3,14 @@
 //! interactive papers, sessions or Tauri.
 
 pub mod dirs;
+pub mod engine;
 pub mod fs;
 pub mod guard;
 pub mod history;
 pub mod live;
+pub mod outputs;
 pub mod proc;
+pub mod synctex;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;
 #[cfg(any(test, feature = "test-support"))]

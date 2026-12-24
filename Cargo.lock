@@ -2121,6 +2121,7 @@ dependencies = [
  "maleficium-core",
  "maleficium-events",
  "mfw-cli",
+ "mfw-project",
  "serde",
  "tauri",
  "tauri-build",

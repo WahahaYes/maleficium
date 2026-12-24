@@ -96,7 +96,7 @@ fn project_on(name: &str, sidecar: &str, dirs: mfw_project::Dirs) -> Project {
     let root = dunce::canonicalize(&root_dir).unwrap();
     let id = format!("bundle-{name}");
     cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
-    let o = crate::outputs::outputs_of(&cx, &id, main_tex()).unwrap();
+    let o = mfw_project::outputs::outputs_of(&cx.project(&id).unwrap(), main_tex()).unwrap();
     let _ = std::fs::remove_dir_all(&o.outdir);
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join(&o.pdf_name), REAL_PDF).unwrap();
@@ -259,7 +259,7 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
                 t.replace(dir, &format!("../{dir}"))
             })
     };
-    let o = crate::outputs::outputs_of(&p.cx, &p.id, main).unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
     std::fs::write(o.outdir.join("main.pdf"), REAL_PDF).unwrap();
     std::fs::write(o.outdir.join("main.mfw"), up(&recorded())).unwrap();
@@ -433,8 +433,8 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
     link(&p, &p.root.join("widgets/demo"), "widgets/alias");
     write(&p, ".cache/w/index.html", b"<p>");
     link(&p, &p.root.join(".cache/w"), "widgets/kept");
-    let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
-    std::fs::write(crate::log_file(&o.outdir, &o.main_file), "").unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
+    std::fs::write(mfw_project::outputs::log_file(&o.outdir, &o.main_file), "").unwrap();
     let said = || {
         crate::structure::diagnostics(&p.cx, &p.id, main_tex(), 50)
             .unwrap()
@@ -1060,9 +1060,9 @@ fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
     let converter = UntilCancelled::default();
     let started = converter.started.clone();
     p.cx.set_converter(std::sync::Arc::new(converter));
-    let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
-    let lock = std::fs::File::create(crate::compile::lock_path(&o)).unwrap();
-    lock.lock().unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
+    let lock = mfw_project::outputs::lock(&o, &Default::default(), &mut || {});
+    let lock = lock.unwrap().unwrap();
     let waiting = start(bundle());
     cancel(&p.cx, &waiting.job).unwrap();
     assert_eq!(exported(&p, &waiting.job).status, JobStatus::Cancelled);
@@ -1240,7 +1240,7 @@ fn the_reader_is_the_article_and_the_pdf_a_download() {
     }
     // The conversion's scratch folder is gone, and nothing was written into
     // the project.
-    let o = crate::outputs::outputs_of(&p.cx, &p.id, main_tex()).unwrap();
+    let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
     assert!(
         !std::fs::read_dir(&o.outdir)
             .unwrap()
@@ -1438,7 +1438,7 @@ fn missing_bundle_files_and_shell_escape_report_by_name() {
         .expect("a missing-file warning");
     assert_eq!(
         missing.message,
-        super::super::compile::missing_package_text("eolang.sty")
+        mfw_structure::missing_package_text("eolang.sty")
     );
     let shell = warnings
         .iter()

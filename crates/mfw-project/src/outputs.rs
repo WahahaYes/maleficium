@@ -1,0 +1,327 @@
+//! Engine outputs of one main file, addressed by session root and
+//! root-relative path. The outdir is derived here and never crosses the seam.
+
+use crate::Project;
+use crate::dirs::hash_root;
+use crate::proc::CancelToken;
+use typed_path::Utf8UnixPath;
+
+use std::path::{Path, PathBuf};
+
+use std::time::Duration;
+use ts_rs::TS;
+
+/// App-local compile-output home for one project root.
+pub fn out_dir_for(base: &Path, root: &str) -> PathBuf {
+    base.join("maleficium-out").join(hash_root(root))
+}
+
+/// Where the engine writes for one main file: it compiles inside the file's
+/// own directory, into an app-cache outdir keyed by that directory.
+#[derive(Clone, PartialEq)]
+pub struct MainOutputs {
+    pub dir: PathBuf,
+    pub main_file: String,
+    pub outdir: PathBuf,
+    pub pdf_name: String,
+}
+
+/// Derive the outputs of a canonical main-file path, under the cache dir.
+pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, String> {
+    let dir = main_canon
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .ok_or_else(|| "no parent directory".to_string())?
+        .to_path_buf();
+    let main_file = main_canon
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .ok_or_else(|| "no file name".to_string())?;
+    let stem = main_file.strip_suffix(".tex").unwrap_or(&main_file);
+    Ok(MainOutputs {
+        outdir: out_dir_for(cache, &dir.to_string_lossy()),
+        pdf_name: format!("{}.pdf", stem),
+        dir,
+        main_file,
+    })
+}
+
+/// Resolve a main file inside the root and derive where its outputs live.
+pub fn outputs_of(p: &Project, main_rel: &Utf8UnixPath) -> Result<MainOutputs, String> {
+    let main = crate::fs::resolve_in(p, main_rel.as_str())?;
+    if !main.is_file() {
+        return Err(format!("not a file: {}", main_rel));
+    }
+    main_outputs(p.dirs.cache(), &main)
+}
+
+/// Where one main file's engine log lives: the engine's console output
+/// (`error:`/`warning: file:line:` records plus the TeX transcript on
+/// failure), written by the compile paths.
+pub fn log_file(outdir: &Path, main_file: &str) -> PathBuf {
+    let stem = main_file.strip_suffix(".tex").unwrap_or(main_file);
+    outdir.join(format!("{}.engine.log", stem))
+}
+
+/// TeX's own transcript of the last pass (the engine runs with
+/// `--keep-logs`): the only record of warnings such as undefined references,
+/// which never reach the console of a successful compile.
+pub fn tex_log_file(outdir: &Path, main_file: &str) -> PathBuf {
+    let stem = main_file.strip_suffix(".tex").unwrap_or(main_file);
+    outdir.join(format!("{}.log", stem))
+}
+
+fn log_path(o: &MainOutputs) -> PathBuf {
+    log_file(&o.outdir, &o.main_file)
+}
+
+/// Keep a finished run's console output as the engine log. Best effort: a
+/// failed write only costs the log, never the compile result.
+pub fn write_engine_log(log: &Path, lines: &[String]) {
+    if let Err(e) = std::fs::write(log, lines.join("\n")) {
+        eprintln!("engine log not kept at {}: {e}", log.display());
+    }
+}
+
+/// TeX's transcript of the last compile, empty when it left none.
+pub fn tex_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
+    let o = outputs_of(p, main_rel)?;
+    Ok(std::fs::read_to_string(tex_log_file(&o.outdir, &o.main_file)).unwrap_or_default())
+}
+
+/// The full engine log of the last compile.
+pub fn engine_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
+    let o = outputs_of(p, main_rel)?;
+    std::fs::read_to_string(log_path(&o)).map_err(|e| format!("log unavailable: {}", e))
+}
+
+/// The last `max_lines` lines of the engine log.
+pub fn log_tail(p: &Project, main_rel: &Utf8UnixPath, max_lines: usize) -> Result<String, String> {
+    let text = engine_log(p, main_rel)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(max_lines.max(1));
+    Ok(lines[start..].join("\n"))
+}
+
+/// Where the main file's pdf is, and when and how large it was last
+/// written: whoever compiled it (this app, an agent over MCP) changes it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputStamp {
+    pub path: String,
+    pub mtime_ms: u64,
+    pub bytes: u64,
+}
+
+/// The pdf's stamp, or `None` when no compile has left one.
+pub fn output_stamp(p: &Project, main_rel: &Utf8UnixPath) -> Result<Option<OutputStamp>, String> {
+    let o = outputs_of(p, main_rel)?;
+    let pdf = o.outdir.join(&o.pdf_name);
+    let Ok(meta) = std::fs::metadata(&pdf) else {
+        return Ok(None);
+    };
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        // Saturates: u64 milliseconds last 584 million years.
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    Ok(Some(OutputStamp {
+        path: crate::fs::path_url(&pdf)?,
+        mtime_ms,
+        bytes: meta.len(),
+    }))
+}
+
+/// Why there is no pdf of `main_rel` to read.
+pub fn no_pdf(main_rel: &Utf8UnixPath) -> String {
+    format!("{main_rel} has no compiled pdf: compile it first")
+}
+
+/// The main file's compiled pdf, for a viewer; an error before any compile
+/// left one.
+pub fn output_pdf_bytes(p: &Project, main_rel: &Utf8UnixPath) -> Result<Vec<u8>, String> {
+    let o = outputs_of(p, main_rel)?;
+    std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| no_pdf(main_rel))
+}
+
+/// Removes a file an earlier compile left, if it is there.
+pub fn clear(file: &Path) {
+    if let Err(e) = std::fs::remove_file(file)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("cannot clear {}: {e}", file.display());
+    }
+}
+
+/// Where the outputs flock of one main lives: beside its outdir, so
+/// cleaning the outputs never removes it.
+fn lock_path(out: &MainOutputs) -> PathBuf {
+    out.outdir.with_extension(format!("{}.lock", out.main_file))
+}
+
+/// Takes the outputs flock of `out`, which serialises writes and reads of
+/// one main's outputs across processes; held until the file drops.
+/// `on_wait` runs once if another holder makes it wait; a fired `cancel`
+/// ends the wait with `Ok(None)`.
+pub fn lock(
+    out: &MainOutputs,
+    cancel: &CancelToken,
+    on_wait: &mut dyn FnMut(),
+) -> Result<Option<std::fs::File>, String> {
+    let path = lock_path(out);
+    let failed = |e: std::io::Error| format!("outputs lock {}: {e}", path.display());
+    let file = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)
+        })
+        .map_err(failed)?;
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if cancel.is_cancelled() {
+                    return Ok(None);
+                }
+                if !told {
+                    on_wait();
+                    told = true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(failed(e)),
+        }
+    }
+}
+
+/// Remove the build artifacts of this main file's outdir; sources are never
+/// there. Returns how many files went. A missing outdir is already clean.
+pub fn clean_outputs(p: &Project, main_rel: &Utf8UnixPath) -> Result<usize, String> {
+    let o = outputs_of(p, main_rel)?;
+    let entries = match std::fs::read_dir(&o.outdir) {
+        Ok(e) => e,
+        Err(_) => return Ok(0),
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_file())
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_scratch::project;
+
+    const FILES: &[(&str, &str)] = &[("main.tex", "x"), ("ch/a.tex", "y")];
+
+    fn path(rel: &str) -> &Utf8UnixPath {
+        Utf8UnixPath::new(rel)
+    }
+
+    fn main_tex() -> &'static Utf8UnixPath {
+        path("main.tex")
+    }
+
+    #[test]
+    fn outputs_live_in_the_app_cache_and_round_trip() {
+        let (p, root) = &project("outputs-rt", FILES);
+        assert_eq!(clean_outputs(p, main_tex()).unwrap(), 0);
+        assert!(engine_log(p, main_tex()).is_err());
+
+        let o = outputs_of(p, main_tex()).unwrap();
+        assert!(!o.outdir.starts_with(root));
+        std::fs::create_dir_all(o.outdir.join("keep")).unwrap();
+        std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
+        std::fs::write(log_path(&o), "a\nb\nc").unwrap();
+        assert_eq!(engine_log(p, main_tex()).unwrap(), "a\nb\nc");
+        assert_eq!(log_tail(p, main_tex(), 2).unwrap(), "b\nc");
+
+        assert_eq!(clean_outputs(p, main_tex()).unwrap(), 2);
+        assert!(root.join("main.tex").is_file());
+        let _ = std::fs::remove_dir_all(&o.outdir);
+    }
+
+    #[test]
+    fn outputs_refuse_paths_outside_the_root() {
+        let (p, _) = &project("outputs-esc", FILES);
+        let mut bads = crate::test_scratch::escapes();
+        bads.extend(["ch", "missing.tex", ""]);
+        for bad in bads {
+            assert!(clean_outputs(p, path(bad)).is_err(), "{}", bad);
+            assert!(engine_log(p, path(bad)).is_err(), "{}", bad);
+        }
+    }
+
+    #[test]
+    fn the_pdf_and_its_stamp_appear_with_the_first_compile_and_track_it() {
+        let (p, _dir) = &project("outputs-stamp", FILES);
+        assert_eq!(output_stamp(p, main_tex()).unwrap(), None);
+        assert_eq!(
+            output_pdf_bytes(p, main_tex()).unwrap_err(),
+            "main.tex has no compiled pdf: compile it first"
+        );
+        let o = outputs_of(p, main_tex()).unwrap();
+        std::fs::create_dir_all(&o.outdir).unwrap();
+        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1").unwrap();
+        assert_eq!(output_pdf_bytes(p, main_tex()).unwrap(), b"%PDF-1");
+        let a = output_stamp(p, main_tex()).unwrap().unwrap();
+        assert_eq!(a.bytes, 6);
+        let want = crate::fs::path_url(&o.outdir.join(&o.pdf_name)).unwrap();
+        assert_eq!(a.path, want);
+        std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.7").unwrap();
+        assert_ne!(output_stamp(p, main_tex()).unwrap().unwrap(), a);
+        assert!(output_stamp(p, path("../escape.tex")).is_err());
+        assert!(output_pdf_bytes(p, path("../escape.tex")).is_err());
+        let _ = std::fs::remove_dir_all(&o.outdir);
+    }
+
+    #[test]
+    fn out_dir_shards_tmp_per_root() {
+        let a = out_dir_for(Path::new("/tmp"), "/home/u/paper");
+        let b = out_dir_for(Path::new("/tmp"), "/home/u/other");
+        assert_ne!(a, b);
+        assert!(a.starts_with("/tmp/maleficium-out"));
+        assert!(!a.starts_with("/home/u/paper"));
+    }
+
+    #[test]
+    fn main_outputs_key_by_directory() {
+        let cache = Path::new("/c");
+        let o = main_outputs(cache, Path::new("/home/u/paper/sub/main.tex")).unwrap();
+        assert_eq!(o.dir, PathBuf::from("/home/u/paper/sub"));
+        assert_eq!(o.main_file, "main.tex");
+        assert_eq!(o.pdf_name, "main.pdf");
+        assert_eq!(o.outdir, out_dir_for(cache, "/home/u/paper/sub"));
+        assert!(main_outputs(cache, Path::new("main.tex")).is_err());
+    }
+
+    #[test]
+    fn a_second_lock_waits_for_the_first_or_its_cancel() {
+        let (p, _) = &project("outputs-lock", FILES);
+        let o = &outputs_of(p, main_tex()).unwrap();
+        let mut held = lock(o, &CancelToken::new(), &mut || panic!("nobody holds it")).unwrap();
+        let cancel = CancelToken::new();
+        let mut waits = 0;
+        let stopped = lock(o, &cancel, &mut || {
+            waits += 1;
+            cancel.cancel();
+        });
+        assert!(stopped.unwrap().is_none());
+        assert_eq!(waits, 1);
+        let next = lock(o, &CancelToken::new(), &mut || drop(held.take()));
+        assert!(next.unwrap().is_some());
+    }
+}

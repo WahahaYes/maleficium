@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use maleficium_core::session::SessionMode;
-use maleficium_core::{Core, CoreConfig, EngineCfg};
+use maleficium_core::{Core, CoreConfig};
+use mfw_project::engine::EngineCfg;
 
 pub mod dirs;
 mod export;

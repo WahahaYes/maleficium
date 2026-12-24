@@ -9,11 +9,11 @@ use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, B
 use maleficium_core::widgets::{
     self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
 };
-use maleficium_core::{
-    CompileOutcome, Core, CoreConfig, EngineCfg, compile, out_dir_for, outputs_of,
-};
+use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
 use mfw_project::Dirs;
 use mfw_project::dirs::env_path;
+use mfw_project::engine::EngineCfg;
+use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
 
 use hayro::hayro_syntax::Pdf;
@@ -120,7 +120,7 @@ fn path(rel: &str) -> &Utf8UnixPath {
 
 /// `rel`'s compile outputs, extension left off: `<outdir>/<stem>`.
 fn out(cx: &Core, id: &str, rel: &str) -> PathBuf {
-    let o = outputs_of(cx, id, path(rel)).unwrap();
+    let o = outputs_of(&cx.project(id).unwrap(), path(rel)).unwrap();
     o.outdir.join(o.main_file.trim_end_matches(".tex"))
 }
 
