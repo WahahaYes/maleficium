@@ -604,7 +604,8 @@
   \else
     \PackageError{maleficium-interactive}%
       {Reader style `\mfw@css' is not the path of a .css file}%
-      {Write folders with /, and no quotes, | or characters special to TeX.}%
+      {Write folders with /, and use no quotes and none of | \@backslashchar\space
+       \@charlb\space \@charrb\space \string## $ \@percentchar\space & \string^ \string~}%
   \fi}
 \newcommand{\mfw@write@paper}{%
   \mfw@open@sidecar
