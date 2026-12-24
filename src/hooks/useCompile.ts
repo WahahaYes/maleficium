@@ -186,7 +186,7 @@ export function useCompile(deps: UseCompileDeps) {
     // The backend compiles by session root: a target outside every granted
     // root fails here, never reaching the engine.
     const src = sourceFor(target, project ? [project] : []);
-    // The session names the file its own way (a link by its target).
+    // The session names a link by its target; the tree can compile the link.
     let mainRel = src?.mainRel;
     let r: CompileOutcome;
     // The window can go to another project while the engine works.

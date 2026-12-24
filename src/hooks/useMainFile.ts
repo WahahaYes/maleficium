@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { emit } from '../lib/events';
-import { resolveMainFileTauri, setMainFile, type MainFileResolution } from '../lib/mainFile.tauri';
+import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
+import { joinPath } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
@@ -18,8 +19,10 @@ export function useMainFile() {
     setMainCandidates([]);
   }, []);
 
-  /** Take the main file resolved for the project at `r`, unless another is open now. */
-  const take = useCallback((r: string, res: MainFileResolution) => {
+  const resolveMain = useCallback(async (r: string, rootId: string, opened: string | null) => {
+    const res = await resolveMainFileTauri(rootId, opened);
+    // A resolve for a root that is no longer open never touches the open
+    // project's main file.
     if (r !== workspace.get().project?.root) return null;
     setMainFileState(res.mainFile);
     setMainSource(res.source);
@@ -27,20 +30,10 @@ export function useMainFile() {
     return res.mainFile;
   }, []);
 
-  const resolveMain = useCallback(
-    async (r: string, rootId: string, opened: string | null) =>
-      take(r, await resolveMainFileTauri(rootId, opened)),
-    [take],
-  );
-
-  // The main file someone chose, in this window or not.
-  const root = useWorkspace((w) => w.project?.root ?? null);
-  const projectId = useWorkspace((w) => w.project?.rootId ?? null);
+  // The main file someone chose, in this window or not: it wins over any resolved.
+  const root = useWorkspace((w) => w.project?.root);
+  const projectId = useWorkspace((w) => w.project?.rootId);
   const chosen = useSession((s) => (projectId ? s.get(projectId)?.main : null));
-  useEffect(() => {
-    if (!root || !projectId || !chosen) return;
-    void resolveMainFileTauri(projectId, null).then((res) => take(root, res));
-  }, [root, projectId, chosen, take]);
 
   /** Choose `path` as the project's main file. */
   async function chooseMain(path: string) {
@@ -57,5 +50,9 @@ export function useMainFile() {
     });
   }
 
-  return { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain };
+  const shown =
+    root && chosen
+      ? { mainFile: joinPath(root, chosen), mainSource: 'config', mainCandidates: [] }
+      : { mainFile, mainSource, mainCandidates };
+  return { ...shown, clearMain, resolveMain, chooseMain };
 }
