@@ -91,7 +91,7 @@ path: string, line: number,
 /**
  * A change that removes the need, when one exists.
  */
-suggestion?: string, } | { "action": "precheck.panel-shown", target: string, count: number, via: PrecheckPanelVia, } | { "action": "precheck.panel-dismissed", dontShowAgain: boolean, } | { "action": "precheck.popup-setting", on: boolean, } | { "action": "compile.phase", phase: CompilePhase, detail?: string, } | { "action": "compile.fetch", file: string, outcome: FetchOutcome, } | { "action": "compile.missing", target: string, file: string | null, reason: MissingReason, } | { "action": "index.open", files: number, ms: number, } | { "action": "index.failed", root: string, error: string, } | { "action": "compile.engine-line", stream: CompileStream, } | { "action": "compile.finish", target: string, ok: boolean, ms: number, pdfUrl?: string, reason?: CompileFailure, } | { "action": "compile.problem", rootId: string | null, 
+suggestion?: string, } | { "action": "precheck.panel-shown", target: string, count: number, via: PrecheckPanelVia, } | { "action": "precheck.panel-dismissed", dontShowAgain: boolean, } | { "action": "precheck.popup-setting", on: boolean, } | { "action": "compile.phase", phase: CompilePhase, detail?: string, } | { "action": "compile.fetch", file: string, outcome: FetchOutcome, } | { "action": "compile.missing", target: string, file: string | null, reason: MissingReason, } | { "action": "index.failed", root: string, error: string, } | { "action": "compile.engine-line", stream: CompileStream, } | { "action": "compile.finish", target: string, ok: boolean, ms: number, pdfUrl?: string, reason?: CompileFailure, } | { "action": "compile.problem", rootId: string | null, 
 /**
  * Root-relative source path; `None` when `external`.
  */

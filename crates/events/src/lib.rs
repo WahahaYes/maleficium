@@ -329,10 +329,7 @@ pub enum AppEvent {
         file: Option<String>,
         reason: MissingReason,
     },
-    /// The project index was built: files listed and the time it took.
-    #[serde(rename = "index.open")]
-    IndexOpen { files: u32, ms: u64 },
-    /// The project index could not be built or updated.
+    /// The project index could not be updated.
     #[serde(rename = "index.failed")]
     IndexFailed { root: String, error: String },
     #[serde(rename = "compile.engine-line")]

@@ -61,7 +61,6 @@ export const DIAGNOSTIC_ACTIONS: ReadonlySet<AppEvent['action']> = new Set<AppEv
   'editor.render',
   'outline.parse',
   'tree.load',
-  'index.open',
   'log.open',
 ]);
 
