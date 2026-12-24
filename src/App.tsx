@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
-import LogStream, { type ProblemRef } from './components/LogStream';
-import { baseName, joinPath, relUnder } from './lib/paths';
+import { baseName, relUnder } from './lib/paths';
 import { type EditorViewportHandle } from './components/EditorViewport';
 import EditorPane from './components/EditorPane';
 import PreviewPane from './components/PreviewPane';
@@ -15,7 +14,7 @@ import type { AppearancePrefs } from './lib/appearance';
 import StatusBar from './components/StatusBar';
 import { useExternalChanges } from './hooks/useExternalChanges';
 import { useAddInteractivePackage } from './hooks/useAddInteractivePackage';
-import { listDir1Level, loadTex, TreeEntry } from './lib/files';
+import { listDir1Level, TreeEntry } from './lib/files';
 import {
   activeBuffer,
   activeText,
@@ -130,8 +129,6 @@ export default function App({
     return (root ? relUnder(root, abs) : null) ?? abs;
   };
 
-  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision });
-
   /** One tree level on expand; an unreadable folder says so and lists empty. */
   async function expandDir(dir: string): Promise<TreeEntry[]> {
     try {
@@ -148,19 +145,7 @@ export default function App({
     }
   }
 
-  /** Jump to a root-relative problem location inside a granted root. */
-  function handleProblemJump(t: ProblemRef) {
-    if (root && t.rootId === projectId) handleJump(joinPath(root, t.path), t.line);
-  }
-
-  function handleJump(absPath: string, line: number) {
-    loadTex(absPath).then((content) => {
-      workspace.openBuffer(absPath, content);
-      setCurrentLine(line);
-    });
-  }
-
-  const { logCollapsed, setLogCollapsed, layout } = shell;
+  const { logCollapsed, setLogCollapsed } = shell;
   const {
     compile,
     cancel,
@@ -180,6 +165,7 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, setLogCollapsed });
+  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision });
   const previewDoc = usePreviewDoc(projectId, built, mainDoc);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
@@ -502,14 +488,6 @@ export default function App({
             }}
           />
         }
-      />
-      <LogStream
-        height={layout.logHeight}
-        onHeight={shell.setLogHeight}
-        collapsed={logCollapsed}
-        onToggleCollapse={shell.toggleLog}
-        onJump={handleProblemJump}
-        onAddPackage={(target) => void addPackage(target)}
       />
       <StatusBar
         mainFile={relOf(mainFile)}
