@@ -212,8 +212,8 @@ pub struct JobStarted {
     /// cached the package list, and a failed check reports nothing. An export
     /// has none.
     pub prechecks: Vec<Finding>,
-    /// Files whose open buffers differ from the disk the job reads. Buffers
-    /// are not compared, so none is named.
+    /// Files of the project whose unsaved text, in any client, differs from
+    /// the disk the job reads.
     #[ts(as = "Vec<String>")]
     pub unsaved: Vec<Utf8UnixPathBuf>,
 }
@@ -720,7 +720,7 @@ pub(crate) fn start(
         main_rel: main,
         joined,
         prechecks,
-        unsaved: Vec::new(),
+        unsaved: cx.overlays().unsaved(p),
     })
 }
 
@@ -735,7 +735,8 @@ pub(crate) fn start_export(
     export: Export,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let key = SlotKey::Export(root_id, export.dest(&cx.project(root_id)?)?);
+    let p = &cx.project(root_id)?;
+    let key = SlotKey::Export(root_id, export.dest(p)?);
     let task = Task::Export(export);
     let (job, joined) = enqueue(cx, key, None, task, main_rel.to_owned(), actor);
     Ok(JobStarted {
@@ -743,7 +744,7 @@ pub(crate) fn start_export(
         main_rel: main_rel.to_owned(),
         joined,
         prechecks: Vec::new(),
-        unsaved: Vec::new(),
+        unsaved: cx.overlays().unsaved(p),
     })
 }
 

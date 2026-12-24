@@ -202,8 +202,8 @@ mainRel: string, joined: boolean,
  */
 prechecks: Array<Finding>, 
 /**
- * Files whose open buffers differ from the disk the job reads. Buffers
- * are not compared, so none is named.
+ * Files of the project whose unsaved text, in any client, differs from
+ * the disk the job reads.
  */
 unsaved: Array<string>, };
 

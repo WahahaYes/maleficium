@@ -431,7 +431,7 @@ impl Client {
 }
 
 /// A client that sends its whole handshake at once gets every answer, and
-/// compiles as the agent.
+/// compiles as the agent, told what the window has not saved.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_shakes_hands_in_one_write_and_compiles() {
     use mfw_service::session::SessionEvent;
@@ -439,7 +439,11 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
     let (cx, root, _) = project("mcp-duplex", script);
-    let events = cx.attach(ClientKind::Window).subscribe();
+    let window = cx.attach(ClientKind::Window);
+    let events = window.subscribe();
+    let typed = json!({"rootId": root, "rel": "main.tex", "text": "\\section{Typed}\n"});
+    let typed = json!({"op": "bufferSync", "params": typed});
+    window.call(serde_json::from_value(typed).unwrap()).unwrap();
     let (near, far) = tokio::io::duplex(1 << 16);
     let server = tokio::spawn(async move { serve(far, &cx).await });
     let mut client = Client {
@@ -466,6 +470,7 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
     let start = json!({"action": "start", "rootId": root});
     let started = client.call(3, "paper", start).await;
     assert_eq!(started["mainRel"], "main.tex");
+    assert_eq!(started["unsaved"], json!(["main.tex"]));
     let poll = json!({"action": "poll", "job": started["job"], "waitMs": 60_000});
     let record = client.call(4, "paper", poll).await;
     assert_eq!(record["outcome"]["kind"], "compile", "{record}");

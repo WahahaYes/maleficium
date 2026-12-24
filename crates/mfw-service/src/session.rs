@@ -4,8 +4,8 @@
 use crate::Service;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
-use mfw_project::RootId;
 use mfw_project::live::{self, Indexes};
+use mfw_project::{Project, RootId};
 use mfw_structure::CompileLine;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -179,6 +179,25 @@ impl Overlays {
             }
         }
     }
+
+    /// The files of `p` with a text that is not, byte for byte, what the disk
+    /// holds. One that cannot be read counts.
+    pub(crate) fn unsaved(&self, p: &Project) -> Vec<Utf8UnixPathBuf> {
+        let mut rels: Vec<_> = self
+            .files()
+            .iter()
+            .filter(|((root, rel), held)| {
+                *root == p.id() && {
+                    let disk = mfw_project::fs::read_bytes(p, rel).ok();
+                    held.iter()
+                        .any(|(_, t)| disk.as_deref() != Some(t.as_bytes()))
+                }
+            })
+            .map(|((_, rel), _)| rel.clone())
+            .collect();
+        rels.sort();
+        rels
+    }
 }
 
 #[cfg(test)]
@@ -189,7 +208,8 @@ mod tests {
 
     /// A session lists its open projects with their main files. The index
     /// shows the unsaved text laid last by any client, until that client lifts
-    /// it, opens the project again or goes.
+    /// it, opens the project again or goes. A text is unsaved while it is not
+    /// what the disk holds, whether or not the index shows it.
     #[test]
     fn a_session_holds_its_projects_and_its_clients_unsaved_texts() {
         let cx = &Service::new(ServiceConfig::scratch());
@@ -233,6 +253,7 @@ mod tests {
             let text = |l: &live::Live| l.index.get("main.tex").unwrap().text.map(str::to_owned);
             live::with(p, cx.indexes(), text).unwrap().unwrap()
         };
+        let unsaved = || cx.overlays().unsaved(p);
         let disk = "\\documentclass{article}";
         let (a, b) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
 
@@ -253,6 +274,21 @@ mod tests {
         assert_eq!(shown(), "a", "a client's texts go with it");
         open_index(&a);
         assert_eq!(shown(), disk);
+        assert!(unsaved().is_empty());
+
+        lay(&a, "main.tex", Some(disk));
+        assert!(unsaved().is_empty(), "the same as the disk");
+        lay(&a, "new.tex", Some(""));
+        lay(&a, "main.tex", Some("a"));
+        let c = cx.attach(ClientKind::Window);
+        lay(&c, "main.tex", Some(disk));
+        assert_eq!(unsaved(), ["main.tex", "new.tex"], "a's, under c's");
+        std::fs::write(dir.join("paper/main.tex"), "a\r\n").unwrap();
+        lay(&c, "main.tex", None);
+        lay(&a, "main.tex", Some("a\n"));
+        assert_eq!(unsaved(), ["main.tex", "new.tex"], "other line endings");
+        lay(&a, "main.tex", Some("a\r\n"));
+        assert_eq!(unsaved(), ["new.tex"]);
     }
 
     #[test]
