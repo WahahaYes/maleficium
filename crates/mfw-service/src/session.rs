@@ -606,7 +606,9 @@ mod tests {
                 } = event.unwrap()
                 {
                     assert_eq!(root, id);
-                    all.extend(changes.into_iter().map(|c| (origin, c.rel.to_string())));
+                    // macOS also reports a file made just before the watch began.
+                    let changes = changes.into_iter().filter(|c| c.rel != "main.tex");
+                    all.extend(changes.map(|c| (origin, c.rel.to_string())));
                 }
             }
             all.dedup();
