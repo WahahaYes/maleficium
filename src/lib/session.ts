@@ -2,15 +2,14 @@
 // from its events by a pure reducer. The store over it is `useSession`.
 
 import type { OutputStamp, SessionEvent } from './generated/api';
-import type { WatchChange } from './generated/events';
 
 export interface SessionProject {
   /** The main file last chosen while this window listened (root-relative). */
   main: string | null;
   /** The pdf of each main file, as its last compile or clean left it; null without one. */
   outputs: ReadonlyMap<string, OutputStamp | null>;
-  /** Files changed on disk that the window has not looked at, each with its latest change. */
-  changed: ReadonlyMap<string, WatchChange>;
+  /** Files changed on disk that the window has not looked at. */
+  changed: ReadonlySet<string>;
   /** Changes were missed: any file may have changed since the window last looked. */
   missed: boolean;
 }
@@ -24,7 +23,7 @@ type ChangesSeen = { event: 'changesSeen'; root: string };
 const HEARD_NOTHING: SessionProject = {
   main: null,
   outputs: new Map(),
-  changed: new Map(),
+  changed: new Set(),
   missed: false,
 };
 
@@ -45,8 +44,8 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
     case 'outputChanged':
       return becomes({ outputs: new Map(project.outputs).set(e.main, e.stamp) });
     case 'filesChanged': {
-      const changed = new Map(project.changed);
-      for (const c of e.changes) changed.set(c.rel, c.change);
+      const changed = new Set(project.changed);
+      for (const c of e.changes) changed.add(c.rel);
       return becomes({ changed, missed: project.missed || e.changes.length === 0 });
     }
     case 'changesSeen':

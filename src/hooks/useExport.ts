@@ -11,10 +11,10 @@ import {
   exportPreview,
   exportZip,
 } from '../lib/compile';
-import { emit, errorText } from '../lib/events';
-import type { BundleProfile, ExportKind } from '../lib/generated/events';
+import { errorText } from '../lib/errorText';
 import {
   PASS_OVERWRITE,
+  type BundleProfile,
   type Exported,
   type ExportOutcome,
   type JobStarted,
@@ -22,6 +22,7 @@ import {
 import type { PreviewSource, SessionRoot } from '../lib/preview-bus';
 import { makeReport, type BundleReport } from '../lib/bundleReport';
 import { baseName, joinPath, withExtension } from '../lib/paths';
+import { workspace } from '../lib/workspace';
 import { cancelRun, canCancel, startRun, type ExportRun } from '../lib/exportProgress';
 
 /** The last path segment without a `.tex` suffix, for default file names. */
@@ -119,27 +120,17 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       setRun(null);
     }
   }
-  const report = (kind: ExportKind, r: Promise<Exported>) =>
+
+  /** Say how an export the service answers at once ended. */
+  const report = (kind: 'pdf' | 'zip', r: Promise<Exported>) =>
     r.then(
       (e) =>
-        emit({
-          scope: 'app',
-          kind: e.warning ? 'warn' : 'success',
-          actor: 'user',
-          message:
-            `exported ${kind} to ${e.path} (${e.bytes} bytes)` +
-            (e.warning ? `: ${e.warning}` : ''),
-          event: { action: 'export.done', kind, path: e.path, bytes: e.bytes },
-        }),
+        workspace.setStatus(
+          `exported ${kind} to ${e.path} (${e.bytes} bytes)` + (e.warning ? `: ${e.warning}` : ''),
+        ),
       (err: unknown) => {
         if (err instanceof Kept) return;
-        emit({
-          scope: 'app',
-          kind: 'error',
-          actor: 'user',
-          message: `export ${kind} failed: ` + errorText(err),
-          event: { action: 'export.failed', kind, error: errorText(err) },
-        });
+        workspace.setStatus(`export ${kind} failed: ` + errorText(err));
       },
     );
 
@@ -169,32 +160,26 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     );
   }
 
-  /** A bundle or preview that wrote nothing: `label` names it in the message. */
-  const failed = (main: string, profile: BundleProfile, label: string, error: string) =>
-    emit({
-      scope: 'app',
-      kind: 'error',
-      actor: 'user',
-      message: `${label} failed: ${error}`.slice(0, 240),
-      event: { action: 'bundle.failed', main, profile, error: error.slice(0, 300) },
-    });
+  /** Say that a bundle or preview, named by `label`, wrote nothing. */
+  const failed = (label: string, error: string) =>
+    workspace.setStatus(`${label} failed: ${error}`.slice(0, 240));
 
-  /** A bundle or preview cancelled or superseded: `reason` is the outcome's message. */
-  const cancelled = (main: string, profile: BundleProfile, label: string, reason: string) =>
-    emit({
-      scope: 'app',
-      kind: 'warn',
-      actor: 'user',
-      message: `${label}: ${reason}; nothing was written`,
-      event: { action: 'bundle.failed', main, profile, error: reason },
-    });
+  /** What a finished run wrote, or null once its end has been said. */
+  const written = (label: string, o: ExportOutcome) => {
+    if (o.status === 'cancelled') {
+      workspace.setStatus(`${label}: ${o.message}; nothing was written`);
+      return null;
+    }
+    if (!o.exported) failed(label, o.message);
+    return o.exported;
+  };
 
   /** The folder profiles ask for a parent folder and make `<name>-bundle` in it. */
   async function exportBundleAs(profile: BundleProfile) {
     const src = deps.pdf;
     const label = 'paper bundle export';
     if (!src) {
-      failed('', profile, label, 'no compiled pdf to export: compile first');
+      failed(label, 'no compiled pdf to export: compile first');
       return;
     }
     const name = stem(src.mainRel);
@@ -207,34 +192,14 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
       exportBundle(src.rootId, src.mainRel, to.dest, profile, overwrite);
     const o = await runJob(`${profile} bundle`, () => writeTo(to, write));
     if (!o) return;
-    if (o.status === 'cancelled') {
-      cancelled(src.mainRel, profile, label, o.message);
-      return;
-    }
-    const r = o.exported;
-    if (!r) {
-      failed(src.mainRel, profile, label, o.message);
-      return;
-    }
+    const r = written(label, o);
+    if (!r) return;
     const notes = r.warnings.map((w) => w.message).join('; ');
     if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
-    emit({
-      scope: 'app',
-      kind: r.warnings.length > 0 ? 'warn' : 'success',
-      actor: 'user',
-      message:
-        `exported a ${profile} bundle to ${r.path} (${r.bytes} bytes)` +
+    workspace.setStatus(
+      `exported a ${profile} bundle to ${r.path} (${r.bytes} bytes)` +
         (notes ? `: ${notes}` : '').slice(0, 400),
-      event: {
-        action: 'bundle.exported',
-        main: src.mainRel,
-        profile,
-        path: r.path,
-        bytes: r.bytes,
-        widgets: r.widgets,
-        warnings: r.warnings.length,
-      },
-    });
+    );
   }
 
   /** One command: export the single-file bundle to a scratch folder and open it. */
@@ -242,36 +207,15 @@ export function useExport(deps: { pdf: PreviewSource | null; project: SessionRoo
     const src = deps.pdf;
     const profile: BundleProfile = 'single-file';
     if (!src) {
-      failed('', profile, 'preview', 'no compiled pdf to preview: compile first');
+      failed('preview', 'no compiled pdf to preview: compile first');
       return;
     }
     const o = await runJob('browser preview', () => exportPreview(src.rootId, src.mainRel));
     if (!o) return;
-    if (o.status === 'cancelled') {
-      cancelled(src.mainRel, profile, 'preview', o.message);
-      return;
-    }
-    const r = o.exported;
-    if (!r) {
-      failed(src.mainRel, profile, 'preview', o.message);
-      return;
-    }
+    const r = written('preview', o);
+    if (!r) return;
     if (r.warnings.length > 0) setBundleReport(makeReport(profile, r));
-    emit({
-      scope: 'app',
-      kind: r.warnings.length > 0 ? 'warn' : 'success',
-      actor: 'user',
-      message: `opened a preview of ${src.mainRel} in the browser (${r.path})`.slice(0, 400),
-      event: {
-        action: 'bundle.exported',
-        main: src.mainRel,
-        profile,
-        path: r.path,
-        bytes: r.bytes,
-        widgets: r.widgets,
-        warnings: r.warnings.length,
-      },
-    });
+    workspace.setStatus(`opened a preview of ${src.mainRel} in the browser (${r.path})`);
   }
 
   return {

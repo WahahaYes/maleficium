@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  canAddPackage,
-  compileLogText,
-  describeFinding,
-  describeMissing,
-  failureLine,
-  refusedOutcome,
-} from './compile';
+import { canAddPackage, compileLogText, describeMissing, refusedOutcome } from './compile';
 import type { CompileOutcome } from './generated/api';
 import type { MissingReason } from './generated/structure';
 
@@ -65,31 +58,7 @@ describe('describeMissing', () => {
   });
 });
 
-describe('describeFinding', () => {
-  it('names the dependency and where the document asks for it', () => {
-    expect(
-      describeFinding({ kind: 'not-in-bundle', name: 'nopkga.sty', path: 'main.tex', line: 2 }),
-    ).toBe(
-      'nopkga.sty is not in the TeX bundle: add it to your project folder next to your main file (main.tex:2).',
-    );
-    const biber = describeFinding({
-      kind: 'external-tool',
-      name: 'biber',
-      path: 'main.tex',
-      line: 3,
-      suggestion: '\\usepackage[backend=bibtex]{biblatex} compiles from the bundle alone',
-    });
-    expect(biber).toContain('backend=bibtex');
-    expect(
-      describeFinding({ kind: 'shell-escape', name: 'minted', path: 'a.tex', line: 1 }),
-    ).toContain('shell escape');
-    expect(
-      describeFinding({ kind: 'system-font', name: 'Nope', path: 'a.tex', line: 4 }),
-    ).toContain('"Nope"');
-  });
-});
-
-describe('compileLogText and failureLine', () => {
+describe('compileLogText', () => {
   const run = (over: Partial<CompileOutcome>): CompileOutcome => ({
     ...refusedOutcome(''),
     ...over,
@@ -103,7 +72,6 @@ describe('compileLogText and failureLine', () => {
       missing: { file: 'maleficium-interactive.sty', reason: 'not-in-bundle' },
     });
     expect(compileLogText(r, 'main.tex')).toBe(SENTENCE);
-    expect(failureLine(r)).toBe('compile failed');
   });
 
   it('leads a failed log that lacks the sentence with it', () => {
@@ -114,13 +82,11 @@ describe('compileLogText and failureLine', () => {
     expect(compileLogText(r, 'main.tex')).toBe(
       `${describeMissing({ file: 'booktabs.sty', reason: 'not-cached' })}\nbundled tectonic failed: no network`,
     );
-    expect(failureLine(r)).toBe('bundled tectonic failed: no network');
   });
 
   it('shows the log alone when nothing is missing', () => {
     const r = run({ message: 'bundled tectonic failed: boom' });
     expect(compileLogText(r, 'main.tex')).toBe('bundled tectonic failed: boom');
-    expect(failureLine(r)).toBe('bundled tectonic failed: boom');
   });
 
   it('keeps the sentence ahead of a successful compile', () => {

@@ -50,7 +50,7 @@ pub enum ClientKind {
 }
 
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
-/// kind stands for, except that `EventAppend` keeps the actor its events name.
+/// kind stands for.
 /// Clones are the same client, whose overlays and project refs go with the last
 /// of them.
 #[derive(Clone)]

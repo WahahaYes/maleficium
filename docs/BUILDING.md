@@ -77,7 +77,7 @@ npm run check                     # lint, format, types, vitest, cargo fmt/clipp
 python3 e2e/package-smoke.py out  # install out/'s packages and prove they run
 ```
 
-`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks the first launch. On Linux it installs them in a fresh container. See [e2e/README.md](../e2e/README.md).
+`package-smoke.py` installs the packages the way a user would, compiles through the installed engine, and checks that the app starts and stays up. On Linux it installs them in a fresh container. See [e2e/README.md](../e2e/README.md).
 
 ## CI
 

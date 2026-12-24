@@ -9,7 +9,7 @@
 
 use crate::{Attached, Service};
 
-use maleficium_events::{Actor, BusEvent};
+use maleficium_events::Actor;
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
 use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
@@ -34,7 +34,6 @@ use typed_path::Utf8UnixPathBuf;
 
 use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
-use crate::eventlog::RotateReport;
 use crate::session::{ProjectInfo, SessionEvent, SessionInfo};
 
 /// A file moved to the trash.
@@ -276,8 +275,6 @@ params! {
         /// The caller's unsaved text of `rel`; without it, the caller holds none.
         text: Option<String>,
     },
-    EventAppendParams { events: Vec<BusEvent> },
-    EventRotateParams {},
 }
 
 /// What a handler that `operations!` lists with `actor` or `client` takes of
@@ -448,8 +445,6 @@ operations! {
         ExportPreview via export_preview(ExportPreviewParams, actor) -> JobStarted,
         ArticleBuild via article_build(ArticleBuildParams) -> ArticleView,
         BufferSync via buffer_sync(BufferSyncParams, client) -> (),
-        EventAppend via event_append(EventAppendParams) -> (),
-        EventRotate via event_rotate(EventRotateParams) -> RotateReport,
     }
     blob {
         FileReadBytes via file_read_bytes(FileReadBytesParams),
@@ -788,14 +783,6 @@ fn file_undo_trash(cx: &Service, p: FileUndoTrashParams, client: u64) -> Result<
     fs::undo_trash(&cx.project(p.root_id)?, &cx.owns().by(client), &p.token)
 }
 
-fn event_append(cx: &Service, p: EventAppendParams) -> Result<(), String> {
-    crate::eventlog::append(cx, &p.events)
-}
-
-fn event_rotate(cx: &Service, _p: EventRotateParams) -> Result<RotateReport, String> {
-    crate::eventlog::rotate(cx)
-}
-
 /// The generated TypeScript module for the operation contract
 /// (`src/lib/generated/api.ts`). Payload types owned elsewhere are imported
 /// from their own modules; only the service's own types are declared here.
@@ -861,7 +848,6 @@ pub fn typescript() -> String {
         bundle::ArticleAnchor::decl(&cfg),
         ArticleView::decl(&cfg),
         WatchEvent::decl(&cfg),
-        RotateReport::decl(&cfg),
     ];
     decls.extend(params_decls(&cfg));
     decls.extend([
@@ -873,9 +859,10 @@ pub fn typescript() -> String {
         "// Generated from crates/mfw-service. Do not edit:\n\
          // change the Rust types, then run\n\
          //   MALEFICIUM_WRITE_TS=1 cargo test\n\n\
-         import type { Actor, BatchFile, BundleProfile, BusEvent, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
+         import type { Actor, BatchFile, BundleProfile, CompileFailure, RecordOutcome, RetentionInfo, Revision, WatchChange } from './events';\n\
          import type { BufferEdit, FileMatch, GraphEdge, Lookup, ProjectMacro, Query, Ranked, ReplaceApplied, ReplacePreview, SearchResult } from './index';\n\
-         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n",
+         import type { CompileLine, CompilePhase, Diagnostic, Finding, MissingDependency, OutlineEntry } from './structure';\n\n\
+         export type { BundleProfile, RetentionInfo, Revision } from './events';\n",
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\
@@ -926,7 +913,7 @@ mod tests {
         let mut have: Vec<String> = RequestKind::ALL.iter().map(|k| format!("{k:?}")).collect();
         have.sort();
         let want = "ArticleBuild BufferSync Citations CompileStart DefinitionAt DocumentStructure \
-            EventAppend EventRotate ExportBundle ExportPdf ExportPreview ExportZip \
+            ExportBundle ExportPdf ExportPreview ExportZip \
             FileGraph FileList FileMkdir FileRead FileReadBytes FileRename FileSave \
             FileStat FileTrash FileUndoTrash FuzzyRank HistoryGet HistoryList \
             HistoryRestore JobCancel \

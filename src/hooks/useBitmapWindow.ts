@@ -8,11 +8,9 @@
 // Probe + render orchestration without generation counters: every async task
 // re-validates the exact thing it is about to touch (doc identity, page
 // membership, mount state) instead of racing a shared counter.
-// Emits `page N rendered in Xms`.
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { PdfTextContent, PdfViewport } from '../lib/pdfjs';
-import { emit } from '../lib/events';
 import {
   PREFETCH_AHEAD,
   PREFETCH_BEHIND,
@@ -166,25 +164,10 @@ export function useBitmapWindow({
       off.height = geo.height;
       const ctx = off.getContext('2d');
       if (!ctx) throw new Error('2d context unavailable');
-      const t1 = Date.now();
       await pg.render({ canvasContext: ctx, canvas: off, viewport }).promise;
       if (!alive()) return null;
       const textContent = await pg.getTextContent();
       if (!alive()) return null;
-      const ms = Date.now() - t1;
-      emit({
-        scope: 'preview',
-        kind: 'progress',
-        actor: 'system',
-        message: `page ${target} rendered in ${ms}ms`,
-        event: {
-          action: 'preview.page-render',
-          page: target,
-          ms,
-          width: geo.width,
-          height: geo.height,
-        },
-      });
       return { canvas: off, textContent, textViewport };
     },
     [renderedRef, shellsRef],

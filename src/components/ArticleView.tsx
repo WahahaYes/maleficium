@@ -8,20 +8,13 @@
 // its URL the page and its widgets run as they do in a browser, with the
 // network.
 // Editor-to-article sync is forward-only: the caret's anchor posts into the
-// frame and the bytes scroll to it; the article reports back only where
-// each figure settled, which the app logs (article.widget).
+// frame and the bytes scroll to it; the article reports nothing back.
 
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
-import { useEffect, useEffectEvent, useRef } from 'react';
-import {
-  ARTICLE_SANDBOX,
-  articleModeMessage,
-  articleScrollMessage,
-  articleWidgetState,
-} from '../lib/article';
-import { emit } from '../lib/events';
+import { useEffect, useRef } from 'react';
+import { ARTICLE_SANDBOX, articleModeMessage, articleScrollMessage } from '../lib/article';
 
 export interface ArticleViewProps {
   /** The reader page's URL, or null before the first load. */
@@ -36,8 +29,6 @@ export interface ArticleViewProps {
   onLoad: () => void;
   /** The caret section's anchor, or null when the caret names none. */
   anchorId: string | null;
-  /** Fires when the caret section is posted into the frame. */
-  onSync?: (anchorId: string) => void;
   /** The colour mode the article shows (the frame's own toggle hides). */
   mode: 'light' | 'dark';
 }
@@ -51,31 +42,9 @@ export default function ArticleView({
   zoomPercent,
   onLoad,
   anchorId,
-  onSync,
   mode,
 }: ArticleViewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const synced = useEffectEvent((anchor: string) => onSync?.(anchor));
-
-  // Denial point for frame messages: logs a figure's settled state once its
-  // origin, source and shape hold, and drops everything else.
-  useEffect(() => {
-    if (!src) return;
-    const onMessage = (e: MessageEvent) => {
-      const frame = frameRef.current?.contentWindow;
-      const settled = articleWidgetState(e.data, e.origin, e.source, frame);
-      if (!settled) return;
-      emit({
-        scope: 'preview',
-        kind: 'info',
-        actor: 'system',
-        message: `article figure ${settled.widgetId}: ${settled.state}`,
-        event: { action: 'article.widget', widget: settled.widgetId, state: settled.state },
-      });
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [src]);
 
   // Forward-only sync: post the caret's anchor into the frame, where the
   // page scrolls to it. The post repeats twice, and the frame's load posts
@@ -88,7 +57,6 @@ export default function ArticleView({
     post();
     const t = setInterval(post, 250);
     const stop = setTimeout(() => clearInterval(t), 500);
-    synced(anchorId);
     return () => {
       clearInterval(t);
       clearTimeout(stop);

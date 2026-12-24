@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { emit } from '../lib/events';
 import { resolveMainFileTauri, setMainFile } from '../lib/mainFile.tauri';
 import { joinPath } from '../lib/paths';
 import { workspace } from '../lib/workspace';
@@ -41,13 +40,6 @@ export function useMainFile() {
     if (!project) return;
     await setMainFile(project.rootId, project.root, path);
     workspace.setStatus('main file: ' + path);
-    emit({
-      scope: 'fs',
-      kind: 'success',
-      actor: 'user',
-      message: 'main file set: ' + path,
-      event: { action: 'main.set', mainFile: path },
-    });
   }
 
   const shown =

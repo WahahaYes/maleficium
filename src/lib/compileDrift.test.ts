@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compileLogText, compileLogTitle, missingLine, refusedOutcome } from './compile';
+import { compileLogText, compileLogTitle, refusedOutcome } from './compile';
 import type { CompileOutcome } from './generated/api';
-import { emit } from './events';
-import { parseEventLog, eventsFor, serializeEvent } from './eventlog';
-import { setEventTransport, createLocalTransport, transport } from './event-transport';
 
 const CLEAN_RUN: CompileOutcome = {
   ...refusedOutcome(''),
@@ -15,15 +12,6 @@ const CLEAN_RUN: CompileOutcome = {
 const DRIFTED_RUN: CompileOutcome = { ...CLEAN_RUN, missing: { reason: 'bundle-changed' } };
 
 describe('bundle drift is loud', () => {
-  it('ranks a drifted missing event as an error even beside a pdf', () => {
-    const line = missingLine(DRIFTED_RUN.missing!, true);
-    expect(line).not.toBeNull();
-    expect(line!.kind).toBe('error');
-    expect(line!.message).toMatch(/may not match/i);
-    expect(missingLine({ file: 'x.sty', reason: 'not-cached' }, false)!.kind).toBe('error');
-    expect(missingLine({ file: 'x.sty', reason: 'not-cached' }, true)!.kind).toBe('warn');
-  });
-
   it('leads the drifted run log with the mismatch warning', () => {
     const text = compileLogText(DRIFTED_RUN, 'main.tex');
     expect(text).toMatch(/may not match/i);
@@ -50,35 +38,5 @@ describe('bundle drift is loud', () => {
     expect(compileLogTitle('compiled main.tex', out)).toBe('/paper/out.pdf');
     expect(compileLogTitle('saved main.tex', out)).toBeUndefined();
     expect(compileLogTitle('compiled main.tex', null)).toBeUndefined();
-  });
-
-  it('leaves a drifted run loud in the event log', () => {
-    setEventTransport(createLocalTransport());
-    try {
-      const drift = missingLine(DRIFTED_RUN.missing!, true)!;
-      emit({
-        scope: 'compile',
-        kind: drift.kind,
-        actor: 'user',
-        message: drift.message,
-        event: {
-          action: 'compile.missing',
-          target: 'main.tex',
-          file: null,
-          reason: 'bundle-changed',
-        },
-      });
-      const log = parseEventLog(transport().snapshot().map(serializeEvent).join(''));
-      const missing = eventsFor(log, 'compile.missing');
-      expect(missing).toHaveLength(1);
-      expect(missing[0]!.kind).toBe('error');
-      expect(missing[0]!.message).toMatch(/may not match/i);
-    } finally {
-      setEventTransport(createLocalTransport());
-    }
-  });
-
-  it('leaves no drift trace for a clean run', () => {
-    expect(missingLine(CLEAN_RUN.missing, true)).toBeNull();
   });
 });

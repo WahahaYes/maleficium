@@ -1,13 +1,11 @@
-//! The one JSONL event-log writer: every adapter and the frontend emit
-//! typed bus events here. One `events.jsonl` is shared by all writers; each
+//! The JSONL event-log writer. One `events.jsonl` is shared by all writers; each
 //! line goes out whole with `O_APPEND`, so concurrent writers interleave
 //! lines without tearing them. The line caps are enforced by rotation: the
 //! newest `MAX_LOG_EVENTS` lines survive, each at most `MAX_LINE_BYTES`.
 //! Rotation is best-effort under concurrency (a line appended mid-rotate
 //! can be lost); nothing else is.
 //!
-//! The log is never truncated on start: runs accumulate, and readers scope
-//! to the last `log.open` for the current launch's segment.
+//! The log is never truncated on start: runs accumulate.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,8 +14,6 @@ use crate::Service;
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope, LogLine};
 use mfw_papers::bundle::{BundleExported, BundleProfile};
 use mfw_project::Dirs;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use typed_path::Utf8UnixPath;
 
 /// Newest events kept; older lines are dropped by rotation.
@@ -27,8 +23,7 @@ pub const MAX_LINE_BYTES: usize = 2048;
 /// Message text is cut to this many characters before serializing.
 pub const MAX_MESSAGE_CHARS: usize = 300;
 
-/// The shared log file: `<data>/maleficium-log/events.jsonl`, the same
-/// path the frontend's `eventLogPath` names under the app dirs.
+/// The shared log file: `<data>/maleficium-log/events.jsonl`.
 pub fn log_path(dirs: &Dirs) -> PathBuf {
     dirs.data().join("maleficium-log").join("events.jsonl")
 }
@@ -71,15 +66,6 @@ pub fn serialize(event: &BusEvent) -> String {
     text
 }
 
-/// What a rotation kept and dropped.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct RotateReport {
-    pub path: String,
-    pub kept: u64,
-    pub dropped: u64,
-}
-
 /// Append events as whole-line `O_APPEND` writes, creating the log dir on
 /// the way. Past the size cap, a rotation follows the append. A dropped
 /// write is an error to the caller; adapters log it nowhere (the log is
@@ -106,35 +92,23 @@ fn append_to(path: &Path, events: &[BusEvent]) -> Result<(), String> {
     }
     let cap_bytes = (MAX_LINE_BYTES * MAX_LOG_EVENTS) as u64;
     if file.metadata().map(|m| m.len()).unwrap_or(0) > cap_bytes {
-        rotate_path(path)?;
+        rotate(path)?;
     }
     Ok(())
 }
 
 /// Enforce the line cap: keep the newest `MAX_LOG_EVENTS` lines, rewriting
-/// only when something is dropped. A missing file rotates to empty.
-pub fn rotate(cx: &Service) -> Result<RotateReport, String> {
-    rotate_path(&log_path(cx.dirs()))
-}
-
-fn rotate_path(path: &Path) -> Result<RotateReport, String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("event log unreachable: {}", e))?;
-    }
+/// only when something is dropped.
+fn rotate(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     let dropped = all.len().saturating_sub(MAX_LOG_EVENTS);
-    let kept = &all[dropped..];
     if dropped > 0 {
-        let mut body = kept.join("\n");
+        let mut body = all[dropped..].join("\n");
         body.push('\n');
         std::fs::write(path, body).map_err(|e| format!("event log unwritable: {}", e))?;
     }
-    Ok(RotateReport {
-        path: path.to_string_lossy().to_string(),
-        kept: kept.len() as u64,
-        dropped: dropped as u64,
-    })
+    Ok(())
 }
 
 /// The bus event for one paper export, whoever asked for it.
@@ -203,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn serialize_matches_the_frontend_shape() {
+    fn a_line_is_one_json_object() {
         let e = bus(
             AppEvent::CompileFinish {
                 target: "/p/main.tex".to_string(),
@@ -275,16 +249,6 @@ mod tests {
     }
 
     #[test]
-    fn log_path_matches_the_frontend_log_location() {
-        // The frontend's `eventLogPath` names `<app-data>/maleficium-log/events.jsonl`.
-        let dirs = Dirs::under(Path::new("/d"));
-        assert_eq!(
-            log_path(&dirs),
-            dirs.data().join("maleficium-log/events.jsonl")
-        );
-    }
-
-    #[test]
     fn append_round_trips_parseable_lines() {
         let dir = mfw_project::test_scratch::dir("eventlog-append");
         let _ = std::fs::remove_dir_all(&dir);
@@ -324,15 +288,14 @@ mod tests {
             .collect();
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, &body).unwrap();
-        let report = rotate_path(&path).unwrap();
-        assert_eq!((report.kept, report.dropped), (MAX_LOG_EVENTS as u64, 5));
+        rotate(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), MAX_LOG_EVENTS);
         assert!(text.contains("{\"m\":2004}"));
         assert!(!text.contains("{\"m\":0}"));
 
-        let again = rotate_path(&path).unwrap();
-        assert_eq!((again.kept, again.dropped), (MAX_LOG_EVENTS as u64, 0));
+        rotate(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]

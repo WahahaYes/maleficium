@@ -5,26 +5,19 @@
 // buffers are persisted before the engine reads the tree. Each run is a
 // compile job of the service, followed on the session's events and cancelled by id.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   cancelJob,
   compiledOk,
   compileJob,
   compileLogText,
-  failureLine,
   type CompiledOutput,
-  describeFinding,
-  missingLine,
   outputsFresh,
   refusedOutcome,
 } from '../lib/compile';
-import { emit } from '../lib/events';
-import { lineForwarder, startFrameProbe } from '../lib/compileRun';
 import { foldProgress, IDLE_PROGRESS, progressLabel } from '../lib/compileProgress';
 import { INITIAL_AUTO, parseAutoCompile, stepAuto, type AutoInput } from '../lib/autoCompile';
 import { DEVICE_PREF_KEYS, store } from '../lib/app-store';
-import { transport } from '../lib/event-transport';
-import type { Actor, CompileBlockedReason, PrecheckPanelVia } from '../lib/generated/events';
 import type { CompileOutcome } from '../lib/generated/api';
 import type { Finding } from '../lib/generated/structure';
 import { findingsKey, loadPrecheckPopup, savePrecheckPopup, shouldPop } from '../lib/precheckPanel';
@@ -33,6 +26,8 @@ import { sourceFor, type PreviewSource, type SessionRoot } from '../lib/preview-
 import { relUnder } from '../lib/paths';
 import { workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
+
+const NO_TEX_FILE = 'compile blocked: open a .tex file first';
 
 /** The compile lifecycle. `phaseRef` leads this state by a tick. */
 export type CompilePhase = 'idle' | 'compiling' | 'success' | 'failure';
@@ -67,11 +62,6 @@ export function useCompile(deps: UseCompileDeps) {
   const [precheckPopup, setPrecheckPopupState] = useState(loadPrecheckPopup);
   /** Finding-set key last popped per target. */
   const precheckShownRef = useRef(new Map<string, string>());
-  /** Emit a compile event that also moves the live progress line. */
-  const emitProgress = (e: Parameters<typeof emit>[0]) => {
-    emit(e);
-    setProgress((p) => foldProgress(p, e.event));
-  };
 
   /** The running compile's job, once its start answered. */
   const jobRef = useRef<string | null>(null);
@@ -82,30 +72,46 @@ export function useCompile(deps: UseCompileDeps) {
     if (jobRef.current) await cancelJob(jobRef.current);
     else if (phaseRef.current === 'compiling') cancelAskedRef.current = true;
   };
-  /**
-   * The run's problems onto the bus, root-relative to its root: the service's
-   * diagnostics (engine errors plus TeX's warnings, as agents see them over
-   * MCP).
-   */
-  const publishProblems = (src: PreviewSource | null, r: CompileOutcome, actor: Actor) => {
-    if (!src) return;
-    for (const d of r.diagnostics.slice(0, 100)) {
-      emit({
-        scope: 'compile',
-        kind: d.external || d.severity === 'warning' ? 'warn' : 'error',
-        actor,
-        message: `${d.path ?? '(outside project)'}:${d.line} ${d.message}`,
-        event: { action: 'compile.problem', rootId: src.rootId, ...d },
-      });
-    }
-  };
 
   /** What Compile builds: the main file, else the document showing. */
   const compileTarget = () => mainFile ?? workspace.get().active?.path ?? null;
 
-  async function compile(popup = true) {
-    await runCompile(compileTarget(), { popup });
-  }
+  // Auto-compile on save: the scheduler folds saves and every run's start
+  // and finish; a timer wakes it when an armed run falls due.
+  const [autoCompile, setAutoCompileState] = useState(() => {
+    try {
+      return parseAutoCompile(store().get(DEVICE_PREF_KEYS.autoCompile));
+    } catch {
+      // No app store configured: the default (on).
+      return true;
+    }
+  });
+  const autoRef = useRef({ ...INITIAL_AUTO, enabled: autoCompile });
+  // Path of the save that armed the pending run: a file closed since
+  // (e.g. close-all persists, then evicts) must not fire it.
+  const savePathRef = useRef<string | null>(null);
+  // The auto-run's action, against the latest render (filled after each commit).
+  const autoFireRef = useRef<() => void>(() => {});
+  const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const feedAuto = useRef((i: AutoInput) => {
+    const r = stepAuto(autoRef.current, i);
+    autoRef.current = r.state;
+    if (r.fire) autoFireRef.current();
+    if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
+    autoTimerRef.current = null;
+    const due = autoRef.current.dueAt;
+    if (due != null) {
+      autoTimerRef.current = setTimeout(
+        () => feedAuto.current({ kind: 'tick', at: Date.now() }),
+        Math.max(0, due - Date.now()),
+      );
+    }
+  });
+  /** A save put new text in `path`: compile once saves settle. */
+  const compileAfterSave = useCallback((path: string) => {
+    savePathRef.current = path;
+    feedAuto.current({ kind: 'save', at: Date.now() });
+  }, []);
 
   // Every compile goes through here. Only warm-open sets `skipPersist` (the
   // target was just read from disk). A call while one is running returns
@@ -121,8 +127,6 @@ export function useCompile(deps: UseCompileDeps) {
     if (phaseRef.current === 'compiling') return false;
     phaseRef.current = 'compiling';
     cancelAskedRef.current = false;
-    // Warm-open runs on its own; every other run is someone's request.
-    const actor: Actor = opts?.skipPersist ? 'system' : 'user';
     const finish = (phase: CompilePhase) => {
       phaseRef.current = phase;
       setCompilePhase(phase);
@@ -133,39 +137,22 @@ export function useCompile(deps: UseCompileDeps) {
     const project: SessionRoot | null =
       opts?.root ?? (doc.project ? { rootId: doc.project.rootId, path: doc.project.root } : null);
     const { buffers, active } = doc;
-    const block = (reason: CompileBlockedReason) => {
-      emit({
-        scope: 'compile',
-        kind: 'error',
-        actor,
-        message: 'compile blocked: open a .tex file first',
-        event: { action: 'compile.blocked', reason },
-      });
+    const noText = !opts?.root && active !== null && active.kind !== 'text';
+    if (noText || !target) {
       finish('failure');
-      workspace.setStatus('compile blocked: open a .tex file first');
+      workspace.setStatus(NO_TEX_FILE);
       return false;
-    };
-    if (!opts?.root && active && active.kind !== 'text') {
-      return block(active.kind === 'large' ? 'large-placeholder' : 'non-text-selection');
     }
-    if (!target) return block('no-document');
-    emitProgress({
-      scope: 'compile',
-      kind: 'progress',
-      actor,
-      message: 'compiling ' + target,
-      event: { action: 'compile.start', target },
-    });
+    feedAuto.current({ kind: 'start' });
+    setProgress(IDLE_PROGRESS);
     finish('compiling');
     // runCompile runs from handlers only; the compiler treats an unmemoized
     // hook function as possibly running during render.
     // eslint-disable-next-line react-hooks/purity -- not called during render (above)
     const t0 = Date.now();
-    const elapsedMs = () => Date.now() - t0;
     setCompileStart(t0);
     setCompileTimer(0);
     workspace.setStatus('compiling...');
-    const stopProbe = startFrameProbe();
     // Write-then-compile: the engine reads from disk, so every dirty buffer
     // goes to its own file first and \input parts compile from disk. A
     // file that fails to save stays dirty. Warm skips this (disk is fresh,
@@ -201,22 +188,14 @@ export function useCompile(deps: UseCompileDeps) {
             jobRef.current = job;
             mainRel = named;
             if (left()) return;
-            for (const f of prechecks) {
-              emit({
-                scope: 'compile',
-                kind: 'warn',
-                actor,
-                message: describeFinding(f),
-                event: { action: 'compile.precheck', target, ...f },
-              });
-            }
             showFindings(
               { target, rootPath: src.rootPath, findings: prechecks },
               opts?.popup ?? !opts?.skipPersist,
-              actor,
             );
           },
-          line: lineForwarder(actor, emitProgress),
+          line: ({ signal }) => {
+            if (signal) setProgress((p) => foldProgress(p, signal));
+          },
           cancelAsked: () => cancelAskedRef.current,
         });
       } catch (e) {
@@ -236,45 +215,10 @@ export function useCompile(deps: UseCompileDeps) {
       setCompiled(pdf ? { text: logText, pdfUrl: pdf } : null);
       if (pdf && src && mainRel) setBuilt({ ...src, mainRel });
       setLogCollapsed(false);
-      const line = missingLine(r.missing, pdf !== null);
-      if (r.missing && line) {
-        emit({
-          scope: 'compile',
-          kind: line.kind,
-          actor,
-          message: line.message,
-          event: {
-            action: 'compile.missing',
-            target,
-            file: r.missing.file ?? null,
-            reason: r.missing.reason,
-          },
-        });
-      }
     }
     // Every start gets its finish: the auto-run counts on it.
-    const failed = r.failure === 'cancelled' ? 'info' : 'error';
-    emit({
-      scope: 'compile',
-      kind: !here ? 'info' : pdf ? 'success' : failed,
-      actor,
-      message: pdf ? 'compiled ' + pdf : failureLine(r).slice(0, 300),
-      event: {
-        action: 'compile.finish',
-        target,
-        ms: elapsedMs(),
-        ...(pdf ? { ok: true, pdfUrl: pdf } : { ok: false, reason: r.failure ?? 'engine-error' }),
-      },
-    });
-    if (here) publishProblems(src, r, actor);
-    const maxGap = stopProbe();
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'system',
-      message: `main-thread max frame ${maxGap}ms during compile`,
-      event: { action: 'compile.frame-probe', maxFrameMs: maxGap },
-    });
+    // eslint-disable-next-line react-hooks/purity -- not called during render (above)
+    feedAuto.current({ kind: 'finish', at: Date.now() });
     const wanted = wantedRef.current;
     wantedRef.current = null;
     const now = workspace.get().project;
@@ -285,22 +229,10 @@ export function useCompile(deps: UseCompileDeps) {
     return true;
   }
 
-  // Auto-compile on save: the scheduler folds saves and every run's start
-  // and finish off the bus; a timer wakes it when an armed run falls due.
-  const [autoCompile, setAutoCompileState] = useState(() => {
-    try {
-      return parseAutoCompile(store().get(DEVICE_PREF_KEYS.autoCompile));
-    } catch {
-      // No app store configured: the default (on).
-      return true;
-    }
-  });
-  const autoRef = useRef({ ...INITIAL_AUTO, enabled: autoCompile });
-  // Path of the save that armed the pending run: a file closed since
-  // (e.g. close-all persists, then evicts) must not fire it.
-  const savePathRef = useRef<string | null>(null);
-  // The auto-run's action, against the latest render (filled after each commit).
-  const autoFireRef = useRef<() => void>(() => {});
+  async function compile(popup = true) {
+    await runCompile(compileTarget(), { popup });
+  }
+
   useLayoutEffect(() => {
     autoFireRef.current = () => {
       // A main file from before a root switch must never auto-fire: the
@@ -313,44 +245,9 @@ export function useCompile(deps: UseCompileDeps) {
       if (saved && !buffers.has(saved)) return;
       const target = mainFile ?? active?.path;
       if (!target) return;
-      emit({
-        scope: 'compile',
-        kind: 'info',
-        actor: 'system',
-        message: 'auto-compile after save: ' + target,
-        event: { action: 'compile.auto', target },
-      });
       void compile(false);
     };
   });
-  const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const feedAuto = useRef((i: AutoInput) => {
-    const r = stepAuto(autoRef.current, i);
-    autoRef.current = r.state;
-    if (r.fire) autoFireRef.current();
-    if (autoTimerRef.current) clearTimeout(autoTimerRef.current);
-    autoTimerRef.current = null;
-    const due = autoRef.current.dueAt;
-    if (due != null) {
-      autoTimerRef.current = setTimeout(
-        () => feedAuto.current({ kind: 'tick', at: Date.now() }),
-        Math.max(0, due - Date.now()),
-      );
-    }
-  });
-  useEffect(
-    () =>
-      transport().subscribe((e) => {
-        const a = e.event.action;
-        // A save that wrote what was already on disk has nothing to build.
-        if (a === 'file.save' && e.event.changed) {
-          savePathRef.current = e.event.path;
-          feedAuto.current({ kind: 'save', at: Date.now(), path: e.event.path });
-        } else if (a === 'compile.start') feedAuto.current({ kind: 'start' });
-        else if (a === 'compile.finish') feedAuto.current({ kind: 'finish', at: Date.now() });
-      }),
-    [],
-  );
   // A project switch starts the auto-run and the pre-compile findings afresh.
   useEffect(() => feedAuto.current({ kind: 'reset' }), [projectId]);
   const [checkedProject, setCheckedProject] = useState(projectId);
@@ -361,7 +258,7 @@ export function useCompile(deps: UseCompileDeps) {
   }
 
   /** Record a run's findings and pop the panel when the pop rule says so. */
-  function showFindings(p: PrecheckFindings, popup: boolean, actor: Actor) {
+  function showFindings(p: PrecheckFindings, popup: boolean) {
     if (p.findings.length === 0) {
       setPrecheck(null);
       setPrecheckOpen(false);
@@ -372,50 +269,19 @@ export function useCompile(deps: UseCompileDeps) {
     const shown = precheckShownRef.current;
     if (shouldPop({ enabled: precheckPopup, popup, key, lastShown: shown.get(p.target) })) {
       shown.set(p.target, key);
-      announcePanel(p, 'auto', actor);
+      setPrecheckOpen(true);
     }
-  }
-  function announcePanel(p: PrecheckFindings, via: PrecheckPanelVia, actor: Actor) {
-    setPrecheckOpen(true);
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor,
-      message: `pre-compile warnings: ${p.findings.length} for ${p.target}`,
-      event: {
-        action: 'precheck.panel-shown',
-        target: p.target,
-        count: p.findings.length,
-        via,
-      },
-    });
   }
   /** Open the panel on request (status-bar chip or Tools menu). */
   const openPrecheck = () => {
-    if (precheck) announcePanel(precheck, 'request', 'user');
+    if (precheck) setPrecheckOpen(true);
   };
   const setPrecheckPopup = (on: boolean) => {
     setPrecheckPopupState(on);
     savePrecheckPopup(on);
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'user',
-      message: on ? 'pre-compile warnings popup on' : 'pre-compile warnings popup off',
-      event: { action: 'precheck.popup-setting', on },
-    });
   };
   const closePrecheck = (dontShowAgain: boolean) => {
     setPrecheckOpen(false);
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'user',
-      message: dontShowAgain
-        ? 'pre-compile warnings closed (popup off)'
-        : 'pre-compile warnings closed',
-      event: { action: 'precheck.panel-dismissed', dontShowAgain },
-    });
     if (dontShowAgain) setPrecheckPopup(false);
   };
   const setAutoCompile = (on: boolean) => {
@@ -430,55 +296,29 @@ export function useCompile(deps: UseCompileDeps) {
 
   // Background compile after an open. Without fresh cached output it skips
   // (a cold build waits for the user's Ctrl+R) unless `cold` is set: a
-  // project just created or opened by name. It pops no pre-compile warnings
-  // and logs as the system, not the user. `project` is passed in because
-  // this closure has not seen the new root yet.
+  // project just created or opened by name. It pops no pre-compile
+  // warnings. `project` is passed in because this closure has not seen the
+  // new root yet.
   async function warmCompile(mainAbsPath: string, project: SessionRoot, cold = false) {
     const src = sourceFor(mainAbsPath, [project]);
     const usable = src != null && (cold || (await outputsFresh(src.rootId, src.mainRel)));
     if (project.rootId !== workspace.get().project?.rootId) return;
     if (!usable) {
-      emit({
-        scope: 'compile',
-        kind: 'info',
-        actor: 'system',
-        message: 'preview will build on first Compile (no cached output)',
-        event: { action: 'compile.warm-skipped', reason: 'no-cached-output', target: mainAbsPath },
-      });
+      workspace.setStatus('preview will build on first Compile (no cached output)');
       return;
     }
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'system',
-      message: 'warming preview for ' + mainAbsPath,
-      event: { action: 'compile.warm', target: mainAbsPath },
-    });
     if (phaseRef.current === 'compiling') wantedRef.current = { target: mainAbsPath, project };
     else await runCompile(mainAbsPath, { skipPersist: true, root: project });
   }
 
   async function handleCompileFile(path: string) {
     if (!path.endsWith('.tex')) {
-      emit({
-        scope: 'compile',
-        kind: 'error',
-        actor: 'user',
-        message: 'compile blocked: open a .tex file first',
-        event: { action: 'compile.blocked', reason: 'not-a-tex-file', target: path },
-      });
+      workspace.setStatus(NO_TEX_FILE);
       return;
     }
-    emit({
-      scope: 'compile',
-      kind: 'info',
-      actor: 'user',
-      message: `compiling ${path} directly (one-off, not the main file)`,
-      event: { action: 'compile.one-off', target: path },
-    });
     await runCompile(path);
   }
-  // Mirror compile bus → status bar phase/timer.
+
   useEffect(() => {
     const t = setInterval(() => {
       if (compileStart != null) setCompileTimer(Math.floor((Date.now() - compileStart) / 1000));
@@ -496,6 +336,7 @@ export function useCompile(deps: UseCompileDeps) {
     progress: progressLabel(progress),
     autoCompile,
     setAutoCompile,
+    compileAfterSave,
     warmCompile,
     handleCompileFile,
     precheck,

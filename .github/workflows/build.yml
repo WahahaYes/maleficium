@@ -15,7 +15,7 @@
 #            bundles read in three browsers, the real papers scored
 #   app      sh scripts/package.sh --out out, then
 #            python e2e/package-smoke.py out (install, compile through the
-#            installed engine, check the first launch); Linux also clippies
+#            installed engine, check the app stays up); Linux also clippies
 #            and tests the app crate
 # Only toolchain setup differs per OS. Pins live in rust-toolchain.toml and
 # .nvmrc. Linux builds on the oldest Ubuntu the packages support (24.04:

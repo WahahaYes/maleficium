@@ -1,3 +1,4 @@
+use maleficium_events::Actor;
 use mfw_service::ServiceConfig;
 
 use super::*;
@@ -42,11 +43,6 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
         RequestKind::ProjectClose,
         "the window's: an agent's goes with it",
     ),
-    (
-        RequestKind::EventAppend,
-        "would let an agent write as the user",
-    ),
-    (RequestKind::EventRotate, "the window's log upkeep"),
 ];
 
 fn args(value: Value) -> JsonObject {
@@ -58,7 +54,7 @@ fn args(value: Value) -> JsonObject {
 
 fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
     let agent = &cx.attach(ClientKind::Agent);
-    call(agent, tool, group(tool), args(value))
+    call(agent, group(tool), args(value))
 }
 
 /// A service on the fake engine, and a granted project of one main file whose
@@ -371,35 +367,6 @@ fn describe_gives_the_exact_fields_and_the_guide() {
     assert!(guide.contains("\\interactive"), "{guide}");
     assert!(ask(json!({"tool": "nope"})).unwrap_err().contains("paper"));
     assert!(ask(json!({"tool": "paper", "x": 1})).is_err());
-}
-
-/// The log holds a line for each call, as the agent's, with the action it
-/// named when the tool has it and the reason of a refusal.
-#[test]
-fn a_call_is_logged_as_the_agents() {
-    let (cx, id, _) = project("mcp-logged", "");
-    let list = json!({"action": "list", "rootId": id});
-    run_in(&cx, "file", list).unwrap();
-    run_in(&cx, "file", json!({"action": "x".repeat(500)})).unwrap_err();
-    let log =
-        std::fs::read_to_string(cx.dirs().data().join("maleficium-log/events.jsonl")).unwrap();
-    let logged = |message: &str, action: Value, error: &str| {
-        log.lines().any(|line| {
-            // Another test may be writing the last line.
-            let line: Value = serde_json::from_str(line).unwrap_or_default();
-            let event = &line["event"];
-            line["actor"] == "agent"
-                && line["message"] == message
-                && event["toolAction"] == action
-                && event["error"].as_str().unwrap_or_default() == error
-        })
-    };
-    assert!(logged("mcp file list ok", json!("list"), ""), "{log}");
-    let refusal = format!("file has no action {}", "x".repeat(500));
-    assert!(
-        logged("mcp file failed", json!(null), &refusal[..200]),
-        "{log}"
-    );
 }
 
 /// A client on a duplex: what it sends, and the reply to a request id.

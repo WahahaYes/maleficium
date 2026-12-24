@@ -6,7 +6,7 @@
 // what others changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
@@ -35,23 +35,14 @@ export interface UseProjectTreeDeps {
   clearMainFile: () => void;
   handleSelect: (path: string) => Promise<void>;
   warmCompile: (mainAbsPath: string, project: SessionRoot, cold?: boolean) => Promise<void>;
-  /** Close every open file (saving the dirty one); false when one stays open. */
-  closeAll: () => Promise<boolean>;
+  /** Close every open file, saving its unsaved text; why one could not be saved and stays open, or null. */
+  closeAll: () => Promise<string | null>;
   /** Give the index the unsaved text; `afresh` when it has none of this window's. */
   syncOverlays: (afresh?: boolean) => Promise<void>;
 }
 
-/** Whether this window hears of changes to the files in `root`; logs why the session does not. */
-function isWatched(root: string, watch: Watch | null): boolean {
-  if (watch?.state === 'unavailable') {
-    emit({
-      scope: 'fs',
-      kind: 'warn',
-      actor: 'system',
-      message: 'live file tracking unavailable: only open files are checked for outside changes',
-      event: { action: 'fs.watch-unavailable', root, error: watch.reason },
-    });
-  }
+/** Whether this window hears of changes to the open project's files. */
+function isWatched(watch: Watch | null): boolean {
   return watch?.state === 'watching' && hearsSession();
 }
 
@@ -71,31 +62,17 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   const projectId = useWorkspace((s) => s.project?.rootId ?? null);
 
   const reloadTree = useCallback(
-    async (r: string, deep = false) => {
-      const t0 = performance.now();
+    async (r: string, deep = false): Promise<boolean> => {
       let t: TreeEntry[];
       try {
         t = deep ? await listTreeDeep(r) : await listDir1Level(r);
       } catch (e) {
         setTree([]);
-        emit({
-          scope: 'fs',
-          kind: 'error',
-          actor: 'system',
-          message: 'could not list ' + r,
-          event: { action: 'tree.load-failed', dir: r, error: errorText(e) },
-        });
-        return;
+        workspace.setStatus(`could not list ${r}: ${errorText(e, 120)}`);
+        return false;
       }
       setTree(t);
-      const dt = Math.round(performance.now() - t0);
-      emit({
-        scope: 'fs',
-        kind: 'info',
-        actor: 'system',
-        message: `tree ${deep ? 'full' : 'root'} loaded ${t.length} rows in ${dt}ms`,
-        event: { action: 'tree.load', rows: t.length, ms: dt, deep },
-      });
+      return true;
     },
     [setTree],
   );
@@ -108,29 +85,16 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   useEffect(() => {
     if (!root || !projectId || !(changed?.size || missed)) return;
     changesSeen(projectId);
-    const batch = [...(changed ?? [])].map(([rel, change]) => ({
-      path: joinPath(root, rel),
-      change,
-    }));
+    const paths = [...(changed ?? [])].map((rel) => joinPath(root, rel));
     const open = [...workspace.get().buffers.keys()];
     void reloadTree(root);
-    const paths = batch.map((c) => c.path);
     void checkExternal(missed ? open : touched(open, paths));
     if (missed) {
       void projectWatch(projectId).then((watch) => {
         const { project } = workspace.get();
         if (project?.rootId !== projectId) return;
-        const watched = isWatched(root, watch);
+        const watched = isWatched(watch);
         if (watched !== project.watched) workspace.setProject({ ...project, watched });
-      });
-    }
-    for (const { path, change } of batch) {
-      emit({
-        scope: 'fs',
-        kind: 'info',
-        actor: 'system',
-        message: `external ${change} ${path}`,
-        event: { action: 'fs.external', change, path },
       });
     }
   }, [root, projectId, changed, missed, reloadTree, checkExternal]);
@@ -148,29 +112,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     const grant = await openProjectRoot(r);
     if (!grant.ok || !grant.path || !grant.rootId) {
       const reason = (grant.error ?? 'grant failed').slice(0, 200);
-      const msg = 'open refused: ' + reason;
-      workspace.setStatus(msg);
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: msg,
-        event: { action: 'project.open-refused', root: r, error: reason },
-      });
+      workspace.setStatus('open refused: ' + reason);
       return;
     }
     // The previous project's files close first (unsaved text is saved);
     // one that cannot be saved stays open and the switch is called off.
-    if (!(await closeAll())) {
-      const msg = 'open cancelled: an open file could not be saved';
-      workspace.setStatus(msg);
-      emit({
-        scope: 'fs',
-        kind: 'warn',
-        actor: 'user',
-        message: msg,
-        event: { action: 'project.open-cancelled' },
-      });
+    const unsaved = await closeAll();
+    if (unsaved !== null) {
+      workspace.setStatus('open cancelled: ' + unsaved);
       // Opening it dropped this window's unsaved text there, and it may be
       // the project that stays open.
       await closeProjectRoot(grant.rootId);
@@ -182,7 +131,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     workspace.setProject({
       root: canon,
       rootId: grant.rootId,
-      watched: isWatched(canon, grant.watch),
+      watched: isWatched(grant.watch),
     });
     // The previous project closes once no unsaved text is on its way there:
     // one that landed later would open it again.
@@ -194,27 +143,14 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     // backend's root id before resolving.
     if (opts?.main) void setMainFile(grant.rootId, grant.path, opts.main);
     setRecentProjects(touchRecentProject(canon));
-    await reloadTree(canon, false);
-    workspace.setStatus('opened ' + canon);
-    emit({
-      scope: 'fs',
-      kind: 'info',
-      actor: 'user',
-      message: 'opened ' + canon,
-      event: { action: 'project.open', root: canon },
-    });
     trash.clear();
+    // A folder that cannot be listed has said so, and has no file to open.
+    if (!(await reloadTree(canon, false))) return;
+    workspace.setStatus('opened ' + canon);
     const m = await resolveMain(canon, grant.rootId, null);
     workspace.setStatus(
       m ? `opened ${canon} (main: ${m})` : `opened ${canon} (no main file found)`,
     );
-    emit({
-      scope: 'fs',
-      kind: m ? 'success' : 'warn',
-      actor: 'system',
-      message: m ? 'main file ' + m : 'no main file found in ' + canon,
-      event: { action: 'main.resolved', root: canon, mainFile: m },
-    });
     // Open the main file on project select. No main → no document open:
     // the editor shows its empty pane.
     if (m) await handleSelect(m);
@@ -231,13 +167,6 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
       await openRoot(r);
     } else {
       workspace.setStatus('open cancelled');
-      emit({
-        scope: 'fs',
-        kind: 'warn',
-        actor: 'user',
-        message: 'cancelled',
-        event: { action: 'project.open-cancelled' },
-      });
     }
   }
 
@@ -245,26 +174,9 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   async function openWelcome(compile = true) {
     try {
       const c = await welcomeProject();
-      emit({
-        scope: 'app',
-        kind: 'info',
-        actor: 'system',
-        message: 'welcome project: ' + c.root,
-        event: { action: 'template.welcome', root: c.root },
-      });
       await openRoot(c.root, { compile, main: c.main });
     } catch (e) {
-      emit({
-        scope: 'app',
-        kind: 'error',
-        actor: 'system',
-        message: 'welcome project unavailable: ' + errorText(e),
-        event: {
-          action: 'template.create-failed',
-          template: 'welcome',
-          error: errorText(e),
-        },
-      });
+      workspace.setStatus('welcome project unavailable: ' + errorText(e));
     }
   }
 

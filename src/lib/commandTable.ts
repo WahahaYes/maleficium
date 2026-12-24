@@ -6,11 +6,12 @@
 // derive from the rows (commands.ts, keymap.ts). The table is static: nothing
 // in it depends on render state.
 
-import { blocked, type ActionGroups } from './actionGroups';
+import type { ActionGroups } from './actionGroups';
 import type { MenuContext } from './commands';
-import { emitFailure } from './events';
+import { errorText } from './errorText';
 import { baseName } from './paths';
 import { pruneRecentProjects } from './recentProjects';
+import { workspace } from './workspace';
 
 /** The menus, in menu-bar order: id and title. */
 export const SECTIONS = [
@@ -134,7 +135,7 @@ export const COMMANDS = [
     enabled: hasProject,
     run: (g) => {
       if (g.active.root) return g.files.handleCreate(g.active.root, 'untitled.tex');
-      blocked('newFile', 'New File needs an open project', 'no-project');
+      workspace.setStatus('New File needs an open project');
     },
   },
   {
@@ -297,12 +298,7 @@ export const COMMANDS = [
     enabled: (ctx) => ctx.isProjectFile,
     run: (g) => {
       if (g.active.inProject) g.dialogs.show('rename');
-      else
-        blocked(
-          'renameActive',
-          'Rename needs a project file (open one first)',
-          'not-a-project-file',
-        );
+      else workspace.setStatus('Rename needs a project file (open one first)');
     },
   },
   {
@@ -593,9 +589,7 @@ export const COMMANDS = [
     run: (g) => {
       void g.compile
         .cancel()
-        .catch((e) =>
-          emitFailure('compile', 'user', 'cancel failed', e, { action: 'compile.cancel-failed' }),
-        );
+        .catch((e) => workspace.setStatus('cancel failed: ' + errorText(e, 120)));
     },
   },
   {

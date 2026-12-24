@@ -340,7 +340,7 @@ pub(crate) fn last_attempt(log: &str) -> &str {
 }
 
 /// A status line carrying the online attempt: the status bar shows it
-/// while the engine is tried, and the event log keeps it.
+/// while the engine is tried, and the job's lines keep it.
 fn attempt_line(text: String) -> CompileLine {
     CompileLine {
         signal: Some(LineSignal::Phase {

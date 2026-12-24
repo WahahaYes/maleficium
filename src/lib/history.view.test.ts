@@ -9,7 +9,7 @@ import {
   retentionSummary,
   truncationNotice,
 } from './history.view';
-import type { RetentionInfo } from './history';
+import type { RetentionInfo } from './generated/api';
 
 const info = (over: Partial<RetentionInfo> = {}): RetentionInfo => ({
   maxRevisionsPerFile: 50,

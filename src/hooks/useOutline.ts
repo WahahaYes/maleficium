@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { emit } from '../lib/events';
 import type { OutlineEntry } from '../lib/generated/structure';
 import { structure } from '../lib/structure';
 import { relInProject, workspace } from '../lib/workspace';
@@ -22,22 +21,10 @@ export function useOutline(tex: string, fileName: string | null) {
         setEntries([]);
         return;
       }
-      const t0 = performance.now();
       structure()
         .outline(projectId, rel, tex)
         .then(({ entries }) => {
-          if (stale) return;
-          setEntries(entries);
-          if (tex.length > 1_000_000) {
-            const ms = Math.round(performance.now() - t0);
-            emit({
-              scope: 'app',
-              kind: 'info',
-              actor: 'system',
-              message: `outline parsed ${entries.length} entries in ${ms}ms`,
-              event: { action: 'outline.parse', entries: entries.length, ms },
-            });
-          }
+          if (!stale) setEntries(entries);
         })
         .catch(() => {
           /* outline never blocks editing */

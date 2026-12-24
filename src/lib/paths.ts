@@ -1,9 +1,5 @@
-// paths.ts — app-local homes for state that must never litter the project dir.
+// paths.ts — path strings: no file contents, and no file system.
 //
-// Trash, the event log, and the main-file association live outside the
-// user's folder, with no in-project fallback; compile outputs are the
-// backend's. Path strings only: no file contents.
-
 // Native paths arrive in the host's form: `/home/u/p` or `C:\Users\u\p`
 // (also UNC `\\server\share`). A path's own prefix picks its rules, so these
 // helpers behave the same on every host and tests cover both forms anywhere.
@@ -92,17 +88,4 @@ export function withExtension(path: string, ext: string): string {
 export function dialogStart(path: string | undefined, home: string): string {
   if (path && isAbsolutePath(path)) return path;
   return path ? joinPath(home, path) : home;
-}
-
-/**
- * App-local event-log home. The current run's JSONL file lives here; the
- * project dir never holds a log.
- */
-export function appEventLogDir(appDataDir: string): string {
-  return joinPath(appDataDir, 'maleficium-log');
-}
-
-/** The JSONL file the running app records its event stream to. */
-export function eventLogPath(appDataDir: string): string {
-  return joinPath(appEventLogDir(appDataDir), 'events.jsonl');
 }

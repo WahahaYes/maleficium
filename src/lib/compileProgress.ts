@@ -1,8 +1,7 @@
-// compileProgress.ts — where a running compile is, folded from its typed
-// bus events (`compile.start`, `compile.phase`, `compile.fetch`) only.
+// compileProgress.ts — where a running compile is, folded from the signals
+// its lines carry.
 
-import type { AppEvent } from './generated/events';
-import type { CompilePhase as EnginePhase } from './generated/structure';
+import type { CompilePhase as EnginePhase, LineSignal } from './generated/structure';
 
 export type CompileProgress = {
   phase: EnginePhase | null;
@@ -25,23 +24,17 @@ export const IDLE_PROGRESS: CompileProgress = {
   firstCompile: false,
 };
 
-export function foldProgress(p: CompileProgress, e: AppEvent): CompileProgress {
-  switch (e.action) {
-    case 'compile.start':
-      return IDLE_PROGRESS;
-    case 'compile.phase':
-      if (e.phase === 'first-compile') return { ...p, firstCompile: true };
-      return {
-        ...p,
-        phase: e.phase,
-        detail: e.detail ?? null,
-        pass: e.phase === 'tex' ? p.pass + 1 : p.pass,
-      };
-    case 'compile.fetch':
-      return e.outcome === 'fetched' ? { ...p, downloads: p.downloads + 1, current: e.file } : p;
-    default:
-      return p;
+export function foldProgress(p: CompileProgress, s: LineSignal): CompileProgress {
+  if (s.kind === 'fetch') {
+    return s.outcome === 'fetched' ? { ...p, downloads: p.downloads + 1, current: s.file } : p;
   }
+  if (s.phase === 'first-compile') return { ...p, firstCompile: true };
+  return {
+    ...p,
+    phase: s.phase,
+    detail: s.detail ?? null,
+    pass: s.phase === 'tex' ? p.pass + 1 : p.pass,
+  };
 }
 
 function phaseText(p: CompileProgress): string | null {
@@ -66,8 +59,7 @@ function phaseText(p: CompileProgress): string | null {
 
 /**
  * One short status-bar line for a running compile, most telling first (it
- * truncates from the end), or null before any signal. The log carries the
- * full first-compile sentence.
+ * truncates from the end), or null before any signal.
  */
 export function progressLabel(p: CompileProgress): string | null {
   const parts: string[] = [];

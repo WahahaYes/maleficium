@@ -1,7 +1,7 @@
 import { blob, request, subscribe } from './service.tauri';
-import type { EventKind } from './generated/events';
-import type { CompileLine, Finding, MissingDependency } from './generated/structure';
+import type { CompileLine, MissingDependency } from './generated/structure';
 import type {
+  BundleProfile,
   CompileOutcome,
   ExportOutcome,
   Exported,
@@ -9,7 +9,6 @@ import type {
   JobStarted,
   SessionEvent,
 } from './generated/api';
-import type { BundleProfile } from './generated/events';
 
 /** A compile that never ran: refused at its start, or with nothing to start. */
 export function refusedOutcome(message: string): CompileOutcome {
@@ -148,18 +147,6 @@ export function describeMissing(m: MissingDependency): string {
   }
 }
 
-/** The log line for a compile's missing dependency, or null when it lacked none. */
-export function missingLine(
-  m: MissingDependency | null,
-  ok: boolean,
-): { kind: EventKind; message: string } | null {
-  if (m === null) return null;
-  return {
-    kind: m.reason === 'bundle-changed' || !ok ? 'error' : 'warn',
-    message: describeMissing(m),
-  };
-}
-
 /** Whether a failed compile's message already carries the sentence for its missing dependency. */
 function logNamesMissing(r: CompileOutcome): boolean {
   return !compiledOk(r) && r.missing !== null && r.message.includes(describeMissing(r.missing));
@@ -169,21 +156,12 @@ function logNamesMissing(r: CompileOutcome): boolean {
  * The compile status line: the main file a run compiled, or its failure. The
  * sentence for a missing dependency (a drift warning included) leads the line,
  * unless a failed run's log already says it. The pdf path is app-internal, so
- * it stays out of the line (see `compileLogTitle`); the event log still
- * records it.
+ * it stays out of the line (see `compileLogTitle`).
  */
 export function compileLogText(r: CompileOutcome, mainRel?: string | null): string {
   const body = compiledOk(r) ? (mainRel ? 'compiled ' + mainRel : 'compiled') : r.message;
   if (!r.missing || logNamesMissing(r)) return body;
   return `${describeMissing(r.missing)}\n${body}`;
-}
-
-/**
- * The message of a failed compile's finish row: its message, or a short line
- * when that is the sentence the `compile.missing` row above it already shows.
- */
-export function failureLine(r: CompileOutcome): string {
-  return logNamesMissing(r) ? 'compile failed' : r.message;
 }
 
 /** The latest successful run: its status line and the pdf it wrote. */
@@ -263,23 +241,5 @@ export async function outputsClean(rootId: string, mainRel: string): Promise<Cle
     return { ok: true, removed, error: null };
   } catch (e) {
     return { ok: false, removed: 0, error: String(e) };
-  }
-}
-
-/** One sentence for a pre-compile finding, with where the document asks. */
-export function describeFinding(f: Finding): string {
-  const at = `${f.path}:${f.line}`;
-  switch (f.kind) {
-    case 'not-in-bundle':
-      return `${f.name} is not in the TeX bundle: add it to your project folder next to your main file (${at}).`;
-    case 'external-tool':
-      return (
-        `${at} needs ${f.name}, a program outside the TeX bundle` +
-        (f.suggestion ? `: ${f.suggestion}` : '')
-      );
-    case 'shell-escape':
-      return `${f.name} needs shell escape, which compiles never enable (${at})`;
-    case 'system-font':
-      return `font "${f.name}" is not installed on this machine (${at})`;
   }
 }

@@ -11,9 +11,9 @@ vi.mock('@tauri-apps/api/core', () => ({
 
 import { invoke, type Channel } from '@tauri-apps/api/core';
 import { useExport } from './useExport';
-import { transport } from '../lib/event-transport';
 import { setProviders, type FsProvider } from '../lib/fs-provider';
 import { PASS_OVERWRITE, type Request, type SessionEvent } from '../lib/generated/api';
+import { workspace } from '../lib/workspace';
 
 /** What is on the disk the service writes to. */
 let taken: Set<string>;
@@ -79,14 +79,9 @@ function exporter(picked: string, replace: boolean) {
 }
 
 const channel: { current?: Channel<SessionEvent> } = {};
-const actions = () =>
-  transport()
-    .snapshot()
-    .map((e) => e.event.action);
-const lastEvent = () => transport().snapshot().slice(-1)[0];
+const said = () => workspace.get().status;
 
 beforeEach(() => {
-  transport().clear();
   taken = new Set();
   written = [];
   warning = undefined;
@@ -94,31 +89,27 @@ beforeEach(() => {
   service(channel);
 });
 
-it('asks once before it replaces what the save dialog did not ask about, and logs what it wrote', async () => {
+it('asks once before it replaces what the save dialog did not ask about, and says what it wrote', async () => {
   // The app completes the name, or picks the folder's: it asks, and Cancel writes nothing.
-  for (const [picked, dest, run] of [
-    ['/out/paper', '/out/paper.pdf', (e) => e.exportPdfAs()],
-    ['/out', '/out/main-bundle', (e) => e.exportBundleAs('folder')],
-  ] as [string, string, (e: ReturnType<typeof useExport>) => Promise<void>][]) {
+  for (const [picked, dest, what, run] of [
+    ['/out/paper', '/out/paper.pdf', 'pdf', (e) => e.exportPdfAs()],
+    ['/out', '/out/main-bundle', 'a folder bundle', (e) => e.exportBundleAs('folder')],
+  ] as [string, string, string, (e: ReturnType<typeof useExport>) => Promise<void>][]) {
     taken.add(dest);
     await run(exporter(picked, false));
     expect([asked, written]).toEqual([[expect.stringContaining(dest)], []]);
     await run(exporter(picked, true));
     expect([asked.length, written]).toEqual([2, [dest]]);
+    expect(said()).toBe(`exported ${what} to ${dest} (1 bytes)`);
     asked = [];
     written = [];
   }
-  expect(actions()).toEqual(['export.done', 'bundle.exported']);
   // The save dialog has asked about the name it gave.
   taken.add('/out/paper.PDF');
   await exporter('/out/paper.PDF', false).exportPdfAs();
   expect([asked, written]).toEqual([[], ['/out/paper.PDF']]);
-  expect(lastEvent().kind).toBe('success');
-  // A pdf older than the last compile is written, and the log says so.
+  // A pdf older than the last compile is written, and the status says so.
   warning = 'this PDF is older';
   await exporter('/out/paper.PDF', false).exportPdfAs();
-  expect(lastEvent()).toMatchObject({
-    kind: 'warn',
-    message: expect.stringMatching(/exported pdf to .*: this PDF is older$/),
-  });
+  expect(said()).toMatch(/exported pdf to .*: this PDF is older$/);
 });
