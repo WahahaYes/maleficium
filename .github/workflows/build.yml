@@ -394,6 +394,9 @@ jobs:
       - name: Clippy (app crate)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo clippy -p maleficium --all-targets -- -D warnings
+      - name: Test (app crate)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test -p maleficium
       - name: Upload smoke logs
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
