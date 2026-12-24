@@ -15,7 +15,7 @@ pub mod mainfile;
 pub mod outputs;
 pub mod proc;
 pub mod replace;
-pub mod roots;
+mod roots;
 pub mod search;
 pub mod structure;
 pub mod synctex;

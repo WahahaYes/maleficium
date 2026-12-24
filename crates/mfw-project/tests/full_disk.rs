@@ -5,7 +5,7 @@
 use mfw_project::live::Indexes;
 use mfw_project::replace::{self, Plans};
 use mfw_project::watch::OwnWrites;
-use mfw_project::{Dirs, Roots, fs, history};
+use mfw_project::{Dirs, Roots, fs, history, mainfile};
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -111,4 +111,16 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     );
     assert_eq!(read("a.tex"), b"x");
     assert_eq!(revisions("b.tex")[0], held.as_bytes());
+
+    // A project that cannot be remembered still opens, and what was is kept.
+    let (main, other) = (rel("s.txt"), dir.join("other"));
+    mainfile::set_association(p, main).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    cap(10);
+    let opened = roots.open(&other.to_string_lossy());
+    let set = mainfile::set_association(p, rel("a.tex"));
+    cap(libc::RLIM_INFINITY);
+    assert!(opened.is_ok_and(|id| roots.get(id).is_ok()));
+    assert!(set.is_err());
+    assert_eq!(mainfile::main_rel(p).unwrap(), main);
 }

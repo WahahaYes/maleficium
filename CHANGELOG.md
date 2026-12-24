@@ -71,6 +71,7 @@
 - **`--mcp` and `export` take a data dir and an engine.** `--data-dir <dir>` (or `MFW_DATA_DIR`) keeps their state in `<dir>` and their cache in `<dir>/cache`, and `MFW_CACHE_DIR` moves the cache alone. `--engine <path>` (or `MFW_ENGINE`) names the engine binary, which is otherwise the one installed beside the app, and `--dumps <dir>` (or `MFW_DUMPS`) the engine's format dumps. The editor window takes none of the options: `maleficium --data-dir <dir>` with no mode exits with code 2. A compile with no engine says so and names `MFW_ENGINE`.
 - **The version-of-record line is gone.** The exported page no longer opens with "paper.pdf is the version of record." and its download link, and `\maleficiumreaderpdfnote` is gone: a paper that still writes it fails to compile. `paper.pdf` still ships in the bundle.
 - **A reader stylesheet's `--m-*` variables take any CSS value.** `oklch()`, `clamp()` and non-ASCII font names work, and no value is left out with a warning.
+- **Project ids are longer.** History, trash and main-file choices kept under the old ids are no longer reachable.
 
 ### Fixes
 
