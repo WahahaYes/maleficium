@@ -19,19 +19,15 @@ fn recorded() -> String {
 }
 
 /// The fixture's conversion without its deliberate problems: a missing
-/// figure, an undefined macro and hostile markup.
+/// figure and an undefined macro.
 fn clean_conversion() -> String {
     let start = CONVERTED.find("<figure id=\"S1.F4\"").unwrap();
     let end = CONVERTED[start..].find("</figure>").unwrap() + start + "</figure>".len();
-    let mut html = format!("{}{}", &CONVERTED[..start], &CONVERTED[end..]);
-    html = html.replace(
+    let html = format!("{}{}", &CONVERTED[..start], &CONVERTED[end..]);
+    html.replace(
         "<span class=\"ltx_ERROR undefined\">\\undefinedmacro</span>",
         "",
-    );
-    let hostile = html.find("<p class=\"ltx_p\" onclick").unwrap();
-    let hostile_end = html[hostile..].find("</p>").unwrap() + hostile + "</p>".len();
-    html.replace_range(hostile..hostile_end, "");
-    html
+    )
 }
 
 /// Scripts the fake engine's conversions of `main.tex` in the folder `dir`,
@@ -319,9 +315,7 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
         ],
     );
     let page = "<link rel=\"stylesheet\" href=\"look/style.css\"><img src=\"../../figures/demo.png\"><img src=\"gone.png\"><script src=\"app.js\"></script>";
-    let page = format!(
-        "{page}<img src=\"%2Eenv\"><link rel=\"data\" href=\"data/config\"><link rel=\"data\" href=\"out/run.log\">"
-    );
+    let page = format!("{page}<link rel=\"data\" href=\"out/run.log\">");
     write(&p, "widgets/two words/index.html", page.as_bytes());
     write(
         &p,
@@ -338,10 +332,6 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
     ] {
         write(&p, &format!("widgets/two words/{f}"), b"x");
     }
-    // A hidden file, by its own name and through a link.
-    write(&p, "widgets/two words/.env", b"KEY");
-    write(&p, ".git/config", b"KEY");
-    link(&p, &p.root.join(".git"), "widgets/two words/data");
     for (name, profile) in [
         ("folder", BundleProfile::Folder),
         ("single.html", BundleProfile::SingleFile),
@@ -357,8 +347,7 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
         assert_eq!(
             told,
             [
-                "widgets/two words names files that are not in the project, so they do not load: gone.png",
-                "widgets/two words names hidden files (a name in the path, or in what it links to, starts with a dot), so they do not load. Rename one only if it may be published: %2Eenv, data/config",
+                "widgets/two words names files that are not there, so they do not load: gone.png",
                 "widgets/two words has files the export did not carry into its page, so a script, link or frame that asks for them will not find them: rows.csv",
             ],
             "{name}: once for the folder"
@@ -382,7 +371,6 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
                 .to_string()
         };
         assert!(doc.starts_with(&fold::widget_document("")));
-        assert!(!doc.contains("http-equiv"), "{name}: no policy of its own");
         for held in [
             "src:url(\"data:font/ttf",
             "src=\"data:image/png",
@@ -391,35 +379,25 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
         ] {
             assert!(doc.contains(held), "{name}: {held}");
         }
-        assert!(!doc.contains("S0VZ"), "{name}: a hidden file's bytes");
     }
 }
 
 #[test]
-fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() {
+fn a_folder_without_a_page_is_an_error_on_its_line_until_fixed() {
     let p = folders(
         "bad-folder",
         &[
             ("missing", "widgets/missing/", ""),
             ("no-page", "figures", ""),
             ("root", "widgets/..", ""),
-            ("outside", "../out/w", ""),
             ("gone-outside", "../nowhere", ""),
-            ("linked-out", "widgets/linked", ""),
             ("good", "widgets/alias", ""),
             ("colon", "widgets/c:d", ""),
             ("backslash", "widgets\\demo", ""),
-            ("hidden", ".cache/w", ""),
-            ("linked-hidden", "widgets/kept", ""),
         ],
     );
     write(&p, "index.html", b"<p>the project's own");
-    std::fs::create_dir_all(p.out.join("w")).unwrap();
-    std::fs::write(p.out.join("w/index.html"), "<p>outside").unwrap();
-    link(&p, &p.out.join("w"), "widgets/linked");
     link(&p, &p.root.join("widgets/demo"), "widgets/alias");
-    write(&p, ".cache/w/index.html", b"<p>");
-    link(&p, &p.root.join(".cache/w"), "widgets/kept");
     let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
     std::fs::write(mfw_project::outputs::log_file(&o.outdir, &o.main_file), "").unwrap();
     let said = || {
@@ -430,40 +408,86 @@ fn a_folder_without_a_page_of_the_project_is_an_error_on_its_line_until_fixed() 
             .map(|d| format!("{}: {}", d.line, d.message))
             .collect::<Vec<_>>()
     };
-    let root = "the project's own folder cannot be a widget: give its page a folder of its own";
+    let root = "a widget needs a folder with a name of its own: put its page in one";
     assert_eq!(
         said(),
         [
-            "11: widget missing: there is no widgets/missing/index.html in the project",
-            "12: widget no-page: there is no figures/index.html in the project",
+            "11: widget missing: there is no widgets/missing/index.html",
+            "12: widget no-page: there is no figures/index.html",
             &format!("13: widget root: {root}"),
-            "14: widget outside: ../out/w is outside the project",
-            "15: widget gone-outside: ../nowhere is outside the project",
-            "16: widget linked-out: widgets/linked is outside the project",
-            "18: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
-            "19: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
-            "20: widget hidden: .cache/w/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
-            "21: widget linked-hidden: widgets/kept/index.html is a hidden file (a name in its path, or in what it links to, starts with a dot): rename or move the folder",
+            "14: widget gone-outside: there is no ../nowhere/index.html",
+            "16: widget colon: widgets/c:d has a \\ or a : in its path: rename it",
+            "17: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
         ]
     );
     // The export refuses the first in the same words.
     let d = dest(&p, "paper");
     let e = export(&p, &d, BundleProfile::Folder).unwrap_err();
-    assert_eq!(
-        e,
-        "widget missing: there is no widgets/missing/index.html in the project"
-    );
+    assert_eq!(e, "widget missing: there is no widgets/missing/index.html");
     assert!(!Path::new(&d).exists());
 
     write(&p, "widgets/missing/index.html", b"<p>");
     write(&p, "figures/index.html", b"<p>");
-    // Windows removes a link to a folder as a folder.
-    let linked = p.root.join("widgets/linked");
-    std::fs::remove_file(&linked)
-        .or_else(|_| std::fs::remove_dir(&linked))
-        .unwrap();
-    write(&p, "widgets/linked/index.html", b"<p>");
-    assert_eq!(said().len(), 7, "a fixed folder's error goes");
+    assert_eq!(said().len(), 4, "a fixed folder's error goes");
+}
+
+#[test]
+fn a_folder_outside_the_project_is_exported_under_its_own_name() {
+    let p = folders(
+        "outside-folder",
+        &[
+            ("one", "../out/shared/w", ""),
+            ("two", "../out/shared/w/", ""),
+        ],
+    );
+    write(
+        &p,
+        "../out/shared/w/index.html",
+        b"<script src=\"../lib.js\"></script>",
+    );
+    write(&p, "../out/shared/lib.js", b"lib()");
+    for (name, profile) in [
+        ("folder", BundleProfile::Folder),
+        ("single.html", BundleProfile::SingleFile),
+    ] {
+        let d = dest(&p, name);
+        let r = export(&p, &d, profile).unwrap();
+        assert!(!kinds(&r).contains(&BundleWarningKind::UnfoldedFiles));
+        let index = reader_html(&d, profile);
+        assert_eq!(index.matches("data-folder=\"w\"").count(), 2, "{name}");
+        let doc = match profile {
+            BundleProfile::Folder => {
+                std::fs::read_to_string(Path::new(&d).join("w/index.html")).unwrap()
+            }
+            _ => island_json(&index, "mfw-widgets")["w/index.html"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        };
+        assert!(doc.ends_with("<script>lib()</script>"), "{name}: {doc}");
+    }
+    // An export never replaces a file the paper is made from.
+    let ours = "<meta name=generator content=\"Maleficium 1.0.0 (folder)\">";
+    let page = p.out.join("shared/w/index.html");
+    std::fs::write(&page, ours).unwrap();
+    for (to, profile) in [
+        ("shared/w/index.html", BundleProfile::SingleFile),
+        ("shared/w", BundleProfile::Folder),
+    ] {
+        let e = export(&p, &dest(&p, to), profile).unwrap_err();
+        assert!(e.contains("the paper uses"), "{to}: {e}");
+        assert_eq!(std::fs::read_to_string(&page).unwrap(), ours);
+    }
+    // Two folders that would share an address are refused.
+    let p = folders(
+        "outside-clash",
+        &[("one", "../out/a/w", ""), ("two", "../out/b/w", "")],
+    );
+    for page in ["../out/a/w/index.html", "../out/b/w/index.html"] {
+        write(&p, page, b"<p>");
+    }
+    let e = export(&p, &dest(&p, "one.html"), BundleProfile::SingleFile).unwrap_err();
+    assert!(e.contains("would both be w in the export"), "{e}");
 }
 
 #[test]
@@ -558,27 +582,6 @@ fn a_destination_inside_the_project_is_refused_and_nothing_is_written() {
             .unwrap_err()
             .contains("absolute")
     );
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlink_that_leaves_the_project_is_not_followed() {
-    let p = folders("symlink", &[("one", "widgets/peek", "")]);
-    let outside = p.out.join("secret.txt");
-    std::fs::write(&outside, b"KEY").unwrap();
-    write(&p, "widgets/peek/index.html", b"<img src=\"link.png\">");
-    std::os::unix::fs::symlink(&outside, p.root.join("widgets/peek/link.png")).unwrap();
-    let d = dest(&p, "one.html");
-    let r = export(&p, &d, BundleProfile::SingleFile).unwrap();
-    assert!(
-        r.warnings
-            .iter()
-            .any(|w| w.message.contains("not in the project") && w.message.ends_with("link.png")),
-        "{:?}",
-        r.warnings
-    );
-    let html = reader_html(&d, BundleProfile::SingleFile);
-    assert!(!html.contains("S0VZ"), "the outside file's bytes");
 }
 
 #[test]
@@ -784,11 +787,10 @@ fn a_folder_that_changed_during_the_export_is_not_replaced() {
     export(&p, &d, BundleProfile::Folder).unwrap();
     let out = PathBuf::from(&d);
     let page = out.join("index.html");
-    // A host may add tags and widen the policy: still the folder's own page.
+    // A host may add tags: still the folder's own page.
     let hosted = std::fs::read_to_string(&page)
         .unwrap()
-        .replace("</title>", "</title><link rel=icon href=/i.png>")
-        .replace("default-src ", "default-src https://example.org ");
+        .replace("</title>", "</title><link rel=icon href=/i.png>");
     std::fs::write(&page, hosted).unwrap();
     assert_eq!(
         check_destination(&p.root, &over(&d, BundleProfile::Folder)).as_deref(),
@@ -1313,17 +1315,6 @@ fn conversion_problems_are_reported_and_never_block_the_article() {
     assert!(fig.message.contains("figures/absent.png") && fig.message.contains("not found"));
     let html = reader_html(&d, BundleProfile::SingleFile);
     assert!(html.contains("ltx_missing_figure") && html.contains("\\undefinedmacro"));
-    let article = &html[html.find("<article").unwrap()..html.find("</article>").unwrap()];
-    for gone in [
-        "onclick",
-        "onerror",
-        "javascript:",
-        "alert(",
-        "<script",
-        "mfw-widgets",
-    ] {
-        assert!(!article.contains(gone), "{gone} reached the page");
-    }
     // The event says the export warned.
     assert_eq!(
         event(
@@ -1505,7 +1496,7 @@ fn the_article_is_the_previews_page_without_the_pdf_in_a_folder_of_its_own() {
     let view = article_page(&p.cx, &p.id, main_tex()).unwrap();
     // A preview open in a browser keeps its file.
     let html = std::fs::read_to_string(&preview.path).unwrap();
-    assert!(!html.contains("http-equiv") && html.contains("<body class=\"m-reader\">"));
+    assert!(html.contains("<body class=\"m-reader\">"));
     let (before, link) = html.split_once("<p class=\"m-pdf-link\">").unwrap();
     let (link, after) = link.split_once("</p>").unwrap();
     assert!(link.contains("id=\"pdf-link\" href=\"data:application/pdf;base64,"));

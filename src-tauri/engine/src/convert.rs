@@ -3,8 +3,8 @@
 //! document.
 //!
 //! No TeX distribution is needed: `session::prepare` makes the engine answer
-//! latexml's `kpsewhich` calls from `--binding-dir` (the app's
-//! `maleficium-interactive.sty.rhai`), then the pinned bundle. The process runs in the
+//! latexml's `kpsewhich` calls from `--binding-dir` (the app's `.rhai`
+//! bindings), then the pinned bundle. The process runs in the
 //! input's directory so `\input` and relative figure paths resolve. Beside the
 //! source nothing is written: latexml's post-processing copies its stylesheets
 //! (`LaTeXML.css`, `ltx-article.css`, ...) into the destination's directory,
@@ -41,6 +41,7 @@ struct Args {
     out: PathBuf,
     log: Option<PathBuf>,
     dumps: Option<PathBuf>,
+    bindings: PathBuf,
     session: Options,
 }
 
@@ -72,14 +73,12 @@ fn parse(args: Vec<OsString>) -> Result<Args, String> {
             _ => return Err(String::from("exactly one input file")),
         }
     }
-    if session.bindings.is_none() {
-        return Err(String::from("no --binding-dir"));
-    }
     Ok(Args {
         input: input.ok_or("no input file")?,
         out: out.ok_or("no --out file")?,
         log,
         dumps,
+        bindings: session.bindings.clone().ok_or("no --binding-dir")?,
         session,
     })
 }
@@ -116,6 +115,8 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
         .map(std::path::absolute)
         .transpose()
         .map_err(|e| format!("bad --log: {e}"))?;
+    let bindings =
+        std::path::absolute(&a.bindings).map_err(|e| format!("bad --binding-dir: {e}"))?;
     let dumps = session::dump_dir(a.dumps.clone())?;
     let source_dir = std::path::absolute(&a.input)
         .ok()
@@ -136,7 +137,7 @@ fn execute(args: Vec<OsString>) -> Result<(), String> {
     std::env::set_current_dir(&source_dir)
         .map_err(|e| format!("cannot enter {}: {e}", source_dir.display()))?;
 
-    let done = convert(source, &out, &source_dir);
+    let done = convert(source, &out, &source_dir, &bindings);
     let log_text = format!("{}\n{}", done.status, done.log);
     if let Some(path) = &log_path {
         std::fs::write(path, &log_text)
@@ -190,8 +191,9 @@ fn summary(done: &Converted) -> String {
 /// Runs the whole pipeline on latexml's 256 MiB-stack worker thread (the
 /// engine is a thread-local singleton; deeply nested math overflows the
 /// default stack) and frees the thread's engine before it exits.
-fn convert(source: String, out: &Path, source_dir: &Path) -> Converted {
+fn convert(source: String, out: &Path, source_dir: &Path, bindings: &Path) -> Converted {
     let out = out.to_string_lossy().into_owned();
+    let bindings = bindings.to_string_lossy().into_owned();
     let source_dir = source_dir.to_string_lossy().into_owned();
     let work = move || {
         let opts = Config {
@@ -210,6 +212,8 @@ fn convert(source: String, out: &Path, source_dir: &Path) -> Converted {
             // on the TeX tree outside the project resolves through the
             // chain's last tier already).
             include_styles: Some(true),
+            // The app's binding of a package wins over latexml's own.
+            search_paths: Some(vec![bindings]),
             ..Config::default()
         };
         let mut converter = Converter::from_config(opts.clone());

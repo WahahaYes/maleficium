@@ -1,5 +1,4 @@
-//! Folding a widget into one inline document, and the policies the reader
-//! page carries.
+//! Folding a widget into one inline document.
 //!
 //! Every widget of an exported bundle is one self-contained html document in
 //! every profile (browser export spike, 2026-09-30): the scripts, styles and
@@ -12,32 +11,10 @@ use mfw_structure::patterns;
 use regex::{Captures, Regex};
 use std::collections::BTreeSet;
 
-/// The reader page of a folder bundle. Its widgets are documents of their
-/// own and do not inherit it. `frame-src` lets one frame any https page, and
-/// `data:` and `blob:` let it save a file: Firefox and WebKit hold a download
-/// to this directive. A `data:` or `blob:` page of a widget never has the site's
-/// origin.
-pub const FOLDER_READER_POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' https: data: blob:; object-src 'none'; form-action 'none'; base-uri 'none'";
-
 /// The most a widget's page and the files it names may be together.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 pub const CHARSET_META: &str = "<meta charset=\"utf-8\">";
-
-/// The policy meta of a page, for the first place in its `<head>`.
-pub fn meta_csp(policy: &str) -> String {
-    format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">")
-}
-
-/// The policy a page's first meta CSP carries (tests read the page's own
-/// policy, not its script text).
-#[cfg(test)]
-pub(crate) fn policy_of(html: &str) -> &str {
-    let tag = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
-    html.split_once(tag)
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .map_or("", |(p, _)| p)
-}
 
 /// What every widget document runs first.
 ///
@@ -145,16 +122,8 @@ pub fn is_metadata(path: &str) -> bool {
 }
 
 /// Reads one file by its `/`-separated path, up to the given number of
-/// bytes.
-pub type Read<'a> = &'a dyn Fn(&str, u64) -> Result<Vec<u8>, NotRead>;
-
-/// Why a file is not read.
-pub enum NotRead {
-    /// There is none.
-    Missing,
-    /// It is a hidden file, which no page may carry.
-    Hidden,
-}
+/// bytes; `None` when there is none.
+pub type Read<'a> = &'a dyn Fn(&str, u64) -> Option<Vec<u8>>;
 
 /// A page with the files it names inlined.
 #[derive(Debug, Default)]
@@ -164,8 +133,6 @@ pub struct Folded {
     pub named: BTreeSet<String>,
     /// The relative references that name no file, as written.
     pub missing: BTreeSet<String>,
-    /// Those that name a hidden file.
-    pub hidden: BTreeSet<String>,
     /// Other things the author should know (module imports, `@import`, an
     /// unclosed element).
     pub notes: BTreeSet<String>,
@@ -185,23 +152,11 @@ fn parent(p: &str) -> &str {
     p.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// A relative reference made from `from_dir`, as a path from the top: `None`
-/// when it is absolute or climbs out.
+/// A relative reference made from `from_dir`, as a path from where that one
+/// starts: `None` when it is absolute.
 fn join(from_dir: &str, reference: &str) -> Option<String> {
-    if reference.starts_with('/') || reference.contains('\\') || reference.contains(':') {
-        return None;
-    }
-    let mut parts: Vec<&str> = from_dir.split('/').filter(|s| !s.is_empty()).collect();
-    for seg in reference.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/"))
+    let absolute = reference.starts_with('/') || reference.contains(['\\', ':']);
+    (!absolute).then(|| crate::widgets::joined(from_dir, reference))
 }
 
 /// The path of a relative reference, as written, without its query and
@@ -220,18 +175,10 @@ impl Page<'_> {
         let path = relative(reference)?;
         let room = self.room?;
         let found = join(from_dir, &percent_decode(path))
-            .ok_or(NotRead::Missing)
-            .and_then(|path| Ok(((self.read)(&path, room + 1)?, path)));
-        let (bytes, path) = match found {
-            Ok(file) => file,
-            Err(why) => {
-                let list = match why {
-                    NotRead::Missing => &mut self.folded.missing,
-                    NotRead::Hidden => &mut self.folded.hidden,
-                };
-                list.insert(reference.trim().to_string());
-                return None;
-            }
+            .and_then(|path| Some(((self.read)(&path, room + 1)?, path)));
+        let Some((bytes, path)) = found else {
+            self.folded.missing.insert(reference.trim().to_string());
+            return None;
         };
         self.folded.named.insert(path.clone());
         self.room = room.checked_sub(bytes.len() as u64);
@@ -437,7 +384,7 @@ pub const ENTRY: &str = "index.html";
 /// searched, the author's or a library's. Fails when the page and its files,
 /// each counted as often as it is named, are larger than [`MAX_BYTES`].
 pub fn inline(entry: &str, read: Read) -> Result<Folded, String> {
-    let page = read(entry, MAX_BYTES + 1).map_err(|_| format!("there is no {entry}"))?;
+    let page = read(entry, MAX_BYTES + 1).ok_or_else(|| format!("there is no {entry}"))?;
     let room = MAX_BYTES.checked_sub(page.len() as u64);
     let page = String::from_utf8(page).map_err(|_| format!("{entry} is not UTF-8"))?;
     // A browser drops a byte order mark that starts a page; behind the

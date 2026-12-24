@@ -8,7 +8,7 @@
 // shown with scripts off, the article itself (title, headings, one contents
 // nav, footnotes collected into a list, the pdf offered as a download link
 // under the title, as main.tex's \maleficiumpdflink{top} asks, and not
-// embedded; the folder's link is followed once), the page's own policy, no
+// embedded; the folder's link is followed once), no
 // request beyond the bundle's own files, and the sandbox controls: an
 // unsandboxed and an allow-same-origin frame read their parent (red), a frame
 // with the widget sandbox does not. A widget reaches the network from both
@@ -26,7 +26,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { arg, check, cspContext, finish, launch, sleep, until, violations } from './browser.mjs';
+import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
 const singleFile = arg('--single');
 const folderDir = arg('--folder');
@@ -143,9 +143,9 @@ async function scrollThrough(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
-// A page at `url` that records CSP violations, every widget brought near the screen.
+// A page at `url`, every widget brought near the screen.
 async function opened(url, options = {}) {
-  const ctx = await cspContext(browser, options);
+  const ctx = await browser.newContext(options);
   const page = await ctx.newPage();
   await page.goto(url);
   await scrollThrough(page);
@@ -278,7 +278,6 @@ const inspect = (page) =>
           framed: Math.abs(r.width - fr.width) < 2 && Math.abs(r.height - fr.height) < 2,
         };
       }),
-      csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content,
       title: document.title,
       anyUnsafeFrame: [...document.querySelectorAll('iframe')].some((f) =>
         (f.getAttribute('sandbox') ?? '').includes('allow-same-origin'),
@@ -286,8 +285,8 @@ const inspect = (page) =>
     };
   });
 
-async function reader(label, url, expectCsp, requests = null) {
-  const ctx = await cspContext(browser, { viewport: { width: 900, height: 400 } });
+async function reader(label, url, requests = null) {
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 400 } });
   const page = await ctx.newPage();
   await page.goto(url);
   // Lazy mount: give a wrong eager mount time to happen first.
@@ -393,25 +392,11 @@ async function reader(label, url, expectCsp, requests = null) {
     s.frames.length > 0 && s.frames.every((f) => f.background === s.background),
     JSON.stringify([s.background, s.frames.map((f) => f.background)]),
   );
-  check(`${label}: the page's policy is its profile's`, s.csp === expectCsp, s.csp);
-  const broken = await violations(page);
-  check(
-    `${label}: the reader's own page breaks no CSP directive`,
-    broken.length === 0,
-    broken.join('; '),
-  );
   return { ctx, page, s };
 }
 
-const fold = readFileSync(
-  new URL('../crates/mfw-service/src/bundle/fold.rs', import.meta.url),
-  'utf8',
-);
-const constant = (name) => new RegExp(`const ${name}: &str = "([^"]*)";`).exec(fold)[1];
-const FOLDER_CSP = constant('FOLDER_READER_POLICY');
-
 // ---- the three loads ----
-const sH = await reader('single-file over http', `${single.origin}/`, undefined);
+const sH = await reader('single-file over http', `${single.origin}/`);
 check(
   'single-file over http: the pdf link is the inline data url',
   sH.s.pdfLink.startsWith('data:application/pdf'),
@@ -424,10 +409,10 @@ check(
 );
 await sH.ctx.close();
 
-const sF = await reader('single-file from file://', pathToFileURL(singleFile).href, undefined);
+const sF = await reader('single-file from file://', pathToFileURL(singleFile).href);
 await sF.ctx.close();
 
-const fH = await reader('folder over http', `${folder.origin}/`, FOLDER_CSP, folder.requests);
+const fH = await reader('folder over http', `${folder.origin}/`, folder.requests);
 check(
   'folder over http: the pdf link is paper.pdf beside the page',
   fH.s.pdfLink === 'paper.pdf',
@@ -805,7 +790,7 @@ if (foldersDir) {
     ['single-file', inSingle, `${inSingle}/`],
     ['folder from file://', null, pathToFileURL(join(folderRoot, 'index.html')).href],
   ]) {
-    const ctx = await cspContext(browser, {
+    const ctx = await browser.newContext({
       colorScheme: 'dark',
       viewport: { width: 900, height: 700 },
     });

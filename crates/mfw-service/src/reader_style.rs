@@ -1,25 +1,21 @@
 //! The author's reader stylesheet: `\maleficiumreaderstyle{reader.css}`
-//! names a CSS file in the project that the reader page applies after the
-//! theme's tokens, in the app's article view and every export profile.
-//!
-//! The file is the author's own, but it lands inside the reader page, which
-//! runs the widgets' host script and works offline, so it is read through
-//! the project's confinement and checked before any of it is written:
+//! names a CSS file that the reader page applies after the theme's tokens, in
+//! the app's article view and every export profile. It is checked before any
+//! of it is written:
 //!
 //! - no `@import`: the file it loads would not be there offline;
 //! - nothing that leaves the `<style>` element: `</` is refused;
-//! - `url()` takes a `data:` image or font, or a file in the project
-//!   (relative to the stylesheet), which is inlined as a `data:` URI so the
-//!   page needs no network and no extra files in any profile. Remote,
-//!   absolute and escaping paths are refused.
+//! - `url()` takes a `data:` image or font, or a file (relative to the
+//!   stylesheet), which is inlined as a `data:` URI so the page needs no
+//!   network and no extra files in any profile. A remote one is refused.
 //!
 //! A refusal is a plain message for the export's warnings; the page then
 //! keeps the theme alone.
 
-use crate::Core;
+use crate::widgets::joined;
 use base64::Engine as _;
-use std::path::Path;
-use typed_path::{Utf8UnixComponent, Utf8UnixPath, Utf8UnixPathBuf};
+use mfw_project::guard;
+use std::path::{Path, PathBuf};
 
 /// What the stylesheet may not contain, with the reason a refusal gives.
 const REFUSED: &[(&str, &str)] = &[
@@ -47,50 +43,31 @@ fn media_type(path: &str) -> Option<&'static str> {
     })
 }
 
-/// `rel` joined to `dir` and normalized, refusing an absolute path or one
-/// that climbs above the project root (the confined read checks again).
-fn join_rel(dir: &Utf8UnixPath, rel: &str) -> Result<Utf8UnixPathBuf, String> {
-    if Path::new(rel).is_absolute() || rel.starts_with('/') || rel.starts_with('\\') {
-        return Err(format!(
-            "`{rel}` is an absolute path; name a file in the project"
-        ));
-    }
-    let mut out = Utf8UnixPathBuf::new();
-    for c in dir.join(rel).components() {
-        match c {
-            Utf8UnixComponent::Normal(p) => out.push(p),
-            Utf8UnixComponent::CurDir => {}
-            Utf8UnixComponent::ParentDir => {
-                if !out.pop() {
-                    return Err(format!("`{rel}` is outside the project"));
-                }
-            }
-            Utf8UnixComponent::RootDir => {
-                return Err(format!("`{rel}` is not a project path"));
-            }
-        }
-    }
-    if out.as_str().is_empty() {
-        return Err(format!("`{rel}` names no file"));
-    }
-    Ok(out)
-}
-
-/// The stylesheet `style` (relative to the main file's folder `main_dir`),
-/// checked, with every project `url()` inlined: CSS ready to follow the
-/// theme's. `Err` is the plain reason it was not applied.
+/// The stylesheet `style`, named from `main_dir`, the main file's folder in
+/// the project `root`: checked, with every `url()` file inlined, CSS ready to
+/// follow the theme's. Adds the files it reads to `files`, by canonical path.
+/// `Err` is the plain reason it was not applied.
 pub fn load(
-    cx: &Core,
-    root_id: &str,
-    main_dir: &Utf8UnixPath,
+    root: &Path,
+    main_dir: &str,
     style: &str,
+    files: &mut Vec<PathBuf>,
 ) -> Result<String, String> {
-    let rel = join_rel(main_dir, style)?;
-    if !rel.as_str().to_ascii_lowercase().ends_with(".css") {
+    let mut read = |path: &str| {
+        let file = guard::resolved(&root.join(path));
+        // A pipe or a device would hold the export up.
+        if !file.is_file() {
+            return Err(String::from("there is no such file"));
+        }
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        files.push(file);
+        Ok(bytes)
+    };
+    let path = joined(main_dir, style);
+    if !path.to_ascii_lowercase().ends_with(".css") {
         return Err(format!("reader style `{style}` is not a .css file"));
     }
-    let bytes = mfw_project::fs::read_bytes(&cx.project(root_id)?, &rel)
-        .map_err(|e| format!("reader style `{style}` cannot be read: {e}"))?;
+    let bytes = read(&path).map_err(|e| format!("reader style `{style}` cannot be read: {e}"))?;
     let css = String::from_utf8(bytes)
         .map_err(|_| format!("reader style `{style}` is not UTF-8 text"))?;
     let lower = css.to_ascii_lowercase();
@@ -99,19 +76,17 @@ pub fn load(
             return Err(format!("reader style `{style}` is not applied: {why}"));
         }
     }
-    let css_dir = rel.parent().unwrap_or(Utf8UnixPath::new(""));
-    inline_urls(&css, css_dir, |path| {
-        mfw_project::fs::read_bytes(&cx.project(root_id)?, Utf8UnixPath::new(path))
-    })
-    .map_err(|e| format!("reader style `{style}` is not applied: {e}"))
+    let css_dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    inline_urls(&css, css_dir, read)
+        .map_err(|e| format!("reader style `{style}` is not applied: {e}"))
 }
 
-/// `css` with each `url(...)` checked and every project file inlined.
-/// `read` reads a project-relative path.
+/// `css`, a file of the folder `css_dir`, with each `url(...)` checked and every
+/// file inlined through `read`.
 pub(crate) fn inline_urls(
     css: &str,
-    css_dir: &Utf8UnixPath,
-    read: impl Fn(&str) -> Result<Vec<u8>, String>,
+    css_dir: &str,
+    mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<String, String> {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
@@ -145,7 +120,7 @@ pub(crate) fn inline_urls(
             return Err(format!("url({}) names no file", short(target)));
         } else if target.starts_with("//") || has_scheme(target) {
             return Err(format!(
-                "url({}) is remote; the reader works offline, so put the file in the project",
+                "url({}) is remote; the reader works offline, so save the file beside the stylesheet",
                 short(target)
             ));
         } else {
@@ -153,8 +128,7 @@ pub(crate) fn inline_urls(
             let mime = media_type(path).ok_or_else(|| {
                 format!("url({path}) is not a font or image file this page can inline")
             })?;
-            let rel = join_rel(css_dir, path)?;
-            let bytes = read(rel.as_str()).map_err(|e| format!("url({path}): {e}"))?;
+            let bytes = read(&joined(css_dir, path)).map_err(|e| format!("url({path}): {e}"))?;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
             out.push_str(&format!("url(\"data:{mime};base64,{b64}\")"));
         }
@@ -193,13 +167,13 @@ mod tests {
     }
 
     fn inline(css: &str, dir: &str, fs: &BTreeMap<String, Vec<u8>>) -> Result<String, String> {
-        inline_urls(css, Utf8UnixPath::new(dir), |p| {
+        inline_urls(css, dir, |p| {
             fs.get(p).cloned().ok_or_else(|| format!("no file {p}"))
         })
     }
 
     #[test]
-    fn project_files_inline_as_data_and_data_uris_pass() {
+    fn files_inline_as_data_and_data_uris_pass() {
         let fs = files(&[("style/fonts/a.woff2", b"WOF2"), ("style/bg.png", b"PNG!")]);
         let out = inline(
             "@font-face{src:url(fonts/a.woff2) format('woff2')}\n.m-reader{background:url('./bg.png?v=2')}\n.x{background:URL(\"data:image/svg+xml,%3Csvg%3E\")}",
@@ -223,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_escaping_and_unknown_urls_are_refused_plainly() {
+    fn remote_and_unknown_urls_are_refused_plainly() {
         let fs = files(&[("a.png", b"x"), ("notes.txt", b"x")]);
         for (css, says) in [
             (
@@ -231,8 +205,6 @@ mod tests {
                 "is remote",
             ),
             (".a{background:url(//cdn.example.com/x.png)}", "is remote"),
-            (".a{background:url(/etc/passwd.png)}", "absolute path"),
-            (".a{background:url(../../a.png)}", "outside the project"),
             (".a{background:url(notes.txt)}", "not a font or image"),
             (
                 ".a{background:url(data:text/html,x)}",
@@ -247,68 +219,44 @@ mod tests {
     }
 
     #[test]
-    fn style_paths_stay_in_the_project() {
-        assert_eq!(
-            join_rel(Utf8UnixPath::new("paper"), "reader.css")
-                .unwrap()
-                .as_str(),
-            "paper/reader.css"
-        );
-        assert_eq!(
-            join_rel(Utf8UnixPath::new("paper"), "../shared/r.css")
-                .unwrap()
-                .as_str(),
-            "shared/r.css"
-        );
-        assert!(join_rel(Utf8UnixPath::new(""), "../r.css").is_err());
-        assert!(join_rel(Utf8UnixPath::new(""), "/r.css").is_err());
-    }
-
-    #[test]
-    fn a_project_stylesheet_loads_and_refusals_name_the_reason() {
-        let cx = &Core::default();
+    fn a_stylesheet_loads_and_refusals_name_the_reason() {
         let dir = mfw_project::test_scratch::dir("reader-style");
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("paper/fonts")).unwrap();
-        let root = dunce::canonicalize(&dir).unwrap();
-        cx.roots()
-            .grant_root("rs", &root.to_string_lossy())
-            .unwrap();
-        std::fs::write(dir.join("paper/fonts/a.woff2"), b"WOF2").unwrap();
-        std::fs::write(
-            dir.join("paper/reader.css"),
-            ".m-reader{--m-color-bg:#FAF3E8}\n@font-face{font-family:A;src:url(fonts/a.woff2)}",
-        )
-        .unwrap();
-        let css = load(cx, "rs", Utf8UnixPath::new("paper"), "reader.css").unwrap();
-        assert!(css.contains("--m-color-bg:#FAF3E8") && css.contains("data:font/woff2"));
+        std::fs::create_dir_all(dir.join("proj/paper")).unwrap();
+        std::fs::create_dir_all(dir.join("shared")).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let root = dir.join("proj");
+        let mut files = Vec::new();
+        let mut load = |style: &str| super::load(&root, "paper", style, &mut files);
+        std::fs::write(dir.join("shared/a.woff2"), b"WOF2").unwrap();
+        let sheet = ".m-reader{--m-color-bg:#FAF3E8}\n@font-face{font-family:A;src:url(a.woff2)}";
+        std::fs::write(dir.join("shared/reader.css"), sheet).unwrap();
+        // The files may be outside the project, by either kind of path.
+        let absolute = dir
+            .join("shared/reader.css")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for style in ["../../shared/reader.css", &absolute] {
+            let css = load(style).unwrap();
+            assert!(css.contains("--m-color-bg:#FAF3E8") && css.contains("data:font/woff2"));
+        }
 
         for (body, says) in [
             ("@import url(x.css);", "@import"),
             ("/* fine */ .a{} </style><script>", "`</`"),
         ] {
-            std::fs::write(dir.join("paper/bad.css"), body).unwrap();
-            let e = load(cx, "rs", Utf8UnixPath::new("paper"), "bad.css").unwrap_err();
+            std::fs::write(root.join("paper/bad.css"), body).unwrap();
+            let e = load("bad.css").unwrap_err();
             assert!(
                 e.contains("is not applied") && e.contains(says),
                 "{body}: {e}"
             );
         }
-        assert!(
-            load(cx, "rs", Utf8UnixPath::new("paper"), "missing.css")
-                .unwrap_err()
-                .contains("cannot be read")
-        );
-        std::fs::write(dir.join("paper/r.txt"), ".a{}").unwrap();
-        assert!(
-            load(cx, "rs", Utf8UnixPath::new("paper"), "r.txt")
-                .unwrap_err()
-                .contains("not a .css file")
-        );
-        assert!(
-            load(cx, "rs", Utf8UnixPath::new(""), "../outside.css")
-                .unwrap_err()
-                .contains("outside the project")
+        assert!(load("missing.css").unwrap_err().contains("cannot be read"));
+        assert!(load("r.txt").unwrap_err().contains("not a .css file"));
+        assert_eq!(
+            files[..2],
+            ["shared/reader.css", "shared/a.woff2"].map(|f| dir.join(f))
         );
     }
 }

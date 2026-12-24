@@ -2,6 +2,7 @@
 \usepackage{amsmath,amsthm}
 \usepackage{subcaption}
 \usepackage{booktabs}
+\usepackage{tikz}
 \usepackage{maleficium-interactive}
 \input{graphics}
 \maleficiumreaderstyle{reader.css}
@@ -193,6 +194,33 @@ the one after it has none.
 \centering
 \includegraphics[height=3cm]{plain.png}
 \end{figure}
+
+\subsection{A drawing}
+\DeclareRobustCommand{\step}[1]{\tikz[baseline=(n.base)]\node[circle, draw, inner sep=1pt] (n) {#1};}
+Figure~\ref{fig:drawing} is drawn in the source with TikZ, and so is the mark~\step{1} in this line.
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+  \draw[->] (0,0) -- (12,0) node[right] {$x$};
+  \draw[->] (0,0) -- (0,3) node[above] {$y$};
+  \draw[thick, blue] (0,0) .. controls (4,3) and (8,3) .. (11.5,0.5);
+  \node at (6,1) {under the curve};
+\end{tikzpicture}
+\caption{A drawing as wide as the text, and mark~\step{2}.}
+\label{fig:drawing}
+\end{figure}
+\begin{figure}[ht]
+\centering
+\resizebox{0.5\textwidth}{!}{\tikz\draw[fill=yellow] (0,0) rectangle (4,1);}
+\caption{A filled drawing scaled by its box.}
+\end{figure}
+
+\step{3}: this mark starts its paragraph.
+\begin{center}
+\tikz\draw[->] (0,0) -- (3,1);
+
+A label under a drawing.
+\end{center}
 
 \subsection{Subfloats}
 Figure~\ref{fig:subs} uses the standard \texttt{subcaption} package, with

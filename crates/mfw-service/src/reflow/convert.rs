@@ -1,7 +1,7 @@
 //! The conversion of a main file to HTML ([`mfw_project::convert`]) with the
-//! binding of `maleficium-interactive`, and what its log says. The log's
-//! summary names undefined macros and missing files (`N undefined
-//! macros[\a, \b]`, `N missing files[x.sty]`) the detail lines may not carry.
+//! bindings of [`PACKAGES`], and what its log says. The log's summary names
+//! undefined macros and missing files (`N undefined macros[\a, \b]`,
+//! `N missing files[x.sty]`) the detail lines may not carry.
 
 use crate::Core;
 use mfw_project::convert::{self, Conversion, ConvertSpec};
@@ -10,19 +10,29 @@ use mfw_project::proc::CancelToken;
 
 use std::path::Path;
 
-/// The latexml binding of `maleficium-interactive.sty`.
-const BINDING: &[u8] =
-    include_bytes!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai");
+/// The latexml bindings of packages, by file name.
+const PACKAGES: [(&str, &str); 2] = [
+    (
+        "maleficium-interactive.sty.rhai",
+        include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai"),
+    ),
+    (
+        "fontspec.sty.rhai",
+        include_str!("../../../../embed-runtime/tex/fontspec.sty.rhai"),
+    ),
+];
 
 /// Convert `main` (a canonical `.tex` path) under `work`, an empty app-owned
 /// scratch directory; `cancel` stops it.
 pub fn article(cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
     let bindings = work.join("bindings");
-    if let Err(e) = std::fs::create_dir_all(&bindings)
-        .and_then(|()| std::fs::write(bindings.join("maleficium-interactive.sty.rhai"), BINDING))
-    {
+    if let Err(e) = std::fs::create_dir_all(&bindings).and_then(|()| {
+        PACKAGES
+            .iter()
+            .try_for_each(|(name, text)| std::fs::write(bindings.join(name), text))
+    }) {
         return Conversion {
-            html: Err(format!("cannot write the converter binding: {e}")),
+            html: Err(format!("cannot write the converter bindings: {e}")),
             log: String::new(),
         };
     }
@@ -189,13 +199,17 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_gets_the_binding_of_the_package() {
+    fn the_engine_gets_the_bindings_of_the_packages() {
         let cx = Core::on_fake_engine(mfw_project::Dirs::scratch());
-        let work = mfw_project::test_scratch::dir("convert-binding");
+        let work = mfw_project::test_scratch::dir("convert-bindings");
         std::fs::create_dir_all(&work).unwrap();
-        let script = r#"{"convert": [{"write": {"path": "{out}", "copy": "bindings/maleficium-interactive.sty.rhai"}}]}"#;
-        std::fs::write(work.join("fake-engine.jsonl"), script).unwrap();
-        let c = article(&cx, &work.join("main.tex"), &work, &CancelToken::new());
-        assert_eq!(c.html.unwrap().as_bytes(), BINDING);
+        for (name, text) in PACKAGES {
+            let script = serde_json::json!({ "convert": [
+                {"write": {"path": "{out}", "copy": format!("bindings/{name}")}},
+            ]});
+            std::fs::write(work.join("fake-engine.jsonl"), script.to_string()).unwrap();
+            let c = article(&cx, &work.join("main.tex"), &work, &CancelToken::new());
+            assert_eq!(c.html.unwrap(), text);
+        }
     }
 }

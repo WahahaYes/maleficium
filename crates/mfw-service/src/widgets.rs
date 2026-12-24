@@ -406,7 +406,7 @@ impl Paper {
             }
             if f[0] == "style" {
                 // `style|<path>`: the author's reader stylesheet. The path is
-                // only recorded here; the exporter confines and checks it.
+                // only recorded here; the exporter checks the file.
                 let path = f.get(1).copied().unwrap_or("").trim();
                 if f.len() != 2 || path.is_empty() {
                     return Err(format!(
@@ -496,8 +496,8 @@ pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Widg
     read(cx, root_id, main_rel).map(|p| p.list())
 }
 
-/// The paper of `main_rel`'s last compile, its widget folders made
-/// root-relative. Fails when the document was never compiled and when the
+/// The paper of `main_rel`'s last compile, its widget folders named from the
+/// project root. Fails when the document was never compiled and when the
 /// sidecar is unreadable or malformed. A compile of a document without the
 /// package leaves no sidecar: an empty paper.
 pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
@@ -508,34 +508,36 @@ pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, 
     let mut paper = recorded(&o)?;
     let main_dir_rel = mfw_project::fs::main_dir(main_rel);
     for w in &mut paper.widgets {
-        w.folder = root_relative(main_dir_rel, &w.folder);
+        w.folder = joined(main_dir_rel.as_str(), &w.folder);
     }
     Ok(paper)
 }
 
-/// A widget's folder as the document names it (relative to the main file's
-/// folder) made root-relative: `.` and empty segments dropped, `..` taken
-/// back. One above the root keeps its leading `..` (and the root itself is
-/// `.`), for the exporter to refuse.
-fn root_relative(main_dir: &Utf8UnixPath, folder: &str) -> String {
-    let mut up = 0;
-    let mut segs: Vec<&str> = Vec::new();
-    for seg in main_dir.as_str().split('/').chain(folder.split('/')) {
+/// `path`, named from the folder `dir`, with `.` and empty segments dropped and
+/// `..` taken back. One above the start of `dir` keeps its leading `..`, an
+/// absolute path stays one, and `dir`'s own start is `.`.
+pub(crate) fn joined(dir: &str, path: &str) -> String {
+    let rooted = |p: &str| std::path::Path::new(p).has_root();
+    let path = if dir.is_empty() || rooted(path) {
+        path.to_string()
+    } else {
+        format!("{dir}/{path}")
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
         match seg {
             "" | "." => {}
-            ".." => {
-                if segs.pop().is_none() {
-                    up += 1;
-                }
+            ".." if out.last().is_some_and(|last| *last != "..") => {
+                out.pop();
             }
-            s => segs.push(s),
+            ".." if rooted(&path) => {}
+            _ => out.push(seg),
         }
     }
-    let path: Vec<&str> = std::iter::repeat_n("..", up).chain(segs).collect();
-    if path.is_empty() {
-        ".".to_string()
-    } else {
-        path.join("/")
+    match out.join("/") {
+        rest if path.starts_with('/') => format!("/{rest}"),
+        rest if rest.is_empty() => ".".to_string(),
+        rest => rest,
     }
 }
 

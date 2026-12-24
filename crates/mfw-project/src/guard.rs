@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Reject empty strings and anything containing a NUL byte. Every check
 /// below starts here — NUL would truncate at C boundaries downstream.
-pub fn reject_empty_nul(raw: &str) -> Result<&str, String> {
+pub(crate) fn reject_empty_nul(raw: &str) -> Result<&str, String> {
     if raw.is_empty() {
         return Err("forbidden path: empty".to_string());
     }

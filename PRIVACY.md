@@ -25,10 +25,12 @@ The app itself uses the network only to download TeX support files its Tectonic 
 
 A paper's widgets are code its author wrote, and they may contact other sites. This holds in the app's Article tab, in Preview in Browser and in exported paper bundles. A widget runs without asking, may load from any site and may send it what the widget holds. A site it contacts sees your IP address and browser. The app does not limit this or list the sites ([details](docs/INTERACTIVE-PAPERS.md#what-a-widget-may-load)). Open only papers you trust.
 
+An export copies every file the paper and its widgets' pages name into the page, from outside the project and hidden files too, without a warning. Anyone you give the page to can read them.
+
 ## The MCP server
 
 - It speaks over stdio, runs only when your agent starts it, and needs no network beyond the engine download.
-- Its file, search and replace calls work only inside the project folders its agent grants for the session, and refuse paths that leave them. A compile reads and writes whatever files the paper names, and making its web page reads them.
+- Its file, search and replace calls work only inside the project folders its agent grants for the session, and refuse paths that leave them. A compile reads and writes whatever files the paper names, and making its web page reads the files the paper and its widgets' pages name and puts them in the page.
 - Its tools change a granted project by replacing text (previewed, with one-step undo), by moving a file to the trash (with restore), and by adding `maleficium-interactive.sty` beside a main file that lacks it. An export or a new project is written where the agent says, another project included. An export can go anywhere outside the project it exports, and replaces a file or an earlier export only when the agent asks it to overwrite.
 - Every tool call is appended to the same event log, marked as the agent's, so the log shows what the agent did.
 

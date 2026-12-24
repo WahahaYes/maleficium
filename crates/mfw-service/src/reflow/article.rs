@@ -10,8 +10,7 @@
 //! 5. post-processing: the article element alone (no latexml page chrome),
 //!    a contents list after the abstract, in-page links (citations to the
 //!    bibliography, references to figures) made `#fragment` links and dead
-//!    ones unlinked;
-//! 6. [`sanitize`] last.
+//!    ones unlinked.
 //!
 //! Headings keep the numbers latexml typeset (`ltx_tag`): unnumbered
 //! sections stay unnumbered. None of the problems found stops the article:
@@ -19,12 +18,11 @@
 
 use super::figures::{self, FigureWarning};
 use super::join::{self, JoinError};
-use super::sanitize;
 use crate::bundle::fold;
 use crate::widgets::PdfLink;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// One widget's mount unit, as the page's script finds and mounts it.
 pub struct Mount<'a> {
@@ -119,8 +117,6 @@ fn group_undefined(texts: Vec<String>) -> Vec<UndefinedMacro> {
 pub struct Input<'a> {
     /// The converted HTML document.
     pub html: &'a str,
-    /// The project: a figure outside it becomes a placeholder.
-    pub root: &'a Path,
     /// The main file's folder, which figure paths start from.
     pub main_dir: &'a Path,
     pub mode: figures::Mode,
@@ -135,9 +131,7 @@ pub struct Input<'a> {
     pub pdf_link: PdfLink,
 }
 
-/// The empty paragraph the reader replaces with the PDF download link: the
-/// link's `id` and `data:` href would not pass the sanitizer, so the article
-/// only marks the spot.
+/// The empty paragraph the reader replaces with the PDF download link.
 pub const PDF_LINK_SLOT: &str = "<p class=\"m-pdf-link\"></p>";
 
 /// Where the article's contents list sits in the text.
@@ -153,9 +147,11 @@ pub enum ContentsAt {
 }
 
 pub struct Article {
-    /// The sanitized `<article>` element.
+    /// The `<article>` element.
     pub html: String,
     pub issues: Vec<Issue>,
+    /// The figure and poster files read, by canonical path.
+    pub files: Vec<PathBuf>,
 }
 
 /// The mount unit markup `reader.js` mounts a widget into: a figure that names
@@ -209,15 +205,15 @@ pub fn mount_unit(m: &Mount, poster: Option<&str>) -> String {
     )
 }
 
-/// Runs steps 2 to 6. Fails only when the figures cannot be written at all
-/// (the project or the main file's folder is not a directory, or `figures/`
+/// Runs steps 2 to 5. Fails only when the figures cannot be written at all
+/// (the main file's folder is not a directory, or `figures/`
 /// cannot be created).
 pub fn build(input: Input) -> Result<Article, String> {
     let mut issues = Vec::new();
     let opts = figures::Options {
         graphics_paths: input.paper.graphics_paths.clone(),
     };
-    let mut embedded = figures::embed(input.html, input.root, input.main_dir, &input.mode, &opts)?;
+    let mut embedded = figures::embed(input.html, input.main_dir, &input.mode, &opts)?;
     issues.extend(embedded.warnings.into_iter().map(Issue::Figure));
 
     let joined = join::join(&embedded.html, &input.paper.widgets)
@@ -255,8 +251,9 @@ pub fn build(input: Input) -> Result<Article, String> {
         issues.push(Issue::Undefined(undefined));
     }
     Ok(Article {
-        html: sanitize::sanitize(&post, input.mounts),
+        html: post,
         issues,
+        files: embedded.figures.into_files().collect(),
     })
 }
 
@@ -310,6 +307,12 @@ fn post_process(
         }
     }
 
+    // The last first: a drawing moved into its paragraph takes the ones before
+    // it along.
+    for drawing in doc.select("article.ltx_document svg").nodes().iter().rev() {
+        place_drawing(drawing);
+    }
+
     // A proof's closing mark is amsthm's qed symbol (U+220E), which renders
     // as a solid box in fonts without the glyph: draw the box in CSS
     // instead, so the mark reads in every browser.
@@ -334,7 +337,10 @@ fn post_process(
     for a in doc.select("article.ltx_document a[href]").nodes() {
         let href = a.attr("href").map(|h| h.to_string()).unwrap_or_default();
         let lower = href.to_ascii_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") {
+        if ["http://", "https://", "mailto:"]
+            .iter()
+            .any(|kept| lower.starts_with(kept))
+        {
             continue;
         }
         match href.split_once('#') {
@@ -411,7 +417,7 @@ fn post_process(
 
 /// Drop latexml's copies of the page colour from the math. `\pagecolor`
 /// is a font background to latexml: text carries it once, as
-/// `--ltx-bg-color` on the article root (a style the sanitizer drops), but
+/// `--ltx-bg-color` on the article root (which no reader rule uses), but
 /// the MathML writer resolves the inherited background and restates it as
 /// `mathbackground` on every token, which would paint the page's light
 /// colour behind each formula on a dark reader. The reader takes the page
@@ -450,6 +456,77 @@ fn ltx_background(style: &str) -> Option<String> {
         let (k, v) = d.split_once(':')?;
         (k.trim() == "--ltx-bg-color").then(|| v.trim().to_string())
     })
+}
+
+/// Fits a TikZ drawing to the page. The colour it has where the author gave
+/// none (its ink) becomes the text's, and one that starts a paragraph joins
+/// the text, which latexml puts after it. Two keep their ink: one that stands
+/// alone, marked `m-drawing` to sit on the paper's colour, and one that fills
+/// a shape with a colour, on which the ink may lie.
+fn place_drawing(drawing: &dom_query::NodeRef) {
+    const PAINTS: [&str; 2] = ["fill", "stroke"];
+    let ink = drawing
+        .attr("color")
+        .map_or_else(|| "#000000".to_string(), |c| c.to_string());
+    let (mut has_ink, mut has_fill) = (false, false);
+    for part in drawing.descendants() {
+        for paint in PAINTS {
+            if part.attr(paint).is_some_and(|colour| *colour == *ink) {
+                part.set_attr(paint, "currentColor");
+            }
+        }
+        // The page shows a label in the ink, whatever its colour.
+        has_ink |= part.has_name("foreignObject");
+        if !part.has_name("path") {
+            continue;
+        }
+        let style = part.attr("style").unwrap_or_default();
+        for paint in PAINTS {
+            let colour = part.ancestors(None).iter().find_map(|g| g.attr(paint));
+            if let Some(colour) = colour
+                && !style.contains(&format!("{paint}:none"))
+            {
+                let inked = &*colour == "currentColor";
+                has_ink |= inked;
+                has_fill |= !inked && paint == "fill";
+            }
+        }
+    }
+    drawing.remove_attr("color");
+
+    let holder = drawing.parent().filter(|p| p.has_class("ltx_inline-block"));
+    let around = drawing.ancestors(None);
+    let in_figure = around
+        .iter()
+        .find(|a| a.has_name("figure") || a.has_name("figcaption"))
+        .is_some_and(|a| a.has_class("ltx_figure"));
+    let mut alone = in_figure
+        || holder.and_then(|h| h.parent()).is_some_and(|block| {
+            block.has_name("figure")
+                || block.has_class("ltx_para")
+                || block.has_class("ltx_flex_cell")
+        });
+    let text = holder
+        .and_then(|h| h.next_element_sibling())
+        .filter(|p| p.has_class("ltx_p"));
+    if let (Some(holder), Some(text)) = (holder, text)
+        && alone
+        && !in_figure
+        && !drawing.has_class("ltx_centering")
+    {
+        alone = false;
+        if !text.text().starts_with([',', '.', ':', ';', '!', '?', ')']) {
+            text.prepend_html(" ");
+        }
+        text.prepend_child(&holder);
+    }
+    if alone && has_ink {
+        drawing.add_class("m-drawing");
+    }
+    if (alone && has_ink) || has_fill {
+        let style = drawing.attr("style").unwrap_or_default();
+        drawing.set_attr("style", &format!("color:{ink};{style}"));
+    }
 }
 
 /// Replace a proof-final U+220E with a CSS-drawn end mark (`m-qed` in the

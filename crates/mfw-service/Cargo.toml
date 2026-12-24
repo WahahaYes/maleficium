@@ -27,8 +27,7 @@ maleficium-events = { path = "../events" }
 base64 = "0.23.1"
 # Rasterizes figure pdfs' first pages (src/raster.rs). No embedded fonts: Tectonic embeds every font.
 hayro = { version = "0.9", default-features = false }
-# The reader's sanitizer and article post-processing parse HTML with
-# html5ever through this DOM (already in the tree via tauri-utils).
+# The article's HTML is parsed and rewritten through this DOM.
 dom_query = { version = "0.30", default-features = false }
 # A browser preview opens in the OS default handler.
 open = "5.4.4"

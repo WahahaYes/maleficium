@@ -6,4 +6,3 @@ pub mod article;
 pub mod convert;
 pub mod figures;
 pub mod join;
-pub mod sanitize;
