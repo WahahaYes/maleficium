@@ -628,7 +628,7 @@ pub fn start(
     if !abs.is_file() {
         return Err(format!("not a file: {rel}"));
     }
-    let main = mfw_project::fs::rel_to(&p.root, &abs)?;
+    let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let key = SlotKey::Compile(root_id.to_string(), main.clone());
     let running = {

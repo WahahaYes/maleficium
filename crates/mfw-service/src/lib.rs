@@ -122,11 +122,7 @@ impl Core {
     }
     /// The open project `id`.
     pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
-        Ok(Project {
-            id,
-            root: self.roots().get(id)?,
-            dirs: self.dirs(),
-        })
+        self.roots().project(id, self.dirs())
     }
     pub(crate) fn articles(&self) -> &article_shelf::Shelf {
         &self.0.articles

@@ -928,7 +928,7 @@ fn export_with(
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
     let p = &cx.project(root_id)?;
-    let out = check_destination(&p.root, dest)?;
+    let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
@@ -948,7 +948,7 @@ fn export_with(
     let theme_css = theme.css()?;
 
     let mut plan = Plan {
-        root: p.root.clone(),
+        root: p.root().to_path_buf(),
         warnings: Vec::new(),
         folders: BTreeMap::new(),
         pages: BTreeMap::new(),
@@ -960,7 +960,7 @@ fn export_with(
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
         let main_dir = mfw_project::fs::main_dir(main_rel).as_str();
-        match crate::reader_style::load(&p.root, main_dir, style, &mut plan.files) {
+        match crate::reader_style::load(p.root(), main_dir, style, &mut plan.files) {
             Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }

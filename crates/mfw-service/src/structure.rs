@@ -157,7 +157,7 @@ pub(crate) fn main_of(
     if !abs.is_file() {
         return Err(format!("not a file: {}", main_rel));
     }
-    fs::rel_to(&p.root, &abs)
+    fs::rel_to(p.root(), &abs)
 }
 
 /// Symbols of every reachable TeX file, in graph order.
@@ -204,7 +204,7 @@ pub fn outline_of(
     }
     let p = &cx.project(root_id)?;
     let abs = fs::resolve_in(p, rel.as_str())?;
-    let rel = fs::rel_to(&p.root, &abs)?;
+    let rel = fs::rel_to(p.root(), &abs)?;
     live::with(p, cx.indexes(), |l| {
         let (text, f) = live::indexed_text(l, &rel)?;
         Ok(of(rel.clone(), text, f.source, f.revision.to_string()))
@@ -448,7 +448,7 @@ pub fn diagnostics(
     max: usize,
 ) -> Result<Diagnostics, String> {
     let project = &cx.project(root_id)?;
-    let root = &project.root;
+    let root = project.root();
     let o = outputs::outputs_of(project, main_rel)?;
     let main = fs::rel_to(root, &o.dir.join(&o.main_file))?;
     if !outputs::log_file(&o.outdir, &o.main_file).is_file() {

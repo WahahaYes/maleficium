@@ -38,11 +38,18 @@ pub fn is_hidden_name(name: &str) -> bool {
     SUFFIX.iter().any(|s| name.ends_with(s))
 }
 
-/// An open project: its id, its canonical folder and the app's dirs.
+/// An open project: its id, its canonical folder and the app's dirs. Other
+/// crates get one from [`Roots::project`] alone, so its folder was granted.
 pub struct Project<'a> {
-    pub id: &'a str,
-    pub root: PathBuf,
-    pub dirs: &'a Dirs,
+    pub(crate) id: &'a str,
+    pub(crate) root: PathBuf,
+    pub(crate) dirs: &'a Dirs,
+}
+
+impl Project<'_> {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 /// Granted roots by id. A root stays readable until this is dropped.
@@ -100,6 +107,12 @@ impl Roots {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("unknown project root: {}", id))
+    }
+
+    /// The open project `id`.
+    pub fn project<'a>(&self, id: &'a str, dirs: &'a Dirs) -> Result<Project<'a>, String> {
+        let root = self.get(id)?;
+        Ok(Project { id, root, dirs })
     }
 }
 
@@ -767,11 +780,8 @@ mod tests {
         let (canon, id) = roots.grant_project(&dir.to_string_lossy()).unwrap();
         assert_eq!(id, hash_root(&canon.to_string_lossy()));
         assert_eq!(roots.get(&id).unwrap(), canon);
-        let p = &Project {
-            id: &id,
-            root: canon.clone(),
-            dirs: &Dirs::scratch(),
-        };
+        let dirs = Dirs::scratch();
+        let p = &roots.project(&id, &dirs).unwrap();
         std::fs::write(canon.join("main.tex"), "x").unwrap();
         assert!(resolve_in(p, "main.tex").is_ok());
         assert!(resolve_in(p, "../x").is_err());

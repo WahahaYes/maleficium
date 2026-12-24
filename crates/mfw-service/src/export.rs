@@ -110,7 +110,7 @@ pub fn export_pdf(
     if !pdf.is_file() {
         return Err(outputs::no_pdf(main_rel));
     }
-    let out = destination(&p.root, dest, Some(".pdf"))?;
+    let out = destination(p.root(), dest, Some(".pdf"))?;
     let pdf = dunce::canonicalize(&pdf).map_err(|e| format!("export failed: {e}"))?;
     if dunce::canonicalize(&out).is_ok_and(|there| there == pdf) {
         return Err(format!(
