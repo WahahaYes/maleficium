@@ -26,7 +26,7 @@ pub struct FileEntry {
 }
 
 /// Names never shown in listings (build artifacts + trash).
-pub fn is_hidden_name(name: &str) -> bool {
+pub(crate) fn is_hidden_name(name: &str) -> bool {
     const EXACT: &[&str] = &[".git", ".maleficium-trash", "out"];
     const SUFFIX: &[&str] = &[".aux", ".log", ".fls", ".fdb_latexmk", ".synctex.gz"];
     if EXACT.contains(&name) {
@@ -38,11 +38,18 @@ pub fn is_hidden_name(name: &str) -> bool {
     SUFFIX.iter().any(|s| name.ends_with(s))
 }
 
-/// An open project: its id, its canonical folder and the app's dirs.
+/// An open project: its id, its canonical folder and the app's dirs. Other
+/// crates get one from [`Roots::project`] alone, so its folder was granted.
 pub struct Project<'a> {
-    pub id: &'a str,
-    pub root: PathBuf,
-    pub dirs: &'a Dirs,
+    pub(crate) id: &'a str,
+    pub(crate) root: PathBuf,
+    pub(crate) dirs: &'a Dirs,
+}
+
+impl Project<'_> {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 /// Granted roots by id. A root stays readable until this is dropped.
@@ -101,6 +108,12 @@ impl Roots {
             .cloned()
             .ok_or_else(|| format!("unknown project root: {}", id))
     }
+
+    /// The open project `id`.
+    pub fn project<'a>(&self, id: &'a str, dirs: &'a Dirs) -> Result<Project<'a>, String> {
+        let root = self.get(id)?;
+        Ok(Project { id, root, dirs })
+    }
 }
 
 /// `path`, joined on `root` and canonicalized: refused when it does not exist
@@ -138,7 +151,7 @@ fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
 }
 
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
-pub fn occupied(abs: &Path) -> bool {
+pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
 }
 
@@ -190,7 +203,7 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
 /// `\`, which would read as a separator where project paths use `/`, a `:`,
 /// which names a drive or a hidden stream of the file before it, and a name
 /// that ends in a dot or a space, which Windows drops.
-pub fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
+pub(crate) fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
     if !windows {
         return Ok(());
     }
@@ -214,7 +227,7 @@ pub fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
 /// A caller's project-relative path, checked by [`check_spelling`] for this OS
 /// and without its `.` and empty segments. An absolute path and a `..` are
 /// refused, so one file has one spelling.
-pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
+pub(crate) fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
     check_spelling(rel, cfg!(windows))?;
     if rel.starts_with('/') || rel.split('/').any(|s| s == "..") {
         return Err(format!(
@@ -412,7 +425,7 @@ pub(crate) fn read_there(abs: &Path) -> std::io::Result<Option<Vec<u8>>> {
 /// that holds `new` already is not written, and one that does not open is left as
 /// it is. When the write fails the file gets `old` back, and the error says so or
 /// whether history has it (`kept`).
-pub fn write_over(
+pub(crate) fn write_over(
     p: &Project,
     own: &OwnWrites,
     rel: &str,
@@ -767,11 +780,8 @@ mod tests {
         let (canon, id) = roots.grant_project(&dir.to_string_lossy()).unwrap();
         assert_eq!(id, hash_root(&canon.to_string_lossy()));
         assert_eq!(roots.get(&id).unwrap(), canon);
-        let p = &Project {
-            id: &id,
-            root: canon.clone(),
-            dirs: &Dirs::scratch(),
-        };
+        let dirs = Dirs::scratch();
+        let p = &roots.project(&id, &dirs).unwrap();
         std::fs::write(canon.join("main.tex"), "x").unwrap();
         assert!(resolve_in(p, "main.tex").is_ok());
         assert!(resolve_in(p, "../x").is_err());
@@ -930,6 +940,19 @@ mod tests {
         assert!(app_dir.join(&token).is_file());
         let stamp = token.strip_prefix("a.tex__sub__a.tex__").unwrap();
         assert!(!stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()));
+        // Nothing the app keeps of a project goes into its folder.
+        let main = path("main.tex");
+        save(p, own, main, b"old", None).unwrap();
+        save(p, own, main, b"new", Some(b"old")).unwrap();
+        crate::mainfile::set_association(p, main).unwrap();
+        let outdir = crate::outputs::outputs_of(p, main).unwrap().outdir;
+        for kept in [p.dirs.data(), p.dirs.cache(), &app_dir, &outdir] {
+            assert!(!kept.starts_with(dir), "{}", kept.display());
+        }
+        let left = std::fs::read_dir(dir).unwrap();
+        let mut left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["main.tex", "sub"]);
     }
 
     #[test]

@@ -105,6 +105,7 @@ libraries (such as HarfBuzz, FreeType, ICU, libpng and zlib) under their own
 licenses, documented in Tectonic's published source; the .deb links
 libgraphite2 dynamically.
 
-The built-in project templates under src-tauri/templates/ are original to
-Maleficium and dedicated to the public domain under CC0 1.0
-(src-tauri/templates/LICENSE); see src-tauri/templates/README.md.
+The built-in project templates under crates/mfw-project/templates/ are
+original to Maleficium and dedicated to the public domain under CC0 1.0
+(crates/mfw-project/templates/LICENSE); see
+crates/mfw-project/templates/README.md.

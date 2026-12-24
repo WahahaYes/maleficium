@@ -22,6 +22,7 @@ mod reader;
 use crate::Core;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
+use mfw_project::export;
 use mfw_project::guard;
 use mfw_project::outputs;
 use mfw_project::proc::CancelToken;
@@ -385,7 +386,7 @@ fn plan_folder(p: &mut Plan, folder: &str) -> Result<String, String> {
     p.files
         .extend(folded.named.iter().map(|f| guard::resolved(&root.join(f))));
     // A folder that cannot be listed whole gets no warning of its files.
-    let unnamed = crate::export::walk_sources(&p.root.join(folder))
+    let unnamed = export::walk_sources(&p.root.join(folder))
         .unwrap_or_default()
         .into_iter()
         .filter(|f| !folded.named.contains(&format!("{folder}/{f}")));
@@ -707,7 +708,7 @@ fn check_destination(root: &Path, dest: &BundleDest) -> Result<PathBuf, String> 
         BundleProfile::SingleFile => Some(".html"),
         BundleProfile::Folder => None,
     };
-    let out = crate::export::destination(root, &dest.path, ext)?;
+    let out = export::destination(root, &dest.path, ext)?;
     if root.starts_with(&out) {
         return Err(
             "export destination contains the project: choose a folder outside it".to_string(),
@@ -731,7 +732,7 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         out.join("paper.html").display()
                     ));
                 }
-                crate::export::check_overwrite(out, dest.overwrite)?;
+                export::check_overwrite(out, dest.overwrite)?;
             }
             _ => {
                 if !m.is_dir() {
@@ -754,7 +755,7 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                         out.display()
                     ));
                 }
-                crate::export::check_overwrite(out, dest.overwrite)?;
+                export::check_overwrite(out, dest.overwrite)?;
             }
         },
     }
@@ -928,7 +929,7 @@ fn export_with(
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
     let p = &cx.project(root_id)?;
-    let out = check_destination(&p.root, dest)?;
+    let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
     // The compiled paper and its pdf; reading them fails when the main file
@@ -948,7 +949,7 @@ fn export_with(
     let theme_css = theme.css()?;
 
     let mut plan = Plan {
-        root: p.root.clone(),
+        root: p.root().to_path_buf(),
         warnings: Vec::new(),
         folders: BTreeMap::new(),
         pages: BTreeMap::new(),
@@ -960,7 +961,7 @@ fn export_with(
     let mut author_css = String::new();
     if let Some(style) = &theme.style {
         let main_dir = mfw_project::fs::main_dir(main_rel).as_str();
-        match crate::reader_style::load(&p.root, main_dir, style, &mut plan.files) {
+        match crate::reader_style::load(p.root(), main_dir, style, &mut plan.files) {
             Ok(css) => author_css = css,
             Err(e) => plan.warn(BundleWarningKind::ReaderStyle, e),
         }

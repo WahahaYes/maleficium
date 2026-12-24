@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use mfw_structure::{
     CompileLine, CompilePhase, CompileStream, Diagnostic, FetchOutcome, Finding, LineSignal,
-    MissingDependency,
+    MissingDependency, Severity,
 };
 
 use maleficium_events::{Actor, CompileFailure};
@@ -28,6 +28,7 @@ use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
+use mfw_project::structure::{self, Diagnostics};
 
 /// One compile timeout for every caller: a job and the CLI export both
 /// give the engine this long before killing it.
@@ -547,11 +548,78 @@ fn sequence(
         settle(out, c);
     }
     let mut outcome = outcome_of(out, compiled.as_ref().map_err(String::clone), timeout_secs);
-    match crate::structure::diagnostics(cx, root_id, main_rel, usize::MAX) {
+    match diagnostics(cx, root_id, main_rel, usize::MAX) {
         Ok(d) => outcome.diagnostics = d.diagnostics,
         Err(e) => on_line(&status(format!("diagnostics: {e}"))),
     }
     outcome
+}
+
+/// What the last compile reported ([`structure::diagnostics`]) and, once it
+/// has left a PDF, what there is to say about the compiled paper's widgets:
+/// the first `max`, the rest counted in `truncated`. A paper that does not
+/// read ([`crate::widgets::read`]) is one error, on the main file's first line.
+pub fn diagnostics(
+    cx: &Core,
+    root_id: &str,
+    main_rel: &Utf8UnixPath,
+    max: usize,
+) -> Result<Diagnostics, String> {
+    let p = &cx.project(root_id)?;
+    let mut d = structure::diagnostics(p, cx.indexes(), main_rel)?;
+    let o = outputs::outputs_of(p, main_rel)?;
+    if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
+        match crate::widgets::read(cx, root_id, main_rel) {
+            Ok(paper) => {
+                let placed = of_widgets(cx, root_id, &paper, p.root(), &o, &d.main);
+                d.diagnostics.extend(placed);
+            }
+            Err(message) => d.diagnostics.push(Diagnostic {
+                path: Some(d.main.clone()),
+                line: 1,
+                message,
+                severity: Severity::Error,
+                external: false,
+            }),
+        }
+    }
+    d.truncated = d.diagnostics.len().saturating_sub(max);
+    d.diagnostics.truncate(max);
+    Ok(d)
+}
+
+/// The compiled paper's widget diagnostics as diagnostics of their widgets'
+/// source: the line where the widget's macro ends, in the file the widget
+/// list records. One without a position goes on the main file's first line.
+fn of_widgets(
+    cx: &Core,
+    root_id: &str,
+    paper: &crate::widgets::Paper,
+    root: &std::path::Path,
+    o: &MainOutputs,
+    main: &Utf8UnixPathBuf,
+) -> Vec<Diagnostic> {
+    let at = |id: &str| {
+        let at = paper.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
+        let path = match &at.file {
+            None => main.clone(),
+            Some(f) => mfw_project::fs::rel_to(root, &o.dir.join(f.as_str())).ok()?,
+        };
+        Some((path, at.line))
+    };
+    crate::papers::diagnostics(cx, root_id, paper)
+        .into_iter()
+        .map(|w| {
+            let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
+            Diagnostic {
+                path: Some(path),
+                line,
+                message: w.message,
+                severity: w.severity,
+                external: false,
+            }
+        })
+        .collect()
 }
 
 /// Fire the exit token (conversions outside jobs stop), cancel every
@@ -598,14 +666,14 @@ fn joinable(cx: &Core, root_id: &str, main: &Utf8UnixPath, started_at: SystemTim
     let Some(last_change) = mfw_project::watch::flush(cx.watchers(), root_id) else {
         return false;
     };
-    let Ok(root) = cx.roots().get(root_id) else {
+    let Ok(p) = &cx.project(root_id) else {
         return false;
     };
     let floor = started_at - Duration::from_secs(2);
     started_at > last_change
-        && crate::structure::graph_rels(cx, root_id, main).is_ok_and(|rels| {
+        && structure::graph_rels(p, cx.indexes(), main).is_ok_and(|rels| {
             rels.iter().all(|rel| {
-                std::fs::metadata(root.join(rel))
+                std::fs::metadata(p.root().join(rel))
                     .and_then(|m| m.modified())
                     .map_or(true, |t| t < floor)
             })
@@ -628,7 +696,7 @@ pub fn start(
     if !abs.is_file() {
         return Err(format!("not a file: {rel}"));
     }
-    let main = mfw_project::fs::rel_to(&p.root, &abs)?;
+    let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
     let key = SlotKey::Compile(root_id.to_string(), main.clone());
     let running = {
@@ -641,7 +709,7 @@ pub fn start(
         .map(|(_, id)| id);
     let task = Task::Compile { out, timeout_secs };
     let (job, joined) = enqueue(cx, key, fresh, task, main.clone(), actor);
-    let prechecks = crate::structure::precompile_checks(cx, root_id, &main).unwrap_or_default();
+    let prechecks = structure::precompile_checks(p, cx.indexes(), &main).unwrap_or_default();
     Ok(JobStarted {
         job,
         main_rel: main,
@@ -845,7 +913,7 @@ pub(crate) fn last_outcome(
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<Option<CompileOutcome>, String> {
-    let main = crate::structure::main_of(cx, root_id, main_rel)?;
+    let main = structure::main_of(&cx.project(root_id)?, main_rel)?;
     let reg = cx.jobs().reg();
     let slot = reg.slots.get(&SlotKey::Compile(root_id.to_string(), main));
     let last = slot.and_then(|s| reg.jobs.get(s.last.as_ref()?));
@@ -893,7 +961,7 @@ pub struct OutputInfo {
     pub fresh: bool,
     /// The pdf's absolute path, when there is one.
     pub pdf_path: Option<String>,
-    pub diagnostics: crate::structure::Diagnostics,
+    pub diagnostics: Diagnostics,
     /// How this session's last compile ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -923,7 +991,7 @@ pub fn output_info(
             .then(|| mfw_project::fs::path_text(&pdf).map(str::to_string))
             .transpose()?,
         stamp,
-        diagnostics: crate::structure::diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
+        diagnostics: diagnostics(cx, root_id, main_rel, MAX_DIAGNOSTICS)?,
         last: last_outcome(cx, root_id, main_rel)?.map(|o| LastCompile {
             status: o.status,
             failure: o.failure,

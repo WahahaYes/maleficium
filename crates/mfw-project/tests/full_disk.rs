@@ -2,9 +2,10 @@
 //! stands in for it, and holds for the whole process, so this is one test.
 #![cfg(unix)]
 
-use maleficium_core::{Core, CoreConfig, replace};
-use mfw_project::engine::EngineCfg;
-use mfw_project::{Dirs, fs, history};
+use mfw_project::live::Indexes;
+use mfw_project::replace::{self, Plans};
+use mfw_project::watch::OwnWrites;
+use mfw_project::{Dirs, Roots, fs, history};
 use mfw_structure::search::Query;
 use std::path::Path;
 use typed_path::Utf8UnixPath;
@@ -29,14 +30,11 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("full-disk");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("proj")).unwrap();
-    let cx = &Core::new(CoreConfig {
-        dirs: Dirs::under(&dir.join("data")),
-        engine: EngineCfg::default(),
-        mode: maleficium_core::session::SessionMode::Private,
-    });
+    let (roots, dirs) = (Roots::default(), Dirs::under(&dir.join("data")));
     let root = dir.join("proj");
-    let (_, id) = cx.roots().grant_project(&root.to_string_lossy()).unwrap();
-    let (p, own) = (&cx.project(&id).unwrap(), cx.owns());
+    let (_, id) = roots.grant_project(&root.to_string_lossy()).unwrap();
+    let (p, own) = (&roots.project(&id, &dirs).unwrap(), &OwnWrites::default());
+    let (indexes, plans) = (&Indexes::default(), &Plans::default());
     let rel = Utf8UnixPath::new;
     let read = |name: &str| std::fs::read(root.join(name)).unwrap();
     let revisions = |name: &str| -> Vec<Vec<u8>> {
@@ -79,9 +77,9 @@ fn a_failed_write_keeps_the_old_text_in_history_or_on_disk() {
             pattern: "x".into(),
             ..Default::default()
         };
-        let plan = replace::preview(cx, &id, &q, &"y".repeat(2_000), None).unwrap();
+        let plan = replace::preview(p, indexes, plans, &q, &"y".repeat(2_000), None).unwrap();
         assert_eq!(plan.files.len(), 2);
-        replace::apply(cx, &id, &plan.token, &[]).unwrap_err()
+        replace::apply(p, indexes, own, plans, &plan.token, &[]).unwrap_err()
     };
     let e = replace();
     assert!(

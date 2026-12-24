@@ -1,10 +1,11 @@
 """templates.py: a built-in template as the app instantiates it, for scripts
 that build template projects outside the app.
 
-The app embeds src-tauri/templates/<id>/ plus the shared files that
-src-tauri/templates/shared/overlay.txt names for it (crates/mfw-service/build.rs reads the
-same file), minus template.json, the template's own metadata. Copying the
-folder alone misses the shared styles, and the project does not compile.
+The app embeds crates/mfw-project/templates/<id>/ plus the shared files that
+shared/overlay.txt there names for it (crates/mfw-project/build.rs reads the
+same file), minus template.json, the template's own metadata, and writes
+maleficium-interactive.sty beside the main file. Copying the folder alone
+misses the shared styles, and the project does not compile.
 
     python3 e2e/templates.py <id> <dest>    # dest must not exist
 """
@@ -13,8 +14,9 @@ import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATES = os.path.join(ROOT, "src-tauri", "templates")
+TEMPLATES = os.path.join(ROOT, "crates", "mfw-project", "templates")
 SHARED = os.path.join(TEMPLATES, "shared")
+PACKAGE = os.path.join(ROOT, "embed-runtime", "tex", "maleficium-interactive.sty")
 
 
 def overlay():
@@ -41,6 +43,7 @@ def materialize(template_id, dest):
     for path, ids in overlay():
         if ids is None or template_id in ids:
             shutil.copy(os.path.join(SHARED, path), os.path.join(dest, os.path.basename(path)))
+    shutil.copy(PACKAGE, dest)
 
 
 if __name__ == "__main__":

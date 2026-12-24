@@ -4,7 +4,7 @@ version = "0.1.0"
 license = "AGPL-3.0-only"
 edition = "2024"
 rust-version.workspace = true
-description = "A LaTeX project on disk: its files, history, watcher and index, the engine and its outputs (no Tauri)"
+description = "A LaTeX project on disk: its templates, files, history, watcher and index, search, replace, structure, the engine and its outputs, and exports (no Tauri)"
 
 [features]
 # Scratch dirs and the fake engine for tests in dependent crates.
@@ -35,6 +35,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+typed-path = "0.13.0"
 
 [dev-dependencies]
 libc = "0.2.189"

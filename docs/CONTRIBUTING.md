@@ -56,7 +56,7 @@ Maleficium is AGPL-3.0, and contributions are accepted under the same license. T
 
 ## Templates
 
-Built-in templates live in `src-tauri/templates/` and are CC0. A new one is a folder with a `template.json`, the CC0 header in its main file, and an Origin note if it is adapted from outside work. See [src-tauri/templates/README.md](../src-tauri/templates/README.md) for how to add one.
+Built-in templates live in `crates/mfw-project/templates/` and are CC0. A new one is a folder with a `template.json`, the CC0 header in its main file, and an Origin note if it is adapted from outside work. See [crates/mfw-project/templates/README.md](../crates/mfw-project/templates/README.md) for how to add one.
 
 ## Styling
 

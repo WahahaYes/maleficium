@@ -2,8 +2,7 @@
 //! compiled pdf as a copy, the sources as a zip. Nothing is written inside
 //! the project.
 
-use crate::Core;
-use mfw_project::outputs;
+use crate::{Project, outputs};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,13 +24,13 @@ pub struct Exported {
 }
 
 /// How the refusal of an export that `overwrite` would let through ends.
-pub(crate) const PASS_OVERWRITE: &str = "pass overwrite: true to replace it";
+pub const PASS_OVERWRITE: &str = "pass overwrite: true to replace it";
 
 /// An absolute destination whose directory exists, outside the root, and that
 /// is not a link, which a write would follow. Its name ends in `ext`, in any
 /// letter case, when the export writes one file. The destination itself may
 /// not exist yet, so its parent is canonicalized.
-pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf, String> {
+pub fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<PathBuf, String> {
     let d = Path::new(dest);
     if !d.is_absolute() {
         return Err(format!("export destination must be absolute: {dest}"));
@@ -73,8 +72,8 @@ pub(crate) fn destination(root: &Path, dest: &str, ext: Option<&str>) -> Result<
 }
 
 /// Refuses to write over what is at `out` unless the caller said `overwrite`.
-pub(crate) fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
-    if !overwrite && mfw_project::fs::occupied(out) {
+pub fn check_overwrite(out: &Path, overwrite: bool) -> Result<(), String> {
+    if !overwrite && crate::fs::occupied(out) {
         return Err(format!(
             "{} already exists: choose another destination, or {PASS_OVERWRITE}",
             out.display()
@@ -97,14 +96,12 @@ fn create(out: &Path, overwrite: bool) -> Result<std::fs::File, String> {
 
 /// Copy main_rel's compiled pdf to `dest`, over what is there only when
 /// `overwrite`.
-pub fn export_pdf(
-    cx: &Core,
-    root_id: &str,
+pub fn pdf(
+    p: &Project,
     main_rel: &Utf8UnixPath,
     dest: &str,
     overwrite: bool,
 ) -> Result<Exported, String> {
-    let p = &cx.project(root_id)?;
     let o = outputs::outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
     if !pdf.is_file() {
@@ -130,7 +127,7 @@ pub fn export_pdf(
 }
 
 /// Every file under `root` but hidden names and their folders.
-pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
+pub fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut stack = vec![Utf8UnixPathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -139,10 +136,10 @@ pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
             std::fs::read_dir(&dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
         for entry in entries.flatten() {
             let name = entry.file_name();
-            let name = mfw_project::fs::path_text(Path::new(&name))?;
+            let name = crate::fs::path_text(Path::new(&name))?;
             let Ok(ft) = entry.file_type() else { continue };
             let child = rel.join(name);
-            if mfw_project::fs::is_hidden_name(name) {
+            if crate::fs::is_hidden_name(name) {
                 continue;
             }
             if ft.is_dir() {
@@ -158,19 +155,14 @@ pub(crate) fn walk_sources(root: &Path) -> Result<Vec<String>, String> {
 
 /// Zip the project's sources (uncompressed) to `dest`, over what is there
 /// only when `overwrite`.
-pub fn export_zip(
-    cx: &Core,
-    root_id: &str,
-    dest: &str,
-    overwrite: bool,
-) -> Result<Exported, String> {
-    let root = cx.roots().get(root_id)?;
-    let out = destination(&root, dest, Some(".zip"))?;
+pub fn zip(p: &Project, dest: &str, overwrite: bool) -> Result<Exported, String> {
+    let out = destination(&p.root, dest, Some(".zip"))?;
     check_overwrite(&out, overwrite)?;
-    let files = walk_sources(&root)?;
+    let files = walk_sources(&p.root)?;
     let mut entries = Vec::with_capacity(files.len());
     for rel in &files {
-        let data = std::fs::read(root.join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?;
+        let data =
+            std::fs::read(p.root.join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?;
         entries.push((rel.clone(), data));
     }
     let zip = zip_stored(&entries)?;
@@ -202,7 +194,7 @@ fn crc32(data: &[u8]) -> u32 {
 /// A zip archive of `(name, bytes)` entries, stored without compression.
 /// UTF-8 names (general-purpose bit 11); no zip64, so each entry and the
 /// whole archive stay under 4 GiB.
-pub fn zip_stored(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
+fn zip_stored(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
     const UTF8: u16 = 1 << 11;
     let too_big = || String::from("project too large to zip (4 GiB limit)");
     let mut out: Vec<u8> = Vec::new();
@@ -257,6 +249,7 @@ pub fn zip_stored(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_scratch;
 
     #[test]
     fn crc32_matches_the_standard_check_value() {
@@ -279,29 +272,18 @@ mod tests {
         assert_eq!(&z[cd..cd + 4], &[0x50, 0x4b, 0x01, 0x02]);
     }
 
-    fn project(cx: &Core, name: &str) -> (String, PathBuf) {
-        let dir = mfw_project::test_scratch::dir(&format!("export-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("ch")).unwrap();
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        std::fs::write(dir.join("main.tex"), "x").unwrap();
-        std::fs::write(dir.join("ch/a.tex"), "y").unwrap();
-        std::fs::write(dir.join("main.aux"), "z").unwrap();
-        std::fs::write(dir.join(".git/HEAD"), "ref").unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        let id = format!("exp-{name}");
-        cx.roots()
-            .grant_root(&id, &canon.to_string_lossy())
-            .unwrap();
-        (id, canon)
+    fn project(name: &'static str) -> (Project<'static>, PathBuf) {
+        let sources = [("main.tex", "x"), ("ch/a.tex", "y")];
+        let others = [("main.aux", "z"), (".git/HEAD", "ref")];
+        test_scratch::project(name, &[sources, others].concat())
     }
 
     #[test]
     fn zip_packs_sources_only_and_refuses_a_destination_inside() {
-        let cx = &Core::default();
-        let (id, root) = project(cx, "zip");
-        let out = mfw_project::test_scratch::dir("export.zip");
-        let zip = |overwrite| export_zip(cx, &id, &out.to_string_lossy(), overwrite);
+        let (p, root) = &project("export-zip");
+        let out = test_scratch::dir("export.zip");
+        let zip_to = |dest: &Path, overwrite| zip(p, &dest.to_string_lossy(), overwrite);
+        let zip = |overwrite| zip_to(&out, overwrite);
         let e = zip(false).unwrap();
         assert_eq!(
             e.files,
@@ -319,18 +301,18 @@ mod tests {
         std::fs::write(root.join("main.tex"), "x").unwrap();
         let inside = root.join("ch/out.zip");
         assert!(
-            export_zip(cx, &id, &inside.to_string_lossy(), false)
+            zip_to(&inside, false)
                 .unwrap_err()
                 .contains("inside the project")
         );
-        assert!(export_zip(cx, &id, "relative.zip", false).is_err());
+        assert!(zip_to(Path::new("relative.zip"), false).is_err());
         // A link there is not written through, into the project or elsewhere.
         #[cfg(unix)]
         {
-            let link = mfw_project::test_scratch::dir("export-link.zip");
+            let link = test_scratch::dir("export-link.zip");
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(root.join("main.tex"), &link).unwrap();
-            let e = export_zip(cx, &id, &link.to_string_lossy(), true).unwrap_err();
+            let e = zip_to(&link, true).unwrap_err();
             assert!(e.contains("is a symlink"), "{e}");
             assert_eq!(std::fs::read(root.join("main.tex")).unwrap(), b"x");
         }
@@ -339,13 +321,13 @@ mod tests {
 
     #[test]
     fn pdf_export_needs_a_compile_and_copies_bytes() {
-        let cx = &Core::default();
-        let (id, _root) = project(cx, "pdf");
-        let out = mfw_project::test_scratch::dir("export.pdf");
+        let (p, _) = &project("export-pdf");
+        let out = test_scratch::dir("export.pdf");
         let main = Utf8UnixPath::new("main.tex");
-        let pdf = |overwrite| export_pdf(cx, &id, main, &out.to_string_lossy(), overwrite);
+        let pdf_to = |dest: &Path, overwrite| pdf(p, main, &dest.to_string_lossy(), overwrite);
+        let pdf = |overwrite| pdf_to(&out, overwrite);
         assert!(pdf(false).unwrap_err().contains("no compiled pdf"));
-        let o = outputs::outputs_of(&cx.project(&id).unwrap(), main).unwrap();
+        let o = outputs::outputs_of(p, main).unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF-1.7 test").unwrap();
         assert_eq!(pdf(false).unwrap().bytes, 13);
@@ -359,7 +341,7 @@ mod tests {
         let named = |name| {
             let dest = out.with_file_name(name);
             let _ = std::fs::remove_file(&dest);
-            let done = export_pdf(cx, &id, main, &dest.to_string_lossy(), true);
+            let done = pdf_to(&dest, true);
             assert_eq!(dest.exists(), done.is_ok(), "{name}");
             let _ = std::fs::remove_file(dest);
             done
@@ -379,7 +361,7 @@ mod tests {
         }
         // The compiled pdf is not written over itself.
         let pdf = o.outdir.join(&o.pdf_name);
-        let e = export_pdf(cx, &id, main, &pdf.to_string_lossy(), true).unwrap_err();
+        let e = pdf_to(&pdf, true).unwrap_err();
         assert!(e.contains("is the compiled pdf itself"), "{e}");
         assert_eq!(std::fs::read(&pdf).unwrap(), b"%PDF-2");
         let _ = std::fs::remove_file(out);

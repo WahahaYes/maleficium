@@ -10,12 +10,19 @@
 use crate::Core;
 
 use maleficium_events::{Actor, BundleProfile, BusEvent};
+use mfw_project::export::{Exported, PASS_OVERWRITE};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
+use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
+use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
+use mfw_project::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use mfw_project::synctex::{ForwardHit, InverseHit};
+use mfw_project::templates::{self, Created, TemplateInfo, TemplateList};
 use mfw_project::watch::WatchEvent;
-use mfw_project::{fs, history, live, outputs, synctex, watch};
+use mfw_project::{
+    export, fs, history, live, mainfile, outputs, replace, search, structure, synctex, watch,
+};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -29,12 +36,7 @@ use crate::bundle::{BundleDest, Export};
 use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
-use crate::export::Exported;
-use crate::mainfile::{MainResolution, MainSource};
-use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
-use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
-use crate::templates::{Created, TemplateInfo, TemplateList};
 
 /// A file moved to the trash.
 #[derive(Debug, Clone, Serialize, TS)]
@@ -422,7 +424,7 @@ fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String>
 }
 
 fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
-    let main = crate::mainfile::given_or_resolved(cx, &p.root_id, p.main_rel.map(Into::into))?;
+    let main = mainfile::given_or_resolved(&cx.project(&p.root_id)?, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
         &p.root_id,
@@ -455,23 +457,23 @@ fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
-    crate::export::export_pdf(cx, &p.root_id, &p.main_rel, &p.dest, p.overwrite)
+    export::pdf(&cx.project(&p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
 }
 
 fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
-    crate::export::export_zip(cx, &p.root_id, &p.dest, p.overwrite)
+    export::zip(&cx.project(&p.root_id)?, &p.dest, p.overwrite)
 }
 
 fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
-    Ok(crate::templates::list())
+    Ok(templates::list())
 }
 
 fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {
-    crate::templates::create(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
+    crate::package::create_project(cx, &p.template, p.parent.as_deref(), p.name.as_deref())
 }
 
 fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
-    crate::templates::add_interactive_package(cx, &p.root_id, &p.main_rel)
+    crate::package::add(cx, &p.root_id, &p.main_rel)
 }
 
 fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
@@ -516,19 +518,22 @@ fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
 }
 
 fn outline(cx: &Core, p: OutlineParams) -> Result<OutlineDoc, String> {
-    crate::structure::outline_of(cx, &p.root_id, &p.rel, p.text.as_deref())
+    match &p.text {
+        Some(text) => Ok(structure::outline_text(&p.rel, text)),
+        None => structure::outline_of(&cx.project(&p.root_id)?, cx.indexes(), &p.rel),
+    }
 }
 
 fn file_graph(cx: &Core, p: FileGraphParams) -> Result<FileGraph, String> {
-    crate::structure::file_graph(cx, &p.root_id, &p.main_rel)
+    structure::file_graph(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn labels_refs(cx: &Core, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
-    crate::structure::labels_refs(cx, &p.root_id, &p.main_rel)
+    structure::labels_refs(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn citations(cx: &Core, p: CitationsParams) -> Result<Citations, String> {
-    crate::structure::citations(cx, &p.root_id, &p.main_rel)
+    structure::citations(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
 fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentStructure, String> {
@@ -542,17 +547,22 @@ fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, Str
         col: p.col,
         text: p.text,
     };
-    crate::search::definition(cx, &p.root_id, &at, p.main_rel.as_deref())
+    search::definition(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        &at,
+        p.main_rel.as_deref(),
+    )
 }
 
 fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    crate::search::macros(cx, &p.root_id)
+    search::macros(&cx.project(&p.root_id)?, cx.indexes())
 }
 
 fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
-    crate::search::search(
-        cx,
-        &p.root_id,
+    search::search(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
         &p.query,
         p.main_rel.as_deref(),
         p.max.unwrap_or(DEFAULT_HITS).min(MAX_HITS),
@@ -560,11 +570,11 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
 }
 
 fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
-    crate::search::find_files(
-        cx,
-        &p.root_id,
+    search::find_files(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
         &p.name,
-        p.max.unwrap_or(crate::search::MAX_FILE_MATCHES),
+        p.max.unwrap_or(search::MAX_FILE_MATCHES),
     )
 }
 
@@ -577,9 +587,10 @@ fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
 }
 
 fn replace_preview(cx: &Core, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
-    crate::replace::preview(
-        cx,
-        &p.root_id,
+    replace::preview(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.plans(),
         &p.query,
         &p.replacement,
         p.main_rel.as_deref(),
@@ -591,11 +602,24 @@ fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
 }
 
 fn replace_apply(cx: &Core, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
-    crate::replace::apply(cx, &p.root_id, &p.token, &paths(p.keep_open))
+    replace::apply(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.owns(),
+        cx.plans(),
+        &p.token,
+        &paths(p.keep_open),
+    )
 }
 
 fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
-    crate::replace::undo(cx, &p.root_id, &p.batch, &paths(p.keep_open))
+    replace::undo(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        cx.owns(),
+        &p.batch,
+        &paths(p.keep_open),
+    )
 }
 
 fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String> {
@@ -649,11 +673,12 @@ fn watch_stop(cx: &Core, p: WatchStopParams) -> Result<(), String> {
 }
 
 fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
-    crate::mainfile::resolve(cx, &p.root_id, p.opened_abs.as_deref())
+    let project = &cx.project(&p.root_id)?;
+    Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
 }
 
 fn main_set(cx: &Core, p: MainSetParams) -> Result<(), String> {
-    crate::mainfile::set_association(cx, &p.root_id, &p.rel)
+    mainfile::set_association(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_read(cx: &Core, p: FileReadParams) -> Result<String, String> {
@@ -740,14 +765,14 @@ pub fn typescript() -> String {
         MainResolution::decl(&cfg),
         MainSource::decl(&cfg),
         OutlineDoc::decl(&cfg),
-        crate::structure::GraphFile::decl(&cfg),
+        structure::GraphFile::decl(&cfg),
         FileGraph::decl(&cfg),
-        crate::structure::LabelDef::decl(&cfg),
-        crate::structure::KeyUse::decl(&cfg),
+        structure::LabelDef::decl(&cfg),
+        structure::KeyUse::decl(&cfg),
         LabelsRefs::decl(&cfg),
-        crate::structure::BibFile::decl(&cfg),
+        structure::BibFile::decl(&cfg),
         Citations::decl(&cfg),
-        crate::structure::Diagnostics::decl(&cfg),
+        structure::Diagnostics::decl(&cfg),
         crate::document::Section::decl(&cfg),
         crate::document::Theorem::decl(&cfg),
         crate::document::Equation::decl(&cfg),
@@ -789,8 +814,7 @@ pub fn typescript() -> String {
     );
     out.push_str(&format!(
         "\n/** How the refusal of an export that `overwrite` would let through ends. */\n\
-         export const PASS_OVERWRITE = {:?};\n",
-        crate::export::PASS_OVERWRITE
+         export const PASS_OVERWRITE = {PASS_OVERWRITE:?};\n",
     ));
     for d in decls {
         out.push_str("\nexport ");

@@ -59,7 +59,7 @@ pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
 }
 
 /// djb2 hex (8 chars) for per-project dir sharding.
-pub fn hash_root(root: &str) -> String {
+pub(crate) fn hash_root(root: &str) -> String {
     let mut h: u32 = 5381;
     for b in root.bytes() {
         h = h.wrapping_mul(33).wrapping_add(b as u32);

@@ -1,17 +1,24 @@
-//! A project on disk and what runs on it: the app's dirs, the project's
-//! files, and the child processes that compile it. It knows nothing of
-//! interactive papers, sessions or Tauri.
+//! A project on disk and what runs on it: the app's dirs, the templates a
+//! project is made from, its files and their structure, search and replace,
+//! the child processes that compile it, and its pdf and zip exports. It knows
+//! nothing of interactive papers, sessions or Tauri.
 
 pub mod convert;
 pub mod dirs;
 pub mod engine;
+pub mod export;
 pub mod fs;
 pub mod guard;
 pub mod history;
 pub mod live;
+pub mod mainfile;
 pub mod outputs;
 pub mod proc;
+pub mod replace;
+pub mod search;
+pub mod structure;
 pub mod synctex;
+pub mod templates;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;
 #[cfg(any(test, feature = "test-support"))]

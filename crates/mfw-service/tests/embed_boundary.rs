@@ -123,19 +123,6 @@ fn no_rust_code_writes_a_script_or_style_of_its_own() {
 }
 
 #[test]
-fn the_interactive_package_templates_carry_is_the_embed_runtime_copy() {
-    let overlay = repo().join("src-tauri/templates/shared");
-    let text = std::fs::read_to_string(overlay.join("overlay.txt")).unwrap();
-    let entry = text
-        .lines()
-        .filter_map(|l| l.split_once(':').map(|(p, _)| p.trim()))
-        .find(|p| p.ends_with("maleficium-interactive.sty"))
-        .expect("overlay.txt carries the interactive package");
-    let path = dunce::canonicalize(overlay.join(entry)).unwrap();
-    assert_eq!(path, embed_runtime().join("tex/maleficium-interactive.sty"));
-}
-
-#[test]
 fn embed_runtime_carries_one_mit0_licence() {
     let licence = std::fs::read_to_string(embed_runtime().join("LICENSE")).unwrap();
     assert!(licence.starts_with("MIT No Attribution\n"), "{licence}");

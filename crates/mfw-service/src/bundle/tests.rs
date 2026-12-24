@@ -401,7 +401,7 @@ fn a_folder_without_a_page_is_an_error_on_its_line_until_fixed() {
     let o = mfw_project::outputs::outputs_of(&p.cx.project(&p.id).unwrap(), main_tex()).unwrap();
     std::fs::write(mfw_project::outputs::log_file(&o.outdir, &o.main_file), "").unwrap();
     let said = || {
-        crate::structure::diagnostics(&p.cx, &p.id, main_tex(), 50)
+        crate::compile::diagnostics(&p.cx, &p.id, main_tex(), 50)
             .unwrap()
             .diagnostics
             .into_iter()
@@ -420,6 +420,8 @@ fn a_folder_without_a_page_is_an_error_on_its_line_until_fixed() {
             "17: widget backslash: widgets\\demo has a \\ or a : in its path: rename it",
         ]
     );
+    let cut = crate::compile::diagnostics(&p.cx, &p.id, main_tex(), 2).unwrap();
+    assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 4));
     // The export refuses the first in the same words.
     let d = dest(&p, "paper");
     let e = export(&p, &d, BundleProfile::Folder).unwrap_err();

@@ -49,7 +49,7 @@ pub struct SessionInfo {
 fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
     Ok(ProjectInfo {
         path: path.to_string_lossy().into_owned(),
-        main: crate::mainfile::main_rel(cx, &root_id)?,
+        main: mfw_project::mainfile::main_rel(&cx.project(&root_id)?),
         root_id,
     })
 }

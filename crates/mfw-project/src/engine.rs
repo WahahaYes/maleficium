@@ -111,7 +111,7 @@ fn resolved_digest(cache: &Path, url: &str) -> Option<String> {
 
 /// How the cache stands against the pin.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DigestCheck {
+pub(crate) enum DigestCheck {
     /// The bundle was never resolved into this cache.
     Unresolved,
     Pinned,
@@ -119,7 +119,7 @@ pub enum DigestCheck {
     Changed(String),
 }
 
-pub fn check_digest(cache: &Path) -> DigestCheck {
+pub(crate) fn check_digest(cache: &Path) -> DigestCheck {
     match resolved_digest(cache, BUNDLE_URL) {
         None => DigestCheck::Unresolved,
         Some(d) if d == BUNDLE_DIGEST => DigestCheck::Pinned,
@@ -145,7 +145,7 @@ static INDEX: OnceLock<Mutex<Option<IndexMemo>>> = OnceLock::new();
 
 /// The names in the cached bundle index, read once per index file version;
 /// `None` until the bundle has been resolved.
-pub fn bundle_files(cache: &Path) -> Option<Arc<HashSet<String>>> {
+pub(crate) fn bundle_files(cache: &Path) -> Option<Arc<HashSet<String>>> {
     let path = index_path(cache);
     let meta = std::fs::metadata(&path).ok()?;
     let key = (path.clone(), meta.len(), meta.modified().ok());
@@ -327,7 +327,7 @@ const TRY_ONLINE: &str = "trying online:";
 /// The part of a kept engine log that the compile's last engine run wrote:
 /// an earlier cached-only miss retried online was superseded, and its errors
 /// are not the document's.
-pub fn last_attempt(log: &str) -> &str {
+pub(crate) fn last_attempt(log: &str) -> &str {
     let mut start = 0;
     let mut at = 0;
     for line in log.split_inclusive('\n') {

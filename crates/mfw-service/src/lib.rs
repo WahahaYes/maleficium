@@ -1,6 +1,6 @@
 //! Shared core behind every adapter (desktop commands, MCP server): sessions
-//! over [`mfw_project`], compile jobs, search and replace, structure,
-//! templates, interactive papers and export. No Tauri dependency.
+//! over [`mfw_project`], compile and export jobs, and interactive papers. No
+//! Tauri dependency.
 
 pub mod api;
 pub mod article_shelf;
@@ -8,17 +8,12 @@ pub mod bundle;
 pub mod compile;
 pub mod document;
 pub mod eventlog;
-pub mod export;
-pub mod mainfile;
+pub mod package;
 pub mod papers;
 pub mod raster;
 pub mod reader_style;
 pub mod reflow;
-pub mod replace;
-pub mod search;
 pub mod session;
-pub mod structure;
-pub mod templates;
 pub mod theme;
 pub mod widgets;
 
@@ -73,7 +68,7 @@ struct State {
     jobs: compile::Jobs,
     bus: session::Bus,
     indexes: Indexes,
-    plans: replace::Plans,
+    plans: Plans,
     watchers: Watchers,
     queues: Queues,
     owns: OwnWrites,
@@ -122,11 +117,7 @@ impl Core {
     }
     /// The open project `id`.
     pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
-        Ok(Project {
-            id,
-            root: self.roots().get(id)?,
-            dirs: self.dirs(),
-        })
+        self.roots().project(id, self.dirs())
     }
     pub(crate) fn articles(&self) -> &article_shelf::Shelf {
         &self.0.articles
@@ -150,7 +141,7 @@ impl Core {
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
     }
-    pub(crate) fn plans(&self) -> &replace::Plans {
+    pub(crate) fn plans(&self) -> &Plans {
         &self.0.plans
     }
     pub(crate) fn watchers(&self) -> &Watchers {
@@ -171,6 +162,7 @@ use std::sync::Arc;
 use mfw_project::engine::EngineCfg;
 use mfw_project::fs::{Project, Roots};
 use mfw_project::live::Indexes;
+use mfw_project::replace::Plans;
 use mfw_project::watch::{OwnWrites, Queues, Watchers};
 use mfw_project::{Dirs, proc};
 

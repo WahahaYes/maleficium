@@ -66,7 +66,7 @@ pub fn log_file(outdir: &Path, main_file: &str) -> PathBuf {
 /// TeX's own transcript of the last pass (the engine runs with
 /// `--keep-logs`): the only record of warnings such as undefined references,
 /// which never reach the console of a successful compile.
-pub fn tex_log_file(outdir: &Path, main_file: &str) -> PathBuf {
+pub(crate) fn tex_log_file(outdir: &Path, main_file: &str) -> PathBuf {
     let stem = main_file.strip_suffix(".tex").unwrap_or(main_file);
     outdir.join(format!("{}.log", stem))
 }
@@ -90,7 +90,7 @@ pub fn tex_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
 }
 
 /// The full engine log of the last compile.
-pub fn engine_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
+pub(crate) fn engine_log(p: &Project, main_rel: &Utf8UnixPath) -> Result<String, String> {
     let o = outputs_of(p, main_rel)?;
     std::fs::read_to_string(log_path(&o)).map_err(|e| format!("log unavailable: {}", e))
 }
