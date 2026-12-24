@@ -38,12 +38,10 @@ const NOT_FOR_AGENTS: &[(RequestKind, &str)] = &[
     (RequestKind::HistoryRestore, "the user's safety net"),
     (RequestKind::ArticleBuild, "for the window's Article tab"),
     (RequestKind::BufferSync, "window state"),
-    (RequestKind::IndexOpen, "the window's index upkeep"),
-    (RequestKind::IndexWatched, "the window's index upkeep"),
-    (RequestKind::IndexTouch, "takes paths it does not check"),
-    (RequestKind::WatchStart, "the window's file watch"),
-    (RequestKind::WatchPoll, "the window's file watch"),
-    (RequestKind::WatchStop, "the window's file watch"),
+    (
+        RequestKind::ProjectClose,
+        "the window's: an agent's goes with it",
+    ),
     (
         RequestKind::EventAppend,
         "would let an agent write as the user",
@@ -64,12 +62,18 @@ fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
 }
 
 /// A service on the fake engine, and a granted project of one main file whose
-/// engine runs play `script`.
+/// engine runs play `script`. The main file was written long before, as a
+/// compile needs to be joined.
 fn project(name: &str, script: &str) -> (Service, String, std::path::PathBuf) {
     let cx = Service::new(ServiceConfig::scratch());
     let dir = mfw_project::test_scratch::dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
+    let main = std::fs::File::options()
+        .write(true)
+        .open(dir.join("main.tex"));
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    main.unwrap().set_modified(long_ago).unwrap();
     std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
     let grant = json!({"action": "grant", "path": dir});
     let id = run_in(&cx, "session", grant).unwrap()["rootId"]
@@ -430,20 +434,32 @@ impl Client {
     }
 }
 
-/// A client that sends its whole handshake at once gets every answer, and
-/// compiles as the agent, told what the window has not saved.
+/// A client that sends its whole handshake at once gets every answer. Its
+/// compile joins the window's when nothing changed on disk, else runs as the
+/// agent's, and it is told what the window has not saved.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_shakes_hands_in_one_write_and_compiles() {
     use mfw_service::session::SessionEvent;
     use tokio::io::AsyncBufReadExt;
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
-    let (cx, root, _) = project("mcp-duplex", script);
+    let (cx, root, dir) = project("mcp-duplex", script);
     let window = cx.attach(ClientKind::Window);
     let events = window.subscribe();
     let typed = json!({"rootId": root, "rel": "main.tex", "text": "\\section{Typed}\n"});
     let typed = json!({"op": "bufferSync", "params": typed});
     window.call(serde_json::from_value(typed).unwrap()).unwrap();
+    // A held outputs lock keeps the window's compile running.
+    let id = serde_json::from_value(json!(root)).unwrap();
+    let main: mfw_project::fs::Rel = serde_json::from_value(json!("main.tex")).unwrap();
+    let out = mfw_project::outputs::outputs_of(&cx.project(id).unwrap(), &main).unwrap();
+    let free = mfw_project::proc::CancelToken::new();
+    let lock = mfw_project::outputs::lock(&out, &free, &mut || {}).unwrap();
+    let running = json!({"op": "compileStart", "params": {"rootId": root}});
+    let running = window.call(serde_json::from_value(running).unwrap());
+    let Ok(mfw_service::api::Response::CompileStart(running)) = running else {
+        panic!("{running:?}");
+    };
     let (near, far) = tokio::io::duplex(1 << 16);
     let server = tokio::spawn(async move { serve(far, &cx).await });
     let mut client = Client {
@@ -468,15 +484,23 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
     assert_eq!(listed["tools"].as_array().unwrap().len(), 11);
 
     let start = json!({"action": "start", "rootId": root});
+    let joined = client.call(5, "paper", start.clone()).await;
+    assert_eq!(
+        (&joined["job"], &joined["joined"]),
+        (&json!(running.job), &json!(true))
+    );
+    std::fs::write(dir.join("main.tex"), "\\section{Edited}\n").unwrap();
     let started = client.call(3, "paper", start).await;
+    assert_eq!(started["joined"], false);
+    drop(lock);
     assert_eq!(started["mainRel"], "main.tex");
     assert_eq!(started["unsaved"], json!(["main.tex"]));
     let poll = json!({"action": "poll", "job": started["job"], "waitMs": 60_000});
     let record = client.call(4, "paper", poll).await;
     assert_eq!(record["outcome"]["kind"], "compile", "{record}");
     assert_eq!(record["outcome"]["status"], "success", "{record}");
-    let SessionEvent::Job { actor, .. } = events.recv().unwrap();
-    assert_eq!(actor, Actor::Agent);
+    let by_agent = |event| matches!(event, SessionEvent::Job { job, actor: Actor::Agent, .. } if started["job"] == job);
+    assert!(events.try_iter().any(by_agent));
 
     drop(client);
     server.await.unwrap().unwrap();

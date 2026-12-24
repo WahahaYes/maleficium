@@ -132,7 +132,7 @@ mod tests {
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
         live::open(p, indexes).unwrap();
-        live::set_watched(indexes, p.id, true).unwrap();
+        live::set_watched(indexes, p.id).unwrap();
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
             regex: true,

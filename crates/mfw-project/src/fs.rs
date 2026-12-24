@@ -644,8 +644,20 @@ pub fn make_dir(p: &Project, own: &OwnWrites, rel: &Utf8UnixPath) -> Result<(), 
 #[serde(rename_all = "camelCase")]
 pub struct FileStat {
     pub size: u64,
+    /// When it was last written, in epoch milliseconds.
+    pub mtime_ms: u64,
     pub is_file: bool,
     pub is_dir: bool,
+}
+
+/// When a file was last written, in epoch milliseconds: 0 when the disk does
+/// not say.
+pub(crate) fn mtime_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        // Saturates: u64 milliseconds last 584 million years.
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, String> {
@@ -655,6 +667,7 @@ pub fn stat_path(p: &Project, rel: &Utf8UnixPath) -> Result<Option<FileStat>, St
     match std::fs::metadata(&abs) {
         Ok(m) => Ok(Some(FileStat {
             size: m.len(),
+            mtime_ms: mtime_ms(&m),
             is_file: m.is_file(),
             is_dir: m.is_dir(),
         })),

@@ -121,15 +121,9 @@ pub fn output_stamp(p: &Project, main_rel: &Utf8UnixPath) -> Result<Option<Outpu
     let Ok(meta) = std::fs::metadata(&pdf) else {
         return Ok(None);
     };
-    let mtime_ms = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        // Saturates: u64 milliseconds last 584 million years.
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Ok(Some(OutputStamp {
         path: crate::fs::path_url(&pdf)?,
-        mtime_ms,
+        mtime_ms: crate::fs::mtime_ms(&meta),
         bytes: meta.len(),
     }))
 }

@@ -155,14 +155,6 @@ impl Roots {
         Ok(())
     }
 
-    /// The ids of the open projects, in the order of their paths.
-    pub fn all(&self) -> Result<Vec<RootId>, String> {
-        let open = self.open.lock().map_err(|_| "roots lock poisoned")?;
-        let mut roots: Vec<_> = open.iter().collect();
-        roots.sort_by_key(|(_, root)| *root);
-        Ok(roots.into_iter().map(|(id, _)| *id).collect())
-    }
-
     /// The canonical folder of the project `id`. One an earlier session opened
     /// is opened again if its folder still has that id.
     pub fn get(&self, id: RootId) -> Result<PathBuf, String> {
@@ -234,7 +226,6 @@ mod tests {
         let later = Roots::new(dirs.clone());
         assert_eq!(later.get(id).unwrap(), root);
         assert_eq!(main_rel(&later.project(id).unwrap()).unwrap(), main);
-        assert_eq!(later.all().unwrap(), [id]);
         std::fs::remove_dir_all(&root).unwrap();
         assert!(Roots::new(dirs.clone()).get(id).is_err(), "it is gone");
         #[cfg(unix)]

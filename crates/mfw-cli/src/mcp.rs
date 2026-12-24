@@ -80,12 +80,12 @@ const GROUPS: &[Group] = &[
             action(
                 "grant",
                 RequestKind::ProjectOpen,
-                "opens the folder at the absolute `path`; returns its `rootId`, `path` and `main` file. The same folder always has the same id, in later sessions too.",
+                "opens the folder at the absolute `path`; returns its `rootId`, `path`, `main` file and `watch`. The same folder always has the same id, in later sessions too.",
             ),
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects open in this session, the version and the data folder.",
+                "lists the projects open in this session with the `clients` that hold each, those clients, the version and the data folder.",
             ),
         ],
         annotations: Annotations {

@@ -18,8 +18,8 @@ pub struct ServiceConfig {
     pub mode: session::SessionMode,
 }
 
-/// The state of one session: granted roots, compile jobs, live
-/// indexes, and held replace plans. Clones share the same state, so a
+/// The state of one session: open projects with their live indexes and
+/// watchers, clients, jobs, and held replace plans. Clones share the same state, so a
 /// worker thread can carry one. Each test builds its own.
 #[derive(Clone)]
 pub struct Service(Arc<State>);
@@ -38,7 +38,8 @@ impl ServiceConfig {
 }
 
 /// What a client is.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub enum ClientKind {
     /// The app's window.
     Window,
@@ -50,20 +51,21 @@ pub enum ClientKind {
 
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
 /// kind stands for, except that `EventAppend` keeps the actor its events name.
-/// Clones are the same client, whose overlays go with the last of them.
+/// Clones are the same client, whose overlays and project refs go with the last
+/// of them.
 #[derive(Clone)]
 pub struct Attached(Arc<Client>);
 
 struct Client {
     service: Service,
     kind: ClientKind,
-    /// The key of its events' channel and its overlays.
+    /// The key of its events' channel, its overlays and its project refs.
     id: u64,
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        session::release(&self.service, self.id, None);
+        session::detach(&self.service, self.id);
     }
 }
 
@@ -93,15 +95,15 @@ struct State {
     roots: Roots,
     jobs: compile::Jobs,
     bus: session::Bus,
+    projects: Mutex<HashMap<RootId, session::Open>>,
     indexes: Indexes,
     overlays: Mutex<Vec<session::Overlay>>,
     plans: Plans,
-    watchers: Watchers,
-    queues: Queues,
     owns: OwnWrites,
     exit: proc::CancelToken,
+    clients: Mutex<BTreeMap<u64, ClientKind>>,
     /// How many clients attached.
-    clients: AtomicU64,
+    attached: AtomicU64,
 }
 
 impl Service {
@@ -122,22 +124,25 @@ impl Service {
             config,
             jobs: Default::default(),
             bus: Default::default(),
+            projects: Default::default(),
             indexes: Default::default(),
             overlays: Default::default(),
             plans: Default::default(),
-            watchers: Default::default(),
-            queues: Default::default(),
             owns: Default::default(),
             exit: Default::default(),
             clients: Default::default(),
+            attached: Default::default(),
         }))
     }
     /// A new client of the session.
     pub fn attach(&self, kind: ClientKind) -> Attached {
+        let id = self.0.attached.fetch_add(1, Ordering::Relaxed);
+        self.clients().insert(id, kind);
+        session::sweep(self, Instant::now());
         Attached(Arc::new(Client {
             service: self.clone(),
             kind,
-            id: self.0.clients.fetch_add(1, Ordering::Relaxed),
+            id,
         }))
     }
     pub fn dirs(&self) -> &Dirs {
@@ -149,11 +154,11 @@ impl Service {
     pub(crate) fn mode(&self) -> session::SessionMode {
         self.0.config.mode
     }
-    /// The projects open in the session.
+    /// The folders projects are opened at.
     pub fn roots(&self) -> &Roots {
         &self.0.roots
     }
-    /// The open project `id`.
+    /// The project `id`, open here or remembered.
     pub fn project(&self, id: RootId) -> Result<Project<'_>, String> {
         self.roots().project(id)
     }
@@ -168,6 +173,17 @@ impl Service {
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.0.bus
     }
+    /// The open projects. Locked before the index registry and the bus, and
+    /// never together with the overlays.
+    pub(crate) fn projects(&self) -> MutexGuard<'_, HashMap<RootId, session::Open>> {
+        let lock = self.0.projects.lock();
+        lock.unwrap_or_else(PoisonError::into_inner)
+    }
+    /// The attached clients.
+    pub(crate) fn clients(&self) -> MutexGuard<'_, BTreeMap<u64, ClientKind>> {
+        let lock = self.0.clients.lock();
+        lock.unwrap_or_else(PoisonError::into_inner)
+    }
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
     }
@@ -180,25 +196,23 @@ impl Service {
     pub(crate) fn plans(&self) -> &Plans {
         &self.0.plans
     }
-    pub(crate) fn watchers(&self) -> &Watchers {
-        &self.0.watchers
-    }
-    pub(crate) fn queues(&self) -> &Queues {
-        &self.0.queues
-    }
-    /// What the session itself wrote, for its watchers to leave out.
+    /// What the clients wrote, for the watchers to tell whose a change is.
     pub(crate) fn owns(&self) -> &OwnWrites {
         &self.0.owns
     }
 }
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;
 use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;
-use mfw_project::watch::{OwnWrites, Queues, Watchers};
+use mfw_project::watch::OwnWrites;
 use mfw_project::{Dirs, Project, RootId, Roots, proc};
+use serde::Serialize;
+use ts_rs::TS;

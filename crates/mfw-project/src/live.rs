@@ -1,6 +1,6 @@
 //! The live project index of each project: built by walking the root,
 //! kept current by change batches (the app's watcher) or by a stat walk
-//! before each read (processes without a watcher), with unsaved buffers
+//! before each read (a root that cannot be watched), with unsaved buffers
 //! laid over it by the app. Lives in memory; nothing is written anywhere.
 
 use crate::fs::is_hidden_name;
@@ -257,17 +257,28 @@ pub fn open(p: &Project, indexes: &Indexes) -> Result<usize, String> {
     Ok(l.index.len())
 }
 
-/// A watcher now reports this root's changes (`true`), or stopped (`false`).
-pub fn set_watched(indexes: &Indexes, root_id: RootId, watched: bool) -> Result<(), String> {
+/// A watcher now reports this root's changes.
+pub(crate) fn set_watched(indexes: &Indexes, root_id: RootId) -> Result<(), String> {
     let live = live_of(indexes, root_id);
     live.lock()
         .map_err(|_| "index lock poisoned".to_string())?
-        .watched = watched;
+        .watched = true;
     Ok(())
 }
 
-/// Apply a batch of changed paths (absolute or root-relative).
-pub fn touch<S: AsRef<str>>(p: &Project, indexes: &Indexes, paths: &[S]) -> Result<(), String> {
+/// Drop the root's index. A later read builds it again.
+pub fn close(indexes: &Indexes, root_id: RootId) {
+    let mut reg = indexes.0.lock().unwrap_or_else(PoisonError::into_inner);
+    reg.remove(&root_id);
+}
+
+/// Apply a batch of changed paths (absolute or root-relative). An index not
+/// built yet reads them when it is.
+pub(crate) fn touch<S: AsRef<str>>(
+    p: &Project,
+    indexes: &Indexes,
+    paths: &[S],
+) -> Result<(), String> {
     let rels: Vec<String> = paths
         .iter()
         .filter_map(|path| {
@@ -281,9 +292,7 @@ pub fn touch<S: AsRef<str>>(p: &Project, indexes: &Indexes, paths: &[S]) -> Resu
         .collect();
     let live = live_of(indexes, p.id);
     let mut l = live.lock().map_err(|_| "index lock poisoned".to_string())?;
-    if !l.built {
-        l.walk(&p.root);
-    } else {
+    if l.built {
         l.touch(&p.root, &rels);
     }
     Ok(())
@@ -370,7 +379,7 @@ mod tests {
         let indexes = &Indexes::default();
         let (p, dir) = &project("ix-watch", &[("a.tex", "one"), ("d/x.tex", "x")]);
         open(p, indexes).unwrap();
-        set_watched(indexes, p.id, true).unwrap();
+        set_watched(indexes, p.id).unwrap();
         std::fs::write(dir.join("a.tex"), "changed!").unwrap();
         // No batch yet: a watched index is not re-walked.
         with(p, indexes, |l| {

@@ -668,7 +668,7 @@ impl Service {
 /// of the main's graph was written within 2 s before it (mtime
 /// granularity and event latency). Without a watcher, never.
 fn joinable(cx: &Service, root_id: RootId, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
-    let Some(last_change) = mfw_project::watch::flush(cx.watchers(), root_id) else {
+    let Some(last_change) = crate::session::last_change(cx, root_id) else {
         return false;
     };
     let Ok(p) = &cx.project(root_id) else {
@@ -1055,7 +1055,7 @@ pub(crate) fn output_info(
 mod tests {
     use super::*;
     use crate::api::{ExportPdfParams, Request, Response};
-    use crate::{ClientKind, ServiceConfig};
+    use crate::{Attached, ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
     impl JobRecord {
@@ -1341,21 +1341,23 @@ mod tests {
         assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
-            .map(
-                |SessionEvent::Job {
-                     job: j,
-                     kind,
-                     main,
-                     update,
-                     ..
-                 }| {
-                    assert_eq!(
-                        (j.as_str(), kind, main.as_str()),
-                        (job.as_str(), JobKind::Compile, "main.tex")
-                    );
-                    update
-                },
-            )
+            .map(|event| {
+                let SessionEvent::Job {
+                    job: j,
+                    kind,
+                    main,
+                    update,
+                    ..
+                } = event
+                else {
+                    panic!("not of the job: {event:?}");
+                };
+                assert_eq!(
+                    (j.as_str(), kind, main.as_str()),
+                    (job.as_str(), JobKind::Compile, "main.tex")
+                );
+                update
+            })
             .collect();
         let lines: Vec<&str> = heard
             .iter()
@@ -1443,10 +1445,9 @@ mod tests {
             .unwrap()
     }
 
-    /// A watched project of one main file written long before any job, so
-    /// no graph file is within 2 s of one, and a watcher already answering
-    /// flushes, so its start time precedes any job; its engine runs exit 0.
-    fn watched(cx: &Service, name: &str) -> (RootId, std::path::PathBuf) {
+    /// A project of one main file written long before any job, so no graph
+    /// file is within 2 s of one; its engine runs exit 0.
+    fn settled(cx: &Service, name: &str) -> (RootId, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
         let root = cx.roots().get(id).unwrap();
         std::fs::File::options()
@@ -1455,32 +1456,39 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
-        mfw_project::watch::start(
-            &cx.project(id).unwrap(),
-            cx.watchers(),
-            cx.queues(),
-            cx.owns(),
-            cx.indexes(),
-        )
-        .unwrap();
-        assert!(
-            mfw_project::watch::flush(cx.watchers(), id).is_some(),
-            "watcher answers"
-        );
         (id, root)
     }
 
     /// One slot per main: with a watcher and nothing changed, a second
     /// start joins the running job; after an edit, or once it is cancelled,
     /// it queues one run, which later starts join; without a watcher it
-    /// always queues. Two services on one root take turns on the outputs flock.
+    /// always queues. A client's compile holds its project, one remembered by
+    /// an earlier session too, so another client's compile joins it. Two
+    /// services on one root take turns on the outputs flock.
     #[test]
     fn starts_join_or_queue_and_services_take_turns() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let (id, root) = watched(cx, "join");
+        let (id, root) = settled(cx, "join");
         let lock = hold_lock(cx, id);
-        let a = run(cx, id, 60);
-        let b = run(cx, id, 60);
+        let e = run(cx, id, 60);
+        let f = run(cx, id, 60);
+        assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
+        drop(lock);
+        assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
+
+        let cx = &Service::new(cx.0.config.clone());
+        let clients = [ClientKind::Agent, ClientKind::Window].map(|kind| cx.attach(kind));
+        let lock = hold_lock(cx, id);
+        let [a, b] = [0, 1].map(|n: usize| {
+            let start = serde_json::json!({"op": "compileStart", "params": {"rootId": id}});
+            match clients[n].call(serde_json::from_value(start).unwrap()) {
+                Ok(Response::CompileStart(started)) => started,
+                other => panic!("{other:?}"),
+            }
+        });
+        let info = crate::session::info(cx).unwrap();
+        let held: Vec<_> = clients.iter().map(Attached::id).collect();
+        assert_eq!(info.projects[0].clients, held);
         assert!(!a.joined, "{a:?}");
         assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
         std::fs::write(root.join("main.tex"), "y").unwrap();
@@ -1493,9 +1501,10 @@ mod tests {
         );
         drop(lock);
         assert_eq!(compile_status(cx, &c.job), JobStatus::Success);
-        assert_eq!(runs(&root, "compile"), 2, "a, then the queued c");
+        assert_eq!(runs(&root, "compile"), 4, "e, f, a, then the queued c");
 
-        let (cancelled, _) = watched(cx, "join-cancelled");
+        let (cancelled, _) = settled(cx, "join-cancelled");
+        crate::session::hold(cx, &cx.project(cancelled).unwrap(), clients[0].id(), true);
         let lock = hold_lock(cx, cancelled);
         let g = run(cx, cancelled, 60);
         cancel(cx, &g.job).unwrap();
@@ -1503,14 +1512,6 @@ mod tests {
         assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
-
-        mfw_project::watch::stop(cx.watchers(), cx.indexes(), id).unwrap();
-        let lock = hold_lock(cx, id);
-        let e = run(cx, id, 60);
-        let f = run(cx, id, 60);
-        assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
-        drop(lock);
-        assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
 
         let other = &Service::new(ServiceConfig::scratch());
         let id = scripted(
@@ -1590,9 +1591,12 @@ mod tests {
         let done = exported(&start(bundle()).job);
         assert_eq!(done.status, JobStatus::Success, "{done:?}");
         // Its outcome reaches subscribers under the main it exports.
-        let SessionEvent::Job {
+        let Some(SessionEvent::Job {
             kind, main, update, ..
-        } = events.try_iter().last().unwrap();
+        }) = events.try_iter().last()
+        else {
+            panic!("no job event");
+        };
         assert_eq!((kind, main.as_str()), (JobKind::Bundle, "main.tex"));
         assert!(matches!(update, JobUpdate::Done(JobOutcome::Export(ref o)) if *o == done));
         assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
