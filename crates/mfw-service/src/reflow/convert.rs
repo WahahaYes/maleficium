@@ -8,8 +8,8 @@
 //! one the compile filled. An export never fetches, so the child always runs
 //! cached-only (`-C` and `MALEFICIUM_CACHED_ONLY=1`). Its stderr is noisy and
 //! is only kept for the failure message; the conversion log is `--log`.
-//! The binding for `maleficium-interactive` ([`binding_bytes`]) is written
-//! into the work dir and passed as `--binding-dir`.
+//! The bindings of [`PACKAGES`] are written into the work dir and passed as
+//! `--binding-dir`.
 //!
 //! Format dumps: the packaged engine finds `resources/dumps` in the app's
 //! resource directory itself (`engine/src/session.rs`, `resource_dir`;
@@ -64,12 +64,18 @@ const OUT: &str = "article.html";
 const LOG: &str = "convert.log";
 /// The work dir's subdirectory passed as `--binding-dir`.
 const BINDINGS: &str = "bindings";
-const BINDING: &str = "maleficium-interactive.sty.rhai";
 
-/// The latexml binding of `maleficium-interactive.sty`.
-fn binding_bytes() -> &'static [u8] {
-    include_bytes!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai")
-}
+/// The latexml bindings of packages, by file name.
+const PACKAGES: [(&str, &str); 2] = [
+    (
+        "maleficium-interactive.sty.rhai",
+        include_str!("../../../../embed-runtime/tex/maleficium-interactive.sty.rhai"),
+    ),
+    (
+        "fontspec.sty.rhai",
+        include_str!("../../../../embed-runtime/tex/fontspec.sty.rhai"),
+    ),
+];
 
 impl Converter for Engine {
     fn convert(&self, cx: &Core, main: &Path, work: &Path, cancel: &CancelToken) -> Conversion {
@@ -102,10 +108,12 @@ fn convert_within(
         return failed(format!("engine cache unreachable: {e}"));
     }
     let bindings = work.join(BINDINGS);
-    if let Err(e) = std::fs::create_dir_all(&bindings)
-        .and_then(|()| std::fs::write(bindings.join(BINDING), binding_bytes()))
-    {
-        return failed(format!("cannot write the converter binding: {e}"));
+    if let Err(e) = std::fs::create_dir_all(&bindings).and_then(|()| {
+        PACKAGES
+            .iter()
+            .try_for_each(|(name, text)| std::fs::write(bindings.join(name), text))
+    }) {
+        return failed(format!("cannot write the converter bindings: {e}"));
     }
     let mut reason = None;
     let ended = proc::run(
@@ -451,8 +459,10 @@ mod tests {
             "conversion failed (Status:conversion:3)"
         );
         assert_eq!(c.errors, ["Fatal:boom it broke"]);
-        let binding = std::fs::read(w.join("bindings").join(BINDING)).unwrap();
-        assert_eq!(binding, binding_bytes());
+        for (name, text) in PACKAGES {
+            let written = std::fs::read_to_string(w.join(BINDINGS).join(name)).unwrap();
+            assert_eq!(written, text);
+        }
         assert!(
             Engine
                 .convert(&cx, &main, &w, &CancelToken::new())

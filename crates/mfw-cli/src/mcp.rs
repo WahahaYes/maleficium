@@ -75,7 +75,7 @@ const REPLACES: Annotations = Annotations {
 const GROUPS: &[Group] = &[
     Group {
         tool: "session",
-        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the granted folders. A compile reads and writes whatever files the paper names, in the project or not, and a conversion reads them. Exports and new projects are written where you say.",
+        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the granted folders. A compile reads and writes whatever files the paper names, in the project or not, and making its web page reads the files the paper and its widgets' pages name and puts them in the page. Exports and new projects are written where you say.",
         actions: &[
             action(
                 "grant",

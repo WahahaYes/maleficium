@@ -155,13 +155,13 @@ fn size_line(id: &str) -> String {
 
 #[test]
 fn a_widgets_folder_is_named_from_the_project_root() {
-    let main = |m: &str, f: &str| root_relative(Utf8UnixPath::new(m), f);
-    assert_eq!(main("", "widgets/demo/"), "widgets/demo");
-    assert_eq!(main("paper", "widgets/demo"), "paper/widgets/demo");
-    assert_eq!(main("paper", "./w/../shared/x/"), "paper/shared/x");
-    assert_eq!(main("paper", "../shared"), "shared");
-    assert_eq!(main("", "../x"), "../x");
-    assert_eq!(main("paper", ".."), ".");
+    assert_eq!(joined("", "widgets/demo/"), "widgets/demo");
+    assert_eq!(joined("paper", "widgets/demo"), "paper/widgets/demo");
+    assert_eq!(joined("paper", "./w/../shared/x/"), "paper/shared/x");
+    assert_eq!(joined("paper", "../shared"), "shared");
+    assert_eq!(joined("paper", "../../../x/../y"), "../../y");
+    assert_eq!(joined("paper", "/shared/../../x/"), "/x");
+    assert_eq!(joined("paper", ".."), ".");
 }
 
 /// A widget line as the package writes it.

@@ -48,7 +48,7 @@ pub(super) struct Head {
 pub(super) struct Reader<'a> {
     pub title: &'a str,
     pub head: &'a Head,
-    /// The sanitized `<article>`, mount units in place; unless the link is
+    /// The `<article>`, mount units in place; unless the link is
     /// [`PdfLink::Off`] it holds [`PDF_LINK_SLOT`] where the link goes.
     pub article: &'a str,
     /// Where the contents list goes, for the page script to put it there.
@@ -88,13 +88,9 @@ fn pdf_link(pdf: Option<&[u8]>) -> String {
 
 pub(super) fn render(r: &Reader) -> String {
     let folder = r.pdf.is_none();
-    // A single file's `blob:` widgets would inherit a policy, so it has none. A
-    // folder's widgets are documents of their own.
-    let policy = folder.then(|| fold::meta_csp(fold::FOLDER_READER_POLICY));
     let mut page = format!(
-        "<!doctype html><html lang=\"{}\"><head>{}{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
+        "<!doctype html><html lang=\"{}\"><head>{}<meta name=\"generator\" content=\"{GENERATOR} {}{}\"><title>",
         fold::attr(&r.head.language),
-        policy.unwrap_or_default(),
         fold::CHARSET_META,
         env!("CARGO_PKG_VERSION"),
         if folder { FOLDER_MARK } else { "" }
@@ -360,7 +356,6 @@ mod tests {
         for folder in [false, true] {
             let h = page(folder);
             let head = &h[..h.find("</head>").unwrap()];
-            let after_head = &head[head.find("<head>").unwrap() + "<head>".len()..];
             // 1. Exactly one title: hosts insert their tags after it.
             assert_eq!(head.matches("<title>").count(), 1, "{folder}");
             assert_eq!(head.matches("</title>").count(), 1, "{folder}");
@@ -385,17 +380,7 @@ mod tests {
                 h.contains("Made with Maleficium</span></a></footer></main>"),
                 "{folder}"
             );
-            // 3. A folder's policy is first in head and allows inline styles,
-            // so a host's <style> keeps working (JSON-LD is data, never run).
-            // A single file has none.
-            let first = if folder {
-                "<meta http-equiv=\"Content-Security-Policy\""
-            } else {
-                "<meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium "
-            };
-            assert!(after_head.starts_with(first), "{folder}: {after_head}");
         }
-        assert!(fold::FOLDER_READER_POLICY.contains("style-src 'self' 'unsafe-inline';"));
     }
 
     #[test]
@@ -420,17 +405,6 @@ mod tests {
         // With none set, the head holds neither tag.
         let bare = page(true);
         assert!(!bare.contains("name=\"description\"") && !bare.contains("rel=\"canonical\""));
-    }
-
-    #[test]
-    fn each_page_has_the_policy_its_widgets_may_inherit() {
-        // A folder's widgets are documents of their own, which may frame any
-        // https page and save a `data:` or `blob:` file.
-        let folder = page(true);
-        assert_eq!(fold::policy_of(&folder), fold::FOLDER_READER_POLICY);
-        assert!(folder.contains("frame-src 'self' https: data: blob:;"));
-        // A single file's inherit the page's, so it has none.
-        assert!(!page(false).contains("http-equiv"));
     }
 
     #[test]

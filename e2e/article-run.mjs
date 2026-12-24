@@ -1,19 +1,19 @@
 // Article check: a headless browser (Firefox unless --browser says otherwise)
 // loads the single-file export of the playground paper from file:// and
 // drives the article's own interactivity, one `// ----` section per feature,
-// each saying what it checks. No CSP violation throughout.
+// each saying what it checks.
 //
 //   node e2e/article-run.mjs --single <file.html> [--browser chromium|firefox|webkit]
 //
 // make test-papers exports the playground paper (tests/papers.rs) and calls this with it.
 import { pathToFileURL } from 'node:url';
-import { arg, check, cspContext, finish, launch, sleep, until, violations } from './browser.mjs';
+import { arg, check, finish, launch, sleep, until } from './browser.mjs';
 
 const browser = await launch('e2e/article-run.mjs --single <file.html>', ['--single']);
 const url = pathToFileURL(arg('--single')).href;
 
 async function open(path = '', opts = {}) {
-  const ctx = await cspContext(browser, { viewport: { width: 1000, height: 760 }, ...opts });
+  const ctx = await browser.newContext({ viewport: { width: 1000, height: 760 }, ...opts });
   const page = await ctx.newPage();
   await page.goto(url + path);
   return { ctx, page };
@@ -96,7 +96,6 @@ const proofsOf = (page) =>
     printed.every((x) => x.open) && after.every((x) => !x.open),
     JSON.stringify([printed, after]),
   );
-  check('no csp violations on the article', (await violations(page)).length === 0);
   await ctx.close();
 }
 
@@ -214,7 +213,72 @@ const proofsOf = (page) =>
     !s.shown && hash === decodeURIComponent(target),
     JSON.stringify([hash, target, s.shown]),
   );
-  check('no csp violations with the card', (await violations(page)).length === 0);
+  await ctx.close();
+}
+
+// ---- a drawing ----
+// A TikZ drawing shows with its text, on the paper's colour in dark mode too,
+// and shrinks to a narrow page, in a box of its figure as well. One in a line
+// of text or a caption keeps its place there, in the text's colour.
+{
+  const { ctx, page } = await open('', {
+    colorScheme: 'dark',
+    viewport: { width: 400, height: 760 },
+  });
+  const d = await page.evaluate(() => {
+    const svg = document.querySelector('article figure svg.ltx_picture');
+    const box = svg?.getBoundingClientRect();
+    return {
+      text: svg?.textContent.includes('under the curve'),
+      width: box?.width,
+      height: box?.height,
+      right: box?.right,
+      grounds: [...document.querySelectorAll('figure svg.ltx_picture')]
+        .filter((e) => !e.closest('figcaption'))
+        .map((e) => getComputedStyle(e).backgroundColor),
+      label: [...document.querySelectorAll('.ltx_p')]
+        .filter((p) => p.textContent.startsWith('A label under'))
+        .map((p) => getComputedStyle(p).textAlign.replace('-webkit-', '')),
+      page: document.documentElement.scrollWidth,
+    };
+  });
+  check(
+    'a drawing shows on the paper colour, within a narrow page',
+    d.text &&
+      d.width > 200 &&
+      d.height > 40 &&
+      d.right <= 400 &&
+      d.page <= 400 &&
+      d.grounds.length === 2 &&
+      d.grounds.every((ground) => ground === 'rgb(255, 255, 255)') &&
+      d.label.join() === 'center',
+    JSON.stringify(d),
+  );
+  const marks = await page.evaluate(() =>
+    [...document.querySelectorAll('.ltx_p svg.ltx_picture, figcaption svg.ltx_picture')].map(
+      (svg) => {
+        const mark = svg.closest('.ltx_inline-block');
+        const text = mark.previousSibling ?? mark.nextSibling;
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const line = [...range.getClientRects()].at(-1);
+        const box = svg.getBoundingClientRect();
+        const style = getComputedStyle(svg);
+        const ink = getComputedStyle(svg.querySelector('path')).stroke;
+        return {
+          off: Math.abs((box.top + box.bottom - line.top - line.bottom) / 2),
+          plain: style.padding === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)',
+          ink: ink === getComputedStyle(text.parentElement).color,
+          joined: !!mark.previousSibling || text.data.startsWith(': this'),
+        };
+      },
+    ),
+  );
+  check(
+    'a drawing in a line of text or a caption is part of the line',
+    marks.length === 3 && marks.every((m) => m.off < 4 && m.plain && m.ink && m.joined),
+    JSON.stringify(marks),
+  );
   await ctx.close();
 }
 

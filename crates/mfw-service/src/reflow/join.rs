@@ -85,8 +85,7 @@ impl std::fmt::Display for JoinError {
 impl std::error::Error for JoinError {}
 
 /// The marker [`apply`] writes for a record: an HTML comment, so it nests
-/// anywhere a span did and survives a sanitizer only if the reader keeps
-/// comments (it should consume markers before sanitizing).
+/// anywhere a span did.
 pub fn mount_marker(id: &str) -> String {
     format!("{MOUNT_PREFIX}{id}-->")
 }

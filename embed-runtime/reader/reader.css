@@ -534,8 +534,63 @@ body.m-reader {
 .m-reader :where(main) img.ltx_graphics {
   display: block;
   margin: 0 auto;
+}
+/* A picture sits on the paper's own colour in both modes. */
+.m-reader :where(main) img.ltx_graphics,
+.m-reader :where(main) .m-drawing {
   background: var(--m-paper);
+}
+.m-reader :where(main) .ltx_picture {
+  max-width: 100%;
+  height: auto;
+  line-height: 1.2;
+}
+.m-reader :where(main) img.ltx_graphics {
   border-radius: 2px;
+}
+/* A drawing's labels may stand outside its box. No round corners: WebKit cuts
+   the drawing's edges to them. */
+.m-reader :where(main) .m-drawing {
+  box-sizing: content-box;
+  max-width: calc(100% - 1.2em);
+  padding: 0.6em;
+  vertical-align: top;
+}
+.m-reader :where(main) figure > .ltx_inline-block,
+.m-reader :where(main) .ltx_flex_cell > .ltx_inline-block,
+.m-reader :where(main) .ltx_minipage:has(> .ltx_inline-block > .ltx_centering),
+.m-reader :where(main) .ltx_para:has(> .ltx_inline-block > .ltx_centering) {
+  text-align: center;
+}
+.m-reader
+  :where(main)
+  .ltx_para:has(> .ltx_inline-block > .ltx_centering)
+  > .ltx_p:not(.ltx_align_center):not(.ltx_align_right) {
+  text-align: start;
+}
+/* Its text is centred on the height TeX gave it, with room for a wider font. */
+.m-reader :where(main) .ltx_foreignobject_container {
+  display: flex;
+  align-items: center;
+  width: calc(1.2 * var(--ltx-fo-width));
+  height: 100%;
+}
+.m-reader :where(main) .ltx_title .ltx_picture {
+  display: none;
+}
+/* Headings and captions keep the reader's size over the author's. */
+.m-reader :where(main) .ltx_title .ltx_text[style*='font-size'],
+.m-reader :where(main) .ltx_caption .ltx_text[style*='font-size'] {
+  font-size: inherit !important;
+}
+/* The TeX and LaTeX logos space their letters alike. */
+.m-reader :where(main) .ltx_TeX_logo,
+.m-reader :where(main) .ltx_LaTeX_logo {
+  letter-spacing: -0.1em !important;
+}
+/* A box latexml could not measure takes its text's width. */
+.m-reader :where(main) .ltx_parbox[style*='width:0.0pt'] {
+  width: auto !important;
 }
 /* A figure's image fills its float: latexml drops the author's
    \includegraphics size (no image tools run), so raw pixels would show a
@@ -557,9 +612,7 @@ body.m-reader {
   flex: 1 1 14rem;
   flex-direction: column;
 }
-.m-reader :where(main) .ltx_missing_image,
-.m-reader :where(main) .ltx_missing_figure,
-.m-reader .m-missing {
+.m-reader :where(main) .ltx_missing_figure {
   display: flex;
   align-items: center;
   justify-content: center;

@@ -5,7 +5,7 @@
 % \interactive typesets a widget's poster at the requested size and records
 % the widget in the \jobname.mfw sidecar the compile leaves in the outdir.
 %
-% Posters: poster= names a PDF, PNG or JPEG file of the project. It is the
+% Posters: poster= names a PDF, PNG or JPEG file. It is the
 % widget in the PDF, and in the reader until the widget runs. Without one, or
 % when the file is missing or in another format, a placeholder box of the
 % same size stands in and the app warns on the widget's line. A box without
@@ -588,7 +588,7 @@
   \convertcolorspec{\mfw@cm}{\mfw@cs}{HTML}\mfw@hex
   \mfw@line{light}{--m-paper}{\mfw@hash\mfw@hex}}
 % -- reader styling ----------------------------------------------------------
-% \maleficiumreaderstyle{reader.css}: a stylesheet in the project that the
+% \maleficiumreaderstyle{reader.css}: a stylesheet that the
 % reflowed reader applies after its own rules, in light and dark mode alike
 % (the PDF never changes). See docs/INTERACTIVE-PAPERS.md for what it
 % may hold; the exporter checks it.
@@ -598,7 +598,7 @@
   \ifmfw@ok\else
     \PackageError{maleficium-interactive}%
       {\protect\maleficiumreaderstyle{#1}: not a plain .css path}%
-      {Name a .css file in the project: letters, digits, . _ - and /.}%
+      {Name a .css file: letters, digits, . _ - and /.}%
   \fi
   \mfw@needfile{#1}%
   \gdef\mfw@r@style{#1}}
@@ -713,7 +713,7 @@
 }
 
 % -- the widget ---------------------------------------------------------------
-% \interactive: a folder of the project whose index.html is the widget. The
+% \interactive: a folder whose index.html is the widget. The
 % app checks the folder, so a missing one is an error on the widget's line and
 % the PDF still shows the poster.
 \newcommand{\interactive}[2][]{%

@@ -67,19 +67,13 @@ const PLACEHOLDERS: [(&str, u32, &str); 3] = [
 /// lost-folder.tex's widgets, which compile and cannot run: the line each
 /// one's macro ends on, and what its error says.
 const LOST: [(u32, &str); 4] = [
-    (
-        4,
-        "widget missing: there is no widgets/missing/index.html in the project",
-    ),
-    (
-        5,
-        "widget no-page: there is no figures/index.html in the project",
-    ),
+    (4, "widget missing: there is no widgets/missing/index.html"),
+    (5, "widget no-page: there is no figures/index.html"),
     (
         7,
-        "widget root: the project's own folder cannot be a widget: give its page a folder of its own",
+        "widget root: a widget needs a folder with a name of its own: put its page in one",
     ),
-    (8, "widget outside: ../outside is outside the project"),
+    (8, "widget outside: there is no ../outside/index.html"),
 ];
 
 /// Sidecar lines papers must write exactly: a paper, then its lines of those kinds.
@@ -265,6 +259,10 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
+    // plain.tex shows a figure from beside the project.
+    let shared = root.with_file_name("shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
     let before = walk(root, None);
     let granted = maleficium_core::grant_root(cx, IP, &root.to_string_lossy());
     check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
@@ -494,6 +492,14 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
         });
         let html = std::fs::read_to_string(dir.join(reader)).unwrap_or_default();
         check! {c, format!("{rel}: {name} export succeeds"), r.is_ok(), r}
+        if stem == "plain" {
+            let quiet = r.as_ref().is_ok_and(|r| {
+                r.warnings
+                    .iter()
+                    .all(|w| w.kind != BundleWarningKind::Figure)
+            });
+            check! {c, format!("{rel}: {name} shows the figure from outside the project"), quiet && html.contains("<img src="), r}
+        }
         if stem == "missing-poster" {
             let said: Vec<(BundleWarningKind, &str)> = r
                 .iter()
@@ -520,18 +526,13 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
             check! {c, format!("{rel}: {name} shows the PDF and PNG posters and a named box for the rest"), shown && boxes, ""}
         }
         check! {c, format!("{rel}: {name} converted placeholders join their records"), joined && html.contains("<article class=\"ltx_document") && html.matches("data-widget=").count() == count, r}
-        // The anchors a host's build edits around: a folder's policy first in
-        // head, one title, and body opening on the one main.
+        // The anchors a host's build edits around: one title, and body
+        // opening on the one main.
         let page = html
             .split("<script type=\"application/json\"")
             .next()
             .unwrap_or("");
-        let first = match profile {
-            BundleProfile::Folder => "<head><meta http-equiv=\"Content-Security-Policy\"",
-            _ => "<head><meta charset=\"utf-8\"><meta name=\"generator\" content=\"Maleficium ",
-        };
-        let anchors = html.contains(first)
-            && page.matches("<title>").count() == 1
+        let anchors = page.matches("<title>").count() == 1
             && page.matches("<main").count() == 1
             && page
                 .split_once("<body")

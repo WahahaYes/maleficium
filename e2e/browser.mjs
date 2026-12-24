@@ -1,7 +1,6 @@
 // What the browser drivers (reader-run, article-run, article-frame-run)
 // share: their flags, the engine --browser names (Firefox
-// by default), check() and the run's exit, polling, and contexts whose pages
-// record CSP violations.
+// by default), check() and the run's exit, and polling.
 import { chromium, firefox, webkit } from 'playwright-core';
 
 export const arg = (name) => {
@@ -41,17 +40,3 @@ export async function until(fn, ms = 30_000) {
   }
   return null;
 }
-
-/** A context whose pages push each CSP violation but the favicon's onto window.__csp. */
-export async function cspContext(browser, options = {}) {
-  const ctx = await browser.newContext(options);
-  await ctx.addInitScript(() => {
-    window.__csp = [];
-    document.addEventListener('securitypolicyviolation', (e) => {
-      if (e.blockedURI.endsWith('/favicon.ico')) return;
-      window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`);
-    });
-  });
-  return ctx;
-}
-export const violations = (page) => page.evaluate(() => window.__csp);
