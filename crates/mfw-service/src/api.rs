@@ -12,10 +12,12 @@ use crate::Core;
 use maleficium_events::{Actor, BundleProfile, BusEvent};
 use mfw_project::fs::{FileStat, Rel};
 use mfw_project::history::{FileRevisions, RecordOutcome, ReplaceUndone};
+use mfw_project::mainfile::{MainResolution, MainSource};
 use mfw_project::outputs::OutputStamp;
+use mfw_project::search::{DEFAULT_HITS, MAX_HITS, Position};
 use mfw_project::synctex::{ForwardHit, InverseHit};
 use mfw_project::watch::WatchEvent;
-use mfw_project::{fs, history, live, outputs, synctex, watch};
+use mfw_project::{fs, history, live, mainfile, outputs, search, synctex, watch};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::Lookup;
 use mfw_structure::replace::{ReplaceApplied, ReplacePreview};
@@ -30,8 +32,6 @@ use crate::compile::{JobRecord, JobStarted, OutputInfo};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::export::Exported;
-use crate::mainfile::{MainResolution, MainSource};
-use crate::search::{DEFAULT_HITS, MAX_HITS, Position};
 use crate::session::{ProjectInfo, SessionInfo};
 use crate::structure::{Citations, FileGraph, LabelsRefs, OutlineDoc};
 use crate::templates::{Created, TemplateInfo, TemplateList};
@@ -422,7 +422,7 @@ fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String>
 }
 
 fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
-    let main = crate::mainfile::given_or_resolved(cx, &p.root_id, p.main_rel.map(Into::into))?;
+    let main = mainfile::given_or_resolved(&cx.project(&p.root_id)?, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
         &p.root_id,
@@ -542,17 +542,22 @@ fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, Str
         col: p.col,
         text: p.text,
     };
-    crate::search::definition(cx, &p.root_id, &at, p.main_rel.as_deref())
+    search::definition(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
+        &at,
+        p.main_rel.as_deref(),
+    )
 }
 
 fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
-    crate::search::macros(cx, &p.root_id)
+    search::macros(&cx.project(&p.root_id)?, cx.indexes())
 }
 
 fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
-    crate::search::search(
-        cx,
-        &p.root_id,
+    search::search(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
         &p.query,
         p.main_rel.as_deref(),
         p.max.unwrap_or(DEFAULT_HITS).min(MAX_HITS),
@@ -560,11 +565,11 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
 }
 
 fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
-    crate::search::find_files(
-        cx,
-        &p.root_id,
+    search::find_files(
+        &cx.project(&p.root_id)?,
+        cx.indexes(),
         &p.name,
-        p.max.unwrap_or(crate::search::MAX_FILE_MATCHES),
+        p.max.unwrap_or(search::MAX_FILE_MATCHES),
     )
 }
 
@@ -649,11 +654,12 @@ fn watch_stop(cx: &Core, p: WatchStopParams) -> Result<(), String> {
 }
 
 fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
-    crate::mainfile::resolve(cx, &p.root_id, p.opened_abs.as_deref())
+    let project = &cx.project(&p.root_id)?;
+    Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
 }
 
 fn main_set(cx: &Core, p: MainSetParams) -> Result<(), String> {
-    crate::mainfile::set_association(cx, &p.root_id, &p.rel)
+    mainfile::set_association(&cx.project(&p.root_id)?, &p.rel)
 }
 
 fn file_read(cx: &Core, p: FileReadParams) -> Result<String, String> {

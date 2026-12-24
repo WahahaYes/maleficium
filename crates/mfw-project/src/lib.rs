@@ -9,8 +9,10 @@ pub mod fs;
 pub mod guard;
 pub mod history;
 pub mod live;
+pub mod mainfile;
 pub mod outputs;
 pub mod proc;
+pub mod search;
 pub mod synctex;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_scratch;

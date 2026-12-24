@@ -1,11 +1,11 @@
 //! Project search over the live index: text search and the file finder,
-//! addressed by session root. Every result is root-relative and names the
+//! of an open project. Every result is root-relative and names the
 //! source and revision of each file it read.
 
-use crate::Core;
+use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use mfw_project::live::{self, indexed_text};
+use crate::live::{self, Indexes, indexed_text};
 use mfw_structure::ProjectMacro;
 use mfw_structure::definition::{self, Lookup};
 use mfw_structure::search::{self, FileMatch, Query, SearchResult};
@@ -20,45 +20,41 @@ pub const MAX_FILE_MATCHES: usize = 50;
 
 /// Search the project; files of `main_rel`'s document rank first.
 pub fn search(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    indexes: &Indexes,
     q: &Query,
     main_rel: Option<&Utf8UnixPath>,
     max: usize,
 ) -> Result<SearchResult, String> {
-    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
+    live::with(p, indexes, |l| {
         search::search(&l.index, q, main_rel.map(Utf8UnixPath::as_str), max)
     })?
 }
 
 /// The best files for a finder query.
 pub fn find_files(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    indexes: &Indexes,
     query: &str,
     max: usize,
 ) -> Result<Vec<FileMatch>, String> {
-    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
-        search::find_files(&l.index, query, max)
-    })
+    live::with(p, indexes, |l| search::find_files(&l.index, query, max))
 }
 
 /// Every macro the project defines, for rendering its math.
-pub fn macros(cx: &Core, root_id: &str) -> Result<Vec<ProjectMacro>, String> {
-    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
-        l.index.macro_list()
-    })
+pub fn macros(p: &Project, indexes: &Indexes) -> Result<Vec<ProjectMacro>, String> {
+    live::with(p, indexes, |l| l.index.macro_list())
 }
 
 /// Where the reference at a position is defined, `None` when it holds none. Inputs
 /// resolve from `main_rel`'s folder, else from the root.
 pub fn definition(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    indexes: &Indexes,
     at: &Position,
     main_rel: Option<&Utf8UnixPath>,
 ) -> Result<Option<Lookup>, String> {
-    live::with(&cx.project(root_id)?, cx.indexes(), |l| {
+    live::with(p, indexes, |l| {
         let text = match &at.text {
             Some(t) => t,
             None => indexed_text(l, &at.rel)?.0,
@@ -84,39 +80,28 @@ pub struct Position {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_scratch::project;
     use std::time::Instant;
 
     #[test]
-    fn searches_a_granted_root_and_rejects_others() {
-        let cx = &Core::default();
-        let dir = mfw_project::test_scratch::dir("search");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("ch")).unwrap();
-        std::fs::write(dir.join("main.tex"), "\\input{ch/a}\nneedle\n").unwrap();
-        std::fs::write(dir.join("ch/a.tex"), "a needle here\n").unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        cx.roots()
-            .grant_root("search-t", &canon.to_string_lossy())
-            .unwrap();
+    fn searches_find_text_files_and_definitions() {
+        let indexes = &Indexes::default();
+        let (p, _) = &project(
+            "search",
+            &[
+                ("main.tex", "\\input{ch/a}\nneedle\n"),
+                ("ch/a.tex", "a needle here\n"),
+            ],
+        );
+        let main = Some(Utf8UnixPath::new("main.tex"));
         let q = Query {
             pattern: "needle".into(),
             ..Default::default()
         };
-        let r = search(
-            cx,
-            "search-t",
-            &q,
-            Some(Utf8UnixPath::new("main.tex")),
-            MAX_HITS,
-        )
-        .unwrap();
+        let r = search(p, indexes, &q, main, MAX_HITS).unwrap();
         let files: Vec<&str> = r.files.iter().map(|f| f.rel.as_str()).collect();
         assert_eq!(files, ["main.tex", "ch/a.tex"]);
-        assert_eq!(
-            find_files(cx, "search-t", "cha", 5).unwrap()[0].rel,
-            "ch/a.tex"
-        );
-        assert!(search(cx, "nope", &q, None, 10).is_err());
+        assert_eq!(find_files(p, indexes, "cha", 5).unwrap()[0].rel, "ch/a.tex");
         let at = |line, col, text: Option<&str>| {
             let at = Position {
                 rel: "main.tex".into(),
@@ -124,7 +109,7 @@ mod tests {
                 col,
                 text: text.map(str::to_string),
             };
-            definition(cx, "search-t", &at, Some(Utf8UnixPath::new("main.tex"))).unwrap()
+            definition(p, indexes, &at, main).unwrap()
         };
         assert_eq!(at(1, 3, None).unwrap().definitions[0].rel, "ch/a.tex");
         // The text the caller holds is read in place of the saved file.
@@ -136,10 +121,8 @@ mod tests {
     /// Budget pin: a regex search over a synthetic 3000-file project.
     #[test]
     fn budget_regex_search() {
-        let cx = &Core::default();
-        let dir = mfw_project::test_scratch::dir("search-budget");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let indexes = &Indexes::default();
+        let (p, dir) = &project("search-budget", &[]);
         for n in 0..3000 {
             let body = format!(
                 "\\section{{S{n}}}\\label{{sec:{n}}}\n{}See \\ref{{sec:{}}}.\n",
@@ -148,19 +131,15 @@ mod tests {
             );
             std::fs::write(dir.join(format!("f{n:04}.tex")), body).unwrap();
         }
-        let canon = dunce::canonicalize(&dir).unwrap();
-        cx.roots()
-            .grant_root("search-budget", &canon.to_string_lossy())
-            .unwrap();
-        live::open(&cx.project("search-budget").unwrap(), cx.indexes()).unwrap();
-        live::set_watched(cx.indexes(), "search-budget", true).unwrap();
+        live::open(p, indexes).unwrap();
+        live::set_watched(indexes, p.id, true).unwrap();
         let q = Query {
             pattern: r"\\ref\{sec:\d+\}".into(),
             regex: true,
             ..Default::default()
         };
         let t = Instant::now();
-        let r = search(cx, "search-budget", &q, None, MAX_HITS).unwrap();
+        let r = search(p, indexes, &q, None, MAX_HITS).unwrap();
         let ms = t.elapsed().as_millis();
         println!(
             "search budget: regex over {} files, {} hits (+{} capped) in {ms} ms",
@@ -169,12 +148,12 @@ mod tests {
         assert_eq!(r.hits as usize + r.truncated as usize, 3000);
         assert!(ms < 3_000, "regex search {ms} ms over the 3 s cap");
         let t = Instant::now();
-        let f = find_files(cx, "search-budget", "f29", MAX_FILE_MATCHES).unwrap();
+        let f = find_files(p, indexes, "f29", MAX_FILE_MATCHES).unwrap();
         println!(
             "search budget: finder over 3000 files in {} ms",
             t.elapsed().as_millis()
         );
         assert!(!f.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

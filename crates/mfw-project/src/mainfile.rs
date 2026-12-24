@@ -9,7 +9,7 @@
 //! in-project file. Joined paths are cleaned lexically, so `sub/../main.tex`
 //! resolves to `main.tex` instead of travelling with its `..`.
 
-use crate::Core;
+use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use mfw_structure::patterns;
@@ -115,7 +115,7 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Where one app-data JSON map of root id → associated rel lives.
-fn assoc_path(dirs: &mfw_project::Dirs) -> PathBuf {
+fn assoc_path(dirs: &crate::Dirs) -> PathBuf {
     dirs.data()
         .join("maleficium-mainfile")
         .join("associations.json")
@@ -146,55 +146,40 @@ fn store_assocs(path: &Path, map: &HashMap<String, String>) -> Result<(), String
     std::fs::write(path, json).map_err(|e| format!("main-file store unwritable: {}", e))
 }
 
-/// The explicit association for one root (a rel, as stored), or `None`.
-pub fn association(cx: &Core, root_id: &str) -> Result<Option<String>, String> {
-    cx.roots().get(root_id)?;
-    Ok(load_assocs(&assoc_path(cx.dirs())).remove(root_id))
-}
-
-/// Persist the explicit association ("Set as Main File") for one root.
-pub fn set_association(cx: &Core, root_id: &str, rel: &Utf8UnixPath) -> Result<(), String> {
-    cx.roots().get(root_id)?;
+/// Persist the explicit association ("Set as Main File") for the project.
+pub fn set_association(p: &Project, rel: &Utf8UnixPath) -> Result<(), String> {
     if rel.as_str().trim().is_empty() {
         return Err(String::from("empty main-file association"));
     }
-    let path = assoc_path(cx.dirs());
+    let path = assoc_path(p.dirs);
     let mut map = load_assocs(&path);
-    map.insert(root_id.to_string(), rel.to_string());
+    map.insert(p.id.to_string(), rel.to_string());
     store_assocs(&path, &map)
 }
 
-/// Resolve the main file for a granted root. `opened_abs` is the absolute
+/// Resolve the project's main file. `opened_abs` is the absolute
 /// path of the currently opened file (may be non-main), for the magic
 /// comment step; one outside the root is not read.
-pub fn resolve(
-    cx: &Core,
-    root_id: &str,
-    opened_abs: Option<&str>,
-) -> Result<MainResolution, String> {
-    let root = cx.roots().get(root_id)?;
-    let assoc = load_assocs(&assoc_path(cx.dirs())).remove(root_id);
-    Ok(resolve_with(&root, assoc.as_deref(), opened_abs))
+pub fn resolve(p: &Project, opened_abs: Option<&str>) -> MainResolution {
+    let assoc = load_assocs(&assoc_path(p.dirs)).remove(p.id);
+    resolve_with(&p.root, assoc.as_deref(), opened_abs)
 }
 
 /// The main file [`resolve`] finds with no file open, root-relative; `None`
 /// when there is none inside the root.
-pub fn main_rel(cx: &Core, root_id: &str) -> Result<Option<Utf8UnixPathBuf>, String> {
-    let root = cx.roots().get(root_id)?;
-    let main = resolve(cx, root_id, None)?.main;
-    Ok(main.and_then(|abs| mfw_project::fs::rel_to(&root, Path::new(&abs)).ok()))
+pub fn main_rel(p: &Project) -> Option<Utf8UnixPathBuf> {
+    let main = resolve(p, None).main?;
+    crate::fs::rel_to(&p.root, Path::new(&main)).ok()
 }
 
-/// `given`, else the root's [`main_rel`]; an error when it has none.
+/// `given`, else the project's [`main_rel`]; an error when it has none.
 pub fn given_or_resolved(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
     given: Option<Utf8UnixPathBuf>,
 ) -> Result<Utf8UnixPathBuf, String> {
     match given {
         Some(rel) => Ok(rel),
-        None => main_rel(cx, root_id)?
-            .ok_or_else(|| format!("no main file resolved for root {root_id}")),
+        None => main_rel(p).ok_or_else(|| format!("no main file resolved for root {}", p.id)),
     }
 }
 
@@ -211,7 +196,7 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
 
     // 2) magic comment in the opened file
     if let Some(opened) = opened_abs
-        && let Ok(own) = mfw_project::fs::inside(root, Path::new(opened))
+        && let Ok(own) = crate::fs::inside(root, Path::new(opened))
         && let Ok(content) = std::fs::read_to_string(own)
         && let Some(magic) = parse_magic_comment(&content)
     {
@@ -271,9 +256,10 @@ fn resolve_with(root: &Path, assoc_rel: Option<&str>, opened_abs: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_scratch;
 
     fn fixture(name: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = mfw_project::test_scratch::dir(name);
+        let dir = test_scratch::dir(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, content) in files {
@@ -411,7 +397,7 @@ mod tests {
 
     #[test]
     fn assoc_store_round_trips_and_tolerates_garbage() {
-        let dir = mfw_project::test_scratch::dir("mainfile-assoc");
+        let dir = test_scratch::dir("mainfile-assoc");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("associations.json");
@@ -428,35 +414,11 @@ mod tests {
     }
 
     #[test]
-    fn resolve_and_set_reject_unknown_roots() {
-        let cx = &Core::default();
-        assert!(resolve(cx, "nope", None).is_err());
-        assert!(association(cx, "nope").is_err());
-        assert!(set_association(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
-    }
-
-    #[test]
-    fn set_rejects_empty_rels() {
-        let cx = &Core::default();
-        let dir = mfw_project::test_scratch::dir("mainfile-grant");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        cx.roots()
-            .grant_root("mainfile-empty-rel", &canon.to_string_lossy())
-            .unwrap();
-        assert!(set_association(cx, "mainfile-empty-rel", Utf8UnixPath::new("  ")).is_err());
-    }
-
-    #[test]
     fn a_root_names_its_main_file_by_its_project_path() {
-        let cx = &Core::default();
-        let root = fixture("mainfile-rel", &[("paper/main.tex", MAIN)]);
-        let id = "mainfile-rel";
-        cx.roots().grant_root(id, &root.to_string_lossy()).unwrap();
-        assert_eq!(given_or_resolved(cx, id, None).unwrap(), "paper/main.tex");
+        let (p, root) = &test_scratch::project("mainfile-rel", &[("paper/main.tex", MAIN)]);
+        assert_eq!(given_or_resolved(p, None).unwrap(), "paper/main.tex");
         let given = Some(Utf8UnixPathBuf::from("other.tex"));
-        assert_eq!(given_or_resolved(cx, id, given).unwrap(), "other.tex");
+        assert_eq!(given_or_resolved(p, given).unwrap(), "other.tex");
         std::fs::remove_file(root.join("paper/main.tex")).unwrap();
         // Links are not followed, neither out of the project nor in circles.
         #[cfg(unix)]
@@ -470,7 +432,11 @@ mod tests {
                 std::os::unix::fs::symlink(target, root.join(link)).unwrap();
             }
         }
-        assert_eq!(main_rel(cx, id).unwrap(), None);
-        assert!(given_or_resolved(cx, id, None).is_err());
+        assert_eq!(main_rel(p), None);
+        assert!(given_or_resolved(p, None).is_err());
+        // The one the author set wins, and an empty one is not taken.
+        assert!(set_association(p, Utf8UnixPath::new("  ")).is_err());
+        set_association(p, Utf8UnixPath::new("ch/set.tex")).unwrap();
+        assert_eq!(main_rel(p).unwrap(), "ch/set.tex");
     }
 }
