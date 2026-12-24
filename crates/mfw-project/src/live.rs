@@ -236,7 +236,7 @@ pub fn with<T>(p: &Project, indexes: &Indexes, f: impl FnOnce(&Live) -> T) -> Re
 }
 
 /// The text of `rel` as indexed, and the file's view.
-pub fn indexed_text<'a>(
+pub(crate) fn indexed_text<'a>(
     l: &'a Live,
     rel: &Utf8UnixPath,
 ) -> Result<(&'a str, FileView<'a>), String> {

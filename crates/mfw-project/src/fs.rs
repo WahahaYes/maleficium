@@ -26,7 +26,7 @@ pub struct FileEntry {
 }
 
 /// Names never shown in listings (build artifacts + trash).
-pub fn is_hidden_name(name: &str) -> bool {
+pub(crate) fn is_hidden_name(name: &str) -> bool {
     const EXACT: &[&str] = &[".git", ".maleficium-trash", "out"];
     const SUFFIX: &[&str] = &[".aux", ".log", ".fls", ".fdb_latexmk", ".synctex.gz"];
     if EXACT.contains(&name) {
@@ -151,7 +151,7 @@ fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
 }
 
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
-pub fn occupied(abs: &Path) -> bool {
+pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
 }
 
@@ -203,7 +203,7 @@ pub fn main_dir(main_rel: &Utf8UnixPath) -> &Utf8UnixPath {
 /// `\`, which would read as a separator where project paths use `/`, a `:`,
 /// which names a drive or a hidden stream of the file before it, and a name
 /// that ends in a dot or a space, which Windows drops.
-pub fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
+pub(crate) fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
     if !windows {
         return Ok(());
     }
@@ -227,7 +227,7 @@ pub fn check_spelling(rel: &str, windows: bool) -> Result<(), String> {
 /// A caller's project-relative path, checked by [`check_spelling`] for this OS
 /// and without its `.` and empty segments. An absolute path and a `..` are
 /// refused, so one file has one spelling.
-pub fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
+pub(crate) fn project_path(rel: &str) -> Result<Utf8UnixPathBuf, String> {
     check_spelling(rel, cfg!(windows))?;
     if rel.starts_with('/') || rel.split('/').any(|s| s == "..") {
         return Err(format!(
@@ -425,7 +425,7 @@ pub(crate) fn read_there(abs: &Path) -> std::io::Result<Option<Vec<u8>>> {
 /// that holds `new` already is not written, and one that does not open is left as
 /// it is. When the write fails the file gets `old` back, and the error says so or
 /// whether history has it (`kept`).
-pub fn write_over(
+pub(crate) fn write_over(
     p: &Project,
     own: &OwnWrites,
     rel: &str,

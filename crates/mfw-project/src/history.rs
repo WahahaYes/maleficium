@@ -27,7 +27,7 @@ const MAX_HISTORY_BYTES_PER_PROJECT: u64 = 256 * 1024 * 1024;
 /// Byte-cap eviction never takes a file below this many revisions.
 const MIN_REVISIONS_KEPT_PER_FILE: usize = 5;
 /// Files larger than this are not snapshotted.
-pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Replace batches remembered per project, newest kept.
 const MAX_BATCHES: usize = 20;
 
@@ -254,7 +254,7 @@ fn in_words(reason: RevisionSkipReason) -> String {
 }
 
 /// Refuses content of `len` bytes that history could not keep for `rel`.
-pub fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
+pub(crate) fn check_keepable(rel: &str, len: usize) -> Result<(), String> {
     match ineligible(rel, len as u64) {
         Some(r) => Err(format!("{rel} cannot be kept in history: {}", in_words(r))),
         None => Ok(()),
@@ -532,7 +532,7 @@ impl Store {
     }
 }
 
-pub fn record_batch(p: &Project, files: &[(String, Vec<u8>)]) -> Result<String, String> {
+pub(crate) fn record_batch(p: &Project, files: &[(String, Vec<u8>)]) -> Result<String, String> {
     Store::of(p).record_batch(files)
 }
 
@@ -577,7 +577,7 @@ pub fn restore(
 /// Undo a replace batch: each file back on disk as it was, but the files in
 /// `keep_open`, whose text comes back in `edits` for the caller's buffers. A
 /// file that cannot be put back is left as it is and named in `skipped`.
-pub fn restore_batch(
+pub(crate) fn restore_batch(
     p: &Project,
     own: &OwnWrites,
     batch: &str,
