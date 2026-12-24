@@ -7,11 +7,11 @@
 
 use mfw_papers::bundle::{BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export};
 use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
-use mfw_project::Dirs;
 use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
+use mfw_project::{Dirs, RootId};
 use mfw_service::api::Response;
 use mfw_service::compile::{JobOutcome, JobRecord};
 use mfw_service::{ClientKind, CompileOutcome, Service, ServiceConfig};
@@ -31,8 +31,6 @@ macro_rules! check {
         }
     };
 }
-
-const IP: &str = "ip";
 
 const FAILS: &str = r"bad-duplicate.tex: Duplicate widget id
 bad-id.tex: must match [a-z0-9]
@@ -113,7 +111,7 @@ fn path(rel: &str) -> &Utf8UnixPath {
 }
 
 /// `rel`'s compile outputs, extension left off: `<outdir>/<stem>`.
-fn out(cx: &Service, id: &str, rel: &str) -> PathBuf {
+fn out(cx: &Service, id: RootId, rel: &str) -> PathBuf {
     let o = outputs_of(&cx.project(id).unwrap(), path(rel)).unwrap();
     o.outdir.join(o.main_file.trim_end_matches(".tex"))
 }
@@ -123,7 +121,7 @@ fn read(p: &Path, ext: &str) -> String {
 }
 
 /// Compile `rel`: the outcome, and every line the compile printed.
-fn compile(cx: &Service, id: &str, rel: &str) -> (CompileOutcome, String) {
+fn compile(cx: &Service, id: RootId, rel: &str) -> (CompileOutcome, String) {
     let client = cx.attach(ClientKind::Cli);
     let call = |req| {
         let req = serde_json::from_value(req).unwrap();
@@ -150,8 +148,8 @@ fn compile(cx: &Service, id: &str, rel: &str) -> (CompileOutcome, String) {
     (r, text)
 }
 
-fn list(cx: &Service, rel: &str) -> Result<Vec<Widget>, String> {
-    widgets::read(&cx.project(IP)?, path(rel)).map(|p| p.widgets)
+fn list(cx: &Service, id: RootId, rel: &str) -> Result<Vec<Widget>, String> {
+    widgets::read(&cx.project(id)?, path(rel)).map(|p| p.widgets)
 }
 
 fn repo() -> PathBuf {
@@ -249,7 +247,7 @@ fn fixture_papers() {
     });
     // The cache may be shared: a run never reads an earlier run's outputs.
     for r in &roots {
-        let o = out_dir_for(cx.dirs().cache(), &r.to_string_lossy());
+        let o = out_dir_for(cx.dirs().cache(), r);
         if o.exists() {
             std::fs::remove_dir_all(o).unwrap();
         }
@@ -271,8 +269,7 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     std::fs::create_dir_all(&shared).unwrap();
     std::fs::copy(root.join("figures/demo.png"), shared.join("still.png")).unwrap();
     let before = walk(root, None);
-    let granted = cx.roots().grant_root(IP, &root.to_string_lossy());
-    check! {c, "grant project root", granted.as_deref() == Ok(root), granted}
+    let id = cx.roots().open(&root.to_string_lossy()).unwrap();
     let same = std::fs::read(root.join("maleficium-interactive.sty")).unwrap()
         == std::fs::read(sty()).unwrap();
     check! {c, "the project holds the package, identical to the canonical source", same, ""}
@@ -292,15 +289,15 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     expected.sort();
     check! {c, "every fixture paper has an expectation", papers == expected, papers}
 
-    let wn = list(cx, "bad-id.tex");
+    let wn = list(cx, id, "bad-id.tex");
     check! {c, "widget list before any compile is an error", wn.as_ref().is_err_and(|e| e.contains("compile it first")), wn}
     let early = root.with_file_name("early");
-    let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
+    let e = export_to(cx, id, "main.tex", &early, BundleProfile::Folder);
     check! {c, "export before any compile is refused and writes nothing", e.as_ref().is_err_and(|e| e.contains("compile it first")) && !early.exists(), e}
 
     let compiled: HashMap<&str, (CompileOutcome, String)> = expected
         .iter()
-        .map(|rel| (rel.as_str(), compile(cx, IP, rel)))
+        .map(|rel| (rel.as_str(), compile(cx, id, rel)))
         .collect();
     for (rel, (r, _)) in compiled
         .iter()
@@ -323,10 +320,10 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     }
     for (rel, want) in exact {
         let kinds: Vec<&str> = want.iter().filter_map(|l| l.split('|').next()).collect();
-        let got = read(&out(cx, IP, rel), "mfw");
+        let got = read(&out(cx, id, rel), "mfw");
         check! {c, format!("{rel} sidecar lines are exact"), lines_of(&got, &kinds) == want, got}
     }
-    main_paper(c, cx);
+    main_paper(c, cx, id);
 
     // Each widget with no poster to show is a placeholder in the pdf and one
     // warning on its line of the source; the compile goes on.
@@ -340,7 +337,7 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
         })
         .collect();
     check! {c, "each placeholder warns once on its widget's line", said == PLACEHOLDERS, r.diagnostics}
-    let boxes = pdf_text(&out(cx, IP, "missing-poster.tex").with_extension("pdf"))
+    let boxes = pdf_text(&out(cx, id, "missing-poster.tex").with_extension("pdf"))
         .matches("Interactive figure")
         .count();
     check! {c, "the pdf draws a placeholder for each", boxes == PLACEHOLDERS.len(), boxes}
@@ -354,11 +351,11 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
         .collect();
     check! {c, "each folder without a page is one error on its widget's line", said == LOST, r.diagnostics}
 
-    let wp = list(cx, "plain.tex");
+    let wp = list(cx, id, "plain.tex");
     check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.is_empty()), wp}
 
     for stem in EXPORTS.split_whitespace() {
-        export(c, cx, stem, &bundles.join(stem));
+        export(c, cx, id, stem, &bundles.join(stem));
     }
     let page = std::fs::read_to_string(bundles.join("main/folder/index.html")).unwrap_or_default();
     let alt = page
@@ -366,18 +363,18 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
         .and_then(|(_, f)| f.split_once("</figure>"))
         .is_some_and(|(f, _)| f.contains(" alt=\"\">"));
     check! {c, "main: a widget without alt= has an empty img alt", alt, ""}
-    reader_flags(c, cx, &bundles.join("reader-flags/folder"));
+    reader_flags(c, cx, id, &bundles.join("reader-flags/folder"));
 
     // SOURCE_DATE_EPOCH (make test-papers sets it): a second compile and
     // export of main.tex is byte-identical to the first.
-    let (r, _) = compile(cx, IP, "main.tex");
+    let (r, _) = compile(cx, id, "main.tex");
     let again = root.with_file_name("again");
     std::fs::create_dir_all(&again).unwrap();
     let e = [
         (BundleProfile::Folder, "folder"),
         (BundleProfile::SingleFile, "single.html"),
     ]
-    .map(|(p, name)| export_to(cx, "main.tex", &again.join(name), p));
+    .map(|(p, name)| export_to(cx, id, "main.tex", &again.join(name), p));
     let first = walk(&bundles.join("main"), None).into_values();
     let same = e.iter().all(Result::is_ok) && first.eq(walk(&again, None).into_values());
     check! {c, "a second compile and export of main.tex is byte-identical", r.failure.is_none() && same, e}
@@ -387,13 +384,14 @@ fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
 /// Export `rel` to `dest` in `profile`.
 fn export_to(
     cx: &Service,
+    id: RootId,
     rel: &str,
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
     let dest = bundle_dest(dest, profile);
     Export::Bundle(dest).run(
-        &cx.project(IP)?,
+        &cx.project(id)?,
         cx.engine(),
         path(rel),
         &CancelToken::default(),
@@ -410,8 +408,8 @@ fn bundle_dest(path: &Path, profile: BundleProfile) -> BundleDest {
 }
 
 /// main.tex: its sidecar, its pdf text and its widget list.
-fn main_paper(c: &mut Vec<String>, cx: &Service) {
-    let out = out(cx, IP, "main.tex");
+fn main_paper(c: &mut Vec<String>, cx: &Service, id: RootId) {
+    let out = out(cx, id, "main.tex");
     let text = read(&out, "mfw");
     let paper = Paper::parse(&text);
     check! {c, "the sidecar parses", paper.is_ok(), paper}
@@ -433,7 +431,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Service) {
     let pdf = out.with_extension("pdf");
     check! {c, "the pdf carries no text links", !has_links(&pdf), ""}
 
-    let w = list(cx, "main.tex");
+    let w = list(cx, id, "main.tex");
     check! {c, "widget list shows the compiled fixture", w.is_ok(), w}
     let wl = w.unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
@@ -457,8 +455,8 @@ fn main_paper(c: &mut Vec<String>, cx: &Service) {
 
 /// reader-flags.tex: the paper records the last value of each flag and the
 /// head as written, and its bundle carries them.
-fn reader_flags(c: &mut Vec<String>, cx: &Service, folder: &Path) {
-    let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"));
+fn reader_flags(c: &mut Vec<String>, cx: &Service, id: RootId, folder: &Path) {
+    let paper = Paper::parse(&read(&out(cx, id, "reader-flags.tex"), "mfw"));
     let want = (
         ReaderFlags {
             contents: Contents::Off,
@@ -484,15 +482,15 @@ fn reader_flags(c: &mut Vec<String>, cx: &Service, folder: &Path) {
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
 /// placeholder must join a widget record.
-fn export(c: &mut Vec<String>, cx: &Service, stem: &str, dir: &Path) {
+fn export(c: &mut Vec<String>, cx: &Service, id: RootId, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
-    let count = list(cx, &rel).map(|l| l.len()).unwrap_or(usize::MAX);
+    let count = list(cx, id, &rel).map(|l| l.len()).unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
     for (profile, name, reader) in [
         (BundleProfile::Folder, "folder", "folder/index.html"),
         (BundleProfile::SingleFile, "single.html", "single.html"),
     ] {
-        let r = export_to(cx, &rel, &dir.join(name), profile);
+        let r = export_to(cx, id, &rel, &dir.join(name), profile);
         let joined = r.as_ref().is_ok_and(|r| {
             !r.warnings
                 .iter()
@@ -563,12 +561,10 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     );
     std::fs::copy(sty(), root.join("maleficium-interactive.sty")).unwrap();
     let before = walk(root, None);
-    cx.roots()
-        .grant_root("pg", &root.to_string_lossy())
-        .unwrap();
-    let (r, text) = compile(cx, "pg", "main.tex");
+    let id = cx.roots().open(&root.to_string_lossy()).unwrap();
+    let (r, text) = compile(cx, id, "main.tex");
     check! {c, "playground compiles", r.failure.is_none() && r.pdf_path.is_some(), text}
-    let out = out(cx, "pg", "main.tex");
+    let out = out(cx, id, "main.tex");
     let log = read(&out, "log");
     let undefined = regex::Regex::new(r"(Reference|Citation).*undefined|(?m)^! ").unwrap();
     check! {c, "playground: no undefined references and no TeX errors", !undefined.is_match(&log), log}
@@ -587,7 +583,7 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
             .eq(PG.lines())
     };
     check! {c, "playground: the paper holds every widget with its folder and label", says(&widgets), widgets}
-    let wl = widgets::read(&cx.project("pg").unwrap(), path("main.tex"))
+    let wl = widgets::read(&cx.project(id).unwrap(), path("main.tex"))
         .map(|p| p.widgets)
         .unwrap_or_default();
     check! {c, "playground: a widget has a figure number when it has a label", widgets.iter().chain(&wl).all(|w| w.figure.is_some() == w.label.is_some()), widgets}
@@ -621,7 +617,7 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     let single = dir.join("single.html");
     let e = Export::Bundle(bundle_dest(&single, BundleProfile::SingleFile)).run(
-        &cx.project("pg").unwrap(),
+        &cx.project(id).unwrap(),
         cx.engine(),
         path("main.tex"),
         &CancelToken::default(),

@@ -20,6 +20,7 @@ use crate::Service;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use mfw_papers::reflow::{convert, join};
+use mfw_project::RootId;
 use mfw_project::structure::{cap, main_of};
 use serde::Serialize;
 use ts_rs::TS;
@@ -377,7 +378,7 @@ pub fn parse(html: &str) -> Parts {
 /// named by the last compile's sidecar when it records the same ones.
 pub fn document_structure(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
     let project = &cx.project(root_id)?;
@@ -540,7 +541,7 @@ mod tests {
     }
 
     /// A project whose conversions play the fake engine's `steps`.
-    fn project(name: &str, steps: serde_json::Value) -> (Service, String) {
+    fn project(name: &str, steps: serde_json::Value) -> (Service, RootId) {
         let cx = Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir(&format!("doc-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -548,18 +549,14 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
         let script = serde_json::json!({ "convert": steps }).to_string();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        let id = format!("doc-{name}");
-        cx.roots()
-            .grant_root(&id, &canon.to_string_lossy())
-            .unwrap();
+        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
         (cx, id)
     }
 
     #[test]
     fn the_call_converts_then_parses() {
         let (cx, id) = project("ok", converts());
-        let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let d = document_structure(&cx, id, Utf8UnixPath::new("main.tex")).unwrap();
         assert_eq!(d.source, "disk");
         assert_eq!(d.main, "main.tex");
         assert_eq!(d.sections.len(), 2);
@@ -568,7 +565,7 @@ mod tests {
         assert_eq!(d.truncated, 0);
         assert_eq!(
             d.revision,
-            document_structure(&cx, &id, Utf8UnixPath::new("main.tex"))
+            document_structure(&cx, id, Utf8UnixPath::new("main.tex"))
                 .unwrap()
                 .revision
         );
@@ -582,7 +579,7 @@ mod tests {
                 .all(|w| w.id.is_none() && w.folder.is_none())
         );
         let o = mfw_project::outputs::outputs_of(
-            &cx.project(&id).unwrap(),
+            &cx.project(id).unwrap(),
             Utf8UnixPath::new("main.tex"),
         )
         .unwrap();
@@ -590,7 +587,7 @@ mod tests {
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF").unwrap();
         let sidecar = include_str!("../../mfw-papers/testdata/interactive/main.mfw");
         std::fs::write(o.outdir.join("main.mfw"), sidecar).unwrap();
-        let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let d = document_structure(&cx, id, Utf8UnixPath::new("main.tex")).unwrap();
         let named: Vec<(&str, &str)> = d
             .widgets
             .iter()
@@ -610,11 +607,12 @@ mod tests {
     #[test]
     fn roots_paths_and_a_failed_conversion_are_refused() {
         let (cx, id) = project("confined", converts());
-        assert!(document_structure(&cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
-        assert!(document_structure(&cx, &id, Utf8UnixPath::new("../x.tex")).is_err());
-        assert!(document_structure(&cx, &id, Utf8UnixPath::new("missing.tex")).is_err());
+        let unknown = "0".repeat(32).parse().unwrap();
+        assert!(document_structure(&cx, unknown, Utf8UnixPath::new("main.tex")).is_err());
+        assert!(document_structure(&cx, id, Utf8UnixPath::new("../x.tex")).is_err());
+        assert!(document_structure(&cx, id, Utf8UnixPath::new("missing.tex")).is_err());
         let (cx, id) = project("fail", serde_json::json!([{"exit": 1}]));
-        let err = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+        let err = document_structure(&cx, id, Utf8UnixPath::new("main.tex")).unwrap_err();
         assert!(err.contains("could not be converted"), "{err}");
     }
 }

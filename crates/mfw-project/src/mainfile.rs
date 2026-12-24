@@ -4,17 +4,16 @@
 //! → none. Resolution never throws: unreadable inputs read as "no main
 //! file"; only an unknown root is an error.
 //!
-//! Associations live here keyed by root id (the grant's id, stable for the
-//! session), persisted as one JSON map under the app-data dir — never as an
-//! in-project file. Joined paths are cleaned lexically, so `sub/../main.tex`
-//! resolves to `main.tex` instead of travelling with its `..`.
+//! An association is the main file the author chose, kept with the project in
+//! `roots.json` and never as an in-project file. Joined paths are cleaned
+//! lexically, so `sub/../main.tex` resolves to `main.tex` instead of travelling
+//! with its `..`.
 
 use crate::Project;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use mfw_structure::patterns;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use ts_rs::TS;
 
@@ -114,55 +113,20 @@ fn walk_tex(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Where one app-data JSON map of root id → associated rel lives.
-fn assoc_path(dirs: &crate::Dirs) -> PathBuf {
-    dirs.data()
-        .join("maleficium-mainfile")
-        .join("associations.json")
-}
-
-fn load_assocs(path: &Path) -> HashMap<String, String> {
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return HashMap::new();
-    };
-    let Ok(json) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&raw) else {
-        // Unparseable stored associations: start with none.
-        return HashMap::new();
-    };
-    json.into_iter()
-        .filter_map(|(k, v)| {
-            v.as_str()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| (k, s.to_string()))
-        })
-        .collect()
-}
-
-fn store_assocs(path: &Path, map: &HashMap<String, String>) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("main-file store unreachable: {}", e))?;
-    }
-    let json = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| format!("main-file store unwritable: {}", e))
-}
-
 /// Persist the explicit association ("Set as Main File") for the project.
 pub fn set_association(p: &Project, rel: &Utf8UnixPath) -> Result<(), String> {
     if rel.as_str().trim().is_empty() {
         return Err(String::from("empty main-file association"));
     }
-    let path = assoc_path(p.dirs);
-    let mut map = load_assocs(&path);
-    map.insert(p.id.to_string(), rel.to_string());
-    store_assocs(&path, &map)
+    crate::roots::remember(p, Some(rel))
 }
 
 /// Resolve the project's main file. `opened_abs` is the absolute
 /// path of the currently opened file (may be non-main), for the magic
 /// comment step; one outside the root is not read.
 pub fn resolve(p: &Project, opened_abs: Option<&str>) -> MainResolution {
-    let assoc = load_assocs(&assoc_path(p.dirs)).remove(p.id);
-    resolve_with(&p.root, assoc.as_deref(), opened_abs)
+    let chosen = crate::roots::chosen_main(p);
+    resolve_with(&p.root, chosen.as_ref().map(|m| m.as_str()), opened_abs)
 }
 
 /// The main file [`resolve`] finds with no file open, root-relative; `None`
@@ -393,24 +357,6 @@ mod tests {
             None,
         );
         assert_eq!(r.source, MainSource::None);
-    }
-
-    #[test]
-    fn assoc_store_round_trips_and_tolerates_garbage() {
-        let dir = test_scratch::dir("mainfile-assoc");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("associations.json");
-        assert!(load_assocs(&path).is_empty());
-        let mut map = HashMap::new();
-        map.insert("r1".to_string(), "ch/main.tex".to_string());
-        store_assocs(&path, &map).unwrap();
-        assert_eq!(
-            load_assocs(&path).get("r1"),
-            Some(&String::from("ch/main.tex"))
-        );
-        std::fs::write(&path, "{nope").unwrap();
-        assert!(load_assocs(&path).is_empty());
     }
 
     #[test]

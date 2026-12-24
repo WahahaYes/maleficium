@@ -1,5 +1,7 @@
 //! Where the app keeps its state and its rebuildable outputs.
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::guard;
@@ -58,30 +60,38 @@ pub fn absolute_path(path: impl Into<PathBuf>) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-/// djb2 hex (8 chars) for per-project dir sharding.
-pub(crate) fn hash_root(root: &str) -> String {
-    let mut h: u32 = 5381;
-    for b in root.bytes() {
-        h = h.wrapping_mul(33).wrapping_add(b as u32);
+/// Waits for the advisory lock on the file at `path`, making it and its folder
+/// first. It is held until the file is dropped, against other processes too.
+pub(crate) fn lock(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
     }
-    format!("{:08x}", h)
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Writes one of the app's own files, whose lock is held, whole or not at all:
+/// a history blob cut short would be taken for the content its name says.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    let written = File::create(&tmp)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    written.map_err(|e| {
+        // necro-allow rust/swallowed-error: the caller gets the first error; the next write of this file replaces what is left
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hash_root_is_deterministic_8_hex() {
-        assert_eq!(hash_root("/home/u/paper"), hash_root("/home/u/paper"));
-        assert_ne!(hash_root("/home/u/other"), hash_root("/home/u/paper"));
-        let h = hash_root("/home/u/paper");
-        assert_eq!(h.len(), 8);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
-        // The frontend keys main-file associations and trash by this id and
-        // never rehashes (UTF-8 bytes: a UTF-16 hash gave 6ea6b60c here).
-        assert_eq!(hash_root("/home/josé/thèse"), "53bf67b2");
-    }
 
     #[test]
     fn a_data_dir_holds_the_cache() {

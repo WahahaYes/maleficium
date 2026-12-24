@@ -103,8 +103,8 @@ impl Service {
         let identity = proc::Identity::record(&files);
         config.engine.precheck = Some(Arc::new(move || identity.changed()));
         Self(Arc::new(State {
+            roots: Roots::new(config.dirs.clone()),
             config,
-            roots: Default::default(),
             jobs: Default::default(),
             bus: Default::default(),
             indexes: Default::default(),
@@ -138,8 +138,8 @@ impl Service {
         &self.0.roots
     }
     /// The open project `id`.
-    pub fn project<'a>(&'a self, id: &'a str) -> Result<Project<'a>, String> {
-        self.roots().project(id, self.dirs())
+    pub fn project(&self, id: RootId) -> Result<Project<'_>, String> {
+        self.roots().project(id)
     }
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
@@ -176,8 +176,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;
-use mfw_project::fs::{Project, Roots};
 use mfw_project::live::Indexes;
 use mfw_project::replace::Plans;
 use mfw_project::watch::{OwnWrites, Queues, Watchers};
-use mfw_project::{Dirs, proc};
+use mfw_project::{Dirs, Project, RootId, Roots, proc};

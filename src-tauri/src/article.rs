@@ -11,6 +11,7 @@
 //! opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
 use mfw_papers::bundle::ArticleAnchor;
+use mfw_project::RootId;
 use mfw_service::Attached;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
@@ -24,9 +25,9 @@ use tauri::{Manager, Runtime, State, UriSchemeContext};
 /// `http://maleficium-article.localhost`).
 pub const SCHEME: &str = "maleficium-article";
 
-/// The latest page per project root id: `(token, html)`.
+/// The latest page per project id: `(token, html)`.
 #[derive(Default)]
-pub struct Shelf(Mutex<HashMap<String, (String, String)>>);
+pub struct Shelf(Mutex<HashMap<RootId, (String, String)>>);
 
 /// 32 hex characters nobody can guess.
 fn fresh_token() -> String {
@@ -36,7 +37,7 @@ fn fresh_token() -> String {
 
 impl Shelf {
     /// Shelves `html` in place of the project's last page; its token.
-    fn put(&self, root_id: String, html: String) -> String {
+    fn put(&self, root_id: RootId, html: String) -> String {
         let token = fresh_token();
         let mut pages = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         pages.insert(root_id, (token.clone(), html));
@@ -66,7 +67,7 @@ pub async fn article_open(
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
 ) -> Result<Opened, String> {
-    let root_id = params.root_id.clone();
+    let root_id = params.root_id;
     let Answer::ArticleBuild(page) = window.call(Op::ArticleBuild(params))? else {
         return Err("the article was not built".to_owned());
     };
@@ -108,7 +109,8 @@ mod tests {
     #[test]
     fn the_latest_page_per_project_is_served_and_replaces_the_last() {
         let shelf = Shelf::default();
-        let put = |id: &str, html: &str| shelf.put(id.into(), html.into());
+        let id = |digit: &str| digit.repeat(32).parse().unwrap();
+        let put = |project: &str, html: &str| shelf.put(id(project), html.into());
         let (a1, b) = (put("a", "<p>a1</p>"), put("b", "<p>b</p>"));
         assert_eq!(shelf.get(&a1).as_deref(), Some("<p>a1</p>"));
         let a2 = put("a", "<p>a2</p>");
@@ -121,7 +123,8 @@ mod tests {
     #[test]
     fn tokens_are_hex_and_never_repeat_or_name_the_project() {
         let shelf = Shelf::default();
-        let token = || shelf.put("/home/me/paper".into(), String::new());
+        let id = "a".repeat(32).parse().unwrap();
+        let token = || shelf.put(id, String::new());
         let (one, two) = (token(), token());
         assert_eq!(one.len(), 32);
         assert!(one.chars().all(|c| c.is_ascii_hexdigit()), "{one}");

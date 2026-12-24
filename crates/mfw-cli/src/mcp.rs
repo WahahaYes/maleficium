@@ -75,17 +75,17 @@ const REPLACES: Annotations = Annotations {
 const GROUPS: &[Group] = &[
     Group {
         tool: "session",
-        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the granted folders. A compile reads and writes whatever files the paper names, in the project or not, and making its web page reads the files the paper and its widgets' pages name and puts them in the page. Exports and new projects are written where you say.",
+        blurb: "Open a project folder first: the other tools take its `rootId`. File, search and replace calls stay inside the folder of the `rootId` they take. A compile reads and writes whatever files the paper names, in the project or not, and making its web page reads the files the paper and its widgets' pages name and puts them in the page. Exports and new projects are written where you say.",
         actions: &[
             action(
                 "grant",
                 RequestKind::ProjectOpen,
-                "opens the folder at the absolute `path`; returns its `rootId`, `path` and `main` file. The same folder always has the same id.",
+                "opens the folder at the absolute `path`; returns its `rootId`, `path` and `main` file. The same folder always has the same id, in later sessions too.",
             ),
             action(
                 "info",
                 RequestKind::SessionInfo,
-                "lists the projects granted so far, the version and the data folder.",
+                "lists the projects open in this session, the version and the data folder.",
             ),
         ],
         annotations: Annotations {

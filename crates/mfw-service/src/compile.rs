@@ -26,11 +26,11 @@ use maleficium_events::{Actor, CompileFailure};
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
 use mfw_papers::bundle::{BundleExported, Export};
 use mfw_papers::widgets::{self, Paper};
-use mfw_project::Project;
 use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
 use mfw_project::structure::{self, Diagnostics};
+use mfw_project::{Project, RootId};
 
 /// One compile timeout for every caller: a job and the CLI export both
 /// give the engine this long before killing it.
@@ -222,14 +222,14 @@ pub struct JobStarted {
 /// export's session root and absolute destination.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SlotKey {
-    Compile(String, Utf8UnixPathBuf),
-    Export(String, std::path::PathBuf),
+    Compile(RootId, Utf8UnixPathBuf),
+    Export(RootId, std::path::PathBuf),
 }
 
 impl SlotKey {
-    fn root(&self) -> &str {
+    fn root(&self) -> RootId {
         match self {
-            SlotKey::Compile(root, _) | SlotKey::Export(root, _) => root,
+            SlotKey::Compile(root, _) | SlotKey::Export(root, _) => *root,
         }
     }
 }
@@ -535,7 +535,7 @@ fn run_engine(
 /// every compile.
 fn sequence(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -563,7 +563,7 @@ fn sequence(
 /// read ([`widgets::read`]) is one error, on the main file's first line.
 pub(crate) fn diagnostics(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
     max: usize,
 ) -> Result<Diagnostics, String> {
@@ -664,7 +664,7 @@ impl Service {
 /// only when the root's watcher, flushed, saw no change since, and no file
 /// of the main's graph was written within 2 s before it (mtime
 /// granularity and event latency). Without a watcher, never.
-fn joinable(cx: &Service, root_id: &str, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
+fn joinable(cx: &Service, root_id: RootId, main: &Utf8UnixPath, started_at: SystemTime) -> bool {
     let Some(last_change) = mfw_project::watch::flush(cx.watchers(), root_id) else {
         return false;
     };
@@ -688,7 +688,7 @@ fn joinable(cx: &Service, root_id: &str, main: &Utf8UnixPath, started_at: System
 /// thread. Then runs the prechecks (a failed one reports nothing).
 pub(crate) fn start(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     rel: &Utf8UnixPath,
     timeout_secs: u64,
     actor: Actor,
@@ -700,7 +700,7 @@ pub(crate) fn start(
     }
     let main = mfw_project::fs::rel_to(p.root(), &abs)?;
     let out = outputs::main_outputs(cx.dirs().cache(), &abs)?;
-    let key = SlotKey::Compile(root_id.to_string(), main.clone());
+    let key = SlotKey::Compile(root_id, main.clone());
     let running = {
         let reg = cx.jobs().reg();
         let id = reg.slots.get(&key).and_then(|s| s.running.clone());
@@ -727,12 +727,12 @@ pub(crate) fn start(
 /// (superseding another queued one), else starts one on a worker thread.
 pub(crate) fn start_export(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
     export: Export,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let key = SlotKey::Export(root_id.to_string(), export.dest(&cx.project(root_id)?)?);
+    let key = SlotKey::Export(root_id, export.dest(&cx.project(root_id)?)?);
     let task = Task::Export(export);
     let (job, joined) = enqueue(cx, key, None, task, main_rel.to_owned(), actor);
     Ok(JobStarted {
@@ -795,7 +795,7 @@ fn enqueue(
 /// Run one job to its outcome, streaming its lines to `on_line`.
 fn run_task(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     run: &Run,
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> JobOutcome {
@@ -869,7 +869,7 @@ fn work(cx: &Service, key: &SlotKey, first: Run) {
 /// for it is cancellable.
 fn locked(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main: &Utf8UnixPath,
     out: &MainOutputs,
     cancel: &CancelToken,
@@ -919,12 +919,12 @@ pub(crate) fn poll(
 /// How this session's last compile of `main_rel` ended; `None` before one has.
 pub(crate) fn last_outcome(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
 ) -> Result<Option<CompileOutcome>, String> {
     let main = structure::main_of(&cx.project(root_id)?, main_rel)?;
     let reg = cx.jobs().reg();
-    let slot = reg.slots.get(&SlotKey::Compile(root_id.to_string(), main));
+    let slot = reg.slots.get(&SlotKey::Compile(root_id, main));
     let last = slot.and_then(|s| reg.jobs.get(s.last.as_ref()?));
     Ok(match last.and_then(|j| j.outcome.as_ref()) {
         Some(JobOutcome::Compile(o)) => Some(o.clone()),
@@ -985,7 +985,7 @@ pub struct OutputInfo {
 /// log. Before any compile there is nothing but `diagnostics` that say so.
 pub(crate) fn output_info(
     cx: &Service,
-    root_id: &str,
+    root_id: RootId,
     main_rel: &Utf8UnixPath,
     log_lines: Option<usize>,
 ) -> Result<OutputInfo, String> {
@@ -1058,14 +1058,12 @@ mod tests {
         let dir = mfw_project::test_scratch::dir("job");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let canon = dunce::canonicalize(&dir).unwrap();
-        cx.roots()
-            .grant_root("job-escape", &canon.to_string_lossy())
-            .unwrap();
-        assert!(start(cx, "nope", Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
+        let id = cx.roots().open(&dir.to_string_lossy()).unwrap();
+        let unknown = "0".repeat(32).parse().unwrap();
+        assert!(start(cx, unknown, Utf8UnixPath::new("main.tex"), 5, Actor::User).is_err());
         for bad in mfw_project::test_scratch::escapes() {
             assert!(
-                start(cx, "job-escape", Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
+                start(cx, id, Utf8UnixPath::new(bad), 5, Actor::User).is_err(),
                 "{bad}"
             );
         }
@@ -1145,7 +1143,7 @@ mod tests {
     }
 
     /// Starts a compile of `main.tex` of `id`.
-    fn run(cx: &Service, id: &str, timeout_secs: u64) -> JobStarted {
+    fn run(cx: &Service, id: RootId, timeout_secs: u64) -> JobStarted {
         start(
             cx,
             id,
@@ -1157,21 +1155,18 @@ mod tests {
     }
 
     /// Compiles `main.tex` of `id` to the end.
-    fn compile(cx: &Service, id: &str) -> JobRecord {
+    fn compile(cx: &Service, id: RootId) -> JobRecord {
         poll(cx, &run(cx, id, 60).job, 30_000, 50).unwrap()
     }
 
     /// A project of one main file whose engine runs play `script`.
-    fn scripted(cx: &Service, name: &str, script: &str) -> String {
+    fn scripted(cx: &Service, name: &str, script: &str) -> RootId {
         let dir = mfw_project::test_scratch::dir(&format!("scripted-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         std::fs::write(dir.join("fake-engine.jsonl"), script).unwrap();
-        let root = dunce::canonicalize(&dir).unwrap();
-        let id = format!("scripted-{name}");
-        cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
-        id
+        cx.roots().open(&dir.to_string_lossy()).unwrap()
     }
 
     /// A paper that does not read, an older package's among them, gets one
@@ -1218,9 +1213,8 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            assert_eq!(compile(cx, &id).compiled().diagnostics, want, "run {n}");
-            let paper =
-                widgets::read(&cx.project(&id).unwrap(), Utf8UnixPath::new("main.tex")).ok();
+            assert_eq!(compile(cx, id).compiled().diagnostics, want, "run {n}");
+            let paper = widgets::read(&cx.project(id).unwrap(), Utf8UnixPath::new("main.tex")).ok();
             let kept = paper.and_then(|p| p.meta.language);
             assert_eq!(kept.as_deref(), language, "run {n}");
         }
@@ -1246,7 +1240,7 @@ mod tests {
             {"write": {"path": "{outdir}/main.mfw", "text": record}},
         ]});
         let id = scripted(cx, "placed", &script.to_string());
-        let said: Vec<_> = compile(cx, &id)
+        let said: Vec<_> = compile(cx, id)
             .compiled()
             .diagnostics
             .into_iter()
@@ -1261,7 +1255,7 @@ mod tests {
                 format!("main.tex:1: widget three: {why}"),
             ]
         );
-        let cut = diagnostics(cx, &id, Utf8UnixPath::new("main.tex"), 2).unwrap();
+        let cut = diagnostics(cx, id, Utf8UnixPath::new("main.tex"), 2).unwrap();
         assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 1));
     }
 
@@ -1274,17 +1268,17 @@ mod tests {
             "info",
             r#"{"compile": [{"out": "a"}, {"out": "b"}, {"out": "c"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF-1"}}]}"#,
         );
-        let none = output_info(cx, &id, main, Some(5)).unwrap();
+        let none = output_info(cx, id, main, Some(5)).unwrap();
         assert!(!none.fresh && !none.diagnostics.compiled && none.last.is_none());
         assert_eq!((none.stamp, none.pdf_path, none.log), (None, None, None));
-        let compiled = compile(cx, &id).compiled();
-        let info = output_info(cx, &id, main, Some(2)).unwrap();
+        let compiled = compile(cx, id).compiled();
+        let info = output_info(cx, id, main, Some(2)).unwrap();
         assert!(info.fresh && info.diagnostics.compiled);
         assert_eq!(info.last.unwrap().status, JobStatus::Success);
         assert_eq!(info.stamp.unwrap().bytes, 6);
         assert_eq!(info.log.as_deref(), Some("b\nc"));
         assert_eq!(info.pdf_path, compiled.pdf_path);
-        assert!(output_info(cx, &id, Utf8UnixPath::new("../escape.tex"), None).is_err());
+        assert!(output_info(cx, id, Utf8UnixPath::new("../escape.tex"), None).is_err());
     }
 
     const HANG: &str = r#"{"compile": [{"out": "started"}, {"hang": "pipes-open"}]}"#;
@@ -1298,13 +1292,13 @@ mod tests {
             "stream",
             r#"{"compile": [{"out": "first"}, {"err": "second"}, {"sleep_ms": 1500}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#,
         );
-        let job = run(cx, &id, 60).job;
+        let job = run(cx, id, 60).job;
         let live = poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "second"));
         assert_eq!(live.status(), JobStatus::Running, "{live:?}");
         assert!(live.lines.iter().any(|l| l == "first"), "{live:?}");
         let rec = poll_until(cx, &job, |_| false).compiled();
         assert!(rec.failure.is_none() && rec.pdf_path.is_some(), "{rec:?}");
-        let last = last_outcome(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
+        let last = last_outcome(cx, id, Utf8UnixPath::new("main.tex")).unwrap();
         assert_eq!(last.as_ref(), Some(&rec), "the last run's outcome is kept");
         let heard: Vec<JobUpdate> = events
             .try_iter()
@@ -1357,7 +1351,7 @@ mod tests {
             "bundled tectonic failed: error: main.tex:1: Undefined control sequence",
             "bundled tectonic failed: the engine exited with code 3 and printed nothing",
         ] {
-            let rec = compile(cx, &id).compiled();
+            let rec = compile(cx, id).compiled();
             assert_eq!(rec.failure, Some(CompileFailure::EngineError));
             assert_eq!(rec.message, message);
         }
@@ -1370,7 +1364,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "hang", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, 1).job;
+        let job = run(cx, id, 1).job;
         let rec = poll_until(cx, &job, |_| false);
         assert_eq!(rec.status(), JobStatus::TimedOut, "{rec:?}");
         assert!(
@@ -1385,7 +1379,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let id = scripted(cx, "cancel", HANG);
         let t0 = std::time::Instant::now();
-        let job = run(cx, &id, 60).job;
+        let job = run(cx, id, 60).job;
         poll_until(cx, &job, |r| r.lines.iter().any(|l| l == "started"));
         cancel(cx, &job).unwrap();
         let rec = poll_until(cx, &job, |_| false).compiled();
@@ -1402,7 +1396,7 @@ mod tests {
 
     /// Holds the outputs flock of `main.tex` of `id`, as a compile in
     /// another process would, until the file drops.
-    fn hold_lock(cx: &Service, id: &str) -> std::fs::File {
+    fn hold_lock(cx: &Service, id: RootId) -> std::fs::File {
         let p = &cx.project(id).unwrap();
         let o = outputs::outputs_of(p, Utf8UnixPath::new("main.tex")).unwrap();
         outputs::lock(&o, &CancelToken::new(), &mut || {})
@@ -1413,9 +1407,9 @@ mod tests {
     /// A watched project of one main file written long before any job, so
     /// no graph file is within 2 s of one, and a watcher already answering
     /// flushes, so its start time precedes any job; its engine runs exit 0.
-    fn watched(cx: &Service, name: &str) -> (String, std::path::PathBuf) {
+    fn watched(cx: &Service, name: &str) -> (RootId, std::path::PathBuf) {
         let id = scripted(cx, name, r#"{"compile": [{"exit": 0}]}"#);
-        let root = cx.roots().get(&id).unwrap();
+        let root = cx.roots().get(id).unwrap();
         std::fs::File::options()
             .write(true)
             .open(root.join("main.tex"))
@@ -1423,7 +1417,7 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_secs(60))
             .unwrap();
         mfw_project::watch::start(
-            &cx.project(&id).unwrap(),
+            &cx.project(id).unwrap(),
             cx.watchers(),
             cx.queues(),
             cx.owns(),
@@ -1431,7 +1425,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            mfw_project::watch::flush(cx.watchers(), &id).is_some(),
+            mfw_project::watch::flush(cx.watchers(), id).is_some(),
             "watcher answers"
         );
         (id, root)
@@ -1445,15 +1439,15 @@ mod tests {
     fn starts_join_or_queue_and_services_take_turns() {
         let cx = &Service::new(ServiceConfig::scratch());
         let (id, root) = watched(cx, "join");
-        let lock = hold_lock(cx, &id);
-        let a = run(cx, &id, 60);
-        let b = run(cx, &id, 60);
+        let lock = hold_lock(cx, id);
+        let a = run(cx, id, 60);
+        let b = run(cx, id, 60);
         assert!(!a.joined, "{a:?}");
         assert!(b.joined && b.job == a.job, "nothing changed: {b:?}");
         std::fs::write(root.join("main.tex"), "y").unwrap();
-        let c = run(cx, &id, 60);
+        let c = run(cx, id, 60);
         assert!(!c.joined && c.job != a.job, "edited since a started: {c:?}");
-        let d = run(cx, &id, 60);
+        let d = run(cx, id, 60);
         assert!(
             d.joined && d.job == c.job,
             "the queued run takes later starts: {d:?}"
@@ -1463,18 +1457,18 @@ mod tests {
         assert_eq!(runs(&root, "compile"), 2, "a, then the queued c");
 
         let (cancelled, _) = watched(cx, "join-cancelled");
-        let lock = hold_lock(cx, &cancelled);
-        let g = run(cx, &cancelled, 60);
+        let lock = hold_lock(cx, cancelled);
+        let g = run(cx, cancelled, 60);
         cancel(cx, &g.job).unwrap();
-        let h = run(cx, &cancelled, 60);
+        let h = run(cx, cancelled, 60);
         assert!(!h.joined && h.job != g.job, "g was cancelled: {h:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &h.job), JobStatus::Success);
 
-        mfw_project::watch::stop(cx.watchers(), cx.indexes(), &id).unwrap();
-        let lock = hold_lock(cx, &id);
-        let e = run(cx, &id, 60);
-        let f = run(cx, &id, 60);
+        mfw_project::watch::stop(cx.watchers(), cx.indexes(), id).unwrap();
+        let lock = hold_lock(cx, id);
+        let e = run(cx, id, 60);
+        let f = run(cx, id, 60);
         assert!(!f.joined && f.job != e.job, "no watcher: {f:?}");
         drop(lock);
         assert_eq!(compile_status(cx, &f.job), JobStatus::Success);
@@ -1489,14 +1483,11 @@ mod tests {
                 r#"{"compile": [{"exit": 0}]}"#
             ),
         );
-        let root = cx.roots().get(&id).unwrap();
-        other
-            .roots()
-            .grant_root(&id, &root.to_string_lossy())
-            .unwrap();
-        let first = run(cx, &id, 60).job;
+        let root = cx.roots().get(id).unwrap();
+        other.roots().open(&root.to_string_lossy()).unwrap();
+        let first = run(cx, id, 60).job;
         poll_until(cx, &first, |r| r.lines.iter().any(|l| l == "started"));
-        let second = run(other, &id, 60).job;
+        let second = run(other, id, 60).job;
         let waiting = poll_until(other, &second, |r| {
             r.lines
                 .iter()
@@ -1530,7 +1521,7 @@ mod tests {
         let cx = &Service::new(ServiceConfig::scratch());
         let main = Utf8UnixPath::new("main.tex");
         let page = r#"<article class="ltx_document"><h1 class="ltx_title ltx_title_document">A</h1></article>"#;
-        let id = &scripted(
+        let id = scripted(
             cx,
             "exports",
             &serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})

@@ -1,9 +1,8 @@
 //! Engine outputs of one main file of a project, named by its root-relative
 //! path. They live in the app's cache, never in the project.
 
-use crate::Project;
-use crate::dirs::hash_root;
 use crate::proc::CancelToken;
+use crate::{Project, RootId};
 use typed_path::Utf8UnixPath;
 
 use std::path::{Path, PathBuf};
@@ -11,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ts_rs::TS;
 
-/// App-local compile-output home for one project root.
-pub fn out_dir_for(base: &Path, root: &str) -> PathBuf {
-    base.join("maleficium-out").join(hash_root(root))
+/// Where the engine writes for the main files in the folder at `dir`, a
+/// canonical path.
+pub fn out_dir_for(base: &Path, dir: &Path) -> PathBuf {
+    base.join("maleficium-out")
+        .join(RootId::of(dir).to_string())
 }
 
 /// Where the engine writes for one main file: it compiles inside the file's
@@ -39,7 +40,7 @@ pub fn main_outputs(cache: &Path, main_canon: &Path) -> Result<MainOutputs, Stri
         .ok_or_else(|| "no file name".to_string())?;
     let stem = main_file.strip_suffix(".tex").unwrap_or(&main_file);
     Ok(MainOutputs {
-        outdir: out_dir_for(cache, &dir.to_string_lossy()),
+        outdir: out_dir_for(cache, &dir),
         pdf_name: format!("{}.pdf", stem),
         dir,
         main_file,
@@ -290,8 +291,8 @@ mod tests {
 
     #[test]
     fn out_dir_shards_tmp_per_root() {
-        let a = out_dir_for(Path::new("/tmp"), "/home/u/paper");
-        let b = out_dir_for(Path::new("/tmp"), "/home/u/other");
+        let a = out_dir_for(Path::new("/tmp"), Path::new("/home/u/paper"));
+        let b = out_dir_for(Path::new("/tmp"), Path::new("/home/u/other"));
         assert_ne!(a, b);
         assert!(a.starts_with("/tmp/maleficium-out"));
         assert!(!a.starts_with("/home/u/paper"));
@@ -304,7 +305,7 @@ mod tests {
         assert_eq!(o.dir, PathBuf::from("/home/u/paper/sub"));
         assert_eq!(o.main_file, "main.tex");
         assert_eq!(o.pdf_name, "main.pdf");
-        assert_eq!(o.outdir, out_dir_for(cache, "/home/u/paper/sub"));
+        assert_eq!(o.outdir, out_dir_for(cache, &o.dir));
         assert!(main_outputs(cache, Path::new("main.tex")).is_err());
     }
 

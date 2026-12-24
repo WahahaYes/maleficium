@@ -7,7 +7,7 @@ use mfw_papers::widgets::Paper;
 use mfw_papers::{diagnostics, widgets};
 use mfw_project::engine::EngineCfg;
 use mfw_project::proc::CancelToken;
-use mfw_project::{Dirs, Project, Roots};
+use mfw_project::{Dirs, Project, RootId, Roots};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use typed_path::Utf8UnixPath;
@@ -65,6 +65,7 @@ const PREVIEW: Export = Export::Preview { open: false };
 /// A paper's project, open, and a scratch folder outside it to export into.
 struct Given {
     dirs: Dirs,
+    id: RootId,
     roots: Roots,
     engine: EngineCfg,
     root: PathBuf,
@@ -73,7 +74,7 @@ struct Given {
 
 impl Given {
     fn open(&self) -> Project<'_> {
-        self.roots.project("paper", &self.dirs).unwrap()
+        self.roots.project(self.id).unwrap()
     }
 
     fn run(&self, main: &str, export: Export) -> Result<BundleExported, String> {
@@ -104,12 +105,13 @@ fn project_on(name: &str, sidecar: &str, dirs: Dirs) -> Given {
         &root_dir,
     );
     let root = dunce::canonicalize(&root_dir).unwrap();
-    let roots = Roots::default();
-    roots.grant_root("paper", &root.to_string_lossy()).unwrap();
+    let roots = Roots::new(dirs.clone());
+    let id = roots.open(&root.to_string_lossy()).unwrap();
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let p = Given {
         dirs,
+        id,
         roots,
         engine: mfw_project::testing::fake_engine_cfg(),
         root,

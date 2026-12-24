@@ -90,7 +90,7 @@ pub(crate) fn export_cli<'a>(
 
     eprintln!("compiling {}", bundle.main_rel.as_str());
     let compile = Request::CompileStart(CompileStartParams {
-        root_id: bundle.root_id.clone(),
+        root_id: bundle.root_id,
         main_rel: Some(bundle.main_rel.clone()),
     });
     let (lines, compiled) =

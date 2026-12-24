@@ -15,6 +15,7 @@ pub mod mainfile;
 pub mod outputs;
 pub mod proc;
 pub mod replace;
+mod roots;
 pub mod search;
 pub mod structure;
 pub mod synctex;
@@ -26,7 +27,8 @@ pub mod testing;
 pub mod watch;
 
 pub use dirs::Dirs;
-pub use fs::{Project, Roots};
+pub use fs::Project;
+pub use roots::{RootId, Roots};
 
 /// Epoch milliseconds now.
 pub fn now_ms() -> u64 {

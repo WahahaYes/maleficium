@@ -2,20 +2,17 @@
 //! its path against the project's root and rejects escapes before touching
 //! the fs.
 
-use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
-use crate::Dirs;
-use crate::dirs::hash_root;
 use crate::history::{RecordOutcome, RevisionSkipReason, Store};
 use crate::watch::OwnWrites;
+use crate::{Dirs, RootId};
 
 /// Entry kind for directory listings.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -39,83 +36,22 @@ pub(crate) fn is_hidden_name(name: &str) -> bool {
 }
 
 /// An open project: its id, its canonical folder and the app's dirs. Other
-/// crates get one from [`Roots::project`] alone, so its folder was granted.
+/// crates get one from [`crate::Roots::project`] alone, so its folder was granted.
 pub struct Project<'a> {
-    pub(crate) id: &'a str,
+    pub(crate) id: RootId,
     pub(crate) root: PathBuf,
     pub(crate) dirs: &'a Dirs,
 }
 
 impl Project<'_> {
+    pub fn id(&self) -> RootId {
+        self.id
+    }
     pub fn root(&self) -> &Path {
         &self.root
     }
     pub fn dirs(&self) -> &Dirs {
         self.dirs
-    }
-}
-
-/// Granted roots by id. A root stays readable until this is dropped.
-#[derive(Default)]
-pub struct Roots(Mutex<HashMap<String, PathBuf>>);
-
-fn validate_root_id(id: &str) -> Result<&str, String> {
-    crate::guard::reject_empty_nul(id)?;
-    if id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-        return Err("forbidden root id (alphanumeric/dash, max 64)".to_string());
-    }
-    Ok(id)
-}
-
-impl Roots {
-    /// Mint a root: validate the directory, canonicalize it, store it.
-    pub fn grant_root(&self, id: &str, root: &str) -> Result<PathBuf, String> {
-        validate_root_id(id)?;
-        let canon = crate::guard::canonical_root(root)?;
-        self.0
-            .lock()
-            .map_err(|_| "roots lock poisoned".to_string())?
-            .insert(id.to_string(), canon.clone());
-        Ok(canon)
-    }
-
-    /// Register a project root under its own id (djb2 of the canonical path).
-    /// Returns the canonical root and the id that names it across the seam.
-    pub fn grant_project(&self, root: &str) -> Result<(PathBuf, String), String> {
-        let canon = crate::guard::canonical_root(root)?;
-        let id = hash_root(&canon.to_string_lossy());
-        self.grant_root(&id, &canon.to_string_lossy())?;
-        Ok((canon, id))
-    }
-
-    /// Every granted root by its id, in path order.
-    pub fn all(&self) -> Result<Vec<(String, PathBuf)>, String> {
-        let mut roots: Vec<_> = self
-            .0
-            .lock()
-            .map_err(|_| "roots lock poisoned".to_string())?
-            .iter()
-            .map(|(id, root)| (id.clone(), root.clone()))
-            .collect();
-        roots.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
-        Ok(roots)
-    }
-
-    /// Look up a root by id.
-    pub fn get(&self, id: &str) -> Result<PathBuf, String> {
-        validate_root_id(id)?;
-        self.0
-            .lock()
-            .map_err(|_| "roots lock poisoned".to_string())?
-            .get(id)
-            .cloned()
-            .ok_or_else(|| format!("unknown project root: {}", id))
-    }
-
-    /// The open project `id`.
-    pub fn project<'a>(&self, id: &'a str, dirs: &'a Dirs) -> Result<Project<'a>, String> {
-        let root = self.get(id)?;
-        Ok(Project { id, root, dirs })
     }
 }
 
@@ -280,7 +216,7 @@ fn trash_home(p: &Project) -> PathBuf {
     p.dirs
         .data()
         .join("maleficium-trash")
-        .join(hash_root(&p.root.to_string_lossy()))
+        .join(p.id.to_string())
 }
 
 /// Escape one path component so `__` in the entry name is only ever a
@@ -775,32 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn grant_project_mints_byte_hash_id() {
-        let roots = Roots::default();
-        let dir = crate::test_scratch::dir("fs-proj-ü");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (canon, id) = roots.grant_project(&dir.to_string_lossy()).unwrap();
-        assert_eq!(id, hash_root(&canon.to_string_lossy()));
-        assert_eq!(roots.get(&id).unwrap(), canon);
-        let dirs = Dirs::scratch();
-        let p = &roots.project(&id, &dirs).unwrap();
-        std::fs::write(canon.join("main.tex"), "x").unwrap();
-        assert!(resolve_in(p, "main.tex").is_ok());
-        assert!(resolve_in(p, "../x").is_err());
-        assert!(roots.grant_project("relative/dir").is_err());
-    }
-
-    #[test]
-    fn grant_rejects_bad_ids_and_paths() {
-        let roots = Roots::default();
-        assert!(roots.grant_root("", "/tmp").is_err());
-        assert!(roots.grant_root("a/b", "/tmp").is_err());
-        assert!(roots.grant_root("ok-1", "relative/path").is_err());
-        assert!(roots.grant_root("ok-2", "/tmp/a\0b").is_err());
-    }
-
-    #[test]
     fn resolve_blocks_escape() {
         let (p, _dir) = &project("fs-escape", &[]);
         for bad in crate::test_scratch::escapes() {
@@ -939,7 +849,7 @@ mod tests {
             .dirs
             .data()
             .join("maleficium-trash")
-            .join(hash_root(&dir.to_string_lossy()));
+            .join(p.id.to_string());
         assert!(app_dir.join(&token).is_file());
         let stamp = token.strip_prefix("a.tex__sub__a.tex__").unwrap();
         assert!(!stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()));

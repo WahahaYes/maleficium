@@ -26,7 +26,6 @@ use mfw_project::proc::CancelToken;
 use mfw_project::{Project, export, guard, outputs};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -882,17 +881,9 @@ fn scratch_export(
     r
 }
 
-/// `<data dir>/<kind>/<first 16 hex of sha256(project root)>`: stable per
-/// project.
+/// `<data dir>/<kind>/<project id>`: stable per project.
 fn scratch_dir(p: &Project, kind: &str) -> PathBuf {
-    let digest = Sha256::digest(p.root().to_string_lossy().as_bytes());
-    p.dirs().data().join(kind).join(
-        digest
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>(),
-    )
+    p.dirs().data().join(kind).join(p.id().to_string())
 }
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
