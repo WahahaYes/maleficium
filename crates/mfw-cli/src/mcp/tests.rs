@@ -1,3 +1,5 @@
+use mfw_service::ServiceConfig;
+
 use super::*;
 
 /// The operations no tool offers, and why.
@@ -56,18 +58,14 @@ fn args(value: Value) -> JsonObject {
     }
 }
 
-fn run_in(cx: &Core, tool: &str, value: Value) -> Result<Value, String> {
+fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
     call(cx, tool, group(tool), args(value))
 }
 
-/// A core on the fake engine, and a granted project of one main file whose
+/// A service on the fake engine, and a granted project of one main file whose
 /// engine runs play `script`.
-fn project(name: &str, script: &str) -> (Core, String, std::path::PathBuf) {
-    let cx = Core::new(mfw_service::CoreConfig {
-        dirs: mfw_project::Dirs::scratch(),
-        engine: mfw_project::testing::fake_engine_cfg(),
-        mode: mfw_service::session::SessionMode::Private,
-    });
+fn project(name: &str, script: &str) -> (Service, String, std::path::PathBuf) {
+    let cx = Service::new(ServiceConfig::scratch());
     let dir = mfw_project::test_scratch::dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("main.tex"), "\\section{Hi}\n").unwrap();
@@ -98,7 +96,7 @@ fn every_operation_is_offered_once_or_withheld() {
 /// action, beside a real action, or as a field a request would carry.
 #[test]
 fn a_withheld_operation_has_no_way_in() {
-    let cx = &Core::default();
+    let cx = &Service::new(ServiceConfig::scratch());
     for (op, _) in NOT_FOR_AGENTS {
         let wire = serde_json::to_value(op).unwrap();
         let camel = wire.as_str().unwrap();
@@ -341,7 +339,7 @@ fn every_action_answers() {
 
 #[test]
 fn describe_gives_the_exact_fields_and_the_guide() {
-    let cx = &Core::default();
+    let cx = &Service::new(ServiceConfig::scratch());
     let ask = |sent| run_in(cx, DESCRIBE, sent);
     let one = ask(json!({"tool": "file_mutate", "action": "undo"})).unwrap();
     assert_eq!(one["actions"].as_array().unwrap().len(), 1);

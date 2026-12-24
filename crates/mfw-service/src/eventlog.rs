@@ -12,7 +12,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::Core;
+use crate::Service;
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope, LogLine};
 use mfw_papers::bundle::{BundleExported, BundleProfile};
 use mfw_project::Dirs;
@@ -84,7 +84,7 @@ pub struct RotateReport {
 /// the way. Past the size cap, a rotation follows the append. A dropped
 /// write is an error to the caller; adapters log it nowhere (the log is
 /// never the reason work stops).
-pub fn append(cx: &Core, events: &[BusEvent]) -> Result<(), String> {
+pub fn append(cx: &Service, events: &[BusEvent]) -> Result<(), String> {
     append_to(&log_path(cx.dirs()), events)
 }
 
@@ -113,7 +113,7 @@ fn append_to(path: &Path, events: &[BusEvent]) -> Result<(), String> {
 
 /// Enforce the line cap: keep the newest `MAX_LOG_EVENTS` lines, rewriting
 /// only when something is dropped. A missing file rotates to empty.
-pub fn rotate(cx: &Core) -> Result<RotateReport, String> {
+pub fn rotate(cx: &Service) -> Result<RotateReport, String> {
     rotate_path(&log_path(cx.dirs()))
 }
 

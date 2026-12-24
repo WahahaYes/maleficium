@@ -1,7 +1,7 @@
 //! The session: what it is, the projects it has open, and the events the
-//! core pushes to its subscribers as they happen.
+//! service pushes to its subscribers as they happen.
 
-use crate::Core;
+use crate::Service;
 use crate::compile::JobOutcome;
 use maleficium_events::Actor;
 use mfw_structure::CompileLine;
@@ -44,7 +44,7 @@ pub struct SessionInfo {
     pub projects: Vec<ProjectInfo>,
 }
 
-fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
+fn project(cx: &Service, root_id: String, path: &std::path::Path) -> Result<ProjectInfo, String> {
     Ok(ProjectInfo {
         path: path.to_string_lossy().into_owned(),
         main: mfw_project::mainfile::main_rel(&cx.project(&root_id)?),
@@ -53,13 +53,13 @@ fn project(cx: &Core, root_id: String, path: &std::path::Path) -> Result<Project
 }
 
 /// Register the folder at `path` as a session root.
-pub fn open_project(cx: &Core, path: &str) -> Result<ProjectInfo, String> {
+pub fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
     let (canon, root_id) = cx.roots().grant_project(path)?;
     project(cx, root_id, &canon)
 }
 
 /// This session, and every project open in it.
-pub fn info(cx: &Core) -> Result<SessionInfo, String> {
+pub fn info(cx: &Service) -> Result<SessionInfo, String> {
     Ok(SessionInfo {
         pid: std::process::id(),
         mode: cx.mode(),
@@ -131,10 +131,11 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ServiceConfig;
 
     #[test]
     fn the_session_lists_its_open_projects_with_their_main_files() {
-        let cx = &Core::default();
+        let cx = &Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir("session-info");
         let _ = std::fs::remove_dir_all(&dir);
         for name in ["empty", "paper"] {

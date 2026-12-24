@@ -10,7 +10,7 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_dialog::init())
         // The window keeps Tauri's app dirs: its plugin-fs reads are scoped
         // to them.
-        .manage(mfw_service::Core::new(mfw_service::CoreConfig {
+        .manage(mfw_service::Service::new(mfw_service::ServiceConfig {
             dirs: mfw_cli::dirs::app(),
             engine: mfw_project::engine::EngineCfg::from_env(),
             mode: mfw_service::session::SessionMode::Window,
@@ -26,7 +26,7 @@ pub fn run() -> tauri::Result<()> {
         .build(tauri::generate_context!())?
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event
-                && let Some(cx) = app.try_state::<mfw_service::Core>()
+                && let Some(cx) = app.try_state::<mfw_service::Service>()
             {
                 mfw_service::compile::shutdown(&cx);
             }

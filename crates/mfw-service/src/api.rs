@@ -7,7 +7,7 @@
 //! Raw bytes answer through `BlobRequest` and `blob` instead: the same
 //! op/params call, its result the bytes themselves rather than JSON.
 
-use crate::Core;
+use crate::Service;
 
 use maleficium_events::{Actor, BusEvent};
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
@@ -333,9 +333,9 @@ macro_rules! operations {
             }
         }
 
-        /// Run one operation against the core on behalf of `actor`. Errors
+        /// Run one operation against the service on behalf of `actor`. Errors
         /// are plain strings.
-        pub fn dispatch(cx: &Core, actor: Actor, req: Request) -> Result<Response, String> {
+        pub fn dispatch(cx: &Service, actor: Actor, req: Request) -> Result<Response, String> {
             match req {
                 $(Request::$op(p) => {
                     $handler(cx, p $(, caller!($actor, actor))?).map(Response::$op)
@@ -345,7 +345,7 @@ macro_rules! operations {
 
         /// Run one raw-bytes operation. `HistoryRestore` writes the file
         /// before it answers with the file's bytes; the others only read.
-        pub fn blob(cx: &Core, req: BlobRequest) -> Result<Vec<u8>, String> {
+        pub fn blob(cx: &Service, req: BlobRequest) -> Result<Vec<u8>, String> {
             match req {
                 $(BlobRequest::$blob(p) => $reader(cx, p)),*
             }
@@ -414,15 +414,15 @@ operations! {
     }
 }
 
-fn project_open(cx: &Core, p: ProjectOpenParams) -> Result<ProjectInfo, String> {
+fn project_open(cx: &Service, p: ProjectOpenParams) -> Result<ProjectInfo, String> {
     crate::session::open_project(cx, &p.path)
 }
 
-fn session_info(cx: &Core, _p: SessionInfoParams) -> Result<SessionInfo, String> {
+fn session_info(cx: &Service, _p: SessionInfoParams) -> Result<SessionInfo, String> {
     crate::session::info(cx)
 }
 
-fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
+fn compile_start(cx: &Service, p: CompileStartParams, actor: Actor) -> Result<JobStarted, String> {
     let main = mainfile::given_or_resolved(&cx.project(&p.root_id)?, p.main_rel.map(Into::into))?;
     crate::compile::start(
         cx,
@@ -435,39 +435,39 @@ fn compile_start(cx: &Core, p: CompileStartParams, actor: Actor) -> Result<JobSt
 
 /// Blocks up to `wait_ms` for a running job: adapters call it off their
 /// event loop.
-fn job_poll(cx: &Core, p: JobPollParams) -> Result<JobRecord, String> {
+fn job_poll(cx: &Service, p: JobPollParams) -> Result<JobRecord, String> {
     crate::compile::poll(cx, &p.job, p.wait_ms.unwrap_or(0), p.tail.unwrap_or(50))
 }
 
-fn job_cancel(cx: &Core, p: JobCancelParams) -> Result<(), String> {
+fn job_cancel(cx: &Service, p: JobCancelParams) -> Result<(), String> {
     crate::compile::cancel(cx, &p.job)
 }
 
-fn output_info(cx: &Core, p: OutputInfoParams) -> Result<OutputInfo, String> {
+fn output_info(cx: &Service, p: OutputInfoParams) -> Result<OutputInfo, String> {
     crate::compile::output_info(cx, &p.root_id, &p.main_rel, p.log_tail)
 }
 
-fn output_pdf_bytes(cx: &Core, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
+fn output_pdf_bytes(cx: &Service, p: OutputPdfBytesParams) -> Result<Vec<u8>, String> {
     outputs::output_pdf_bytes(&cx.project(&p.root_id)?, &p.main_rel)
 }
 
-fn outputs_clean(cx: &Core, p: OutputsCleanParams) -> Result<usize, String> {
+fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
     outputs::clean_outputs(&cx.project(&p.root_id)?, &p.main_rel)
 }
 
-fn export_pdf(cx: &Core, p: ExportPdfParams) -> Result<Exported, String> {
+fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
     export::pdf(&cx.project(&p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
 }
 
-fn export_zip(cx: &Core, p: ExportZipParams) -> Result<Exported, String> {
+fn export_zip(cx: &Service, p: ExportZipParams) -> Result<Exported, String> {
     export::zip(&cx.project(&p.root_id)?, &p.dest, p.overwrite)
 }
 
-fn template_list(_cx: &Core, _p: TemplateListParams) -> Result<TemplateList, String> {
+fn template_list(_cx: &Service, _p: TemplateListParams) -> Result<TemplateList, String> {
     Ok(templates::list())
 }
 
-fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String> {
+fn template_create(cx: &Service, p: TemplateCreateParams) -> Result<Created, String> {
     mfw_papers::package::create_project(
         cx.dirs(),
         &p.template,
@@ -476,11 +476,11 @@ fn template_create(cx: &Core, p: TemplateCreateParams) -> Result<Created, String
     )
 }
 
-fn package_add_interactive(cx: &Core, p: PackageAddInteractiveParams) -> Result<String, String> {
+fn package_add_interactive(cx: &Service, p: PackageAddInteractiveParams) -> Result<String, String> {
     mfw_papers::package::add(&cx.project(&p.root_id)?, cx.owns(), &p.main_rel)
 }
 
-fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
+fn export_bundle(cx: &Service, p: ExportBundleParams, actor: Actor) -> Result<JobStarted, String> {
     let export = Export::Bundle(BundleDest {
         path: p.dest,
         profile: p.profile,
@@ -489,17 +489,21 @@ fn export_bundle(cx: &Core, p: ExportBundleParams, actor: Actor) -> Result<JobSt
     crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
-fn export_preview(cx: &Core, p: ExportPreviewParams, actor: Actor) -> Result<JobStarted, String> {
+fn export_preview(
+    cx: &Service,
+    p: ExportPreviewParams,
+    actor: Actor,
+) -> Result<JobStarted, String> {
     let export = Export::Preview { open: p.open };
     crate::compile::start_export(cx, &p.root_id, &p.main_rel, export, actor)
 }
 
-fn article_build(cx: &Core, p: ArticleBuildParams) -> Result<ArticleView, String> {
+fn article_build(cx: &Service, p: ArticleBuildParams) -> Result<ArticleView, String> {
     let project = &cx.project(&p.root_id)?;
     bundle::article_page(project, cx.engine(), &p.main_rel, cx.exit_token())
 }
 
-fn sync_forward(cx: &Core, p: SyncForwardParams) -> Result<ForwardHit, String> {
+fn sync_forward(cx: &Service, p: SyncForwardParams) -> Result<ForwardHit, String> {
     synctex::forward(
         &cx.project(&p.root_id)?,
         cx.engine(),
@@ -509,7 +513,7 @@ fn sync_forward(cx: &Core, p: SyncForwardParams) -> Result<ForwardHit, String> {
     )
 }
 
-fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
+fn sync_inverse(cx: &Service, p: SyncInverseParams) -> Result<InverseHit, String> {
     synctex::inverse(
         &cx.project(&p.root_id)?,
         cx.engine(),
@@ -520,30 +524,33 @@ fn sync_inverse(cx: &Core, p: SyncInverseParams) -> Result<InverseHit, String> {
     )
 }
 
-fn outline(cx: &Core, p: OutlineParams) -> Result<OutlineDoc, String> {
+fn outline(cx: &Service, p: OutlineParams) -> Result<OutlineDoc, String> {
     match &p.text {
         Some(text) => Ok(structure::outline_text(&p.rel, text)),
         None => structure::outline_of(&cx.project(&p.root_id)?, cx.indexes(), &p.rel),
     }
 }
 
-fn file_graph(cx: &Core, p: FileGraphParams) -> Result<FileGraph, String> {
+fn file_graph(cx: &Service, p: FileGraphParams) -> Result<FileGraph, String> {
     structure::file_graph(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
-fn labels_refs(cx: &Core, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
+fn labels_refs(cx: &Service, p: LabelsRefsParams) -> Result<LabelsRefs, String> {
     structure::labels_refs(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
-fn citations(cx: &Core, p: CitationsParams) -> Result<Citations, String> {
+fn citations(cx: &Service, p: CitationsParams) -> Result<Citations, String> {
     structure::citations(&cx.project(&p.root_id)?, cx.indexes(), &p.main_rel)
 }
 
-fn document_structure(cx: &Core, p: DocumentStructureParams) -> Result<DocumentStructure, String> {
+fn document_structure(
+    cx: &Service,
+    p: DocumentStructureParams,
+) -> Result<DocumentStructure, String> {
     crate::document::document_structure(cx, &p.root_id, &p.main_rel)
 }
 
-fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
+fn definition_at(cx: &Service, p: DefinitionAtParams) -> Result<Option<Lookup>, String> {
     let at = Position {
         rel: p.rel.into(),
         line: p.line,
@@ -558,11 +565,11 @@ fn definition_at(cx: &Core, p: DefinitionAtParams) -> Result<Option<Lookup>, Str
     )
 }
 
-fn macros(cx: &Core, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
+fn macros(cx: &Service, p: MacrosParams) -> Result<Vec<ProjectMacro>, String> {
     search::macros(&cx.project(&p.root_id)?, cx.indexes())
 }
 
-fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
+fn search_text(cx: &Service, p: SearchTextParams) -> Result<SearchResult, String> {
     search::search(
         &cx.project(&p.root_id)?,
         cx.indexes(),
@@ -572,7 +579,7 @@ fn search_text(cx: &Core, p: SearchTextParams) -> Result<SearchResult, String> {
     )
 }
 
-fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
+fn search_files(cx: &Service, p: SearchFilesParams) -> Result<Vec<FileMatch>, String> {
     search::find_files(
         &cx.project(&p.root_id)?,
         cx.indexes(),
@@ -581,7 +588,7 @@ fn search_files(cx: &Core, p: SearchFilesParams) -> Result<Vec<FileMatch>, Strin
     )
 }
 
-fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
+fn fuzzy_rank(_cx: &Service, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
     Ok(mfw_structure::search::rank(
         &p.query,
         &p.items,
@@ -589,7 +596,7 @@ fn fuzzy_rank(_cx: &Core, p: FuzzyRankParams) -> Result<Vec<Ranked>, String> {
     ))
 }
 
-fn replace_preview(cx: &Core, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
+fn replace_preview(cx: &Service, p: ReplacePreviewParams) -> Result<ReplacePreview, String> {
     replace::preview(
         &cx.project(&p.root_id)?,
         cx.indexes(),
@@ -604,7 +611,7 @@ fn paths(rels: Vec<Rel>) -> Vec<Utf8UnixPathBuf> {
     rels.into_iter().map(Into::into).collect()
 }
 
-fn replace_apply(cx: &Core, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
+fn replace_apply(cx: &Service, p: ReplaceApplyParams) -> Result<ReplaceApplied, String> {
     replace::apply(
         &cx.project(&p.root_id)?,
         cx.indexes(),
@@ -615,7 +622,7 @@ fn replace_apply(cx: &Core, p: ReplaceApplyParams) -> Result<ReplaceApplied, Str
     )
 }
 
-fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
+fn replace_undo(cx: &Service, p: ReplaceUndoParams) -> Result<ReplaceUndone, String> {
     replace::undo(
         &cx.project(&p.root_id)?,
         cx.indexes(),
@@ -625,7 +632,7 @@ fn replace_undo(cx: &Core, p: ReplaceUndoParams) -> Result<ReplaceUndone, String
     )
 }
 
-fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String> {
+fn history_list(cx: &Service, p: HistoryListParams) -> Result<FileRevisions, String> {
     let project = &cx.project(&p.root_id)?;
     Ok(FileRevisions {
         revisions: history::list(project, &p.rel),
@@ -633,31 +640,31 @@ fn history_list(cx: &Core, p: HistoryListParams) -> Result<FileRevisions, String
     })
 }
 
-fn history_get(cx: &Core, p: HistoryGetParams) -> Result<Vec<u8>, String> {
+fn history_get(cx: &Service, p: HistoryGetParams) -> Result<Vec<u8>, String> {
     history::get(&cx.project(&p.root_id)?, &p.rel, &p.rev)
 }
 
-fn history_restore(cx: &Core, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
+fn history_restore(cx: &Service, p: HistoryRestoreParams) -> Result<Vec<u8>, String> {
     history::restore(&cx.project(&p.root_id)?, cx.owns(), &p.rel, &p.rev)
 }
 
-fn index_open(cx: &Core, p: IndexOpenParams) -> Result<usize, String> {
+fn index_open(cx: &Service, p: IndexOpenParams) -> Result<usize, String> {
     live::open(&cx.project(&p.root_id)?, cx.indexes())
 }
 
-fn index_watched(cx: &Core, p: IndexWatchedParams) -> Result<(), String> {
+fn index_watched(cx: &Service, p: IndexWatchedParams) -> Result<(), String> {
     live::set_watched(cx.indexes(), &p.root_id, p.watched)
 }
 
-fn index_touch(cx: &Core, p: IndexTouchParams) -> Result<(), String> {
+fn index_touch(cx: &Service, p: IndexTouchParams) -> Result<(), String> {
     live::touch(&cx.project(&p.root_id)?, cx.indexes(), &p.paths)
 }
 
-fn index_overlay(cx: &Core, p: IndexOverlayParams) -> Result<(), String> {
+fn index_overlay(cx: &Service, p: IndexOverlayParams) -> Result<(), String> {
     live::overlay(cx.indexes(), &p.root_id, &p.rel, p.text)
 }
 
-fn watch_start(cx: &Core, p: WatchStartParams) -> Result<(), String> {
+fn watch_start(cx: &Service, p: WatchStartParams) -> Result<(), String> {
     watch::start(
         &cx.project(&p.root_id)?,
         cx.watchers(),
@@ -667,32 +674,32 @@ fn watch_start(cx: &Core, p: WatchStartParams) -> Result<(), String> {
     )
 }
 
-fn watch_poll(cx: &Core, p: WatchPollParams) -> Result<Vec<WatchEvent>, String> {
+fn watch_poll(cx: &Service, p: WatchPollParams) -> Result<Vec<WatchEvent>, String> {
     watch::poll(&cx.project(&p.root_id)?, cx.queues())
 }
 
-fn watch_stop(cx: &Core, p: WatchStopParams) -> Result<(), String> {
+fn watch_stop(cx: &Service, p: WatchStopParams) -> Result<(), String> {
     watch::stop(cx.watchers(), cx.indexes(), &p.root_id)
 }
 
-fn main_resolve(cx: &Core, p: MainResolveParams) -> Result<MainResolution, String> {
+fn main_resolve(cx: &Service, p: MainResolveParams) -> Result<MainResolution, String> {
     let project = &cx.project(&p.root_id)?;
     Ok(mainfile::resolve(project, p.opened_abs.as_deref()))
 }
 
-fn main_set(cx: &Core, p: MainSetParams) -> Result<(), String> {
+fn main_set(cx: &Service, p: MainSetParams) -> Result<(), String> {
     mainfile::set_association(&cx.project(&p.root_id)?, &p.rel)
 }
 
-fn file_read(cx: &Core, p: FileReadParams) -> Result<String, String> {
+fn file_read(cx: &Service, p: FileReadParams) -> Result<String, String> {
     fs::read_text(&cx.project(&p.root_id)?, &p.rel)
 }
 
-fn file_read_bytes(cx: &Core, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
+fn file_read_bytes(cx: &Service, p: FileReadBytesParams) -> Result<Vec<u8>, String> {
     fs::read_bytes(&cx.project(&p.root_id)?, &p.rel)
 }
 
-fn file_save(cx: &Core, p: FileSaveParams) -> Result<RecordOutcome, String> {
+fn file_save(cx: &Service, p: FileSaveParams) -> Result<RecordOutcome, String> {
     fs::save(
         &cx.project(&p.root_id)?,
         cx.owns(),
@@ -702,23 +709,23 @@ fn file_save(cx: &Core, p: FileSaveParams) -> Result<RecordOutcome, String> {
     )
 }
 
-fn file_list(cx: &Core, p: FileListParams) -> Result<Vec<fs::FileEntry>, String> {
+fn file_list(cx: &Service, p: FileListParams) -> Result<Vec<fs::FileEntry>, String> {
     fs::list_dir(&cx.project(&p.root_id)?, &p.rel)
 }
 
-fn file_rename(cx: &Core, p: FileRenameParams) -> Result<(), String> {
+fn file_rename(cx: &Service, p: FileRenameParams) -> Result<(), String> {
     fs::rename_path(&cx.project(&p.root_id)?, cx.owns(), &p.old_rel, &p.new_rel)
 }
 
-fn file_mkdir(cx: &Core, p: FileMkdirParams) -> Result<(), String> {
+fn file_mkdir(cx: &Service, p: FileMkdirParams) -> Result<(), String> {
     fs::make_dir(&cx.project(&p.root_id)?, cx.owns(), &p.rel)
 }
 
-fn file_stat(cx: &Core, p: FileStatParams) -> Result<Option<FileStat>, String> {
+fn file_stat(cx: &Service, p: FileStatParams) -> Result<Option<FileStat>, String> {
     fs::stat_path(&cx.project(&p.root_id)?, &p.rel)
 }
 
-fn file_trash(cx: &Core, p: FileTrashParams) -> Result<Trashed, String> {
+fn file_trash(cx: &Service, p: FileTrashParams) -> Result<Trashed, String> {
     let token = fs::trash_file(
         &cx.project(&p.root_id)?,
         cx.owns(),
@@ -728,21 +735,21 @@ fn file_trash(cx: &Core, p: FileTrashParams) -> Result<Trashed, String> {
     Ok(Trashed { token })
 }
 
-fn file_undo_trash(cx: &Core, p: FileUndoTrashParams) -> Result<String, String> {
+fn file_undo_trash(cx: &Service, p: FileUndoTrashParams) -> Result<String, String> {
     fs::undo_trash(&cx.project(&p.root_id)?, cx.owns(), &p.token)
 }
 
-fn event_append(cx: &Core, p: EventAppendParams) -> Result<(), String> {
+fn event_append(cx: &Service, p: EventAppendParams) -> Result<(), String> {
     crate::eventlog::append(cx, &p.events)
 }
 
-fn event_rotate(cx: &Core, _p: EventRotateParams) -> Result<RotateReport, String> {
+fn event_rotate(cx: &Service, _p: EventRotateParams) -> Result<RotateReport, String> {
     crate::eventlog::rotate(cx)
 }
 
 /// The generated TypeScript module for the operation contract
 /// (`src/lib/generated/api.ts`). Payload types owned elsewhere are imported
-/// from their own modules; only core-owned types are declared here.
+/// from their own modules; only the service's own types are declared here.
 pub fn typescript() -> String {
     let cfg = ts_rs::Config::new().with_large_int("number");
     let mut decls = vec![
@@ -838,6 +845,7 @@ pub fn typescript() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ServiceConfig;
 
     #[test]
     fn typescript_bindings_are_fresh() {
@@ -876,7 +884,7 @@ mod tests {
 
     #[test]
     fn dispatch_round_trips_through_json() {
-        let cx = &Core::default();
+        let cx = &Service::new(ServiceConfig::scratch());
         let req = Request::TemplateList(TemplateListParams {});
         assert_eq!(req.kind(), RequestKind::TemplateList);
         let json = serde_json::to_value(&req).unwrap();
@@ -918,7 +926,7 @@ mod tests {
     /// no `max` answers the default, and none answers more than the cap.
     #[test]
     fn a_list_defaults_to_the_root_and_a_search_is_capped() {
-        let cx = &Core::default();
+        let cx = &Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
@@ -949,7 +957,7 @@ mod tests {
 
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
-        let cx = &Core::default();
+        let cx = &Service::new(ServiceConfig::scratch());
         for (op, params) in [
             ("indexOpen", serde_json::json!({"rootId": "nope"})),
             (

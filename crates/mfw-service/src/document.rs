@@ -16,7 +16,7 @@
 //! widget placeholder are listed under both figures (their caption) and
 //! widgets.
 
-use crate::Core;
+use crate::Service;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use mfw_papers::reflow::{convert, join};
@@ -376,7 +376,7 @@ pub fn parse(html: &str) -> Parts {
 /// document. Needs no compile: widgets are the conversion's placeholders,
 /// named by the last compile's sidecar when it records the same ones.
 pub fn document_structure(
-    cx: &Core,
+    cx: &Service,
     root_id: &str,
     main_rel: &Utf8UnixPath,
 ) -> Result<DocumentStructure, String> {
@@ -428,6 +428,7 @@ pub fn document_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ServiceConfig;
 
     /// A latexml-shaped conversion of e2e/fixtures/interactive (see
     /// reflow/article): two sections, four figures, one citation, one
@@ -539,8 +540,8 @@ mod tests {
     }
 
     /// A project whose conversions play the fake engine's `steps`.
-    fn project(name: &str, steps: serde_json::Value) -> (Core, String) {
-        let cx = Core::on_fake_engine(mfw_project::Dirs::scratch());
+    fn project(name: &str, steps: serde_json::Value) -> (Service, String) {
+        let cx = Service::new(ServiceConfig::scratch());
         let dir = mfw_project::test_scratch::dir(&format!("doc-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

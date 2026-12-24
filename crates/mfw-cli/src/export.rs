@@ -12,7 +12,7 @@ use mfw_service::api::{
     Response,
 };
 use mfw_service::compile::JobOutcome;
-use mfw_service::{Core, CoreConfig, JobStatus};
+use mfw_service::{JobStatus, Service, ServiceConfig};
 
 /// How many of a failed compile's last lines are printed.
 const FAILURE_LINES: usize = 15;
@@ -20,7 +20,7 @@ const FAILURE_LINES: usize = 15;
 /// Runs `export` with the arguments after its name.
 pub(crate) fn export_cli<'a>(
     mut args: impl Iterator<Item = &'a OsString>,
-    config: CoreConfig,
+    config: ServiceConfig,
 ) -> anyhow::Result<ExitCode> {
     let Some(project_dir) = args.next() else {
         return usage_error("missing <project-dir>");
@@ -66,7 +66,7 @@ pub(crate) fn export_cli<'a>(
     let path = std::path::absolute(project_dir)?;
     let dest = std::path::absolute(out)?.to_string_lossy().into_owned();
 
-    let cx = &Core::new(config);
+    let cx = &Service::new(config);
     let open = Request::ProjectOpen(ProjectOpenParams {
         path: path.to_string_lossy().into_owned(),
     });
@@ -138,7 +138,7 @@ pub(crate) fn export_cli<'a>(
 
 /// Starts the job `start` asks for and waits for it to finish: every line it
 /// printed, and its outcome.
-fn run_job(cx: &Core, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
+fn run_job(cx: &Service, start: Request) -> Result<(Vec<String>, JobOutcome), String> {
     let (Response::CompileStart(started) | Response::ExportBundle(started)) =
         api::dispatch(cx, Actor::User, start)?
     else {

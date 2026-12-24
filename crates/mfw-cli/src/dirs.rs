@@ -10,9 +10,9 @@ const APP_ID: &str = "io.github.wahahayes.maleficium";
 
 /// `<base>/<app id>`, else the OS tmp tree when the OS reports no base.
 /// `dirs` is what Tauri's `appDataDir()`/`appCacheDir()` resolve through,
-/// so core and the webview agree on every OS: XDG dirs (else `~/.local/share`,
-/// `~/.cache`) on Linux, `~/Library/...` on macOS, `%APPDATA%` and
-/// `%LOCALAPPDATA%` on Windows.
+/// so the service and the webview agree on every OS: XDG dirs (else
+/// `~/.local/share`, `~/.cache`) on Linux, `~/Library/...` on macOS,
+/// `%APPDATA%` and `%LOCALAPPDATA%` on Windows.
 fn app_dir(base: Option<PathBuf>) -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }

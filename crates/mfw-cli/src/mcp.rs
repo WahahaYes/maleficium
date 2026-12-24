@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use maleficium_events::{Actor, AppEvent, BusEvent, EventKind, EventScope};
 use mfw_service::api::{self, Request, RequestKind};
-use mfw_service::{Core, eventlog};
+use mfw_service::{Service, eventlog};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
@@ -549,7 +549,7 @@ fn describe(mut args: JsonObject) -> Result<Value, String> {
 }
 
 /// Runs one action: its operation with `args`, less `action`, as the params.
-fn run(cx: &Core, group: &Group, mut args: JsonObject) -> Result<Value, String> {
+fn run(cx: &Service, group: &Group, mut args: JsonObject) -> Result<Value, String> {
     let name = take(&mut args, "action")?.ok_or_else(|| {
         format!(
             "{} needs `action`, one of {}",
@@ -597,7 +597,12 @@ fn logged(tool: &str, action: Option<&str>, outcome: &Result<Value, String>) -> 
 }
 
 /// Runs a call of `tool` and logs it.
-fn call(cx: &Core, tool: &str, group: Option<&Group>, args: JsonObject) -> Result<Value, String> {
+fn call(
+    cx: &Service,
+    tool: &str,
+    group: Option<&Group>,
+    args: JsonObject,
+) -> Result<Value, String> {
     let named = args.get("action").and_then(Value::as_str);
     let action = group
         .zip(named)
@@ -613,9 +618,9 @@ fn call(cx: &Core, tool: &str, group: Option<&Group>, args: JsonObject) -> Resul
     outcome
 }
 
-/// The tools over one core, for one client.
+/// The tools over one service, for one client.
 struct Server {
-    cx: Core,
+    cx: Service,
 }
 
 impl ServerHandler for Server {
@@ -657,7 +662,7 @@ impl ServerHandler for Server {
 }
 
 /// Serves `cx` to the client at the other end of `stream` until it hangs up.
-pub async fn serve<S>(stream: S, cx: Core) -> anyhow::Result<()>
+pub async fn serve<S>(stream: S, cx: Service) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
@@ -666,7 +671,7 @@ where
 }
 
 /// Serves `cx` over the process's stdin and stdout, then stops its jobs.
-pub fn serve_stdio(cx: Core) -> anyhow::Result<()> {
+pub fn serve_stdio(cx: Service) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;

@@ -12,7 +12,7 @@ use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
-use mfw_service::{CompileOutcome, Core, CoreConfig, compile};
+use mfw_service::{CompileOutcome, Service, ServiceConfig, compile};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -111,7 +111,7 @@ fn path(rel: &str) -> &Utf8UnixPath {
 }
 
 /// `rel`'s compile outputs, extension left off: `<outdir>/<stem>`.
-fn out(cx: &Core, id: &str, rel: &str) -> PathBuf {
+fn out(cx: &Service, id: &str, rel: &str) -> PathBuf {
     let o = outputs_of(&cx.project(id).unwrap(), path(rel)).unwrap();
     o.outdir.join(o.main_file.trim_end_matches(".tex"))
 }
@@ -121,7 +121,7 @@ fn read(p: &Path, ext: &str) -> String {
 }
 
 /// Compile `rel`: the outcome, and every line the compile printed.
-fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
+fn compile(cx: &Service, id: &str, rel: &str) -> (CompileOutcome, String) {
     let job = compile::start(
         cx,
         id,
@@ -145,7 +145,7 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
     (r, text)
 }
 
-fn list(cx: &Core, rel: &str) -> Result<Vec<Widget>, String> {
+fn list(cx: &Service, rel: &str) -> Result<Vec<Widget>, String> {
     widgets::read(&cx.project(IP)?, path(rel)).map(|p| p.widgets)
 }
 
@@ -237,7 +237,7 @@ fn fixture_papers() {
     });
     let data = scratch.join("data");
     let cache = env_path("MFW_CACHE_DIR").unwrap_or_else(|| data.join("cache"));
-    let cx = Core::new(CoreConfig {
+    let cx = Service::new(ServiceConfig {
         dirs: Dirs::new(&data, &cache),
         engine: EngineCfg::from_env(),
         mode: mfw_service::session::SessionMode::Private,
@@ -256,7 +256,7 @@ fn fixture_papers() {
 }
 
 /// The fixture papers compiled, listed and checked, then exported.
-fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
+fn interactive(c: &mut Vec<String>, cx: &Service, root: &Path, bundles: &Path) {
     let fixture = repo().join("e2e/fixtures/interactive");
     walk(&fixture, Some(root));
     // A project holds its own package: copy the canonical file in, as a template does.
@@ -381,7 +381,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
 /// Export `rel` to `dest` in `profile`.
 fn export_to(
-    cx: &Core,
+    cx: &Service,
     rel: &str,
     dest: &Path,
     profile: BundleProfile,
@@ -405,7 +405,7 @@ fn bundle_dest(path: &Path, profile: BundleProfile) -> BundleDest {
 }
 
 /// main.tex: its sidecar, its pdf text and its widget list.
-fn main_paper(c: &mut Vec<String>, cx: &Core) {
+fn main_paper(c: &mut Vec<String>, cx: &Service) {
     let out = out(cx, IP, "main.tex");
     let text = read(&out, "mfw");
     let paper = Paper::parse(&text);
@@ -452,7 +452,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
 
 /// reader-flags.tex: the paper records the last value of each flag and the
 /// head as written, and its bundle carries them.
-fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
+fn reader_flags(c: &mut Vec<String>, cx: &Service, folder: &Path) {
     let paper = Paper::parse(&read(&out(cx, IP, "reader-flags.tex"), "mfw"));
     let want = (
         ReaderFlags {
@@ -479,7 +479,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 
 /// Export `<stem>.tex` in both profiles into `dir`; every converted widget
 /// placeholder must join a widget record.
-fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
+fn export(c: &mut Vec<String>, cx: &Service, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
     let count = list(cx, &rel).map(|l| l.len()).unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
@@ -550,7 +550,7 @@ fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
 /// its bibliography, its sidecar, pdf and widget list say what the paper
 /// does, and its single-file export goes to `dir` for
 /// article-run.mjs and article-frame-run.mjs.
-fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
+fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     walk(&repo().join("e2e/fixtures/playground"), Some(root));
     walk(
         &repo().join("examples/widgets"),

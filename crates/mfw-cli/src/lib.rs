@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use mfw_project::engine::EngineCfg;
 use mfw_service::session::SessionMode;
-use mfw_service::{Core, CoreConfig};
+use mfw_service::{Service, ServiceConfig};
 
 pub mod dirs;
 mod export;
@@ -64,9 +64,9 @@ impl Options {
     }
 
     /// The environment's config with these options over it.
-    fn config(self) -> CoreConfig {
+    fn config(self) -> ServiceConfig {
         let env = EngineCfg::from_env();
-        CoreConfig {
+        ServiceConfig {
             dirs: dirs::resolve(self.data_dir.as_deref()),
             engine: EngineCfg {
                 exe: self.engine.or(env.exe),
@@ -153,7 +153,7 @@ fn dispatch(
         return Ok(ExitCode::from(2));
     }
     match mode.as_ref() {
-        "--mcp" => mcp::serve_stdio(Core::new(options.config()))?,
+        "--mcp" => mcp::serve_stdio(Service::new(options.config()))?,
         "export" => return export::export_cli(args, options.config()),
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,

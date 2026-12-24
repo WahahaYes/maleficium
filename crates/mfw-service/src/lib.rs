@@ -1,6 +1,6 @@
-//! Shared core behind every adapter (desktop commands, MCP server): sessions
-//! over [`mfw_project`] and [`mfw_papers`], and compile and export jobs. No
-//! Tauri dependency.
+//! The service behind every client (the window, MCP, the command line): a
+//! session over [`mfw_project`] and [`mfw_papers`], and its compile and export
+//! jobs. No Tauri dependency.
 
 pub mod api;
 pub mod compile;
@@ -10,47 +10,35 @@ pub mod session;
 
 pub use compile::{CompileOutcome, JobStatus};
 
-/// What a [`Core`] is built from.
+/// What a [`Service`] is built from.
 #[derive(Debug, Clone)]
-pub struct CoreConfig {
+pub struct ServiceConfig {
     pub dirs: Dirs,
     pub engine: EngineCfg,
     pub mode: session::SessionMode,
 }
 
-/// Session state one adapter owns: granted roots, compile jobs, live
+/// The state of one session: granted roots, compile jobs, live
 /// indexes, and held replace plans. Clones share the same state, so a
 /// worker thread can carry one. Each test builds its own.
 #[derive(Clone)]
-pub struct Core(Arc<State>);
+pub struct Service(Arc<State>);
 
-/// Tests' core: scratch dirs, the engine from the environment.
 #[cfg(any(test, feature = "test-support"))]
-impl Default for Core {
-    fn default() -> Self {
-        Self::new(CoreConfig {
+impl ServiceConfig {
+    /// A test's: scratch dirs, and the fake engine, whose runs the
+    /// `fake-engine.jsonl` beside a main file scripts.
+    pub fn scratch() -> Self {
+        Self {
             dirs: Dirs::scratch(),
-            engine: EngineCfg::from_env(),
-            mode: session::SessionMode::Private,
-        })
-    }
-}
-
-#[cfg(test)]
-impl Core {
-    /// A test's core on its own `dirs`, whose engine is the fake: the
-    /// `fake-engine.jsonl` beside a main file scripts its runs.
-    pub(crate) fn on_fake_engine(dirs: Dirs) -> Self {
-        Self::new(CoreConfig {
-            dirs,
             engine: mfw_project::testing::fake_engine_cfg(),
             mode: session::SessionMode::Private,
-        })
+        }
     }
 }
 
 struct State {
-    config: CoreConfig,
+    config: ServiceConfig,
     roots: Roots,
     jobs: compile::Jobs,
     bus: session::Bus,
@@ -62,11 +50,11 @@ struct State {
     exit: proc::CancelToken,
 }
 
-impl Core {
+impl Service {
     /// A session over `config`. Records the [`proc::Identity`] of this
     /// executable and the engine, and puts its check into the engine config,
     /// which every child spawn runs first.
-    pub fn new(mut config: CoreConfig) -> Self {
+    pub fn new(mut config: ServiceConfig) -> Self {
         let exe = std::env::current_exe().ok();
         let files: Vec<&Path> = exe
             .as_deref()
@@ -154,9 +142,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_test_core_keeps_its_dirs_in_the_test_scratch() {
-        let dirs = Core::default().dirs().clone();
-        assert_eq!(dirs, Dirs::scratch());
+    fn a_test_service_keeps_its_dirs_in_the_test_scratch() {
+        let dirs = ServiceConfig::scratch().dirs;
         assert!(
             dirs.data()
                 .starts_with(mfw_project::guard::resolved(&std::env::temp_dir()))

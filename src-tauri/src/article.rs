@@ -12,7 +12,7 @@
 
 use maleficium_events::Actor;
 use mfw_papers::bundle::ArticleAnchor;
-use mfw_service::Core;
+use mfw_service::Service;
 use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer, dispatch};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -63,7 +63,7 @@ pub struct Opened {
 /// its path never reach the webview.
 #[tauri::command(async)]
 pub async fn article_open(
-    cx: State<'_, Core>,
+    cx: State<'_, Service>,
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
 ) -> Result<Opened, String> {
