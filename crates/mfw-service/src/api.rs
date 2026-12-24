@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use typed_path::Utf8UnixPathBuf;
 
-use crate::compile::{JobRecord, JobStarted, OutputInfo};
+use crate::compile::{JobRecord, JobStarted, OutputInfo, outdated};
 use crate::document::DocumentStructure;
 use crate::eventlog::RotateReport;
 use crate::session::{ProjectInfo, SessionInfo};
@@ -459,7 +459,12 @@ fn outputs_clean(cx: &Service, p: OutputsCleanParams) -> Result<usize, String> {
 }
 
 fn export_pdf(cx: &Service, p: ExportPdfParams) -> Result<Exported, String> {
-    export::pdf(&cx.project(p.root_id)?, &p.main_rel, &p.dest, p.overwrite)
+    let project = &cx.project(p.root_id)?;
+    let main = structure::main_of(project, &p.main_rel)?;
+    let (mut exported, written) = export::pdf(project, &main, &p.dest, p.overwrite)?;
+    exported.warning = outdated(cx, p.root_id, &main, written)
+        .then(|| format!("this PDF is older than the last compile of {main}"));
+    Ok(exported)
 }
 
 fn export_zip(cx: &Service, p: ExportZipParams) -> Result<Exported, String> {
