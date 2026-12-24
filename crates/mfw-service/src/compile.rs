@@ -1119,7 +1119,7 @@ mod tests {
     /// How many times the fake engine ran `sub`.
     fn runs(root: &std::path::Path, sub: &str) -> usize {
         std::fs::read_to_string(root.join(format!("fake-engine.count-{sub}")))
-            .map_or(0, |n| n.trim().parse().unwrap())
+            .map_or(0, |n| n.trim().parse().unwrap_or(0))
     }
 
     /// Polls `job` until `done` holds for its record or it finishes (30 s
