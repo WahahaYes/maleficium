@@ -21,15 +21,15 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 /// Hard cap per file. Oldest revisions are evicted first.
-pub const MAX_REVISIONS_PER_FILE: usize = 50;
+const MAX_REVISIONS_PER_FILE: usize = 50;
 /// Soft cap on summed distinct blob bytes for one project.
-pub const MAX_HISTORY_BYTES_PER_PROJECT: u64 = 256 * 1024 * 1024;
+const MAX_HISTORY_BYTES_PER_PROJECT: u64 = 256 * 1024 * 1024;
 /// Byte-cap eviction never takes a file below this many revisions.
-pub const MIN_REVISIONS_KEPT_PER_FILE: usize = 5;
+const MIN_REVISIONS_KEPT_PER_FILE: usize = 5;
 /// Files larger than this are not snapshotted.
 pub const SNAPSHOT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Replace batches remembered per project, newest kept.
-pub const MAX_BATCHES: usize = 20;
+const MAX_BATCHES: usize = 20;
 
 const FORMAT: u32 = 2;
 

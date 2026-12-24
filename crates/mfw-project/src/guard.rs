@@ -17,7 +17,7 @@ pub fn reject_empty_nul(raw: &str) -> Result<&str, String> {
 
 /// Require an absolute path (pure — no fs access). Relative strings
 /// would resolve against an attacker-influenced CWD, so they never validate.
-pub fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
+fn require_absolute(path: &Path, raw: &str) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("forbidden path (not absolute): {}", raw));
     }

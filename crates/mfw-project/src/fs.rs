@@ -174,7 +174,7 @@ pub fn path_text(path: &Path) -> Result<&str, String> {
 }
 
 /// An OS path as text with `/` separators on every OS, for URLs.
-pub fn path_url(path: &Path) -> Result<String, String> {
+pub(crate) fn path_url(path: &Path) -> Result<String, String> {
     Ok(path_text(path)?
         .chars()
         .map(|c| if std::path::is_separator(c) { '/' } else { c })

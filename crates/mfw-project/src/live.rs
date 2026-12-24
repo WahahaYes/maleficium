@@ -14,11 +14,11 @@ use std::time::SystemTime;
 use mfw_structure::{Disk, FileView, ProjectIndex, Unindexed};
 
 /// Files larger than this are listed without text.
-pub const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_TEXT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// Total text one project may hold; later files are listed without text.
-pub const MAX_PROJECT_TEXT_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_PROJECT_TEXT_BYTES: u64 = 256 * 1024 * 1024;
 /// Files one project lists; the walk stops there.
-pub const MAX_FILES: usize = 20_000;
+const MAX_FILES: usize = 20_000;
 
 /// Size and mtime of a file as last read.
 type Stamp = (u64, Option<SystemTime>);
