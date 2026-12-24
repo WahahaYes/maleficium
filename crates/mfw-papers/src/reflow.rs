@@ -2,7 +2,7 @@
 //! through the reader pipeline, one module per step. [`article`] lists the
 //! steps in order.
 
-pub mod article;
+pub(crate) mod article;
 pub mod convert;
-pub mod figures;
+pub(crate) mod figures;
 pub mod join;

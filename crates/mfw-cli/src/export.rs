@@ -11,7 +11,8 @@ use maleficium_core::api::{
 };
 use maleficium_core::compile::JobOutcome;
 use maleficium_core::{Core, CoreConfig, JobStatus};
-use maleficium_events::{Actor, BundleProfile};
+use maleficium_events::Actor;
+use mfw_papers::bundle::BundleProfile;
 
 /// How many of a failed compile's last lines are printed.
 const FAILURE_LINES: usize = 15;

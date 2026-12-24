@@ -30,7 +30,7 @@ use crate::widgets::Widget;
 /// The class token every placeholder carries.
 const WIDGET_CLASS: &str = "m-widget";
 /// Opening of the marker [`apply`] leaves where a placeholder was.
-pub const MOUNT_PREFIX: &str = "<!--mount:";
+pub(crate) const MOUNT_PREFIX: &str = "<!--mount:";
 
 /// One placeholder found in the article, in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +86,7 @@ impl std::error::Error for JoinError {}
 
 /// The marker [`apply`] writes for a record: an HTML comment, so it nests
 /// anywhere a span did.
-pub fn mount_marker(id: &str) -> String {
+pub(crate) fn mount_marker(id: &str) -> String {
     format!("{MOUNT_PREFIX}{id}-->")
 }
 

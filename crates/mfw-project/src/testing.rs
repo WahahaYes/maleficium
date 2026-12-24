@@ -1,6 +1,15 @@
 //! Helpers for tests in this crate and its dependents.
 
+use crate::engine::EngineCfg;
 use std::path::PathBuf;
+
+/// An engine config that runs [`fake_engine`].
+pub fn fake_engine_cfg() -> EngineCfg {
+    EngineCfg {
+        exe: Some(fake_engine()),
+        ..Default::default()
+    }
+}
 
 /// The `fake-engine` binary: `FAKE_ENGINE`, else the one cargo built into
 /// the profile dir above this test binary (`target/<profile>/fake-engine`).

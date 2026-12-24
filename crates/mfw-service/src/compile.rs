@@ -23,8 +23,10 @@ use mfw_structure::{
 
 use maleficium_events::{Actor, CompileFailure};
 
-use crate::bundle::{BundleExported, Export};
 use crate::session::{Bus, JobKind, JobUpdate, SessionEvent};
+use mfw_papers::bundle::{BundleExported, Export};
+use mfw_papers::widgets::{self, Paper};
+use mfw_project::Project;
 use mfw_project::engine::{self, Ending, failure_text};
 use mfw_project::outputs::{self, MainOutputs, OutputStamp};
 use mfw_project::proc::CancelToken;
@@ -514,8 +516,8 @@ fn run_engine(
     on_line: &mut dyn FnMut(&CompileLine),
 ) -> Result<engine::Compiled, String> {
     cx.engine().require_exe()?;
-    let sidecar = crate::widgets::sidecar_file(out);
-    if crate::widgets::recorded(out).is_err() {
+    let sidecar = widgets::sidecar_file(out);
+    if widgets::recorded(out).is_err() {
         outputs::clear(&sidecar);
     }
     let backdated = backdate(&sidecar);
@@ -558,7 +560,7 @@ fn sequence(
 /// What the last compile reported ([`structure::diagnostics`]) and, once it
 /// has left a PDF, what there is to say about the compiled paper's widgets:
 /// the first `max`, the rest counted in `truncated`. A paper that does not
-/// read ([`crate::widgets::read`]) is one error, on the main file's first line.
+/// read ([`widgets::read`]) is one error, on the main file's first line.
 pub fn diagnostics(
     cx: &Core,
     root_id: &str,
@@ -569,9 +571,9 @@ pub fn diagnostics(
     let mut d = structure::diagnostics(p, cx.indexes(), main_rel)?;
     let o = outputs::outputs_of(p, main_rel)?;
     if d.compiled && o.outdir.join(&o.pdf_name).is_file() {
-        match crate::widgets::read(cx, root_id, main_rel) {
+        match widgets::read(p, main_rel) {
             Ok(paper) => {
-                let placed = of_widgets(cx, root_id, &paper, p.root(), &o, &d.main);
+                let placed = of_widgets(p, &paper, &o, &d.main);
                 d.diagnostics.extend(placed);
             }
             Err(message) => d.diagnostics.push(Diagnostic {
@@ -592,10 +594,8 @@ pub fn diagnostics(
 /// source: the line where the widget's macro ends, in the file the widget
 /// list records. One without a position goes on the main file's first line.
 fn of_widgets(
-    cx: &Core,
-    root_id: &str,
-    paper: &crate::widgets::Paper,
-    root: &std::path::Path,
+    p: &Project,
+    paper: &Paper,
     o: &MainOutputs,
     main: &Utf8UnixPathBuf,
 ) -> Vec<Diagnostic> {
@@ -603,11 +603,11 @@ fn of_widgets(
         let at = paper.widgets.iter().find(|w| w.id == id)?.at.as_ref()?;
         let path = match &at.file {
             None => main.clone(),
-            Some(f) => mfw_project::fs::rel_to(root, &o.dir.join(f.as_str())).ok()?,
+            Some(f) => mfw_project::fs::rel_to(p.root(), &o.dir.join(f.as_str())).ok()?,
         };
         Some((path, at.line))
     };
-    crate::papers::diagnostics(cx, root_id, paper)
+    mfw_papers::diagnostics::of(p, paper)
         .into_iter()
         .map(|w| {
             let (path, line) = at(&w.widget).unwrap_or_else(|| (main.clone(), 1));
@@ -730,7 +730,7 @@ pub fn start_export(
     export: Export,
     actor: Actor,
 ) -> Result<JobStarted, String> {
-    let key = SlotKey::Export(root_id.to_string(), export.dest(cx, root_id)?);
+    let key = SlotKey::Export(root_id.to_string(), export.dest(&cx.project(root_id)?)?);
     let task = Task::Export(export);
     let (job, joined) = enqueue(cx, key, None, task, main_rel.to_owned(), actor);
     Ok(JobStarted {
@@ -815,10 +815,12 @@ fn run_task(
             on_line,
         )),
         Task::Export(export) => {
-            let r = export.run(cx, root_id, main, cancel);
+            let r = cx
+                .project(root_id)
+                .and_then(|p| export.run(&p, cx.engine(), main, cancel));
             // A window logs its own exports.
             if *actor == Actor::Agent {
-                let event = crate::bundle::event(main, export.profile(), &r, *actor);
+                let event = crate::eventlog::exported(main, export.profile(), &r, *actor);
                 if let Err(e) = crate::eventlog::append(cx, std::slice::from_ref(&event)) {
                     eprintln!("export not logged: {e}");
                 }
@@ -1007,6 +1009,7 @@ pub fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mfw_papers::bundle::{BundleDest, BundleProfile};
 
     impl JobRecord {
         /// The outcome's status, or [`JobStatus::Running`].
@@ -1116,7 +1119,7 @@ mod tests {
     /// How many times the fake engine ran `sub`.
     fn runs(root: &std::path::Path, sub: &str) -> usize {
         std::fs::read_to_string(root.join(format!("fake-engine.count-{sub}")))
-            .map_or(0, |n| n.trim().parse().unwrap())
+            .map_or(0, |n| n.trim().parse().unwrap_or(0))
     }
 
     /// Polls `job` until `done` holds for its record or it finishes (30 s
@@ -1193,8 +1196,8 @@ mod tests {
             external: false,
         };
         let failed = [error(3, "Undefined control sequence")];
-        let told = [error(1, crate::widgets::OLD_PACKAGE)];
-        let why = [error(1, &crate::widgets::Paper::parse(bad).unwrap_err())];
+        let told = [error(1, &Paper::parse("mfw 1\n").unwrap_err())];
+        let why = [error(1, &Paper::parse(bad).unwrap_err())];
         for (n, (want, language)) in [
             (&told[..], None),
             (&failed, None),
@@ -1208,10 +1211,50 @@ mod tests {
         .enumerate()
         {
             assert_eq!(compile(cx, &id).compiled().diagnostics, want, "run {n}");
-            let paper = crate::widgets::read(cx, &id, Utf8UnixPath::new("main.tex")).ok();
+            let paper =
+                widgets::read(&cx.project(&id).unwrap(), Utf8UnixPath::new("main.tex")).ok();
             let kept = paper.and_then(|p| p.meta.language);
             assert_eq!(kept.as_deref(), language, "run {n}");
         }
+    }
+
+    /// A widget's diagnostic is on the line its macro ends on, in the file it
+    /// is in; without a position, on the main file's first line.
+    #[test]
+    fn a_widgets_diagnostic_is_on_its_line_and_the_rest_are_counted() {
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
+        let mut record = String::from("mfw 2\n");
+        for (id, at) in [
+            ("one", "at|one|11|\n"),
+            ("two", "at|two|7|sections/two.tex\n"),
+            ("three", ""),
+        ] {
+            record.push_str(&format!(
+                "widget|{id}|nowhere|||a.png|height=1pt|A\nsize|{id}|80pt|60pt|345pt\n{at}"
+            ));
+        }
+        let script = serde_json::json!({"compile": [
+            {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}},
+            {"write": {"path": "{outdir}/main.mfw", "text": record}},
+        ]});
+        let id = scripted(cx, "placed", &script.to_string());
+        let said: Vec<_> = compile(cx, &id)
+            .compiled()
+            .diagnostics
+            .into_iter()
+            .map(|d| format!("{}:{}: {}", d.path.unwrap_or_default(), d.line, d.message))
+            .collect();
+        let why = "there is no nowhere/index.html";
+        assert_eq!(
+            said,
+            [
+                format!("main.tex:11: widget one: {why}"),
+                format!("sections/two.tex:7: widget two: {why}"),
+                format!("main.tex:1: widget three: {why}"),
+            ]
+        );
+        let cut = diagnostics(cx, &id, Utf8UnixPath::new("main.tex"), 2).unwrap();
+        assert_eq!((cut.diagnostics.len(), cut.truncated), (2, 1));
     }
 
     #[test]
@@ -1461,5 +1504,118 @@ mod tests {
     /// How `job` ended, waiting for it.
     fn compile_status(cx: &Core, job: &str) -> JobStatus {
         poll(cx, job, 30_000, 50).unwrap().status()
+    }
+
+    /// Bundle and preview exports run as jobs in one slot per destination: a
+    /// second start queues behind the running export and a third joins the
+    /// queued one running the same export, another export supersedes the
+    /// queued one, and a cancel stops a queued job at once and a running one
+    /// through its conversion. An export reads the compiled outputs under the
+    /// outputs flock, waiting (cancellably) for a compile holding it, and
+    /// converts without it.
+    #[test]
+    fn exports_are_jobs_per_destination_and_a_cancel_stops_the_conversion() {
+        let cx = &Core::on_fake_engine(mfw_project::Dirs::scratch());
+        let main = Utf8UnixPath::new("main.tex");
+        let page = r#"<article class="ltx_document"><h1 class="ltx_title ltx_title_document">A</h1></article>"#;
+        let id = &scripted(
+            cx,
+            "exports",
+            &serde_json::json!({"convert": [{"write": {"path": "{out}", "text": page}}]})
+                .to_string(),
+        );
+        let root = cx.roots().get(id).unwrap();
+        let o = outputs::outputs_of(&cx.project(id).unwrap(), main).unwrap();
+        std::fs::create_dir_all(&o.outdir).unwrap();
+        std::fs::write(o.outdir.join("main.pdf"), "%PDF").unwrap();
+        let out = mfw_project::test_scratch::dir("exports-out");
+        std::fs::create_dir_all(&out).unwrap();
+        let path = out.join("job.html").to_string_lossy().into_owned();
+        let bundle = || {
+            Export::Bundle(BundleDest {
+                path: path.clone(),
+                profile: BundleProfile::SingleFile,
+                overwrite: true,
+            })
+        };
+        let start = |e: Export| start_export(cx, id, main, e, Actor::User).unwrap();
+        let exported = |job: &str| match poll(cx, job, 30_000, 0).unwrap().outcome {
+            Some(JobOutcome::Export(o)) => o,
+            other => panic!("not a finished export: {other:?}"),
+        };
+        let events = cx.subscribe("test");
+        let done = exported(&start(bundle()).job);
+        assert_eq!(done.status, JobStatus::Success, "{done:?}");
+        // Its outcome reaches subscribers under the main it exports.
+        let SessionEvent::Job {
+            kind, main, update, ..
+        } = events.try_iter().last().unwrap();
+        assert_eq!((kind, main.as_str()), (JobKind::Bundle, "main.tex"));
+        assert!(matches!(update, JobUpdate::Done(JobOutcome::Export(ref o)) if *o == done));
+        assert!(std::path::Path::new(&done.exported.unwrap().path).is_file());
+        let preview = exported(&start(Export::Preview { open: false }).job);
+        assert_eq!(preview.status, JobStatus::Success, "{preview:?}");
+
+        std::fs::write(
+            root.join("fake-engine.jsonl"),
+            r#"{"convert": [{"hang": "pipes-open"}]}"#,
+        )
+        .unwrap();
+        let before = runs(&root, "convert");
+        let lock = hold_lock(cx, id);
+        let waiting = start(bundle());
+        cancel(cx, &waiting.job).unwrap();
+        assert_eq!(exported(&waiting.job).status, JobStatus::Cancelled);
+        let held = start(bundle());
+        std::thread::sleep(Duration::from_millis(300));
+        let is_started = || runs(&root, "convert") > before;
+        assert!(!is_started(), "the read waits for the compile");
+        lock.unlock().unwrap();
+        let t0 = Instant::now();
+        while !is_started() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(is_started(), "released, the export reads and converts");
+        lock.try_lock()
+            .expect("no export holds the flock while it converts");
+        drop(lock);
+        cancel(cx, &held.job).unwrap();
+        assert_eq!(exported(&held.job).status, JobStatus::Cancelled);
+
+        let running = start(bundle());
+        let queued = start(bundle());
+        let joined = start(bundle());
+        assert!(!queued.joined && queued.job != running.job, "{queued:?}");
+        assert!(joined.joined && joined.job == queued.job, "{joined:?}");
+        cancel(cx, &queued.job).unwrap();
+        assert_eq!(exported(&queued.job).status, JobStatus::Cancelled);
+        let t0 = Instant::now();
+        cancel(cx, &running.job).unwrap();
+        let stopped = exported(&running.job);
+        assert_eq!(stopped.status, JobStatus::Cancelled, "{stopped:?}");
+        assert_eq!(stopped.message, "export cancelled");
+        assert!(t0.elapsed() < Duration::from_secs(10));
+
+        // One preview slot per project: a preview of another main does not
+        // join the queued preview of this one, it replaces it.
+        let preview = || Export::Preview { open: false };
+        let running = start(preview());
+        let queued = start(preview());
+        let other = start_export(
+            cx,
+            id,
+            Utf8UnixPath::new("other.tex"),
+            preview(),
+            Actor::User,
+        )
+        .unwrap();
+        assert!(!other.joined && other.job != queued.job, "{other:?}");
+        let superseded = exported(&queued.job);
+        assert_eq!(superseded.status, JobStatus::Cancelled);
+        assert_eq!(superseded.message, "export superseded");
+        // The slot keeps only its last finished job: `other`, as there is no
+        // other.tex.
+        cancel(cx, &running.job).unwrap();
+        assert_eq!(exported(&other.job).status, JobStatus::Failed);
     }
 }

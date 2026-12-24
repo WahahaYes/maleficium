@@ -14,7 +14,7 @@
 //! session). No path ever reaches the webview.
 
 use crate::Core;
-use crate::bundle::ArticleAnchor;
+use mfw_papers::bundle::{self, ArticleAnchor};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +48,7 @@ fn fresh_token(root_id: &str) -> String {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
-    crate::bundle::sha_of(seed.as_bytes())[..32].to_string()
+    bundle::sha_of(seed.as_bytes())[..32].to_string()
 }
 
 impl Shelf {
@@ -71,10 +71,15 @@ impl Shelf {
     }
 }
 
-/// Exports `main_rel`'s article ([`crate::bundle::article_page`]) and
+/// Exports `main_rel`'s article ([`bundle::article_page`]) and
 /// shelves it, replacing the project's previous page.
 pub fn serve(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<ArticleServed, String> {
-    let view = crate::bundle::article_page(cx, root_id, main_rel)?;
+    let view = bundle::article_page(
+        &cx.project(root_id)?,
+        cx.engine(),
+        main_rel,
+        cx.exit_token(),
+    )?;
     Ok(ArticleServed {
         token: cx.articles().put(root_id, view.html),
         anchors: view.anchors,

@@ -1,0 +1,32 @@
+[package]
+name = "mfw-papers"
+# The app's version: an exported page's generator tag names it.
+version.workspace = true
+license = "AGPL-3.0-only"
+edition = "2024"
+rust-version.workspace = true
+description = "Interactive papers: the package, its widgets as a compile records them, and the paper as a page (no Tauri)"
+
+[dependencies]
+# What an exported page holds inline.
+base64 = "0.23.1"
+# The article's HTML is parsed and rewritten through this DOM.
+dom_query = { version = "0.30", default-features = false }
+# Rasterizes figure pdfs' first pages (src/raster.rs). No embedded fonts: Tectonic embeds every font.
+hayro = { version = "0.9", default-features = false }
+mfw-project = { path = "../mfw-project" }
+mfw-structure = { path = "../mfw-structure" }
+# A browser preview opens in the OS default handler.
+open = "5.4.4"
+regex = "1.13.1"
+schemars = "1.2.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.1"
+ts-rs = "12.0.1"
+# Project-relative paths: `/`-separated on every OS.
+typed-path = { version = "0.13.0", features = ["serde"] }
+
+[dev-dependencies]
+dunce = "1.0.5"
+mfw-project = { path = "../mfw-project", features = ["test-support"] }

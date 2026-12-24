@@ -13,12 +13,12 @@ const OUTPUT_MODULES: &[&str] = &[
     "src/bundle/reader.rs",
 ];
 
-fn core() -> PathBuf {
+fn papers_crate() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn repo() -> PathBuf {
-    dunce::canonicalize(core().join("../..")).unwrap()
+    dunce::canonicalize(papers_crate().join("../..")).unwrap()
 }
 
 fn embed_runtime() -> PathBuf {
@@ -36,7 +36,7 @@ fn non_test_source(path: &Path) -> String {
 
 /// A module's source without its trailing test module.
 fn shipped_source(rel: &str) -> String {
-    non_test_source(&core().join(rel))
+    non_test_source(&papers_crate().join(rel))
 }
 
 /// Every non-test Rust file of the app, the workspace crates and the engine.
@@ -57,7 +57,7 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 #[test]
 fn every_module_that_writes_output_is_listed() {
     // A new file under bundle/ joins OUTPUT_MODULES, or this fails.
-    for e in std::fs::read_dir(core().join("src/bundle")).unwrap() {
+    for e in std::fs::read_dir(papers_crate().join("src/bundle")).unwrap() {
         let p = e.unwrap().path();
         if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("tests.rs") {
             let rel = format!("src/bundle/{}", p.file_name().unwrap().to_string_lossy());
@@ -75,7 +75,7 @@ fn what_the_exporter_embeds_comes_from_embed_runtime() {
     let root = embed_runtime();
     let mut seen = 0;
     for rel in OUTPUT_MODULES {
-        let dir = core().join(rel).parent().unwrap().to_path_buf();
+        let dir = papers_crate().join(rel).parent().unwrap().to_path_buf();
         for c in include.captures_iter(&shipped_source(rel)) {
             let path = dunce::canonicalize(dir.join(&c[1])).unwrap();
             assert!(

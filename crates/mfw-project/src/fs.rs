@@ -50,6 +50,9 @@ impl Project<'_> {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    pub fn dirs(&self) -> &Dirs {
+        self.dirs
+    }
 }
 
 /// Granted roots by id. A root stays readable until this is dropped.

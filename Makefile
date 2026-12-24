@@ -23,9 +23,9 @@ test-rust: crate-graph ## Check the crate graph, build the fake engine, then car
 	cargo test
 
 .PHONY: test-native
-test-native: ## The per-OS tests: cargo test of mfw-project and core, and the path vitest files
+test-native: ## The per-OS tests: cargo test of mfw-project, mfw-papers and core, and the path vitest files
 	cargo build -p mfw-project --bin fake-engine
-	cargo test -p mfw-project -p maleficium-core
+	cargo test -p mfw-project -p mfw-papers -p maleficium-core
 	npm run test:paths
 
 # The TeX bundle cache the papers share; point it at a warm one to skip downloads.

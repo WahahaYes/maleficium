@@ -2,7 +2,7 @@
 //! sections, theorems, equations, citations, figures and widgets of one
 //! main file's converted HTML.
 //!
-//! The converter ([`crate::reflow::convert`]) turns the main file into one
+//! The converter ([`mfw_papers::reflow::convert`]) turns the main file into one
 //! HTML document; [`parse`] reads the six categories out of that HTML, and
 //! [`document_structure`] runs the two ends (convert, then parse) against a
 //! session root. Nothing here parses the PDF. What this reports for widgets
@@ -19,6 +19,7 @@
 use crate::Core;
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
+use mfw_papers::reflow::{convert, join};
 use mfw_project::structure::{cap, main_of};
 use serde::Serialize;
 use ts_rs::TS;
@@ -192,7 +193,7 @@ fn equation_number(m: &dom_query::NodeRef) -> Option<String> {
 }
 
 /// The placeholders as widget refs; refused past `u32::MAX` widgets.
-fn widget_refs(found: Vec<super::reflow::join::Placeholder>) -> Result<Vec<WidgetRef>, String> {
+fn widget_refs(found: Vec<join::Placeholder>) -> Result<Vec<WidgetRef>, String> {
     found
         .into_iter()
         .map(|h| {
@@ -359,7 +360,7 @@ pub fn parse(html: &str) -> Parts {
     // Widgets are the conversion's placeholders in document order. Best
     // effort here: document_structure re-extracts strictly and refuses an
     // unreadable placeholder, so a malformed span never voids the rest.
-    if let Ok(widgets) = super::reflow::join::extract_placeholders(html)
+    if let Ok(widgets) = join::extract_placeholders(html)
         .map_err(|e| e.to_string())
         .and_then(widget_refs)
     {
@@ -382,20 +383,24 @@ pub fn document_structure(
     let project = &cx.project(root_id)?;
     let rel = main_of(project, main_rel)?.into_string();
     let abs = mfw_project::fs::resolve_in(project, main_rel.as_str())?;
-    let scratch = crate::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
-    let conversion =
-        super::reflow::convert::article(cx, &abs, &scratch.0.join("convert"), cx.exit_token());
+    let scratch = mfw_papers::bundle::Scratch::new(&std::env::temp_dir(), "maleficium-document")?;
+    let conversion = convert::article(
+        cx.dirs(),
+        cx.engine(),
+        &abs,
+        &scratch.path().join("convert"),
+        cx.exit_token(),
+    );
     let html = conversion
         .html
         .map_err(|e| format!("{main_rel} could not be converted to HTML: {e}"))?;
-    let placeholders =
-        super::reflow::join::extract_placeholders(&html).map_err(|e| e.to_string())?;
+    let placeholders = join::extract_placeholders(&html).map_err(|e| e.to_string())?;
     let mut p = parse(&html);
     p.widgets = widget_refs(placeholders)?;
-    let recorded = crate::widgets::widgets(cx, root_id, main_rel)
-        .map(|l| l.widgets)
+    let recorded = mfw_papers::widgets::read(project, main_rel)
+        .map(|p| p.widgets)
         .unwrap_or_default();
-    if super::reflow::join::join(&html, &recorded).is_ok() {
+    if join::join(&html, &recorded).is_ok() {
         for (w, r) in p.widgets.iter_mut().zip(recorded) {
             (w.id, w.folder) = (Some(r.id), Some(r.folder));
         }
@@ -427,7 +432,8 @@ mod tests {
     /// A latexml-shaped conversion of e2e/fixtures/interactive (see
     /// reflow/article): two sections, four figures, one citation, one
     /// inline equation and four widget placeholders.
-    const CONVERTED: &str = include_str!("reflow/fixtures/interactive-converted.frag");
+    const CONVERTED: &str =
+        include_str!("../../mfw-papers/src/reflow/fixtures/interactive-converted.frag");
 
     #[test]
     fn the_fixture_parses_to_its_sections_citations_figures_and_widgets() {
@@ -581,7 +587,7 @@ mod tests {
         .unwrap();
         std::fs::create_dir_all(&o.outdir).unwrap();
         std::fs::write(o.outdir.join(&o.pdf_name), b"%PDF").unwrap();
-        let sidecar = include_str!("../testdata/interactive/main.mfw");
+        let sidecar = include_str!("../../mfw-papers/testdata/interactive/main.mfw");
         std::fs::write(o.outdir.join("main.mfw"), sidecar).unwrap();
         let d = document_structure(&cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
         let named: Vec<(&str, &str)> = d

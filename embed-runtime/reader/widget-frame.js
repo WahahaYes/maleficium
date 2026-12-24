@@ -1,6 +1,5 @@
 // The first script of every widget document: the guard, the theme and the
-// height. See WIDGET_FRAME in
-// crates/mfw-service/src/bundle/fold.rs for what each is for.
+// height. See WIDGET_FRAME in the exporter's fold.rs for what each is for.
 (function () {
   if (self.origin !== 'null') {
     try {

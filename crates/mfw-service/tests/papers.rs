@@ -5,11 +5,9 @@
 //! placeholder joined to its record.
 //! `make test-papers` runs it with `MFW_ENGINE` set.
 
-use maleficium_core::bundle::{self, BundleDest, BundleExported, BundleProfile, BundleWarningKind};
-use maleficium_core::widgets::{
-    self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget, WidgetList,
-};
 use maleficium_core::{CompileOutcome, Core, CoreConfig, compile};
+use mfw_papers::bundle::{BundleDest, BundleExported, BundleProfile, BundleWarningKind, Export};
+use mfw_papers::widgets::{self, Contents, Measure, Meta, Paper, PdfLink, ReaderFlags, Widget};
 use mfw_project::Dirs;
 use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
@@ -147,8 +145,8 @@ fn compile(cx: &Core, id: &str, rel: &str) -> (CompileOutcome, String) {
     (r, text)
 }
 
-fn list(cx: &Core, rel: &str) -> Result<WidgetList, String> {
-    widgets::widgets(cx, IP, path(rel))
+fn list(cx: &Core, rel: &str) -> Result<Vec<Widget>, String> {
+    widgets::read(&cx.project(IP)?, path(rel)).map(|p| p.widgets)
 }
 
 fn repo() -> PathBuf {
@@ -291,8 +289,6 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
 
     let wn = list(cx, "bad-id.tex");
     check! {c, "widget list before any compile is an error", wn.as_ref().is_err_and(|e| e.contains("compile it first")), wn}
-    let wu = widgets::widgets(cx, "nope", path("main.tex"));
-    check! {c, "widget list refuses unknown roots", wu.is_err(), wu}
     let early = root.with_file_name("early");
     let e = export_to(cx, "main.tex", &early, BundleProfile::Folder);
     check! {c, "export before any compile is refused and writes nothing", e.as_ref().is_err_and(|e| e.contains("compile it first")) && !early.exists(), e}
@@ -354,7 +350,7 @@ fn interactive(c: &mut Vec<String>, cx: &Core, root: &Path, bundles: &Path) {
     check! {c, "each folder without a page is one error on its widget's line", said == LOST, r.diagnostics}
 
     let wp = list(cx, "plain.tex");
-    check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.widgets.is_empty()), wp}
+    check! {c, "package-free document lists no widgets", wp.as_ref().is_ok_and(|l| l.is_empty()), wp}
 
     for stem in EXPORTS.split_whitespace() {
         export(c, cx, stem, &bundles.join(stem));
@@ -391,7 +387,12 @@ fn export_to(
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
     let dest = bundle_dest(dest, profile);
-    bundle::export_bundle(cx, IP, path(rel), &dest, &CancelToken::default())
+    Export::Bundle(dest).run(
+        &cx.project(IP)?,
+        cx.engine(),
+        path(rel),
+        &CancelToken::default(),
+    )
 }
 
 /// `path` as a destination an export may write over.
@@ -429,7 +430,7 @@ fn main_paper(c: &mut Vec<String>, cx: &Core) {
 
     let w = list(cx, "main.tex");
     check! {c, "widget list shows the compiled fixture", w.is_ok(), w}
-    let wl = w.map(|l| l.widgets).unwrap_or_default();
+    let wl = w.unwrap_or_default();
     check! {c, "widget list returns every widget in document order", wl.iter().map(|x| x.id.as_str()).eq(MAIN_IDS.split_whitespace()), wl}
     let agrees = |x: &Widget| {
         let folder = |w: &Widget| w.folder.trim_end_matches('/').to_string();
@@ -480,9 +481,7 @@ fn reader_flags(c: &mut Vec<String>, cx: &Core, folder: &Path) {
 /// placeholder must join a widget record.
 fn export(c: &mut Vec<String>, cx: &Core, stem: &str, dir: &Path) {
     let rel = format!("{stem}.tex");
-    let count = list(cx, &rel)
-        .map(|l| l.widgets.len())
-        .unwrap_or(usize::MAX);
+    let count = list(cx, &rel).map(|l| l.len()).unwrap_or(usize::MAX);
     std::fs::create_dir_all(dir).unwrap();
     for (profile, name, reader) in [
         (BundleProfile::Folder, "folder", "folder/index.html"),
@@ -583,8 +582,8 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
             .eq(PG.lines())
     };
     check! {c, "playground: the paper holds every widget with its folder and label", says(&widgets), widgets}
-    let wl = widgets::widgets(cx, "pg", path("main.tex"))
-        .map(|l| l.widgets)
+    let wl = widgets::read(&cx.project("pg").unwrap(), path("main.tex"))
+        .map(|p| p.widgets)
         .unwrap_or_default();
     check! {c, "playground: a widget has a figure number when it has a label", widgets.iter().chain(&wl).all(|w| w.figure.is_some() == w.label.is_some()), widgets}
     check! {c, "playground: every widget has alt text", widgets.iter().all(|w| !w.alt.trim().is_empty()), widgets}
@@ -617,11 +616,10 @@ fn playground(c: &mut Vec<String>, cx: &Core, root: &Path, dir: &Path) {
 
     std::fs::create_dir_all(dir).unwrap();
     let single = dir.join("single.html");
-    let e = bundle::export_bundle(
-        cx,
-        "pg",
+    let e = Export::Bundle(bundle_dest(&single, BundleProfile::SingleFile)).run(
+        &cx.project("pg").unwrap(),
+        cx.engine(),
         path("main.tex"),
-        &bundle_dest(&single, BundleProfile::SingleFile),
         &CancelToken::default(),
     );
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}

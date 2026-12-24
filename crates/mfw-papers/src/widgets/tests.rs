@@ -4,49 +4,33 @@ use std::path::PathBuf;
 /// What the package records for a paper like e2e/fixtures/interactive.
 const REAL_SIDECAR: &str = include_str!("../../testdata/interactive/main.mfw");
 
-/// A project with `main` (relative, e.g. `main.tex` or `paper/main.tex`)
-/// and its outdir holding a pdf and the given sidecar. Returns the root id,
-/// the project root and the outdir (to clean up).
-fn compiled(
-    cx: &Core,
-    name: &str,
-    main: &str,
-    sidecar: Option<&str>,
-) -> (String, PathBuf, PathBuf) {
-    let dir = mfw_project::test_scratch::dir(&format!("widgets-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let main_path = dir.join(main);
-    std::fs::create_dir_all(main_path.parent().unwrap()).unwrap();
-    std::fs::write(&main_path, "x").unwrap();
-    let root = dunce::canonicalize(&dir).unwrap();
-    let id = format!("widgets-{name}");
-    cx.roots().grant_root(&id, &root.to_string_lossy()).unwrap();
-    let o = mfw_project::outputs::outputs_of(&cx.project(&id).unwrap(), Utf8UnixPath::new(main))
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&o.outdir);
+/// An open project whose main.tex left a pdf and the given sidecar in the
+/// outdir, and the pdf.
+fn compiled(name: &'static str, sidecar: Option<&str>) -> (Project<'static>, PathBuf) {
+    let (p, _) = mfw_project::test_scratch::project(name, &[("main.tex", "x")]);
+    let o = outputs::outputs_of(&p, Utf8UnixPath::new("main.tex")).unwrap();
     std::fs::create_dir_all(&o.outdir).unwrap();
-    let stem = o.main_file.strip_suffix(".tex").unwrap();
-    std::fs::write(o.outdir.join(&o.pdf_name), "%PDF-1.5").unwrap();
+    let pdf = o.outdir.join("main.pdf");
+    std::fs::write(&pdf, "%PDF-1.5").unwrap();
     if let Some(side) = sidecar {
-        std::fs::write(o.outdir.join(format!("{stem}.mfw")), side).unwrap();
+        std::fs::write(pdf.with_extension("mfw"), side).unwrap();
     }
-    (id, root, o.outdir)
+    (p, pdf)
 }
 
-fn by_id<'a>(l: &'a WidgetList, id: &str) -> &'a Widget {
-    l.widgets.iter().find(|w| w.id == id).unwrap()
+fn widgets(p: &Project, main: &str) -> Result<Vec<Widget>, String> {
+    read(p, Utf8UnixPath::new(main)).map(|p| p.widgets)
+}
+
+fn by_id<'a>(l: &'a [Widget], id: &str) -> &'a Widget {
+    l.iter().find(|w| w.id == id).unwrap()
 }
 
 #[test]
 fn the_fixture_joins_into_a_typed_list_in_document_order() {
-    let cx = &Core::default();
-    let (id, root, out) = compiled(cx, "full", "main.tex", Some(REAL_SIDECAR));
-    let bundle = root.join("widgets/demo");
-    std::fs::create_dir_all(&bundle).unwrap();
-    std::fs::write(bundle.join("index.html"), "<p>hi</p>").unwrap();
-
-    let l = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap();
-    let order: Vec<&str> = l.widgets.iter().map(|w| w.id.as_str()).collect();
+    let (p, _) = compiled("widgets-full", Some(REAL_SIDECAR));
+    let l = widgets(&p, "main.tex").unwrap();
+    let order: Vec<&str> = l.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(order, ["fig-above", "fig-below", "fig-no-alt", "fig-demo"]);
     let above = by_id(&l, "fig-above");
     assert_eq!(above.folder, "widgets/shared sheet");
@@ -83,69 +67,60 @@ fn the_fixture_joins_into_a_typed_list_in_document_order() {
     }
     assert_eq!(by_id(&l, "fig-no-alt").alt, "");
     assert_eq!(by_id(&l, "fig-demo").poster, None);
-
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
 fn a_compile_without_a_sidecar_lists_nothing() {
-    let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "plain", "main.tex", None);
-    assert_eq!(
-        widgets(cx, &id, Utf8UnixPath::new("main.tex"))
-            .unwrap()
-            .widgets,
-        []
-    );
-    let _ = std::fs::remove_dir_all(out);
+    let (p, _) = compiled("widgets-plain", None);
+    assert_eq!(widgets(&p, "main.tex").unwrap(), []);
 }
 
 #[test]
 fn a_main_that_never_compiled_is_an_error() {
-    let cx = &Core::default();
-    let (id, _r, out) = compiled(cx, "none", "main.tex", Some(REAL_SIDECAR));
-    std::fs::remove_file(out.join("main.pdf")).unwrap();
-    let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+    let (p, pdf) = compiled("widgets-none", Some(REAL_SIDECAR));
+    std::fs::remove_file(pdf).unwrap();
+    let e = widgets(&p, "main.tex").unwrap_err();
     assert!(e.contains("no compiled pdf"), "{e}");
-    let _ = std::fs::remove_dir_all(out);
-
-    assert!(widgets(cx, "nope", Utf8UnixPath::new("main.tex")).is_err());
-    let (id, _r, out) = compiled(cx, "esc", "main.tex", None);
     for bad in mfw_project::test_scratch::escapes() {
-        assert!(widgets(cx, &id, Utf8UnixPath::new(bad)).is_err(), "{bad}");
+        assert!(widgets(&p, bad).is_err(), "{bad}");
     }
-    let _ = std::fs::remove_dir_all(out);
 }
 
 #[test]
 fn a_malformed_sidecar_fails_loudly() {
-    let cx = &Core::default();
     let line = "widget|fig-part|widgets/part|fig:part|1|figures/part.png|height=1pt|Alt";
-    let cases: [(&str, String, &str); 6] = [
+    let cases: [(&'static str, String, &str); 6] = [
         (
-            "hdr",
+            "widgets-hdr",
             format!("mfw 3\n{line}\n"),
             "unsupported widget sidecar",
         ),
-        ("old", format!("mfw 1\n{line}\n"), OLD_PACKAGE),
+        ("widgets-old", format!("mfw 1\n{line}\n"), OLD_PACKAGE),
         (
-            "fields",
+            "widgets-fields",
             "mfw 2\nwidget|a|widgets/a\n".to_string(),
             "3 fields, expected 8",
         ),
-        ("kind", "mfw 2\nthing|a\n".to_string(), "unknown record"),
-        ("dup", format!("mfw 2\n{line}\n{line}\n"), "duplicate id"),
         (
-            "pair",
+            "widgets-kind",
+            "mfw 2\nthing|a\n".to_string(),
+            "unknown record",
+        ),
+        (
+            "widgets-dup",
+            format!("mfw 2\n{line}\n{line}\n"),
+            "duplicate id",
+        ),
+        (
+            "widgets-pair",
             format!("mfw 2\n{}\n", line.replace("height=1pt", "height")),
             "malformed option",
         ),
     ];
     for (name, side, want) in cases {
-        let (id, _r, out) = compiled(cx, &format!("bad-{name}"), "main.tex", Some(&side));
-        let e = widgets(cx, &id, Utf8UnixPath::new("main.tex")).unwrap_err();
+        let (p, _) = compiled(name, Some(&side));
+        let e = widgets(&p, "main.tex").unwrap_err();
         assert!(e.contains(want), "{name}: {e}");
-        let _ = std::fs::remove_dir_all(out);
     }
 }
 

@@ -19,15 +19,11 @@
 pub(crate) mod fold;
 mod reader;
 
-use crate::Core;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
-use mfw_project::export;
-use mfw_project::guard;
-use mfw_project::outputs;
+use mfw_project::engine::EngineCfg;
 use mfw_project::proc::CancelToken;
-
-pub use maleficium_events::BundleProfile;
+use mfw_project::{Project, export, guard, outputs};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,6 +32,26 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use ts_rs::TS;
 use typed_path::Utf8UnixPath;
+
+/// The form an exported paper bundle takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum BundleProfile {
+    /// A folder, to host as a static site.
+    Folder,
+    /// One html file that holds everything.
+    SingleFile,
+}
+
+impl BundleProfile {
+    /// Its name as serialized.
+    pub fn name(self) -> &'static str {
+        match self {
+            BundleProfile::Folder => "folder",
+            BundleProfile::SingleFile => "single-file",
+        }
+    }
+}
 
 /// Where a paper bundle goes.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +63,7 @@ pub struct BundleDest {
     pub overwrite: bool,
 }
 
-/// What an export job writes.
+/// What to export of a compiled paper.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Export {
     /// A paper bundle.
@@ -64,28 +80,26 @@ impl Export {
         }
     }
 
-    /// Where the export writes in `root_id`'s session (checked): its jobs
-    /// share this destination's slot.
-    pub(crate) fn dest(&self, cx: &Core, root_id: &str) -> Result<PathBuf, String> {
-        let root = cx.roots().get(root_id)?;
+    /// Where the export writes (checked).
+    pub fn dest(&self, p: &Project) -> Result<PathBuf, String> {
         match self {
-            Export::Bundle(dest) => check_destination(&root, dest),
-            Export::Preview { .. } => Ok(scratch_dir(cx, &root, PREVIEWS).join("index.html")),
+            Export::Bundle(dest) => check_destination(p.root(), dest),
+            Export::Preview { .. } => Ok(scratch_dir(p, PREVIEWS).join("index.html")),
         }
     }
 
-    /// Write `main_rel`'s export; `cancel` kills its conversion.
-    pub(crate) fn run(
+    /// Exports `main_rel`'s last compile; `cancel` kills its conversion.
+    pub fn run(
         &self,
-        cx: &Core,
-        root_id: &str,
+        p: &Project,
+        engine: &EngineCfg,
         main_rel: &Utf8UnixPath,
         cancel: &CancelToken,
     ) -> Result<BundleExported, String> {
         match self {
-            Export::Bundle(dest) => export_bundle(cx, root_id, main_rel, dest, cancel),
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true),
             Export::Preview { open } => {
-                let r = preview_bundle(cx, root_id, main_rel, cancel)?;
+                let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel)?;
                 if *open {
                     open::that_detached(&r.path)
                         .map_err(|e| format!("cannot open {} in the browser: {e}", r.path))?;
@@ -166,7 +180,8 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-pub(crate) fn sha_of(bytes: &[u8]) -> String {
+/// The sha256 of `bytes`, in lowercase hex.
+pub fn sha_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
@@ -284,18 +299,12 @@ fn folder_address<'a>(root: &Path, folder: &'a str) -> Result<&'a str, String> {
 /// What the export would refuse about the widgets of a compiled `paper`, in
 /// its own words ([`folder_address`]): each refusal with its widget's id, in
 /// reading order.
-pub fn check_compiled(
-    cx: &Core,
-    root_id: &str,
-    paper: &crate::widgets::Paper,
-) -> Vec<(String, String)> {
-    let root = cx.roots().get(root_id);
+pub(crate) fn check_compiled(root: &Path, paper: &crate::widgets::Paper) -> Vec<(String, String)> {
     paper
         .widgets
         .iter()
         .filter_map(|w| {
-            let root = root.as_deref().map_err(String::clone);
-            let why = root.and_then(|r| folder_address(r, &w.folder)).err()?;
+            let why = folder_address(root, &w.folder).err()?;
             Some((w.id.clone(), format!("widget {}: {why}", w.id)))
         })
         .collect()
@@ -424,7 +433,7 @@ fn mounts(list: &[Widget]) -> Vec<reflow::article::Mount<'_>> {
                 .filter(|f| *f < 0.995),
             folder: &w.folder,
             options: option(w, "options").unwrap_or_default(),
-            poster: match crate::papers::no_poster(w) {
+            poster: match crate::diagnostics::no_poster(w) {
                 Some(why) => Err(why),
                 None => Ok(w.poster.as_deref().unwrap_or_default()),
             },
@@ -445,11 +454,11 @@ fn author_width(w: &Widget) -> Option<f64> {
 
 /// An app-owned scratch folder for one conversion (`convert/`) and its
 /// figures, removed when the run ends either way.
-pub(crate) struct Scratch(pub(crate) PathBuf);
+pub struct Scratch(PathBuf);
 
 impl Scratch {
     /// A fresh `<parent>/<prefix>-<pid>-<n>` holding an empty `convert/`.
-    pub(crate) fn new(parent: &Path, prefix: &str) -> Result<Scratch, String> {
+    pub fn new(parent: &Path, prefix: &str) -> Result<Scratch, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = parent.join(format!("{prefix}-{}-{n}", std::process::id()));
@@ -460,6 +469,10 @@ impl Scratch {
         std::fs::create_dir_all(dir.join("convert"))
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -739,7 +752,7 @@ fn check_replaceable(out: &Path, dest: &BundleDest) -> Result<(), String> {
                     return Err(format!(
                         "export destination is a file: {}. The {} profile writes a folder: pass a path that does not exist yet (it is created) or an earlier bundle to replace",
                         out.display(),
-                        profile_name(dest.profile)
+                        dest.profile.name()
                     ));
                 }
                 let empty = std::fs::read_dir(out)
@@ -816,26 +829,16 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
 const PREVIEWS: &str = "bundle-previews";
 const ARTICLES: &str = "article-previews";
 
-/// The browser preview: the single-file bundle of `main_rel`'s last compile.
-/// The caller decides whether to open it; `cancel` kills the HTML conversion.
-pub fn preview_bundle(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    cancel: &CancelToken,
-) -> Result<BundleExported, String> {
-    scratch_export(cx, root_id, main_rel, PREVIEWS, cancel)
-}
-
-/// The page of the app's Article tab: the page [`preview_bundle`] writes, but
+/// The page of the app's Article tab: the page of [`Export::Preview`], but
 /// with no PDF link and no PDF, which the app shows beside it. It has a folder
 /// of its own, as the tab and a preview may be built at one time.
 pub fn article_page(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
+    cancel: &CancelToken,
 ) -> Result<ArticleView, String> {
-    let page = scratch_export(cx, root_id, main_rel, ARTICLES, cx.exit_token())?.path;
+    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel)?.path;
     let html = std::fs::read_to_string(&page)
         .map_err(|e| format!("cannot read the article {page}: {e}"))?;
     let anchors = reflow::article::anchors_of(&html)
@@ -852,15 +855,14 @@ pub fn article_page(
 /// scratch folder of `kind` ([`PREVIEWS`], [`ARTICLES`]), never in the project:
 /// one folder per project, cleared first so a failed run leaves nothing stale.
 fn scratch_export(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     kind: &str,
     cancel: &CancelToken,
 ) -> Result<BundleExported, String> {
-    let root = cx.roots().get(root_id)?;
-    let dir = scratch_dir(cx, &root, kind);
-    if dir.starts_with(&root) || root.starts_with(&dir) {
+    let (root, dir) = (p.root(), scratch_dir(p, kind));
+    if dir.starts_with(root) || root.starts_with(&dir) {
         return Err(format!(
             "the preview folder {} overlaps the project: refusing to write there",
             dir.display()
@@ -874,8 +876,8 @@ fn scratch_export(
         .map_err(|e| format!("cannot create the preview folder {}: {e}", dir.display()))?;
     let dest = dir.join("index.html");
     let r = export_with(
-        cx,
-        root_id,
+        p,
+        engine,
         main_rel,
         &BundleDest {
             path: dest.to_string_lossy().into_owned(),
@@ -894,9 +896,9 @@ fn scratch_export(
 
 /// `<data dir>/<kind>/<first 16 hex of sha256(project root)>`: stable per
 /// project.
-fn scratch_dir(cx: &Core, root: &Path, kind: &str) -> PathBuf {
-    let digest = Sha256::digest(root.to_string_lossy().as_bytes());
-    cx.dirs().data().join(kind).join(
+fn scratch_dir(p: &Project, kind: &str) -> PathBuf {
+    let digest = Sha256::digest(p.root().to_string_lossy().as_bytes());
+    p.dirs().data().join(kind).join(
         digest
             .iter()
             .take(8)
@@ -907,28 +909,16 @@ fn scratch_dir(cx: &Core, root: &Path, kind: &str) -> PathBuf {
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled.
-pub fn export_bundle(
-    cx: &Core,
-    root_id: &str,
-    main_rel: &Utf8UnixPath,
-    dest: &BundleDest,
-    cancel: &CancelToken,
-) -> Result<BundleExported, String> {
-    export_with(cx, root_id, main_rel, dest, cancel, true)
-}
-
-/// [`export_bundle`], with the PDF link the paper asks for only when
+/// cancelled. The page has the PDF link the paper asks for only when
 /// `offers_pdf`. A single file without the link carries no PDF.
 fn export_with(
-    cx: &Core,
-    root_id: &str,
+    p: &Project,
+    engine: &EngineCfg,
     main_rel: &Utf8UnixPath,
     dest: &BundleDest,
     cancel: &CancelToken,
     offers_pdf: bool,
 ) -> Result<BundleExported, String> {
-    let p = &cx.project(root_id)?;
     let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
@@ -939,12 +929,12 @@ fn export_with(
     let (compiled, pdf_bytes) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
-        let compiled = crate::widgets::read(cx, root_id, main_rel)?;
+        let compiled = crate::widgets::read(p, main_rel)?;
         let pdf_bytes =
             std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
-    let (mut list, theme) = (compiled.list(), &compiled.theme);
+    let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
 
@@ -973,7 +963,7 @@ fn export_with(
         .unwrap_or(&o.main_file)
         .to_string();
 
-    for w in &mut list.widgets {
+    for w in &mut widgets {
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
@@ -988,7 +978,13 @@ fn export_with(
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| format!("{main_rel} has no folder"))?;
-    let conversion = reflow::convert::article(cx, &main_canon, &scratch.0.join("convert"), cancel);
+    let conversion = reflow::convert::article(
+        p.dirs(),
+        engine,
+        &main_canon,
+        &scratch.0.join("convert"),
+        cancel,
+    );
     let converted = conversion.html.map_err(|e| {
         format!("{main_rel} could not be converted to HTML, so the bundle has no article: {e}")
     })?;
@@ -1000,7 +996,7 @@ fn export_with(
     } else {
         PdfLink::Off
     };
-    let mount_units = mounts(&list.widgets);
+    let mount_units = mounts(&widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
         main_dir: &main_dir,
@@ -1097,66 +1093,9 @@ fn export_with(
         profile,
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
-        widgets: u32::try_from(list.widgets.len()).unwrap_or(u32::MAX),
+        widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     })
-}
-
-/// The bus event for one export call, shared by the adapters that log it.
-pub fn event(
-    main_rel: &Utf8UnixPath,
-    profile: BundleProfile,
-    r: &Result<BundleExported, String>,
-    actor: maleficium_events::Actor,
-) -> maleficium_events::BusEvent {
-    use maleficium_events::{AppEvent, BusEvent, EventKind, EventScope};
-    let (kind, message, event) = match r {
-        Ok(b) => (
-            if b.warnings.is_empty() {
-                EventKind::Success
-            } else {
-                EventKind::Warn
-            },
-            format!(
-                "exported a {} bundle of {main_rel} to {}",
-                profile_name(profile),
-                b.path
-            ),
-            AppEvent::BundleExported {
-                main: main_rel.to_owned(),
-                profile,
-                path: b.path.clone(),
-                bytes: b.bytes,
-                widgets: b.widgets,
-                // An event's count: saturates.
-                warnings: u32::try_from(b.warnings.len()).unwrap_or(u32::MAX),
-            },
-        ),
-        Err(e) => (
-            EventKind::Error,
-            format!("bundle export of {main_rel} refused"),
-            AppEvent::BundleFailed {
-                main: main_rel.to_owned(),
-                profile,
-                error: e.chars().take(300).collect(),
-            },
-        ),
-    };
-    BusEvent {
-        at: mfw_project::now_ms(),
-        scope: EventScope::App,
-        kind,
-        actor,
-        message,
-        event,
-    }
-}
-
-fn profile_name(p: BundleProfile) -> &'static str {
-    match p {
-        BundleProfile::Folder => "folder",
-        BundleProfile::SingleFile => "single-file",
-    }
 }
 
 #[cfg(test)]

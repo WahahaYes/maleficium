@@ -2,8 +2,7 @@
 //! `maleficium-interactive.sty` leaves in the outdir (each widget, the
 //! theme, the reader flags and head), parsed once.
 
-use crate::Core;
-use mfw_project::outputs;
+use mfw_project::{Project, outputs};
 use typed_path::{Utf8UnixPath, Utf8UnixPathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -77,13 +76,6 @@ pub enum PosterLoss {
 pub struct WidgetAt {
     pub file: Option<Utf8UnixPathBuf>,
     pub line: u32,
-}
-
-/// Every widget of one compiled main file, in document order. Empty only
-/// when the document declares none.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WidgetList {
-    pub widgets: Vec<Widget>,
 }
 
 fn opt(s: &str) -> Option<String> {
@@ -464,17 +456,10 @@ impl Paper {
             graphics_paths,
         })
     }
-
-    /// The widgets as a list.
-    pub fn list(&self) -> WidgetList {
-        WidgetList {
-            widgets: self.widgets.clone(),
-        }
-    }
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
-pub(crate) fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
+pub fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
     o.outdir.join(format!(
         "{}.mfw",
         o.main_file.strip_suffix(".tex").unwrap_or(&o.main_file)
@@ -483,7 +468,7 @@ pub(crate) fn sidecar_file(o: &outputs::MainOutputs) -> std::path::PathBuf {
 
 /// The paper as the sidecar in `o` records it; an empty one without a
 /// sidecar.
-pub(crate) fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
+pub fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
     match std::fs::read_to_string(sidecar_file(o)) {
         Ok(text) => Paper::parse(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
@@ -491,17 +476,12 @@ pub(crate) fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
     }
 }
 
-/// The widgets of `main_rel`'s last compile (see [`read`]).
-pub fn widgets(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
-    read(cx, root_id, main_rel).map(|p| p.list())
-}
-
 /// The paper of `main_rel`'s last compile, its widget folders named from the
 /// project root. Fails when the document was never compiled and when the
 /// sidecar is unreadable or malformed. A compile of a document without the
 /// package leaves no sidecar: an empty paper.
-pub fn read(cx: &Core, root_id: &str, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
-    let o = outputs::outputs_of(&cx.project(root_id)?, main_rel)?;
+pub fn read(p: &Project, main_rel: &Utf8UnixPath) -> Result<Paper, String> {
+    let o = outputs::outputs_of(p, main_rel)?;
     if !o.outdir.join(&o.pdf_name).is_file() {
         return Err(outputs::no_pdf(main_rel));
     }
