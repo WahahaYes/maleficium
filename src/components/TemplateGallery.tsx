@@ -7,7 +7,6 @@ import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
-import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
@@ -23,6 +22,7 @@ import {
   listTemplates,
   type TemplateInfo,
 } from '../lib/templates';
+import { FormDialog } from './SimpleDialogs';
 
 export default function TemplateGallery({
   open,
@@ -112,7 +112,14 @@ export default function TemplateGallery({
 
   if (!open) return null;
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth aria-label="New project from template">
+    <FormDialog
+      open
+      onClose={onClose}
+      maxWidth="md"
+      fullWidth
+      aria-label="New project from template"
+      onSubmit={() => void create()}
+    >
       <DialogTitle>New Project from Template</DialogTitle>
       <DialogContent dividers>
         {galleryGroups(templates).map((g) => (
@@ -183,14 +190,10 @@ export default function TemplateGallery({
           sx={{ flex: '1 1 160px' }}
         />
         <Button onClick={onClose}>Cancel</Button>
-        <Button
-          variant="contained"
-          disabled={!picked || !location || busy}
-          onClick={() => void create()}
-        >
+        <Button type="submit" variant="contained" disabled={!picked || !location || busy}>
           Create
         </Button>
       </DialogActions>
-    </Dialog>
+    </FormDialog>
   );
 }

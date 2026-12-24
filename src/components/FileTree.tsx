@@ -27,6 +27,7 @@ import DescriptionIcon from '@mui/icons-material/Description';
 import FolderIcon from '@mui/icons-material/Folder';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { TreeEntry } from '../lib/files';
+import { FieldDialog } from './SimpleDialogs';
 
 export interface FileTreeProps {
   tree: TreeEntry[];
@@ -83,7 +84,7 @@ function FileNode({
   const [loading, setLoading] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
 
   if (node.type === 'file') {
     const isMain = mainFile != null && node.path === mainFile;
@@ -120,7 +121,7 @@ function FileNode({
             <MenuItem
               onClick={() => {
                 setMenu(null);
-                setNameDraft(node.name);
+                setNaming(true);
               }}
             >
               Rename
@@ -157,30 +158,15 @@ function FileNode({
             </MenuItem>
           ) : null}
         </Menu>
-        <Dialog open={nameDraft != null} onClose={() => setNameDraft(null)} maxWidth="xs" fullWidth>
-          <DialogTitle>Rename {node.name}</DialogTitle>
-          <DialogContent>
-            <TextField
-              autoFocus
-              fullWidth
-              size="small"
-              value={nameDraft ?? ''}
-              onChange={(e) => setNameDraft(e.target.value)}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setNameDraft(null)}>Cancel</Button>
-            <Button
-              variant="contained"
-              onClick={() => {
-                if (nameDraft?.trim()) onRename?.(node.path, nameDraft.trim());
-                setNameDraft(null);
-              }}
-            >
-              Rename
-            </Button>
-          </DialogActions>
-        </Dialog>
+        <FieldDialog
+          open={naming}
+          title={`Rename ${node.name}`}
+          label="New file name"
+          initial={() => node.name}
+          action="Rename"
+          onClose={() => setNaming(false)}
+          onSubmit={(name) => onRename?.(node.path, name)}
+        />
         <Dialog open={confirmDelete} onClose={() => setConfirmDelete(false)} maxWidth="xs">
           <DialogTitle>Delete {node.name}?</DialogTitle>
           <DialogContent>
@@ -228,9 +214,6 @@ function FileNode({
       <ListItemButton
         data-path={node.path}
         onClick={() => void toggle()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') void toggle();
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY });
@@ -279,43 +262,23 @@ function FileNode({
           <MenuItem
             onClick={() => {
               setMenu(null);
-              setNameDraft('');
+              setNaming(true);
             }}
           >
             New file here
           </MenuItem>
         ) : null}
       </Menu>
-      <Dialog
-        open={nameDraft != null && node.type === 'dir'}
-        onClose={() => setNameDraft(null)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>New file in {node.name}</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            size="small"
-            placeholder="name.tex"
-            value={nameDraft ?? ''}
-            onChange={(e) => setNameDraft(e.target.value)}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setNameDraft(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={() => {
-              if (nameDraft?.trim()) onCreate?.(node.path, nameDraft.trim());
-              setNameDraft(null);
-            }}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <FieldDialog
+        open={naming}
+        title={`New file in ${node.name}`}
+        label="File name"
+        placeholder="name.tex"
+        initial={() => ''}
+        action="Create"
+        onClose={() => setNaming(false)}
+        onSubmit={(name) => onCreate?.(node.path, name)}
+      />
     </>
   );
 }
@@ -344,7 +307,7 @@ export default function FileTree({
   const [limit, setLimit] = useState(ROW_PAGE);
   const [focusIdx, setFocusIdx] = useState(0);
   const [query, setQuery] = useState('');
-  const [rootDraft, setRootDraft] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
   const rootCreate = onCreate && rootDir ? rootDir : null;
 
   const topLevel = useMemo(() => tree.slice(0, limit), [tree, limit]);
@@ -380,7 +343,8 @@ export default function FileTree({
   return (
     <Box
       onKeyDown={(e) => {
-        if (navPaths.length === 0) return;
+        // A row's menu and dialogs send their keys here too, from outside the tree's element.
+        if (navPaths.length === 0 || !e.currentTarget.contains(e.target as Node)) return;
         if (e.key === 'ArrowDown') {
           e.preventDefault();
           const n = Math.min(focusIdx + 1, navPaths.length - 1);
@@ -391,8 +355,6 @@ export default function FileTree({
           const n = Math.max(focusIdx - 1, 0);
           setFocusIdx(n);
           document.querySelector<HTMLElement>(`[data-path="${CSS.escape(navPaths[n])}"]`)?.focus();
-        } else if (e.key === 'Enter' && navPaths[focusIdx]) {
-          onSelect(navPaths[focusIdx]);
         }
       }}
     >
@@ -405,12 +367,17 @@ export default function FileTree({
           aria-label="Filter files"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !query.trim() || navPaths.length === 0) return;
+            e.preventDefault();
+            onSelect(navPaths[0]);
+          }}
         />
         {rootCreate ? (
           <Button
             size="small"
             aria-label="New file in project root"
-            onClick={() => setRootDraft('')}
+            onClick={() => setNaming(true)}
             sx={{ minWidth: 0, px: 1 }}
           >
             <AddIcon fontSize="small" />
@@ -437,36 +404,18 @@ export default function FileTree({
           />
         ))}
       </List>
-      <Dialog
-        open={rootDraft != null && !!rootCreate}
-        onClose={() => setRootDraft(null)}
-        maxWidth="xs"
-        fullWidth
-      >
-        <DialogTitle>New file in project</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            size="small"
-            placeholder="name.tex"
-            value={rootDraft ?? ''}
-            onChange={(e) => setRootDraft(e.target.value)}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRootDraft(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={() => {
-              if (rootDraft?.trim() && rootCreate) onCreate?.(rootCreate, rootDraft.trim());
-              setRootDraft(null);
-            }}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {rootCreate ? (
+        <FieldDialog
+          open={naming}
+          title="New file in project"
+          label="File name"
+          placeholder="name.tex"
+          initial={() => ''}
+          action="Create"
+          onClose={() => setNaming(false)}
+          onSubmit={(name) => onCreate?.(rootCreate, name)}
+        />
+      ) : null}
       {tree.length > limit ? (
         <Button size="small" onClick={() => setLimit((l) => l + ROW_PAGE)}>
           Show more ({Math.min(limit, tree.length)}/{tree.length})
