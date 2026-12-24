@@ -560,9 +560,11 @@ mod tests {
             s.heard.lock().unwrap().clone()
         };
         let dropped = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        // Of different lengths: two writes in one tick of the file clock look
+        // alike to the walk otherwise.
         for (notice, text) in [
             (Ok(dropped), "not reported"),
-            (Err(notify::Error::generic("lost")), "nor this one"),
+            (Err(notify::Error::generic("lost")), "nor this"),
         ] {
             std::fs::write(dir.join("a.tex"), text).unwrap();
             assert_eq!(batch(vec![notice]), [(None, String::new())]);
