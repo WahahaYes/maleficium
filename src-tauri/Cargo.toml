@@ -23,7 +23,6 @@ tauri-plugin-fs = { version = "2.8.0" }
 tauri-plugin-dialog = "2.9.0"
 serde = { version = "1.0.229", features = ["derive"] }
 anyhow = "1.0.104"
-typed-path = { version = "0.13.0", features = ["serde"] }
 mfw-service = { path = "../crates/mfw-service" }
 mfw-cli = { path = "../crates/mfw-cli" }
 mfw-papers = { path = "../crates/mfw-papers" }
