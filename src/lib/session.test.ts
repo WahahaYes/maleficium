@@ -53,6 +53,10 @@ it('keeps each changed file, as it last changed, until the window has looked', (
     ['b.tex', 'modify'],
   ]);
   expect(after(...heard, { event: 'changesSeen', root }).get(root)!.changed.size).toBe(0);
+  // One that names no file means any may have changed.
+  const missed: SessionEvent = { event: 'filesChanged', root, changes: [], origin: 'external' };
+  expect(after(missed, ...heard).get(root)!.missed).toBe(true);
+  expect(after(missed, { event: 'changesSeen', root }).get(root)!.missed).toBe(false);
 });
 
 it('holds the projects with their main file and job', () => {

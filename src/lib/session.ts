@@ -11,6 +11,8 @@ export interface SessionProject {
   job: { id: string; kind: JobKind; main: string; running: boolean } | null;
   /** Files changed on disk that the window has not looked at, each with its latest change. */
   changed: ReadonlyMap<string, WatchChange>;
+  /** Changes were missed: any file may have changed since the window last looked. */
+  missed: boolean;
 }
 
 /** The session's projects by root id. */
@@ -19,7 +21,12 @@ export type SessionState = ReadonlyMap<string, SessionProject>;
 /** The window looked at a project's changed files. */
 type ChangesSeen = { event: 'changesSeen'; root: string };
 
-const HEARD_NOTHING: SessionProject = { main: null, job: null, changed: new Map() };
+const HEARD_NOTHING: SessionProject = {
+  main: null,
+  job: null,
+  changed: new Map(),
+  missed: false,
+};
 
 export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): SessionState {
   const project = s.get(e.root) ?? HEARD_NOTHING;
@@ -45,9 +52,9 @@ export function reduceSession(s: SessionState, e: SessionEvent | ChangesSeen): S
     case 'filesChanged': {
       const changed = new Map(project.changed);
       for (const c of e.changes) changed.set(c.rel, c.change);
-      return becomes({ changed });
+      return becomes({ changed, missed: project.missed || e.changes.length === 0 });
     }
     case 'changesSeen':
-      return becomes({ changed: HEARD_NOTHING.changed });
+      return becomes({ changed: HEARD_NOTHING.changed, missed: false });
   }
 }

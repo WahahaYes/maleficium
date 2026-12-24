@@ -15,14 +15,13 @@ import {
   pruneRecentProjects,
   touchRecentProject,
 } from '../lib/recentProjects';
-import { fs } from '../lib/fs-provider';
 import type { FileHistory } from '../lib/file-history';
 import type { SessionRoot } from '../lib/preview-bus';
 import { welcomeProject } from '../lib/templates';
 import { setMainFile } from '../lib/mainFile.tauri';
 import { joinPath } from '../lib/paths';
 import { workspace } from '../lib/workspace';
-import { changesSeen, useSession } from './useSession';
+import { changesSeen, hearsSession, useSession } from './useSession';
 import { useWorkspace } from './useWorkspace';
 
 export interface UseProjectTreeDeps {
@@ -86,15 +85,19 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
   );
 
   // What others changed on disk (the window's own writes are left out): the
-  // tree refreshes, open buffers re-check their files, and a delete of the
-  // open file is said.
+  // tree refreshes, open buffers re-check their files (all of them when
+  // changes were missed), and a delete of the open file is said.
   const changed = useSession((s) => (projectId ? s.get(projectId)?.changed : undefined));
+  const missed = useSession((s) => (projectId ? s.get(projectId)?.missed : undefined));
   useEffect(() => {
-    if (!root || !projectId || !changed?.size) return;
+    if (!root || !projectId || !(changed?.size || missed)) return;
     changesSeen(projectId);
-    const batch = [...changed].map(([rel, change]) => ({ path: joinPath(root, rel), change }));
+    const batch = [...(changed ?? [])].map(([rel, change]) => ({
+      path: joinPath(root, rel),
+      change,
+    }));
     void reloadTree(root);
-    void checkExternal(batch.filter((c) => c.change !== 'delete').map((c) => c.path));
+    void checkExternal(missed ? [...workspace.get().buffers.keys()] : batch.map((c) => c.path));
     for (const { path, change } of batch) {
       if (path === workspace.get().active?.path && change === 'delete') {
         workspace.setStatus('deleted on disk: ' + path);
@@ -114,7 +117,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
         event: { action: 'fs.external', change, path },
       });
     }
-  }, [root, projectId, changed, reloadTree, checkExternal]);
+  }, [root, projectId, changed, missed, reloadTree, checkExternal]);
 
   // Recents for File > Open Recent as state. Restored entries re-validate
   // via stat.
@@ -160,7 +163,7 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     }
     const canon = grant.path;
     const previous = workspace.get().project;
-    const watched = grant.watch?.state === 'watching';
+    const watched = grant.watch?.state === 'watching' && hearsSession();
     workspace.setProject({ root: canon, rootId: grant.rootId, watched });
     // The previous project closes once no unsaved text is on its way there:
     // one that landed later would open it again.
@@ -266,18 +269,10 @@ export function useProjectTree(deps: UseProjectTreeDeps) {
     void (async () => {
       const recents = getRecentProjects();
       const target = await launchTarget(recents, async (r) => {
-        // Grant first: the validation stat resolves through the service
-        // once the grant binds the root. Moved, deleted, or no
-        // longer grantable roots are stale.
+        // Moved, deleted, or no longer grantable roots are stale.
         const grant = await openProjectRoot(r);
-        if (!grant.ok || !grant.path || !grant.rootId) return null;
-        try {
-          return (await fs().stat(grant.path)) === null ? null : grant.path;
-        } catch {
-          return null;
-        } finally {
-          await closeProjectRoot(grant.rootId);
-        }
+        if (grant.rootId) await closeProjectRoot(grant.rootId);
+        return grant.path;
       });
       // A project the user opened while the recents were checked wins.
       if (workspace.get().project) return;

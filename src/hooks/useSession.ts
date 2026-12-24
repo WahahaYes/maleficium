@@ -33,6 +33,11 @@ export function useSession<T>(select: (s: SessionState) => T): T {
   return useSyncExternalStore(read, () => select(state));
 }
 
+/** Whether the session's events reach this window. */
+export function hearsSession() {
+  return listening;
+}
+
 /** The changed files of `root` were looked at. */
 export function changesSeen(root: string) {
   take({ event: 'changesSeen', root });
