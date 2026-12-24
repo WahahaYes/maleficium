@@ -1,10 +1,16 @@
 ; What Tauri's Windows installer does not clean up on its own.
 
-; 0.5.0 installed a separate agent server. Closing it first lets the delete
-; through; an agent may have it running.
-!macro NSIS_HOOK_PREINSTALL
+; 0.5.0 installed a separate agent server, and an agent may have it running.
+; This runs last and asks nothing: by now the installer may have uninstalled
+; 0.5.0, so stopping here would leave no version. What cannot be closed stays.
+!macro NSIS_HOOK_POSTINSTALL
   ${If} ${FileExists} "$INSTDIR\maleficium-mcp.exe"
-    !insertmacro CheckIfAppIsRunning "$INSTDIR\maleficium-mcp.exe" "${PRODUCTNAME}"
+    !insertmacro RestartManager_StartSession $RestartManagerSession
+    ${If} $RestartManagerSession != ""
+      !insertmacro RestartManager_RegisterFile $RestartManagerSession "$INSTDIR\maleficium-mcp.exe"
+      !insertmacro RestartManager_Shutdown $RestartManagerSession
+      !insertmacro RestartManager_EndSession $RestartManagerSession
+    ${EndIf}
     Delete "$INSTDIR\maleficium-mcp.exe"
   ${EndIf}
 !macroend
