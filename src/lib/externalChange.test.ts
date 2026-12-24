@@ -103,15 +103,14 @@ describe('saving through the service', () => {
     });
   });
 
-  it('carries the synced base for the conflict check and returns the outcome', async () => {
-    const outcome = await saveTex('/p/b.tex', 'mine', 'synced');
+  it('carries the synced base for the conflict check', async () => {
+    await saveTex('/p/b.tex', 'mine', 'synced');
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileSave',
         params: { rootId: 'proj1', rel: 'b.tex', text: 'mine', base: 'synced' },
       },
     });
-    expect(outcome).toMatchObject({ stored: true, rev: 'r1' });
   });
 
   it('surfaces a conflict refusal, and has the file looked at', async () => {

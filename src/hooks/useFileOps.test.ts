@@ -11,7 +11,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { useFileOps, type UseFileOpsDeps } from './useFileOps';
 import { setProviders, type DirEntry, type FsProvider } from '../lib/fs-provider';
 import { FileHistory } from '../lib/file-history';
-import { transport } from '../lib/event-transport';
 import { workspace } from '../lib/workspace';
 
 /** Flat in-memory filesystem: path → text. Directories are implicit. */
@@ -82,16 +81,11 @@ function harness(over: Partial<UseFileOpsDeps> = {}) {
   return { state, trash, ops: () => useFileOps(deps()) };
 }
 
-const data = (i: number) => transport().snapshot()[i].event as Record<string, unknown>;
-const actions = () =>
-  transport()
-    .snapshot()
-    .map((_, i) => data(i).action);
+const said = () => workspace.get().status;
 
 let files: Map<string, string>;
 
 beforeEach(() => {
-  transport().clear();
   files = new Map([
     ['/p/main.tex', 'main'],
     ['/p/fig.tex', 'fig body'],
@@ -109,6 +103,7 @@ describe('useFileOps delete → undo', () => {
     workspace.activate('/p/fig.tex', 'preview');
 
     await ops().handleDelete('/p/fig.tex');
+    expect(said()).toBe('deleted /p/fig.tex (Edit → Undo Delete restores it)');
 
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
@@ -134,8 +129,7 @@ describe('useFileOps delete → undo', () => {
     });
     expect(trash.size).toBe(0);
     expect(state.reloads).toBe(2);
-    expect(actions()).toEqual(['file.delete', 'file.undo-delete']);
-    expect(data(1).path).toBe('/p/fig.tex');
+    expect(said()).toBe('restored /p/fig.tex');
   });
 
   it('reports a failed delete and leaves the file and buffer alone', async () => {
@@ -148,13 +142,13 @@ describe('useFileOps delete → undo', () => {
 
     expect(trash.size).toBe(0);
     expect(workspace.get().buffers.has('/p/gone.tex')).toBe(true);
-    expect(actions()).toEqual(['file.delete-failed']);
+    expect(said()).toBe('delete failed: forbidden path (outside project): gone.tex');
   });
 
   it('reports undo with an empty trash as a failure', async () => {
     const { ops } = harness();
     await ops().handleUndo();
-    expect(actions()).toEqual(['file.undo-delete-failed']);
+    expect(said()).toBe('undo failed: nothing to undo');
   });
 });
 
@@ -166,7 +160,6 @@ describe('useFileOps create and rename', () => {
 
     expect(files.get('/p/intro.tex')).toBe('');
     expect(state.selected).toEqual(['/p/intro.tex']);
-    expect(actions()).toEqual(['file.create']);
   });
 
   it('renames the open file: disk, buffer key and active file all follow', async () => {
@@ -181,14 +174,13 @@ describe('useFileOps create and rename', () => {
     expect(workspace.get().buffers.get('/p/paper.tex')).toBe(buf);
     expect(workspace.get().buffers.has('/p/main.tex')).toBe(false);
     expect(workspace.get().active?.path).toBe('/p/paper.tex');
-    expect(actions()).toEqual(['file.rename']);
   });
 
   it('rejects an empty rename without touching disk', async () => {
     const { ops } = harness();
     await ops().handleRename('/p/fig.tex', '   ');
     expect(files.get('/p/fig.tex')).toBe('fig body');
-    expect(actions()).toEqual(['file.rename-failed']);
+    expect(said()).toMatch(/^rename failed: /);
   });
 });
 
@@ -202,8 +194,7 @@ describe('useFileOps clean', () => {
     expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'outputsClean', params: { rootId: 'p1', mainRel: 'main.tex' } },
     });
-    expect(actions()).toEqual(['compile.clean']);
-    expect(data(0)).toEqual({ action: 'compile.clean', target: 'main.tex', removed: 3 });
+    expect(said()).toBe('Cleaned main.tex (3 files)');
   });
 
   it('says so when there is nothing to clean', async () => {
@@ -212,7 +203,7 @@ describe('useFileOps clean', () => {
 
     await ops().handleClean();
 
-    expect(transport().snapshot()[0].message).toBe('Clean: already clean');
+    expect(said()).toBe('Clean: already clean');
   });
 
   it('refuses a target outside every root without calling the backend', async () => {
@@ -220,13 +211,13 @@ describe('useFileOps clean', () => {
     const { ops } = harness({ mainFile: '/elsewhere/main.tex' });
     await ops().handleClean();
     expect(invoke).not.toHaveBeenCalled();
-    expect(data(0).reason).toBe('no-project-file');
+    expect(said()).toBe('Clean: nothing to clean (no project file)');
   });
 
   it('reports a backend refusal', async () => {
     vi.mocked(invoke).mockRejectedValueOnce('forbidden path (outside project): main.tex');
     const { ops } = harness();
     await ops().handleClean();
-    expect(actions()).toEqual(['compile.clean-failed']);
+    expect(said()).toMatch(/^Clean failed: forbidden path/);
   });
 });

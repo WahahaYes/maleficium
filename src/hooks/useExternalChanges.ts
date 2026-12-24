@@ -7,7 +7,7 @@
 // until then. That the showing file is gone is said.
 
 import { useCallback, useEffect, useState } from 'react';
-import { emit, emitFailure } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { decideExternal, holdWrites, onSaveRefused, restamped } from '../lib/externalChange';
 import { loadTex } from '../lib/files';
 import { fs } from '../lib/fs-provider';
@@ -36,13 +36,6 @@ export function useExternalChanges() {
             .catch(() => undefined)) === null
         ) {
           workspace.setStatus('deleted on disk: ' + path);
-          emit({
-            scope: 'fs',
-            kind: 'warn',
-            actor: 'system',
-            message: 'deleted on disk: ' + path,
-            event: { action: 'fs.external-delete', path },
-          });
         }
         continue;
       }
@@ -54,23 +47,9 @@ export function useExternalChanges() {
         workspace.acknowledgeDisk(path, onDisk);
       } else if (action === 'reload') {
         workspace.reload(path, onDisk);
-        emit({
-          scope: 'fs',
-          kind: 'info',
-          actor: 'system',
-          message: `reloaded ${path} (changed on disk, no unsaved edits)`,
-          event: { action: 'file.reload', path, chars: onDisk.length },
-        });
       } else {
         holdWrites(path, true);
         setConflicts((c) => (c.includes(path) ? c : [...c, path]));
-        emit({
-          scope: 'fs',
-          kind: 'warn',
-          actor: 'system',
-          message: `changed on disk with unsaved edits: ${path}`,
-          event: { action: 'file.external-conflict', path },
-        });
       }
     }
   }, []);
@@ -114,29 +93,17 @@ export function useExternalChanges() {
       try {
         onDisk = await loadTex(path);
       } catch (e) {
-        emitFailure('fs', 'user', 'reload failed', e, { action: 'file.reload-failed', path });
+        workspace.setStatus('reload failed: ' + errorText(e, 120));
         return;
       }
       holdWrites(path, false);
       setConflicts((c) => c.filter((p) => p !== path));
       if (choice === 'reload') {
         workspace.reload(path, onDisk);
-        emit({
-          scope: 'fs',
-          kind: 'success',
-          actor: 'user',
-          message: 'reloaded ' + path,
-          event: { action: 'file.reload', path, chars: onDisk.length },
-        });
+        workspace.setStatus('reloaded ' + path);
       } else {
         workspace.acknowledgeDisk(path, onDisk);
-        emit({
-          scope: 'fs',
-          kind: 'info',
-          actor: 'user',
-          message: `kept your edits to ${path}; saving will replace the disk version`,
-          event: { action: 'file.keep-mine', path },
-        });
+        workspace.setStatus(`kept your edits to ${path}; saving will replace the disk version`);
       }
     },
     [conflicts],

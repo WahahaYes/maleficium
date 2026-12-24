@@ -5,9 +5,7 @@
 // the workspace store; closing one is its `drop`.
 
 import type { BufferState } from '../lib/buffers';
-import { errorText } from '../lib/errorText';
-import { emit } from '../lib/events';
-import { saveTex } from '../lib/files';
+import { saveFailure, saveTex } from '../lib/files';
 import { workspace } from '../lib/workspace';
 
 /** Save `path` when it has unsaved edits; false when the save failed. */
@@ -19,75 +17,29 @@ async function persist(path: string): Promise<boolean> {
     return true;
   } catch (e) {
     // Close never loses work: the file stays open and dirty.
-    emit({
-      scope: 'fs',
-      kind: 'error',
-      actor: 'user',
-      message: `save failed: ${path} (${errorText(e, 120)})`,
-      event: { action: 'file.save-failed', path, trigger: 'close', error: errorText(e) },
-    });
+    workspace.setStatus(saveFailure(path, e));
     return false;
   }
 }
 
 export function useBufferManager() {
-  async function handleCloseBuffer(path: string) {
-    if (!(await closeBufferQuiet(path))) return;
-    emit({
-      scope: 'fs',
-      kind: 'info',
-      actor: 'user',
-      message: 'closed ' + path,
-      event: { action: 'file.close', path },
-    });
-  }
-
-  // Close without emitting (batch callers emit once for the batch).
-  async function closeBufferQuiet(path: string): Promise<boolean> {
+  /** Close a file; false when it could not be saved (it stays open). */
+  async function handleCloseBuffer(path: string): Promise<boolean> {
     if (!(await persist(path))) return false;
     workspace.drop(path);
     return true;
   }
 
-  // Close-all / close-others (persist-then-evict per file; dirty-never-lost:
-  // a file that fails to persist stays open and aborts the batch).
-  async function handleCloseOthers(keep: string) {
-    const paths = [...workspace.get().buffers.keys()].filter((k) => k !== keep);
-    let n = 0;
-    for (const p of paths) {
-      if (await closeBufferQuiet(p)) n++;
-      else break;
-    }
-    emit({
-      scope: 'fs',
-      kind: 'info',
-      actor: 'user',
-      message: `closed ${n} other file${n === 1 ? '' : 's'}`,
-      event: { action: 'file.close-many', count: n, kept: workspace.get().active?.path },
-    });
-  }
-
-  /** Close every open file; false when one could not be saved (it stays open). */
-  async function handleCloseAll(): Promise<boolean> {
-    const paths = [...workspace.get().buffers.keys()];
-    let n = 0;
-    for (const p of paths) {
-      if (await closeBufferQuiet(p)) n++;
-      else break;
-    }
-    emit({
-      scope: 'fs',
-      kind: 'info',
-      actor: 'user',
-      message: `closed ${n} file${n === 1 ? '' : 's'}`,
-      event: { action: 'file.close-many', count: n },
-    });
-    return n === paths.length;
+  /** Close files up to the first that could not be saved; false when there is one. */
+  async function closeMany(paths: string[]): Promise<boolean> {
+    for (const p of paths) if (!(await handleCloseBuffer(p))) return false;
+    return true;
   }
 
   return {
     handleCloseBuffer,
-    handleCloseOthers,
-    handleCloseAll,
+    handleCloseOthers: (keep: string) =>
+      closeMany([...workspace.get().buffers.keys()].filter((k) => k !== keep)),
+    handleCloseAll: () => closeMany([...workspace.get().buffers.keys()]),
   };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import CompileButton from './components/CompileButton';
 import MenuBar from './components/MenuBar';
@@ -26,8 +26,6 @@ import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { requestZoom, sourceFor } from './lib/preview-bus';
 import { errorText } from './lib/errorText';
-import { emit } from './lib/events';
-import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';
 import { buildMenus, runCommand, type MenuContext } from './lib/commands';
@@ -98,12 +96,6 @@ export default function App({
 
   const syncOverlays = useBufferSync(projectId, buffers, relInProject);
 
-  // The bus is recorded to an app-local JSONL file for the length of the run.
-  useEffect(() => {
-    const log = startEventLog();
-    return () => log.stop();
-  }, []);
-
   const { mainFile, mainSource, mainCandidates, clearMain, resolveMain, chooseMain } =
     useMainFile();
   const mainDoc = useMemo(
@@ -114,7 +106,7 @@ export default function App({
     [mainFile, root, projectId],
   );
   const handleSelect = useFileSelection({
-    noteSavedRevision: history.noteSavedRevision,
+    refreshRevisionCount: history.refreshRevisionCount,
     resolveMain,
   });
   // Tree-driven main association (double-click / context menu on a .tex row).
@@ -134,13 +126,7 @@ export default function App({
     try {
       return await listDir1Level(dir);
     } catch (e) {
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: 'could not list ' + dir,
-        event: { action: 'tree.load-failed', dir, error: errorText(e) },
-      });
+      workspace.setStatus(`could not list ${dir}: ${errorText(e, 120)}`);
       return [];
     }
   }
@@ -166,7 +152,10 @@ export default function App({
     precheckPopup,
     setPrecheckPopup,
   } = useCompile({ mainFile, setLogCollapsed });
-  const save = useSaveFile({ noteSavedRevision: history.noteSavedRevision, compileAfterSave });
+  const save = useSaveFile({
+    refreshRevisionCount: history.refreshRevisionCount,
+    compileAfterSave,
+  });
   const previewDoc = usePreviewDoc(projectId, built, mainDoc);
   const pdfUrl = previewDoc?.pdfUrl ?? null;
   const { reloadTree, openRoot, open, openWelcome, recentProjects, setRecentProjects } =
@@ -218,24 +207,6 @@ export default function App({
     viewportRef,
   });
   const outline = useOutline(tex, fileName);
-
-  const handleTexChange = useCallback((v: string) => {
-    const t0 = performance.now();
-    workspace.edit(v);
-    // Keystroke-to-paint probe emission.
-    requestAnimationFrame(() => {
-      const dt = Math.round(performance.now() - t0);
-      if (v.length > 1_000_000) {
-        emit({
-          scope: 'app',
-          kind: 'info',
-          actor: 'system',
-          message: `editor render ${(v.length / 1_048_576).toFixed(1)}MB file in ${dt}ms`,
-          event: { action: 'editor.render', bytes: v.length, ms: dt },
-        });
-      }
-    });
-  }, []);
 
   // ---- Command registry binding ----
   // Menus, icon buttons, and chords invoke these actions. Rename uses the
@@ -449,7 +420,7 @@ export default function App({
             previewFile={previewFile}
             viewport={{
               value: tex,
-              onChange: handleTexChange,
+              onChange: workspace.edit,
               onSave: save,
               line: currentLine,
               flashKey: synctexFlash,

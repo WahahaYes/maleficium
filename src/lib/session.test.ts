@@ -32,16 +32,13 @@ it.each([
   expect(decided).toEqual([action]);
 });
 
-it('keeps each changed file, as it last changed, until the window has looked', () => {
+it('keeps each changed file until the window has looked', () => {
   const heard = [
     changed('a.tex', 'delete'),
     changed('b.tex', 'modify'),
     changed('a.tex', 'create'),
   ];
-  expect([...after(...heard).get(root)!.changed]).toEqual([
-    ['a.tex', 'create'],
-    ['b.tex', 'modify'],
-  ]);
+  expect([...after(...heard).get(root)!.changed]).toEqual(['a.tex', 'b.tex']);
   expect(after(...heard, { event: 'changesSeen', root }).get(root)!.changed.size).toBe(0);
   // One that names no file means any may have changed.
   const missed: SessionEvent = { event: 'filesChanged', root, changes: [], origin: 'external' };

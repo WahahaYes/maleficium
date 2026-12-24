@@ -1,19 +1,16 @@
 import { useCallback, useEffect } from 'react';
-import { errorText } from '../lib/errorText';
-import { emit } from '../lib/events';
 import { changesDisk } from '../lib/buffers';
-import { saveTex } from '../lib/files';
-import type { RecordOutcome } from '../lib/history';
+import { saveFailure, saveTex } from '../lib/files';
 import { activeText, workspace } from '../lib/workspace';
 import { useWorkspace } from './useWorkspace';
 
 // Saving the open file: Ctrl+S, and the autosave that follows an edit.
 // Returns the manual save.
 export function useSaveFile({
-  noteSavedRevision,
+  refreshRevisionCount,
   compileAfterSave,
 }: {
-  noteSavedRevision: (path: string, outcome: RecordOutcome) => Promise<void>;
+  refreshRevisionCount: (path: string) => Promise<void>;
   /** Told of each save that changed the file: one that wrote what was on disk has nothing to build. */
   compileAfterSave: (path: string) => void;
 }) {
@@ -28,13 +25,6 @@ export function useSaveFile({
     const tex = activeText(workspace.get());
     if (active.kind === 'large') {
       workspace.setStatus('save blocked: large placeholder file is not loaded');
-      emit({
-        scope: 'fs',
-        kind: 'warn',
-        actor: 'user',
-        message: 'save blocked for large placeholder ' + fileName,
-        event: { action: 'file.save-blocked', path: fileName, reason: 'large-placeholder' },
-      });
       return;
     }
     // A preview holds no text to save.
@@ -42,29 +32,17 @@ export function useSaveFile({
     try {
       const cur = buffers.get(fileName);
       const text = cur?.value ?? tex;
-      const outcome = await saveTex(fileName, text, cur?.disk);
+      await saveTex(fileName, text, cur?.disk);
       workspace.markSaved(fileName);
-      await noteSavedRevision(fileName, outcome);
+      await refreshRevisionCount(fileName);
       workspace.setStatus('saved ' + fileName);
       if (changesDisk(cur, text)) compileAfterSave(fileName);
     } catch (e) {
       // Refused (held for a conflict, or the file changed on disk) or failed:
       // the buffer stays dirty, and the user is told instead of nothing happening.
-      workspace.setStatus('save failed: ' + fileName);
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: `save failed: ${fileName} (${errorText(e, 120)})`,
-        event: {
-          action: 'file.save-failed',
-          path: fileName,
-          trigger: 'manual',
-          error: errorText(e),
-        },
-      });
+      workspace.setStatus(saveFailure(fileName, e));
     }
-  }, [noteSavedRevision, compileAfterSave]);
+  }, [refreshRevisionCount, compileAfterSave]);
 
   useEffect(() => {
     if (!fileName) return;
@@ -72,31 +50,20 @@ export function useSaveFile({
       const cur = workspace.get().buffers.get(fileName);
       if (cur?.dirty) {
         saveTex(fileName, cur.value, cur.disk)
-          .then(async (outcome) => {
+          .then(async () => {
             workspace.markSaved(fileName);
-            await noteSavedRevision(fileName, outcome);
+            await refreshRevisionCount(fileName);
             if (changesDisk(cur, cur.value)) compileAfterSave(fileName);
             workspace.setStatus('autosaved ' + new Date().toTimeString().slice(0, 8));
           })
           .catch((e) => {
             // The dirty flag stays, so the next edit retries.
-            emit({
-              scope: 'fs',
-              kind: 'error',
-              actor: 'system',
-              message: `save failed: ${fileName} (${errorText(e, 120)})`,
-              event: {
-                action: 'file.save-failed',
-                path: fileName,
-                trigger: 'auto',
-                error: errorText(e),
-              },
-            });
+            workspace.setStatus(saveFailure(fileName, e));
           });
       }
     }, 1200);
     return () => clearTimeout(t);
-  }, [tex, fileName, buffers, noteSavedRevision, compileAfterSave]);
+  }, [tex, fileName, buffers, refreshRevisionCount, compileAfterSave]);
 
   return save;
 }

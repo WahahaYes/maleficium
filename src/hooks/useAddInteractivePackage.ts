@@ -4,10 +4,11 @@
 
 import { useCallback } from 'react';
 import { addInteractivePackage, INTERACTIVE_PACKAGE } from '../lib/compile';
-import { emit, emitFailure } from '../lib/events';
-import { dirName, joinPath } from '../lib/paths';
+import { errorText } from '../lib/errorText';
 import { relInProject, workspace } from '../lib/workspace';
 import { useLatest } from './useLatest';
+
+const couldNot = `could not add ${INTERACTIVE_PACKAGE}`;
 
 export function useAddInteractivePackage(deps: {
   compile: () => Promise<void>;
@@ -19,34 +20,13 @@ export function useAddInteractivePackage(deps: {
       const { project } = workspace.get();
       const mainRel = relInProject(workspace.get(), target);
       if (!project || mainRel == null) {
-        emitFailure(
-          'fs',
-          'user',
-          `could not add ${INTERACTIVE_PACKAGE}`,
-          `${target} is not in the open project`,
-          { action: 'file.create-failed', dir: dirName(target), name: INTERACTIVE_PACKAGE },
-          'warn',
-        );
+        workspace.setStatus(`${couldNot}: ${target} is not in the open project`);
         return;
       }
       try {
-        const rel = await addInteractivePackage(project.rootId, mainRel);
-        emit({
-          scope: 'fs',
-          kind: 'success',
-          actor: 'user',
-          message: `added ${rel}`,
-          event: { action: 'file.create', path: joinPath(project.root, rel) },
-        });
+        await addInteractivePackage(project.rootId, mainRel);
       } catch (e) {
-        emitFailure(
-          'fs',
-          'user',
-          `could not add ${INTERACTIVE_PACKAGE}`,
-          e,
-          { action: 'file.create-failed', dir: dirName(target), name: INTERACTIVE_PACKAGE },
-          'warn',
-        );
+        workspace.setStatus(`${couldNot}: ${errorText(e, 120)}`);
         return;
       }
       await latest.current.reloadTree(project.root);

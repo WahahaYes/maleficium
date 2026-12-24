@@ -7,7 +7,7 @@
 // and none is on its way to a project that is no longer open.
 
 import { useCallback, useEffect, useRef } from 'react';
-import { emitFailure } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { overlayDelta, projectIndex } from '../lib/project-index';
 import type { BufferState } from '../lib/buffers';
 import { workspace } from '../lib/workspace';
@@ -46,14 +46,7 @@ export function useBufferSync(
         projectIndex()
           .bufferSync(projectId, rel, text)
           .catch((e: unknown) =>
-            emitFailure(
-              'fs',
-              'system',
-              'project index not updated',
-              e,
-              { action: 'index.failed', root: projectId },
-              'warn',
-            ),
+            workspace.setStatus('project index not updated: ' + errorText(e, 120)),
           );
       // One after the other, so an older text never lands last.
       pending.current = pending.current.then(() => Promise.all(delta.map(send)));

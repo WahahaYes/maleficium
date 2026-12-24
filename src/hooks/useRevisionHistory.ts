@@ -6,9 +6,8 @@
 // the list is always the way back.
 
 import { useCallback, useEffect, useState } from 'react';
-import { emit, emitFailure } from '../lib/events';
-import { revisionRecordData, revisionRestoreData } from '../lib/eventlog';
-import { historyStore, type RecordOutcome } from '../lib/history';
+import { errorText } from '../lib/errorText';
+import { historyStore } from '../lib/history';
 import {
   buildRevisionRows,
   historyAvailability,
@@ -37,36 +36,17 @@ export function useRevisionHistory() {
   const [historyNotice, setHistoryNotice] = useState<string | null>(null);
   const [restoringRev, setRestoringRev] = useState<string | null>(null);
   const history = historyStore();
+  /** Count the kept revisions of `path` again, as after a save of it. */
   const refreshRevisionCount = useCallback(
-    async (path: string): Promise<number> => {
+    async (path: string): Promise<void> => {
       const rel = relInProject(path);
       if (!projectId || !rel) {
         setRevisionCount(0);
-        return 0;
+        return;
       }
-      const n = (await history.list(projectId, rel)).revisions.length;
-      setRevisionCount(n);
-      return n;
+      setRevisionCount((await history.list(projectId, rel)).revisions.length);
     },
     [history, projectId],
-  );
-  /** Note a service-recorded save: refresh the count and log the revision event. */
-  const noteSavedRevision = useCallback(
-    async (path: string, outcome: RecordOutcome) => {
-      const rel = relInProject(path);
-      const revisions = await refreshRevisionCount(path);
-      if (!rel) return;
-      emit({
-        scope: 'fs',
-        kind: 'info',
-        actor: 'system',
-        message: outcome.stored
-          ? `revision ${outcome.rev} of ${rel} (${revisions} kept)`
-          : `no revision for ${rel} (${outcome.reason})`,
-        event: revisionRecordData(rel, outcome, revisions),
-      });
-    },
-    [refreshRevisionCount],
   );
   // The counter follows the active file; a file outside the project reads 0.
   const activeRel = root && fileName ? relUnder(root, fileName) : null;
@@ -116,27 +96,12 @@ export function useRevisionHistory() {
         try {
           bytes = await history.restoreRevision(projectId, rel, rev);
         } catch (e) {
-          const failed = emitFailure(
-            'fs',
-            'user',
-            `${rel} not restored`,
-            e,
-            { action: 'revision.restore-unavailable', rel, rev },
-            'warn',
-          );
-          workspace.setStatus(failed.message);
+          workspace.setStatus(`${rel} not restored: ${errorText(e, 120)}`);
           return;
         }
         const text = new TextDecoder().decode(bytes);
         workspace.reload(fileName, text);
         workspace.setStatus('restored ' + rel);
-        emit({
-          scope: 'fs',
-          kind: 'success',
-          actor: 'user',
-          message: 'restored ' + rel,
-          event: revisionRestoreData(rel, rev, text.length),
-        });
       } finally {
         setRestoringRev(null);
       }
@@ -156,7 +121,6 @@ export function useRevisionHistory() {
     setHistoryNotice,
     restoringRev,
     refreshRevisionCount,
-    noteSavedRevision,
     openHistory,
     restoreRevision,
   };

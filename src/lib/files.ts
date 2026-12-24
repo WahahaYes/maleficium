@@ -1,9 +1,9 @@
 import { dialog, fs, lookupProjectRoot } from './fs-provider';
 import { baseName, dirName, joinPath, safeName } from './paths';
 import { TEXT_EXTENSIONS } from './generated/structure';
+import { errorText } from './errorText';
 import { saveRefused, writesHeld } from './externalChange';
 import { request } from './service.tauri';
-import type { RecordOutcome } from './history';
 
 export type TreeEntry = {
   name: string;
@@ -163,19 +163,14 @@ export async function loadTex(path: string): Promise<string> {
  * history revision in one call. `expected` is what the buffer last synced
  * from disk; refused when the disk holds something else the caller has not
  * seen, and without it the save only creates a file. A refused file is looked
- * at again, so its conflict reaches the user. Returns the revision
- * outcome for the caller's event log. Paths outside any open project are
- * refused.
+ * at again, so its conflict reaches the user. Paths outside any open project
+ * are refused.
  */
-export async function saveTex(
-  path: string,
-  content: string,
-  expected?: string,
-): Promise<RecordOutcome> {
+export async function saveTex(path: string, content: string, expected?: string): Promise<void> {
   if (writesHeld(path)) throw new Error('changed on disk: reload or keep your edits first');
   const proj = lookupProjectRoot(path);
   if (!proj) throw new Error('outside any open project: ' + path);
-  return request('fileSave', {
+  await request('fileSave', {
     rootId: proj.rootId,
     rel: proj.rel,
     text: content,
@@ -184,4 +179,9 @@ export async function saveTex(
     saveRefused(path);
     throw e;
   });
+}
+
+/** The status line of a save that failed. */
+export function saveFailure(path: string, e: unknown): string {
+  return `save failed: ${path} (${errorText(e, 120)})`;
 }

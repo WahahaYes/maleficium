@@ -40,6 +40,7 @@ it('closing writes the unsaved text of every file, showing or not, and keeps one
   disk.clear();
   locked.add('b.tex');
   expect(await handleCloseAll()).toBe(false);
+  expect(workspace.get().status).toBe('save failed: /p/b.tex (write failed)');
   expect(left()).toContain('/p/b.tex');
   expect(workspace.get().buffers.get('/p/b.tex')).toMatchObject({ value: 'new b', dirty: true });
   locked.clear();

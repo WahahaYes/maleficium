@@ -4,7 +4,7 @@
 // in place. The service marks every mutation as an own write, so the project
 // watcher never echoes one back as an external change.
 
-import { emit, emitFailure } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { createFile, renamePath } from '../lib/files';
 import { moveToTrash, undoTrash } from '../lib/trash';
 import { outputsClean } from '../lib/compile';
@@ -25,22 +25,11 @@ export function useFileOps(deps: UseFileOpsDeps) {
   async function handleCreate(dirPath: string, name: string) {
     try {
       const full = await createFile(dirPath, name);
-      emit({
-        scope: 'fs',
-        kind: 'success',
-        actor: 'user',
-        message: 'created ' + full,
-        event: { action: 'file.create', path: full },
-      });
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
       await handleSelect(full);
     } catch (e) {
-      emitFailure('fs', 'user', 'create failed', e, {
-        action: 'file.create-failed',
-        dir: dirPath,
-        name,
-      });
+      workspace.setStatus('create failed: ' + errorText(e, 120));
     }
   }
 
@@ -48,20 +37,11 @@ export function useFileOps(deps: UseFileOpsDeps) {
     try {
       const full = await renamePath(oldPath, newName);
       workspace.rename(oldPath, full);
-      emit({
-        scope: 'fs',
-        kind: 'success',
-        actor: 'user',
-        message: `renamed to ${full}`,
-        event: { action: 'file.rename', from: oldPath, to: full },
-      });
+      workspace.setStatus('renamed to ' + full);
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
     } catch (e) {
-      emitFailure('fs', 'user', 'rename failed', e, {
-        action: 'file.rename-failed',
-        from: oldPath,
-      });
+      workspace.setStatus('rename failed: ' + errorText(e, 120));
     }
   }
 
@@ -71,24 +51,12 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const { root, rootId: projectId } = project;
     const r = await moveToTrash(trash, projectId, root, path);
     if (r.ok) {
-      emit({
-        scope: 'fs',
-        kind: 'success',
-        actor: 'user',
-        message: `deleted ${path} (Edit → Undo Delete restores it)`,
-        event: { action: 'file.delete', path },
-      });
+      workspace.setStatus(`deleted ${path} (Edit → Undo Delete restores it)`);
       workspace.drop(path);
       const current = workspace.get().project?.root;
       if (current) await reloadTree(current);
     } else {
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: 'delete failed: ' + (r.error ?? '').slice(0, 120),
-        event: { action: 'file.delete-failed', path, error: (r.error ?? '').slice(0, 200) },
-      });
+      workspace.setStatus('delete failed: ' + errorText(r.error, 120));
     }
   }
 
@@ -98,40 +66,19 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const project = open ? [{ rootId: open.rootId, path: open.root }] : [];
     const src = target ? sourceFor(target, project) : null;
     if (!src) {
-      emit({
-        scope: 'compile',
-        kind: 'warn',
-        actor: 'user',
-        message: 'Clean: nothing to clean (no project file)',
-        event: { action: 'compile.clean', removed: 0, reason: 'no-project-file' },
-      });
+      workspace.setStatus('Clean: nothing to clean (no project file)');
       return;
     }
     // The backend owns the outdir: Clean names the main file, never a path.
     const r = await outputsClean(src.rootId, src.mainRel);
     if (r.ok) {
-      emit({
-        scope: 'compile',
-        kind: r.removed > 0 ? 'success' : 'info',
-        actor: 'user',
-        message:
-          r.removed > 0 ? `Cleaned ${src.mainRel} (${r.removed} files)` : 'Clean: already clean',
-        event: { action: 'compile.clean', target: src.mainRel, removed: r.removed },
-      });
+      workspace.setStatus(
+        r.removed > 0 ? `Cleaned ${src.mainRel} (${r.removed} files)` : 'Clean: already clean',
+      );
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root, false);
     } else {
-      emit({
-        scope: 'compile',
-        kind: 'error',
-        actor: 'user',
-        message: 'Clean failed: ' + (r.error ?? '').slice(0, 120),
-        event: {
-          action: 'compile.clean-failed',
-          target: src.mainRel,
-          error: (r.error ?? '').slice(0, 200),
-        },
-      });
+      workspace.setStatus('Clean failed: ' + errorText(r.error, 120));
     }
   }
 
@@ -142,23 +89,11 @@ export function useFileOps(deps: UseFileOpsDeps) {
     const entry = list[list.length - 1];
     const r = await undoTrash(trash, projectId);
     if (r.ok) {
-      emit({
-        scope: 'fs',
-        kind: 'success',
-        actor: 'user',
-        message: 'restored ' + (entry?.originalPath ?? 'from trash'),
-        event: { action: 'file.undo-delete', path: entry?.originalPath ?? null },
-      });
+      workspace.setStatus('restored ' + (entry?.originalPath ?? 'from trash'));
       const root = workspace.get().project?.root;
       if (root) await reloadTree(root);
     } else {
-      emit({
-        scope: 'fs',
-        kind: 'error',
-        actor: 'user',
-        message: 'undo failed: ' + (r.error ?? '').slice(0, 120),
-        event: { action: 'file.undo-delete-failed', error: (r.error ?? '').slice(0, 200) },
-      });
+      workspace.setStatus('undo failed: ' + errorText(r.error, 120));
     }
   }
 
