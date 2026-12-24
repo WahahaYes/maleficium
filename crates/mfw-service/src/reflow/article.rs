@@ -504,7 +504,9 @@ fn place_drawing(drawing: &dom_query::NodeRef) {
         && !drawing.has_class("ltx_centering")
     {
         alone = false;
-        text.prepend_html(" ");
+        if !text.text().starts_with([',', '.', ':', ';', '!', '?', ')']) {
+            text.prepend_html(" ");
+        }
         text.prepend_child(&holder);
     }
     if alone && has_ink {
