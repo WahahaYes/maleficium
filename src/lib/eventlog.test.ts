@@ -31,7 +31,7 @@ const ops: string[] = [];
 /** The core writer behind a mock backend: rotate opens, appends are kept. */
 function mockWriter() {
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
-    if (cmd !== 'core_request') throw new Error('unexpected transport ' + String(cmd));
+    if (cmd !== 'call') throw new Error('unexpected transport ' + String(cmd));
     const req = (args as { req: { op: string; params: { events?: BusEvent[] } } }).req;
     ops.push(req.op);
     if (req.op === 'eventRotate') {
@@ -158,7 +158,7 @@ describe('event log recording', () => {
       // The run starts by rotating, never by truncating: the first backend
       // call opens the shared log, and every call goes through the contract.
       expect(ops[0]).toBe('eventRotate');
-      for (const call of vi.mocked(invoke).mock.calls) expect(call[0]).toBe('core_request');
+      for (const call of vi.mocked(invoke).mock.calls) expect(call[0]).toBe('call');
       const text = appended.flat().map(serializeEvent).join('');
       const parsed = parseEventLog(text);
       expect(parsed.filter((e) => e.message === 'one' || e.message === 'two')).toHaveLength(2);

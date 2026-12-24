@@ -12,7 +12,9 @@ use mfw_project::dirs::env_path;
 use mfw_project::engine::EngineCfg;
 use mfw_project::outputs::{out_dir_for, outputs_of};
 use mfw_project::proc::CancelToken;
-use mfw_service::{CompileOutcome, Service, ServiceConfig, compile};
+use mfw_service::api::Response;
+use mfw_service::compile::{JobOutcome, JobRecord};
+use mfw_service::{ClientKind, CompileOutcome, Service, ServiceConfig};
 
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Array, Dict};
@@ -122,22 +124,25 @@ fn read(p: &Path, ext: &str) -> String {
 
 /// Compile `rel`: the outcome, and every line the compile printed.
 fn compile(cx: &Service, id: &str, rel: &str) -> (CompileOutcome, String) {
-    let job = compile::start(
-        cx,
-        id,
-        path(rel),
-        compile::COMPILE_TIMEOUT_SECS,
-        maleficium_events::Actor::User,
-    )
-    .unwrap_or_else(|e| panic!("{rel}: {e}"))
-    .job;
+    let client = cx.attach(ClientKind::Cli);
+    let call = |req| {
+        let req = serde_json::from_value(req).unwrap();
+        client.call(req).unwrap_or_else(|e| panic!("{rel}: {e}"))
+    };
+    let start = json!({"op": "compileStart", "params": {"rootId": id, "mainRel": rel}});
+    let Response::CompileStart(started) = call(start) else {
+        panic!("{rel}: no job started")
+    };
+    let poll = json!({"op": "jobPoll", "params": {"job": started.job, "waitMs": 60_000}});
     let (r, lines) = loop {
-        let rec = compile::poll(cx, &job, compile::MAX_POLL_WAIT_MS, 1)
-            .unwrap_or_else(|e| panic!("{rel}: {e}"));
-        match rec.outcome {
-            Some(compile::JobOutcome::Compile(outcome)) => break (outcome, rec.lines),
-            Some(other) => panic!("{rel}: not a compile: {other:?}"),
-            None => {}
+        match call(poll.clone()) {
+            Response::JobPoll(JobRecord {
+                outcome: Some(JobOutcome::Compile(outcome)),
+                lines,
+                ..
+            }) => break (outcome, lines),
+            Response::JobPoll(JobRecord { outcome: None, .. }) => {}
+            other => panic!("{rel}: not a compile: {other:?}"),
         }
     };
     let mut text: String = lines.iter().map(|l| format!("{l}\n")).collect();
@@ -592,9 +597,8 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
     check! {c, "playground: the pdf carries no text links", !has_links(&pdf), ""}
 
     check! {c, "playground: the widget list says the same", says(&wl), wl}
-    let d = mfw_service::compile::diagnostics(cx, "pg", path("main.tex"), 500)
-        .map(|d| json!(d.diagnostics));
-    check! {c, "playground: diagnostics report nothing the export would refuse", d.as_ref().is_ok_and(|d| !d.to_string().contains(r#""severity":"error""#)), d}
+    let d = json!(r.diagnostics);
+    check! {c, "playground: diagnostics report nothing the export would refuse", !d.to_string().contains(r#""severity":"error""#), d}
     check! {c, "playground: every widget has its box's size and its line's", wl.iter().all(sized), wl}
     let wave = wl.iter().find(|w| w.id == "fig-wave");
     check! {c, "playground: a widget's own width is recorded", wave.is_some_and(|w| w.options.iter().any(|o| o.key == "width") && w.width < w.line_width), wave}

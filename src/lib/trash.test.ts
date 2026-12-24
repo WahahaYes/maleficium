@@ -21,7 +21,7 @@ describe('moveToTrash', () => {
     const result = await moveToTrash(history, '1a2b3c4d', '/root', '/root/sub/a.tex');
 
     expect(result).toMatchObject({ ok: true });
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileTrash',
         params: { rootId: '1a2b3c4d', rel: 'sub/a.tex', confirm: 'sub/a.tex' },
@@ -67,7 +67,7 @@ describe('undoTrash', () => {
     const result = await undoTrash(history, '1a2b3c4d');
 
     expect(result).toMatchObject({ ok: true });
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileUndoTrash',
         params: { rootId: '1a2b3c4d', token: 'x' },

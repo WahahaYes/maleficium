@@ -19,7 +19,7 @@ export async function request<K extends keyof OpResult>(
   params: OpParams[K],
 ): Promise<OpResult[K]> {
   const req = { op, params } as Request;
-  const resp = await invoke<Response>('core_request', { req });
+  const resp = await invoke<Response>('call', { req });
   const got = (resp as { op: string }).op;
   if (got !== op) throw new Error(`backend returned ${got} for ${String(op)}`);
   return (resp as unknown as { result: OpResult[K] }).result;

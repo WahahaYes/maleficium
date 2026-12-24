@@ -58,7 +58,7 @@ describe('synctex IPC', () => {
       page: 4,
       error: null,
     });
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'syncForward',
         params: {

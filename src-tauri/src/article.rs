@@ -10,10 +10,9 @@
 //! [`protocol`] serves it at `/<token>`. The frame's sandbox gives it an
 //! opaque origin (`ARTICLE_SANDBOX` in `src/lib/article.ts`).
 
-use maleficium_events::Actor;
 use mfw_papers::bundle::ArticleAnchor;
-use mfw_service::Service;
-use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer, dispatch};
+use mfw_service::Attached;
+use mfw_service::api::{ArticleBuildParams, Request as Op, Response as Answer};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Mutex, PoisonError};
@@ -63,13 +62,12 @@ pub struct Opened {
 /// its path never reach the webview.
 #[tauri::command(async)]
 pub async fn article_open(
-    cx: State<'_, Service>,
+    window: State<'_, Attached>,
     shelf: State<'_, Shelf>,
     params: ArticleBuildParams,
 ) -> Result<Opened, String> {
     let root_id = params.root_id.clone();
-    let answer = dispatch(&cx, Actor::User, Op::ArticleBuild(params))?;
-    let Answer::ArticleBuild(page) = answer else {
+    let Answer::ArticleBuild(page) = window.call(Op::ArticleBuild(params))? else {
         return Err("the article was not built".to_owned());
     };
     Ok(Opened {

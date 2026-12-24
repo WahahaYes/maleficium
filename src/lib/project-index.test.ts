@@ -9,12 +9,12 @@ describe('project index seam', () => {
     setProjectIndex(desktopProjectIndex);
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'indexOpen', result: 3 });
     expect(await projectIndex().open('1a2b')).toBe(3);
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'indexOpen', params: { rootId: '1a2b' } },
     });
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'indexOverlay', result: null });
     await projectIndex().overlay('1a2b', 'main.tex', null);
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'indexOverlay',
         params: {

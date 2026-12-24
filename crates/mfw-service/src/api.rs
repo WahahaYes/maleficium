@@ -1,13 +1,13 @@
 //! One typed operation contract, which the desktop's Tauri commands serve. A
 //! small `macro_rules!` list names each
 //! operation once; it generates the `Request` and `Response` enums,
-//! `RequestKind` and `dispatch`. Per operation, hand-written: its params
+//! `RequestKind` and [`Attached::call`]. Per operation, hand-written: its params
 //! struct and its thin handler into the domain modules.
 //!
-//! Raw bytes answer through `BlobRequest` and `blob` instead: the same
+//! Raw bytes answer through `BlobRequest` and [`Attached::blob`] instead: the same
 //! op/params call, its result the bytes themselves rather than JSON.
 
-use crate::Service;
+use crate::{Attached, Service};
 
 use maleficium_events::{Actor, BusEvent};
 use mfw_papers::bundle::{self, ArticleView, BundleDest, BundleProfile, Export};
@@ -333,21 +333,23 @@ macro_rules! operations {
             }
         }
 
-        /// Run one operation against the service on behalf of `actor`. Errors
-        /// are plain strings.
-        pub fn dispatch(cx: &Service, actor: Actor, req: Request) -> Result<Response, String> {
-            match req {
-                $(Request::$op(p) => {
-                    $handler(cx, p $(, caller!($actor, actor))?).map(Response::$op)
-                })*
+        impl Attached {
+            /// Run one operation for this client. Errors are plain strings.
+            pub fn call(&self, req: Request) -> Result<Response, String> {
+                match req {
+                    $(Request::$op(p) => {
+                        $handler(&self.service, p $(, caller!($actor, self.actor()))?)
+                            .map(Response::$op)
+                    })*
+                }
             }
-        }
 
-        /// Run one raw-bytes operation. `HistoryRestore` writes the file
-        /// before it answers with the file's bytes; the others only read.
-        pub fn blob(cx: &Service, req: BlobRequest) -> Result<Vec<u8>, String> {
-            match req {
-                $(BlobRequest::$blob(p) => $reader(cx, p)),*
+            /// Run one raw-bytes operation. `HistoryRestore` writes the file
+            /// before it answers with the file's bytes; the others only read.
+            pub fn blob(&self, req: BlobRequest) -> Result<Vec<u8>, String> {
+                match req {
+                    $(BlobRequest::$blob(p) => $reader(&self.service, p)),*
+                }
             }
         }
     };
@@ -845,7 +847,7 @@ pub fn typescript() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ServiceConfig;
+    use crate::{ClientKind, ServiceConfig};
 
     #[test]
     fn typescript_bindings_are_fresh() {
@@ -883,14 +885,14 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_round_trips_through_json() {
-        let cx = &Service::new(ServiceConfig::scratch());
+    fn a_call_round_trips_through_json() {
+        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
         let req = Request::TemplateList(TemplateListParams {});
         assert_eq!(req.kind(), RequestKind::TemplateList);
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["op"], "templateList");
         let back: Request = serde_json::from_value(json).unwrap();
-        let resp = dispatch(cx, Actor::User, back).unwrap();
+        let resp = cx.call(back).unwrap();
         assert!(matches!(resp, Response::TemplateList(_)));
         let v = serde_json::to_value(&resp).unwrap();
         assert_eq!(v["op"], "templateList");
@@ -927,6 +929,7 @@ mod tests {
     #[test]
     fn a_list_defaults_to_the_root_and_a_search_is_capped() {
         let cx = &Service::new(ServiceConfig::scratch());
+        let agent = cx.attach(ClientKind::Agent);
         let dir = mfw_project::test_scratch::dir("api-defaults");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.tex"), "x\n".repeat(MAX_HITS + 5)).unwrap();
@@ -935,7 +938,7 @@ mod tests {
             .unwrap();
         let ask = |op: RequestKind, params: serde_json::Value| {
             let req = serde_json::json!({"op": op, "params": params});
-            dispatch(cx, Actor::Agent, serde_json::from_value(req).unwrap()).unwrap()
+            agent.call(serde_json::from_value(req).unwrap()).unwrap()
         };
         let list = ask(RequestKind::FileList, serde_json::json!({"rootId": "api"}));
         let Response::FileList(entries) = list else {
@@ -957,7 +960,7 @@ mod tests {
 
     #[test]
     fn an_unknown_root_is_refused_without_naming_a_path() {
-        let cx = &Service::new(ServiceConfig::scratch());
+        let cx = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Window);
         for (op, params) in [
             ("indexOpen", serde_json::json!({"rootId": "nope"})),
             (
@@ -966,7 +969,7 @@ mod tests {
             ),
         ] {
             let req = serde_json::json!({"op": op, "params": params});
-            let e = dispatch(cx, Actor::User, serde_json::from_value(req).unwrap()).unwrap_err();
+            let e = cx.call(serde_json::from_value(req).unwrap()).unwrap_err();
             assert!(!e.is_empty() && !e.contains('/'), "{op}: {e}");
         }
     }

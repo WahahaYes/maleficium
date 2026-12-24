@@ -34,10 +34,10 @@ use mfw_project::structure::{self, Diagnostics};
 
 /// One compile timeout for every caller: a job and the CLI export both
 /// give the engine this long before killing it.
-pub const COMPILE_TIMEOUT_SECS: u64 = 120;
+pub(crate) const COMPILE_TIMEOUT_SECS: u64 = 120;
 
 /// The longest a [`poll`] waits for a running job to finish.
-pub const MAX_POLL_WAIT_MS: u64 = 60_000;
+pub(crate) const MAX_POLL_WAIT_MS: u64 = 60_000;
 
 /// How a compile job resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -561,7 +561,7 @@ fn sequence(
 /// has left a PDF, what there is to say about the compiled paper's widgets:
 /// the first `max`, the rest counted in `truncated`. A paper that does not
 /// read ([`widgets::read`]) is one error, on the main file's first line.
-pub fn diagnostics(
+pub(crate) fn diagnostics(
     cx: &Service,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -622,39 +622,41 @@ fn of_widgets(
         .collect()
 }
 
-/// Fire the exit token (conversions outside jobs stop), cancel every
-/// unfinished job and give the workers a second to kill their children:
-/// the process exit hook calls this. Only jobs are waited for: an in-app
-/// article or document-structure conversion whose thread has not yet seen
-/// the token when the process exits leaves its converter, in its own
-/// process group, running until the converter's timeout.
-pub fn shutdown(cx: &Service) {
-    cx.exit_token().cancel();
-    let jobs = cx.jobs();
-    let mut reg = jobs.reg();
-    let open: Vec<String> = reg
-        .jobs
-        .iter()
-        .filter(|(_, j)| j.outcome.is_none())
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in &open {
-        reg.stop(id, "cancelled", cx.bus());
-    }
-    let until = Instant::now() + Duration::from_secs(1);
-    while open
-        .iter()
-        .any(|id| reg.jobs.get(id).is_some_and(|j| j.outcome.is_none()))
-    {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
+impl Service {
+    /// Fire the exit token (conversions outside jobs stop), cancel every
+    /// unfinished job and give the workers a second to kill their children:
+    /// the process exit hook calls this. Only jobs are waited for: an in-app
+    /// article or document-structure conversion whose thread has not yet seen
+    /// the token when the process exits leaves its converter, in its own
+    /// process group, running until the converter's timeout.
+    pub fn shutdown(&self) {
+        self.exit_token().cancel();
+        let jobs = self.jobs();
+        let mut reg = jobs.reg();
+        let open: Vec<String> = reg
+            .jobs
+            .iter()
+            .filter(|(_, j)| j.outcome.is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &open {
+            reg.stop(id, "cancelled", self.bus());
         }
-        reg = jobs
-            .settled
-            .wait_timeout(reg, left)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
+        let until = Instant::now() + Duration::from_secs(1);
+        while open
+            .iter()
+            .any(|id| reg.jobs.get(id).is_some_and(|j| j.outcome.is_none()))
+        {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            reg = jobs
+                .settled
+                .wait_timeout(reg, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 }
 
@@ -684,7 +686,7 @@ fn joinable(cx: &Service, root_id: &str, main: &Utf8UnixPath, started_at: System
 /// slot's running job if it is not cancelled and [`joinable`], else joins
 /// the run queued behind it, else queues one, else starts one on a worker
 /// thread. Then runs the prechecks (a failed one reports nothing).
-pub fn start(
+pub(crate) fn start(
     cx: &Service,
     root_id: &str,
     rel: &Utf8UnixPath,
@@ -723,7 +725,7 @@ pub fn start(
 /// `actor`: joins the run queued on its destination's slot when it is the
 /// same export of the same main, else queues one behind the running export
 /// (superseding another queued one), else starts one on a worker thread.
-pub fn start_export(
+pub(crate) fn start_export(
     cx: &Service,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -891,7 +893,12 @@ fn locked(
 /// A job's record, waiting up to `wait_ms` (at most [`MAX_POLL_WAIT_MS`])
 /// for it to finish: every line once finished, the last `tail` while
 /// running.
-pub fn poll(cx: &Service, job: &str, wait_ms: u64, tail: usize) -> Result<JobRecord, String> {
+pub(crate) fn poll(
+    cx: &Service,
+    job: &str,
+    wait_ms: u64,
+    tail: usize,
+) -> Result<JobRecord, String> {
     let jobs = cx.jobs();
     let until = Instant::now() + Duration::from_millis(wait_ms.min(MAX_POLL_WAIT_MS));
     let mut reg = jobs.reg();
@@ -928,7 +935,7 @@ pub(crate) fn last_outcome(
 /// Cancel a job, for every caller polling it: the worker kills the
 /// running engine or converter and spawns nothing after. A settled job has
 /// "nothing to cancel".
-pub fn cancel(cx: &Service, job: &str) -> Result<(), String> {
+pub(crate) fn cancel(cx: &Service, job: &str) -> Result<(), String> {
     let mut reg = cx.jobs().reg();
     if reg.job(job)?.outcome.is_some() {
         return Err(String::from("nothing to cancel"));
@@ -976,7 +983,7 @@ pub struct OutputInfo {
 
 /// The outputs of `main_rel`, with the last `log_lines` lines of its engine
 /// log. Before any compile there is nothing but `diagnostics` that say so.
-pub fn output_info(
+pub(crate) fn output_info(
     cx: &Service,
     root_id: &str,
     main_rel: &Utf8UnixPath,
@@ -1009,7 +1016,7 @@ pub fn output_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ServiceConfig;
+    use crate::{ClientKind, ServiceConfig};
     use mfw_papers::bundle::{BundleDest, BundleProfile};
 
     impl JobRecord {
@@ -1114,7 +1121,7 @@ mod tests {
 
     #[test]
     fn shutdown_without_jobs_is_a_no_op() {
-        shutdown(&Service::new(ServiceConfig::scratch()));
+        Service::new(ServiceConfig::scratch()).shutdown();
     }
 
     /// How many times the fake engine ran `sub`.
@@ -1285,7 +1292,7 @@ mod tests {
     #[test]
     fn engine_lines_reach_the_job_and_subscribers_while_it_runs() {
         let cx = &Service::new(ServiceConfig::scratch());
-        let events = cx.subscribe("test");
+        let events = cx.attach(ClientKind::Window).subscribe();
         let id = scripted(
             cx,
             "stream",
@@ -1548,7 +1555,7 @@ mod tests {
             Some(JobOutcome::Export(o)) => o,
             other => panic!("not a finished export: {other:?}"),
         };
-        let events = cx.subscribe("test");
+        let events = cx.attach(ClientKind::Window).subscribe();
         let done = exported(&start(bundle()).job);
         assert_eq!(done.status, JobStatus::Success, "{done:?}");
         // Its outcome reaches subscribers under the main it exports.

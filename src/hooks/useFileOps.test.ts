@@ -110,7 +110,7 @@ describe('useFileOps delete → undo', () => {
 
     await ops().handleDelete('/p/fig.tex');
 
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileTrash',
         params: { rootId: 'p1', rel: 'fig.tex', confirm: 'fig.tex' },
@@ -126,7 +126,7 @@ describe('useFileOps delete → undo', () => {
 
     await ops().handleUndo();
 
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileUndoTrash',
         params: { rootId: 'p1', token: 'fig.tex__fig.tex__7' },
@@ -199,7 +199,7 @@ describe('useFileOps clean', () => {
 
     await ops().handleClean();
 
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'outputsClean', params: { rootId: 'p1', mainRel: 'main.tex' } },
     });
     expect(actions()).toEqual(['compile.clean']);

@@ -24,7 +24,7 @@ describe('core watch backend', () => {
     respond('watchStart', null);
     const seen: unknown[] = [];
     const unwatch = await desktopWatch.watch('/p', (c) => seen.push(c));
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'watchStart', params: { rootId: 'r1' } },
     });
     respond('watchPoll', [{ rel: 'a.tex', change: 'modify' }]);
@@ -41,7 +41,7 @@ describe('core watch backend', () => {
     expect(seen).toEqual([]);
     respond('watchStop', null);
     unwatch();
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'watchStop', params: { rootId: 'r1' } },
     });
     const calls = vi.mocked(invoke).mock.calls.length;

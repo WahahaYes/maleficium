@@ -28,4 +28,3 @@ mfw-service = { path = "../crates/mfw-service" }
 mfw-cli = { path = "../crates/mfw-cli" }
 mfw-papers = { path = "../crates/mfw-papers" }
 mfw-project = { path = "../crates/mfw-project" }
-maleficium-events = { path = "../crates/events" }

@@ -4,8 +4,8 @@
 
 pub mod api;
 pub mod compile;
-pub mod document;
-pub mod eventlog;
+mod document;
+mod eventlog;
 pub mod session;
 
 pub use compile::{CompileOutcome, JobStatus};
@@ -37,6 +37,42 @@ impl ServiceConfig {
     }
 }
 
+/// What a client is.
+#[derive(Debug, Clone, Copy)]
+pub enum ClientKind {
+    /// The app's window.
+    Window,
+    /// An agent over MCP.
+    Agent,
+    /// The command line.
+    Cli,
+}
+
+/// One client of a [`Service`]: it calls the operations as the [`Actor`] its
+/// kind stands for. Clones are the same client.
+#[derive(Clone)]
+pub struct Attached {
+    service: Service,
+    kind: ClientKind,
+    /// The key of its events' channel.
+    id: u64,
+}
+
+impl Attached {
+    pub(crate) fn actor(&self) -> Actor {
+        match self.kind {
+            ClientKind::Window | ClientKind::Cli => Actor::User,
+            ClientKind::Agent => Actor::Agent,
+        }
+    }
+
+    /// Every later [`session::SessionEvent`], until the receiver is dropped or
+    /// this client subscribes again.
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<session::SessionEvent> {
+        self.service.0.bus.subscribe(self.id)
+    }
+}
+
 struct State {
     config: ServiceConfig,
     roots: Roots,
@@ -48,6 +84,8 @@ struct State {
     queues: Queues,
     owns: OwnWrites,
     exit: proc::CancelToken,
+    /// How many clients attached.
+    clients: AtomicU64,
 }
 
 impl Service {
@@ -74,7 +112,16 @@ impl Service {
             queues: Default::default(),
             owns: Default::default(),
             exit: Default::default(),
+            clients: Default::default(),
         }))
+    }
+    /// A new client of the session.
+    pub fn attach(&self, kind: ClientKind) -> Attached {
+        Attached {
+            service: self.clone(),
+            kind,
+            id: self.0.clients.fetch_add(1, Ordering::Relaxed),
+        }
     }
     pub fn dirs(&self) -> &Dirs {
         &self.0.config.dirs
@@ -96,18 +143,13 @@ impl Service {
     pub(crate) fn jobs(&self) -> &compile::Jobs {
         &self.0.jobs
     }
-    /// Fired once on exit ([`compile::shutdown`]): stops the children of
+    /// Fired once on exit ([`Service::shutdown`]): stops the children of
     /// work outside jobs (the in-app article, the document structure).
     pub(crate) fn exit_token(&self) -> &proc::CancelToken {
         &self.0.exit
     }
     pub(crate) fn bus(&self) -> &session::Bus {
         &self.0.bus
-    }
-    /// Every later [`session::SessionEvent`] for subscriber `key`, until the
-    /// receiver is dropped or `key` subscribes again.
-    pub fn subscribe(&self, key: &str) -> std::sync::mpsc::Receiver<session::SessionEvent> {
-        self.0.bus.subscribe(key)
     }
     pub(crate) fn indexes(&self) -> &Indexes {
         &self.0.indexes
@@ -122,14 +164,16 @@ impl Service {
         &self.0.queues
     }
     /// What the session itself wrote, for its watchers to leave out.
-    pub fn owns(&self) -> &OwnWrites {
+    pub(crate) fn owns(&self) -> &OwnWrites {
         &self.0.owns
     }
 }
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use maleficium_events::Actor;
 use mfw_project::engine::EngineCfg;
 use mfw_project::fs::{Project, Roots};
 use mfw_project::live::Indexes;

@@ -59,7 +59,8 @@ fn args(value: Value) -> JsonObject {
 }
 
 fn run_in(cx: &Service, tool: &str, value: Value) -> Result<Value, String> {
-    call(cx, tool, group(tool), args(value))
+    let agent = &cx.attach(ClientKind::Agent);
+    call(agent, tool, group(tool), args(value))
 }
 
 /// A service on the fake engine, and a granted project of one main file whose
@@ -96,7 +97,7 @@ fn every_operation_is_offered_once_or_withheld() {
 /// action, beside a real action, or as a field a request would carry.
 #[test]
 fn a_withheld_operation_has_no_way_in() {
-    let cx = &Service::new(ServiceConfig::scratch());
+    let agent = &Service::new(ServiceConfig::scratch()).attach(ClientKind::Agent);
     for (op, _) in NOT_FOR_AGENTS {
         let wire = serde_json::to_value(op).unwrap();
         let camel = wire.as_str().unwrap();
@@ -110,12 +111,12 @@ fn a_withheld_operation_has_no_way_in() {
         for name in [camel.to_owned(), snake, format!("{op:?}")] {
             assert!(group(&name).is_none(), "{name} is a tool");
             for g in GROUPS {
-                let e = run(cx, g, args(json!({"action": name}))).unwrap_err();
+                let e = run(agent, g, args(json!({"action": name}))).unwrap_err();
                 assert!(e.contains("has no action"), "{} {name}: {e}", g.tool);
                 for a in g.actions {
                     for field in ["op", "params", "kind", "request"] {
                         let sent = json!({"action": a.name, field: name});
-                        let e = run(cx, g, args(sent)).unwrap_err();
+                        let e = run(agent, g, args(sent)).unwrap_err();
                         assert!(e.contains("unknown field"), "{} {}: {e}", g.tool, a.name);
                     }
                 }
@@ -367,7 +368,8 @@ fn a_call_is_logged_as_the_agents() {
     let list = json!({"action": "list", "rootId": id});
     run_in(&cx, "file", list).unwrap();
     run_in(&cx, "file", json!({"action": "x".repeat(500)})).unwrap_err();
-    let log = std::fs::read_to_string(eventlog::log_path(cx.dirs())).unwrap();
+    let log =
+        std::fs::read_to_string(cx.dirs().data().join("maleficium-log/events.jsonl")).unwrap();
     let logged = |message: &str, action: Value, error: &str| {
         log.lines().any(|line| {
             // Another test may be writing the last line.
@@ -428,9 +430,9 @@ async fn a_client_shakes_hands_in_one_write_and_compiles() {
 
     let script = r#"{"compile": [{"out": "hello"}, {"write": {"path": "{outdir}/main.pdf", "text": "%PDF"}}]}"#;
     let (cx, root, _) = project("mcp-duplex", script);
-    let events = cx.subscribe("test");
+    let events = cx.attach(ClientKind::Window).subscribe();
     let (near, far) = tokio::io::duplex(1 << 16);
-    let server = tokio::spawn(serve(far, cx.clone()));
+    let server = tokio::spawn(async move { serve(far, &cx).await });
     let mut client = Client {
         lines: tokio::io::BufReader::new(near).lines(),
     };

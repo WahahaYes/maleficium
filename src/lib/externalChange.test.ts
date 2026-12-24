@@ -63,7 +63,7 @@ describe('core save', () => {
     expect(invoke).not.toHaveBeenCalled();
     holdWrites('/p/a.tex', false);
     await saveTex('/p/a.tex', 'mine');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileSave',
         params: { rootId: 'proj1', rel: 'a.tex', text: 'mine', base: null },
@@ -73,7 +73,7 @@ describe('core save', () => {
 
   it('carries the synced base for the conflict check and returns the outcome', async () => {
     const outcome = await saveTex('/p/b.tex', 'mine', 'synced');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'fileSave',
         params: { rootId: 'proj1', rel: 'b.tex', text: 'mine', base: 'synced' },

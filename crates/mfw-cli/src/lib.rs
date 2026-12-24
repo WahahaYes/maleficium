@@ -153,7 +153,7 @@ fn dispatch(
         return Ok(ExitCode::from(2));
     }
     match mode.as_ref() {
-        "--mcp" => mcp::serve_stdio(Service::new(options.config()))?,
+        "--mcp" => mcp::serve_stdio(&Service::new(options.config()))?,
         "export" => return export::export_cli(args, options.config()),
         "--version" => writeln!(out, "maleficium {}", env!("CARGO_PKG_VERSION"))?,
         "--help" => write!(out, "{}", usage(entry))?,

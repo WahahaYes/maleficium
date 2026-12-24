@@ -106,13 +106,13 @@ pub enum JobUpdate {
     Done(JobOutcome),
 }
 
-/// The subscribers' channels by subscriber; one whose receiver is gone is
+/// The subscribed clients' channels by client; one whose receiver is gone is
 /// dropped at the next publish.
 #[derive(Default)]
-pub(crate) struct Bus(Mutex<HashMap<String, Sender<SessionEvent>>>);
+pub(crate) struct Bus(Mutex<HashMap<u64, Sender<SessionEvent>>>);
 
 impl Bus {
-    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<String, Sender<SessionEvent>>> {
+    fn senders(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Sender<SessionEvent>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -120,10 +120,10 @@ impl Bus {
         self.senders().retain(|_, s| s.send(event.clone()).is_ok());
     }
 
-    /// A channel for subscriber `key`; its earlier channel, if any, ends.
-    pub(crate) fn subscribe(&self, key: &str) -> Receiver<SessionEvent> {
+    /// A channel for `client`; its earlier channel, if any, ends.
+    pub(crate) fn subscribe(&self, client: u64) -> Receiver<SessionEvent> {
         let (tx, rx) = channel();
-        self.senders().insert(key.to_string(), tx);
+        self.senders().insert(client, tx);
         rx
     }
 }
@@ -131,7 +131,7 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ServiceConfig;
+    use crate::{ClientKind, ServiceConfig};
 
     #[test]
     fn the_session_lists_its_open_projects_with_their_main_files() {
@@ -154,12 +154,11 @@ mod tests {
 
     #[test]
     fn a_subscriber_that_subscribes_again_ends_its_earlier_channel() {
-        let bus = Bus::default();
-        let old = bus.subscribe("main");
-        let other = bus.subscribe("other");
-        let new = bus.subscribe("main");
+        let cx = Service::new(ServiceConfig::scratch());
+        let (window, other) = (cx.attach(ClientKind::Window), cx.attach(ClientKind::Window));
+        let (old, _others) = (window.subscribe(), other.subscribe());
+        let _new = window.subscribe();
         assert!(old.recv().is_err(), "the old channel ends");
-        drop((new, other));
-        assert_eq!(bus.senders().len(), 2);
+        assert_eq!(cx.bus().senders().len(), 2);
     }
 }

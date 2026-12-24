@@ -12,7 +12,7 @@ describe('structure seam', () => {
       result: { entries: [], truncated: 0 },
     });
     await structure().outline('p', 'a.tex', '\\section{A}');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'outline', params: { rootId: 'p', rel: 'a.tex', text: '\\section{A}' } },
     });
   });

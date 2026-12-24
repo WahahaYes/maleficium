@@ -17,7 +17,7 @@ describe('main-file adapter', () => {
       result: { main: '/r/main.tex', source: 'scan', candidates: [] },
     });
     const res = await resolveMainFileTauri('1a2b3c4d', '/r/ch.tex');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'mainResolve',
         params: { rootId: '1a2b3c4d', openedAbs: '/r/ch.tex' },
@@ -30,7 +30,7 @@ describe('main-file adapter', () => {
     // The frontend never hashes: it passes the id projectOpen returned, even
     // for non-ASCII roots (UTF-8 backend hash of '/home/josé/thèse').
     await setMainFile('53bf67b2', '/home/josé/thèse', '/home/josé/thèse/chapitres/thèse.tex');
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'mainSet',
         params: { rootId: '53bf67b2', rel: 'chapitres/thèse.tex' },
@@ -50,7 +50,7 @@ describe('paper bundle export adapter', () => {
     };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportBundle', result: started });
     const r = await exportBundle('1a2b3c4d', 'main.tex', '/out/p', 'folder', true);
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: {
         op: 'exportBundle',
         params: {
@@ -83,7 +83,7 @@ describe('preview in browser', () => {
     };
     vi.mocked(invoke).mockResolvedValueOnce({ op: 'exportPreview', result: started });
     expect(await exportPreview('1a2b3c4d', 'main.tex')).toEqual(started);
-    expect(invoke).toHaveBeenLastCalledWith('core_request', {
+    expect(invoke).toHaveBeenLastCalledWith('call', {
       req: { op: 'exportPreview', params: { rootId: '1a2b3c4d', mainRel: 'main.tex', open: true } },
     });
   });
@@ -157,7 +157,7 @@ describe('job adapter', () => {
       line: () => {},
       cancelAsked: () => true,
     });
-    expect(invoke).toHaveBeenCalledWith('core_request', {
+    expect(invoke).toHaveBeenCalledWith('call', {
       req: { op: 'jobCancel', params: { job: 'job-1' } },
     });
     expect(r).toMatchObject({ status: 'cancelled' });
