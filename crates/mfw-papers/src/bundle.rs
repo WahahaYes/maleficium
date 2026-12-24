@@ -88,7 +88,7 @@ impl Export {
         }
     }
 
-    /// Write `main_rel`'s export; `cancel` kills its conversion.
+    /// Exports `main_rel`'s last compile; `cancel` kills its conversion.
     pub fn run(
         &self,
         p: &Project,
@@ -97,9 +97,9 @@ impl Export {
         cancel: &CancelToken,
     ) -> Result<BundleExported, String> {
         match self {
-            Export::Bundle(dest) => export_bundle(p, engine, main_rel, dest, cancel),
+            Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true),
             Export::Preview { open } => {
-                let r = preview_bundle(p, engine, main_rel, cancel)?;
+                let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel)?;
                 if *open {
                     open::that_detached(&r.path)
                         .map_err(|e| format!("cannot open {} in the browser: {e}", r.path))?;
@@ -180,6 +180,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
+/// The sha256 of `bytes`, in lowercase hex.
 pub fn sha_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
@@ -453,7 +454,7 @@ fn author_width(w: &Widget) -> Option<f64> {
 
 /// An app-owned scratch folder for one conversion (`convert/`) and its
 /// figures, removed when the run ends either way.
-pub struct Scratch(pub PathBuf);
+pub struct Scratch(PathBuf);
 
 impl Scratch {
     /// A fresh `<parent>/<prefix>-<pid>-<n>` holding an empty `convert/`.
@@ -468,6 +469,10 @@ impl Scratch {
         std::fs::create_dir_all(dir.join("convert"))
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         Ok(Scratch(dir))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -824,18 +829,7 @@ fn clear_stage(stage: &Path) -> Result<(), String> {
 const PREVIEWS: &str = "bundle-previews";
 const ARTICLES: &str = "article-previews";
 
-/// The browser preview: the single-file bundle of `main_rel`'s last compile.
-/// The caller decides whether to open it; `cancel` kills the HTML conversion.
-pub fn preview_bundle(
-    p: &Project,
-    engine: &EngineCfg,
-    main_rel: &Utf8UnixPath,
-    cancel: &CancelToken,
-) -> Result<BundleExported, String> {
-    scratch_export(p, engine, main_rel, PREVIEWS, cancel)
-}
-
-/// The page of the app's Article tab: the page [`preview_bundle`] writes, but
+/// The page of the app's Article tab: the page of [`Export::Preview`], but
 /// with no PDF link and no PDF, which the app shows beside it. It has a folder
 /// of its own, as the tab and a preview may be built at one time.
 pub fn article_page(
@@ -915,18 +909,7 @@ fn scratch_dir(p: &Project, kind: &str) -> PathBuf {
 
 /// Exports a paper bundle of `main_rel`'s last compile to `dest`, outside the
 /// project. `cancel` kills the HTML conversion; the export then fails as
-/// cancelled.
-pub fn export_bundle(
-    p: &Project,
-    engine: &EngineCfg,
-    main_rel: &Utf8UnixPath,
-    dest: &BundleDest,
-    cancel: &CancelToken,
-) -> Result<BundleExported, String> {
-    export_with(p, engine, main_rel, dest, cancel, true)
-}
-
-/// [`export_bundle`], with the PDF link the paper asks for only when
+/// cancelled. The page has the PDF link the paper asks for only when
 /// `offers_pdf`. A single file without the link carries no PDF.
 fn export_with(
     p: &Project,
@@ -951,7 +934,7 @@ fn export_with(
             std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| outputs::no_pdf(main_rel))?;
         (compiled, pdf_bytes)
     };
-    let (mut list, theme) = (compiled.list(), &compiled.theme);
+    let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
     let theme_css = theme.css()?;
 
@@ -980,7 +963,7 @@ fn export_with(
         .unwrap_or(&o.main_file)
         .to_string();
 
-    for w in &mut list.widgets {
+    for w in &mut widgets {
         w.folder =
             plan_folder(&mut plan, &w.folder).map_err(|e| format!("widget {}: {e}", w.id))?;
     }
@@ -1013,7 +996,7 @@ fn export_with(
     } else {
         PdfLink::Off
     };
-    let mount_units = mounts(&list.widgets);
+    let mount_units = mounts(&widgets);
     let article = reflow::article::build(reflow::article::Input {
         html: &converted,
         main_dir: &main_dir,
@@ -1110,7 +1093,7 @@ fn export_with(
         profile,
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
-        widgets: u32::try_from(list.widgets.len()).unwrap_or(u32::MAX),
+        widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
     })
 }

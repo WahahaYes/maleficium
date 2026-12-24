@@ -388,7 +388,7 @@ pub fn document_structure(
         cx.dirs(),
         cx.engine(),
         &abs,
-        &scratch.0.join("convert"),
+        &scratch.path().join("convert"),
         cx.exit_token(),
     );
     let html = conversion
@@ -397,8 +397,8 @@ pub fn document_structure(
     let placeholders = join::extract_placeholders(&html).map_err(|e| e.to_string())?;
     let mut p = parse(&html);
     p.widgets = widget_refs(placeholders)?;
-    let recorded = mfw_papers::widgets::widgets(project, main_rel)
-        .map(|l| l.widgets)
+    let recorded = mfw_papers::widgets::read(project, main_rel)
+        .map(|p| p.widgets)
         .unwrap_or_default();
     if join::join(&html, &recorded).is_ok() {
         for (w, r) in p.widgets.iter_mut().zip(recorded) {

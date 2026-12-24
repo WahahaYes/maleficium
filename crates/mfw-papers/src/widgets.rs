@@ -78,13 +78,6 @@ pub struct WidgetAt {
     pub line: u32,
 }
 
-/// Every widget of one compiled main file, in document order. Empty only
-/// when the document declares none.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WidgetList {
-    pub widgets: Vec<Widget>,
-}
-
 fn opt(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
@@ -463,13 +456,6 @@ impl Paper {
             graphics_paths,
         })
     }
-
-    /// The widgets as a list.
-    pub fn list(&self) -> WidgetList {
-        WidgetList {
-            widgets: self.widgets.clone(),
-        }
-    }
 }
 
 /// Where the package leaves the sidecar: `<jobname>.mfw` in the outdir.
@@ -488,11 +474,6 @@ pub fn recorded(o: &outputs::MainOutputs) -> Result<Paper, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Paper::parse(SIDECAR_HEADER),
         Err(e) => Err(format!("cannot read the widget sidecar: {e}")),
     }
-}
-
-/// The widgets of `main_rel`'s last compile (see [`read`]).
-pub fn widgets(p: &Project, main_rel: &Utf8UnixPath) -> Result<WidgetList, String> {
-    read(p, main_rel).map(|paper| paper.list())
 }
 
 /// The paper of `main_rel`'s last compile, its widget folders named from the

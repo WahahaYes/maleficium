@@ -55,7 +55,7 @@ pub fn article(
 
 /// The error lines of a conversion log: latexml writes one `Error:` or
 /// `Fatal:` line per problem (an undefined macro is `Error:undefined:\foo`).
-pub fn log_errors(log: &str) -> Vec<String> {
+pub(crate) fn log_errors(log: &str) -> Vec<String> {
     log.lines()
         .filter(|l| l.starts_with("Error:") || l.starts_with("Fatal:"))
         .map(|l| l.trim().to_string())
@@ -67,7 +67,7 @@ pub fn log_errors(log: &str) -> Vec<String> {
 /// summary's `N undefined macros[\foo, \bar]` names (the pinned engine's log
 /// carries the summary but no detail lines). Most spots first, ties by name;
 /// a summary-only macro has no spot count.
-pub fn undefined_from_log(log: &str) -> Vec<super::article::UndefinedMacro> {
+pub(crate) fn undefined_from_log(log: &str) -> Vec<super::article::UndefinedMacro> {
     use std::collections::BTreeMap;
     let mut spots: BTreeMap<String, usize> = BTreeMap::new();
     for line in log.lines() {
@@ -92,7 +92,7 @@ pub fn undefined_from_log(log: &str) -> Vec<super::article::UndefinedMacro> {
 /// The files a conversion log says the bundle lacks: the summary's
 /// `N missing files[x.sty]` names plus `Warning:missing_file:x.sty` lines,
 /// first mention order, deduplicated.
-pub fn missing_from_log(log: &str) -> Vec<String> {
+pub(crate) fn missing_from_log(log: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in summary_list(log, "missing file", "missing files") {
         if !out.contains(&name) {
@@ -206,10 +206,7 @@ mod tests {
 
     #[test]
     fn the_engine_gets_the_bindings_of_the_packages() {
-        let engine = EngineCfg {
-            exe: Some(mfw_project::testing::fake_engine()),
-            ..Default::default()
-        };
+        let engine = mfw_project::testing::fake_engine_cfg();
         let work = mfw_project::test_scratch::dir("convert-bindings");
         std::fs::create_dir_all(&work).unwrap();
         for (name, text) in PACKAGES {

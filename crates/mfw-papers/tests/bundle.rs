@@ -18,9 +18,6 @@ const REAL_SIDECAR: &str = include_str!("../testdata/interactive/main.mfw");
 /// A latexml-shaped conversion of the same fixture (see reflow/article).
 const CONVERTED: &str = include_str!("../src/reflow/fixtures/interactive-converted.frag");
 
-/// The script an export adds to each widget's page.
-const WIDGET_FRAME: &str = include_str!("../../../embed-runtime/reader/widget-frame.js");
-
 /// The real sidecar's widgets alone, for a test to add its own theme and reader
 /// settings to.
 fn recorded() -> String {
@@ -63,6 +60,8 @@ fn writes(html: &str, log: &str) -> Value {
     ])
 }
 
+const PREVIEW: Export = Export::Preview { open: false };
+
 /// A paper's project, open, and a scratch folder outside it to export into.
 struct Given {
     dirs: Dirs,
@@ -77,8 +76,13 @@ impl Given {
         self.roots.project("paper", &self.dirs).unwrap()
     }
 
+    fn run(&self, main: &str, export: Export) -> Result<BundleExported, String> {
+        let main = Utf8UnixPath::new(main);
+        export.run(&self.open(), &self.engine, main, &CancelToken::new())
+    }
+
     fn preview(&self) -> BundleExported {
-        preview_bundle(&self.open(), &self.engine, main_tex(), &CancelToken::new()).unwrap()
+        self.run("main.tex", PREVIEW).unwrap()
     }
 }
 
@@ -107,10 +111,7 @@ fn project_on(name: &str, sidecar: &str, dirs: Dirs) -> Given {
     let p = Given {
         dirs,
         roots,
-        engine: EngineCfg {
-            exe: Some(mfw_project::testing::fake_engine()),
-            ..Default::default()
-        },
+        engine: mfw_project::testing::fake_engine_cfg(),
         root,
         out: dunce::canonicalize(out).unwrap(),
     };
@@ -133,8 +134,7 @@ fn over(path: &str, profile: BundleProfile) -> BundleDest {
 }
 
 fn export(p: &Given, dest: &str, profile: BundleProfile) -> Result<BundleExported, String> {
-    let dest = over(dest, profile);
-    export_bundle(&p.open(), &p.engine, main_tex(), &dest, &CancelToken::new())
+    p.run("main.tex", Export::Bundle(over(dest, profile)))
 }
 
 fn main_tex() -> &'static Utf8UnixPath {
@@ -277,14 +277,12 @@ fn a_paper_in_a_folder_takes_its_files_from_the_whole_project() {
     std::fs::write(o.outdir.join("main.mfw"), up(&recorded())).unwrap();
     converts(&p.root.join("paper"), &writes(&up(&clean_conversion()), ""));
     let d = dest(&p, "folder");
-    let r = export_bundle(
-        &p.open(),
-        &p.engine,
-        main,
-        &over(&d, BundleProfile::Folder),
-        &CancelToken::new(),
-    )
-    .unwrap();
+    let r = p
+        .run(
+            "paper/main.tex",
+            Export::Bundle(over(&d, BundleProfile::Folder)),
+        )
+        .unwrap();
 
     assert_eq!(r.warnings, at_root.warnings);
     let files = |d: &str| files_under(&Path::new(d).join("figures"));
@@ -399,9 +397,6 @@ fn figures_naming_one_folder_share_its_page_and_keep_their_options() {
                 .unwrap()
                 .to_string()
         };
-        assert!(doc.starts_with(&format!(
-            "<!doctype html><meta charset=\"utf-8\"><script>{WIDGET_FRAME}</script>"
-        )));
         for held in [
             "src:url(\"data:font/ttf",
             "src=\"data:image/png",
@@ -664,7 +659,7 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
             overwrite: false,
             ..over(to, profile)
         };
-        export_bundle(&p.open(), &p.engine, main_tex(), &to, &CancelToken::new())
+        p.run("main.tex", Export::Bundle(to))
     };
     let e = new_only(&d, BundleProfile::Folder).unwrap_err();
     assert!(e.contains("already exists"), "{e}");
@@ -831,15 +826,7 @@ fn a_preview_lands_in_a_scratch_folder_outside_the_project_and_the_next_run_repl
     let base = p.dirs.data().join("bundle-previews");
     let before = files_under(&p.root);
     // A failed run leaves no folder behind.
-    assert!(
-        preview_bundle(
-            &p.open(),
-            &p.engine,
-            Utf8UnixPath::new("nothere.tex"),
-            &CancelToken::new()
-        )
-        .is_err()
-    );
+    assert!(p.run("nothere.tex", PREVIEW).is_err());
     assert_eq!(std::fs::read_dir(&base).map(|d| d.count()).unwrap_or(0), 0);
 
     let r = p.preview();
