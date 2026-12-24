@@ -134,6 +134,8 @@ pub enum BundleWarningKind {
     /// A widget has no `poster=` that can be shown: a placeholder of the same
     /// size stands in. Never refused.
     PlaceholderPoster,
+    /// The folder export this one replaced could not be deleted whole.
+    LeftoverFolder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -778,42 +780,54 @@ fn check_sources(out: &Path, files: &[PathBuf]) -> Result<(), String> {
 
 /// Puts the finished bundle at `stage` in the place of what is at `out`,
 /// which may have changed since the export began: it is checked again first. A
-/// folder there is moved aside and deleted once the bundle is in, or moved back
-/// when that fails.
-fn place(stage: &Path, out: &Path, dest: &BundleDest) -> Result<(), String> {
+/// folder there is moved aside and deleted once the bundle is in; what cannot be
+/// deleted is returned. It is moved back when the bundle cannot go in, or when
+/// one of `used`, the project and the files the export read, went with it: a
+/// share can hide that a folder holds them.
+fn place(
+    stage: &Path,
+    out: &Path,
+    dest: &BundleDest,
+    used: &[PathBuf],
+) -> Result<Option<PathBuf>, String> {
     check_replaceable(out, dest)?;
     let not_placed = |e| format!("cannot place the bundle at {}: {e}", out.display());
     if !out.is_dir() {
-        return std::fs::rename(stage, out).map_err(not_placed);
+        return std::fs::rename(stage, out)
+            .map(|()| None)
+            .map_err(not_placed);
     }
+    let used: Vec<_> = used.iter().filter(|path| path.exists()).collect();
     let aside = hidden_beside(out, "old");
     std::fs::rename(out, &aside).map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
-    if let Err(e) = std::fs::rename(stage, out) {
+    let placed = match used.iter().find(|path| !path.exists()) {
+        Some(path) => Err(format!(
+            "export destination holds {}, which the paper uses: choose another destination",
+            path.display()
+        )),
+        None => std::fs::rename(stage, out).map_err(not_placed),
+    };
+    if let Err(e) = placed {
         return Err(match std::fs::rename(&aside, out) {
-            Ok(()) => not_placed(e),
-            Err(_) => format!(
-                "{}. What was there is at {}",
-                not_placed(e),
-                aside.display()
-            ),
+            Ok(()) => e,
+            Err(_) => format!("{e}. What was there is at {}", aside.display()),
         });
     }
-    std::fs::remove_dir_all(&aside).map_err(|e| {
-        format!(
-            "the bundle is at {}, but the folder it replaced could not be deleted from {}: {e}",
-            out.display(),
-            aside.display()
-        )
-    })
+    Ok(std::fs::remove_dir_all(&aside).err().map(|_| aside))
 }
 
-/// A hidden name of this process beside `out`, for what becomes or was `out`.
+/// A free hidden name beside `out`, for what becomes or was `out`.
 fn hidden_beside(out: &Path, what: &str) -> PathBuf {
-    let name = out
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    out.with_file_name(format!(".{name}.mfw-{what}-{}", std::process::id()))
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let hidden = format!(".{name}.mfw-{what}-{}-{n}", std::process::id());
+        let path = out.with_file_name(hidden);
+        if std::fs::symlink_metadata(&path).is_err() {
+            return path;
+        }
+    }
 }
 
 /// Removes whatever sits at `stage`, folder or file; nothing there is fine.
@@ -1025,7 +1039,6 @@ fn export_with(
 
     // Writing starts only now: every read, hash and check above has passed.
     let stage = hidden_beside(&out, "partial");
-    clear_stage(&stage)?;
     let mut total = 0u64;
 
     // The reader page: a single file carries the pdf, a folder links it.
@@ -1077,11 +1090,22 @@ fn export_with(
         }
         Ok(())
     })();
-    let placed = written.and_then(|()| place(&stage, &out, dest));
-    if let Err(e) = placed {
-        // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
-        let _ = clear_stage(&stage);
-        return Err(e);
+    let mut used = std::mem::take(&mut plan.files);
+    used.push(p.root().to_path_buf());
+    match written.and_then(|()| place(&stage, &out, dest, &used)) {
+        Ok(None) => {}
+        Ok(Some(left)) => plan.warn(
+            BundleWarningKind::LeftoverFolder,
+            format!(
+                "the export is done, but the folder it replaced could not be fully deleted: what is left is at {}",
+                left.display()
+            ),
+        ),
+        Err(e) => {
+            // necro-allow rust/swallowed-error: best-effort cleanup after a failed export; a failure leaves the hidden staging entry beside the bundle
+            let _ = clear_stage(&stage);
+            return Err(e);
+        }
     }
     Ok(BundleExported {
         path: out.to_string_lossy().to_string(),

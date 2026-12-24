@@ -671,6 +671,27 @@ fn an_export_replaces_an_earlier_bundle_but_never_a_foreign_folder() {
         !PathBuf::from(&d).join("stale.txt").exists(),
         "the earlier bundle was replaced whole"
     );
+    // What cannot be deleted of the earlier one is named, and is not in the way
+    // of the next export.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = Path::new(&d).join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("mine.txt"), "x").unwrap();
+        std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o555)).unwrap();
+        let done = export(&p, &d, BundleProfile::Folder).unwrap();
+        let left = done.warnings.last().unwrap();
+        assert_eq!(left.kind, BundleWarningKind::LeftoverFolder);
+        let left = left.message.rsplit_once(" at ").unwrap().1;
+        assert!(Path::new(left).join("locked/mine.txt").is_file(), "{left}");
+        assert!(!locked.exists() && Path::new(&d).join("index.html").is_file());
+        let again = export(&p, &d, BundleProfile::Folder).unwrap();
+        assert!(!kinds(&again).contains(&BundleWarningKind::LeftoverFolder));
+        let locked = Path::new(left).join("locked");
+        std::fs::set_permissions(locked, PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(left).unwrap();
+    }
 
     let foreign = p.out.join("notes");
     std::fs::create_dir_all(&foreign).unwrap();
