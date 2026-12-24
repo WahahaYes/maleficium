@@ -89,6 +89,32 @@ fn resolve_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
     Ok(inside(&p.root, parent)?.join(name))
 }
 
+/// [`resolve_entry`], with the name the entry has on disk: `candidate` may spell
+/// it in another letter case or as a Windows short name.
+fn resolve_own_entry(p: &Project, candidate: &str) -> Result<PathBuf, String> {
+    let entry = resolve_entry(p, candidate)?;
+    let own = if entry.is_symlink() {
+        // Canonicalizing would follow it. An exact name wins over another case.
+        let (dir, name) = (entry.parent(), entry.file_name().unwrap_or_default());
+        dir.and_then(|dir| std::fs::read_dir(dir).ok())
+            .and_then(|entries| {
+                let names = entries.flatten().map(|e| e.file_name());
+                names
+                    .filter(|n| fold(n) == fold(name))
+                    .max_by_key(|n| n == name)
+            })
+    } else {
+        let canon = dunce::canonicalize(&entry).ok();
+        canon.and_then(|c| c.file_name().map(OsStr::to_owned))
+    };
+    Ok(own.map_or(entry.clone(), |name| entry.with_file_name(name)))
+}
+
+/// A file name for a comparison that ignores letter case.
+fn fold(name: &OsStr) -> String {
+    name.to_string_lossy().to_lowercase()
+}
+
 /// Whether a file, a folder or a link, broken ones included, is at `abs`.
 pub(crate) fn occupied(abs: &Path) -> bool {
     std::fs::symlink_metadata(abs).is_ok()
@@ -280,7 +306,7 @@ pub fn trash_file(
     rel: &Utf8UnixPath,
     confirm: Option<&Utf8UnixPath>,
 ) -> Result<String, String> {
-    let abs = resolve_entry(p, rel.as_str())?;
+    let abs = resolve_own_entry(p, rel.as_str())?;
     if confirm != Some(rel) {
         return Err(format!(
             "confirm needed: call again with confirm set to {rel}"
@@ -573,7 +599,6 @@ pub fn save(
 /// Whether `to` is `from` in another letter case, the only entry of the folder
 /// with that name: a disk that ignores case then finds `from` at `to`.
 fn respells(from: &Path, to: &Path) -> bool {
-    let fold = |name: &OsStr| name.to_string_lossy().to_lowercase();
     let only_entry = |dir: &Path, name: &OsStr| -> std::io::Result<bool> {
         let mut found = false;
         for entry in std::fs::read_dir(dir)? {
@@ -603,7 +628,7 @@ pub fn rename_path(
     old_rel: &Utf8UnixPath,
     new_rel: &Utf8UnixPath,
 ) -> Result<(), String> {
-    let from = resolve_entry(p, old_rel.as_str())?;
+    let from = resolve_own_entry(p, old_rel.as_str())?;
     let to = resolve_entry(p, new_rel.as_str())?;
     if !respells(&from, &to) {
         check_free(&to, new_rel.as_str())?;
@@ -753,11 +778,18 @@ mod tests {
         assert_eq!(PathBuf::from(back), dir.join(rel));
         assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
         assert!(undo_trash(p, own, &token).is_err(), "restored once");
-        // Another spelling of the path is the same file.
-        let spelled = path("./a__b//my__notes.tex");
-        let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
-        undo_trash(p, own, &token).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        // Another spelling of the path is the same file, which comes back under
+        // its own name.
+        let mut spelled = vec!["./a__b//my__notes.tex"];
+        if cfg!(any(windows, target_os = "macos")) {
+            spelled.push("a__b/MY__Notes.TEX");
+        }
+        for spelled in spelled.into_iter().map(path) {
+            let token = trash_file(p, own, spelled, Some(spelled)).unwrap();
+            let back = undo_trash(p, own, &token).unwrap();
+            assert_eq!(PathBuf::from(back), dir.join(rel));
+            assert_eq!(std::fs::read_to_string(dir.join(rel)).unwrap(), "hello");
+        }
         // A file made there since the delete is not replaced, and the deleted
         // one stays in the trash until its place is free.
         let token = trash_file(p, own, path(rel), Some(path(rel))).unwrap();
