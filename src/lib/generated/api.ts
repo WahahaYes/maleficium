@@ -29,8 +29,8 @@ path: string, bytes: number,
  */
 files: Array<string>, 
 /**
- * What to know about the file, in a sentence (pdf only): it is from an
- * earlier compile than the last one.
+ * What to know about the file, in a sentence (pdf only): it is older
+ * than the last compile.
  */
 warning?: string, };
 

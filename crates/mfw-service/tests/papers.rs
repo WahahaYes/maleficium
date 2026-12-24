@@ -392,13 +392,10 @@ fn export_to(
     dest: &Path,
     profile: BundleProfile,
 ) -> Result<BundleExported, String> {
-    let dest = bundle_dest(dest, profile);
-    Export::Bundle(dest).run(
-        &cx.project(id)?,
-        cx.engine(),
-        path(rel),
-        &CancelToken::default(),
-    )
+    let export = Export::Bundle(bundle_dest(dest, profile));
+    let cancel = CancelToken::default();
+    let (exported, _) = export.run(&cx.project(id)?, cx.engine(), path(rel), &cancel)?;
+    Ok(exported)
 }
 
 /// `path` as a destination an export may write over.
@@ -620,12 +617,7 @@ fn playground(c: &mut Vec<String>, cx: &Service, root: &Path, dir: &Path) {
 
     std::fs::create_dir_all(dir).unwrap();
     let single = dir.join("single.html");
-    let e = Export::Bundle(bundle_dest(&single, BundleProfile::SingleFile)).run(
-        &cx.project(id).unwrap(),
-        cx.engine(),
-        path("main.tex"),
-        &CancelToken::default(),
-    );
+    let e = export_to(cx, id, "main.tex", &single, BundleProfile::SingleFile);
     check! {c, "playground: the single-file export", e.is_ok() && single.is_file(), e}
     let figures: Vec<_> = e
         .iter()

@@ -22,6 +22,7 @@ mod reader;
 use crate::reflow;
 use crate::widgets::{Contents, PdfLink, Widget};
 use mfw_project::engine::EngineCfg;
+use mfw_project::outputs::OutputStamp;
 use mfw_project::proc::CancelToken;
 use mfw_project::{Project, export, guard, outputs};
 
@@ -88,20 +89,22 @@ impl Export {
     }
 
     /// Exports `main_rel`'s last compile; `cancel` kills its conversion.
+    /// Returns the stamp of the compiled pdf it read too.
     pub fn run(
         &self,
         p: &Project,
         engine: &EngineCfg,
         main_rel: &Utf8UnixPath,
         cancel: &CancelToken,
-    ) -> Result<BundleExported, String> {
+    ) -> Result<(BundleExported, OutputStamp), String> {
         match self {
             Export::Bundle(dest) => export_with(p, engine, main_rel, dest, cancel, true),
             Export::Preview { open } => {
                 let r = scratch_export(p, engine, main_rel, PREVIEWS, cancel)?;
                 if *open {
-                    open::that_detached(&r.path)
-                        .map_err(|e| format!("cannot open {} in the browser: {e}", r.path))?;
+                    let path = &r.0.path;
+                    open::that_detached(path)
+                        .map_err(|e| format!("cannot open {path} in the browser: {e}"))?;
                 }
                 Ok(r)
             }
@@ -112,8 +115,7 @@ impl Export {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum BundleWarningKind {
-    /// The last compile did not succeed, so what the export takes from the
-    /// compiled paper is from an earlier one.
+    /// The compiled PDF behind the page is older than the last compile.
     EarlierCompile,
     /// A widget's page names a file that is not there, or its folder holds
     /// one nothing names: neither is in the document.
@@ -858,7 +860,9 @@ pub fn article_page(
     main_rel: &Utf8UnixPath,
     cancel: &CancelToken,
 ) -> Result<ArticleView, String> {
-    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel)?.path;
+    let page = scratch_export(p, engine, main_rel, ARTICLES, cancel)?
+        .0
+        .path;
     let html = std::fs::read_to_string(&page)
         .map_err(|e| format!("cannot read the article {page}: {e}"))?;
     let anchors = reflow::article::anchors_of(&html)
@@ -880,7 +884,7 @@ fn scratch_export(
     main_rel: &Utf8UnixPath,
     kind: &str,
     cancel: &CancelToken,
-) -> Result<BundleExported, String> {
+) -> Result<(BundleExported, OutputStamp), String> {
     let (root, dir) = (p.root(), scratch_dir(p, kind));
     if guard::within(&dir, root)? || guard::within(root, &dir)? {
         return Err(format!(
@@ -930,7 +934,7 @@ fn export_with(
     dest: &BundleDest,
     cancel: &CancelToken,
     offers_pdf: bool,
-) -> Result<BundleExported, String> {
+) -> Result<(BundleExported, OutputStamp), String> {
     let out = check_destination(p.root(), dest)?;
     let profile = dest.profile;
 
@@ -938,13 +942,14 @@ fn export_with(
     // was never compiled. Both are read under the outputs flock, so a compile
     // of the same main cannot write them mid-read.
     let o = outputs::outputs_of(p, main_rel)?;
-    let (compiled, pdf_bytes) = {
+    let (compiled, pdf_bytes, stamp) = {
         let _lock = outputs::lock(&o, cancel, &mut || {})?
             .ok_or_else(|| String::from("export cancelled"))?;
         let compiled = crate::widgets::read(p, main_rel)?;
-        let pdf_bytes =
-            std::fs::read(o.outdir.join(&o.pdf_name)).map_err(|_| outputs::no_pdf(main_rel))?;
-        (compiled, pdf_bytes)
+        let pdf = o.outdir.join(&o.pdf_name);
+        let no_pdf = |_| outputs::no_pdf(main_rel);
+        let stamp = outputs::stamp(&pdf, &std::fs::metadata(&pdf).map_err(no_pdf)?)?;
+        (compiled, std::fs::read(&pdf).map_err(no_pdf)?, stamp)
     };
     let (mut widgets, theme) = (compiled.widgets.clone(), &compiled.theme);
     // The theme's values are checked again as the CSS is written.
@@ -1110,14 +1115,15 @@ fn export_with(
             return Err(e);
         }
     }
-    Ok(BundleExported {
+    let exported = BundleExported {
         path: out.to_string_lossy().to_string(),
         profile,
         bytes: total,
         // Report counts: saturate rather than fail a bundle already in place.
         widgets: u32::try_from(widgets.len()).unwrap_or(u32::MAX),
         warnings: plan.warnings,
-    })
+    };
+    Ok((exported, stamp))
 }
 
 #[cfg(test)]

@@ -118,20 +118,25 @@ pub struct OutputStamp {
 pub fn output_stamp(p: &Project, main_rel: &Utf8UnixPath) -> Result<Option<OutputStamp>, String> {
     let o = outputs_of(p, main_rel)?;
     let pdf = o.outdir.join(&o.pdf_name);
-    let Ok(meta) = std::fs::metadata(&pdf) else {
-        return Ok(None);
-    };
+    match std::fs::metadata(&pdf) {
+        Ok(meta) => stamp(&pdf, &meta).map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The stamp of the pdf at `pdf`, whose metadata is `meta`.
+pub fn stamp(pdf: &Path, meta: &std::fs::Metadata) -> Result<OutputStamp, String> {
     let mtime_ms = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         // Saturates: u64 milliseconds last 584 million years.
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    Ok(Some(OutputStamp {
-        path: crate::fs::path_url(&pdf)?,
+    Ok(OutputStamp {
+        path: crate::fs::path_url(pdf)?,
         mtime_ms,
         bytes: meta.len(),
-    }))
+    })
 }
 
 /// Why there is no pdf of `main_rel` to read.

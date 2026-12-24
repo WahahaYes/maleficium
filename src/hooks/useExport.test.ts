@@ -114,11 +114,11 @@ it('asks once before it replaces what the save dialog did not ask about, and log
   await exporter('/out/paper.PDF', false).exportPdfAs();
   expect([asked, written]).toEqual([[], ['/out/paper.PDF']]);
   expect(lastEvent().kind).toBe('success');
-  // A pdf of an earlier compile is written, and the log says which it is.
-  warning = 'this PDF is from an earlier one';
+  // A pdf older than the last compile is written, and the log says so.
+  warning = 'this PDF is older';
   await exporter('/out/paper.PDF', false).exportPdfAs();
   expect(lastEvent()).toMatchObject({
     kind: 'warn',
-    message: expect.stringMatching(/exported pdf to .*: this PDF is from an earlier one$/),
+    message: expect.stringMatching(/exported pdf to .*: this PDF is older$/),
   });
 });

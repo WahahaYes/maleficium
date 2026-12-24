@@ -327,13 +327,13 @@ fn every_action_answers() {
         assert!(std::path::Path::new(wrote).exists(), "{wrote}");
     }
 
-    // After a failed compile the exports say what they hold.
+    // After a failed compile the exports say their pdf is older.
     let job = ask("paper", "start", json!({}))["job"].clone();
     let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
     assert_eq!(done["outcome"]["status"], "failed");
     let pdf = ask("export_write", "pdf", json!({"dest": out.join("b.pdf")}));
     let says = pdf["warning"].as_str().unwrap();
-    assert!(says.contains("from an earlier"), "{says}");
+    assert!(says.contains("older than the last compile"), "{says}");
     let job = ask("export_write", "preview", json!({"open": false}))["job"].clone();
     let done = ask("paper", "poll", json!({"job": job, "waitMs": 60_000}));
     let warning = &done["outcome"]["exported"]["warnings"][0];
