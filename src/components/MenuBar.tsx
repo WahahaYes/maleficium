@@ -6,6 +6,7 @@
 // different groups.
 
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -53,11 +54,11 @@ function itemRole(c: MenuCommand, inSubmenu: boolean) {
 
 function Row({
   c,
-  close,
+  onPick,
   dividerBefore = false,
 }: {
   c: MenuCommand;
-  close: () => void;
+  onPick: (c: MenuCommand) => void;
   /** Draw a divider above the row (it starts a new group). */
   dividerBefore?: boolean;
 }) {
@@ -95,8 +96,7 @@ function Row({
               disabled={!k.enabled}
               onClick={() => {
                 setSubAnchor(null);
-                close();
-                void k.run?.();
+                onPick(k);
               }}
             >
               <RowContent c={k} />
@@ -114,10 +114,7 @@ function Row({
         role={itemRole(c, false)}
         aria-checked={c.checked ?? undefined}
         disabled={!c.enabled}
-        onClick={() => {
-          close();
-          void c.run?.();
-        }}
+        onClick={() => onPick(c)}
       >
         <RowContent c={c} />
       </MenuItem>
@@ -143,6 +140,11 @@ export default function MenuBar({
   const close = () => {
     setOpenId(null);
     setAnchor(null);
+  };
+  const pick = (c: MenuCommand) => {
+    // An open menu takes back any focus that the command gives away.
+    flushSync(close);
+    void c.run?.();
   };
 
   return (
@@ -186,7 +188,7 @@ export default function MenuBar({
                 <Row
                   key={c.id}
                   c={c}
-                  close={close}
+                  onPick={pick}
                   dividerBefore={i > 0 && c.group !== shown[i - 1].group}
                 />
               ))}
