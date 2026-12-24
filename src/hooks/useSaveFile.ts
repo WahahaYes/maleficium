@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
+import { emit } from '../lib/events';
 import { changesDisk } from '../lib/buffers';
 import { saveTex } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';

@@ -11,7 +11,8 @@ import {
   exportPreview,
   exportZip,
 } from '../lib/compile';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
+import { emit } from '../lib/events';
 import type { BundleProfile, ExportKind } from '../lib/generated/events';
 import {
   PASS_OVERWRITE,

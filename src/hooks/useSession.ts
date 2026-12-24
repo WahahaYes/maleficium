@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import { subscribe } from '../lib/service.tauri';
 import { reduceSession, type SessionState } from '../lib/session';
 import { workspace } from '../lib/workspace';

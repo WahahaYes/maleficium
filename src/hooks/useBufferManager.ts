@@ -5,7 +5,8 @@
 // the workspace store; closing one is its `drop`.
 
 import type { BufferState } from '../lib/buffers';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
+import { emit } from '../lib/events';
 import { saveTex } from '../lib/files';
 import { workspace } from '../lib/workspace';
 

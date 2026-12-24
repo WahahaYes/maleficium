@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import { loadPreviewBytes, previewKindFor, extOf, mimeFor } from '../lib/files';
-import { errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
 import Preview from './Preview';
 
 export default function BinaryPreview({ path }: { path: string }) {

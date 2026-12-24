@@ -26,7 +26,8 @@ import {
 import { useWorkspace } from './hooks/useWorkspace';
 import { compileLogTitle } from './lib/compile';
 import { requestZoom, sourceFor } from './lib/preview-bus';
-import { emit, errorText } from './lib/events';
+import { errorText } from './lib/errorText';
+import { emit } from './lib/events';
 import { startEventLog } from './lib/eventlog';
 import { historyAvailability } from './lib/history.view';
 import { useExport } from './hooks/useExport';

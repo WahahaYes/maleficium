@@ -4,6 +4,7 @@
 // Payload types are generated from the Rust catalog (crates/events);
 // nothing here declares an event shape of its own.
 
+import { errorText } from './errorText';
 import { transport } from './event-transport';
 import type { Actor, AppEvent, BusEvent, EventKind, EventScope } from './generated/events';
 
@@ -18,11 +19,6 @@ export function emit(e: EmitInput): BusEvent {
 
 /** The actions whose payload reports a caught error in an `error` field. */
 export type FailureAction = Extract<AppEvent, { error: string }>['action'];
-
-/** A caught value's text: `String(e)` cut to `max` characters. */
-export function errorText(e: unknown, max = 200): string {
-  return String(e).slice(0, max);
-}
 
 /**
  * Emit a caught error: the message is `message: <error>` cut to 120 characters

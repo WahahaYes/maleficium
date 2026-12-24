@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
+import { emit } from '../lib/events';
 import { fs } from '../lib/fs-provider';
 import { isPreviewable, LARGE_FILE_BYTES, loadTex, saveTex } from '../lib/files';
 import type { RecordOutcome } from '../lib/history';

@@ -6,7 +6,8 @@
 // what others changed.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { emit, errorText } from '../lib/events';
+import { errorText } from '../lib/errorText';
+import { emit } from '../lib/events';
 import { listDir1Level, listTreeDeep, openProject, type TreeEntry } from '../lib/files';
 import { closeProjectRoot, openProjectRoot, projectWatch } from '../lib/projectAccess';
 import {
