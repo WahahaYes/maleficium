@@ -58,8 +58,8 @@ pub struct Opened {
     anchors: Vec<ArticleAnchor>,
 }
 
-/// Build a project's article and shelve its page for the frame. The page and
-/// its path never reach the webview.
+/// Build a project's article and shelve its page for the frame. Only its
+/// token and anchors are returned.
 #[tauri::command(async)]
 pub async fn article_open(
     window: State<'_, Attached>,

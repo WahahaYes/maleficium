@@ -20,7 +20,7 @@ import type { DialogProvider, DirEntry, FileStat, FsProvider } from './fs-provid
 import { blob, request } from './service.tauri';
 import { dialogStart } from './paths';
 
-function fromCoreStat(s: { size: number; isFile: boolean; isDir: boolean }): FileStat {
+function fromServiceStat(s: { size: number; isFile: boolean; isDir: boolean }): FileStat {
   return { size: s.size, isDirectory: s.isDir, isFile: s.isFile };
 }
 
@@ -95,7 +95,7 @@ export const desktopFs: FsProvider = {
       }
     }
     const s = await request('fileStat', { rootId: p.rootId, rel: p.rel });
-    return s ? fromCoreStat(s) : null;
+    return s ? fromServiceStat(s) : null;
   },
 };
 

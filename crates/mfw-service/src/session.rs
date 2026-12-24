@@ -53,13 +53,13 @@ fn project(cx: &Service, root_id: String, path: &std::path::Path) -> Result<Proj
 }
 
 /// Register the folder at `path` as a session root.
-pub fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
+pub(crate) fn open_project(cx: &Service, path: &str) -> Result<ProjectInfo, String> {
     let (canon, root_id) = cx.roots().grant_project(path)?;
     project(cx, root_id, &canon)
 }
 
 /// This session, and every project open in it.
-pub fn info(cx: &Service) -> Result<SessionInfo, String> {
+pub(crate) fn info(cx: &Service) -> Result<SessionInfo, String> {
     Ok(SessionInfo {
         pid: std::process::id(),
         mode: cx.mode(),

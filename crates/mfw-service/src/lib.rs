@@ -49,7 +49,8 @@ pub enum ClientKind {
 }
 
 /// One client of a [`Service`]: it calls the operations as the [`Actor`] its
-/// kind stands for. Clones are the same client.
+/// kind stands for, except that `EventAppend` keeps the actor its events name.
+/// Clones are the same client.
 #[derive(Clone)]
 pub struct Attached {
     service: Service,
